@@ -123,6 +123,9 @@ connections = Table(
     Column("expires_at", Text),  # ISO 8601 UTC
     Column("created_at", Text, nullable=False),
     Column("sync_every_seconds", Integer),  # "Sync every" (ADR-0038); NULL = the 3-hour default
+    # history import (P11.55): paused = backfill jobs stay queued; depth NULL = the connector's declared depth
+    Column("history_paused", Integer, nullable=False, server_default=text("0")),
+    Column("history_depth_days", Integer),
 )
 
 project_bindings = Table(

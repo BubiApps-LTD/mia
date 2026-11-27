@@ -4,6 +4,9 @@
 
 - **Sync every** (``connections.sync_every_seconds``, ADR-0038): how often the connection's streams are
   pulled, 1 to 24 hours; NULL means the default of 3 hours.
+- **History import** (``connections.history_paused`` and ``history_depth_days``, P11.55): the owner can pause
+  the connection's history import (its backfill chunks stay queued and the dispatcher skips them) and limit
+  how many days back it reaches (NULL: the connector's declared depth; never deeper than that).
 - **Stream settings** (``connection_streams``): a stream of a connection can be switched off or given its
   own interval. No row means "Sync every" applies. ``plans`` turns a connector's stream declarations into
   the scheduler's ``StreamPlan`` list with these settings applied: a switched-off stream gets no plan, and
@@ -80,6 +83,7 @@ __all__ = [
     "ConnectionActivity",
     "ConnectionStreamStore",
     "HistoryProgress",
+    "HistorySettings",
     "IntervalReason",
     "JobFailure",
     "StreamHealth",
@@ -168,6 +172,20 @@ def effective_plan(plan: StreamPlan, sync_every: timedelta, override: timedelta 
     floor = plan.freshness_floor()
     every = max(override if override is not None else sync_every, floor)
     return replace(plan, every=every, min_every=floor)
+
+
+@dataclass(frozen=True)
+class HistorySettings:
+    """A connection's history import controls (P11.55)."""
+
+    paused: bool = False
+    """Its backfill chunks stay queued; scheduled pulls, gap fills and "Sync now" are unaffected."""
+    depth_days: int | None = None
+    """How many days back the import reaches; ``None`` means each stream's declared depth."""
+
+    def depth_for(self, declared_days: int) -> int:
+        """A stream's effective history depth: its declared depth, limited by the connection's."""
+        return declared_days if self.depth_days is None else min(declared_days, self.depth_days)
 
 
 IntervalReason = Literal["sync_every", "freshness_floor", "override", "publication"]
@@ -317,6 +335,57 @@ class ConnectionStreamStore:
             if result.rowcount == 0:
                 raise ProjectNotFoundError(f"connection {connection_id} does not exist")
         return every if every is not None else DEFAULT_SYNC_EVERY
+
+    def history(self, connection_id: str) -> HistorySettings:
+        """The connection's history import controls (P11.55); the defaults for an unknown connection."""
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                select(connections.c.history_paused, connections.c.history_depth_days).where(
+                    connections.c.connection_id == connection_id
+                )
+            ).first()
+        if row is None:
+            return HistorySettings()
+        return HistorySettings(bool(row.history_paused), row.history_depth_days)
+
+    def history_paused(self) -> frozenset[str]:
+        """The connections whose history import is paused (the dispatcher's ``history_paused``, P11.55)."""
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                select(connections.c.connection_id).where(connections.c.history_paused != 0)
+            ).scalars()
+            return frozenset(str(r) for r in rows)
+
+    def set_history(
+        self,
+        connection_id: str,
+        *,
+        max_depth_days: int,
+        paused: bool | None = None,
+        depth_days: int | None = None,
+        reset_depth: bool = False,
+    ) -> HistorySettings:
+        """Change the given history controls (P11.55). ``depth_days`` is 1 to ``max_depth_days`` (the
+        connector's deepest declared history); ``reset_depth`` goes back to the declared depth."""
+        if depth_days is not None and not reset_depth and not 1 <= depth_days <= max_depth_days:
+            if max_depth_days < 1:
+                raise ProjectModelError("this source imports no history, so its depth cannot be set")
+            raise ProjectModelError(f"History depth must be between 1 and {max_depth_days} days")
+        values: dict[str, object] = {}
+        if paused is not None:
+            values["history_paused"] = int(paused)
+        if reset_depth:
+            values["history_depth_days"] = None
+        elif depth_days is not None:
+            values["history_depth_days"] = depth_days
+        if values:
+            with self._engine.begin() as conn:
+                result = conn.execute(
+                    connections.update().where(connections.c.connection_id == connection_id).values(values)
+                )
+                if result.rowcount == 0:
+                    raise ProjectNotFoundError(f"connection {connection_id} does not exist")
+        return self.history(connection_id)
 
     def set_stream(
         self,

@@ -119,6 +119,8 @@ class FakeProjects {
       streams_on: 1,
       streams_total: 1,
       sync_every: "3h",
+      history_paused: false,
+      history_depth_max: 0,
       projects: this.projects
         .map((p) => ({
           project_id: p.project_id,

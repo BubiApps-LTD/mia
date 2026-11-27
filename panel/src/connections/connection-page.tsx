@@ -51,6 +51,8 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { AssignDialog } from "@/connections/assign";
+import { HistoryImportControls } from "@/connections/history-import";
+import { showsHistoryControls } from "@/connections/history-text";
 import { SyncEveryControl } from "@/connections/sync-every";
 import {
   type Discovery,
@@ -314,15 +316,24 @@ function StatusSummary({ detail }: { detail: ConnectionDetail }) {
 
 /**
  * The history import on its own line (P11.54): "Importing history: 120 of 400 parts (30%)" from the
- * history lane, so backfill progress never moves the status badge. Hidden once nothing is left.
+ * history lane, so backfill progress never moves the status badge; the line is hidden once nothing is
+ * left. Next to it, the history import controls (P11.55): pause or resume, and the history depth.
  */
 function HistoryImport({ detail }: { detail: ConnectionDetail }) {
-  const line = historyLine(detail.connection.sync);
-  if (line === null) return null;
+  const update = useConnectionUpdate();
+  const c = detail.connection;
+  const line = historyLine(c.sync);
+  const controls = detail.connector_available && showsHistoryControls(c);
+  if (line === null && !controls) return null;
   return (
-    <p className="text-sm text-muted-foreground" data-history-import="">
-      {line}
-    </p>
+    <section className="space-y-2" aria-label="History import">
+      {line === null ? null : (
+        <p className="text-sm text-muted-foreground" data-history-import="">
+          {line}
+        </p>
+      )}
+      {controls ? <HistoryImportControls connection={c} onSaved={update} /> : null}
+    </section>
   );
 }
 

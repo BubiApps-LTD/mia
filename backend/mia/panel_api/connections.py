@@ -13,7 +13,10 @@
   The status becomes ``untested``, which also ends the hold of a rejected credential (J-09); the credential
   and that status commit in one transaction (P11.17-P11.18 review r2), so a failed write keeps both old.
 - ``PATCH /api/connections/{id}``: the connection's "Sync every" (``sync_every`` like ``3h``, 1 to 24 hours;
-  ``null`` restores the 3-hour default, ADR-0038).
+  ``null`` restores the 3-hour default, ADR-0038) and its history import controls (P11.55):
+  ``history_paused`` (its backfill chunks stay queued) and ``history_depth_days`` (1 to the connector's
+  deepest declared history; ``null`` restores the declared depth). Lowering the depth drops the queued chunks
+  older than it; raising it queues the missing days once (``mia.scheduler.history``).
 - ``PATCH /api/connections/{id}/streams/{stream}``: switch a stream on or off, or give it its own interval
   (``every`` like ``12h``, never shorter than the feed's freshness floor; ``null`` follows "Sync every").
 - ``POST /api/connections/{id}/sync``: "Sync now" (P13.18). Queues a manual-priority pull of every stream
@@ -60,6 +63,7 @@ from mia.panel_api.auth import require_session
 from mia.panel_api.forms import CredentialField, credential_fields, validate_credential
 from mia.panel_api.publish import Published, WarehousePublish, published_view, warehouse_publish
 from mia.scheduler import JobQueue
+from mia.scheduler.history import apply_history_depth, max_history_depth
 from mia.scheduler.manual import (
     SyncRefused,
     needs_sign_in,
@@ -74,6 +78,7 @@ from mia.state.connections import (
     FAILING,
     ConnectionStreamStore,
     HistoryProgress,
+    HistorySettings,
     IntervalReason,
     StreamHealth,
     StreamSetting,
@@ -226,6 +231,13 @@ class ConnectionSummary(_Body):
     """The newest successful pull of any of its streams (ISO 8601 UTC); ``None`` before the first one."""
     sync_every: str = "3h"
     """How often its streams are pulled ("Sync every", ADR-0038); a feed's floor or override can differ."""
+    history_paused: bool = False
+    """The owner paused its history import (P11.55): its backfill chunks wait in the queue."""
+    history_depth_days: int | None = None
+    """How many days back its history import reaches; ``None``: each feed's declared depth (P11.55)."""
+    history_depth_max: int = 0
+    """The deepest history its connector declares (days): the most ``history_depth_days`` may be; 0 when no
+    feed imports history by date."""
     sync: SyncInfo
     warehouse: WarehousePublish
     """The warehouse publish state (P11.32): the same for every connection of the data folder."""
@@ -318,9 +330,12 @@ class CredentialReplace(_Body):
 
 
 class ConnectionUpdate(_Body):
-    """Only the fields sent change; ``sync_every: null`` restores the 3-hour default (ADR-0038)."""
+    """Only the fields sent change; ``sync_every: null`` restores the 3-hour default (ADR-0038) and
+    ``history_depth_days: null`` the declared history depth (P11.55)."""
 
     sync_every: str | None = Field(default=None, max_length=8)
+    history_paused: bool | None = None
+    history_depth_days: int | None = None
 
 
 class StreamUpdate(_Body):
@@ -546,6 +561,7 @@ def _summary(
     selector: str | None = None,
     unscheduled: Mapping[str, str] | None = None,
     sync_every: timedelta = DEFAULT_SYNC_EVERY,
+    history: HistorySettings = HistorySettings(),  # noqa: B008 - a frozen dataclass
 ) -> ConnectionSummary:
     parts: dict[str, int] = {}
     for b in snapshot.bindings:
@@ -577,6 +593,9 @@ def _summary(
         streams_total=len(streams),
         last_sync_at=_iso(last_sync),
         sync_every=_every_text(sync_every),
+        history_paused=history.paused,
+        history_depth_days=history.depth_days,
+        history_depth_max=max_history_depth(spec) if spec is not None else 0,
         sync=_sync(
             c,
             credential_set=credential_set,
@@ -689,6 +708,7 @@ def connection_detail(request: Request, connection_id: str) -> ConnectionDetail:
             bound_selectors(request, shipped).get(c.source),
             unscheduled,
             sync_every,
+            streams_store.history(connection_id),
         ),
         connector_available=spec is not None,
         user_oauth=(
@@ -768,6 +788,7 @@ async def list_connections(request: Request) -> list[ConnectionSummary]:
             selectors.get(c.source),
             unscheduled_streams(engine, shipped.get(c.source), specs.get(c.source), c.connection_id),
             streams.sync_every(c.connection_id),
+            streams.history(c.connection_id),
         )
         for c in ordered
     ]
@@ -807,13 +828,44 @@ async def replace_credential(
     return connection_detail(request, connection_id)
 
 
+def _update_history(request: Request, c: Connection, body: ConnectionUpdate) -> None:
+    """Save the history controls sent; a changed depth drops or queues backfill chunks (P11.55)."""
+    engine = state_engine(request)
+    spec = connector_specs(request).get(c.source)
+    store = ConnectionStreamStore(engine)
+    before = store.history(c.connection_id)
+    depth_sent = "history_depth_days" in body.model_fields_set
+    if depth_sent and spec is None:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, f"the connector for {c.source} has not shipped yet; no history to limit"
+        )
+    try:
+        after = store.set_history(
+            c.connection_id,
+            max_depth_days=max_history_depth(spec) if spec is not None else 0,
+            paused=body.history_paused if "history_paused" in body.model_fields_set else None,
+            depth_days=body.history_depth_days if depth_sent else None,
+            reset_depth=depth_sent and body.history_depth_days is None,
+        )
+    except ProjectNotFoundError as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from None
+    except ProjectModelError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
+    if spec is not None and after.depth_days != before.depth_days:
+        apply_history_depth(engine, c.connection_id, spec, before, after, datetime.now(UTC))
+
+
 @router.patch("/{connection_id}", operation_id="updateConnection")
 async def update_connection(
     connection_id: ConnectionId, body: ConnectionUpdate, request: Request
 ) -> ConnectionDetail:
-    """Change the connection's "Sync every" (1 to 24 hours; ``null`` restores the 3-hour default)."""
+    """Change the connection's "Sync every" (1 to 24 hours; ``null`` restores the 3-hour default) and its
+    history import: pause or resume it, or set how many days back it reaches (P11.55)."""
     engine = state_engine(request)
-    _connection(ProjectStore(engine).snapshot(), connection_id)
+    c = _connection(ProjectStore(engine).snapshot(), connection_id)
+    fields = body.model_fields_set
+    if "history_paused" in fields or "history_depth_days" in fields:
+        _update_history(request, c, body)
     if "sync_every" in body.model_fields_set:
         every = _parse_every(body.sync_every) if body.sync_every is not None else None
         try:

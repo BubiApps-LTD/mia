@@ -552,7 +552,8 @@ export interface paths {
         head?: never;
         /**
          * Update Connection
-         * @description Change the connection's "Sync every" (1 to 24 hours; ``null`` restores the 3-hour default).
+         * @description Change the connection's "Sync every" (1 to 24 hours; ``null`` restores the 3-hour default) and its
+         *     history import: pause or resume it, or set how many days back it reaches (P11.55).
          */
         patch: operations["updateConnection"];
         trace?: never;
@@ -2273,6 +2274,18 @@ export interface components {
             display_name: string;
             /** Expires At */
             expires_at: string | null;
+            /** History Depth Days */
+            history_depth_days?: number | null;
+            /**
+             * History Depth Max
+             * @default 0
+             */
+            history_depth_max: number;
+            /**
+             * History Paused
+             * @default false
+             */
+            history_paused: boolean;
             /** Last Sync At */
             last_sync_at: string | null;
             /**
@@ -2318,9 +2331,14 @@ export interface components {
         };
         /**
          * ConnectionUpdate
-         * @description Only the fields sent change; ``sync_every: null`` restores the 3-hour default (ADR-0038).
+         * @description Only the fields sent change; ``sync_every: null`` restores the 3-hour default (ADR-0038) and
+         *     ``history_depth_days: null`` the declared history depth (P11.55).
          */
         ConnectionUpdate: {
+            /** History Depth Days */
+            history_depth_days?: number | null;
+            /** History Paused */
+            history_paused?: boolean | null;
             /** Sync Every */
             sync_every?: string | null;
         };

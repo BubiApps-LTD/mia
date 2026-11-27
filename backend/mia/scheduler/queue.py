@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Literal
 
-from sqlalchemy import Engine, Row, and_, delete, func, select, update
+from sqlalchemy import ColumnElement, Engine, Row, and_, delete, func, select, update
 from sqlalchemy.dialects.sqlite import insert
 
 from mia.scheduler.model import (
@@ -244,12 +244,14 @@ class JobQueue:
         *,
         exclude_sources: Collection[str] = (),
         kinds: Collection[JobKind] | None = None,
+        skip_backfill_of: Collection[str] = (),
     ) -> list[Job]:
         """Queued jobs whose time has come, in dispatch order, leaving out ``exclude_sources``.
 
         Priority first; within a priority the newest window first (backfill runs newest → oldest), then
         the order of arrival. The dispatcher excludes sources whose bucket is closed, so a long queue of a
-        paused source cannot fill the page and hide other sources' jobs. ``kinds`` keeps only those kinds.
+        paused source cannot fill the page and hide other sources' jobs. ``kinds`` keeps only those kinds;
+        ``skip_backfill_of`` leaves out the backfill jobs of those sources (a paused history import, P11.55).
         """
         query = (
             select(jobs)
@@ -258,6 +260,7 @@ class JobQueue:
                 jobs.c.not_before <= to_text(now),
                 jobs.c.source_id.not_in(list(exclude_sources)),
                 *([jobs.c.kind.in_([k.value for k in kinds])] if kinds is not None else []),
+                *_not_paused_backfill(skip_backfill_of),
             )
             .order_by(
                 jobs.c.priority,
@@ -279,6 +282,7 @@ class JobQueue:
         limit: int = 500,
         exclude_sources: Collection[str] = (),
         kinds: Collection[JobKind] | None = None,
+        skip_backfill_of: Collection[str] = (),
     ) -> list[tuple[Job, int]]:
         """The ready jobs of one lane, at most ``per_source`` per source and priority, with their rank.
 
@@ -286,7 +290,9 @@ class JobQueue:
         window first, then the order of arrival), so the dispatcher can take one job of each source in turn
         (P11.36: round-robin by source within a priority). ``incremental`` keeps priority ≤ ``PULL`` ("Sync
         now" and scheduled pulls), otherwise the rest (gap fills, maintenance, backfill). The page is ordered
-        by priority, then rank; the dispatcher orders the sources within one rank.
+        by priority, then rank; the dispatcher orders the sources within one rank. ``skip_backfill_of``
+        leaves out the backfill jobs of those sources (P11.55: their history import is paused; the jobs stay
+        queued, and the sources' other jobs are ready as usual).
         """
         lane = jobs.c.priority <= int(Priority.PULL) if incremental else jobs.c.priority > int(Priority.PULL)
         rank = (
@@ -305,6 +311,7 @@ class JobQueue:
                 jobs.c.source_id.not_in(list(exclude_sources)),
                 lane,
                 *([jobs.c.kind.in_([k.value for k in kinds])] if kinds is not None else []),
+                *_not_paused_backfill(skip_backfill_of),
             )
             .subquery()
         )
@@ -484,6 +491,22 @@ class JobQueue:
             )
         return int(result.rowcount)
 
+    def drop_queued_backfill_before(self, source_id: str, stream: str, oldest: date) -> int:
+        """Drop the stream's queued backfill chunks that end before ``oldest`` (a lowered history depth,
+        P11.55). A chunk that reaches ``oldest`` or later stays; running, done and failed rows stay, and so
+        do the lake files they wrote (U-04). Returns how many were dropped."""
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                delete(jobs).where(
+                    jobs.c.source_id == source_id,
+                    jobs.c.stream == stream,
+                    jobs.c.kind == JobKind.BACKFILL.value,
+                    jobs.c.status == JobStatus.QUEUED.value,
+                    jobs.c.window_end < oldest.isoformat(),
+                )
+            )
+        return int(result.rowcount)
+
     # --- stream schedule -------------------------------------------------------------------------------
 
     def next_due(self, source_id: str, stream: str) -> str | None:
@@ -570,6 +593,13 @@ def _clean(error: str | None) -> str | None:
     if error is None:
         return None
     return REDACTOR.redact(error)[:MAX_ERROR_CHARS]
+
+
+def _not_paused_backfill(sources: Collection[str]) -> list[ColumnElement[bool]]:
+    """The filter that leaves out the backfill jobs of ``sources`` (paused history imports, P11.55)."""
+    if not sources:
+        return []
+    return [~and_(jobs.c.kind == JobKind.BACKFILL.value, jobs.c.source_id.in_(list(sources)))]
 
 
 def day_range(start: date, end: date) -> list[date]:

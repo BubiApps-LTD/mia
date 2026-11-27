@@ -4,7 +4,7 @@
 
 Connections with the projects they are bound to; a credential is replaced, never shown again (U-08);
 streams switched on/off and rescheduled (never below the feed's freshness floor, ADR-0038) and the
-scheduler follows; the connection's "Sync every" (P11.45);
+scheduler follows; the connection's "Sync every" (P11.45); the history import's pause and depth (P11.55);
 backfill progress, last success and recent errors from the job queue; token expiry; session + CSRF.
 """
 
@@ -318,6 +318,53 @@ def test_sync_every_is_validated_and_sets_the_intervals(client: TestClient, spec
     assert reset["connection"]["sync_every"] == "3h"
     assert store.sync_every("conn-ex") == timedelta(hours=3)
     assert _patch(client, path, {}).status_code == 200  # nothing sent, nothing changes
+
+
+def test_history_import_is_paused_and_its_depth_validated_and_applied(client: TestClient) -> None:
+    """P11.55: PATCH /api/connections/{id} pauses the history import and limits its depth (1 to the
+    connector's deepest declared history); lowering it drops the queued chunks older than it."""
+    path = "/api/connections/conn-ex"
+    engine = client.app.state.state_engine  # type: ignore[attr-defined]
+    listed = {c["connection_id"]: c for c in client.get("/api/connections").json()}
+    shown = listed["conn-ex"]
+    assert (shown["history_paused"], shown["history_depth_days"], shown["history_depth_max"]) == (
+        False,
+        None,
+        1095,
+    )
+    queue = JobQueue(engine)
+    today = datetime.now(UTC).date()
+    queue.enqueue_backfill(
+        "conn-ex",
+        "insights_daily_country",
+        oldest=today - timedelta(days=1095),
+        newest=today,
+        max_window_days=30,
+        now=datetime.now(UTC),
+    )
+    for bad in (0, 1096, -5):
+        assert _patch(client, path, {"history_depth_days": bad}).status_code == 422, bad
+    assert _patch(client, path, {"history_depth_days": "a year"}).status_code == 422
+    assert _patch(client, "/api/connections/nope", {"history_paused": True}).status_code == 404
+
+    paused = _patch(client, path, {"history_paused": True})
+    assert paused.status_code == 200
+    assert paused.json()["connection"]["history_paused"] is True
+    assert ConnectionStreamStore(engine).history_paused() == {"conn-ex"}
+
+    limited = _patch(client, path, {"history_depth_days": 90}).json()["connection"]
+    assert (limited["history_paused"], limited["history_depth_days"]) == (True, 90)
+    oldest = today - timedelta(days=90)
+    windows = [j.window_end for j in queue.jobs(kind=JobKind.BACKFILL, source_id="conn-ex")]
+    assert windows
+    assert all(end is not None and end >= oldest for end in windows)
+
+    restored = _patch(client, path, {"history_depth_days": None, "history_paused": False}).json()[
+        "connection"
+    ]
+    assert (restored["history_paused"], restored["history_depth_days"]) == (False, None)
+    starts = [j.window_start for j in queue.jobs(kind=JobKind.BACKFILL, source_id="conn-ex")]
+    assert min(s for s in starts if s is not None) == today - timedelta(days=1095)  # queued again
 
 
 def test_backfill_progress_last_success_and_recent_errors(client: TestClient) -> None:

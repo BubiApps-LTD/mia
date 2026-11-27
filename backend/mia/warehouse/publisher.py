@@ -12,7 +12,8 @@ of hundreds of chunks ran hundreds of rebuilds. Now:
   job completes right after the lake write; it never waits on the refresh lock.
 - **One publisher.** ``Publisher.run`` is a task in the writer's lifespan next to the scheduler loop. Every
   ``poll`` it publishes when the lake is dirty and either no ``pull``, ``backfill`` or ``gap_fill`` job is
-  ready or running (jobs of a held connection do not count), or the oldest unpublished write is older than
+  ready or running (jobs of a held connection and backfill chunks of a paused history import, P11.55, do not
+  count), or the oldest unpublished write is older than
   the cap (``warehouse.publish_cap_seconds``, default 10 minutes: the freshness bound). A manual request
   (panel "Sync now", ``Publisher.request``) publishes as soon as no manual-priority pull is ready or
   running, still coalesced with everything that landed meanwhile.
@@ -182,11 +183,13 @@ class Publisher:
         *,
         clock: Callable[[], datetime] = utc_now,
         held: Held | None = None,
+        history_paused: Callable[[], Collection[str]] | None = None,
     ) -> None:
         self._refresh = refresh
         self._lake = lake
         self._clock = clock
         self.held = held
+        self.history_paused = history_paused  # P11.55: their queued backfill chunks wait
         self._requested = False
         self._wake: asyncio.Event | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -227,8 +230,11 @@ class Publisher:
             if job.kind in BUSY_KINDS and counts(job.priority):
                 return True
         excluded: set[str] = set()
+        paused = tuple(self.history_paused()) if self.history_paused is not None else ()
         while True:
-            batch = queue.ready(now, limit=100, exclude_sources=excluded, kinds=BUSY_KINDS)
+            batch = queue.ready(
+                now, limit=100, exclude_sources=excluded, kinds=BUSY_KINDS, skip_backfill_of=paused
+            )
             if not batch:
                 return False
             progressed = False

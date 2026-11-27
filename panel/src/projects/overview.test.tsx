@@ -110,6 +110,8 @@ function connection(
     streams_on: 1,
     streams_total: 1,
     sync_every: "3h",
+    history_paused: false,
+    history_depth_max: 0,
     last_sync_at: null,
     sync: {
       activity: "idle",

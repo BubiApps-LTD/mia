@@ -456,11 +456,13 @@ def create_app(
                 max_background=max_background,
                 only_handled=True,
                 stopped=pulls.on_stopped,  # P11.39: a permanent error holds only the affected stream
+                history_paused=pulls.history_paused(),  # P11.55: a paused history import's chunks wait
             )
             loop_task = asyncio.create_task(run_scheduler_loop(repo_scheduler, stop))
             # P11.33: the pulls only mark the lake dirty; the publisher publishes the coalesced writes when
             # the pull queue is idle, at the latest after the cap, and after a "Sync now" once its pulls end
             publisher.held = pulls.held()
+            publisher.history_paused = pulls.history_paused()
             publish_task = asyncio.create_task(publisher.run(app.state.state_engine, stop, PUBLISH_POLL))
             backup_task = asyncio.create_task(backup_loop(stop))
             update_task = asyncio.create_task(update_check_loop(app.state.state_engine, stop))

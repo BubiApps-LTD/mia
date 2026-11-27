@@ -1699,6 +1699,27 @@
             ],
             "title": "Expires At"
           },
+          "history_depth_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "History Depth Days"
+          },
+          "history_depth_max": {
+            "default": 0,
+            "title": "History Depth Max",
+            "type": "integer"
+          },
+          "history_paused": {
+            "default": false,
+            "title": "History Paused",
+            "type": "boolean"
+          },
           "last_sync_at": {
             "anyOf": [
               {
@@ -1843,8 +1864,30 @@
       },
       "ConnectionUpdate": {
         "additionalProperties": false,
-        "description": "Only the fields sent change; ``sync_every: null`` restores the 3-hour default (ADR-0038).",
+        "description": "Only the fields sent change; ``sync_every: null`` restores the 3-hour default (ADR-0038) and\n``history_depth_days: null`` the declared history depth (P11.55).",
         "properties": {
+          "history_depth_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "History Depth Days"
+          },
+          "history_paused": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "History Paused"
+          },
           "sync_every": {
             "anyOf": [
               {
@@ -7498,7 +7541,7 @@
         ]
       },
       "patch": {
-        "description": "Change the connection's \"Sync every\" (1 to 24 hours; ``null`` restores the 3-hour default).",
+        "description": "Change the connection's \"Sync every\" (1 to 24 hours; ``null`` restores the 3-hour default) and its\nhistory import: pause or resume it, or set how many days back it reaches (P11.55).",
         "operationId": "updateConnection",
         "parameters": [
           {

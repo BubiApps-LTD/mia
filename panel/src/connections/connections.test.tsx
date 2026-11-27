@@ -53,6 +53,11 @@ import {
 } from "@/connections/state";
 import { useSearchPages } from "@/hooks/use-search-pages";
 import { createAppRouter } from "@/router";
+import {
+  HISTORY_PAUSED_TEXT,
+  historyDepthHint,
+  historyDepthRangeError,
+} from "@/connections/history-text";
 import { expectAccessible } from "@/test/axe";
 import { PUBLISH_FAILING, PUBLISHING_OK } from "@/test/warehouse";
 
@@ -96,6 +101,10 @@ class FakeConnections {
   /** P11.57: the connection's "Sync every" and the bodies its PATCH received. */
   syncEvery = "3h";
   syncEveryBodies: (string | null)[] = [];
+  /** P11.55: the history import controls and the bodies their PATCH received. */
+  historyPaused = false;
+  historyDepth: number | null = null;
+  historyBodies: unknown[] = [];
   /** P11.44: the feeds whose failed history parts were queued again. */
   retryRequests: string[] = [];
   boundExtra: { project_id: string; project_name: string; selector_value: string }[] = [];
@@ -146,6 +155,9 @@ class FakeConnections {
       streams_on: this.streams.filter((s) => s.enabled).length,
       streams_total: this.streams.length,
       sync_every: this.syncEvery,
+      history_paused: this.historyPaused,
+      history_depth_days: this.historyDepth,
+      history_depth_max: 1095,
       last_sync_at: this.lastSyncAt,
       sync: this.sync,
       warehouse: this.warehouse,
@@ -297,6 +309,25 @@ class FakeConnections {
       this.writeCredential = null;
       this.status = "disconnected";
       this.sync = { ...this.sync, activity: "idle", next_run_at: null, can_sync_now: false };
+      return json(this.detail());
+    }
+    if (
+      url.pathname === "/api/connections/conn-ex" &&
+      request.method === "PATCH" &&
+      typeof body === "object" &&
+      body !== null &&
+      !("sync_every" in body)
+    ) {
+      // P11.55: pause and depth (1 to the declared 1,095 days), like the API
+      this.historyBodies.push(body);
+      const sent = body as { history_paused?: boolean; history_depth_days?: number | null };
+      if (sent.history_depth_days !== undefined && sent.history_depth_days !== null) {
+        if (sent.history_depth_days < 1 || sent.history_depth_days > 1095) {
+          return json({ detail: "History depth must be between 1 and 1095 days" }, 422);
+        }
+        this.historyDepth = sent.history_depth_days;
+      }
+      if (sent.history_paused !== undefined) this.historyPaused = sent.history_paused;
       return json(this.detail());
     }
     if (url.pathname === "/api/connections/conn-ex" && request.method === "PATCH") {
@@ -711,6 +742,52 @@ describe("connections", () => {
       expect(within(form).queryByRole("alert")).toBeNull();
     }
     expect(server.syncEveryBodies).toEqual(["1h", "24h", "6h"]);
+    await expectAccessible();
+  });
+
+  // P11.55: the history import can be paused and its depth limited, next to the "Importing history" line
+  it("pauses the history import and saves its depth within the declared range", async () => {
+    const server = new FakeConnections();
+    server.sync = {
+      ...server.sync,
+      history: { done: 120, failed: 0, pending: 280, finished_last_hour: 0 },
+    };
+    renderPanel(server, "/connections/conn-ex");
+    const section = await screen.findByRole("region", { name: "History import" });
+    expect(section).toHaveTextContent("Importing history: 120 of 400 parts (30%)");
+    fireEvent.click(within(section).getByRole("button", { name: "Pause history import" }));
+    await waitFor(() => {
+      expect(server.historyPaused).toBe(true);
+    });
+    expect(await within(section).findByText(HISTORY_PAUSED_TEXT)).toBeInTheDocument();
+    const form = within(section).getByRole("form", { name: "History depth" });
+    const field = within(form).getByLabelText("History depth (days)");
+    expect(field).toHaveValue(1095);
+    expect(field).toHaveAccessibleDescription(historyDepthHint(1095));
+    const save = within(form).getByRole("button", { name: "Save depth" });
+    for (const bad of ["0", "1096", "2.5", ""]) {
+      fireEvent.change(field, { target: { value: bad } });
+      fireEvent.click(save);
+      expect(await within(section).findByRole("alert")).toHaveTextContent(
+        historyDepthRangeError(1095),
+      );
+    }
+    expect(server.historyBodies).toEqual([{ history_paused: true }]); // refused here, never sent
+    fireEvent.change(field, { target: { value: "90" } });
+    fireEvent.click(save);
+    await waitFor(() => {
+      expect(server.historyDepth).toBe(90);
+    });
+    expect(within(section).queryByRole("alert")).toBeNull();
+    fireEvent.click(within(section).getByRole("button", { name: "Resume history import" }));
+    await waitFor(() => {
+      expect(server.historyPaused).toBe(false);
+    });
+    expect(server.historyBodies).toEqual([
+      { history_paused: true },
+      { history_depth_days: 90 },
+      { history_paused: false },
+    ]);
     await expectAccessible();
   });
 

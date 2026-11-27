@@ -14,6 +14,9 @@ value by whole intervals, so it does not drift; a daily-published stream lands o
 moment (time + grace). A pull deduplicated against a still-queued pull of the stream leaves ``next_due``
 where it is, and a ``next_due`` further out than one interval (the interval was shortened) is pulled back.
 
+A connection's **history import can be paused** (P11.55): ``history_paused`` names those sources once per
+dispatch, and their backfill jobs stay queued while their scheduled pulls, gap fills and "Sync now" run.
+
 A source can be **held** (J-09): while ``held(source_id)`` is true (its credential was rejected), none of its
 streams is queued, its queued jobs wait and the daily gap scan leaves it out; ``next_due`` does not move, so
 the scheduled pull is due again as soon as the hold ends. On the first tick after a hold ends, the gap scan
@@ -31,7 +34,7 @@ import asyncio
 import dataclasses
 import logging
 import secrets
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from datetime import datetime, timedelta
 
 import anyio.to_thread
@@ -60,6 +63,9 @@ log = logging.getLogger(__name__)
 
 Handler = Callable[[Job], Awaitable[None]]
 Held = Callable[[str], bool]
+HistoryPaused = Callable[[], Collection[str]]
+"""The sources whose history import is paused (P11.55): their backfill jobs stay queued; asked once per
+dispatch."""
 Stopped = Callable[[Job, str, str], None]
 """Called after a job failed with a ``StopJob`` that names a kind: (job, error kind, reason) (P11.39: the
 pulls put the stream on a "Needs attention" hold)."""
@@ -131,6 +137,7 @@ class Scheduler:
         planners: Sequence[Planner] = (),
         only_handled: bool = False,
         stopped: Stopped | None = None,
+        history_paused: HistoryPaused | None = None,
     ) -> None:
         """``only_handled`` dispatches and recovers only the kinds in ``handlers`` (the app's scheduler, which
         runs the repo syncs, P8.02), plus the built-in gap scan when a ``coverage`` is given (P11.14): other
@@ -140,7 +147,9 @@ class Scheduler:
 
         Dispatch (P11.36): ``policy`` gives each source's bucket policy per job kind (otherwise ``buckets``
         by source, then ``default_bucket``). At most ``max_background`` jobs above priority ``PULL`` run at
-        once, and never all ``max_concurrency`` slots: at least one stays free for the incremental lane."""
+        once, and never all ``max_concurrency`` slots: at least one stays free for the incremental lane.
+        ``history_paused`` names the sources whose backfill jobs wait (P11.55); their pulls, gap fills and
+        "Sync now" are dispatched as usual."""
         if max_concurrency < 1 or max_background < 1:
             raise ValueError("max_concurrency and max_background must be at least 1")
         if JobKind.GAP_SCAN in handlers:
@@ -170,6 +179,7 @@ class Scheduler:
         self._holding: set[str] = set()  # plan sources held at the last tick
         self._planners = list(planners)
         self._stopped = stopped
+        self._history_paused = history_paused
         # the built-in gap scan is handled whenever there is a coverage to scan (P11.14)
         handled = {*self._handlers, *((JobKind.GAP_SCAN,) if coverage is not None else ())}
         self._kinds: frozenset[JobKind] | None = frozenset(handled) if only_handled else None
@@ -298,7 +308,11 @@ class Scheduler:
         held: dict[str, bool] = {}  # asked once per dispatch
         paused: set[str] = set()  # held or rate-limited sources: neither lane starts a job
         started = self._dispatch_lane(now, True, held, paused)
-        started += self._dispatch_lane(now, False, held, paused)
+        # P11.55: a paused history import keeps its backfill chunks queued; only the background lane has them
+        history_paused = (
+            frozenset(self._history_paused()) if self._history_paused is not None else frozenset()
+        )
+        started += self._dispatch_lane(now, False, held, paused, history_paused)
         return started
 
     def _room(self, incremental: bool) -> bool:
@@ -307,14 +321,23 @@ class Scheduler:
         return incremental or len(self._background) < self._max_background
 
     def _dispatch_lane(
-        self, now: datetime, incremental: bool, held: dict[str, bool], paused: set[str]
+        self,
+        now: datetime,
+        incremental: bool,
+        held: dict[str, bool],
+        paused: set[str],
+        history_paused: Collection[str] = frozenset(),
     ) -> int:
         started = 0
         closed = set(paused)  # sources whose bucket cannot start a job of this lane now
         while self._room(incremental):
             progressed = False
             batch = self.queue.ready_by_source(
-                now, incremental=incremental, exclude_sources=closed, kinds=self._kinds
+                now,
+                incremental=incremental,
+                exclude_sources=closed,
+                kinds=self._kinds,
+                skip_backfill_of=history_paused,
             )
             batch.sort(key=lambda item: (item[0].priority, item[1], self._served.get(item[0].source_id, -1)))
             for job, _rank in batch:

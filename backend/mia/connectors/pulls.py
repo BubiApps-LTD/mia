@@ -28,7 +28,8 @@ The app is the writer process: its scheduler runs the saved connections' pulls n
   A connector that takes ``transport`` is built with the pulls' transport (tests drive the fake APIs).
 - **Backfill (P11.14).** The first time a connection is planned (it passed its connection test), every
   ``date_window`` stream that is on and declares a history gets its backfill queued once
-  (``JobQueue.enqueue_backfill``: ``[today - backfill_depth_days, today - publication lag]`` in
+  (``JobQueue.enqueue_backfill``: ``[today - depth, today - publication lag]``, where depth is the
+  declared ``backfill_depth_days`` limited by the connection's "History depth" (P11.55), in
   ``max_window_days`` chunks, newest first, at the lowest priority), so the newest days arrive first. A
   connector whose pulls read bound parts (``bound_selector``: RevenueCat projects, GA4 properties) is
   backfilled per part (P11 review r1): nothing is queued while no part is bound (the chunks would only stop
@@ -523,7 +524,9 @@ class ConnectionPulls:
         now = self._clock()
         today = now.date()
         newest = today - timedelta(days=declared.schedule.publication_lag_days)
-        oldest = today - timedelta(days=declared.backfill_depth_days)
+        # P11.55: the connection's history depth limits the declared one
+        depth = self._streams.history(connection_id).depth_for(declared.backfill_depth_days)
+        oldest = today - timedelta(days=depth)
         if oldest > newest:
             return []
         self._queue.enqueue_backfill(
@@ -543,6 +546,10 @@ class ConnectionPulls:
         shipped = self._connectors().get(connection.source) if connection is not None else None
         spec = getattr(shipped, "spec", None)
         return spec.dispatch if isinstance(spec, ConnectorSpec) else CONNECTOR_DISPATCH
+
+    def history_paused(self) -> Callable[[], frozenset[str]]:
+        """The dispatcher's ``history_paused``: connections whose history import is paused (P11.55)."""
+        return self._streams.history_paused
 
     def held(self) -> Callable[[str], bool]:
         """The scheduler's ``held`` predicate: rejected or disconnected connections wait (J-09)."""
