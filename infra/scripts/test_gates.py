@@ -6,6 +6,7 @@ Each gate must catch a deliberate violation and pass the clean case. Run: python
 import hashlib
 import http.server
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -408,9 +409,24 @@ def test_smoke(root):
         code, out, calls = _smoke(root, '', port, TMPDIR=deep)
         assert code == 0 and 'verify:smoke PASS' in out, (code, out, calls)
         browser = [c.split(' ', 2)[2] for c in calls if c.startswith('browser tmpdir ')][-3:]  # this run's
-        assert all(len(t) + len('/org.chromium.Chromium.XXXXXX/SingletonSocket') <= 107
+        assert all(len(t.encode()) + len('/org.chromium.Chromium.XXXXXX/SingletonSocket') <= 107
                                          for t in browser), browser
         assert not any(os.path.lexists(t) for t in browser), browser
+        # P11.65: the limit is in bytes. Under a UTF-8 locale a TMPDIR of two-byte letters is short in
+        # characters but long in bytes, and it still gets the short link.
+        wide = tempfile.mkdtemp(prefix='\u011f' * 30, dir='/tmp')
+        try:
+            run_tmp = wide + '/tmp.XXXXXXXXXX'
+            assert len(run_tmp) + 46 <= 107 < len(run_tmp.encode()) + 46, run_tmp
+            code, out, calls = _smoke(root, '', port, TMPDIR=wide, LC_ALL='C.UTF-8')
+            assert code == 0 and 'verify:smoke PASS' in out, (code, out, calls)
+            browser = [c.split(' ', 2)[2] for c in calls if c.startswith('browser tmpdir ')][-3:]
+            assert len(browser) == 3 and all(
+                len(t.encode()) + len('/org.chromium.Chromium.XXXXXX/SingletonSocket') <= 107
+                for t in browser), browser
+            assert not any(os.path.lexists(t) for t in browser), browser
+        finally:
+            shutil.rmtree(wide, ignore_errors=True)
         with socket.socket() as closed:  # bound but not listening: nothing answers /healthz
             closed.bind(('127.0.0.1', 0))
             code, out, _calls = _smoke(root, '', closed.getsockname()[1])

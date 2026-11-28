@@ -1,6 +1,6 @@
 # Pilot app proposal (P11)
 
-> Last updated: 2026-11-27 — P11.46 (M06, M10, [ADR-0033](../architecture/adr/0033-internal-pilot-first-and-docs-verified-connectors.md)) · Source: blueprint §25 M-06, §28 open question 1 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-11-28 — P11.03, P11.46 (M06, M10, [ADR-0033](../architecture/adr/0033-internal-pilot-first-and-docs-verified-connectors.md)) · Source: blueprint §25 M-06, §28 open question 1 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 The P11 pilot proves v1 on BubiApps' own apps ([core questions](core-questions.md)) before the repo goes public. The product owner confirmed the list in **M06** on 2026-11-04: PX v4, Simple Kashbok and VPN Atlantica (added by the owner). Sources BubiApps has no account for are not part of the pilot ([ADR-0033](../architecture/adr/0033-internal-pilot-first-and-docs-verified-connectors.md)).
 
@@ -25,6 +25,7 @@ To validate the end-to-end flow faster, the owner narrowed the live pilot instal
 - Master key: `~/.config/mia/pilot/mia_master_key` (owned by uid 10001, mode 0400) with an owner-readable copy `mia_master_key.backup` next to it; both stay outside every checkout.
 - Access: tailnet only, `tailscale serve --bg --https=8790 http://127.0.0.1:8790` → `https://mia-pilot.example.ts.net:8790` (HTTPS, S-09). claude.ai and ChatGPT need a public name (M24, P10.07).
 - Restart or upgrade from a checkout of `main`: `MIA_IMAGE=mia:pilot MIA_MASTER_KEY_FILE=~/.config/mia/pilot/mia_master_key docker compose -p mia-pilot -f deploy/compose.yaml up -d --build --wait`.
+- Last redeploy (P11.03): 2026-11-27T21:23Z from the main checkout (`/home/mahir/Documents/mia` at `3e380a3`; the compose label now names that checkout, not a worktree). The start takes a pre-upgrade backup in `/data/backups/`, migrates state 0023 → 0030 and runs the first `lake_maintenance`; the first new generation (755) published 14 minutes after the start. A connection left on `auth_error` by an older version stays held until Test connection passes (P11.66).
 - Agent MCP token (P11.46, [ADR-0039](../architecture/adr/0039-mcp-sync-scope.md)): to query data and trigger `sync_request` without write-proposal rights, issue a token with the `read` and `sync` scopes (tracked for the live pilot as M27).
 
 ## Original proposal (P11.01)

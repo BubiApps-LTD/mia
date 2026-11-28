@@ -5620,7 +5620,8 @@ Annotations: read-only no, destructive no, idempotent yes, open world yes.
 | `repo` | RepoSyncInfo | Repository sync outcome (present for repo mode; null for source mode). |
 | `requests` | array of SourceSyncItem | Per-stream pull request outcomes (present for source mode; null for repo mode). |
 | `published_at` | string | Current published warehouse generation time, UTC (source mode; null when none published). |
-| `poll_with` | string | Suggested sync_status call for the active job IDs (source mode; null when no jobs active). |
+| `poll_with` | string | Suggested sync_status call for the active job IDs (source mode; null when no jobs active or when the token has no read scope, see poll_note). |
+| `poll_note` | string | Why poll_with is null although jobs are active: sync_status needs the read scope, which this token lacks (ADR-0039); null otherwise. |
 
 <details>
 <summary>JSON schemas</summary>
@@ -5977,8 +5978,21 @@ Annotations: read-only no, destructive no, idempotent yes, open world yes.
           }
         ],
         "default": null,
-        "description": "Suggested sync_status call for the active job IDs (source mode; null when no jobs active).",
+        "description": "Suggested sync_status call for the active job IDs (source mode; null when no jobs active or when the token has no read scope, see poll_note).",
         "title": "Poll With"
+      },
+      "poll_note": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Why poll_with is null although jobs are active: sync_status needs the read scope, which this token lacks (ADR-0039); null otherwise.",
+        "title": "Poll Note"
       }
     },
     "required": [

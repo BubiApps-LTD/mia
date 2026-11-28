@@ -44,7 +44,7 @@ from mia import __version__
 from mia.app import create_app
 from mia.connectors.base.spec import ConnectorSpec, load_spec
 from mia.mcp.audit import AuditLog
-from mia.mcp.reader import Caller, ReadService
+from mia.mcp.reader import Caller, ReadError, ReadService
 from mia.mcp.server import build_server
 from mia.mcp.sync_tool import (
     MAX_CALLS_PER_MINUTE,
@@ -224,7 +224,9 @@ async def test_sync_request_queues_manual_pulls_dedupes_and_audits(site: _Site) 
         assert item["waiting_for"] is None
 
     ids = [r["job_id"] for r in data["requests"]]
-    assert data["poll_with"] == f'sync_status(project="{PRJ_A}", job_ids={ids})'
+    # a sync-only token cannot call sync_status (ADR-0039), so it is not pointed at it (P11.64)
+    assert data["poll_with"] is None
+    assert "read scope" in data["poll_note"]
     assert site.publisher.requests == 1
 
     rows = _pull_rows(site.engine, CONN_A)
@@ -648,3 +650,32 @@ async def test_shared_play_connection_error_never_leaks_other_projects_package(s
     reader = ReadService(lambda: site.engine, lambda: None)
     status = reader.sync_status(_caller("tok_a", scopes=("read",), projects=(PRJ_A,)), PRJ_A)
     assert "pkg.b" not in json.dumps(status)
+
+
+# --- poll_with follows the read scope (P11.64) --------------------------------------------------------------
+
+
+async def test_poll_with_only_points_a_read_token_at_sync_status(site: _Site) -> None:
+    # sync-only token: jobs queued, but sync_status would refuse it ("no read scope")
+    sync_only = await _call_tool(
+        site, _caller("tok_sync", scopes=("sync",)), {"project": PRJ_A, "source": CONN_A}
+    )
+    assert not sync_only.is_error
+    data = dict(sync_only.structured_content)
+    assert all(isinstance(r["job_id"], int) for r in data["requests"])
+    assert data["poll_with"] is None
+    assert "read scope" in data["poll_note"]
+    with pytest.raises(ReadError, match="no read scope"):
+        _caller("tok_sync", scopes=("sync",)).require_read()
+
+    # sync+read token: pointed at sync_status with the active job IDs, no note
+    both = await _call_tool(
+        site, _caller("tok_both", scopes=("read", "sync")), {"project": PRJ_A, "source": CONN_A}
+    )
+    assert not both.is_error
+    data2 = dict(both.structured_content)
+    ids = [r["job_id"] for r in data2["requests"]]
+    assert ids
+    assert all(isinstance(i, int) for i in ids)
+    assert data2["poll_with"] == f'sync_status(project="{PRJ_A}", job_ids={ids})'
+    assert data2["poll_note"] is None

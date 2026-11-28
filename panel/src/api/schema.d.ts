@@ -554,6 +554,10 @@ export interface paths {
          * Update Connection
          * @description Change the connection's "Sync every" (1 to 24 hours; ``null`` restores the 3-hour default) and its
          *     history import: pause or resume it, or set how many days back it reaches (P11.55).
+         *
+         *     Every field sent is validated before any is saved, and all are saved in one transaction (P11.63): a
+         *     422 leaves the connection, and its queued history chunks, as they were. A changed depth then drops or
+         *     queues backfill chunks.
          */
         patch: operations["updateConnection"];
         trace?: never;

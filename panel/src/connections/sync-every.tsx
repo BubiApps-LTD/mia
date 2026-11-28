@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SYNC_EVERY_MAX_HOURS, SYNC_EVERY_MIN_HOURS, syncEveryHours } from "@/connections/feeds";
 
-export const SYNC_EVERY_HINT = `How often MIA pulls this connection's feeds, from ${String(SYNC_EVERY_MIN_HOURS)} to ${String(SYNC_EVERY_MAX_HOURS)} hours. A feed the source updates less often is pulled less often.`;
+export const SYNC_EVERY_HINT = `How often MIA pulls this connection's feeds, from ${String(SYNC_EVERY_MIN_HOURS)} to ${String(SYNC_EVERY_MAX_HOURS)} hours. A feed the source updates less often syncs less often.`;
 export const SYNC_EVERY_RANGE_ERROR = `Choose a whole number of hours from ${String(SYNC_EVERY_MIN_HOURS)} to ${String(SYNC_EVERY_MAX_HOURS)}.`;
 
 /**

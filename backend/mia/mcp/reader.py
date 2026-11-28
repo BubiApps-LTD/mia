@@ -41,6 +41,7 @@ from sqlglot import exp
 
 from mia import __version__
 from mia.actions.store import pending_counts
+from mia.connectors.base.scope import NOTHING_BOUND_TEXT
 from mia.mcp.budget import Binding, Page, QueryIdDenied, QueryResult, ResultCache, binding_for
 from mia.mcp.provenance import Caveat, Freshness, build_provenance
 from mia.mcp.sandbox.compiler import Relations, Scope, compile_query, parse_as_of, resolve_scope
@@ -1381,6 +1382,10 @@ class ReadService:
                     continue
                 if r.status in ("queued", "running"):
                     retrying.add((r.source_id, r.stream))
+                elif r.status == "failed" and NOTHING_BOUND_TEXT in (r.error or ""):
+                    # P11.61 (as the panel, P11.51): a pull that stopped only because nothing was bound is a
+                    # binding wait (``will_not_sync``), not a failed feed
+                    continue
                 elif r.status == "failed":
                     e["last_error"] = None if r.error is None else clean_error(str(r.error))
                     e["error_kind"] = r.error_kind

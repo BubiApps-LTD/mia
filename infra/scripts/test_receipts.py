@@ -102,6 +102,159 @@ def test_runlog_history_finds_a_row_moved_by_rotation():
     assert _latest_runlog_stamp(history, 'P12.13') == '2026-11-03T09:02Z', _latest_runlog_stamp(history, 'P12.13')
 
 
+def reopened_but_checked(todo, runlog):
+    """Tasks whose newest RUNLOG row is REOPENED but whose TODO box is still checked."""
+    latest = {}
+    for line in runlog.splitlines():
+        cells = [c.strip() for c in line.strip().strip('|').split('|')]
+        if len(cells) > 3 and re.fullmatch(r'P\d+\.\d+', cells[2]):
+            latest[cells[2]] = cells[3]
+    checked = set(re.findall(r'^- \[x\][^*]*\*\*(P\d+\.\d+) ', todo, re.M))
+    return sorted(t for t, status in latest.items() if status.startswith('REOPENED') and t in checked)
+
+
+def test_a_reopened_task_is_not_checked():
+    # P11.03 review regression: the box stayed [x] although two of the task's four acceptance checks were only
+    # moved to new tasks; the correction row reopens it and the box must follow
+    problems = reopened_but_checked(_read('TODO.md'), _runlog_history(ROOT))
+    assert not problems, f'reopened in RUNLOG but checked in TODO: {problems}'
+
+
+def test_reopened_check_catches_a_checked_box():
+    head = '| UTC | Session | Task | Result | Handoff |\n|---|---|---|---|---|\n'
+    runlog = head + '| t1 | s | P9.01 | DONE | x |\n| t2 | s | P9.01 | REOPENED | x |\n| t3 | s | P9.02 | DONE | x |\n'
+    todo = '- [x] \u26d3P8.01 **P9.01 \u2014 a.**\n- [x] **P9.02 \u2014 b.**\n'
+    assert reopened_but_checked(todo, runlog) == ['P9.01'], reopened_but_checked(todo, runlog)
+    assert reopened_but_checked(todo.replace('[x] \u26d3', '[ ] \u26d3'), runlog) == []
+
+
+def checked_before_dependency(todo, archive=''):
+    """Checked tasks whose inline \u26d3 dependency is still an open box (archived tasks count as done)."""
+    box = re.compile(r'^- \[(.)\]\s*(?:\u26d3([P\d.,\s]+?)\s*)?\*\*(P\d+\.\d+) ', re.M)
+    state = {m.group(3): m.group(1) for m in box.finditer(archive)}
+    tasks = list(box.finditer(todo))
+    state.update({m.group(3): m.group(1) for m in tasks})
+    problems = []
+    for m in tasks:
+        if m.group(1) == 'x' and m.group(2):
+            for dep in re.findall(r'P\d+\.\d+', m.group(2)):
+                if state.get(dep, 'x') != 'x':
+                    problems.append(f'{m.group(3)} is checked but its dependency {dep} is open')
+    return problems
+
+
+def test_a_task_is_not_checked_before_its_dependency():
+    # P11.07 review regression: P11.07 (\u26d3P11.03) was checked one commit after P11.03 was reopened
+    archive_path = os.path.join(ROOT, 'docs', 'todo', 'archive.md')
+    archive = open(archive_path, encoding='utf-8').read() if os.path.exists(archive_path) else ''
+    problems = checked_before_dependency(_read('TODO.md'), archive)
+    assert not problems, problems
+
+
+def test_dependency_check_catches_a_checked_task_with_an_open_dependency():
+    todo = ('- [ ] **P9.01 \u2014 a.**\n- [x] \u26d3P9.01 **P9.02 \u2014 b.**\n'
+            '- [x] \u26d3P1.01,P9.03 **P9.04 \u2014 c.**\n- [x] **P9.03 \u2014 d.**\n')
+    archive = '- [x] **P1.01 \u2014 e.**\n'
+    assert checked_before_dependency(todo, archive) == ['P9.02 is checked but its dependency P9.01 is open'], \
+        checked_before_dependency(todo, archive)
+    assert checked_before_dependency(todo.replace('- [ ] **P9.01', '- [x] **P9.01'), archive) == []
+
+
+# Rows committed up to b414bf1 (2026-11-27T21:45:50Z) keep their wrong stamps (append-only, corrected by later rows)
+RUNLOG_STAMP_RATCHET = 1795815950
+# Later wrong rows stay too, but only by name and only while a correction row for them exists (see the test below)
+CORRECTED_RUNLOG_ROWS = {('P11.64', '2026-11-28T22:24Z')}
+
+
+def runlog_rows_stamped_after_commit(blame_porcelain, since=RUNLOG_STAMP_RATCHET, corrected=CORRECTED_RUNLOG_ROWS):
+    """RUNLOG rows whose UTC stamp is later than the commit that added them (local time written as UTC)."""
+    import datetime
+    problems, committed = [], None
+    for line in blame_porcelain.splitlines():
+        if line.startswith('committer-time '):
+            committed = int(line.split()[1])
+        elif line.startswith('\t') and committed is not None:
+            m = re.match(r'\| (\d{4}-\d{2}-\d{2}T\d{2}:\d{2})Z? \|', line[1:])
+            if m and committed > since:
+                stamp = datetime.datetime.strptime(m.group(1), '%Y-%m-%dT%H:%M').replace(
+                    tzinfo=datetime.timezone.utc).timestamp()
+                cells = [c.strip() for c in line[1:].strip().strip('|').split('|')]
+                if stamp > committed + 60 and (cells[2], m.group(1) + 'Z') not in corrected:
+                    when = datetime.datetime.fromtimestamp(committed, datetime.timezone.utc).strftime('%Y-%m-%dT%H:%MZ')
+                    problems.append(f'{cells[2]} row stamped {m.group(1)}Z after its commit at {when}')
+    return problems
+
+
+def test_runlog_rows_are_not_stamped_after_their_commit():
+    # P11.07 review regression: the row said 2026-11-28T01:10Z, its commit was 2026-11-27T21:45:50Z (+03 as UTC)
+    import subprocess
+    try:
+        out = subprocess.run(['git', '-C', ROOT, 'blame', '--line-porcelain', 'RUNLOG.md'],
+                             capture_output=True, text=True, check=True).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return  # no git history (release tarball): nothing to compare against
+    problems = runlog_rows_stamped_after_commit(out)
+    assert not problems, problems
+
+
+def test_runlog_stamp_check_catches_local_time_written_as_utc():
+    blame = ('abc 1 1 1\ncommitter-time 1795815950\n\t| 2026-11-28T01:10Z | s | P11.07 | DONE |\n'
+             'abd 2 2 1\ncommitter-time 1795815950\n\t| 2026-11-27T21:45Z | s | P11.03 | DONE |\n')
+    assert runlog_rows_stamped_after_commit(blame, since=0) == [
+        'P11.07 row stamped 2026-11-28T01:10Z after its commit at 2026-11-27T21:45Z'], \
+        runlog_rows_stamped_after_commit(blame, since=0)
+    assert runlog_rows_stamped_after_commit(blame) == []
+
+
+def test_runlog_stamp_check_exempts_only_a_named_corrected_row():
+    blame = ('abc 1 1 1\ncommitter-time 1795818458\n\t| 2026-11-28T22:24Z | s | P11.64 | DONE |\n'
+             'abd 2 2 1\ncommitter-time 1795818458\n\t| 2026-11-28T22:25Z | s | P11.64 | DONE |\n')
+    assert runlog_rows_stamped_after_commit(blame) == [
+        'P11.64 row stamped 2026-11-28T22:25Z after its commit at 2026-11-27T22:27Z'], \
+        runlog_rows_stamped_after_commit(blame)
+
+
+def uncorrected_exemptions(runlog, corrected=None):
+    """Exempted late rows (``CORRECTED_RUNLOG_ROWS``) missing from ``runlog``, or without a correction row."""
+    problems = []
+    for task, stamp in sorted(CORRECTED_RUNLOG_ROWS if corrected is None else corrected):
+        if f'| {stamp} |' not in runlog or f'| {task} |' not in runlog:
+            problems.append(f'exempted row {task} {stamp} is not in the RUNLOG history')
+        elif not re.search(rf'\| {re.escape(task)} \| \w+ \| Correction of the {re.escape(task)} \w+ row '
+                           rf'\(stamped {re.escape(stamp)}', runlog):
+            problems.append(f'no correction row for {task} {stamp}')
+    return problems
+
+
+def test_every_exempted_runlog_row_has_a_correction_row():
+    # P11.64 review regression: the DONE row said 2026-11-28T22:24Z, its commit 7db6475 is 2026-11-27T22:27:38Z.
+    # The rows are looked up in the whole history: rotation moves them to docs/run-log/ (P11 review r1)
+    problems = uncorrected_exemptions(_runlog_history(ROOT))
+    assert not problems, problems
+
+
+def test_exempted_row_check_survives_runlog_rotation():
+    # P11 review r1 regression: `doc_budget.py --rotate-runlog` moved the P11.64 DONE row and its correction to
+    # docs/run-log/2026-11.md and the check, reading RUNLOG.md only, reported the exempted row as missing
+    import shutil
+    import tempfile
+    from doc_budget import rotate_runlog
+    with tempfile.TemporaryDirectory() as root:
+        shutil.copy(os.path.join(ROOT, 'RUNLOG.md'), os.path.join(root, 'RUNLOG.md'))
+        archive = os.path.join(ROOT, 'docs', 'run-log')
+        if os.path.isdir(archive):
+            shutil.copytree(archive, os.path.join(root, 'docs', 'run-log'))
+        with open(os.path.join(root, 'RUNLOG.md'), 'a', encoding='utf-8') as f:
+            for n in range(40):  # newer rows push the P11.64 rows out of the kept window
+                f.write(f'| 2026-12-01T00:{n:02d}Z | s | P99.{n:02d} | DONE | {"x" * 900} |\n')
+        assert rotate_runlog(root, 30) > 0
+        history = _runlog_history(root)
+        with open(os.path.join(root, 'RUNLOG.md'), encoding='utf-8') as f:
+            assert 'Correction of the P11.64' not in f.read()
+    assert uncorrected_exemptions(history) == [], uncorrected_exemptions(history)
+    assert uncorrected_exemptions('') == ['exempted row P11.64 2026-11-28T22:24Z is not in the RUNLOG history']
+
+
 def test_recording_runlog_row_is_not_stamped_before_the_session():
     transcript = _read('site/recordings/demo-session.json')
     session = max(re.findall(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}', transcript))

@@ -367,6 +367,45 @@ def test_history_import_is_paused_and_its_depth_validated_and_applied(client: Te
     assert min(s for s in starts if s is not None) == today - timedelta(days=1095)  # queued again
 
 
+def test_a_refused_update_leaves_the_connection_unchanged(client: TestClient) -> None:
+    """P11.63: every field of PATCH /api/connections/{id} is validated before any is saved, so a 422
+    leaves the history controls, the queued chunks and "Sync every" as they were."""
+    path = "/api/connections/conn-ex"
+    engine = client.app.state.state_engine  # type: ignore[attr-defined]
+    store = ConnectionStreamStore(engine)
+    queue = JobQueue(engine)
+    today = datetime.now(UTC).date()
+    queue.enqueue_backfill(
+        "conn-ex",
+        "insights_daily_country",
+        oldest=today - timedelta(days=1095),
+        newest=today,
+        max_window_days=30,
+        now=datetime.now(UTC),
+    )
+
+    def state() -> tuple[object, ...]:
+        jobs = [(j.job_id, j.window_start, j.window_end) for j in queue.jobs(source_id="conn-ex")]
+        return store.history("conn-ex"), store.sync_every("conn-ex"), jobs
+
+    before = state()
+    refused = (
+        {"history_paused": True, "sync_every": "48h"},  # out of range
+        {"history_paused": True, "sync_every": "soon"},  # unparsable
+        {"history_depth_days": 90, "sync_every": "30m"},  # depth valid, schedule below 1 hour
+        {"sync_every": "6h", "history_depth_days": 5000},  # schedule valid, depth too deep
+        {"sync_every": "6h", "history_paused": True, "history_depth_days": 0},
+    )
+    for body in refused:
+        assert _patch(client, path, body).status_code == 422, body
+        assert state() == before, body
+
+    saved = _patch(client, path, {"history_paused": True, "history_depth_days": 90, "sync_every": "6h"})
+    assert saved.status_code == 200
+    shown = saved.json()["connection"]
+    assert (shown["history_paused"], shown["history_depth_days"], shown["sync_every"]) == (True, 90, "6h")
+
+
 def test_backfill_progress_last_success_and_recent_errors(client: TestClient) -> None:
     engine = client.app.state.state_engine  # type: ignore[attr-defined]
     queue = JobQueue(engine)

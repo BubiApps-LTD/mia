@@ -323,18 +323,47 @@ class ConnectionStreamStore:
 
     def set_sync_every(self, connection_id: str, every: timedelta | None) -> timedelta:
         """Save the connection's "Sync every" (1 to 24 hours); ``None`` goes back to the default."""
-        if every is not None and not SYNC_EVERY_MIN <= every <= SYNC_EVERY_MAX:
+        self.update_settings(connection_id, max_depth_days=0, sync_every=every, sync_every_sent=True)
+        return every if every is not None else DEFAULT_SYNC_EVERY
+
+    def update_settings(
+        self,
+        connection_id: str,
+        *,
+        max_depth_days: int,
+        sync_every: timedelta | None = None,
+        sync_every_sent: bool = False,
+        paused: bool | None = None,
+        depth_days: int | None = None,
+        reset_depth: bool = False,
+    ) -> HistorySettings:
+        """Change "Sync every" (when ``sync_every_sent``; ``None`` is the default) and the history controls
+        (``set_history``) together: every value is validated before any is saved, and all are saved in one
+        transaction (P11.63), so a refused change leaves the connection as it was."""
+        if sync_every_sent and sync_every is not None and not SYNC_EVERY_MIN <= sync_every <= SYNC_EVERY_MAX:
             low, high = (int(b.total_seconds()) // 3600 for b in (SYNC_EVERY_MIN, SYNC_EVERY_MAX))
             raise ProjectModelError(f"Sync every must be between {low} and {high} hours")
-        with self._engine.begin() as conn:
-            result = conn.execute(
-                connections.update()
-                .where(connections.c.connection_id == connection_id)
-                .values(sync_every_seconds=int(every.total_seconds()) if every is not None else None)
-            )
-            if result.rowcount == 0:
-                raise ProjectNotFoundError(f"connection {connection_id} does not exist")
-        return every if every is not None else DEFAULT_SYNC_EVERY
+        if depth_days is not None and not reset_depth and not 1 <= depth_days <= max_depth_days:
+            if max_depth_days < 1:
+                raise ProjectModelError("this source imports no history, so its depth cannot be set")
+            raise ProjectModelError(f"History depth must be between 1 and {max_depth_days} days")
+        values: dict[str, object] = {}
+        if sync_every_sent:
+            values["sync_every_seconds"] = int(sync_every.total_seconds()) if sync_every is not None else None
+        if paused is not None:
+            values["history_paused"] = int(paused)
+        if reset_depth:
+            values["history_depth_days"] = None
+        elif depth_days is not None:
+            values["history_depth_days"] = depth_days
+        if values:
+            with self._engine.begin() as conn:
+                result = conn.execute(
+                    connections.update().where(connections.c.connection_id == connection_id).values(values)
+                )
+                if result.rowcount == 0:
+                    raise ProjectNotFoundError(f"connection {connection_id} does not exist")
+        return self.history(connection_id)
 
     def history(self, connection_id: str) -> HistorySettings:
         """The connection's history import controls (P11.55); the defaults for an unknown connection."""
@@ -367,25 +396,13 @@ class ConnectionStreamStore:
     ) -> HistorySettings:
         """Change the given history controls (P11.55). ``depth_days`` is 1 to ``max_depth_days`` (the
         connector's deepest declared history); ``reset_depth`` goes back to the declared depth."""
-        if depth_days is not None and not reset_depth and not 1 <= depth_days <= max_depth_days:
-            if max_depth_days < 1:
-                raise ProjectModelError("this source imports no history, so its depth cannot be set")
-            raise ProjectModelError(f"History depth must be between 1 and {max_depth_days} days")
-        values: dict[str, object] = {}
-        if paused is not None:
-            values["history_paused"] = int(paused)
-        if reset_depth:
-            values["history_depth_days"] = None
-        elif depth_days is not None:
-            values["history_depth_days"] = depth_days
-        if values:
-            with self._engine.begin() as conn:
-                result = conn.execute(
-                    connections.update().where(connections.c.connection_id == connection_id).values(values)
-                )
-                if result.rowcount == 0:
-                    raise ProjectNotFoundError(f"connection {connection_id} does not exist")
-        return self.history(connection_id)
+        return self.update_settings(
+            connection_id,
+            max_depth_days=max_depth_days,
+            paused=paused,
+            depth_days=depth_days,
+            reset_depth=reset_depth,
+        )
 
     def set_stream(
         self,

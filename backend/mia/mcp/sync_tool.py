@@ -46,7 +46,7 @@ from sqlalchemy import Engine, or_, select
 from mia import __version__
 from mia.connectors.base.spec import ConnectorSpec
 from mia.mcp.read_tools import Project, UntrustedFields
-from mia.mcp.reader import PORTFOLIO, Caller, ReadError
+from mia.mcp.reader import PORTFOLIO, READ_SCOPE, Caller, ReadError
 from mia.mcp.untrusted import escape, field_mark, scrub_foreign_parts
 from mia.repos import RepoSync, RepoSyncError
 from mia.scheduler.manual import SyncRefused, prepare_connection, request_pulls
@@ -146,7 +146,15 @@ class SyncRequestResult(BaseModel):
     poll_with: str | None = Field(
         default=None,
         description=(
-            "Suggested sync_status call for the active job IDs (source mode; null when no jobs active)."
+            "Suggested sync_status call for the active job IDs (source mode; null when no jobs active "
+            "or when the token has no read scope, see poll_note)."
+        ),
+    )
+    poll_note: str | None = Field(
+        default=None,
+        description=(
+            "Why poll_with is null although jobs are active: sync_status needs the read scope, which this "
+            "token lacks (ADR-0039); null otherwise."
         ),
     )
 
@@ -572,7 +580,17 @@ class SyncRequestService:
             if gen is not None
             else "no published warehouse generation yet"
         )
-        poll_with = f'sync_status(project="{project_id}", job_ids={active_ids})' if active_ids else None
+        poll_with: str | None = None
+        poll_note: str | None = None
+        if active_ids:
+            if READ_SCOPE in caller.scopes:
+                poll_with = f'sync_status(project="{project_id}", job_ids={active_ids})'
+            else:
+                # sync (or propose) gives no read access (ADR-0039): sync_status would refuse this token.
+                poll_note = (
+                    "polling needs the read scope: sync_status refuses this token; ask for a token with "
+                    "read, or check the jobs in the panel"
+                )
         return {
             "provenance": (
                 f"provenance: MIA's job queue (state.sqlite) for connection {conn.connection_id} "
@@ -583,6 +601,7 @@ class SyncRequestService:
             "requests": ordered,
             "published_at": published_at,
             "poll_with": poll_with,
+            "poll_note": poll_note,
         }
 
 
@@ -608,6 +627,7 @@ def result(record: RepoSyncRecord) -> dict[str, Any]:
         "requests": None,
         "published_at": None,
         "poll_with": None,
+        "poll_note": None,
     }
 
 
