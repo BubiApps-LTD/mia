@@ -107,6 +107,7 @@ Pilot server on this machine (compose project `mia-pilot`, key in `~/.config/mia
   - friction is recorded per step.
 - **Acceptance:** the checks above recorded in the RUNLOG row with numbers and times; open problems become TODO tasks.
 - **Status (reopened 2026-11-27T21:45Z):** redeployed at 21:23Z and check 1 passed (gen 755 at 21:37:29Z). Still to verify, read-only, after 2026-11-28T01:00Z and once P11.66 clears Play's stale `auth_error`: `analytics_downloads_daily`/`analytics_engagement_daily` finish `done` via the S3 segment host; each bound connection is pulled at its Sync every interval; the ASC backfill (1,050 queued at 21:38Z) and the Play backfill drain; the next `lake_maintenance` releases replaced files (the 21:25Z run deferred release over the old container's rebuild tmp). These checks were briefly split out as P11.67 and are folded back here.
+- **Result (closed 2026-12-03):** ASC `analytics_*` `done` every night from 2026-11-28 (148 pulls each in gen 984); the ASC, GA4 and Google Ads backfills drained (ASC 1,470 done, 1 failed); every bound stream kept its interval (3 h, 6 h, 24 h) from 2026-11-29; no superseded lake file left on disk; a second redeploy (20:05Z, `8b9f2c2`) cleared Play's stale `auth_error` (P11.66) and Play's pulls and backfill reached gen 983. Open problems: P11.71 (suspended Play app), P11.72 (ASC report not UTF-8).
 - **Touches:** U-06, ADR-0033. Docs: `docs/product/pilot-apps.md` (pilot server), `docs/operations/deployment.md` if the redeploy steps change.
 - Source: P11 pilot plan; redeploy step from the pilot sync investigation 2026-11-27 (owner report).
 
@@ -621,3 +622,11 @@ Found by the P11.40 audit (optional at the connection test, non-optional at pull
 - **Acceptance:** fake-API tests: a 403 on finance reports, on customer reviews and on an App Manager read each leaves the connection `active`; one app's 403 writes the other apps.
 - **Touches:** J-09, U-09, T-07. Docs: `docs/connectors/app-store-connect.md`.
 - Source: P11.40 audit (2026-11-27).
+
+## P11.71 — An unreadable Play app stops no stream.
+
+On the pilot (2026-12-03 redeploy) the Play service account lists 17 apps, one of them suspended (`com.example.otherapp`): every `releases` pull stops with an optional 403 "The app is suspended" and every `voided_purchases` pull with a 404 "No application was found", so `releases` is never published for the whole account (a snapshot that skipped an app is written `complete = false`) and `voided_purchases` retries and stops each run, keeping "Needs attention" on the connection. Decide from Google's answer (suspended / not found) that the app is out of reach, read the other apps as complete and name the unreachable app once; regression test with a fake account holding one suspended and one removed app. Source: P11.03.
+
+## P11.72 — Non-UTF-8 ASC report day.
+
+On the pilot the App Store Connect `subscription_event_daily` report for 2026-06-09 fails with `BadResponse: … the report is not UTF-8 text` in its backfill (2026-11-27T22:30Z) and in every nightly gap fill since (2026-11-28 … 2026-12-03, `transient_exhausted`), so the day stays a gap and the connection shows a failure daily. Find the report's real encoding or shape (the redacted fixture via `mia dev record`), read it or record it once as a permanent per-day gap instead of a nightly retry; regression test with that fixture. Source: P11.03.
