@@ -117,23 +117,15 @@ def compare(expected: Mapping[str, Any], live: Mapping[str, Any]) -> tuple[list[
 
 
 def changed_held(action: ActionRecord, live: Mapping[str, Any]) -> tuple[list[str], list[str]]:
-    """(changed fields that hold their proposed value, changed fields that differ from ``after``).
+    """(changed fields that hold their proposed value, fields of ``after`` that differ from it).
 
-    Only a field whose proposed value differs from its value before decides the outcome. An unchanged
+    Only a field whose proposed value differs from its value before can count as applied: an unchanged
     field kept in ``after`` (a routing or strategy dependency such as the budget resource) holds whether
-    or not anything was applied, and a later move of it was not MIA's change, so it is never applied
-    nor not applied (``unchanged_moved`` names it)."""
+    or not anything was applied. It still counts against ``applied`` when its live value moved: the
+    changed values were then read through another resource or strategy (a campaign moved to another
+    budget of the same amount), so the read-back does not confirm them on the entity MIA wrote to."""
     matching, differing = compare(action.after, live)
-    return [f for f in matching if _changed(action, f)], [f for f in differing if _changed(action, f)]
-
-
-def unchanged_moved(action: ActionRecord, live: Mapping[str, Any]) -> list[str]:
-    """Unchanged fields of ``after`` whose live value no longer equals it (reported, never decisive)."""
-    return [f for f in compare(action.after, live)[1] if not _changed(action, f)]
-
-
-def _changed(action: ActionRecord, field: str) -> bool:
-    return bool(action.before.get(field) != action.after[field])
+    return [f for f in matching if action.before.get(f) != action.after[f]], differing
 
 
 def _write_lock(conn: SAConnection) -> None:
@@ -592,10 +584,8 @@ class ApprovalService:
     def _verdict(action: ActionRecord, live: LiveEntity, prefix: str) -> tuple[str, str]:
         matching, differing = changed_held(action, live.fields)
         when = iso(live.read_at)
-        moved = unchanged_moved(action, live.fields)
-        aside = f" (unchanged {', '.join(moved)} now differs)" if moved else ""
         if not differing:
-            return f"{prefix}applied", f"read-back at {when} matches every changed field{aside}"
+            return f"{prefix}applied", f"read-back at {when} matches every changed field"
         if matching:
             return (
                 f"{prefix}partially_applied",
