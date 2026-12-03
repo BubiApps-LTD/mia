@@ -78,6 +78,50 @@ def test_runlog_row_check_catches_a_truncated_row():
         runlog_row_problems(runlog)
 
 
+
+def k1_without_result(runlog):
+    """RUNLOG rows whose Verification cell names K1 without PASS/FAIL/NOT RUN in that clause, unless a later
+    correction row of the same task names the row's stamp (rows are append-only)."""
+    header, rows, problems = None, [], []
+    for line in runlog.splitlines():
+        if not line.startswith('|') or line.startswith('|---'):
+            continue
+        cells = [c.strip() for c in line.strip().strip('|').split('|')]
+        if header is None:
+            header = cells
+        elif len(cells) == len(header):
+            rows.append(cells)
+    if not header or 'Verification' not in header or 'Summary' not in header:
+        return problems
+    verification, summary = header.index('Verification'), header.index('Summary')
+    for n, cells in enumerate(rows):
+        clauses = re.split(r';\s*', cells[verification])
+        if not any(re.search(r'\bK1\b', c) and not re.search(r'\b(PASS|FAIL|NOT RUN)\b', c) for c in clauses):
+            continue
+        if any(later[2] == cells[2] and later[summary].startswith(f'Correction of the {cells[2]} ')
+               and cells[0] in later[summary] for later in rows[n + 1:]):
+            continue
+        problems.append(f'{cells[2]} row {cells[0]} names K1 without a result')
+    return problems
+
+
+def test_every_runlog_k1_names_its_result():
+    # P11.05 review regression: the reopen row's Verification said "K1 `gate verify:task`" with no PASS/FAIL
+    problems = k1_without_result(_read('RUNLOG.md'))
+    assert not problems, problems
+
+
+def test_k1_result_check_catches_a_bare_k1():
+    runlog = ('| UTC | Session | Task | Result | Summary | Verification | Handoff |\n|---|---|---|---|---|---|---|\n'
+              '| t1 | s | P9.01 | DONE | a | x PASS; K1 `gate verify:task` | Next: P9.02 |\n'
+              '| t2 | s | P9.02 | DONE | b | K1 `gate verify:task` PASS; verify:smoke NOT RUN (phase end) | Next: P9.03 |\n'
+              '| t3 | s | P9.03 | DONE | c | K1 `gate verify:task` | Next: P9.04 |\n')
+    assert k1_without_result(runlog) == ['P9.01 row t1 names K1 without a result',
+                                         'P9.03 row t3 names K1 without a result'], k1_without_result(runlog)
+    corrected = runlog + ('| t4 | s | P9.01 | DONE | Correction of the P9.01 DONE row (stamped t1): K1 PASS '
+                          '| K1 `gate verify:task` PASS | Next: P9.02 |\n')
+    assert k1_without_result(corrected) == ['P9.03 row t3 names K1 without a result'], k1_without_result(corrected)
+
 def _latest_runlog_stamp(runlog, task):
     stamp = None
     for line in runlog.splitlines():
