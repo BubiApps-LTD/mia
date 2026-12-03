@@ -37,6 +37,17 @@ def test_summary_check_catches_a_checked_task_left_in_the_ready_list():
     assert summary_problems(todo) == ['P4: P4.19 is listed as ready but checked'], summary_problems(todo)
 
 
+def test_summary_check_catches_a_checked_task_in_the_leading_open_list():
+    # P11.07 regression: the task commit checked P11.07 but the P11 row still named it in its leading open list
+    # ("P11.59, P11.07 (reopened; ...), P11.08; P11.05 \u23f8M28; ... done"); later segments are not the open list
+    todo = ('## Status summary\n| Phase | Status | Theme | Next open task |\n|---|---|---|---|\n'
+            '| P11 | IN_PROGRESS | x | P11.59, P11.07 (reopened; re-verify), P11.08; P11.05 \u23f8M28; '
+            'P11.01\u2013P11.03, P11.10 done |\n\n## Tasks\n'
+            '- [ ] **P11.59 \u2014 a.**\n- [x] **P11.07 \u2014 b.**\n- [ ] **P11.08 \u2014 c.**\n'
+            '- [ ] **P11.05 \u2014 d.**\n- [x] **P11.10 \u2014 e.**\n')
+    assert summary_problems(todo) == ['P11: P11.07 is listed as open but checked'], summary_problems(todo)
+
+
 def runlog_row_problems(runlog):
     """Every RUNLOG row has as many cells as the header and a non-empty Handoff cell."""
     width, problems = None, []
@@ -66,6 +77,50 @@ def test_runlog_row_check_catches_a_truncated_row():
     assert runlog_row_problems(runlog) == ['line 4: 3 cells, header has 5', 'line 5: empty Handoff cell'], \
         runlog_row_problems(runlog)
 
+
+
+def k1_without_result(runlog):
+    """RUNLOG rows whose Verification cell names K1 without PASS/FAIL/NOT RUN in that clause, unless a later
+    correction row of the same task names the row's stamp (rows are append-only)."""
+    header, rows, problems = None, [], []
+    for line in runlog.splitlines():
+        if not line.startswith('|') or line.startswith('|---'):
+            continue
+        cells = [c.strip() for c in line.strip().strip('|').split('|')]
+        if header is None:
+            header = cells
+        elif len(cells) == len(header):
+            rows.append(cells)
+    if not header or 'Verification' not in header or 'Summary' not in header:
+        return problems
+    verification, summary = header.index('Verification'), header.index('Summary')
+    for n, cells in enumerate(rows):
+        clauses = re.split(r';\s*', cells[verification])
+        if not any(re.search(r'\bK1\b', c) and not re.search(r'\b(PASS|FAIL|NOT RUN)\b', c) for c in clauses):
+            continue
+        if any(later[2] == cells[2] and later[summary].startswith(f'Correction of the {cells[2]} ')
+               and cells[0] in later[summary] for later in rows[n + 1:]):
+            continue
+        problems.append(f'{cells[2]} row {cells[0]} names K1 without a result')
+    return problems
+
+
+def test_every_runlog_k1_names_its_result():
+    # P11.05 review regression: the reopen row's Verification said "K1 `gate verify:task`" with no PASS/FAIL
+    problems = k1_without_result(_read('RUNLOG.md'))
+    assert not problems, problems
+
+
+def test_k1_result_check_catches_a_bare_k1():
+    runlog = ('| UTC | Session | Task | Result | Summary | Verification | Handoff |\n|---|---|---|---|---|---|---|\n'
+              '| t1 | s | P9.01 | DONE | a | x PASS; K1 `gate verify:task` | Next: P9.02 |\n'
+              '| t2 | s | P9.02 | DONE | b | K1 `gate verify:task` PASS; verify:smoke NOT RUN (phase end) | Next: P9.03 |\n'
+              '| t3 | s | P9.03 | DONE | c | K1 `gate verify:task` | Next: P9.04 |\n')
+    assert k1_without_result(runlog) == ['P9.01 row t1 names K1 without a result',
+                                         'P9.03 row t3 names K1 without a result'], k1_without_result(runlog)
+    corrected = runlog + ('| t4 | s | P9.01 | DONE | Correction of the P9.01 DONE row (stamped t1): K1 PASS '
+                          '| K1 `gate verify:task` PASS | Next: P9.02 |\n')
+    assert k1_without_result(corrected) == ['P9.03 row t3 names K1 without a result'], k1_without_result(corrected)
 
 def _latest_runlog_stamp(runlog, task):
     stamp = None
@@ -160,11 +215,42 @@ def test_dependency_check_catches_a_checked_task_with_an_open_dependency():
     assert checked_before_dependency(todo.replace('- [ ] **P9.01', '- [x] **P9.01'), archive) == []
 
 
+def checked_with_blocked_remainder(todo):
+    """Checked tasks whose own unmet scope was handed to a blocked follow-up: an open task that waits on a
+    manual item (⏸), depends on the checked task (⛓) and names it as its source (Kaynak)."""
+    box = re.compile(r'^- \[(.)\]\s*(⏸\S+\s*)?(?:⛓([P\d.,\s]+?)\s*)?\*\*(P\d+\.\d+) (.*)$', re.M)
+    state = {m.group(4): m.group(1) for m in box.finditer(todo)}
+    problems = []
+    for m in box.finditer(todo):
+        if m.group(1) != ' ' or not m.group(2) or not m.group(3):
+            continue
+        source = re.search(r'Kaynak: (P\d+\.\d+)', m.group(5))
+        if source and source.group(1) in re.findall(r'P\d+\.\d+', m.group(3)) and state.get(source.group(1)) == 'x':
+            problems.append(f'{source.group(1)} is checked but its remainder {m.group(4)} waits on a manual item')
+    return problems
+
+
+def test_a_checked_task_does_not_leave_its_remainder_blocked():
+    # P11.05 review regression: P11.05 was checked although Q-01…Q-03 and Q-05 were only moved to P11.74
+    # (⏸M28 ⛓P11.05, Kaynak: P11.05); the task is reopened with the blocker and the follow-up folded back
+    problems = checked_with_blocked_remainder(_read('TODO.md'))
+    assert not problems, problems
+
+
+def test_blocked_remainder_check_catches_a_split_task():
+    todo = ('- [x] **P9.01 — a.**\n- [ ] ⏸M01 ⛓P9.01 **P9.02 — b.** Kaynak: P9.01.\n'
+            '- [ ] ⏸M02 ⛓P9.01 **P9.03 — c.** Kaynak: P8.01.\n- [ ] ⛓P9.01 **P9.04 — d.** Kaynak: P9.01.\n')
+    assert checked_with_blocked_remainder(todo) == ['P9.01 is checked but its remainder P9.02 waits on a manual item'], \
+        checked_with_blocked_remainder(todo)
+    assert checked_with_blocked_remainder(todo.replace('- [x] **P9.01', '- [ ] ⏸M01 **P9.01')) == []
+
+
 # Rows committed up to b414bf1 (2026-11-27T21:45:50Z) keep their wrong stamps (append-only, corrected by later rows)
 RUNLOG_STAMP_RATCHET = 1795815950
 # Later wrong rows stay too, but only by name and only while a correction row for them exists (see the test below)
 CORRECTED_RUNLOG_ROWS = {('P11.64', '2026-11-28T22:24Z'), ('P11.66', '2026-12-03T18:58Z'),
-                         ('P11.68', '2026-12-03T19:40Z'), ('P11.69', '2026-12-03T19:55Z')}
+                         ('P11.68', '2026-12-03T19:40Z'), ('P11.69', '2026-12-03T19:55Z'),
+                         ('P11.08', '2026-12-03T21:10Z')}
 
 
 def runlog_rows_stamped_after_commit(blame_porcelain, since=RUNLOG_STAMP_RATCHET, corrected=CORRECTED_RUNLOG_ROWS):

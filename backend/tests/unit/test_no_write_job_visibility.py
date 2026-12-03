@@ -363,3 +363,90 @@ def test_a_stop_between_the_publish_record_and_the_deferred_marks_does_not_stran
     status, stream = _sync_status(engine, clock, job.job_id)
     assert (status["published_generation"], status["visible"]) == (published.n, True)
     assert stream["pending_publish"] is False
+
+
+def _old_version_folder_with_an_unmarked_deferral(
+    engine: Engine, data_dir: Path, clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> tuple[Job, int]:
+    """A data folder the version before P11.69 left: its publish activated a generation and cleared the dirty
+    flag, then the process stopped before the deferred job was marked; that version wrote no
+    ``warehouse.published_marks``. Returns the job and the published generation."""
+    import mia.warehouse.publisher as publisher_module
+    from mia.state.settings import get_setting, set_setting
+
+    Publisher(Refreshes(clock), data_dir / "lake", clock=clock).publish(engine)
+    clock.now += timedelta(minutes=1)
+    mark_dirty(engine, clock(), clock())  # the earlier run's lake write, not published yet
+    queue = JobQueue(engine)
+    queue.enqueue(JobKind.BACKFILL, CONNECTION, STREAM, priority=Priority.BACKFILL, now=clock())
+    [job] = queue.ready(clock())
+    assert queue.claim(job.job_id, clock())
+    assert mark_job_published_now(engine, job.job_id) is None  # deferred: the lake is dirty
+
+    inner = Refreshes(clock)
+
+    def refresh_while_the_job_completes(engine: Engine) -> int:
+        clock.now += timedelta(seconds=1)
+        queue.complete(job.job_id, clock())
+        return inner(engine)
+
+    def stop(*_args: object, **_kwargs: object) -> int:
+        raise _ProcessStopped
+
+    real_mark_deferred = publisher_module.mark_deferred_jobs
+    monkeypatch.setattr(publisher_module, "mark_deferred_jobs", stop)
+    clock.now += timedelta(seconds=5)
+    with pytest.raises(_ProcessStopped):
+        Publisher(refresh_while_the_job_completes, data_dir / "lake", clock=clock).publish(engine)
+    monkeypatch.setattr(publisher_module, "mark_deferred_jobs", real_mark_deferred)
+    set_setting(engine, publisher_module.PUBLISHED_MARKS_KEY, None)  # the old version never wrote it
+    assert get_setting(engine, publisher_module.PUBLISHED_MARKS_KEY) is None
+    assert get_setting(engine, publisher_module.DEFERRED_JOBS_KEY)  # the durable deferral is there
+    published = GenerationStore(engine).current()
+    assert published is not None
+    assert read_dirty(engine) is None
+    assert _published_generation(engine, job.job_id) is None
+    return job, published.n
+
+
+def test_an_upgrade_settles_a_deferral_the_previous_version_left_unmarked(
+    engine: Engine, data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P11.70: with no ``published_marks`` in the data folder, the restarted (upgraded) publisher still
+    settles the deferral the clean published generation holds, without an unrelated publish."""
+    clock = Clock()
+    job, generation = _old_version_folder_with_an_unmarked_deferral(engine, data_dir, clock, monkeypatch)
+
+    clock.now += timedelta(minutes=1)
+    after = Refreshes(clock)
+    upgraded = Publisher(after, data_dir / "lake", clock=clock)
+    upgraded.recover(engine)
+    assert upgraded.tick(engine) is None
+    assert after.calls == 0
+
+    status, stream = _sync_status(engine, clock, job.job_id)
+    assert (status["published_generation"], status["visible"]) == (generation, True)
+    assert stream["pending_publish"] is False
+
+
+def test_an_upgrade_with_unpublished_writes_leaves_the_deferral_to_the_owed_publish(
+    engine: Engine, data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P11.70: when the old folder also holds writes no generation holds, the current generation may lack
+    the job's data, so the restart does not mark it with that generation; the owed publish does."""
+    clock = Clock()
+    job, generation = _old_version_folder_with_an_unmarked_deferral(engine, data_dir, clock, monkeypatch)
+    clock.now += timedelta(seconds=1)
+    mark_dirty(engine, clock(), clock())  # a later write the old version never published
+
+    clock.now += timedelta(minutes=1)
+    after = Refreshes(clock)
+    upgraded = Publisher(after, data_dir / "lake", clock=clock)
+    upgraded.recover(engine)
+    assert _published_generation(engine, job.job_id) is None
+    clock.now += timedelta(minutes=30)
+    upgraded.request()
+    published = upgraded.tick(engine)
+    assert published is not None
+    assert published > generation
+    assert _published_generation(engine, job.job_id) == published

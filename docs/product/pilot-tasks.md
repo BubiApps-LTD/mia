@@ -1,6 +1,6 @@
-# P11 pilot task specs (P11.10–P11.60)
+# P11 pilot task specs (P11.10–P11.74)
 
-> Last updated: 2026-11-27 — P11.03, P11.29–P11.59
+> Last updated: 2026-12-03 — P11.05 review (P11.74 folded back into P11.05; P11.61, P11.62, P11.68–P11.70 moved from TODO; P11.73, P11.74 added in P11.05)
 > Source: P11 tasks in [TODO](../../TODO.md); kept here so TODO stays within its budget.
 
 ## P11.10 — eval_agent_pack checks app and country breakdowns on their own.
@@ -107,8 +107,16 @@ Pilot server on this machine (compose project `mia-pilot`, key in `~/.config/mia
   - friction is recorded per step.
 - **Acceptance:** the checks above recorded in the RUNLOG row with numbers and times; open problems become TODO tasks.
 - **Status (reopened 2026-11-27T21:45Z):** redeployed at 21:23Z and check 1 passed (gen 755 at 21:37:29Z). Still to verify, read-only, after 2026-11-28T01:00Z and once P11.66 clears Play's stale `auth_error`: `analytics_downloads_daily`/`analytics_engagement_daily` finish `done` via the S3 segment host; each bound connection is pulled at its Sync every interval; the ASC backfill (1,050 queued at 21:38Z) and the Play backfill drain; the next `lake_maintenance` releases replaced files (the 21:25Z run deferred release over the old container's rebuild tmp). These checks were briefly split out as P11.67 and are folded back here.
+- **Result (closed 2026-12-03):** ASC `analytics_*` `done` every night from 2026-11-28 (148 pulls each in gen 984); the ASC, GA4 and Google Ads backfills drained (ASC 1,470 done, 1 failed); every bound stream kept its interval (3 h, 6 h, 24 h) from 2026-11-29; no superseded lake file left on disk; a second redeploy (20:05Z, `8b9f2c2`) cleared Play's stale `auth_error` (P11.66) and Play's pulls and backfill reached gen 983. Open problems: P11.71 (suspended Play app), P11.72 (ASC report not UTF-8).
 - **Touches:** U-06, ADR-0033. Docs: `docs/product/pilot-apps.md` (pilot server), `docs/operations/deployment.md` if the redeploy steps change.
 - Source: P11 pilot plan; redeploy step from the pilot sync investigation 2026-11-27 (owner report).
+
+## P11.04 — Reconciliation test.
+
+A script compares 30-day spend per network, store revenue and RevenueCat revenue with the totals shown in the platform UIs (±2% with a known-reasons list); this is ingestion quality, not a MIA metric ([blueprint](../blueprint/mia-blueprint-v1.md)).
+
+- **Blocked on M29 (2026-12-03):** the comparison needs the owner's UI totals for one fixed 30-day window (Apple Ads and Google Ads spend per network, App Store Connect and Google Play store revenue, RevenueCat revenue); no agent reads those UIs. Using vendor API totals instead would change the blueprint's test and is an owner decision, so it is offered in M29.
+- **Acceptance:** the script and its tolerance test run against the M29 window; differences above 2% are listed with a known reason or become TODO tasks.
 
 ## P11.29 — Raise the open-file limit for the writer and the query worker.
 
@@ -158,6 +166,7 @@ Compaction merges only months whose end plus the close window has passed (`backe
   - The measurement is recorded (numbers, the manifest as its source, and the date), or the task stays open with a NOT RUN reason.
   - If built: a test with 200 generations of one object in the current month compacts to 1 file; raw view row counts, `core.store_installs_daily` and `hist.store_installs_daily_versions` are identical before and after; a later pull adds one file that the next run merges again.
   - `perf:bench` variant: an uncompacted daily-churn lake keeps its live file count per stream at most about months + threshold after maintenance.
+- **Status (2026-12-03, NOT RUN):** Play sat on `auth_error` from 11-27 until the second redeploy (20:05Z, P11.66), so only one daily pull ran on new code. Partial counts: `stats_installs` 7 of 5,103 objects with more than one generation, `stats_ratings` 170 of 6,491. Measure again after 2026-12-05T00:15Z.
 - **Touches:** V-01/U-04 (new object plus manifest; replaced files released only when unreferenced), V-02, V-08, ADR-0026 (as-of intervals unchanged), new ADR amending P1.15. Critical path lake (`.claude/rules/lake-warehouse.md`).
 - Source: pilot sync investigation 2026-11-27 (owner report).
 
@@ -610,6 +619,7 @@ The scheduled `vitals_daily` pull got 400 on `crashRateMetricSet:query` (2026-11
   - If no 400 appears in 3 daily pulls: record "not reproduced" with the dates in the RUNLOG row and in `docs/connectors/google-play.md`, and change nothing else.
 - **Acceptance:**
   - Either a test reproducing the captured (redacted) 400 body maps it to the chosen handling and one package's error leaves the other package's rows written, or the non-reproduction is recorded with three pull dates.
+- **Status (2026-12-03):** one daily pull on new code (job 3840) and backfills 2269–2274 finished `done`, no 400. The third daily pull lands about 2026-12-05T00:10Z; read the jobs for 2026-12-03, -04 and -05 after 2026-12-05T00:15Z.
 - **Touches:** T-07/T-08, U-01 (vendor-computed vitals stay raw), S-01 (the recorded body is redacted). Docs: `docs/connectors/google-play.md`.
 - Source: pilot sync investigation 2026-11-27 (owner report).
 
@@ -621,3 +631,41 @@ Found by the P11.40 audit (optional at the connection test, non-optional at pull
 - **Acceptance:** fake-API tests: a 403 on finance reports, on customer reviews and on an App Manager read each leaves the connection `active`; one app's 403 writes the other apps.
 - **Touches:** J-09, U-09, T-07. Docs: `docs/connectors/app-store-connect.md`.
 - Source: P11.40 audit (2026-11-27).
+
+## P11.71 — An unreadable Play app stops no stream.
+
+On the pilot (2026-12-03 redeploy) the Play service account lists 17 apps, one of them suspended (`com.example.otherapp`): every `releases` pull stops with an optional 403 "The app is suspended" and every `voided_purchases` pull with a 404 "No application was found", so `releases` is never published for the whole account (a snapshot that skipped an app is written `complete = false`) and `voided_purchases` retries and stops each run, keeping "Needs attention" on the connection. Decide from Google's answer (suspended / not found) that the app is out of reach, read the other apps as complete and name the unreachable app once; regression test with a fake account holding one suspended and one removed app. Source: P11.03.
+
+## P11.72 — Non-UTF-8 ASC report day.
+
+On the pilot the App Store Connect `subscription_event_daily` report for 2026-06-09 fails with `BadResponse: … the report is not UTF-8 text` in its backfill (2026-11-27T22:30Z) and in every nightly gap fill since (2026-11-28 … 2026-12-03, `transient_exhausted`), so the day stays a gap and the connection shows a failure daily. Find the report's real encoding or shape (the redacted fixture via `mia dev record`), read it or record it once as a permanent per-day gap instead of a nightly retry; regression test with that fixture. Source: P11.03.
+
+## P11.73 — GA4 live funnel answers parse.
+
+In the P11.05 Q-06 session (2026-12-03, pilot property 312345678) `source_query_ga4` with a `funnel` definition (four `funnelEventFilter` steps, dimension `platform`, closed funnel, 2026-11-03…11-30) failed with `BadResponse: … a row's metricValues does not match its headers` (`backend/mia/connectors/ga4/reports.py` `_values`), and two `report` calls on the same property (`platform` × `eventName`, `totalUsers`) ended in the client's "The operation timed out". Record the real `runFunnelReport` answer shape (redacted with `mia dev record`), parse its funnel table (and its visualization table if present) so a valid answer is returned, and find why the report calls exceed the client's wait (answer within it or return a handle); regression test with the recorded funnel fixture. Source: P11.05.
+
+## P11.74 — Q-01…Q-03 and Q-05 sessions on ad data.
+
+Skipped: folded back into P11.05 (P11.05 review); this paragraph is the part of P11.05 that waits on M28.
+
+After M28, run the Q-01, Q-02, Q-03 and Q-05 sessions again the way P11.05 did ([Q sessions](pilot-apps.md#q-sessions)): one headless Claude Code session per question over MCP with a `read` token, Q-05 on Simple Kashbok's Apple Ads data; record the result in the same table and replace MV-04, MV-05, MV-06 and MV-08 with rows for the new transcripts. Source: P11.05.
+
+## P11.61 — sync_status does not count a NothingBound pull as a failed feed.
+
+MCP `_state_rows` (`backend/mia/mcp/reader.py:1384`) has no `NOTHING_BOUND_TEXT` filter, unlike the panel's stream health (`state/connections.py`, P11.51): a GA4 or RevenueCat connection whose newest finished pull failed with "no property of this connection is bound to a project yet" and is now unscheduled while it waits for a binding is reported by `sync_status` and `mia_overview` as `health: failed` with `last_error` and the warning "last pull failed", while the panel shows it as waiting (U-03 honest freshness). Apply the same filter (report the stream as waiting for a binding); regression test with an old NothingBound failed job on an unbound connection. Source: P11 phase review.
+
+## P11.62 — A job that ends without a lake write still becomes visible.
+
+Only `_RecordingWriter.write_pull` calls `mark_dirty` (`backend/mia/warehouse/publisher.py:160`), so a pull that writes no record (the `retention_clamp` early return in `ConnectionPulls.handle`, the Google Ads `change_window` None return, connectors returning `[]`) ends `done` with `published_generation` NULL; `Publisher.due()` stays False, `Publisher.request()` does nothing, and `sync_status(job_ids=[...])` reports `visible: false`, `pending_publish: true` until an unrelated pull publishes, possibly hours later. Mark such jobs published at once against the current generation (or mark the lake dirty); regression test: a zero-record pull reports `visible: true` without another publish. Source: P11 phase review.
+
+## P11.70 — An upgrade settles deferred no-write jobs the previous version left unmarked.
+
+`Publisher.recover` (`backend/mia/warehouse/publisher.py:303`) settles leftover deferrals only through `warehouse.published_marks`, which P11.69 introduced: when the previous version published a generation and cleared the dirty flag but stopped before marking a deferred no-write backfill job, the data folder holds a `warehouse.deferred_jobs` entry and no `published_marks`, so after the upgrade `recover()` marks nothing and schedules no publish (no new lake data); the job keeps `published_generation` NULL and `sync_status` shows it `visible: false` with its stream `pending_publish: true` until an unrelated publish. When `published_marks` is missing, settle leftover deferrals against the current published generation (or schedule one publish); regression test that starts from an old-version data folder with an unmarked deferral and no marks. Source: P11 phase review.
+
+## P11.69 — A crash after a publish does not strand the deferred no-write job.
+
+`Publisher._publish` (`backend/mia/warehouse/publisher.py:359`) activates the new generation and clears the dirty flag in `_published` before `mark_deferred_jobs` runs: a no-write backfill deferred while the lake was dirty that ends `done` after the rebuild started, then a process stop between the two calls, leaves the durable deferral unmarked; on restart `recover()` sees the newest lake pull already published, schedules no publish, so `sync_status` shows the published job `visible: false` and its stream `pending_publish: true` until an unrelated publish. Mark the deferred jobs in the same step as the publish record (or have `recover()` settle leftover deferrals against the current generation); regression test that stops between `_published` and `mark_deferred_jobs` and restarts. Source: P11 phase review.
+
+## P11.68 — The write catalog describes the read-back verdict the code returns.
+
+`docs/writes/action-catalog.md:23` says a field kept only for the request (Google `budget_resource`) never decides the outcome, but `ApprovalService._verdict` derives unchanged fields from the match count only: a Google Ads daily budget change 100 → 110 whose read-back shows `daily_budget: 110` and a different `budget_resource` (the campaign moved to another budget of the same amount) returns `partially_applied`, not the documented `applied` (checked directly against `_verdict`). Make the doc and `_verdict` agree (decide from fields whose proposed value differs from before, as P9.13 does for reconciliation, or document the stricter rule); regression test for this read-back. Source: P11 phase review.

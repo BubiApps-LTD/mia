@@ -35,6 +35,7 @@
 """
 
 import logging
+import re
 import time
 from collections.abc import Callable
 from functools import cache, partial
@@ -59,6 +60,7 @@ from mcp.types import (
 )
 from pydantic import AnyHttpUrl
 from starlette.applications import Starlette
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from mia import __version__
 from mia.mcp.action_tools import ActionToolService, register_action_tools
@@ -69,6 +71,7 @@ from mia.mcp.reader import ReadService
 from mia.mcp.repo_tools import RepoToolService, register_repo_tools
 from mia.mcp.resources import register_prompts, register_resources
 from mia.mcp.sync_tool import SyncRequestService, register_sync_tool
+from mia.mcp.tokens import LOCAL_ENDPOINT, endpoint_url
 
 MCP_PATH = "/mcp"
 SERVER_NAME = "mia"
@@ -246,14 +249,87 @@ def transport_security(public_url: str | None) -> TransportSecuritySettings:
     )
 
 
-def mount_app(server: MCPServer, public_url: str | None = None) -> Starlette:
-    """The ASGI app serving ``/mcp``; the FastAPI app routes the exact path ``/mcp`` to it (ADR-0027)."""
-    return server.streamable_http_app(
+_SAFE_HOST = re.compile(
+    r"^(?:[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63})*|\[[0-9A-Fa-f:.]{2,45}\])(?::[0-9]{1,5})?$"
+)
+
+
+def host_refusal_text(host: str, public_url: str | None) -> str:
+    """The body of a 421: why the host name was refused and how to fix it (P11.08, R-02).
+
+    Only an authenticated caller reaches the host check (auth runs first), and the Host header is echoed
+    only when it is a plain ``name[:port]``, so the text never carries injected markup or control bytes.
+    """
+    if public_url is not None:
+        return (
+            f"MIA refused this host name: this server's public URL is {public_url}, so call "
+            f"{endpoint_url(public_url)}. If you reach MIA under another name, change the public URL "
+            "in the panel's Settings.\n"
+        )
+    here = f" (here: https://{host})" if len(host) <= 260 and _SAFE_HOST.fullmatch(host) else ""
+    return (
+        "MIA refused this host name: no public URL is set, so /mcp answers only on this server's loopback "
+        f"address. To connect from another machine, set the public URL in the panel's Settings to the "
+        f"https:// address you use{here}; on the server itself call {LOCAL_ENDPOINT}.\n"
+    )
+
+
+class HostRefusalHint:
+    """Wrap the MCP app: the SDK's bare ``421 Invalid Host header`` becomes a text that names the fix."""
+
+    def __init__(self, app: ASGIApp, public_url: Callable[[], str | None]) -> None:
+        self._app = app
+        self._public_url = public_url
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self._app(scope, receive, send)
+            return
+        refused = False
+
+        async def send_with_hint(message: Message) -> None:
+            nonlocal refused
+            if message["type"] == "http.response.start" and message["status"] == 421:
+                refused = True
+                host = next((v.decode("latin-1") for k, v in scope.get("headers", []) if k == b"host"), "")
+                body = host_refusal_text(host, self._public_url()).encode("utf-8")
+                await send(
+                    {
+                        "type": "http.response.start",
+                        "status": 421,
+                        "headers": [
+                            (b"content-type", b"text/plain; charset=utf-8"),
+                            (b"content-length", str(len(body)).encode("ascii")),
+                        ],
+                    }
+                )
+                await send({"type": "http.response.body", "body": body, "more_body": False})
+                return
+            if refused:
+                return  # the SDK's own body; the hint above replaced it
+            await send(message)
+
+        await self._app(scope, receive, send_with_hint)
+
+
+def mount_app(server: MCPServer, public_url: str | None = None) -> ASGIApp:
+    """The ASGI app serving ``/mcp``; the FastAPI app routes the exact path ``/mcp`` to it (ADR-0027).
+
+    A refused host name answers 421 with the fix in words (``HostRefusalHint``, P11.08)."""
+    app: Starlette = server.streamable_http_app(
         streamable_http_path=MCP_PATH,
         stateless_http=True,
         json_response=True,
         transport_security=transport_security(public_url),
     )
+    return HostRefusalHint(app, partial(allowed_public_url, server))
+
+
+def allowed_public_url(server: MCPServer) -> str | None:
+    """The public URL the server's current Host/Origin allowlist admits (``transport_security`` order)."""
+    settings = server.session_manager.security_settings
+    origins = settings.allowed_origins if settings is not None else []
+    return origins[len(LOCAL_ORIGINS)] if len(origins) > len(LOCAL_ORIGINS) else None
 
 
 def apply_public_url(server: MCPServer, public_url: str | None) -> None:

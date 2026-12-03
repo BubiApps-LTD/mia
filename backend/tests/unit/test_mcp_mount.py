@@ -234,6 +234,35 @@ def test_public_host_rejected_when_no_public_url_is_set(data_dir: Path) -> None:
         assert _post(url, INIT, **AUTH, Host="localhost:1234").status_code == 200
 
 
+def test_host_refusal_names_the_public_url_fix_without_one(data_dir: Path) -> None:
+    """P11.08 (R-02, pilot friction): a token holder calling the tailnet name gets the fix, not a bare 421."""
+    for url in _serve(_app_with_tools(data_dir)):
+        r = _post(url, INIT, **AUTH, Host=f"{PUBLIC_HOST}:8790")
+        assert r.status_code == 421
+        assert r.headers["content-type"].startswith("text/plain")
+        assert "no public URL is set" in r.text
+        assert "Settings" in r.text
+        assert f"https://{PUBLIC_HOST}:8790" in r.text
+        assert "http://127.0.0.1:8790/mcp" in r.text
+
+
+def test_host_refusal_names_the_configured_public_url(base_url: str) -> None:
+    r = _post(base_url, INIT, **AUTH, Host="other.example.test")
+    assert r.status_code == 421
+    assert f"https://{PUBLIC_HOST}/mcp" in r.text
+    assert "no public URL is set" not in r.text
+
+
+@pytest.mark.parametrize("host", ["evil.example X-Injected: 1", "a" * 300, "<script>"])
+def test_host_refusal_never_echoes_an_unsafe_host(data_dir: Path, host: str) -> None:
+    for url in _serve(_app_with_tools(data_dir)):
+        r = _post(url, INIT, **AUTH, Host=host)
+        assert r.status_code in {400, 421}
+        assert "<script>" not in r.text
+        assert "a" * 300 not in r.text
+        assert "X-Injected" not in r.text
+
+
 @pytest.mark.parametrize(
     ("value", "normalized"),
     [

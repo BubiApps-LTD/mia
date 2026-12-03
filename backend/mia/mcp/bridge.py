@@ -57,7 +57,8 @@ _B64_SENTINEL = re.compile(r"^=\?base64\?.*\?=$")
 REFUSALS = {
     401: f"the bearer token was refused (missing, unknown or revoked); check {ENV_TOKEN}",
     403: "the request was refused (forbidden origin)",
-    421: "the request was refused (the host name is not allowed; check the URL)",
+    421: "the request was refused (the host name is not allowed: use the server's public URL, or set one in "
+    "the panel's Settings)",
 }
 
 

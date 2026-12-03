@@ -38,7 +38,8 @@ of hundreds of chunks ran hundreds of rebuilds. Now:
   even when the scheduler records it ``done`` only after the rebuild started (``mark_deferred_jobs``).
   The publish records its generation and that counter with the publish record
   (``warehouse.published_marks``), so a stop before the deferred marks is settled on the next start
-  (``settle_deferred_jobs``, P11.69).
+  (``settle_deferred_jobs``, P11.69); a folder an older version left without that record is settled
+  against the current generation while the lake is clean (P11.70).
   Without a published generation the job waits for the first publish like any other. ``JobQueue.claim``
   clears the mark, so a job run again (a crash between the mark and ``done``) is marked by what that run does.
 - **Recovery.** On start the publisher compares the lake's newest ``pulled_at`` (manifest file names) with
@@ -299,16 +300,26 @@ def settle_deferred_jobs(engine: Engine) -> int:
 
     A stop between the publish record (``_published``) and ``mark_deferred_jobs`` leaves deferrals the
     published generation already holds; with the flag cleared and the newest lake pull published, no
-    publish follows to mark them. Entries the recorded counter does not include wait for the next publish."""
+    publish follows to mark them. Entries the recorded counter does not include wait for the next publish.
+
+    A data folder of a version before P11.69 holds no ``published_marks`` (P11.70). While its flag is clear,
+    the dirty counter has not moved since the publish that cleared it (only a dirty lake bumps it), so the
+    current generation holds every deferral that counter includes; while the lake is dirty, the owed
+    publish marks them."""
     value = get_setting(engine, PUBLISHED_MARKS_KEY)
-    if not (
+    if (
         isinstance(value, list)
         and len(value) == 2
         and all(isinstance(item, int) and not isinstance(item, bool) for item in value)
     ):
+        generation, marks = value
+        return mark_deferred_jobs(engine, generation, marks)
+    if not _deferred(engine) or read_dirty(engine) is not None:
         return 0
-    generation, marks = value
-    return mark_deferred_jobs(engine, generation, marks)
+    current = GenerationStore(engine).current()
+    if current is None:
+        return 0
+    return mark_deferred_jobs(engine, int(current.n), _as_int(get_setting(engine, DIRTY_MARKS_KEY)))
 
 
 def publish_cap(engine: Engine) -> timedelta:

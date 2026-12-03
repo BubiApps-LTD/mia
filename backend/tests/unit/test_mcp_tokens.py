@@ -326,6 +326,9 @@ def test_cli_prints_the_token_once_and_never_lists_it(
     assert TokenStore(engine).verify(token) is not None
     assert "claude mcp add --transport http mia http://127.0.0.1:8790/mcp" in out
     assert "projects: alpha" in out
+    # P11.08 (R-02): without a public URL the loopback snippets say they work only on this machine.
+    assert "only on this machine" in out
+    assert "Settings" in out
     (info,) = TokenStore(engine).list()
     assert cli.main(["mcp-token", "list", "--data-dir", str(data_dir)]) == 0
     listing = capsys.readouterr().out
@@ -337,3 +340,14 @@ def test_cli_prints_the_token_once_and_never_lists_it(
     assert cli.main(["mcp-token", "revoke", "tok_missing", "--data-dir", str(data_dir)]) == 1
     rc = cli.main(["mcp-token", "create", "--name", "x", "--project", "nope", "--data-dir", str(data_dir)])
     assert rc == 1
+
+
+def test_cli_snippets_use_the_public_url_without_the_loopback_note(
+    engine: Engine, data_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    set_public_url(engine, "https://mia.example.test:8790")
+    assert cli.main(["mcp-token", "create", "--name", "remote", "--data-dir", str(data_dir)]) == 0
+    out = capsys.readouterr().out
+    assert "claude mcp add --transport http mia https://mia.example.test:8790/mcp" in out
+    assert "127.0.0.1" not in out
+    assert "only on this machine" not in out

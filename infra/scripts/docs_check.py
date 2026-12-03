@@ -158,6 +158,21 @@ def summary_cells(todo):
             yield cells[0], cells[3]
 
 
+def _leading_open_list(cell):
+    """The cell's open-task list: text before the first top-level ';', without parenthesised notes."""
+    depth, out = 0, []
+    for ch in cell:
+        if ch == '(':
+            depth += 1
+        elif ch == ')':
+            depth = max(depth - 1, 0)
+        elif depth == 0:
+            if ch == ';':
+                break
+            out.append(ch)
+    return ''.join(out)
+
+
 def summary_problems(todo):
     """Stale entries in the status summary's "Next open task" column of a TODO.md text."""
     done = checked_tasks(todo)
@@ -166,9 +181,9 @@ def summary_problems(todo):
         first = TASK_RE.match(cell)
         if first and first.group(0) in done:
             out.append(f'{phase}: next open task {first.group(0)} is checked')
-        for m in re.finditer(r'\b(P\d+\.\d{2}) open\b', cell):
-            if m.group(1) in done:
-                out.append(f'{phase}: {m.group(1)} is listed as open but checked')
+        listed = {m.group(1) for m in re.finditer(r'\b(P\d+\.\d{2}) open\b', cell)}
+        listed.update(t for t in TASK_RE.findall(_leading_open_list(cell)) if not (first and t == first.group(0)))
+        out += [f'{phase}: {t} is listed as open but checked' for t in sorted(listed) if t in done]
         for part in re.split(r'[;()]', cell):
             if re.search(r'\bready\s*$', part.strip()):
                 out += [f'{phase}: {t} is listed as ready but checked' for t in TASK_RE.findall(part) if t in done]
