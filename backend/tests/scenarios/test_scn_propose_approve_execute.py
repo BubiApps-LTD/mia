@@ -133,16 +133,33 @@ async def test_guardrail_violations_send_nothing(site: Site) -> None:
     assert site.api.mutations == []
 
 
-async def test_a_read_back_with_only_some_touched_fields_is_partially_applied(site: Site) -> None:
+async def test_an_unchanged_field_that_moves_after_the_send_never_decides_the_outcome(site: Site) -> None:
+    # P11.68: only a field whose proposed value differs from its value before decides the read-back; the
+    # strategy type is kept in ``after`` unchanged, so its later move is reported, not "not applied".
     def strategy_changed_on_the_platform() -> None:
         campaign(site.api, "111")["campaign.bidding_strategy_type"] = "TARGET_ROAS"
 
     site.after_send.append(strategy_changed_on_the_platform)
     planned, outcome, detail = await site.run(EVERY_ACTION[4])
-    assert outcome == "partially_applied", detail
-    assert "not applied bidding_strategy_type" in (detail or "")
-    assert status(site, planned["action_id"]) == "partially_applied"
+    assert outcome == "applied", detail
+    assert "unchanged bidding_strategy_type now differs" in (detail or "")
+    assert status(site, planned["action_id"]) == "applied"
     assert len(site.api.mutations) == 1
+
+
+async def test_a_budget_read_back_on_another_budget_of_the_same_amount_is_applied(site: Site) -> None:
+    # P11.68: 50 -> 60 reads back ``daily_budget: 60`` but the campaign now uses another budget resource of
+    # the same amount; ``budget_resource`` is kept only to build the request, so the change is ``applied``.
+    def campaign_moved_to_another_budget() -> None:
+        campaign(site.api, "111")["campaign.campaign_budget"] = "customers/1234567890/campaignBudgets/8009"
+
+    site.after_send.append(campaign_moved_to_another_budget)
+    planned, outcome, detail = await site.run(EVERY_ACTION[3])
+    assert outcome == "applied", detail
+    assert "unchanged budget_resource now differs" in (detail or "")
+    assert status(site, planned["action_id"]) == "applied"
+    [change] = [c for c in applied_changes(site.engine) if c.action_id == planned["action_id"]]
+    assert change.field == "daily_budget"
 
 
 async def test_a_plan_with_a_refused_action_ends_partly_applied(site: Site) -> None:

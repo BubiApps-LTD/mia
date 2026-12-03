@@ -117,12 +117,23 @@ def compare(expected: Mapping[str, Any], live: Mapping[str, Any]) -> tuple[list[
 
 
 def changed_held(action: ActionRecord, live: Mapping[str, Any]) -> tuple[list[str], list[str]]:
-    """(changed fields that hold their proposed value, fields that differ from ``after``).
+    """(changed fields that hold their proposed value, changed fields that differ from ``after``).
 
-    A field whose proposed value equals its value before (a routing or strategy dependency such as the
-    budget resource) holds whether or not anything was applied, so it never counts as applied."""
+    Only a field whose proposed value differs from its value before decides the outcome. An unchanged
+    field kept in ``after`` (a routing or strategy dependency such as the budget resource) holds whether
+    or not anything was applied, and a later move of it was not MIA's change, so it is never applied
+    nor not applied (``unchanged_moved`` names it)."""
     matching, differing = compare(action.after, live)
-    return [f for f in matching if action.before.get(f) != action.after[f]], differing
+    return [f for f in matching if _changed(action, f)], [f for f in differing if _changed(action, f)]
+
+
+def unchanged_moved(action: ActionRecord, live: Mapping[str, Any]) -> list[str]:
+    """Unchanged fields of ``after`` whose live value no longer equals it (reported, never decisive)."""
+    return [f for f in compare(action.after, live)[1] if not _changed(action, f)]
+
+
+def _changed(action: ActionRecord, field: str) -> bool:
+    return bool(action.before.get(field) != action.after[field])
 
 
 def _write_lock(conn: SAConnection) -> None:
@@ -581,8 +592,10 @@ class ApprovalService:
     def _verdict(action: ActionRecord, live: LiveEntity, prefix: str) -> tuple[str, str]:
         matching, differing = changed_held(action, live.fields)
         when = iso(live.read_at)
+        moved = unchanged_moved(action, live.fields)
+        aside = f" (unchanged {', '.join(moved)} now differs)" if moved else ""
         if not differing:
-            return f"{prefix}applied", f"read-back at {when} matches every changed field"
+            return f"{prefix}applied", f"read-back at {when} matches every changed field{aside}"
         if matching:
             return (
                 f"{prefix}partially_applied",
