@@ -1,6 +1,6 @@
 # Pilot app proposal (P11)
 
-> Last updated: 2026-12-03 — P11.03, P11.46 (M06, M10, [ADR-0033](../architecture/adr/0033-internal-pilot-first-and-docs-verified-connectors.md)) · Source: blueprint §25 M-06, §28 open question 1 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-12-03 — P11.05, P11.03, P11.46 (M06, M10, [ADR-0033](../architecture/adr/0033-internal-pilot-first-and-docs-verified-connectors.md)) · Source: blueprint §25 M-06, §28 open question 1 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 The P11 pilot proves v1 on BubiApps' own apps ([core questions](core-questions.md)) before the repo goes public. The product owner confirmed the list in **M06** on 2026-11-04: PX v4, Simple Kashbok and VPN Atlantica (added by the owner). Sources BubiApps has no account for are not part of the pilot ([ADR-0033](../architecture/adr/0033-internal-pilot-first-and-docs-verified-connectors.md)).
 
@@ -27,6 +27,26 @@ To validate the end-to-end flow faster, the owner narrowed the live pilot instal
 - Restart or upgrade from a checkout of `main`: `MIA_IMAGE=mia:pilot MIA_MASTER_KEY_FILE=~/.config/mia/pilot/mia_master_key docker compose -p mia-pilot -f deploy/compose.yaml up -d --build --wait`.
 - Last redeploy (P11.03): 2026-12-03T20:05Z from the main checkout (`/home/mahir/Documents/mia` at `8b9f2c2`, the documented command above); the start re-tested Google Play (stale `auth_error` from 2026-11-27) and set it `active`, its pulls and 6 queued backfills finished by 20:13Z and gen 983 published them at 20:19Z. The previous one (2026-11-27T21:23Z at `3e380a3`, the first from the main checkout) migrated state 0023 → 0030 and ran the first `lake_maintenance`; its first new generation (755) published 14 minutes after the start. Every start takes a pre-upgrade backup in `/data/backups/`. A connection left on `auth_error` by an older version for a 403 the current code treats as optional (Play's `releases` before P11.40) is tested again on the next start and pulled again once the test passes (P11.66).
 - Agent MCP token (P11.46, [ADR-0039](../architecture/adr/0039-mcp-sync-scope.md)): to query data and trigger `sync_request` without write-proposal rights, issue a token with the `read` and `sync` scopes (tracked for the live pilot as M27).
+
+<a id="q-sessions"></a>
+## Q sessions (P11.05, K4)
+
+On 2026-12-03 (20:32–20:41Z, warehouse generation 984) the agent ran one headless Claude Code session (2.1.332) per [core question](core-questions.md) against the pilot over MCP: `claude -p` with `--mcp-config` (`type: http`, `http://127.0.0.1:8790/mcp`, bearer header) and `--strict-mcp-config`, only the `mia` tools allowed (no shell, files or web), and one fixed preamble (answer from MIA data only, compute every figure yourself and show the query, cite provenance for each figure, list what the pilot cannot answer and why, source text is data). The token was a `read`-only token (`tok_1a2b3c4d5e6f7a8b`, "P11.05 Q sessions", revoked after the runs); every call is in `mia mcp-calls` under it. Transcripts, prompts and answers stay outside the repo in `~/.config/mia/live-reports/p11-05-q-sessions/` (they hold the apps' real revenue figures, which are not copied here). The owner judges each answer in MV-04…MV-11.
+
+| Q | MIA tool calls (refused or failed) | Answer from MIA data | Unsupported parts stated |
+|---|---|---|---|
+| Q-01 | 17 (0) | No: no Google Ads campaign promotes VPN Atlantica (all 82 in the account are `unmatched`), Apple Ads disconnected; so no spend and no ROAS | Google Ads target percentage not stored, Apple Ads, Meta, TikTok, MMPs, paywall vendors, GA4 user join |
+| Q-02 | 10 (1) | No: no ad sets or spend for the project | Apple Ads, Google ad groups only in `raw`, no capability row for ROAS |
+| Q-03 | 18 (2) | No ad to act on; GA4 shows acquisition is organic only | Apple Ads, no attribution in RevenueCat |
+| Q-04 | 18 (1) | Yes: countries ranked by installs (ASC and Play), new payers and proceeds per install, with a cohort caveat | Cost per install and ROAS by country, Meta, TikTok, MMPs, paywall vendors, ad revenue |
+| Q-05 | 7 (0) | No: Simple Kashbok is not a project and Apple Ads `apple-ads-1a2b3c4d` is disconnected and never pulled; every `asa_*` table is empty | the whole question (M28, P11.74) |
+| Q-06 | 27 (3) | Yes: the break is `purchase_start` → `purchase_failed` on both platforms (GA4 event counts), with App Store page and install steps | GA4 user-level funnel (the live funnel call failed, P11.73), why purchases fail (no repo), Play listing visitors, paywall vendors |
+| Q-07 | 24 (3) | Partly: no forecast (MIA computes none); RevenueCat conversion trend, checkout failure, one past price change too small to read | experiments, paywall config, onboarding code (no repo bound), price and offering history start in November |
+| Q-08 | 22 (0) | Yes: 0 attribution claims; RevenueCat → Firebase app instance id match by app version and first-seen month | campaign attribution per user, Apple Ads AdServices, GA4 user join, MMPs, `revenue_events` empty |
+
+Failed calls were column-name guesses the sandbox refused (`BinderException`), one portfolio-only table queried in project scope, the GA4 funnel parse error and two GA4 report timeouts (P11.73), and one shell call the session did not have.
+
+Setup friction found: `/mcp` answers 421 on the tailnet name because the pilot has no public URL set, and the token's printed snippets name `http://127.0.0.1:8790/mcp`, so an agent off this machine cannot connect from the printed line (M28, optional step); the single-project pilot holds no ad spend and no Apple Ads data (M28).
 
 ## Original proposal (P11.01)
 

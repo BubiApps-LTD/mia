@@ -1,6 +1,6 @@
-# P11 pilot task specs (P11.10–P11.60)
+# P11 pilot task specs (P11.10–P11.74)
 
-> Last updated: 2026-11-27 — P11.03, P11.29–P11.59
+> Last updated: 2026-12-03 — P11.05 (P11.61, P11.62, P11.68–P11.70 moved from TODO; P11.73, P11.74 added)
 > Source: P11 tasks in [TODO](../../TODO.md); kept here so TODO stays within its budget.
 
 ## P11.10 — eval_agent_pack checks app and country breakdowns on their own.
@@ -630,3 +630,31 @@ On the pilot (2026-12-03 redeploy) the Play service account lists 17 apps, one o
 ## P11.72 — Non-UTF-8 ASC report day.
 
 On the pilot the App Store Connect `subscription_event_daily` report for 2026-06-09 fails with `BadResponse: … the report is not UTF-8 text` in its backfill (2026-11-27T22:30Z) and in every nightly gap fill since (2026-11-28 … 2026-12-03, `transient_exhausted`), so the day stays a gap and the connection shows a failure daily. Find the report's real encoding or shape (the redacted fixture via `mia dev record`), read it or record it once as a permanent per-day gap instead of a nightly retry; regression test with that fixture. Source: P11.03.
+
+## P11.73 — GA4 live funnel answers parse.
+
+In the P11.05 Q-06 session (2026-12-03, pilot property 312345678) `source_query_ga4` with a `funnel` definition (four `funnelEventFilter` steps, dimension `platform`, closed funnel, 2026-11-03…11-30) failed with `BadResponse: … a row's metricValues does not match its headers` (`backend/mia/connectors/ga4/reports.py` `_values`), and two `report` calls on the same property (`platform` × `eventName`, `totalUsers`) ended in the client's "The operation timed out". Record the real `runFunnelReport` answer shape (redacted with `mia dev record`), parse its funnel table (and its visualization table if present) so a valid answer is returned, and find why the report calls exceed the client's wait (answer within it or return a handle); regression test with the recorded funnel fixture. Source: P11.05.
+
+## P11.74 — Q-01…Q-03 and Q-05 sessions on ad data.
+
+After M28, run the Q-01, Q-02, Q-03 and Q-05 sessions again the way P11.05 did ([Q sessions](pilot-apps.md#q-sessions)): one headless Claude Code session per question over MCP with a `read` token, Q-05 on Simple Kashbok's Apple Ads data; record the result in the same table and replace MV-04, MV-05, MV-06 and MV-08 with rows for the new transcripts. Source: P11.05.
+
+## P11.61 — sync_status does not count a NothingBound pull as a failed feed.
+
+MCP `_state_rows` (`backend/mia/mcp/reader.py:1384`) has no `NOTHING_BOUND_TEXT` filter, unlike the panel's stream health (`state/connections.py`, P11.51): a GA4 or RevenueCat connection whose newest finished pull failed with "no property of this connection is bound to a project yet" and is now unscheduled while it waits for a binding is reported by `sync_status` and `mia_overview` as `health: failed` with `last_error` and the warning "last pull failed", while the panel shows it as waiting (U-03 honest freshness). Apply the same filter (report the stream as waiting for a binding); regression test with an old NothingBound failed job on an unbound connection. Source: P11 phase review.
+
+## P11.62 — A job that ends without a lake write still becomes visible.
+
+Only `_RecordingWriter.write_pull` calls `mark_dirty` (`backend/mia/warehouse/publisher.py:160`), so a pull that writes no record (the `retention_clamp` early return in `ConnectionPulls.handle`, the Google Ads `change_window` None return, connectors returning `[]`) ends `done` with `published_generation` NULL; `Publisher.due()` stays False, `Publisher.request()` does nothing, and `sync_status(job_ids=[...])` reports `visible: false`, `pending_publish: true` until an unrelated pull publishes, possibly hours later. Mark such jobs published at once against the current generation (or mark the lake dirty); regression test: a zero-record pull reports `visible: true` without another publish. Source: P11 phase review.
+
+## P11.70 — An upgrade settles deferred no-write jobs the previous version left unmarked.
+
+`Publisher.recover` (`backend/mia/warehouse/publisher.py:303`) settles leftover deferrals only through `warehouse.published_marks`, which P11.69 introduced: when the previous version published a generation and cleared the dirty flag but stopped before marking a deferred no-write backfill job, the data folder holds a `warehouse.deferred_jobs` entry and no `published_marks`, so after the upgrade `recover()` marks nothing and schedules no publish (no new lake data); the job keeps `published_generation` NULL and `sync_status` shows it `visible: false` with its stream `pending_publish: true` until an unrelated publish. When `published_marks` is missing, settle leftover deferrals against the current published generation (or schedule one publish); regression test that starts from an old-version data folder with an unmarked deferral and no marks. Source: P11 phase review.
+
+## P11.69 — A crash after a publish does not strand the deferred no-write job.
+
+`Publisher._publish` (`backend/mia/warehouse/publisher.py:359`) activates the new generation and clears the dirty flag in `_published` before `mark_deferred_jobs` runs: a no-write backfill deferred while the lake was dirty that ends `done` after the rebuild started, then a process stop between the two calls, leaves the durable deferral unmarked; on restart `recover()` sees the newest lake pull already published, schedules no publish, so `sync_status` shows the published job `visible: false` and its stream `pending_publish: true` until an unrelated publish. Mark the deferred jobs in the same step as the publish record (or have `recover()` settle leftover deferrals against the current generation); regression test that stops between `_published` and `mark_deferred_jobs` and restarts. Source: P11 phase review.
+
+## P11.68 — The write catalog describes the read-back verdict the code returns.
+
+`docs/writes/action-catalog.md:23` says a field kept only for the request (Google `budget_resource`) never decides the outcome, but `ApprovalService._verdict` derives unchanged fields from the match count only: a Google Ads daily budget change 100 → 110 whose read-back shows `daily_budget: 110` and a different `budget_resource` (the campaign moved to another budget of the same amount) returns `partially_applied`, not the documented `applied` (checked directly against `_verdict`). Make the doc and `_verdict` agree (decide from fields whose proposed value differs from before, as P9.13 does for reconciliation, or document the stricter rule); regression test for this read-back. Source: P11 phase review.
