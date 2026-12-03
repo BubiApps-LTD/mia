@@ -131,12 +131,11 @@ async def test_only_changed_fields_the_read_back_confirmed_are_published(site: S
     by_action: dict[str, list[str]] = {}
     for row in published:
         by_action.setdefault(row["action_id"], []).append(row["field"])
-    changed = [d["field"] for d in partial["diff"] if d.get("before") != d.get("after")]
-    # the strategy type was never MIA's change: only the confirmed target value is published
-    assert "bidding_strategy_type" not in by_action[partial["action_id"]]
-    assert by_action[partial["action_id"]] == [f for f in sorted(changed) if f != "bidding_strategy_type"]
+    # P11 review r2: the target value was read back under another strategy, so nothing of the partial
+    # action is confirmed and nothing of it is published (neither the strategy type nor the target)
+    assert partial["action_id"] not in by_action
     statuses = {r["action_id"]: r["status"] for r in published}
-    assert statuses == {pause["action_id"]: "applied", partial["action_id"]: "partially_applied"}
+    assert statuses == {pause["action_id"]: "applied"}
     [ad_group] = rows(
         conn,
         f"SELECT * FROM hist.ad_entity_changes WHERE change_ref = '{pause['action_id']}'",  # noqa: S608

@@ -586,6 +586,16 @@ class ApprovalService:
         when = iso(live.read_at)
         if not differing:
             return f"{prefix}applied", f"read-back at {when} matches every changed field"
+        moved = [f for f in differing if action.before.get(f) == action.after[f]]
+        if matching and moved:
+            # the changed values were read through another resource or strategy (a campaign moved to another
+            # budget that already held the amount): nothing is confirmed on the entity MIA wrote to, so the
+            # note lists no field as applied and the action log publishes none of them (P11 review r2)
+            return (
+                f"{prefix}partially_applied",
+                f"read-back at {when}: applied none; not applied {', '.join(differing)}; "
+                f"{', '.join(matching)} read through the moved {', '.join(moved)}, not confirmed",
+            )
         if matching:
             return (
                 f"{prefix}partially_applied",

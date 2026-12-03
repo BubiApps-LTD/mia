@@ -159,6 +159,8 @@ async def test_a_budget_read_back_on_another_budget_resource_is_not_applied(site
     assert outcome == "partially_applied", detail
     assert "not applied budget_resource" in (detail or "")
     assert status(site, planned["action_id"]) == "partially_applied"
+    # P11 review r2: the 60 read through the other budget is not evidence of MIA's change
+    assert [c for c in applied_changes(site.engine) if c.action_id == planned["action_id"]] == []
 
 
 async def test_a_plan_with_a_refused_action_ends_partly_applied(site: Site) -> None:
@@ -201,6 +203,9 @@ async def test_a_reconciled_budget_read_on_another_budget_resource_is_not_applie
     [settled] = await site.approvals.reconcile()
     assert (settled.action_id, settled.status) == (planned["action_id"], "reconciled_partially_applied")
     assert "not applied budget_resource" in (settled.detail or "")
+    # P11 review r2: budget A stayed at 50, so neither the note nor the published log claims 50 -> 60
+    assert "applied daily_budget" not in (settled.detail or "").replace("not applied", "")
+    assert [c for c in applied_changes(site.engine) if c.action_id == planned["action_id"]] == []
     assert len(site.api.mutations) == 1
 
 
