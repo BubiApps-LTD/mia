@@ -122,6 +122,7 @@ async def test_only_changed_fields_the_read_back_confirmed_are_published(site: S
 
     site.after_send.append(strategy_changed_on_the_platform)
     partial, outcome, detail = await site.run(TARGET_CPA)
+    # P11 review r1: the strategy type moved after the send, so the read-back does not confirm the plan
     assert outcome == "partially_applied", detail
     site.after_send.clear()
     conn = build(site, tmp_path)
@@ -130,12 +131,11 @@ async def test_only_changed_fields_the_read_back_confirmed_are_published(site: S
     by_action: dict[str, list[str]] = {}
     for row in published:
         by_action.setdefault(row["action_id"], []).append(row["field"])
-    changed = [d["field"] for d in partial["diff"] if d.get("before") != d.get("after")]
-    # the strategy type did not hold: only the confirmed target value is a change
-    assert "bidding_strategy_type" not in by_action[partial["action_id"]]
-    assert by_action[partial["action_id"]] == [f for f in sorted(changed) if f != "bidding_strategy_type"]
+    # P11 review r2: the target value was read back under another strategy, so nothing of the partial
+    # action is confirmed and nothing of it is published (neither the strategy type nor the target)
+    assert partial["action_id"] not in by_action
     statuses = {r["action_id"]: r["status"] for r in published}
-    assert statuses == {pause["action_id"]: "applied", partial["action_id"]: "partially_applied"}
+    assert statuses == {pause["action_id"]: "applied"}
     [ad_group] = rows(
         conn,
         f"SELECT * FROM hist.ad_entity_changes WHERE change_ref = '{pause['action_id']}'",  # noqa: S608

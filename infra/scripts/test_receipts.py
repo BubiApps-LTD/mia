@@ -163,7 +163,8 @@ def test_dependency_check_catches_a_checked_task_with_an_open_dependency():
 # Rows committed up to b414bf1 (2026-11-27T21:45:50Z) keep their wrong stamps (append-only, corrected by later rows)
 RUNLOG_STAMP_RATCHET = 1795815950
 # Later wrong rows stay too, but only by name and only while a correction row for them exists (see the test below)
-CORRECTED_RUNLOG_ROWS = {('P11.64', '2026-11-28T22:24Z')}
+CORRECTED_RUNLOG_ROWS = {('P11.64', '2026-11-28T22:24Z'), ('P11.66', '2026-12-03T18:58Z'),
+                         ('P11.68', '2026-12-03T19:40Z'), ('P11.69', '2026-12-03T19:55Z')}
 
 
 def runlog_rows_stamped_after_commit(blame_porcelain, since=RUNLOG_STAMP_RATCHET, corrected=CORRECTED_RUNLOG_ROWS):
@@ -252,7 +253,8 @@ def test_exempted_row_check_survives_runlog_rotation():
         with open(os.path.join(root, 'RUNLOG.md'), encoding='utf-8') as f:
             assert 'Correction of the P11.64' not in f.read()
     assert uncorrected_exemptions(history) == [], uncorrected_exemptions(history)
-    assert uncorrected_exemptions('') == ['exempted row P11.64 2026-11-28T22:24Z is not in the RUNLOG history']
+    p1164 = {('P11.64', '2026-11-28T22:24Z')}  # the named rows grew in P11 review r1; this case checks one
+    assert uncorrected_exemptions('', p1164) == ['exempted row P11.64 2026-11-28T22:24Z is not in the RUNLOG history']
 
 
 def test_recording_runlog_row_is_not_stamped_before_the_session():

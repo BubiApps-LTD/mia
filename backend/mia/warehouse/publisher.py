@@ -36,6 +36,9 @@ of hundreds of chunks ran hundreds of rebuilds. Now:
   the job may stand on unpublished writes of an earlier run of it, so the next publish marks it: the job is
   recorded with the dirty counter after its deferral, and a publish whose rebuild read that counter marks it
   even when the scheduler records it ``done`` only after the rebuild started (``mark_deferred_jobs``).
+  The publish records its generation and that counter with the publish record
+  (``warehouse.published_marks``), so a stop before the deferred marks is settled on the next start
+  (``settle_deferred_jobs``, P11.69).
   Without a published generation the job waits for the first publish like any other. ``JobQueue.claim``
   clears the mark, so a job run again (a crash between the mark and ``done``) is marked by what that run does.
 - **Recovery.** On start the publisher compares the lake's newest ``pulled_at`` (manifest file names) with
@@ -72,6 +75,7 @@ __all__ = [
     "CAP_KEY",
     "DEFAULT_CAP",
     "DIRTY_SINCE_KEY",
+    "PUBLISHED_MARKS_KEY",
     "PUBLISHED_PULLED_AT_KEY",
     "Dirty",
     "Publisher",
@@ -82,6 +86,7 @@ __all__ = [
     "newest_lake_pull",
     "publish_cap",
     "read_dirty",
+    "settle_deferred_jobs",
 ]
 
 log = logging.getLogger(__name__)
@@ -94,6 +99,10 @@ DEFERRED_JOBS_KEY: Final = "warehouse.deferred_jobs"
 """Jobs that wrote nothing while the lake was dirty (P11 review r2): ``[job_id, started_at, marks]`` each,
 where ``marks`` is the dirty counter after the job's deferral; a rebuild that read a counter at least that
 high started after the lake held the job's data."""
+PUBLISHED_MARKS_KEY: Final = "warehouse.published_marks"
+"""``[generation, marks]`` of the newest successful publish (P11.69): its rebuild read the dirty counter
+``marks``, so ``generation`` holds every deferred job whose deferral that counter includes. Written with the
+publish record, so a restart settles deferrals a stop before ``mark_deferred_jobs`` left behind."""
 BUILD_STARTED_KEY: Final = "warehouse.build_started_at"
 """When the newest rebuild started (P11.47): jobs that finished before it are in its generation."""
 CAP_KEY: Final = "warehouse.publish_cap_seconds"
@@ -159,9 +168,13 @@ def mark_dirty(engine: Engine, now: datetime, pulled_at: datetime | None = None)
         set_setting(engine, DIRTY_MARKS_KEY, (marks if isinstance(marks, int) else 0) + 1)
 
 
-def _published(engine: Engine, marks: int, newest: datetime | None) -> bool:
-    """After a successful publish: clear the flag unless a write marked it since ``marks`` was read."""
+def _published(engine: Engine, generation: int, marks: int, newest: datetime | None) -> bool:
+    """After a successful publish: clear the flag unless a write marked it since ``marks`` was read.
+
+    The publish (``generation`` and the counter its rebuild read) is recorded first, so the deferred jobs
+    it holds are marked on the next start when the process stops before ``mark_deferred_jobs`` (P11.69)."""
     with _LOCK:
+        set_setting(engine, PUBLISHED_MARKS_KEY, [int(generation), int(marks)])
         if newest is not None:
             set_setting(engine, PUBLISHED_PULLED_AT_KEY, _iso(newest))
         current = get_setting(engine, DIRTY_MARKS_KEY)
@@ -281,6 +294,23 @@ def mark_deferred_jobs(engine: Engine, generation: int, marks: int) -> int:
     return count
 
 
+def settle_deferred_jobs(engine: Engine) -> int:
+    """After a restart: mark the deferred jobs the newest successful publish holds (P11.69).
+
+    A stop between the publish record (``_published``) and ``mark_deferred_jobs`` leaves deferrals the
+    published generation already holds; with the flag cleared and the newest lake pull published, no
+    publish follows to mark them. Entries the recorded counter does not include wait for the next publish."""
+    value = get_setting(engine, PUBLISHED_MARKS_KEY)
+    if not (
+        isinstance(value, list)
+        and len(value) == 2
+        and all(isinstance(item, int) and not isinstance(item, bool) for item in value)
+    ):
+        return 0
+    generation, marks = value
+    return mark_deferred_jobs(engine, generation, marks)
+
+
 def publish_cap(engine: Engine) -> timedelta:
     value = get_setting(engine, CAP_KEY)
     if isinstance(value, int | float) and not isinstance(value, bool) and value > 0:
@@ -354,7 +384,7 @@ class Publisher:
         started = self._clock()
         set_setting(engine, BUILD_STARTED_KEY, _iso(started))
         generation = self._refresh(engine)
-        _published(engine, marks, newest)
+        _published(engine, generation, marks, newest)
         mark_published_jobs(engine, generation, started)
         mark_deferred_jobs(engine, generation, marks)
         return generation
@@ -419,7 +449,12 @@ class Publisher:
         return None
 
     def recover(self, engine: Engine) -> bool:
-        """After a restart: mark the lake dirty when it holds a pull newer than the published one."""
+        """After a restart: mark the lake dirty when it holds a pull newer than the published one.
+
+        It first settles the deferred jobs the newest publish already holds (``settle_deferred_jobs``)."""
+        settled = settle_deferred_jobs(engine)
+        if settled:
+            log.info("marked %d deferred job(s) the published warehouse already holds", settled)
         if read_dirty(engine) is not None:
             return False
         newest = newest_lake_pull(self._lake)

@@ -425,6 +425,15 @@ class GooglePlayConnector:
     project through this connection (``store_app``); a newly bound package gets one history pull of every
     ``file_listing`` stream (``ConnectionPulls._queue_listing_backfill``). Account-wide files (sales,
     earnings, subscription statistics) carry no package and are always read."""
+    optional_permission_streams: frozenset[str] = FINANCE_STREAMS | {
+        VOIDED_STREAM,
+        REVIEWS_STREAM,
+        BASE_PLAN_PRICES_STREAM,
+        RELEASES_STREAM,
+    }
+    """P11.66: the streams whose 403 is one of the ``OPTIONAL_PERMISSIONS`` (P11.40). A connection an older
+    version put on ``auth_error`` for a 403 on one of them is tested again on start
+    (``mia.connectors.stale_auth``)."""
 
     def __init__(
         self,

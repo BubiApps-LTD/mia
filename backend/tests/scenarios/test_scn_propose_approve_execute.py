@@ -133,7 +133,9 @@ async def test_guardrail_violations_send_nothing(site: Site) -> None:
     assert site.api.mutations == []
 
 
-async def test_a_read_back_with_only_some_touched_fields_is_partially_applied(site: Site) -> None:
+async def test_an_unchanged_field_that_moves_after_the_send_keeps_the_action_from_applied(site: Site) -> None:
+    # P11 review r1: the strategy type is kept in ``after`` unchanged; once it moved on the platform the
+    # target value read back belongs to another strategy, so the read-back does not confirm the plan
     def strategy_changed_on_the_platform() -> None:
         campaign(site.api, "111")["campaign.bidding_strategy_type"] = "TARGET_ROAS"
 
@@ -143,6 +145,22 @@ async def test_a_read_back_with_only_some_touched_fields_is_partially_applied(si
     assert "not applied bidding_strategy_type" in (detail or "")
     assert status(site, planned["action_id"]) == "partially_applied"
     assert len(site.api.mutations) == 1
+
+
+async def test_a_budget_read_back_on_another_budget_resource_is_not_applied(site: Site) -> None:
+    # P11 review r1 (reverses P11.68): 50 -> 60 reads back ``daily_budget: 60`` but the campaign now uses
+    # another budget resource; the 60 is that budget's, so the moved ``budget_resource`` decides against
+    # ``applied`` and only the confirmed changed field is evidence.
+    def campaign_moved_to_another_budget() -> None:
+        campaign(site.api, "111")["campaign.campaign_budget"] = "customers/1234567890/campaignBudgets/8009"
+
+    site.after_send.append(campaign_moved_to_another_budget)
+    planned, outcome, detail = await site.run(EVERY_ACTION[3])
+    assert outcome == "partially_applied", detail
+    assert "not applied budget_resource" in (detail or "")
+    assert status(site, planned["action_id"]) == "partially_applied"
+    # P11 review r2: the 60 read through the other budget is not evidence of MIA's change
+    assert [c for c in applied_changes(site.engine) if c.action_id == planned["action_id"]] == []
 
 
 async def test_a_plan_with_a_refused_action_ends_partly_applied(site: Site) -> None:
@@ -167,6 +185,27 @@ async def test_a_lost_response_is_unknown_never_resent_and_reconciled(site: Site
     assert outcome == "unknown"
     [settled] = await site.approvals.reconcile()
     assert (settled.action_id, settled.status) == (planned["action_id"], "reconciled_applied")
+    assert len(site.api.mutations) == 1
+
+
+async def test_a_reconciled_budget_read_on_another_budget_resource_is_not_applied(site: Site) -> None:
+    # P11 review r1 regression: the 50 -> 60 request was never applied and its response was lost; before the
+    # reconciliation the campaign moved to another budget resource that already holds 60. The 60 read back
+    # belongs to that other budget, so the moved ``budget_resource`` keeps the action from ``applied``.
+    site.api.mutate_failure = (503, "UNAVAILABLE")
+    planned, outcome, _ = await site.run(EVERY_ACTION[3])
+    assert outcome == "unknown"
+    site.api.mutate_failure = None
+    row = campaign(site.api, "111")
+    assert row["campaign_budget.amount_micros"] == "50000000"
+    row["campaign.campaign_budget"] = "customers/1234567890/campaignBudgets/8009"
+    row["campaign_budget.amount_micros"] = "60000000"
+    [settled] = await site.approvals.reconcile()
+    assert (settled.action_id, settled.status) == (planned["action_id"], "reconciled_partially_applied")
+    assert "not applied budget_resource" in (settled.detail or "")
+    # P11 review r2: budget A stayed at 50, so neither the note nor the published log claims 50 -> 60
+    assert "applied daily_budget" not in (settled.detail or "").replace("not applied", "")
+    assert [c for c in applied_changes(site.engine) if c.action_id == planned["action_id"]] == []
     assert len(site.api.mutations) == 1
 
 

@@ -307,3 +307,59 @@ def test_a_deferral_of_an_earlier_run_does_not_mark_the_job_run_again(engine: En
     clock.now += timedelta(seconds=1)
     publisher.publish(engine)
     assert _published_generation(engine, job.job_id) is None
+
+
+class _ProcessStopped(BaseException):
+    """The process stops (a crash, a kill) at the patched point."""
+
+
+def test_a_stop_between_the_publish_record_and_the_deferred_marks_does_not_strand_the_job(
+    engine: Engine, data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P11.69: the publish activated its generation and cleared the dirty flag, then the process stopped
+    before the deferred job was marked. The newest lake pull is published, so ``recover`` owes no publish;
+    the restarted publisher still settles the deferral against the generation whose rebuild held it."""
+    import mia.warehouse.publisher as publisher_module
+
+    clock = Clock()
+    Publisher(Refreshes(clock), data_dir / "lake", clock=clock).publish(engine)
+    clock.now += timedelta(minutes=1)
+    mark_dirty(engine, clock(), clock())  # the earlier run's lake write, not published yet
+    queue = JobQueue(engine)
+    queue.enqueue(JobKind.BACKFILL, CONNECTION, STREAM, priority=Priority.BACKFILL, now=clock())
+    [job] = queue.ready(clock())
+    assert queue.claim(job.job_id, clock())
+    assert mark_job_published_now(engine, job.job_id) is None  # deferred: the lake is dirty
+
+    inner = Refreshes(clock)
+
+    def refresh_while_the_job_completes(engine: Engine) -> int:
+        clock.now += timedelta(seconds=1)
+        queue.complete(job.job_id, clock())  # done after the build started: only the deferral marks it
+        return inner(engine)
+
+    def stop(*_args: object, **_kwargs: object) -> int:
+        raise _ProcessStopped
+
+    real_mark_deferred = publisher_module.mark_deferred_jobs
+    monkeypatch.setattr(publisher_module, "mark_deferred_jobs", stop)
+    clock.now += timedelta(seconds=5)
+    with pytest.raises(_ProcessStopped):
+        Publisher(refresh_while_the_job_completes, data_dir / "lake", clock=clock).publish(engine)
+    monkeypatch.setattr(publisher_module, "mark_deferred_jobs", real_mark_deferred)
+    published = GenerationStore(engine).current()
+    assert published is not None
+    assert read_dirty(engine) is None  # the publish record landed: nothing owes a publish
+    assert _published_generation(engine, job.job_id) is None
+
+    # the restart
+    clock.now += timedelta(minutes=1)
+    after = Refreshes(clock)
+    restarted = Publisher(after, data_dir / "lake", clock=clock)
+    restarted.recover(engine)
+    assert restarted.tick(engine) is None
+    assert after.calls == 0  # settled without an unrelated publish
+
+    status, stream = _sync_status(engine, clock, job.job_id)
+    assert (status["published_generation"], status["visible"]) == (published.n, True)
+    assert stream["pending_publish"] is False
