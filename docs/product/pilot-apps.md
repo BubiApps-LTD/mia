@@ -1,6 +1,6 @@
 # Pilot app proposal (P11)
 
-> Last updated: 2026-12-03 — P11.05, P11.03, P11.46 (M06, M10, [ADR-0033](../architecture/adr/0033-internal-pilot-first-and-docs-verified-connectors.md)) · Source: blueprint §25 M-06, §28 open question 1 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-12-03 — P11.08, P11.05, P11.03, P11.46 (M06, M10, [ADR-0033](../architecture/adr/0033-internal-pilot-first-and-docs-verified-connectors.md)) · Source: blueprint §25 M-06, §28 open question 1 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 The P11 pilot proves v1 on BubiApps' own apps ([core questions](core-questions.md)) before the repo goes public. The product owner confirmed the list in **M06** on 2026-11-04: PX v4, Simple Kashbok and VPN Atlantica (added by the owner). Sources BubiApps has no account for are not part of the pilot ([ADR-0033](../architecture/adr/0033-internal-pilot-first-and-docs-verified-connectors.md)).
 
@@ -47,6 +47,19 @@ On 2026-12-03 (20:32–20:41Z, warehouse generation 984) the agent ran one headl
 Failed calls were column-name guesses the sandbox refused (`BinderException`), one portfolio-only table queried in project scope, the GA4 funnel parse error and two GA4 report timeouts (P11.73), and one shell call the session did not have.
 
 Setup friction found: `/mcp` answers 421 on the tailnet name because the pilot has no public URL set, and the token's printed snippets name `http://127.0.0.1:8790/mcp`, so an agent off this machine cannot connect from the printed line (M28, optional step); the single-project pilot holds no ad spend and no Apple Ads data (M28).
+
+<a id="setup-friction"></a>
+## Setup friction, listed and closed (P11.08)
+
+R-02 asks for extra automation at the three credential steps where the pilot got stuck most. Measured on the pilot (M22 and the P11.05 sessions), they are:
+
+| Rank | Credential step | What happened in the pilot | Automation shipped |
+|---|---|---|---|
+| 1 | GA4 service-account key and property | `POST /api/sources/ga4/connect` five times; two connections, only one bound, the copy failed 7 feeds every cycle | One-click test-then-save (P11.17); a known account answers "Already connected as …" with Replace key / Add anyway (P11.49); an unbound connection is not pulled until a part is bound (P11.51) |
+| 2 | Google Play / App Store Connect service-account roles | Play's `releases` 403 set the whole connection `auth_error`; ASC optional roles failed the pull | The vendor's reason and the missing permission are kept and shown (P11.38, P11.39); optional roles skip only their stream (P11.40, P11.60); a stale `auth_error` from an older version is tested again on start (P11.66) |
+| 3 | MCP token on another machine | `/mcp` answered a bare 421 on the tailnet name and the printed snippets named `http://127.0.0.1:8790/mcp` | The 421 now says no public URL is set (or names the configured one), where to set it and the loopback URL; `mia mcp-token create` says the loopback lines work only on that machine (P11.08) |
+
+Other recorded friction, all closed: RevenueCat key pasted three times (P11.17), "Save and exit" signed out (P11.18), password minimum (`ba8ca99`), Play HTTP 204 listings (`9b5e293`), long discovery lists (P11.28). Not setup friction and tracked on their own: P11.71 (suspended Play app), P11.72 (non-UTF-8 ASC report day), P11.73 (GA4 live funnel).
 
 ## Original proposal (P11.01)
 

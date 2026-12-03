@@ -380,8 +380,15 @@ def _mcp_token(args: argparse.Namespace) -> int:
             print(f"user-level tables: {'allowed' if info.user_level_tables else 'disabled'}")
             print("token (shown once, only its hash is stored):")
             print(issued.token)
-            for client, snippet in client_snippets(endpoint_url(public_url(engine)), issued.token).items():
+            configured = public_url(engine)
+            for client, snippet in client_snippets(endpoint_url(configured), issued.token).items():
                 print(f"\n[{client}]\n{snippet}")
+            if configured is None:
+                print(
+                    "\nnote: no public URL is set, so these lines reach MIA only on this machine; to connect "
+                    "an agent from another machine, set the public URL in the panel's Settings and use "
+                    "<public URL>/mcp in their place (the token stays the same)"
+                )
             return 0
         if args.subcommand == "list":
             for info in store.list():
