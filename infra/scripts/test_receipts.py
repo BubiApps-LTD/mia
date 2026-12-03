@@ -160,6 +160,36 @@ def test_dependency_check_catches_a_checked_task_with_an_open_dependency():
     assert checked_before_dependency(todo.replace('- [ ] **P9.01', '- [x] **P9.01'), archive) == []
 
 
+def checked_with_blocked_remainder(todo):
+    """Checked tasks whose own unmet scope was handed to a blocked follow-up: an open task that waits on a
+    manual item (⏸), depends on the checked task (⛓) and names it as its source (Kaynak)."""
+    box = re.compile(r'^- \[(.)\]\s*(⏸\S+\s*)?(?:⛓([P\d.,\s]+?)\s*)?\*\*(P\d+\.\d+) (.*)$', re.M)
+    state = {m.group(4): m.group(1) for m in box.finditer(todo)}
+    problems = []
+    for m in box.finditer(todo):
+        if m.group(1) != ' ' or not m.group(2) or not m.group(3):
+            continue
+        source = re.search(r'Kaynak: (P\d+\.\d+)', m.group(5))
+        if source and source.group(1) in re.findall(r'P\d+\.\d+', m.group(3)) and state.get(source.group(1)) == 'x':
+            problems.append(f'{source.group(1)} is checked but its remainder {m.group(4)} waits on a manual item')
+    return problems
+
+
+def test_a_checked_task_does_not_leave_its_remainder_blocked():
+    # P11.05 review regression: P11.05 was checked although Q-01…Q-03 and Q-05 were only moved to P11.74
+    # (⏸M28 ⛓P11.05, Kaynak: P11.05); the task is reopened with the blocker and the follow-up folded back
+    problems = checked_with_blocked_remainder(_read('TODO.md'))
+    assert not problems, problems
+
+
+def test_blocked_remainder_check_catches_a_split_task():
+    todo = ('- [x] **P9.01 — a.**\n- [ ] ⏸M01 ⛓P9.01 **P9.02 — b.** Kaynak: P9.01.\n'
+            '- [ ] ⏸M02 ⛓P9.01 **P9.03 — c.** Kaynak: P8.01.\n- [ ] ⛓P9.01 **P9.04 — d.** Kaynak: P9.01.\n')
+    assert checked_with_blocked_remainder(todo) == ['P9.01 is checked but its remainder P9.02 waits on a manual item'], \
+        checked_with_blocked_remainder(todo)
+    assert checked_with_blocked_remainder(todo.replace('- [x] **P9.01', '- [ ] ⏸M01 **P9.01')) == []
+
+
 # Rows committed up to b414bf1 (2026-11-27T21:45:50Z) keep their wrong stamps (append-only, corrected by later rows)
 RUNLOG_STAMP_RATCHET = 1795815950
 # Later wrong rows stay too, but only by name and only while a correction row for them exists (see the test below)

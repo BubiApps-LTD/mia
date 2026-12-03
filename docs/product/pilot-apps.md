@@ -39,7 +39,7 @@ On 2026-12-03 (20:32–20:41Z, warehouse generation 984) the agent ran one headl
 | Q-02 | 10 (1) | No: no ad sets or spend for the project | Apple Ads, Google ad groups only in `raw`, no capability row for ROAS |
 | Q-03 | 18 (2) | No ad to act on; GA4 shows acquisition is organic only | Apple Ads, no attribution in RevenueCat |
 | Q-04 | 18 (1) | Yes: countries ranked by installs (ASC and Play), new payers and proceeds per install, with a cohort caveat | Cost per install and ROAS by country, Meta, TikTok, MMPs, paywall vendors, ad revenue |
-| Q-05 | 7 (0) | No: Simple Kashbok is not a project and Apple Ads `apple-ads-1a2b3c4d` is disconnected and never pulled; every `asa_*` table is empty | the whole question (M28, P11.74) |
+| Q-05 | 7 (0) | No: Simple Kashbok is not a project and Apple Ads `apple-ads-1a2b3c4d` is disconnected and never pulled; every `asa_*` table is empty | the whole question (M28, P11.05) |
 | Q-06 | 27 (3) | Yes: the break is `purchase_start` → `purchase_failed` on both platforms (GA4 event counts), with App Store page and install steps | GA4 user-level funnel (the live funnel call failed, P11.73), why purchases fail (no repo), Play listing visitors, paywall vendors |
 | Q-07 | 24 (3) | Partly: no forecast (MIA computes none); RevenueCat conversion trend, checkout failure, one past price change too small to read | experiments, paywall config, onboarding code (no repo bound), price and offering history start in November |
 | Q-08 | 22 (0) | Yes: 0 attribution claims; RevenueCat → Firebase app instance id match by app version and first-seen month | campaign attribution per user, Apple Ads AdServices, GA4 user join, MMPs, `revenue_events` empty |

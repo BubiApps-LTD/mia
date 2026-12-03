@@ -1,6 +1,6 @@
 # P11 pilot task specs (P11.10–P11.74)
 
-> Last updated: 2026-12-03 — P11.05 (P11.61, P11.62, P11.68–P11.70 moved from TODO; P11.73, P11.74 added)
+> Last updated: 2026-12-03 — P11.05 review (P11.74 folded back into P11.05; P11.61, P11.62, P11.68–P11.70 moved from TODO; P11.73, P11.74 added in P11.05)
 > Source: P11 tasks in [TODO](../../TODO.md); kept here so TODO stays within its budget.
 
 ## P11.10 — eval_agent_pack checks app and country breakdowns on their own.
@@ -636,6 +636,8 @@ On the pilot the App Store Connect `subscription_event_daily` report for 2026-06
 In the P11.05 Q-06 session (2026-12-03, pilot property 312345678) `source_query_ga4` with a `funnel` definition (four `funnelEventFilter` steps, dimension `platform`, closed funnel, 2026-11-03…11-30) failed with `BadResponse: … a row's metricValues does not match its headers` (`backend/mia/connectors/ga4/reports.py` `_values`), and two `report` calls on the same property (`platform` × `eventName`, `totalUsers`) ended in the client's "The operation timed out". Record the real `runFunnelReport` answer shape (redacted with `mia dev record`), parse its funnel table (and its visualization table if present) so a valid answer is returned, and find why the report calls exceed the client's wait (answer within it or return a handle); regression test with the recorded funnel fixture. Source: P11.05.
 
 ## P11.74 — Q-01…Q-03 and Q-05 sessions on ad data.
+
+Skipped: folded back into P11.05 (P11.05 review); this paragraph is the part of P11.05 that waits on M28.
 
 After M28, run the Q-01, Q-02, Q-03 and Q-05 sessions again the way P11.05 did ([Q sessions](pilot-apps.md#q-sessions)): one headless Claude Code session per question over MCP with a `read` token, Q-05 on Simple Kashbok's Apple Ads data; record the result in the same table and replace MV-04, MV-05, MV-06 and MV-08 with rows for the new transcripts. Source: P11.05.
 
