@@ -205,7 +205,8 @@ def test_blocked_remainder_check_catches_a_split_task():
 RUNLOG_STAMP_RATCHET = 1795815950
 # Later wrong rows stay too, but only by name and only while a correction row for them exists (see the test below)
 CORRECTED_RUNLOG_ROWS = {('P11.64', '2026-11-28T22:24Z'), ('P11.66', '2026-12-03T18:58Z'),
-                         ('P11.68', '2026-12-03T19:40Z'), ('P11.69', '2026-12-03T19:55Z')}
+                         ('P11.68', '2026-12-03T19:40Z'), ('P11.69', '2026-12-03T19:55Z'),
+                         ('P11.08', '2026-12-03T21:10Z')}
 
 
 def runlog_rows_stamped_after_commit(blame_porcelain, since=RUNLOG_STAMP_RATCHET, corrected=CORRECTED_RUNLOG_ROWS):
