@@ -1,0 +1,241 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+"""P11.66: an upgrade does not leave a connection on a stale ``auth_error``.
+
+The pilot's Google Play connection was put on ``auth_error`` by an older version's 403 on ``releases``
+(optional since P11.40); the job was stopped before revision 0025, so it has no ``error_kind``. On start the
+writer re-tests such a connection with its saved credential and sets it ``active`` when the test passes. A
+rejected key (401), a 403 on a required stream, or a test that still fails leave the status as it is.
+"""
+
+import json
+import time
+from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any, ClassVar
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import Engine, update
+
+from mia.app import create_app
+from mia.connectors.base.jobs import credential_hold
+from mia.connectors.google_play import GooglePlayConnector
+from mia.connectors.google_play import fake as play_fake
+from mia.connectors.google_play.connector import PERMISSION_RELEASES
+from mia.connectors.google_play.fake import MAGIC_WEATHER, FakeGooglePlayApi
+from mia.connectors.pulls import ConnectionPulls
+from mia.connectors.stale_auth import last_stopping_job, recheck_stale_auth_errors
+from mia.scheduler import JobKind, JobQueue, Priority
+from mia.state import open_state, state_path
+from mia.state.connections import credential_record_id
+from mia.state.projects import ProjectStore
+from mia.state.records import SqliteRecordStore
+from mia.state.schema import jobs
+from mia.vault import Secret, Vault, load_master_key
+
+PROJECT = "pilot"
+CONNECTION = "conn-play"
+STOPPED_AT = datetime(2026, 11, 27, 1, 3, tzinfo=UTC)
+KEY = play_fake.docs_key()
+CREDENTIAL = play_fake.docs_credential(KEY)
+# how the version before P11.39/P11.40 recorded the releases 403 (no error_kind column yet)
+LEGACY_RELEASES_STOP = (
+    "stopped: PermissionMissing: HTTP 403 from androidpublisher.googleapis.com: The current user has"
+    f" insufficient permissions. (needs the {PERMISSION_RELEASES})"
+)
+
+
+@pytest.fixture
+def engine(data_dir: Path, master_key_file: Path) -> Iterator[Engine]:
+    opened = open_state(state_path(data_dir))
+    _connect(opened, master_key_file)
+    yield opened
+    opened.dispose()
+
+
+def _connect(engine: Engine, master_key_file: Path) -> None:
+    store = ProjectStore(engine)
+    store.create_project("Pilot", project_id=PROJECT)
+    store.add_connection(CONNECTION, source="google_play", level="account", display_name="Google Play")
+    store.set_connection_status(CONNECTION, "auth_error")
+    store.bind(PROJECT, CONNECTION, "store_app", MAGIC_WEATHER)
+    Vault(load_master_key(master_key_file).key, SqliteRecordStore(engine)).put(
+        credential_record_id(CONNECTION), Secret("{}")
+    )
+
+
+def _stop(
+    engine: Engine,
+    stream: str,
+    error: str,
+    kind: str | None,
+    at: datetime = STOPPED_AT,
+    job: JobKind = JobKind.PULL,
+) -> None:
+    """A job of the connection that failed at ``at`` with ``error`` (and ``error_kind`` ``kind``)."""
+    queue = JobQueue(engine)
+    job_id = queue.enqueue(job, CONNECTION, stream, priority=Priority.PULL, now=at - timedelta(minutes=1))
+    assert job_id is not None
+    queue.claim(job_id, at - timedelta(seconds=30))
+    queue.fail(job_id, at, error, error_kind=kind)
+
+
+def _api(**fake: Any) -> FakeGooglePlayApi:
+    return FakeGooglePlayApi(developer=play_fake.docs_sample(), public_key=KEY.public_key(), **fake)
+
+
+def _pulls(engine: Engine, api: FakeGooglePlayApi) -> ConnectionPulls:
+    shipped = GooglePlayConnector()
+    return ConnectionPulls(
+        engine,
+        Path("/nonexistent-lake"),
+        lambda _: CREDENTIAL,
+        lambda: {shipped.spec.id: shipped},
+        transport=api,
+    )
+
+
+async def _recheck(engine: Engine, api: FakeGooglePlayApi) -> list[str]:
+    pulls = _pulls(engine, api)
+    shipped = GooglePlayConnector()
+    return await recheck_stale_auth_errors(
+        engine, lambda _: CREDENTIAL, lambda: {shipped.spec.id: shipped}, pulls.build
+    )
+
+
+def _status(engine: Engine) -> str | None:
+    return ProjectStore(engine).connection_status(CONNECTION)
+
+
+async def test_an_old_optional_403_on_releases_is_cleared_when_the_test_passes(engine: Engine) -> None:
+    """The regression: the key's only failure is the optional 403 on track releases (an edit)."""
+    _stop(engine, "releases", LEGACY_RELEASES_STOP, None)
+    api = _api(forbidden=frozenset({"edits"}))
+    assert credential_hold(ProjectStore(engine))(CONNECTION)  # held before the start
+
+    assert await _recheck(engine, api) == [CONNECTION]
+
+    assert _status(engine) == "active"
+    assert not credential_hold(ProjectStore(engine))(CONNECTION)
+    assert api.seen  # the connection test really called Play with the saved key
+    assert not any("edits" in url for url in api.seen)  # the test never asks the optional permission
+    planned = {p.stream for p in _pulls(engine, api).plans()}
+    assert {"reviews", "stats_installs"} <= planned  # its streams are planned again
+
+
+async def test_a_current_permission_stop_on_an_optional_stream_is_cleared_too(engine: Engine) -> None:
+    _stop(
+        engine, "reviews", f"stopped: PermissionMissing: 403 (needs the {PERMISSION_RELEASES})", "permission"
+    )
+    assert await _recheck(engine, _api()) == [CONNECTION]
+    assert _status(engine) == "active"
+
+
+async def test_the_newest_stop_decides(engine: Engine) -> None:
+    """An older optional 403 does not clear a newer rejected key (401)."""
+    _stop(engine, "releases", LEGACY_RELEASES_STOP, None, STOPPED_AT)
+    _stop(engine, "vitals_daily", "stopped: AuthError: HTTP 401", None, STOPPED_AT + timedelta(hours=1))
+    assert last_stopping_job(engine, CONNECTION) == ("vitals_daily", "auth")
+    api = _api()
+    assert await _recheck(engine, api) == []
+    assert _status(engine) == "auth_error"
+    assert api.seen == []  # a rejected key is not sent again
+
+
+@pytest.mark.parametrize(
+    ("stream", "error", "kind"),
+    [
+        ("vitals_daily", "stopped: PermissionMissing: 403 (needs the 'View app information')", None),
+        ("vitals_daily", "stopped: PermissionMissing: 403", "permission"),
+        ("stats_installs", "stopped: PermissionMissing: 403 on the bucket", "permission"),
+        ("releases", "stopped: AuthError: HTTP 401", "auth"),
+    ],
+)
+async def test_a_required_or_rejected_stop_is_not_tested_again(
+    engine: Engine, stream: str, error: str, kind: str | None
+) -> None:
+    _stop(engine, stream, error, kind)
+    api = _api()
+    assert await _recheck(engine, api) == []
+    assert _status(engine) == "auth_error"
+    assert api.seen == []
+
+
+async def test_a_failing_test_leaves_the_auth_error(engine: Engine) -> None:
+    """The last stop was optional, but the key now fails a core permission: the hold stays."""
+    _stop(engine, "releases", LEGACY_RELEASES_STOP, None)
+    api = _api(forbidden=frozenset({"apps"}))
+    assert await _recheck(engine, api) == []
+    assert _status(engine) == "auth_error"
+    assert api.seen  # it was tested
+
+
+async def test_a_revoked_key_leaves_the_auth_error(engine: Engine) -> None:
+    _stop(engine, "releases", LEGACY_RELEASES_STOP, None)
+    assert await _recheck(engine, _api(revoked=True)) == []
+    assert _status(engine) == "auth_error"
+
+
+async def test_only_auth_error_connections_with_a_stop_are_tested(engine: Engine) -> None:
+    api = _api()
+    assert await _recheck(engine, api) == []  # auth_error but no stopping job (set by Test connection)
+    _stop(engine, "releases", LEGACY_RELEASES_STOP, None)
+    ProjectStore(engine).set_connection_status(CONNECTION, "disconnected")
+    assert await _recheck(engine, api) == []
+    assert _status(engine) == "disconnected"
+    assert api.seen == []
+
+
+async def test_a_done_or_transient_job_is_not_a_stop(engine: Engine) -> None:
+    _stop(engine, "releases", LEGACY_RELEASES_STOP, None)
+    _stop(
+        engine,
+        "vitals_daily",
+        "HTTP 503 after 5 attempts",
+        "transient_exhausted",
+        STOPPED_AT + timedelta(hours=1),
+    )
+    assert last_stopping_job(engine, CONNECTION) == ("releases", "permission")
+
+
+# --- the app re-tests on start ----------------------------------------------------------------------------
+
+
+class PlayOnFake(GooglePlayConnector):
+    """The shipped Play connector, wired to the fake API (the app builds connectors without a transport)."""
+
+    api: ClassVar[FakeGooglePlayApi]
+
+    def __init__(self, credential: Any = None, *, now: Any = None) -> None:
+        super().__init__(credential, transport=type(self).api, now=now)
+
+
+def test_the_app_clears_the_stale_auth_error_on_start(
+    data_dir: Path, master_key_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("mia.app.SCHEDULER_POLL", timedelta(milliseconds=50))
+    before = open_state(state_path(data_dir))
+    ProjectStore(before).create_project("Pilot", project_id=PROJECT)
+    store = ProjectStore(before)
+    store.add_connection(CONNECTION, source="google_play", level="account", display_name="Google Play")
+    store.set_connection_status(CONNECTION, "auth_error")
+    store.bind(PROJECT, CONNECTION, "store_app", MAGIC_WEATHER)
+    Vault(load_master_key(master_key_file).key, SqliteRecordStore(before)).put(
+        credential_record_id(CONNECTION), Secret(json.dumps(CREDENTIAL))
+    )
+    _stop(before, "releases", LEGACY_RELEASES_STOP, None)
+    with before.begin() as conn:  # the old version left no error_kind
+        conn.execute(update(jobs).values(error_kind=None))
+    before.dispose()
+
+    PlayOnFake.api = _api(forbidden=frozenset({"edits"}))
+    app = create_app(scheduler=True)
+    app.state.source_connectors = {"google_play": PlayOnFake()}
+    with TestClient(app):
+        engine = app.state.state_engine
+        deadline = time.monotonic() + 60
+        while ProjectStore(engine).connection_status(CONNECTION) != "active":
+            assert time.monotonic() < deadline, "the stale auth_error was not cleared on start"
+            time.sleep(0.05)

@@ -616,6 +616,10 @@ class ConnectionPulls:
 
         return PullScope({k: tuple(sorted(v)) for k, v in bound.items()}, scheduled)
 
+    def build(self, shipped: Any, values: Mapping[str, str]) -> Any:
+        """A connector of ``shipped``'s kind holding the credential (the start's re-test, P11.66)."""
+        return self._build(shipped, values)
+
     def _build(self, shipped: Any, values: Mapping[str, str]) -> Any:
         """A new connector of ``shipped``'s kind holding the credential (and the pulls' transport and clock).
 
