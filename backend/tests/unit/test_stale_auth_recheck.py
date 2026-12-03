@@ -178,6 +178,41 @@ async def test_a_revoked_key_leaves_the_auth_error(engine: Engine) -> None:
     assert _status(engine) == "auth_error"
 
 
+async def test_a_key_replaced_and_rejected_during_the_test_stays_on_auth_error(
+    engine: Engine, master_key_file: Path
+) -> None:
+    """P11 review r1 regression: while the start test of saved key A waits, the user saves key B in the panel
+    (``untested``) and B's panel test fails (``auth_error``). A's late pass must not make B ``active``."""
+    _stop(engine, "releases", LEGACY_RELEASES_STOP, None)
+    api = _api()
+    pulls = _pulls(engine, api)
+    shipped = GooglePlayConnector()
+    store = ProjectStore(engine)
+
+    class SlowA:
+        def __init__(self, connector: Any) -> None:
+            self.connector = connector
+
+        async def test_connection(self, values: Any) -> None:
+            await self.connector.test_connection(values)  # key A passes...
+            # ...but its answer arrives after the user replaced it with B and B's panel test failed (401)
+            Vault(load_master_key(master_key_file).key, SqliteRecordStore(engine)).put(
+                credential_record_id(CONNECTION), Secret('{"key": "B"}')
+            )
+            store.set_connection_status(CONNECTION, "untested")
+            store.set_connection_status(CONNECTION, "auth_error")
+
+    cleared = await recheck_stale_auth_errors(
+        engine,
+        lambda _: CREDENTIAL,
+        lambda: {shipped.spec.id: shipped},
+        lambda connector, values: SlowA(pulls.build(connector, values)),
+    )
+    assert cleared == []
+    assert _status(engine) == "auth_error"
+    assert credential_hold(store)(CONNECTION)
+
+
 async def test_only_auth_error_connections_with_a_stop_are_tested(engine: Engine) -> None:
     api = _api()
     assert await _recheck(engine, api) == []  # auth_error but no stopping job (set by Test connection)

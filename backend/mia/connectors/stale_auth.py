@@ -10,14 +10,17 @@ not run after the upgrade.
 On every start of the writer, ``recheck_stale_auth_errors`` looks at each ``auth_error`` connection with a
 saved credential and a shipped connector. Its last stopping job is its newest failed pull, backfill or gap
 fill that stopped on a credential error: ``error_kind`` ``permission`` or ``auth`` (revision 0025, P11.39),
-or, for a job an older version stopped before that column existed, an error text that starts with
-``stopped: PermissionMissing:`` or ``stopped: AuthError:``. When that job is a 403 (``permission``) on a
-stream the current connector lists in ``optional_permission_streams``, the current code would only have
-held that stream, so the connection test runs again with the saved credential. A passed test sets the
-status ``active`` (only while it is still ``auth_error``); a failed one leaves it, and the panel's Test
-connection stays the way out. A rejected key (``auth``, 401), a 403 on a required stream and a connector
-without the hook are never re-tested. The connection test proves the core permissions (Google Play: the app
-list, the report bucket, vitals), so a 403 on an optional stream's app list still fails the re-test.
+or, for a job an older version stopped before that column existed, an error text that starts with ``stopped:
+PermissionMissing:`` or ``stopped: AuthError:``. When that job is a 403 (``permission``) on a stream the
+current connector lists in ``optional_permission_streams``, the current code would only have held that
+stream, so the connection test runs again with the saved credential. A passed test sets the status
+``active`` only while it is still ``auth_error`` and its saved credential is still the sealed record that
+was tested, checked and set in one statement (P11 review r1: a key replaced in the panel during the test,
+and rejected by its own test, never becomes ``active`` on the old key's pass); a failed one leaves it, and
+the panel's Test connection stays the way out. A rejected key (``auth``, 401), a 403 on a required stream
+and a connector without the hook are never re-tested. The connection test proves the core permissions
+(Google Play: the app list, the report bucket, vitals), so a 403 on an optional stream's app list still
+fails the re-test.
 
 The test calls the source only through the connector (T-07, U-05); the credential is decrypted in the
 writer and never logged (S-01, U-08).
@@ -28,7 +31,7 @@ import logging
 from collections.abc import Callable, Mapping
 from typing import Any, Final
 
-from sqlalchemy import Engine, and_, or_, select
+from sqlalchemy import Engine, and_, exists, or_, select, update
 
 from mia.connectors.base.errors import AUTH, PERMISSION, ConnectorError
 from mia.connectors.base.jobs import AUTH_ERROR
@@ -37,7 +40,8 @@ from mia.scheduler.model import JobStatus
 from mia.state.connections import credential_record_id
 from mia.state.projects import ProjectStore
 from mia.state.records import SqliteRecordStore
-from mia.state.schema import jobs
+from mia.state.schema import connections, jobs, vault_records
+from mia.vault import SealedRecord
 
 __all__ = ["RECHECK_TIMEOUT_SECONDS", "last_stopping_job", "recheck_stale_auth_errors"]
 
@@ -96,7 +100,8 @@ async def recheck_stale_auth_errors(
         if c.status != AUTH_ERROR or connector is None:
             continue
         optional = frozenset(getattr(connector, "optional_permission_streams", frozenset()))
-        if not optional or records.load(credential_record_id(c.connection_id)) is None:
+        sealed = records.load(credential_record_id(c.connection_id))
+        if not optional or sealed is None:
             continue
         stop = last_stopping_job(engine, c.connection_id)
         if stop is None or stop[1] != PERMISSION or stop[0] not in optional:
@@ -112,8 +117,7 @@ async def recheck_stale_auth_errors(
                 type(exc).__name__,
             )
             continue
-        if store.connection_status(c.connection_id) == AUTH_ERROR:  # a panel action may have run meanwhile
-            store.set_connection_status(c.connection_id, "active")
+        if _activate_if_unchanged(engine, c.connection_id, sealed):  # a panel action may have run meanwhile
             cleared.append(c.connection_id)
             log.info(
                 "connection %s is active again: its last stop (%s) is an optional permission and its"
@@ -122,3 +126,20 @@ async def recheck_stale_auth_errors(
                 stop[0],
             )
     return cleared
+
+
+def _activate_if_unchanged(engine: Engine, connection_id: str, tested: SealedRecord) -> bool:
+    """Set ``active`` only if the status is still ``auth_error`` and the saved credential is ``tested``."""
+    same_key = exists().where(
+        vault_records.c.record_id == tested.record_id,
+        vault_records.c.key_id == tested.key_id,
+        vault_records.c.wrapped_key == tested.wrapped_key,
+        vault_records.c.ciphertext == tested.ciphertext,
+    )
+    with engine.begin() as conn:
+        result = conn.execute(
+            update(connections)
+            .where(connections.c.connection_id == connection_id, connections.c.status == AUTH_ERROR, same_key)
+            .values(status="active")
+        )
+    return result.rowcount > 0
