@@ -111,6 +111,13 @@ Pilot server on this machine (compose project `mia-pilot`, key in `~/.config/mia
 - **Touches:** U-06, ADR-0033. Docs: `docs/product/pilot-apps.md` (pilot server), `docs/operations/deployment.md` if the redeploy steps change.
 - Source: P11 pilot plan; redeploy step from the pilot sync investigation 2026-11-27 (owner report).
 
+## P11.04 — Reconciliation test.
+
+A script compares 30-day spend per network, store revenue and RevenueCat revenue with the totals shown in the platform UIs (±2% with a known-reasons list); this is ingestion quality, not a MIA metric ([blueprint](../blueprint/mia-blueprint-v1.md)).
+
+- **Blocked on M29 (2026-12-03):** the comparison needs the owner's UI totals for one fixed 30-day window (Apple Ads and Google Ads spend per network, App Store Connect and Google Play store revenue, RevenueCat revenue); no agent reads those UIs. Using vendor API totals instead would change the blueprint's test and is an owner decision, so it is offered in M29.
+- **Acceptance:** the script and its tolerance test run against the M29 window; differences above 2% are listed with a known reason or become TODO tasks.
+
 ## P11.29 — Raise the open-file limit for the writer and the query worker.
 
 Every warehouse refresh on the pilot since 2026-11-26T00:22:45Z failed with `_duckdb.IOException: Cannot open file ".../source=google_play/stream=stats_installs/.../pull=...parquet": Too many open files` (387 log lines by 2026-11-27 00:00Z, traceback `connectors/pulls.py:442` → `app.py:398` → `mcp/ga4_tool.py:343 refresh_warehouse` → `warehouse/raw.py:313` → `warehouse/builder.py:137`). `/proc/1/limits` (uvicorn, the writer) and `/proc/51/limits` (`mia.warehouse.worker --threads 10`) both show soft `nofile` 1024, hard 524288; neither the Dockerfile (`CMD uvicorn`, line 76) nor `deploy/compose.yaml` sets `ulimits`, and `docker inspect` shows `HostConfig.Ulimits=[]`. A raw view names every file of a stream in one `read_parquet([...])`, and a DuckDB 2.0.0 parallel scan keeps many handles open: locally, with soft 1024, 1,500 files fail at 20 threads and 5,200 files fail even at 2 threads, while 5,200 files at 20 threads pass with soft 65536. It is not a leak (idle writer: 34 FDs, none Parquet). The failing process is the writer: its build connection (`warehouse/raw.py:304 duckdb.connect(str(tmp))`) sets no `threads` or `memory_limit`, so it uses DuckDB's defaults (threads = nproc = 20 on the pilot, memory 80% of RAM), unlike the worker (`warehouse/worker.py:93-106`). The worker has the same limit, so agent SQL over `raw.google_play__stats_installs` (5,103 files) or `stats_ratings` (6,491) would fail the same way once such a generation is published.
@@ -159,6 +166,7 @@ Compaction merges only months whose end plus the close window has passed (`backe
   - The measurement is recorded (numbers, the manifest as its source, and the date), or the task stays open with a NOT RUN reason.
   - If built: a test with 200 generations of one object in the current month compacts to 1 file; raw view row counts, `core.store_installs_daily` and `hist.store_installs_daily_versions` are identical before and after; a later pull adds one file that the next run merges again.
   - `perf:bench` variant: an uncompacted daily-churn lake keeps its live file count per stream at most about months + threshold after maintenance.
+- **Status (2026-12-03, NOT RUN):** Play sat on `auth_error` from 11-27 until the second redeploy (20:05Z, P11.66), so only one daily pull ran on new code. Partial counts: `stats_installs` 7 of 5,103 objects with more than one generation, `stats_ratings` 170 of 6,491. Measure again after 2026-12-05T00:15Z.
 - **Touches:** V-01/U-04 (new object plus manifest; replaced files released only when unreferenced), V-02, V-08, ADR-0026 (as-of intervals unchanged), new ADR amending P1.15. Critical path lake (`.claude/rules/lake-warehouse.md`).
 - Source: pilot sync investigation 2026-11-27 (owner report).
 
@@ -611,6 +619,7 @@ The scheduled `vitals_daily` pull got 400 on `crashRateMetricSet:query` (2026-11
   - If no 400 appears in 3 daily pulls: record "not reproduced" with the dates in the RUNLOG row and in `docs/connectors/google-play.md`, and change nothing else.
 - **Acceptance:**
   - Either a test reproducing the captured (redacted) 400 body maps it to the chosen handling and one package's error leaves the other package's rows written, or the non-reproduction is recorded with three pull dates.
+- **Status (2026-12-03):** one daily pull on new code (job 3840) and backfills 2269–2274 finished `done`, no 400. The third daily pull lands about 2026-12-05T00:10Z; read the jobs for 2026-12-03, -04 and -05 after 2026-12-05T00:15Z.
 - **Touches:** T-07/T-08, U-01 (vendor-computed vitals stay raw), S-01 (the recorded body is redacted). Docs: `docs/connectors/google-play.md`.
 - Source: pilot sync investigation 2026-11-27 (owner report).
 
