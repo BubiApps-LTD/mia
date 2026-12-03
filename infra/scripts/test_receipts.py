@@ -37,6 +37,17 @@ def test_summary_check_catches_a_checked_task_left_in_the_ready_list():
     assert summary_problems(todo) == ['P4: P4.19 is listed as ready but checked'], summary_problems(todo)
 
 
+def test_summary_check_catches_a_checked_task_in_the_leading_open_list():
+    # P11.07 regression: the task commit checked P11.07 but the P11 row still named it in its leading open list
+    # ("P11.59, P11.07 (reopened; ...), P11.08; P11.05 \u23f8M28; ... done"); later segments are not the open list
+    todo = ('## Status summary\n| Phase | Status | Theme | Next open task |\n|---|---|---|---|\n'
+            '| P11 | IN_PROGRESS | x | P11.59, P11.07 (reopened; re-verify), P11.08; P11.05 \u23f8M28; '
+            'P11.01\u2013P11.03, P11.10 done |\n\n## Tasks\n'
+            '- [ ] **P11.59 \u2014 a.**\n- [x] **P11.07 \u2014 b.**\n- [ ] **P11.08 \u2014 c.**\n'
+            '- [ ] **P11.05 \u2014 d.**\n- [x] **P11.10 \u2014 e.**\n')
+    assert summary_problems(todo) == ['P11: P11.07 is listed as open but checked'], summary_problems(todo)
+
+
 def runlog_row_problems(runlog):
     """Every RUNLOG row has as many cells as the header and a non-empty Handoff cell."""
     width, problems = None, []
