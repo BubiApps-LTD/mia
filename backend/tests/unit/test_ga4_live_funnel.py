@@ -33,7 +33,7 @@ from mia.connectors.ga4.custom import AGENT_STREAM, funnel_answer_rows, parse_de
 from mia.connectors.ga4.fake import DOCS_PROPERTY, FakeGa4Api, docs_credential, docs_key, docs_sample
 from mia.connectors.ga4.reports import QuotaGuard
 from mia.lake.writer import LakeWriter
-from mia.mcp.ga4_tool import TOOL, Ga4QueryService, refresh_warehouse
+from mia.mcp.ga4_tool import TOOL, Ga4QueryService, PublishPendingError, refresh_warehouse
 from mia.mcp.reader import Caller, ReadService, generation_path
 from mia.mcp.server import build_server
 from mia.state import open_state, state_path
@@ -278,3 +278,54 @@ async def test_a_slow_publish_returns_a_handle_within_the_wait_and_the_answer_la
     for h in handles:
         assert len(site.reader.query(CALLER, PROJECT, h["read_sql"]).rows) == h["row_count"]
     assert 1 <= len(started) <= 2  # the second pull shared a queued publish or queued its own
+
+
+async def _two_calls_of_one_definition(site: Site, wait: float) -> tuple[list[Any], list[str]]:
+    """Two concurrent runs of TOTALS whose publish starts only once both pulls are in the lake."""
+    release = threading.Event()
+
+    def held_publish(engine: Engine) -> int:
+        assert release.wait(30)
+        return refresh_warehouse(site.folder, engine)
+
+    service = site.service(held_publish, wait=wait)
+
+    async def call() -> Any:
+        try:
+            return await service.run(CALLER, PROJECT, definition=TOTALS)
+        except PublishPendingError as exc:
+            return exc
+
+    calls = [asyncio.ensure_future(call()), asyncio.ensure_future(call())]
+    for _ in range(300):
+        if len(LakeWriter(site.folder / "lake").pulls("ga4", AGENT_STREAM)) == 2:
+            break
+        await asyncio.sleep(0.05)
+    pulls = sorted(p.pull_id for p in LakeWriter(site.folder / "lake").pulls("ga4", AGENT_STREAM))
+    assert len(pulls) == 2
+    release.set()
+    return list(await asyncio.gather(*calls)), pulls
+
+
+async def test_a_pending_handle_stays_readable_when_a_newer_pull_of_its_definition_lands(site: Site) -> None:
+    # Review r1 regression: core.ga4_report_rows keeps only the newest pull of a definition and range, so the
+    # older handle's read_sql gave zero rows after publication although both pulls were published
+    results, pulls = await _two_calls_of_one_definition(site, wait=0.2)
+    handles = [r.structured()["error"] for r in results]
+    assert sorted(h["pull_id"] for h in handles) == pulls
+    for _ in range(300):
+        counts = [len(site.reader.query(CALLER, PROJECT, h["read_sql"]).rows) for h in handles]
+        if counts == [h["row_count"] for h in handles]:
+            break
+        await asyncio.sleep(0.1)
+    for h in handles:
+        assert h["row_count"] > 0
+        assert len(site.reader.query(CALLER, PROJECT, h["read_sql"]).rows) == h["row_count"]
+
+
+async def test_an_overtaken_call_still_reads_its_own_answer(site: Site) -> None:
+    results, pulls = await _two_calls_of_one_definition(site, wait=60.0)
+    assert sorted(run.pull_id for _, run in results) == pulls
+    first, second = (rows_of(page.structured) for page, _ in results)
+    assert first, "the overtaken call read its own pull as empty"
+    assert first == second  # the same definition over the same GA4 answer

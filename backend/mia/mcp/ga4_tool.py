@@ -69,6 +69,9 @@ log = logging.getLogger(__name__)
 
 TOOL: Final = "source_query_ga4"
 TABLE: Final = "core.ga4_report_rows"
+PULL_TABLE: Final = "hist.ga4_report_rows_versions"
+"""Where a call reads its own pull: core keeps only the newest pull of a definition and range, so a pull a
+concurrent call of the same definition overtook would read as empty there (P11 review r1)."""
 SOURCE_HINTS: Final = ToolAnnotations(
     read_only_hint=True, destructive_hint=False, idempotent_hint=False, open_world_hint=True
 )
@@ -80,7 +83,7 @@ RESULT_COLUMNS: Final = (
     "thresholded", "sampled", "other_row_loss", "other_row",
 )  # fmt: skip
 _RESULT_SQL: Final = (
-    f"SELECT {', '.join(RESULT_COLUMNS)} FROM {TABLE} "  # noqa: S608 - fixed names, values bound as params
+    f"SELECT {', '.join(RESULT_COLUMNS)} FROM {PULL_TABLE} "  # noqa: S608 - fixed names, values bound as params
     "WHERE report_def_id = $1 AND pull_id = $2 ORDER BY source_date, dimensions, metric"
 )
 SAVED_COLUMNS: Final = ("report_def_id", "property_id", "kind", "title", "scheduled", "definition_json")
@@ -177,7 +180,7 @@ class PublishPendingError(PulledNotPublishedError):
                 "pull_id": self.pull_id,
                 "row_count": self.rows,
                 "read_sql": (
-                    f"SELECT {', '.join(RESULT_COLUMNS)} FROM {TABLE} "  # noqa: S608 - ids from MIA
+                    f"SELECT {', '.join(RESULT_COLUMNS)} FROM {PULL_TABLE} "  # noqa: S608 - ids from MIA
                     f"WHERE report_def_id = '{self.report_def_id}' AND pull_id = '{self.pull_id}' "
                     "ORDER BY source_date, dimensions, metric"
                 ),
