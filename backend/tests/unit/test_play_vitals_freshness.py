@@ -207,3 +207,57 @@ async def test_every_app_behind_its_freshness_waits_instead_of_failing(
     assert "not published yet" in str(caught.value)
     assert not [r for r in LakeIndex.read(lake).pulls if r.stream == "vitals_daily"]
     assert ProjectStore(engine).connection_status(CONNECTION) == "active"
+
+
+# --- an app behind the others for days the restatement window no longer re-reads (P11 review r1) --------
+
+OLD_START, OLD_END = date(2026, 11, 10), date(2026, 11, 16)
+"""A historical window: older than the 7-day restatement window of NOW (Pacific 2026-12-03)."""
+
+
+@pytest.mark.parametrize(
+    ("pocket_sky_fresh", "pocket_sky_until"),
+    [
+        (OLD_START, None),  # nothing of the window computed for PocketSky
+        (date(2026, 11, 13), date(2026, 11, 12)),  # PocketSky computed only 11-10..11-12
+    ],
+)
+async def test_an_app_behind_the_others_in_a_historical_window_keeps_the_job_waiting(
+    engine: Engine, data_dir: Path, pocket_sky_fresh: date, pocket_sky_until: date | None
+) -> None:
+    # Review r1 regression: both apps write under the developer account, so MagicWeather's pull covered the
+    # days for the gap scan and PocketSky's missing days, older than the restatement window, were never read
+    lake = data_dir / "lake"
+    dev = _sample({MAGIC_WEATHER: FRESH_UNTIL})
+    for metric_set in METRIC_SETS:
+        dev.freshness[(POCKET_SKY, metric_set.name)] = pocket_sky_fresh
+    api = FakeGooglePlayApi(developer=dev, public_key=KEY.public_key())
+    handler = _pulls(engine, lake, api).handlers()[JobKind.GAP_FILL]
+    with pytest.raises(RetryLater) as caught:
+        await handler(_job(OLD_START, OLD_END))
+    assert not isinstance(caught.value, StopJob)
+    assert caught.value.penalize_source is False
+    assert "not published yet" in str(caught.value)
+    assert POCKET_SKY in str(caught.value)
+    written = {
+        (r.window_start, r.window_end) for r in LakeIndex.read(lake).pulls if r.stream == "vitals_daily"
+    }
+    # MagicWeather's days are written all the same; the job reads the window again later for PocketSky
+    expected = {(OLD_START, OLD_END)} | ({(OLD_START, pocket_sky_until)} if pocket_sky_until else set())
+    assert written == expected
+    assert ProjectStore(engine).connection_status(CONNECTION) == "active"
+
+
+async def test_apps_equally_behind_in_a_historical_window_end_the_job(engine: Engine, data_dir: Path) -> None:
+    lake = data_dir / "lake"
+    dev = _sample({})
+    for package in (MAGIC_WEATHER, POCKET_SKY):
+        for metric_set in METRIC_SETS:
+            dev.freshness[(package, metric_set.name)] = date(2026, 11, 13)
+    api = FakeGooglePlayApi(developer=dev, public_key=KEY.public_key())
+    await _pulls(engine, lake, api).handlers()[JobKind.GAP_FILL](_job(OLD_START, OLD_END))
+    written = [
+        (r.window_start, r.window_end) for r in LakeIndex.read(lake).pulls if r.stream == "vitals_daily"
+    ]
+    # no app holds a day another lacks: the gap scan sees 11-13..11-16 as missing and queues them
+    assert written == [(OLD_START, date(2026, 11, 12))] * 2

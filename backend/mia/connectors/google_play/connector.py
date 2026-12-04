@@ -163,6 +163,8 @@ VOIDED_MARGIN: Final = timedelta(minutes=5)
 """How far inside the API's 30-day limit a voided purchases request starts (clock skew, request time)."""
 SKIPPED_SHOWN: Final = 10
 """How many skipped apps a stopped per-app stream names in its reason."""
+VITALS_BEHIND_WAIT: Final = timedelta(hours=6)
+"""How long a vitals job waits for an app behind the others on days older than the restatement window."""
 SUSPENDED_TEXT: Final = "the app is suspended"
 NOT_FOUND_TEXT: Final = "no application was found"
 """Google's answers for an app the account lists but cannot read (P11.71): a 403 "The app is suspended." and
@@ -1107,16 +1109,20 @@ class GooglePlayConnector:
         skipped: list[tuple[str, ConnectorError]] = []
         unreachable: list[tuple[str, ConnectorError]] = []
         not_published: list[tuple[str, NotPublished]] = []
+        read_until: dict[str, date | None] = {}  # vitals: the last day each app's pulls hold (None: none)
         for package in names:
             # P11.40: one app's optional 403 or rejected request skips only that app
             try:
                 if stream == VITALS_STREAM:
-                    records += await self.pull_vitals_to_lake(client, writer, package, start, end)
+                    pulled = await self.pull_vitals_to_lake(client, writer, package, start, end)
+                    records += pulled
+                    read_until[package] = max((r.window_end for r in pulled if r.window_end), default=None)
                 elif stream == VOIDED_STREAM:
                     records.append(await self.pull_voided_to_lake(client, writer, package))
                 else:
                     records.append(await self.pull_reviews_to_lake(client, writer, package))
             except NotPublished as exc:
+                read_until[package] = None
                 # P11.59: an app whose vitals are not computed for the window yet; the restatement window
                 # and the gap scan read its days later, so it only makes the job wait when no app had any
                 not_published.append((package, exc))
@@ -1135,7 +1141,39 @@ class GooglePlayConnector:
             raise _skipped(stream, skipped, reachable)
         if reachable and len(not_published) == reachable:
             raise not_published[0][1]
+        if stream == VITALS_STREAM:
+            self._wait_for_apps_behind(read_until, start, end)
         return records
+
+    def _wait_for_apps_behind(self, read_until: Mapping[str, date | None], start: date, end: date) -> None:
+        """``NotPublished`` when an app's vitals stop before days another app's pull holds and the
+        restatement window no longer re-reads them (P11 review r1).
+
+        Every app writes under the developer account, so the gap scan counts a day as covered once any app
+        holds it: an app behind the others on days older than the restatement window would never be read
+        for them. The job then waits and reads its window again (the other apps' pulls are already written;
+        an unchanged re-read writes nothing, V-08). Days the restatement window re-reads, and days no app
+        holds, need no wait: the daily pull and the gap scan read them."""
+        held = [day for day in read_until.values() if day is not None]
+        if not held:
+            return
+        today = self._now().astimezone(ZoneInfo(VITALS_TZ)).date()
+        # the newest day another app holds that the daily pull no longer re-reads
+        last_not_reread = min(
+            max(held), end, today - timedelta(days=self.spec.stream(VITALS_STREAM).restatement_days)
+        )
+        behind = sorted(
+            package
+            for package, until in read_until.items()
+            if (start if until is None else until + timedelta(days=1)) <= last_not_reread
+        )
+        if behind:
+            raise NotPublished(
+                f"{VITALS_STREAM}: {len(behind)} app(s) behind the others up to {last_not_reread} "
+                f"({', '.join(behind[:SKIPPED_SHOWN])}); the days are older than the restatement window, so "
+                "the window is read again once Google computes them",
+                retry_after=VITALS_BEHIND_WAIT,
+            )
 
     # --- source card ----------------------------------------------------------------------------------
 
