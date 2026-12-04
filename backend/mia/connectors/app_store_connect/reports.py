@@ -11,8 +11,11 @@ cannot cast.
 """
 
 import gzip
+import io
 import json
 import re
+import zipfile
+import zlib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -26,6 +29,8 @@ from mia.connectors.base import BadResponse
 REPORT_TZ: Final = "America/Los_Angeles"
 """Sales & Trends days are Pacific Time days (daily reports are published ~08:00 PT the next day)."""
 _GZIP_MAGIC: Final = b"\x1f\x8b"
+_ZIP_MAGIC: Final = (b"PK\x03\x04", b"PK\x05\x06")
+"""A ZIP archive's first local file header, or the end record of an empty archive."""
 _SCALE: Final = Decimal("0.000000001")
 _US_DAY: Final = re.compile(r"\A\d{2}/\d{2}/\d{4}\Z")
 _CURRENCY: Final = re.compile(r"\A[A-Z]{3}\Z")
@@ -129,11 +134,26 @@ REPORT_SCHEMA: Final[pa.Schema] = schema_of(
 """The raw pull of every report stream: one row per data line of one file (the lake adds provenance)."""
 
 
+def _zip_member(data: bytes, where: str) -> bytes:
+    """The one file of a ZIP-wrapped report (P11.72: Apple sent SUBSCRIPTION_EVENT 2026-06-09 this way)."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            files = [info for info in archive.infolist() if not info.is_dir()]
+            if len(files) != 1:
+                raise BadResponse(f"{where}: the report archive holds {len(files)} files, not one")
+            return archive.read(files[0])
+    except (zipfile.BadZipFile, zlib.error, OSError, EOFError, RuntimeError, NotImplementedError):
+        raise BadResponse(f"{where}: the report is not a readable ZIP archive") from None
+
+
 def decode_body(body: object, where: str) -> str:
-    """The text of a report answer: gzip (as Apple sends it) or already plain TSV (a recorded fixture)."""
+    """The text of a report answer: gzip (as Apple sends it), a ZIP archive holding one gzip or text file
+    (as Apple sent one day on the pilot, P11.72) or already plain TSV (a recorded fixture)."""
     if not isinstance(body, bytes | bytearray):
         raise BadResponse(f"{where}: the report is not a file")
     data = bytes(body)
+    if data[:4] in _ZIP_MAGIC:
+        data = _zip_member(data, where)
     if data[:2] == _GZIP_MAGIC:
         try:
             data = gzip.decompress(data)

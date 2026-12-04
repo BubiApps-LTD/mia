@@ -1,6 +1,6 @@
 # P11 pilot task specs (P11.10–P11.74)
 
-> Last updated: 2026-12-04 — P11.59 outcome; 2026-12-03 — P11.05 review (P11.74 folded back into P11.05; P11.61, P11.62, P11.68–P11.70 moved from TODO; P11.73, P11.74 added in P11.05)
+> Last updated: 2026-12-04 — P11.72 and P11.59 outcomes; 2026-12-03 — P11.05 review (P11.74 folded back into P11.05; P11.61, P11.62, P11.68–P11.70 moved from TODO; P11.73, P11.74 added in P11.05)
 > Source: P11 tasks in [TODO](../../TODO.md); kept here so TODO stays within its budget.
 
 ## P11.10 — eval_agent_pack checks app and country breakdowns on their own.
@@ -642,6 +642,8 @@ On the pilot (2026-12-03 redeploy) the Play service account lists 17 apps, one o
 ## P11.72 — Non-UTF-8 ASC report day.
 
 On the pilot the App Store Connect `subscription_event_daily` report for 2026-06-09 fails with `BadResponse: … the report is not UTF-8 text` in its backfill (2026-11-27T22:30Z) and in every nightly gap fill since (2026-11-28 … 2026-12-03, `transient_exhausted`), so the day stays a gap and the connection shows a failure daily. Find the report's real encoding or shape (the redacted fixture via `mia dev record`), read it or record it once as a permanent per-day gap instead of a nightly retry; regression test with that fixture. Source: P11.03.
+
+- **Outcome (2026-12-04):** not an encoding problem. Read once more, read-only, from the pilot container: Apple answers that day (HTTP 200, `application/gzip`) with a deflated ZIP archive holding one `Subscription_Event_<vendor>_20260609_V1_3.txt.gz`, whose content is ordinary UTF-8 TSV (header plus 3 lines); 2026-06-10 is the usual gzip file. `decode_body` now opens a ZIP holding exactly one gzip or text file, so the day is read and written like any other ([app-store-connect](../connectors/app-store-connect.md)), not recorded as a gap. `mia dev record` refuses binary bodies, so the regression serves the same shape from the fake with invented lines: `backend/tests/unit/test_asc_zipped_report.py`. The pilot fills the day on the first gap fill after the next redeploy.
 
 ## P11.73 — GA4 live funnel answers parse.
 
