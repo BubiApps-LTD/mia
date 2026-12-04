@@ -16,8 +16,10 @@ keeps the behaviours the decision rests on from regressing with a DuckDB upgrade
 import json
 import subprocess
 import sys
+import time
 from collections.abc import Iterator
 from pathlib import Path
+from typing import cast
 
 import duckdb
 import pytest
@@ -261,6 +263,20 @@ def test_worker_out_of_memory_does_not_stop_ingestion(
         assert before >= 1
     finally:
         con.close()
+
+
+def test_ingesting_yields_only_once_the_first_batch_has_landed() -> None:
+    """``ingesting`` means "while ingestion is running": on a loaded host the first batch could land after
+    a fast block (the 32MB out-of-memory query) had already finished, leaving the trace empty (``0 >= 1``).
+    """
+
+    class SlowWriter:
+        def ingest(self, batch: int, rows: int = 1000) -> None:
+            time.sleep(0.3)
+
+    with ingesting(cast(Writer, SlowWriter())) as trace:
+        assert len(trace.times) >= 1
+    assert trace.errors == []
 
 
 # ---------------------------------------------------------------- retention
