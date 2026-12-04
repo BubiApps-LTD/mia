@@ -79,6 +79,33 @@ def query_body(
     return body
 
 
+def daily_freshness(metric_set: MetricSet, package: str, body: Mapping[str, Any]) -> date | None:
+    """The exclusive end of the DAILY points Google has computed for one app's metric set (P11.59).
+
+    ``GET apps/{package}/{metricSet}`` answers ``freshnessInfo.freshnesses[]``; the DAILY entry's
+    ``latestEndTime`` is a Pacific day, and a query whose end is after it is refused with HTTP 400
+    ("'timeline_spec.end_date' field should be at most the current freshness ..."). ``None`` when the
+    metric set names no DAILY freshness.
+    """
+    where = f"{metric_set.name} of {package}"
+    info = body.get("freshnessInfo") or {}
+    if not isinstance(info, Mapping):
+        raise BadResponse(f"{where}: freshnessInfo is not an object")
+    entries = info.get("freshnesses") or []
+    if not isinstance(entries, list):
+        raise BadResponse(f"{where}: freshnesses is not a list")
+    for entry in entries:
+        if isinstance(entry, Mapping) and entry.get("aggregationPeriod") == AGGREGATION:
+            end = entry.get("latestEndTime")
+            if not isinstance(end, Mapping):
+                raise BadResponse(f"{where}: the DAILY freshness has no latestEndTime")
+            try:
+                return date(int(end["year"]), int(end["month"]), int(end["day"]))
+            except (KeyError, TypeError, ValueError):
+                raise BadResponse(f"{where}: the DAILY freshness is not a calendar day") from None
+    return None
+
+
 def _day(value: object, where: str) -> date:
     if not isinstance(value, Mapping):
         raise BadResponse(f"{where}: startTime is missing")

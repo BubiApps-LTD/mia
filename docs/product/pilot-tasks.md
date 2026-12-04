@@ -1,6 +1,6 @@
 # P11 pilot task specs (P11.10–P11.74)
 
-> Last updated: 2026-12-03 — P11.05 review (P11.74 folded back into P11.05; P11.61, P11.62, P11.68–P11.70 moved from TODO; P11.73, P11.74 added in P11.05)
+> Last updated: 2026-12-04 — P11.59 outcome; 2026-12-03 — P11.05 review (P11.74 folded back into P11.05; P11.61, P11.62, P11.68–P11.70 moved from TODO; P11.73, P11.74 added in P11.05)
 > Source: P11 tasks in [TODO](../../TODO.md); kept here so TODO stays within its budget.
 
 ## P11.10 — eval_agent_pack checks app and country breakdowns on their own.
@@ -620,6 +620,7 @@ The scheduled `vitals_daily` pull got 400 on `crashRateMetricSet:query` (2026-11
 - **Acceptance:**
   - Either a test reproducing the captured (redacted) 400 body maps it to the chosen handling and one package's error leaves the other package's rows written, or the non-reproduction is recorded with three pull dates.
 - **Status (2026-12-03):** one daily pull on new code (job 3840) and backfills 2269–2274 finished `done`, no 400. The third daily pull lands about 2026-12-05T00:10Z; read the jobs for 2026-12-03, -04 and -05 after 2026-12-05T00:15Z.
+- **Outcome (2026-12-04):** reproduced. The scheduled pull of 2026-12-04T01:02Z (job 3876) stopped for all 17 apps with HTTP 400 `INVALID_ARGUMENT: 'timeline_spec.end_date' field should be at most the current freshness 2026-12-02 00:00` (its retry got the same), so the body names data freshness: the pull now clamps each app's window to its metric sets' `freshnessInfo` and raises `NotPublished` when the clamped window is empty ([google-play](../connectors/google-play.md)). Regression: `backend/tests/unit/test_play_vitals_freshness.py`.
 - **Touches:** T-07/T-08, U-01 (vendor-computed vitals stay raw), S-01 (the recorded body is redacted). Docs: `docs/connectors/google-play.md`.
 - Source: pilot sync investigation 2026-11-27 (owner report).
 

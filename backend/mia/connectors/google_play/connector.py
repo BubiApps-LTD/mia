@@ -56,6 +56,7 @@ from mia.connectors.base import (
     ConnectorError,
     ConnectorSpec,
     HttpClient,
+    NotPublished,
     PermissionMissing,
     RequestRejected,
     Transport,
@@ -95,6 +96,7 @@ from mia.connectors.google_play.vitals import (
     VITALS_SCHEMA,
     VITALS_TZ,
     MetricSet,
+    daily_freshness,
     query_body,
     to_vitals_batch,
     vitals_rows,
@@ -679,6 +681,14 @@ class GooglePlayConnector:
                 return rows
             page = str(following)
 
+    async def vitals_fresh_until(
+        self, client: HttpClient, tokens: AccessTokens, package: str, metric_set: MetricSet
+    ) -> date | None:
+        """The exclusive end (Pacific day) of the daily points Google computed for an app's metric set."""
+        url = f"{REPORTING_URL}/apps/{quote(package, safe='')}/{metric_set.name}"
+        body = await self._get(client, tokens, url, None, PERMISSION_APPS)
+        return daily_freshness(metric_set, package, body)
+
     async def pull_vitals_to_lake(
         self,
         client: HttpClient,
@@ -688,8 +698,24 @@ class GooglePlayConnector:
         end: date,
         metric_sets: Sequence[MetricSet] = METRIC_SETS,
     ) -> list[PullRecord]:
-        """One pull per window chunk of ``[start, end]`` holding every metric set of the app's days."""
+        """One pull per window chunk of ``[start, end]`` holding every metric set of the app's days.
+
+        The window ends at the last day every metric set of the app has computed (``freshnessInfo``,
+        P11.59): Google refuses a later end with HTTP 400, and one pull holds every metric set of its days,
+        so the gap scan and the restatement window re-read the days cut off. ``NotPublished`` when none of
+        the window is computed yet.
+        """
         tokens, account = self._tokens_for(None), self.account_id()
+        fresh = [await self.vitals_fresh_until(client, tokens, package, m) for m in metric_sets]
+        known = [f for f in fresh if f is not None]
+        if known and min(known) <= end:
+            last_computed = min(known) - timedelta(days=1)
+            if last_computed < start:
+                raise NotPublished(
+                    f"{VITALS_STREAM} of {package}: Google's daily vitals end before {min(known)} "
+                    f"({VITALS_TZ}), the window is {start}..{end}"
+                )
+            end = last_computed
         window = self.spec.stream(VITALS_STREAM).max_window_days
         records = []
         for first, last in split_window(start, end, window):
@@ -1043,6 +1069,7 @@ class GooglePlayConnector:
         records: list[PullRecord] = []
         names = await self._packages(client, self._tokens_for(None), None)
         skipped: list[tuple[str, ConnectorError]] = []
+        not_published: list[tuple[str, NotPublished]] = []
         for package in names:
             # P11.40: one app's optional 403 or rejected request skips only that app
             try:
@@ -1052,12 +1079,18 @@ class GooglePlayConnector:
                     records.append(await self.pull_voided_to_lake(client, writer, package))
                 else:
                     records.append(await self.pull_reviews_to_lake(client, writer, package))
+            except NotPublished as exc:
+                # P11.59: an app whose vitals are not computed for the window yet; the restatement window
+                # and the gap scan read its days later, so it only makes the job wait when no app had any
+                not_published.append((package, exc))
             except (PermissionMissing, RequestRejected) as exc:
                 if not _skippable(exc):
                     raise
                 skipped.append((package, exc))
         if skipped:
             raise _skipped(stream, skipped, len(names))
+        if names and len(not_published) == len(names):
+            raise not_published[0][1]
         return records
 
     # --- source card ----------------------------------------------------------------------------------
