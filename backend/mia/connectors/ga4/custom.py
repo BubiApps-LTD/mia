@@ -421,6 +421,29 @@ def report_answer_rows(
     return _rows(report, property_id, answer, report_flags(answer, where), start, end, where)
 
 
+def _funnel_metric_headers(table: Mapping[str, Any], where: str) -> list[Mapping[str, Any]]:
+    """The funnel table's metric headers, one per value of a row.
+
+    GA4 answers ``runFunnelReport`` with its metric headers repeated (seen on the pilot 2026-12-04: the four
+    funnel metrics listed twice, every row with four values). A header list that is the same block repeated
+    and whose rows all carry one block of values is read as that one block; any other mismatch stays a
+    ``BadResponse`` (``_values``)."""
+    headers = _names(table.get("metricHeaders") or [], where)
+    rows = table.get("rows")
+    counts = {
+        len(r["metricValues"])
+        for r in (rows if isinstance(rows, list) else [])
+        if isinstance(r, Mapping) and isinstance(r.get("metricValues"), list)
+    }
+    if len(counts) != 1:
+        return headers
+    (width,) = counts
+    repeats, rest = divmod(len(headers), width) if width else (0, 1)
+    if repeats > 1 and not rest and headers == headers[:width] * repeats:
+        return headers[:width]
+    return headers
+
+
 def funnel_answer_rows(
     report: AgentReport,
     property_id: str,
@@ -450,6 +473,7 @@ def funnel_answer_rows(
             f"the funnel has more rows than its limit of {report.limit}; ask fewer steps, no breakdown or a "
             f"breakdown with fewer values (at most {MAX_ROWS} rows)"
         )
+    table = {**table, "metricHeaders": _funnel_metric_headers(table, where)}
     return _rows(report, property_id, table, flags, start, end, where)
 
 

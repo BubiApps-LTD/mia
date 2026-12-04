@@ -1,0 +1,561 @@
+{
+ "connector": "ga4",
+ "exchanges": [
+  {
+   "request": {
+    "body": {
+     "text": "grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer&assertion=[REDACTED]"
+    },
+    "headers": {
+     "Accept": "application/json",
+     "Content-Type": "application/x-www-form-urlencoded"
+    },
+    "method": "POST",
+    "url": "https://oauth2.googleapis.com/token"
+   },
+   "response": {
+    "headers": {
+     "content-type": "application/json; charset=UTF-8"
+    },
+    "json": {
+     "access_token": "[REDACTED]",
+     "expires_in": 3599,
+     "token_type": "Bearer"
+    },
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "[REDACTED]"
+    },
+    "method": "GET",
+    "url": "https://analyticsadmin.googleapis.com/v1beta/properties/312345678"
+   },
+   "response": {
+    "headers": {
+     "content-type": "application/json; charset=UTF-8"
+    },
+    "json": {
+     "account": "accounts/1000",
+     "createTime": "2024-01-02T10:00:00Z",
+     "currencyCode": "USD",
+     "displayName": "Puzzle Pals",
+     "name": "properties/312345678",
+     "parent": "accounts/1000",
+     "propertyType": "PROPERTY_TYPE_ORDINARY",
+     "serviceLevel": "GOOGLE_ANALYTICS_STANDARD",
+     "timeZone": "Etc/GMT-3",
+     "updateTime": "2024-01-02T10:00:00Z"
+    },
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "body": {
+     "json": {
+      "dateRanges": [
+       {
+        "endDate": "2026-11-30",
+        "startDate": "2026-11-03"
+       }
+      ],
+      "funnel": {
+       "isOpenFunnel": false,
+       "steps": [
+        {
+         "filterExpression": {
+          "funnelEventFilter": {
+           "eventName": "first_open"
+          }
+         },
+         "name": "first_open"
+        },
+        {
+         "filterExpression": {
+          "funnelEventFilter": {
+           "eventName": "paywall_view"
+          }
+         },
+         "name": "paywall_view"
+        },
+        {
+         "filterExpression": {
+          "funnelEventFilter": {
+           "eventName": "purchase_start"
+          }
+         },
+         "name": "purchase_start"
+        },
+        {
+         "filterExpression": {
+          "funnelEventFilter": {
+           "eventName": "purchase_success"
+          }
+         },
+         "name": "purchase_success"
+        }
+       ]
+      },
+      "funnelBreakdown": {
+       "breakdownDimension": {
+        "name": "platform"
+       }
+      },
+      "limit": "10001",
+      "returnPropertyQuota": true
+     }
+    },
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "[REDACTED]",
+     "Content-Type": "application/json"
+    },
+    "method": "POST",
+    "url": "https://analyticsdata.googleapis.com/v1alpha/properties/312345678:runFunnelReport"
+   },
+   "response": {
+    "headers": {
+     "content-type": "application/json; charset=UTF-8"
+    },
+    "json": {
+     "funnelTable": {
+      "dimensionHeaders": [
+       {
+        "name": "funnelStepName"
+       },
+       {
+        "name": "platform"
+       }
+      ],
+      "metadata": {},
+      "metricHeaders": [
+       {
+        "name": "activeUsers",
+        "type": "TYPE_INTEGER"
+       },
+       {
+        "name": "funnelStepCompletionRate",
+        "type": "TYPE_INTEGER"
+       },
+       {
+        "name": "funnelStepAbandonments",
+        "type": "TYPE_INTEGER"
+       },
+       {
+        "name": "funnelStepAbandonmentRate",
+        "type": "TYPE_INTEGER"
+       },
+       {
+        "name": "activeUsers",
+        "type": "TYPE_INTEGER"
+       },
+       {
+        "name": "funnelStepCompletionRate",
+        "type": "TYPE_INTEGER"
+       },
+       {
+        "name": "funnelStepAbandonments",
+        "type": "TYPE_INTEGER"
+       },
+       {
+        "name": "funnelStepAbandonmentRate",
+        "type": "TYPE_INTEGER"
+       }
+      ],
+      "rows": [
+       {
+        "dimensionValues": [
+         {
+          "value": "1. first_open"
+         },
+         {
+          "value": "RESERVED_TOTAL"
+         }
+        ],
+        "metricValues": [
+         {
+          "value": "1000"
+         },
+         {
+          "value": "0.75"
+         },
+         {
+          "value": "250"
+         },
+         {
+          "value": "0.25"
+         }
+        ]
+       },
+       {
+        "dimensionValues": [
+         {
+          "value": "1. first_open"
+         },
+         {
+          "value": "Android"
+         }
+        ],
+        "metricValues": [
+         {
+          "value": "800"
+         },
+         {
+          "value": "0.75"
+         },
+         {
+          "value": "200"
+         },
+         {
+          "value": "0.25"
+         }
+        ]
+       },
+       {
+        "dimensionValues": [
+         {
+          "value": "1. first_open"
+         },
+         {
+          "value": "iOS"
+         }
+        ],
+        "metricValues": [
+         {
+          "value": "200"
+         },
+         {
+          "value": "0.75"
+         },
+         {
+          "value": "50"
+         },
+         {
+          "value": "0.25"
+         }
+        ]
+       },
+       {
+        "dimensionValues": [
+         {
+          "value": "2. paywall_view"
+         },
+         {
+          "value": "RESERVED_TOTAL"
+         }
+        ],
+        "metricValues": [
+         {
+          "value": "750"
+         },
+         {
+          "value": "0.12"
+         },
+         {
+          "value": "660"
+         },
+         {
+          "value": "0.88"
+         }
+        ]
+       },
+       {
+        "dimensionValues": [
+         {
+          "value": "2. paywall_view"
+         },
+         {
+          "value": "Android"
+         }
+        ],
+        "metricValues": [
+         {
+          "value": "600"
+         },
+         {
+          "value": "0.1"
+         },
+         {
+          "value": "540"
+         },
+         {
+          "value": "0.9"
+         }
+        ]
+       },
+       {
+        "dimensionValues": [
+         {
+          "value": "2. paywall_view"
+         },
+         {
+          "value": "iOS"
+         }
+        ],
+        "metricValues": [
+         {
+          "value": "150"
+         },
+         {
+          "value": "0.2"
+         },
+         {
+          "value": "120"
+         },
+         {
+          "value": "0.8"
+         }
+        ]
+       },
+       {
+        "dimensionValues": [
+         {
+          "value": "3. purchase_start"
+         },
+         {
+          "value": "RESERVED_TOTAL"
+         }
+        ],
+        "metricValues": [
+         {
+          "value": "90"
+         },
+         {
+          "value": "0.5555555555555556"
+         },
+         {
+          "value": "40"
+         },
+         {
+          "value": "0.4444444444444444"
+         }
+        ]
+       },
+       {
+        "dimensionValues": [
+         {
+          "value": "3. purchase_start"
+         },
+         {
+          "value": "Android"
+         }
+        ],
+        "metricValues": [
+         {
+          "value": "60"
+         },
+         {
+          "value": "0.5"
+         },
+         {
+          "value": "30"
+         },
+         {
+          "value": "0.5"
+         }
+        ]
+       },
+       {
+        "dimensionValues": [
+         {
+          "value": "3. purchase_start"
+         },
+         {
+          "value": "iOS"
+         }
+        ],
+        "metricValues": [
+         {
+          "value": "30"
+         },
+         {
+          "value": "0.6666666666666666"
+         },
+         {
+          "value": "10"
+         },
+         {
+          "value": "0.33333333333333337"
+         }
+        ]
+       },
+       {
+        "dimensionValues": [
+         {
+          "value": "4. purchase_success"
+         },
+         {
+          "value": "RESERVED_TOTAL"
+         }
+        ],
+        "metricValues": [
+         {
+          "value": "50"
+         },
+         {
+          "value": "1"
+         },
+         {
+          "value": "0"
+         },
+         {
+          "value": "0"
+         }
+        ]
+       },
+       {
+        "dimensionValues": [
+         {
+          "value": "4. purchase_success"
+         },
+         {
+          "value": "Android"
+         }
+        ],
+        "metricValues": [
+         {
+          "value": "30"
+         },
+         {
+          "value": "1"
+         },
+         {
+          "value": "0"
+         },
+         {
+          "value": "0"
+         }
+        ]
+       },
+       {
+        "dimensionValues": [
+         {
+          "value": "4. purchase_success"
+         },
+         {
+          "value": "iOS"
+         }
+        ],
+        "metricValues": [
+         {
+          "value": "20"
+         },
+         {
+          "value": "1"
+         },
+         {
+          "value": "0"
+         },
+         {
+          "value": "0"
+         }
+        ]
+       }
+      ]
+     },
+     "funnelVisualization": {
+      "dimensionHeaders": [
+       {
+        "name": "funnelStepName"
+       }
+      ],
+      "metadata": {},
+      "metricHeaders": [
+       {
+        "name": "activeUsers",
+        "type": "TYPE_INTEGER"
+       },
+       {
+        "name": "activeUsers",
+        "type": "TYPE_INTEGER"
+       }
+      ],
+      "rows": [
+       {
+        "dimensionValues": [
+         {
+          "value": "1. first_open"
+         }
+        ],
+        "metricValues": [
+         {
+          "value": "1000"
+         }
+        ]
+       },
+       {
+        "dimensionValues": [
+         {
+          "value": "2. paywall_view"
+         }
+        ],
+        "metricValues": [
+         {
+          "value": "750"
+         }
+        ]
+       },
+       {
+        "dimensionValues": [
+         {
+          "value": "3. purchase_start"
+         }
+        ],
+        "metricValues": [
+         {
+          "value": "90"
+         }
+        ]
+       },
+       {
+        "dimensionValues": [
+         {
+          "value": "4. purchase_success"
+         }
+        ],
+        "metricValues": [
+         {
+          "value": "50"
+         }
+        ]
+       }
+      ]
+     },
+     "kind": "analyticsData#runFunnelReport",
+     "propertyQuota": {
+      "concurrentRequests": {
+       "remaining": 10
+      },
+      "potentiallyThresholdedRequestsPerHour": {
+       "remaining": 120
+      },
+      "serverErrorsPerProjectPerHour": {
+       "remaining": 10
+      },
+      "tokensPerDay": {
+       "consumed": 16,
+       "remaining": 199984
+      },
+      "tokensPerHour": {
+       "consumed": 16,
+       "remaining": 39984
+      },
+      "tokensPerProjectPerHour": {
+       "consumed": 16,
+       "remaining": 13984
+      }
+     }
+    },
+    "status": 200
+   }
+  }
+ ],
+ "fixture_origin": "docs",
+ "format": "mia-connector-fixture",
+ "redacted": true,
+ "version": 1
+}

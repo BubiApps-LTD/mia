@@ -322,6 +322,9 @@ def _worker_main(args: argparse.Namespace) -> int:
 # ---------------------------------------------------------------- experiments
 
 
+FIRST_BATCH_WAIT_S = 60.0  # bound on waiting for the first ingest batch before the block starts
+
+
 @dataclass(slots=True)
 class IngestTrace:
     times: list[float] = field(default_factory=list)
@@ -339,9 +342,14 @@ class IngestTrace:
 
 @contextlib.contextmanager
 def ingesting(writer: Writer, *, interval: float = 0.05, rows: int = 1000) -> Iterator[IngestTrace]:
-    """Run ingestion in a background thread for the duration of the block and record each batch time."""
+    """Run ingestion in a background thread for the duration of the block and record each batch time.
+
+    The block starts only once the first batch has landed (or failed), so ingestion is already running when
+    the block's work begins; on a loaded host the thread could otherwise start after a fast block ended.
+    """
     trace = IngestTrace()
     stop = threading.Event()
+    first = threading.Event()
 
     def loop() -> None:
         batch = 0
@@ -351,11 +359,14 @@ def ingesting(writer: Writer, *, interval: float = 0.05, rows: int = 1000) -> It
                 trace.times.append(time.perf_counter())
             except duckdb.Error as e:  # recorded, the experiment asserts on it
                 trace.errors.append(f"{type(e).__name__}: {e}")
+            finally:
+                first.set()
             batch += 1
             stop.wait(interval)
 
     t = threading.Thread(target=loop, name="sp01-ingest", daemon=True)
     t.start()
+    first.wait(FIRST_BATCH_WAIT_S)
     try:
         yield trace
     finally:

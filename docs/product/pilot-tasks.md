@@ -1,6 +1,6 @@
 # P11 pilot task specs (P11.10–P11.74)
 
-> Last updated: 2026-12-03 — P11.05 review (P11.74 folded back into P11.05; P11.61, P11.62, P11.68–P11.70 moved from TODO; P11.73, P11.74 added in P11.05)
+> Last updated: 2026-12-04 — P11.73, P11.72 and P11.59 outcomes; 2026-12-03 — P11.05 review (P11.74 folded back into P11.05; P11.61, P11.62, P11.68–P11.70 moved from TODO; P11.73, P11.74 added in P11.05)
 > Source: P11 tasks in [TODO](../../TODO.md); kept here so TODO stays within its budget.
 
 ## P11.10 — eval_agent_pack checks app and country breakdowns on their own.
@@ -620,6 +620,7 @@ The scheduled `vitals_daily` pull got 400 on `crashRateMetricSet:query` (2026-11
 - **Acceptance:**
   - Either a test reproducing the captured (redacted) 400 body maps it to the chosen handling and one package's error leaves the other package's rows written, or the non-reproduction is recorded with three pull dates.
 - **Status (2026-12-03):** one daily pull on new code (job 3840) and backfills 2269–2274 finished `done`, no 400. The third daily pull lands about 2026-12-05T00:10Z; read the jobs for 2026-12-03, -04 and -05 after 2026-12-05T00:15Z.
+- **Outcome (2026-12-04):** reproduced. The scheduled pull of 2026-12-04T01:02Z (job 3876) stopped for all 17 apps with HTTP 400 `INVALID_ARGUMENT: 'timeline_spec.end_date' field should be at most the current freshness 2026-12-02 00:00` (its retry got the same), so the body names data freshness: the pull now clamps each app's window to its metric sets' `freshnessInfo` and raises `NotPublished` when the clamped window is empty ([google-play](../connectors/google-play.md)). Regression: `backend/tests/unit/test_play_vitals_freshness.py`.
 - **Touches:** T-07/T-08, U-01 (vendor-computed vitals stay raw), S-01 (the recorded body is redacted). Docs: `docs/connectors/google-play.md`.
 - Source: pilot sync investigation 2026-11-27 (owner report).
 
@@ -636,13 +637,19 @@ Found by the P11.40 audit (optional at the connection test, non-optional at pull
 
 On the pilot (2026-12-03 redeploy) the Play service account lists 17 apps, one of them suspended (`com.example.otherapp`): every `releases` pull stops with an optional 403 "The app is suspended" and every `voided_purchases` pull with a 404 "No application was found", so `releases` is never published for the whole account (a snapshot that skipped an app is written `complete = false`) and `voided_purchases` retries and stops each run, keeping "Needs attention" on the connection. Decide from Google's answer (suspended / not found) that the app is out of reach, read the other apps as complete and name the unreachable app once; regression test with a fake account holding one suspended and one removed app. Source: P11.03.
 
+- **Outcome (2026-12-04):** Google's 403 "The app is suspended" and 404 "No application was found" now mark the app out of reach: it is named once in the pull's log and the other apps' `releases`, `voided_purchases`, `reviews` and `base_plan_prices` pulls end `done` and complete ([google-play](../connectors/google-play.md#optional-permissions-and-per-app-skips-p1140)). Regression: `backend/tests/unit/test_play_unreachable_apps.py`. Live check on the pilot after the next redeploy.
+
 ## P11.72 — Non-UTF-8 ASC report day.
 
 On the pilot the App Store Connect `subscription_event_daily` report for 2026-06-09 fails with `BadResponse: … the report is not UTF-8 text` in its backfill (2026-11-27T22:30Z) and in every nightly gap fill since (2026-11-28 … 2026-12-03, `transient_exhausted`), so the day stays a gap and the connection shows a failure daily. Find the report's real encoding or shape (the redacted fixture via `mia dev record`), read it or record it once as a permanent per-day gap instead of a nightly retry; regression test with that fixture. Source: P11.03.
 
+- **Outcome (2026-12-04):** not an encoding problem. Read once more, read-only, from the pilot container: Apple answers that day (HTTP 200, `application/gzip`) with a deflated ZIP archive holding one `Subscription_Event_<vendor>_20260609_V1_3.txt.gz`, whose content is ordinary UTF-8 TSV (header plus 3 lines); 2026-06-10 is the usual gzip file. `decode_body` now opens a ZIP holding exactly one gzip or text file, so the day is read and written like any other ([app-store-connect](../connectors/app-store-connect.md)), not recorded as a gap. `mia dev record` refuses binary bodies, so the regression serves the same shape from the fake with invented lines: `backend/tests/unit/test_asc_zipped_report.py`. The pilot fills the day on the first gap fill after the next redeploy.
+
 ## P11.73 — GA4 live funnel answers parse.
 
 In the P11.05 Q-06 session (2026-12-03, pilot property 312345678) `source_query_ga4` with a `funnel` definition (four `funnelEventFilter` steps, dimension `platform`, closed funnel, 2026-11-03…11-30) failed with `BadResponse: … a row's metricValues does not match its headers` (`backend/mia/connectors/ga4/reports.py` `_values`), and two `report` calls on the same property (`platform` × `eventName`, `totalUsers`) ended in the client's "The operation timed out". Record the real `runFunnelReport` answer shape (redacted with `mia dev record`), parse its funnel table (and its visualization table if present) so a valid answer is returned, and find why the report calls exceed the client's wait (answer within it or return a handle); regression test with the recorded funnel fixture. Source: P11.05.
+
+- **Outcome (2026-12-04):** the same funnel was recorded once more, read-only, from the pilot container through `mia dev record`'s redactor (account fixture outside the repo): GA4 lists the four funnel metric headers twice while every row has four values, types every metric `TYPE_INTEGER` and sends a `funnelVisualization` with the steps' `activeUsers` (the funnel table's `RESERVED_TOTAL` numbers). The funnel table is now read as one block of headers when the list is that block repeated; the visualization is not written ([GA4](../connectors/ga4.md)). The slow calls were the warehouse publish, not GA4: `mcp_calls` shows 423 s, 764 s and 945 s for four parallel calls, each holding the tool's lock through a 4–7 minute full rebuild. A call now waits at most 60 s for the publish, which runs outside the lock, and past that returns a `publish_pending` handle with `pull_id`, `row_count` and `read_sql` ([tools](../mcp/tools.md)). Regression: `backend/tests/unit/test_ga4_live_funnel.py` with the committed fixture in the recorded shape (invented values). The rebuild time itself stays as it is. The pilot runs the old code until the next redeploy.
 
 ## P11.74 — Q-01…Q-03 and Q-05 sessions on ad data.
 
@@ -657,6 +664,14 @@ MCP `_state_rows` (`backend/mia/mcp/reader.py:1384`) has no `NOTHING_BOUND_TEXT`
 ## P11.62 — A job that ends without a lake write still becomes visible.
 
 Only `_RecordingWriter.write_pull` calls `mark_dirty` (`backend/mia/warehouse/publisher.py:160`), so a pull that writes no record (the `retention_clamp` early return in `ConnectionPulls.handle`, the Google Ads `change_window` None return, connectors returning `[]`) ends `done` with `published_generation` NULL; `Publisher.due()` stays False, `Publisher.request()` does nothing, and `sync_status(job_ids=[...])` reports `visible: false`, `pending_publish: true` until an unrelated pull publishes, possibly hours later. Mark such jobs published at once against the current generation (or mark the lake dirty); regression test: a zero-record pull reports `visible: true` without another publish. Source: P11 phase review.
+
+## P11.76 — SP-01 block waits for the first batch.
+
+`ingesting()` in `backend/spikes/sp01.py:369` starts the block even when `first.wait(FIRST_BATCH_WAIT_S)` returns False after 60 s, so a fast out-of-memory query can still see an empty trace and fail the `before >= 1` check of `test_worker_out_of_memory_does_not_stop_ingestion` (the reviewer reproduced it with a shorter wait and a delayed first write: both the batch count and the error list were empty at block entry). Fail loudly (or keep waiting) when the first batch has not landed; regression test with a delayed first write, red first. Source: P11 phase review (P11-R2-1).
+
+## P11.75 — Vendor number out of pushed history.
+
+Review round 0 found the pilot's real App Store Connect vendor number in the zipped-report test of commit 77a58cc; aa59289 replaced it with the fake's invented `DOCS_VENDOR` (RUNLOG.md:46), and review round 1 rewrote the unpushed branch history (77a58cc is no longer an ancestor of the branch head). Before the branch is pushed, confirm `git log -S<value> origin/main..HEAD` is empty and that no pushed ref holds 77a58cc; if one does, rewrite that history before any push, since real account data must not be committed in fixtures. Source: P11 phase review (P11-R0-5).
 
 ## P11.70 — An upgrade settles deferred no-write jobs the previous version left unmarked.
 

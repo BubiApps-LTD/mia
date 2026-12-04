@@ -29,7 +29,7 @@ import logging
 import threading
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
 from typing import Annotated, Any, Final
@@ -69,6 +69,9 @@ log = logging.getLogger(__name__)
 
 TOOL: Final = "source_query_ga4"
 TABLE: Final = "core.ga4_report_rows"
+PULL_TABLE: Final = "hist.ga4_report_rows_versions"
+"""Where a call reads its own pull: core keeps only the newest pull of a definition and range, so a pull a
+concurrent call of the same definition overtook would read as empty there (P11 review r1)."""
 SOURCE_HINTS: Final = ToolAnnotations(
     read_only_hint=True, destructive_hint=False, idempotent_hint=False, open_world_hint=True
 )
@@ -80,10 +83,15 @@ RESULT_COLUMNS: Final = (
     "thresholded", "sampled", "other_row_loss", "other_row",
 )  # fmt: skip
 _RESULT_SQL: Final = (
-    f"SELECT {', '.join(RESULT_COLUMNS)} FROM {TABLE} "  # noqa: S608 - fixed names, values bound as params
+    f"SELECT {', '.join(RESULT_COLUMNS)} FROM {PULL_TABLE} "  # noqa: S608 - fixed names, values bound as params
     "WHERE report_def_id = $1 AND pull_id = $2 ORDER BY source_date, dimensions, metric"
 )
 SAVED_COLUMNS: Final = ("report_def_id", "property_id", "kind", "title", "scheduled", "definition_json")
+
+PUBLISH_WAIT: Final = timedelta(seconds=60)
+"""How long a call waits for the warehouse publish after its pull (P11.73). A full rebuild of a large data
+folder takes minutes (pilot: 4 to 7), longer than an MCP client waits for a tool answer; past this wait the
+call returns a ``publish_pending`` handle and the publish goes on."""
 
 Credential = Callable[[str], Mapping[str, str]]
 ConnectorFactory = Callable[[Mapping[str, str]], Ga4Connector]
@@ -141,6 +149,47 @@ class PulledNotPublishedError(ReadError):
         }
 
 
+class PublishPendingError(PulledNotPublishedError):
+    """The answer is in the lake and the warehouse publish that holds it is still running after the call's
+    wait (P11.73): the agent gets a handle (the pull, its row count and the SQL that reads it) instead of an
+    answer that arrives after its client stopped waiting."""
+
+    def __init__(self, report: AgentReport, pull_id: str, rows: int, waited: timedelta) -> None:
+        ReadError.__init__(
+            self,
+            f"pulled, publish still running: the GA4 answer is pull {pull_id} ({rows} rows); the warehouse "
+            f"publish that makes it readable did not finish within {int(waited.total_seconds())} s and goes "
+            "on. Read it later with sql_query and read_sql; fewer rows than row_count means the publish has "
+            "not finished yet (sync_status shows the warehouse state). Do not run the definition again.",
+        )
+        self.report_def_id = report.report_def_id
+        self.pull_id = pull_id
+        self.rows = rows
+        self.reason = "publish_running"
+        self.retry_at = None
+
+    def structured(self) -> dict[str, object]:
+        return {
+            "provenance": "provenance: MIA warehouse publish state (state.sqlite); the GA4 answer is in the "
+            f"lake as pull {self.pull_id}",
+            "untrusted": field_mark([]),
+            "error": {
+                "code": "publish_pending",
+                "message": str(self),
+                "report_def_id": self.report_def_id,
+                "pull_id": self.pull_id,
+                "row_count": self.rows,
+                "read_sql": (
+                    f"SELECT {', '.join(RESULT_COLUMNS)} FROM {PULL_TABLE} "  # noqa: S608 - ids from MIA
+                    f"WHERE report_def_id = '{self.report_def_id}' AND pull_id = '{self.pull_id}' "
+                    "ORDER BY source_date, dimensions, metric"
+                ),
+                "reason": self.reason,
+                "retry_after": None,
+            },
+        }
+
+
 def _iso(moment: datetime) -> str:
     return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -159,6 +208,7 @@ class Ga4QueryService:
         connector: ConnectorFactory = _ga4,
         budget: ToolBudget | None = None,
         clock: Callable[[], datetime] | None = None,
+        publish_wait: timedelta = PUBLISH_WAIT,
     ) -> None:
         self._state = state
         self._reader = reader
@@ -171,6 +221,11 @@ class Ga4QueryService:
         self.quota = QuotaGuard(reserve=TOOL_RESERVE)
         """The property quotas GA4 last reported to the tool, held at the tool's reserve."""
         self._lock = asyncio.Lock()
+        self.publish_wait = publish_wait
+        self._publishing: asyncio.Future[object] | None = None
+        """The newest publish a call started."""
+        self._queued = False
+        """Whether that publish is still waiting for the one before it (a later pull may share it)."""
 
     def _engine(self) -> Engine:
         engine = self._state()
@@ -241,6 +296,31 @@ class Ga4QueryService:
         Ga4ToolLedger(self._engine()).record(property_id, consumed, self._clock())
 
     # --- the tool -----------------------------------------------------------------------------------------
+
+    def _publish_after_pull(self) -> "asyncio.Future[object]":
+        """A publish that starts after the caller's pull was written (P11.73).
+
+        A publish another call started that has not begun yet is shared; otherwise a new one is queued
+        behind the running one (the refresh lock would serialize them anyway). The publish is never cancelled
+        when the caller stops waiting: the lake is marked dirty first, so the publisher loop retries a
+        failure (``Publisher.publish``)."""
+        current = self._publishing
+        if current is not None and not current.done() and self._queued:
+            return current
+        engine = self._engine()
+
+        async def run() -> object:
+            if current is not None and not current.done():
+                await asyncio.wait({current})
+            if self._publishing is task:
+                self._queued = False
+            return await anyio.to_thread.run_sync(self._publish, engine)
+
+        self._queued = True
+        task = asyncio.ensure_future(run())
+        task.add_done_callback(_settled)
+        self._publishing = task
+        return task
 
     def _definition(
         self, project: str, property_id: str, definition: Mapping[str, Any] | None, saved_id: str | None
@@ -332,18 +412,23 @@ class Ga4QueryService:
                     scheduled=scheduled,
                     created_by=caller.token_id,
                 )
-            try:
-                await anyio.to_thread.run_sync(self._publish, self._engine())
-            except PublishDeferredError as exc:
-                raise PulledNotPublishedError(
-                    report, record.pull_id, exc.reason or publish_state.OTHER, exc.retry_at
-                ) from None
-            except Exception as exc:
-                # the answer is in the lake (write-once, V-01) and its quota spending is recorded; the next
-                # successful publish makes it readable (P11.32)
-                log.warning("warehouse publish failed after source_query_ga4 (the pull itself succeeded)")
-                reason = publish_state.classify(exc)
-                raise PulledNotPublishedError(report, record.pull_id, reason, None) from None
+        # the publish runs outside the lock: a second call never waits for this call's rebuild (P11.73)
+        publishing = self._publish_after_pull()
+        done, _ = await asyncio.wait({publishing}, timeout=self.publish_wait.total_seconds())
+        if not done:
+            raise PublishPendingError(report, record.pull_id, record.rows, self.publish_wait)
+        try:
+            publishing.result()
+        except PublishDeferredError as exc:
+            raise PulledNotPublishedError(
+                report, record.pull_id, exc.reason or publish_state.OTHER, exc.retry_at
+            ) from None
+        except Exception as exc:
+            # the answer is in the lake (write-once, V-01) and its quota spending is recorded; the next
+            # successful publish makes it readable (P11.32)
+            log.warning("warehouse publish failed after source_query_ga4 (the pull itself succeeded)")
+            reason = publish_state.classify(exc)
+            raise PulledNotPublishedError(report, record.pull_id, reason, None) from None
         page = await anyio.to_thread.run_sync(
             partial(
                 self._reader.sql_query,
@@ -372,6 +457,15 @@ class Ga4QueryService:
         )
         log.info("source_query_ga4 %s on %s", report.report_def_id, agent_account(prop, report.report_def_id))
         return page, run
+
+
+def _settled(task: "asyncio.Future[object]") -> None:
+    """Retrieve a background publish's outcome so a failure nobody waits for is logged, not lost."""
+    if task.cancelled():
+        return
+    exc = task.exception()
+    if exc is not None and not isinstance(exc, PublishDeferredError):
+        log.warning("warehouse publish after source_query_ga4 failed (%s)", publish_state.classify(exc))
 
 
 # --- the warehouse refresh of the app ---------------------------------------------------------------------

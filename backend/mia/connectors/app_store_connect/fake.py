@@ -48,7 +48,9 @@ there is recorded in ``segment_tokens``) and the MD5 ``checksum`` of the gzip fi
 import base64
 import gzip
 import hashlib
+import io
 import json
+import zipfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
@@ -66,6 +68,8 @@ from mia.connectors.base.http import Request, Response
 JSON: Final = {"Content-Type": "application/json"}
 GZIP: Final = {"Content-Type": "application/a-gzip"}
 TSV: Final = {"Content-Type": "text/tab-separated-values; charset=utf-8"}
+ZIPPED: Final = {"Content-Type": "application/gzip", "Content-Encoding": "gzip"}
+"""The headers of the ZIP-wrapped report the pilot received (P11.72)."""
 DOCS_VENDOR: Final = "85012345"
 DOCS_ISSUER: Final = "57246542-96fe-1a63-e053-0824d011072a"
 DOCS_KEY_ID: Final = "2X9R4HXF34"
@@ -110,6 +114,15 @@ FINANCE_COLUMNS: Final = (
     "Product Type Identifier", "ISAN/Other Identifier", "Country Of Sale", "Pre-order Flag", "Promo Code",
     "Customer Price", "Customer Currency",
 )  # fmt: skip
+
+
+def zipped_report(kind: str, vendor: str, day: str, text: str) -> bytes:
+    """A report as one gzip member inside a deflated ZIP archive (the P11.72 pilot answer's shape)."""
+    name = f"{kind.title()}_{vendor}_{day.replace('-', '')}_V1_3.txt.gz"
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr(zipfile.ZipInfo(name, (2026, 1, 1, 0, 0, 0)), gzip.compress(text.encode(), mtime=0))
+    return out.getvalue()
 
 
 def tsv(columns: Sequence[str], lines: Sequence[Mapping[str, str]], footer: str = "") -> str:
@@ -499,6 +512,10 @@ class FakeAppStoreConnectApi:
     segment_tokens: list[str] = field(default_factory=list)
     headers_seen: list[dict[str, str]] = field(default_factory=list)
     tokens_seen: list[dict[str, Any]] = field(default_factory=list)
+    zipped: frozenset[tuple[str, str]] = frozenset()
+    """(report type, report date) files served the way the pilot got SUBSCRIPTION_EVENT 2026-06-09 (P11.72):
+    a ZIP archive holding one ``<name>.txt.gz`` member, labelled ``application/gzip`` + ``Content-Encoding:
+    gzip``."""
 
     @staticmethod
     def window_of(url: str) -> tuple[str, str] | None:
@@ -825,6 +842,8 @@ class FakeAppStoreConnectApi:
             text = self.team.reports.get((kind, day))
         if text is None:
             return _error(404, "NOT_FOUND", "There were no sales for the date specified.")
+        if (kind, day) in self.zipped:
+            return Response(200, zipped_report(kind, q["filter[vendorNumber]"], day, text), ZIPPED)
         if self.compress:
             return Response(200, gzip.compress(text.encode("utf-8"), mtime=0), GZIP)
         return Response(200, text.encode("utf-8"), TSV)

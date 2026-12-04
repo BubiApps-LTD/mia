@@ -134,6 +134,9 @@ class FakeDeveloper:
     objects: dict[str, FakeObject] = field(default_factory=dict)
     vitals: dict[tuple[str, str], list[dict[str, Any]]] = field(default_factory=dict)
     """(package, metric set) → DAILY rows as the API answers them."""
+    freshness: dict[tuple[str, str], date] = field(default_factory=dict)
+    """(package, metric set) → the DAILY ``freshnessInfo.latestEndTime`` day (exclusive end, Pacific). A
+    query ending after it answers Google's HTTP 400 (P11.59); without an entry the set names no freshness."""
     voided: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     reviews: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     subscriptions: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
@@ -421,6 +424,10 @@ def _invalid(message: str) -> Response:
     return Response(400, body, JSON)
 
 
+NO_APPLICATION: Final = "No application was found for the given package name."
+"""Google's 404 message for a package the account cannot reach (P11.71)."""
+
+
 def _error(status: int, message: str, reason: str = "") -> Response:
     body = {"error": {"code": status, "message": message, "errors": [{"reason": reason or message}]}}
     return Response(status, body, JSON)
@@ -440,6 +447,12 @@ class FakeGooglePlayApi:
     answered with HTTP 403 for that app only (P11.40)."""
     rejected_for: frozenset[str] = frozenset()
     """Packages whose per-app Android Publisher and Reporting calls answer HTTP 400 (P11.40)."""
+    suspended: frozenset[str] = frozenset()
+    """Suspended packages, answered as Google answered the pilot's suspended app (P11.71): HTTP 403 "The app
+    is suspended." on every Android Publisher call but voided purchases, which answer HTTP 404 "No
+    application was found for the given package name."."""
+    removed: frozenset[str] = frozenset()
+    """Packages Play no longer knows (removed apps): every Android Publisher call answers that HTTP 404."""
     now: Callable[[], datetime] | None = None
     """The clock of the voided purchases limits: when set, ``startTime`` older than now - 30 days or
     ``endTime`` after now answers HTTP 400, as Google does (P11.40)."""
@@ -582,11 +595,36 @@ class FakeGooglePlayApi:
             start, end = (spec.get(k) or {} for k in ("startTime", "endTime"))
             first = date(start["year"], start["month"], start["day"])
             stop = date(end["year"], end["month"], end["day"])  # exclusive
+            fresh = (dev.freshness if dev else {}).get((package, metric_set))
+            if fresh is not None and stop > fresh:
+                # the pilot's captured answer (2026-12-04, P11.59), with this app's freshness
+                return _invalid(
+                    "'timeline_spec.end_date' field should be at most the current freshness "
+                    f"{fresh.isoformat()} 00:00"
+                )
             rows = [
                 r for r in (dev.vitals if dev else {}).get((package, metric_set), [])
                 if first <= date(*(r["startTime"][k] for k in ("year", "month", "day"))) < stop
             ]  # fmt: skip
             return Response(200, {"rows": rows}, JSON)
+        segments = path.split("/")
+        if len(segments) == 5 and segments[1:3] == ["v1beta1", "apps"] and request.method == "GET":
+            package, metric_set = segments[3], segments[4]
+            if not metric_set.endswith("MetricSet"):
+                return _error(404, "Not Found")
+            if "vitals" in self.forbidden or "vitals" in self.forbidden_for.get(package, frozenset()):
+                return _error(403, "The caller does not have permission", "forbidden")
+            body = {"name": f"apps/{package}/{metric_set}", "freshnessInfo": {"freshnesses": []}}
+            fresh = (dev.freshness if dev else {}).get((package, metric_set))
+            if fresh is not None:
+                body["freshnessInfo"]["freshnesses"] = [
+                    {
+                        "aggregationPeriod": "DAILY",
+                        "latestEndTime": {"year": fresh.year, "month": fresh.month, "day": fresh.day,
+                                          "timeZone": {"id": "America/Los_Angeles"}},
+                    }
+                ]  # fmt: skip
+            return Response(200, body, JSON)
         return _error(404, "Not Found")
 
     # --- Android Publisher API ---
@@ -600,6 +638,12 @@ class FakeGooglePlayApi:
         dev = self.developer
         if package in self.rejected_for:
             return _invalid(f"Request contains an invalid argument for {package}.")
+        if package in self.removed or (
+            package in self.suspended and path.endswith("/purchases/voidedpurchases")
+        ):
+            return _error(404, NO_APPLICATION, "applicationNotFound")
+        if package in self.suspended:
+            return _error(403, "The app is suspended.", "appSuspended")
         denied = self.forbidden | self.forbidden_for.get(package, frozenset())
         listings = {
             ("subscriptions",): ("subscriptions", dev.subscriptions if dev else {}),
