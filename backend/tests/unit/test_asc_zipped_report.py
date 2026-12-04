@@ -17,6 +17,7 @@ import zipfile
 from datetime import UTC, date, datetime
 from pathlib import Path
 
+import httpx
 import pyarrow.parquet as pq
 import pytest
 
@@ -104,3 +105,40 @@ def test_every_daily_report_kind_reads_an_archive() -> None:
     for kind in SALES_REPORTS:
         body = zipped_report(kind.report_type, "85012345", "2026-01-05", TEXT)
         assert decode_body(body, kind.report_type) == TEXT
+
+
+# --- the network transport (P11 review r1) -------------------------------------------------------------
+
+
+async def _over_httpx(body: bytes, headers: dict[str, str]) -> bytes:
+    """``body`` answered with ``headers`` through the production ``HttpxTransport`` (in-memory httpx)."""
+    from mia.connectors.base import HttpxTransport, Request
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        # a streamed answer, as off the network: httpx decodes it on read, unlike ``content=``
+        return httpx.Response(200, stream=httpx.ByteStream(body), headers=headers)
+
+    http = httpx.AsyncClient(transport=httpx.MockTransport(handler), follow_redirects=False)
+    transport = HttpxTransport(resolve=lambda host: ["93.184.215.14"], client=http)
+    response = await transport(Request("GET", "https://api.appstoreconnect.apple.com/v1/salesReports"))
+    assert isinstance(response.body, bytes)
+    return response.body
+
+
+async def test_the_archive_labelled_gzip_passes_the_network_transport() -> None:
+    # Review r1 regression: the pilot's answer said ``Content-Encoding: gzip`` over ZIP bytes; httpx decoded
+    # it before decode_body saw it and raised DecodingError, so only the fake transport read the archive
+    archive = zipped_report("SUBSCRIPTION_EVENT", DOCS_VENDOR, "2026-06-09", TEXT)
+    labelled = {"Content-Type": "application/gzip", "Content-Encoding": "gzip"}
+    body = await _over_httpx(archive, labelled)
+    assert body == archive
+    assert decode_body(body, "SUBSCRIPTION_EVENT 2026-06-09") == TEXT
+
+
+async def test_a_gzip_answer_is_still_decoded_by_the_network_transport() -> None:
+    labelled = {"Content-Type": "application/gzip", "Content-Encoding": "gzip"}
+    assert await _over_httpx(gzip.compress(TEXT.encode()), labelled) == TEXT.encode()
+    assert await _over_httpx(gzip.compress(TEXT.encode()), {"Content-Type": "application/a-gzip"}) == (
+        gzip.compress(TEXT.encode())
+    )
+    assert decode_body(await _over_httpx(gzip.compress(TEXT.encode()), {}), "w") == TEXT

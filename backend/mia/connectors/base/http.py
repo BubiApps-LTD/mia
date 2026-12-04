@@ -454,16 +454,7 @@ class HttpxTransport:
             headers = {**request.headers, "Host": parts.netloc.rsplit("@", 1)[-1]}
             try:
                 if self._max_body is None:
-                    answer = await self._client.request(
-                        request.method,
-                        pinned,
-                        headers=headers,
-                        content=request.content,
-                        extensions={"sni_hostname": checked.host},
-                    )
-                    return Response(
-                        status=answer.status_code, body=answer.content, headers=dict(answer.headers)
-                    )
+                    return await self._whole(request, pinned, headers, checked.host)
                 return await self._limited(request, pinned, headers, checked.host, self._max_body)
             except httpx.TransportError as exc:
                 if request.once and not isinstance(exc, httpx.ConnectError | httpx.ConnectTimeout):
@@ -471,6 +462,20 @@ class HttpxTransport:
                 last = exc
                 continue
         raise TransportFailure(type(last).__name__ if last else "no address")
+
+    async def _whole(self, request: Request, pinned: str, headers: Mapping[str, str], host: str) -> Response:
+        async with self._client.stream(
+            request.method,
+            pinned,
+            headers=headers,
+            content=request.content,
+            extensions={"sni_hostname": host},
+        ) as answer:
+            if answer.is_stream_consumed:  # an in-memory answer httpx has already read
+                body = answer.content
+            else:
+                body = _content_decoded(b"".join([c async for c in answer.aiter_raw()]), answer.headers)
+            return Response(status=answer.status_code, body=body, headers=dict(answer.headers))
 
     async def _limited(
         self, request: Request, pinned: str, headers: Mapping[str, str], host: str, limit: int
@@ -488,6 +493,21 @@ class HttpxTransport:
                 if len(body) > limit:
                     raise ResponseTooLarge(f"the answer is longer than {limit} bytes")
             return Response(status=answer.status_code, body=bytes(body), headers=dict(answer.headers))
+
+
+def _content_decoded(raw: bytes, headers: httpx.Headers) -> bytes:
+    """``raw`` with its ``Content-Encoding`` undone, or ``raw`` itself when it is not in that encoding.
+
+    Apple labels a report it sends as a ZIP archive ``Content-Encoding: gzip`` (P11.72, review r1); httpx
+    then fails the exchange before the connector sees the body, so the raw bytes are handed on and the
+    connector's own parser decides what they are."""
+    if not headers.get("content-encoding"):
+        return raw
+    labelled = httpx.Response(200, headers=headers, stream=httpx.ByteStream(raw))
+    try:
+        return labelled.read()
+    except httpx.DecodingError:
+        return raw
 
 
 def make_client(
