@@ -1,0 +1,280 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+"""Acceptance test for P11.73: GA4 live funnel answers parse (docs/product/pilot-tasks.md).
+
+- **Funnel shape:** GA4's real ``runFunnelReport`` answer (recorded from the pilot with ``mia dev record``'s
+  redactor on 2026-12-04; the committed fixture keeps its shape with invented values and the fake's property)
+  lists the four funnel metric headers twice while every row carries four values, types every metric
+  ``TYPE_INTEGER`` and adds a ``funnelVisualization``. It is read as one block of metrics, one raw row per
+  table row and metric; any other header/value mismatch is still refused.
+- **Bounded wait:** the warehouse publish after the pull (minutes on a large data folder) no longer holds
+  the call past ``publish_wait``: the call returns a ``publish_pending`` handle (pull, row count, the SQL
+  that reads it), the publish goes on, and the handle's SQL reads the answer once it is published. A second
+  call does not wait for the first call's publish.
+"""
+
+import asyncio
+import copy
+import threading
+from collections.abc import Callable, Iterator
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+from mcp.server.auth.middleware.auth_context import auth_context_var
+from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
+from sqlalchemy import Engine
+
+from mia.connectors.base import BadResponse, make_client
+from mia.connectors.base.recorder import ReplayTransport, load_fixture
+from mia.connectors.ga4 import Ga4Connector
+from mia.connectors.ga4.custom import AGENT_STREAM, funnel_answer_rows, parse_definition
+from mia.connectors.ga4.fake import DOCS_PROPERTY, FakeGa4Api, docs_credential, docs_key, docs_sample
+from mia.connectors.ga4.reports import QuotaGuard
+from mia.lake.writer import LakeWriter
+from mia.mcp.ga4_tool import TOOL, Ga4QueryService, refresh_warehouse
+from mia.mcp.reader import Caller, ReadService, generation_path
+from mia.mcp.server import build_server
+from mia.state import open_state, state_path
+from mia.state.projects import ProjectStore
+from mia.supervisor import QueryWorkerSupervisor
+
+FIXTURE = (
+    Path(__file__).resolve().parents[1]
+    / "fixtures"
+    / "connectors"
+    / "ga4"
+    / "funnel_2026-11-03_2026-11-30.json"
+)
+KEY = docs_key()
+NOW = datetime(2026, 12, 4, 12, 0, tzinfo=UTC)
+STEPS = ("first_open", "paywall_view", "purchase_start", "purchase_success")
+LIVE_FUNNEL = {
+    "kind": "funnel",
+    "title": "Install to purchase (Nov 2026)",
+    "dimensions": ["platform"],
+    "open_funnel": False,
+    "start_date": "2026-11-03",
+    "end_date": "2026-11-30",
+    "steps": [{"name": n, "filter": {"funnelEventFilter": {"eventName": n}}} for n in STEPS],
+}
+METRICS = ["activeUsers", "funnelStepCompletionRate", "funnelStepAbandonments", "funnelStepAbandonmentRate"]
+
+
+def _answer() -> dict[str, Any]:
+    [funnel] = [
+        e for e in load_fixture(FIXTURE)["exchanges"] if e["request"]["url"].endswith(":runFunnelReport")
+    ]
+    return copy.deepcopy(funnel["response"]["json"])
+
+
+# --- the recorded answer shape ----------------------------------------------------------------------------
+
+
+def test_the_recorded_answer_has_ga4s_repeated_metric_headers() -> None:
+    table = _answer()["funnelTable"]
+    assert [h["name"] for h in table["metricHeaders"]] == METRICS * 2
+    assert {h["type"] for h in table["metricHeaders"]} == {"TYPE_INTEGER"}
+    assert {len(r["metricValues"]) for r in table["rows"]} == {4}
+    assert "funnelVisualization" in _answer()
+
+
+async def test_the_recorded_funnel_replays_to_one_raw_row_per_table_row_and_metric() -> None:
+    report = parse_definition(LIVE_FUNNEL, today=NOW.date())
+    connector = Ga4Connector(
+        docs_credential(KEY), transport=ReplayTransport(load_fixture(FIXTURE)), now=lambda: NOW
+    )
+    client = make_client(connector.egress_domains, ReplayTransport(load_fixture(FIXTURE)))
+    rows = await connector.run_agent_report(
+        client,
+        connector._tokens_for(None),  # the connector's own credential
+        DOCS_PROPERTY,
+        report,
+        date(2026, 11, 3),
+        date(2026, 11, 30),
+        quota=QuotaGuard(),
+    )
+    assert len(rows) == 12 * 4  # 4 steps x (total, Android, iOS), 4 metrics each
+    assert {r["metric"] for r in rows} == set(METRICS)
+    assert {r["source_date"] for r in rows} == {date(2026, 11, 30)}
+    assert {r["source_tz"] for r in rows} == {"Etc/GMT-3"}
+    by = {(r["dimensions_json"], r["metric"]): r["value"] for r in rows}
+    assert len(by) == len(rows)  # no row doubled by the repeated headers
+    total = '{"funnelStepName":"1. first_open","platform":"RESERVED_TOTAL"}'
+    assert by[(total, "activeUsers")] == "1000"
+    assert by[(total, "funnelStepAbandonments")] == "250"
+    assert by[(total, "funnelStepCompletionRate")] == "0.75"
+    last = '{"funnelStepName":"4. purchase_success","platform":"iOS"}'
+    assert by[(last, "activeUsers")] == "20"
+    assert by[(last, "funnelStepCompletionRate")] == "1"
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        [
+            *METRICS,
+            "activeUsers",
+            "funnelStepCompletionRate",
+            "funnelStepAbandonmentRate",
+            "funnelStepAbandonments",
+        ],
+        [*METRICS, *METRICS[:2]],
+        METRICS[:3],
+    ],
+    ids=["not-a-repeat", "partial-repeat", "fewer-headers"],
+)
+def test_any_other_header_and_value_mismatch_is_still_refused(headers: list[str]) -> None:
+    answer = _answer()
+    answer["funnelTable"]["metricHeaders"] = [{"name": n, "type": "TYPE_INTEGER"} for n in headers]
+    report = parse_definition(LIVE_FUNNEL, today=NOW.date())
+    with pytest.raises(BadResponse, match="metricValues does not match its headers"):
+        funnel_answer_rows(
+            report,
+            DOCS_PROPERTY,
+            answer,
+            date(2026, 11, 3),
+            date(2026, 11, 30),
+            time_zone="UTC",
+            currency=None,
+        )
+
+
+def test_rows_of_different_widths_are_refused() -> None:
+    answer = _answer()
+    answer["funnelTable"]["rows"][0]["metricValues"].append({"value": "1"})
+    report = parse_definition(LIVE_FUNNEL, today=NOW.date())
+    with pytest.raises(BadResponse, match="metricValues does not match its headers"):
+        funnel_answer_rows(
+            report,
+            DOCS_PROPERTY,
+            answer,
+            date(2026, 11, 3),
+            date(2026, 11, 30),
+            time_zone="UTC",
+            currency=None,
+        )
+
+
+# --- the tool over the fake in the recorded shape ---------------------------------------------------------
+
+PROJECT = "vpn"
+CONNECTION = "ga4-main"
+CALLER = Caller("tok-vpn", ("read",), (PROJECT,))
+TOTALS = {
+    "dimensions": ["platform"],
+    "metrics": ["activeUsers"],
+    "start_date": "2026-11-03",
+    "end_date": "2026-11-30",
+}
+
+
+class Site:
+    def __init__(self, folder: Path, engine: Engine, api: FakeGa4Api, reader: ReadService) -> None:
+        self.folder, self.engine, self.api, self.reader = folder, engine, api, reader
+
+    def service(
+        self, publish: Callable[[Engine], object] | None = None, wait: float = 60.0
+    ) -> Ga4QueryService:
+        return Ga4QueryService(
+            lambda: self.engine,
+            self.reader,
+            self.folder / "lake",
+            lambda connection_id: docs_credential(KEY),
+            publish or (lambda engine: refresh_warehouse(self.folder, engine)),
+            connector=lambda credential: Ga4Connector(credential, transport=self.api, now=lambda: NOW),
+            clock=lambda: NOW,
+            publish_wait=timedelta(seconds=wait),
+        )
+
+
+@pytest.fixture
+def site(tmp_path: Path) -> Iterator[Site]:
+    engine = open_state(state_path(tmp_path))
+    store = ProjectStore(engine)
+    store.create_project("VPN", project_id=PROJECT)
+    store.add_connection(CONNECTION, source="ga4", level="account", display_name="GA4")
+    store.bind(PROJECT, CONNECTION, "ga4_property", DOCS_PROPERTY)
+    props = docs_sample()
+    props[0].rows.append({"dims": {"platform": "Android"}, "metrics": {"activeUsers": "130"}})
+    props[0].funnel_rows = [
+        {"dims": {"funnelStepName": f"{i + 1}. {s}", "platform": p},
+         "metrics": {"activeUsers": str(u), "funnelStepCompletionRate": "0.5", "funnelStepAbandonments": "1",
+                     "funnelStepAbandonmentRate": "0.5"}}
+        for i, s in enumerate(STEPS)
+        for p, u in (("RESERVED_TOTAL", 40 - i), ("Android", 30 - i), ("iOS", 10))
+    ]  # fmt: skip
+    api = FakeGa4Api(properties=props, public_key=KEY.public_key())
+    refresh_warehouse(tmp_path, engine)
+    worker = QueryWorkerSupervisor(
+        tmp_path / "lake", tmp_path / "tmp" / "query", generation_path(lambda: engine, tmp_path)
+    )
+    try:
+        yield Site(tmp_path, engine, api, ReadService(lambda: engine, lambda: worker))
+    finally:
+        worker.stop()
+        engine.dispose()
+
+
+def rows_of(structured: dict[str, Any]) -> list[dict[str, Any]]:
+    return [dict(zip(structured["columns"], r, strict=True)) for r in structured["rows"]]
+
+
+async def test_the_q06_funnel_comes_back_as_a_valid_answer(site: Site) -> None:
+    page, run = await site.service().run(CALLER, PROJECT, definition=LIVE_FUNNEL)  # the fake: recorded shape
+    assert run is not None
+    assert site.api.seen[-1].endswith(f"/v1alpha/properties/{DOCS_PROPERTY}:runFunnelReport")
+    rows = rows_of(page.structured)
+    assert len(rows) == 12 * 4
+    total = [r for r in rows if '"1. first_open"' in r["dimensions"] and "RESERVED_TOTAL" in r["dimensions"]]
+    assert {r["metric"]: r["value"] for r in total}["activeUsers"] == "40.000000000"
+
+
+async def test_a_slow_publish_returns_a_handle_within_the_wait_and_the_answer_lands(site: Site) -> None:
+    release = threading.Event()
+    started: list[float] = []
+
+    def slow_publish(engine: Engine) -> int:
+        started.append(1)
+        assert release.wait(30)
+        return refresh_warehouse(site.folder, engine)
+
+    service = site.service(slow_publish, wait=0.5)
+    server = build_server(None, site.reader, None, service)
+    marker = auth_context_var.set(AuthenticatedUser(CALLER.access_token()))
+    try:
+        loop = asyncio.get_running_loop()
+        began = loop.time()
+        first, second = await asyncio.gather(
+            server.call_tool(TOOL, {"project": PROJECT, "definition": TOTALS}),
+            server.call_tool(TOOL, {"project": PROJECT, "definition": LIVE_FUNNEL}),
+        )
+        elapsed = loop.time() - began
+    finally:
+        auth_context_var.reset(marker)
+    assert elapsed < 10  # neither call waited for a publish to finish
+    handles = []
+    for result in (first, second):
+        assert result.is_error  # type: ignore[union-attr]
+        data = result.structured_content  # type: ignore[union-attr]
+        assert data is not None
+        assert list(data)[:2] == ["provenance", "untrusted"]
+        error = data["error"]
+        assert error["code"] == "publish_pending"
+        assert error["row_count"] > 0
+        assert "Do not run the definition again" in error["message"]
+        handles.append(error)
+    pulls = {p.pull_id for p in LakeWriter(site.folder / "lake").pulls("ga4", AGENT_STREAM)}
+    assert {h["pull_id"] for h in handles} == pulls
+
+    release.set()
+    for _ in range(200):  # the publishes go on after the calls returned
+        if all(
+            len(site.reader.query(CALLER, PROJECT, h["read_sql"]).rows) == h["row_count"] for h in handles
+        ):
+            break
+        await asyncio.sleep(0.1)
+    for h in handles:
+        assert len(site.reader.query(CALLER, PROJECT, h["read_sql"]).rows) == h["row_count"]
+    assert 1 <= len(started) <= 2  # the second pull shared a queued publish or queued its own

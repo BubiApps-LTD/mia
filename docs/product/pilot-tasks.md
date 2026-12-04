@@ -1,6 +1,6 @@
 # P11 pilot task specs (P11.10–P11.74)
 
-> Last updated: 2026-12-04 — P11.72 and P11.59 outcomes; 2026-12-03 — P11.05 review (P11.74 folded back into P11.05; P11.61, P11.62, P11.68–P11.70 moved from TODO; P11.73, P11.74 added in P11.05)
+> Last updated: 2026-12-04 — P11.73, P11.72 and P11.59 outcomes; 2026-12-03 — P11.05 review (P11.74 folded back into P11.05; P11.61, P11.62, P11.68–P11.70 moved from TODO; P11.73, P11.74 added in P11.05)
 > Source: P11 tasks in [TODO](../../TODO.md); kept here so TODO stays within its budget.
 
 ## P11.10 — eval_agent_pack checks app and country breakdowns on their own.
@@ -648,6 +648,8 @@ On the pilot the App Store Connect `subscription_event_daily` report for 2026-06
 ## P11.73 — GA4 live funnel answers parse.
 
 In the P11.05 Q-06 session (2026-12-03, pilot property 312345678) `source_query_ga4` with a `funnel` definition (four `funnelEventFilter` steps, dimension `platform`, closed funnel, 2026-11-03…11-30) failed with `BadResponse: … a row's metricValues does not match its headers` (`backend/mia/connectors/ga4/reports.py` `_values`), and two `report` calls on the same property (`platform` × `eventName`, `totalUsers`) ended in the client's "The operation timed out". Record the real `runFunnelReport` answer shape (redacted with `mia dev record`), parse its funnel table (and its visualization table if present) so a valid answer is returned, and find why the report calls exceed the client's wait (answer within it or return a handle); regression test with the recorded funnel fixture. Source: P11.05.
+
+- **Outcome (2026-12-04):** the same funnel was recorded once more, read-only, from the pilot container through `mia dev record`'s redactor (account fixture outside the repo): GA4 lists the four funnel metric headers twice while every row has four values, types every metric `TYPE_INTEGER` and sends a `funnelVisualization` with the steps' `activeUsers` (the funnel table's `RESERVED_TOTAL` numbers). The funnel table is now read as one block of headers when the list is that block repeated; the visualization is not written ([GA4](../connectors/ga4.md)). The slow calls were the warehouse publish, not GA4: `mcp_calls` shows 423 s, 764 s and 945 s for four parallel calls, each holding the tool's lock through a 4–7 minute full rebuild. A call now waits at most 60 s for the publish, which runs outside the lock, and past that returns a `publish_pending` handle with `pull_id`, `row_count` and `read_sql` ([tools](../mcp/tools.md)). Regression: `backend/tests/unit/test_ga4_live_funnel.py` with the committed fixture in the recorded shape (invented values). The rebuild time itself stays as it is. The pilot runs the old code until the next redeploy.
 
 ## P11.74 — Q-01…Q-03 and Q-05 sessions on ad data.
 

@@ -24,7 +24,9 @@ and reaches no network. It answers the way the documented APIs do:
 
 - Data API ``v1alpha``: ``POST /v1alpha/properties/{id}:runFunnelReport`` answers the property's
   ``funnel_rows`` (``funnelStepName`` and the breakdown dimension asked) as ``funnelTable`` with GA4's funnel
-  metrics, ``propertyQuota`` when asked; a row without a ``date`` dimension matches any range of runReport.
+  metrics in GA4's recorded shape (P11.73: every metric ``TYPE_INTEGER``, the metric headers listed twice,
+  one value per metric in a row; ``funnelVisualization`` with the steps' ``activeUsers``),
+  ``propertyQuota`` when asked; a row without a ``date`` dimension matches any range of runReport.
 
 ``docs_sample()`` is the committed fixture's property (``fixture_origin: docs``). Without a property
 sample, ``runReport`` serves two event rows a day for the asked range, three a page (``connector:contract``).
@@ -382,10 +384,12 @@ class FakeGa4Api:
             r for r in found.funnel_rows
             if set(r["dims"]) == set(dims) and r["dims"]["funnelStepName"].split(". ", 1)[-1] in steps
         ][: int(query.get("limit", "10000"))]  # fmt: skip
-        types = {"activeUsers": "TYPE_INTEGER", "funnelStepAbandonments": "TYPE_INTEGER"}
+        # GA4's real answer (recorded 2026-12-04, P11.73): every funnel metric typed TYPE_INTEGER (rates
+        # too) and the metric headers listed twice while each row carries one value per metric
+        headers = [{"name": m, "type": "TYPE_INTEGER"} for m in metrics] * 2
         table: dict[str, Any] = {
             "dimensionHeaders": [{"name": d} for d in dims],
-            "metricHeaders": [{"name": m, "type": types.get(m, "TYPE_FLOAT")} for m in metrics],
+            "metricHeaders": headers,
             "rows": [
                 {
                     "dimensionValues": [{"value": r["dims"][d]} for d in dims],
@@ -401,7 +405,19 @@ class FakeGa4Api:
             ]
         body: dict[str, Any] = {
             "funnelTable": table,
-            "funnelVisualization": {"dimensionHeaders": [], "metricHeaders": [], "rows": []},
+            "funnelVisualization": {
+                "dimensionHeaders": [{"name": "funnelStepName"}],
+                "metricHeaders": [{"name": "activeUsers", "type": "TYPE_INTEGER"}] * 2,
+                "metadata": {},
+                "rows": [
+                    {
+                        "dimensionValues": [{"value": r["dims"]["funnelStepName"]}],
+                        "metricValues": [{"value": r["metrics"].get("activeUsers", "0")}],
+                    }
+                    for r in rows
+                    if r["dims"].get(breakdown or "", "RESERVED_TOTAL") == "RESERVED_TOTAL"
+                ],
+            },
             "kind": "analyticsData#runFunnelReport",
         }
         self._spend(found, query, body)
