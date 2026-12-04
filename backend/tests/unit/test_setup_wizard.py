@@ -45,7 +45,13 @@ def _post(client: TestClient, path: str, body: object | None = None) -> Any:
     return client.post(path, json=body, headers=_csrf(client))
 
 
-def _wait_for_demo(client: TestClient, limit_s: float = 120.0) -> dict[str, Any]:
+# A hang guard, not a speed test: the real demo load takes about a minute alone and over two under the
+# full parallel batch on a loaded host, so the guard is J-01's five-minute demo budget
+# (docs/product/user-journeys.md); the speed of the whole install is test_scn_install_demo's job.
+DEMO_LOAD_LIMIT_S = 300.0
+
+
+def _wait_for_demo(client: TestClient, limit_s: float = DEMO_LOAD_LIMIT_S) -> dict[str, Any]:
     deadline = time.monotonic() + limit_s
     while time.monotonic() < deadline:
         state = client.get("/api/setup").json()
