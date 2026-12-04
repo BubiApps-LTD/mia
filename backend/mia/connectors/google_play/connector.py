@@ -37,6 +37,7 @@
 """
 
 import json
+import logging
 import os
 import re
 from collections.abc import AsyncIterator, Callable, Collection, Mapping, Sequence
@@ -104,6 +105,8 @@ from mia.connectors.google_play.vitals import (
 from mia.lake.manifest import PullRecord
 from mia.lake.writer import LakeWriter, PullMeta
 
+log = logging.getLogger(__name__)
+
 API_VERSION: Final = "v3"
 """Android Publisher API version (voided purchases, reviews; T-08, docs/deprecations.yaml)."""
 REPORTING_API_VERSION: Final = "v1beta1"
@@ -160,6 +163,11 @@ VOIDED_MARGIN: Final = timedelta(minutes=5)
 """How far inside the API's 30-day limit a voided purchases request starts (clock skew, request time)."""
 SKIPPED_SHOWN: Final = 10
 """How many skipped apps a stopped per-app stream names in its reason."""
+SUSPENDED_TEXT: Final = "the app is suspended"
+NOT_FOUND_TEXT: Final = "no application was found"
+"""Google's answers for an app the account lists but cannot read (P11.71): a 403 "The app is suspended." and
+a 404 "No application was found for the given package name." (the pilot's suspended app on voided
+purchases; a removed app)."""
 
 ENV_KEY_FILE: Final = "MIA_PLAY_SERVICE_ACCOUNT_FILE"
 ENV_BUCKET: Final = "MIA_PLAY_BUCKET"
@@ -338,6 +346,25 @@ def _skippable(error: ConnectorError) -> bool:
     if isinstance(error, PermissionMissing):
         return error.optional
     return isinstance(error, RequestRejected)
+
+
+def unreachable_app(error: ConnectorError) -> str | None:
+    """Why Google's answer puts the app out of reach ("suspended", "not found"), ``None`` when it does not
+    (P11.71). Only these two answers qualify: any other 403 or 4xx is a permission or request problem the
+    owner can fix, so it still skips the app and stops the stream (P11.40)."""
+    text = str(error).lower()
+    if isinstance(error, PermissionMissing) and SUSPENDED_TEXT in text:
+        return "suspended"
+    if isinstance(error, RequestRejected) and error.status == 404 and NOT_FOUND_TEXT in text:
+        return "not found"
+    return None
+
+
+def _out_of_reach(stream: str, unreachable: Sequence[tuple[str, str]]) -> None:
+    """Name the apps out of reach once, in one line of the pull's log; the stream is not stopped for them."""
+    if unreachable:
+        apps = ", ".join(f"{package} ({why})" for package, why in unreachable)
+        log.warning("google_play %s: %d app(s) out of reach, not read: %s", stream, len(unreachable), apps)
 
 
 def _skipped(stream: str, skipped: Sequence[tuple[str, ConnectorError]], total: int) -> ConnectorError:
@@ -983,23 +1010,32 @@ class GooglePlayConnector:
         the other apps are read. A snapshot that skipped an app is written ``complete = false``: it is kept in
         the lake but never published, because the app's absence would read as "its rows ended" in the
         ``hist`` versions (V-02). Then the pull stops naming the skipped apps (``_skipped``); when every app
-        failed nothing is written."""
+        failed nothing is written.
+
+        An app Google answers as suspended or not found (``unreachable_app``, P11.71) is out of reach: it is
+        named once in the log and left out, and the snapshot of the other apps is complete; when no app was
+        readable, the pull stops naming them all."""
         tokens = self._tokens_for(None)
         names = await self._packages(client, tokens, packages)
         rows: list[Row] = []
         skipped: list[tuple[str, ConnectorError]] = []
+        unreachable: list[tuple[str, ConnectorError]] = []
         for package in names:
             try:
                 rows += await read(client, tokens, package)
             except (PermissionMissing, RequestRejected) as exc:
+                if unreachable_app(exc):
+                    unreachable.append((package, exc))
+                    continue
                 if not _skippable(exc):
                     raise
                 skipped.append((package, exc))
-        if skipped and len(skipped) == len(names):
-            raise _skipped(stream, skipped, len(names))
+        if names and len(skipped) + len(unreachable) == len(names):
+            raise _skipped(stream, skipped + unreachable, len(names))
+        _out_of_reach(stream, [(p, unreachable_app(e) or "") for p, e in unreachable])
         record = self._write_snapshot(writer, stream, schema, sorted(rows, key=key), complete=not skipped)
         if skipped:
-            raise _skipped(stream, skipped, len(names))
+            raise _skipped(stream, skipped, len(names) - len(unreachable))
         return record
 
     def _write_snapshot(
@@ -1069,6 +1105,7 @@ class GooglePlayConnector:
         records: list[PullRecord] = []
         names = await self._packages(client, self._tokens_for(None), None)
         skipped: list[tuple[str, ConnectorError]] = []
+        unreachable: list[tuple[str, ConnectorError]] = []
         not_published: list[tuple[str, NotPublished]] = []
         for package in names:
             # P11.40: one app's optional 403 or rejected request skips only that app
@@ -1084,12 +1121,19 @@ class GooglePlayConnector:
                 # and the gap scan read its days later, so it only makes the job wait when no app had any
                 not_published.append((package, exc))
             except (PermissionMissing, RequestRejected) as exc:
+                if unreachable_app(exc):  # P11.71: suspended or not found, the app is out of reach
+                    unreachable.append((package, exc))
+                    continue
                 if not _skippable(exc):
                     raise
                 skipped.append((package, exc))
+        if names and len(unreachable) == len(names):
+            raise _skipped(stream, unreachable, len(names))
+        _out_of_reach(stream, [(p, unreachable_app(e) or "") for p, e in unreachable])
+        reachable = len(names) - len(unreachable)
         if skipped:
-            raise _skipped(stream, skipped, len(names))
-        if names and len(not_published) == len(names):
+            raise _skipped(stream, skipped, reachable)
+        if reachable and len(not_published) == reachable:
             raise not_published[0][1]
         return records
 

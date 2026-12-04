@@ -424,6 +424,10 @@ def _invalid(message: str) -> Response:
     return Response(400, body, JSON)
 
 
+NO_APPLICATION: Final = "No application was found for the given package name."
+"""Google's 404 message for a package the account cannot reach (P11.71)."""
+
+
 def _error(status: int, message: str, reason: str = "") -> Response:
     body = {"error": {"code": status, "message": message, "errors": [{"reason": reason or message}]}}
     return Response(status, body, JSON)
@@ -443,6 +447,12 @@ class FakeGooglePlayApi:
     answered with HTTP 403 for that app only (P11.40)."""
     rejected_for: frozenset[str] = frozenset()
     """Packages whose per-app Android Publisher and Reporting calls answer HTTP 400 (P11.40)."""
+    suspended: frozenset[str] = frozenset()
+    """Suspended packages, answered as Google answered the pilot's suspended app (P11.71): HTTP 403 "The app
+    is suspended." on every Android Publisher call but voided purchases, which answer HTTP 404 "No
+    application was found for the given package name."."""
+    removed: frozenset[str] = frozenset()
+    """Packages Play no longer knows (removed apps): every Android Publisher call answers that HTTP 404."""
     now: Callable[[], datetime] | None = None
     """The clock of the voided purchases limits: when set, ``startTime`` older than now - 30 days or
     ``endTime`` after now answers HTTP 400, as Google does (P11.40)."""
@@ -628,6 +638,12 @@ class FakeGooglePlayApi:
         dev = self.developer
         if package in self.rejected_for:
             return _invalid(f"Request contains an invalid argument for {package}.")
+        if package in self.removed or (
+            package in self.suspended and path.endswith("/purchases/voidedpurchases")
+        ):
+            return _error(404, NO_APPLICATION, "applicationNotFound")
+        if package in self.suspended:
+            return _error(403, "The app is suspended.", "appSuspended")
         denied = self.forbidden | self.forbidden_for.get(package, frozenset())
         listings = {
             ("subscriptions",): ("subscriptions", dev.subscriptions if dev else {}),
