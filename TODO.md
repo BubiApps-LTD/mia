@@ -22,7 +22,7 @@ NOT_STARTED · IN_PROGRESS (at least one task done) · BLOCKED (only manual task
 | P8 | DONE | GitHub integration | — (P8.01–P8.11 done, phase recorded) |
 | P9 | BLOCKED | Approved write engine | P9.12 (⏸M26; P9.01–P9.11, P9.13–P9.17 done, phase recorded) |
 | P10 | BLOCKED | Remote access, OAuth, backup | P10.07 (⏸M24 public HTTPS name; P10.01–P10.06, P10.08 done, phase recorded) |
-| P11 | IN_PROGRESS | Pilot | P11.76, P11.04 ⏸M29; P11.05 ⏸M28 (reopened; Q-04, Q-06, Q-08 answered, Q-07 partly; MV-04…MV-11 open), P11.06 ⏸M26, P11.09 ⏸M11; P11.01–P11.03, P11.07, P11.08, P11.10–P11.58, P11.59–P11.66, P11.68–P11.73, P11.75 done (P11.59, P11.71–P11.73 closed 2026-12-04, P11.31 2026-12-05); P11.67 skipped (folded into P11.03), P11.74 skipped (folded into P11.05); phase record 2026-12-04: incomplete, P11.31 failed in the chain, review deferred P11-R0-5 → P11.75, P11-R2-1 → P11.76 |
+| P11 | IN_PROGRESS | Pilot | P11.04 ⏸M29; P11.05 ⏸M28 (reopened; Q-04, Q-06, Q-08 answered, Q-07 partly; MV-04…MV-11 open), P11.06 ⏸M26, P11.09 ⏸M11; P11.01–P11.03, P11.07, P11.08, P11.10–P11.58, P11.59–P11.66, P11.68–P11.73, P11.75, P11.76 done (P11.59, P11.71–P11.73 closed 2026-12-04, P11.31, P11.76 2026-12-05); P11.67 skipped (folded into P11.03), P11.74 skipped (folded into P11.05); phase record 2026-12-04: incomplete, P11.31 failed in the chain, review deferred P11-R0-5 → P11.75, P11-R2-1 → P11.76 |
 | P12 | BLOCKED | Open source launch preparation | P12.12 (⏸M21 waits on the first scheduled routine run; P12.09 ⏸M20 needs a person; P12.07 ⏸M12, P12.08 ⏸M02,M08, P12.10 ⏸M07,M08,M13,M14; P12.01–P12.06, P12.11, P12.13–P12.17 done, phase recorded after P12.14, after P12.15–P12.16 and after P12.17 (decision task), K2 PASS) |
 | P13 | DONE | Panel UX round | — (P13.01–P13.35 done; G-JUDGE waived by the owner, M25 done; phase recorded) |
 
@@ -286,7 +286,7 @@ infra/scripts/gate verify:smoke
 - [x] **P11.73 — GA4 live funnel answers parse.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1173--ga4-live-funnel-answers-parse). Kaynak: P11.05.
 - [~] **P11.74 — Q-01…Q-03 and Q-05 sessions on ad data.** Skipped: folded back into P11.05, whose own scope these sessions are (P11.05 review). Spec: [P11 tasks](docs/product/pilot-tasks.md#p1174--q-01q-03-and-q-05-sessions-on-ad-data). Kaynak: P11.05.
 - [x] **P11.75 — Vendor number out of pushed history.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1175--vendor-number-out-of-pushed-history). Kaynak: P11 faz review.
-- [ ] **P11.76 — SP-01 block waits for the first batch.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1176--sp-01-block-waits-for-the-first-batch). Kaynak: P11 faz review.
+- [x] **P11.76 — SP-01 block waits for the first batch.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1176--sp-01-block-waits-for-the-first-batch). Kaynak: P11 faz review.
 
 ### Kabul kriterleri
 - Reconciliation within tolerance; `eval_agent_pack` passes.
