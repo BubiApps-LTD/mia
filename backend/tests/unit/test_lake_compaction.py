@@ -34,6 +34,7 @@ from mia.demo.generator import VERSION_RULES, write_demo
 from mia.lake import LakeIndex, LakeWriter, PullMeta
 from mia.lake.compaction import (
     DEEP_MODE_STREAMS,
+    OPEN_MONTH_FILE_THRESHOLD,
     Compactor,
     VersionRule,
     apply_retention,
@@ -189,6 +190,35 @@ def test_month_closes_after_the_restatement_window() -> None:
     assert month_closed("2026-10", date(2026, 12, 2), 31)
     writer = LakeWriter(Path("/nonexistent"))
     assert writer.pulls() == []
+
+
+def test_an_open_month_is_merged_only_above_the_file_threshold(lake: Path) -> None:
+    """P11.31: an open month stays as written up to the threshold and is merged, unthinned, above it."""
+    writer = LakeWriter(lake, clock=Clock(datetime(2026, 11, 1, tzinfo=UTC)))
+    for n in range(4):  # four generations of the same November day: daily churn
+        pull(writer, date(2026, 11, 1), ("a", n), revision=f"{n:020d}")
+    before_rows, before_files = raw_rows(lake), parquet_files(lake)
+    day_rule = {("src", "daily"): VersionRule("replace_scope", scope=("account_id", "source_date"))}
+
+    compactor = Compactor(lake, clock=Clock(TODAY), open_threshold=4)
+    at_threshold = compactor.compact(versions=True, rules=day_rule)
+    assert at_threshold.compacted == ()
+    assert at_threshold.open_months == 1
+    assert parquet_files(lake) == before_files
+
+    pull(writer, date(2026, 11, 1), ("a", 4), revision=f"{4:020d}")
+    with_fifth = raw_rows(lake)
+    above = compactor.compact(versions=True, rules=day_rule)
+    (record,) = above.compacted
+    assert above.open_months == 0
+    assert record.month == "2026-11"
+    assert len(record.replaces) == 5
+    assert not record.versions  # never-visible versions are dropped only in closed months
+    assert record.dropped_rows == 0
+    assert record.thinned == ()
+    assert raw_rows(lake) == with_fifth != before_rows
+    assert [f.path for f in LakeIndex.read(lake).live_files()] == [record.file.path]
+    assert OPEN_MONTH_FILE_THRESHOLD == 64
 
 
 def test_sweep_cleans_up_after_a_crash(lake: Path) -> None:

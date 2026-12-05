@@ -22,7 +22,7 @@ NOT_STARTED · IN_PROGRESS (at least one task done) · BLOCKED (only manual task
 | P8 | DONE | GitHub integration | — (P8.01–P8.11 done, phase recorded) |
 | P9 | BLOCKED | Approved write engine | P9.12 (⏸M26; P9.01–P9.11, P9.13–P9.17 done, phase recorded) |
 | P10 | BLOCKED | Remote access, OAuth, backup | P10.07 (⏸M24 public HTTPS name; P10.01–P10.06, P10.08 done, phase recorded) |
-| P11 | IN_PROGRESS | Pilot | P11.31 (not before 2026-12-05T00:15Z), P11.76, P11.04 ⏸M29; P11.05 ⏸M28 (reopened; Q-04, Q-06, Q-08 answered, Q-07 partly; MV-04…MV-11 open), P11.06 ⏸M26, P11.09 ⏸M11; P11.01–P11.03, P11.07, P11.08, P11.10–P11.30, P11.32–P11.58, P11.59–P11.66, P11.68–P11.73, P11.75 done (P11.59, P11.71–P11.73 closed 2026-12-04); P11.67 skipped (folded into P11.03), P11.74 skipped (folded into P11.05); phase record 2026-12-04: incomplete, P11.31 failed in the chain, review deferred P11-R0-5 → P11.75, P11-R2-1 → P11.76 |
+| P11 | IN_PROGRESS | Pilot | P11.04 ⏸M29; P11.05 ⏸M28 (reopened; Q-04, Q-06, Q-08 answered, Q-07 partly; MV-04…MV-11 open), P11.06 ⏸M26, P11.09 ⏸M11; P11.01–P11.03, P11.07, P11.08, P11.10–P11.66, P11.68–P11.73, P11.75, P11.76 done; P11.77 open; P11.67, P11.74 skipped (folded); phase recorded (P11.75–P11.77 from review) |
 | P12 | BLOCKED | Open source launch preparation | P12.12 (⏸M21 waits on the first scheduled routine run; P12.09 ⏸M20 needs a person; P12.07 ⏸M12, P12.08 ⏸M02,M08, P12.10 ⏸M07,M08,M13,M14; P12.01–P12.06, P12.11, P12.13–P12.17 done, phase recorded after P12.14, after P12.15–P12.16 and after P12.17 (decision task), K2 PASS) |
 | P13 | DONE | Panel UX round | — (P13.01–P13.35 done; G-JUDGE waived by the owner, M25 done; phase recorded) |
 
@@ -246,7 +246,7 @@ infra/scripts/gate verify:smoke
 - [x] **P11.49 — Duplicate connection guard.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1149--duplicate-connection-guard). Kritik yol.
 - [x] ⛓P11.29,P11.30,P11.32,P11.33,P11.34,P11.36,P11.37,P11.39,P11.40,P11.42,P11.43,P11.50,P11.51,P11.54,P11.66 **P11.03 — Pilot install and backfill.** Redeploy the pilot from the main checkout, then check that generations pass 754 and ASC, Play, GA4 and Ads rows reach published `meta.pulls`. Reopened 2026-11-27T21:45Z: redeploy and check 1 done (gen 755); the ASC `analytics_*` `done`, Sync every and backfill drain checks (formerly P11.67) run after 2026-11-28T01:00Z once P11.66 lets Play pull. Spec: [P11 tasks](docs/product/pilot-tasks.md#p1103--pilot-install-and-backfill).
 - [x] ⛓P11.03,P11.38 **P11.59 — Google Play vitals_daily 400 on the redeployed pilot.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1159--google-play-vitals_daily-400-on-the-redeployed-pilot).
-- [ ] ⛓P11.03,P11.30,P11.41 **P11.31 — Open-month lake partitions stay bounded.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1131--open-month-lake-partitions-stay-bounded). Kritik yol.
+- [x] ⛓P11.03,P11.30,P11.41 **P11.31 — Open-month lake partitions stay bounded.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1131--open-month-lake-partitions-stay-bounded). Kritik yol.
 - [ ] ⏸M29 ⛓P11.03 **P11.04 — Reconciliation test.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1104--reconciliation-test).
 - [ ] ⏸M28 ⛓P11.03 **P11.05 — Q-01…Q-08 sessions (K4).** One Claude Code session per question with provenance, the agent connected to the pilot server over MCP; MV rows for the product owner's judgment. Q-05 uses Simple Kashbok's Apple Ads data (ADR-0033 note 2026-11-05); Meta and TikTok parts are stated as unsupported in the pilot ([ADR-0033](docs/architecture/adr/0033-internal-pilot-first-and-docs-verified-connectors.md)). Reopened 2026-12-03 (P11.05 review): the 8 sessions ran on the pilot's data and answered Q-04, Q-06, Q-08 and part of Q-07 ([Q sessions](docs/product/pilot-apps.md#q-sessions)); Q-01…Q-03 have no ad spend and Q-05 no Simple Kashbok Apple Ads data, so after M28 those four run again as the [ad-data spec](docs/product/pilot-tasks.md#p1174--q-01q-03-and-q-05-sessions-on-ad-data) says (formerly P11.74), and the task closes when the product owner has judged MV-04…MV-11.
 - [ ] ⏸M26 ⛓P11.03 **P11.06 — Pilot write.** One approved write applied and verified on a pilot app (closes P9.12 if still open).
@@ -286,7 +286,8 @@ infra/scripts/gate verify:smoke
 - [x] **P11.73 — GA4 live funnel answers parse.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1173--ga4-live-funnel-answers-parse). Kaynak: P11.05.
 - [~] **P11.74 — Q-01…Q-03 and Q-05 sessions on ad data.** Skipped: folded back into P11.05, whose own scope these sessions are (P11.05 review). Spec: [P11 tasks](docs/product/pilot-tasks.md#p1174--q-01q-03-and-q-05-sessions-on-ad-data). Kaynak: P11.05.
 - [x] **P11.75 — Vendor number out of pushed history.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1175--vendor-number-out-of-pushed-history). Kaynak: P11 faz review.
-- [ ] **P11.76 — SP-01 block waits for the first batch.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1176--sp-01-block-waits-for-the-first-batch). Kaynak: P11 faz review.
+- [x] **P11.76 — SP-01 block waits for the first batch.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1176--sp-01-block-waits-for-the-first-batch). Kaynak: P11 faz review.
+- [ ] **P11.77 — State the open-month lake bound as months + open_months × threshold.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1177--state-the-open-month-lake-bound-as-months--open_months--threshold). Kaynak: P11 faz review.
 
 ### Kabul kriterleri
 - Reconciliation within tolerance; `eval_agent_pack` passes.

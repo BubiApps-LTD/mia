@@ -1,6 +1,6 @@
 # C-05 Google Play
 
-> Last updated: 2026-12-04 — P11.71 · Source: blueprint §10.7 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-12-05 — P11.31; 2026-12-04 — P11.71 · Source: blueprint §10.7 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 - **Credential:** Service account. It is invited as a user in Play Console.
   - "View app information" (Global) for aggregate reports, prices and track releases (P7.12), "View financial data" (Global) for financial reports.
@@ -11,6 +11,7 @@
   - `stats/store_performance/` (country and traffic source)
   - `reviews/`, `sales/`, `earnings/` (around the 5th of each month), `financial-stats/subscriptions/`, `subscriptions/cancellations/`
   - **Strategy:** Daily object listing. A file whose GCS `generation` has changed is downloaded again. The current and previous month's files change completely every time; each download is a new version.
+  - **Measured churn (P11.31, 2026-12-05, pilot lake `_manifest` pull records, one bound package, two daily pulls after the 2026-12-03 redeploy):** `stats_installs` 0 new pull files on 12-04 and 7 on 12-05 (new generations of the seven `202611` breakdown files), `stats_ratings` 0 and 7 (the first `202612` files); objects with more than one generation: `stats_installs` 7 of 5,103, `stats_ratings` 170 of 6,498. About 7 files a day per bound package and stream, so an open month is compacted once it holds more than 64 live files ([ADR-0040](../architecture/adr/0040-open-month-compaction-threshold.md)).
   - UTF-16 → UTF-8. The column count is not trusted; mapping is done by header name.
   - History: everything in the bucket, for the apps bound to a project (P11.41).
 - **Play Developer Reporting API:** Vitals only (crash, ANR, slow startup…). Daily (America/Los_Angeles) or hourly (UTC). 10 QPS. There is no install or acquisition data; the bucket is the only source.

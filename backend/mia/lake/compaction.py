@@ -18,6 +18,13 @@ window (``close_after_days``) but never less than ``DEFAULT_CLOSE_DAYS`` (P11.30
 later for a closed month (a deep reconcile) writes its own file; the next compaction merges it with the
 month's compaction file.
 
+**Open months** (P11.31, ADR-0040): a month that has not closed is merged the same way only when it has
+more than ``open_threshold`` live files (``OPEN_MONTH_FILE_THRESHOLD``): a source that rewrites the current
+and the previous month daily (Google Play report files, one pull per new object generation) would otherwise
+grow one file per object a day until the month closes. The new file replaces the month's earlier compaction
+file and the newer pull files; every row and provenance column is kept, and ``versions`` never thins an open
+month, because its versions can still change. Below the threshold an open month is left as written.
+
 **Versions** (``mia compact --versions``, optional): additionally drops, in closed months, the rows of
 versions that are never visible at any ``as_of`` instant: versions that never won their unit (scope for
 ``replace_scope``, key for ``keyed_upsert``) under the stream's replacement rule, such as a stale
@@ -61,6 +68,8 @@ from mia.lake.replacement import RULES, resolve
 from mia.lake.writer import COMPRESSION, FOLDER_MODE, LakeWriter, commit_file, fsync_dir, sha256_file
 
 DEFAULT_CLOSE_DAYS: Final = 31
+OPEN_MONTH_FILE_THRESHOLD: Final = 64
+"""An open month partition with more live files than this is merged before it closes (P11.31, ADR-0040)."""
 DEEP_MODE_STREAMS: Final = frozenset({("bigquery_bridge", "events")})
 """Deep mode Firebase events (C-07, BigQuery bridge): the streams ``retention.deep_mode_months`` covers."""
 _STAMP: Final = "%Y%m%dT%H%M%S%fZ"
@@ -104,7 +113,8 @@ def month_closed(month: str, today: date, close_after_days: int) -> bool:
 class CompactionReport:
     compacted: tuple[CompactionRecord, ...]
     open_months: int
-    """Month partitions left alone because their window has not closed yet."""
+    """Month partitions left alone because their window has not closed yet (and they are not above the
+    open-month file threshold)."""
     files_before: int
     files_after: int
     unruled: tuple[StreamId, ...] = field(default=())
@@ -177,11 +187,15 @@ class Compactor:
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         new_id: Callable[[], str] = lambda: str(uuid.uuid4()),
         close_after_days: Mapping[StreamId, int] | None = None,
+        open_threshold: int = OPEN_MONTH_FILE_THRESHOLD,
     ) -> None:
+        if open_threshold < 1:
+            raise ValueError("open_threshold must be at least 1")
         self.lake = lake
         self._clock = clock
         self._new_id = new_id
         self._close_after = dict(close_after_days or {})
+        self._open_threshold = open_threshold
 
     def compact(
         self, *, versions: bool = False, rules: Mapping[StreamId, VersionRule] | None = None
@@ -210,11 +224,14 @@ class Compactor:
             # never shorter than DEFAULT_CLOSE_DAYS: a source may rewrite the current and previous month even
             # when it declares no restatement window (Google Play ``stats_*``, P11.30)
             close_after = max(self._close_after.get((source, stream), DEFAULT_CLOSE_DAYS), DEFAULT_CLOSE_DAYS)
-            if not month_closed(month, today, close_after):
+            closed = month_closed(month, today, close_after)
+            if not closed and len(members) <= self._open_threshold:
                 open_months += 1
                 continue
-            rule = rules.get((source, stream)) if versions else None
-            if versions and rule is None:
+            # an open month above the threshold keeps every version: they can still change (P11.31)
+            thin = versions and closed
+            rule = rules.get((source, stream)) if thin else None
+            if thin and rule is None:
                 unruled.add((source, stream))
             if len(members) < 2 and rule is None:
                 continue
@@ -223,7 +240,7 @@ class Compactor:
             drop = never_visible(table, rule, protected) if rule is not None else set()
             if len(members) < 2 and not drop:
                 continue
-            record = self._merge(source, stream, account, month, members, table, drop, versions, now)
+            record = self._merge(source, stream, account, month, members, table, drop, thin, now)
             done.append(record)
         files_after = len(LakeIndex.read(self.lake).live_files())
         return CompactionReport(tuple(done), open_months, files_before, files_after, tuple(sorted(unruled)))

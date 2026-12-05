@@ -7,6 +7,10 @@
 - A closed month of 500 one-row Play ``stats_installs`` files becomes one ``compact=`` file; the next refresh
   publishes a generation whose raw view names only that file, ``core``/``hist`` are unchanged, and the
   originals are freed once no generation names them.
+- P11.31: an open month of 200 generations of one Play report file (Google rewrites the current month daily)
+  becomes one ``compact=`` file once its live file count passes ``OPEN_MONTH_FILE_THRESHOLD``; raw rows,
+  ``core.store_installs_daily`` and ``hist.store_installs_daily_versions`` are unchanged, and a later pull
+  adds one file that the next run over the threshold merges again with the earlier compaction file.
 - Deep mode retention set to N months removes older months with a ``_retention`` record and a
   ``meta.retention_log`` row.
 - A compaction plus ``release_replaced`` started while a rebuild runs never deletes a file the rebuild or
@@ -36,7 +40,7 @@ from mia.app import create_app
 from mia.connectors.pulls import shipped_connectors
 from mia.datadir import WAREHOUSE_FILE, service_lock
 from mia.lake import LakeIndex, LakeWriter, PullMeta
-from mia.lake.compaction import DEEP_MODE_STREAMS, DEFAULT_CLOSE_DAYS, Compactor
+from mia.lake.compaction import DEEP_MODE_STREAMS, DEFAULT_CLOSE_DAYS, OPEN_MONTH_FILE_THRESHOLD, Compactor
 from mia.lake.maintenance import close_windows, maintenance_handler, run_maintenance
 from mia.mcp.ga4_tool import REFRESH_LOCK, refresh_warehouse
 from mia.scheduler import Job, JobKind, JobQueue, JobStatus, Priority
@@ -46,7 +50,7 @@ from mia.state.settings import set_deep_mode_retention_months
 from mia.warehouse import rebuild_warehouse
 from mia.warehouse.graph import load_models, models_dir
 from mia.warehouse.raw import lake_files_in_use, rebuild_tmp, referenced_lake_files
-from tests._many_pulls import RAW_VIEW, write_many_pulls
+from tests._many_pulls import RAW_VIEW, write_generations, write_many_pulls
 
 FIELDS: "list[pa.Field[pa.DataType]]" = [
     pa.field("source_date", pa.date32()),
@@ -189,6 +193,74 @@ def test_a_closed_month_of_500_files_becomes_one_published_compaction_file(
     assert _parquet(lake) == [record.file.path]
     with duckdb.connect(str(warehouse), read_only=True) as conn:
         assert conn.execute(f"SELECT count(*) FROM {RAW_VIEW}").fetchone() == (500,)  # noqa: S608
+
+
+# -- an open month under daily churn (P11.31) ----------------------------------------------------------------
+
+
+def test_an_open_month_of_200_generations_compacts_to_one_file_and_again_later(
+    data_dir: Path, engine: Engine, tmp_path: Path
+) -> None:
+    lake = data_dir / "lake"
+    now = datetime.now(UTC)
+    month = now.date().replace(day=1)  # the current month: never closed
+    windows = close_windows(shipped_connectors().values())
+    write_generations(lake, 200, month=month, start=now - timedelta(hours=1))
+    originals = _parquet(lake)
+    assert len(originals) == 200
+    warehouse = data_dir / WAREHOUSE_FILE
+    assert refresh_warehouse(data_dir, engine) == 1
+    before = tmp_path / "before.duckdb"
+    shutil.copyfile(warehouse, before)
+    with duckdb.connect(str(before), read_only=True) as conn:
+        raw_before = conn.execute(f"SELECT count(*) FROM {RAW_VIEW}").fetchone()  # noqa: S608
+        versions = conn.execute("SELECT count(*) FROM hist.store_installs_daily_versions").fetchone()
+        installs = conn.execute("SELECT count(*) FROM core.store_installs_daily").fetchone()
+    assert raw_before is not None
+    assert raw_before[0] == sum(g % 3 + 1 for g in range(1, 201))  # every line of every generation
+    assert versions is not None
+    assert versions[0] > 0
+    assert installs == (200 % 3 + 1,)  # only the newest generation's lines are current
+
+    _run_job(lake, engine, close_after_days=lambda: windows, lock=REFRESH_LOCK)
+
+    (record,) = LakeIndex.read(lake).compactions
+    assert record.month == f"{month:%Y-%m}"
+    assert record.file.rows == raw_before[0]
+    assert not record.versions
+    assert record.dropped_rows == 0  # open months are never thinned
+    assert [f.path for f in LakeIndex.read(lake).live_files()] == [record.file.path]
+
+    assert refresh_warehouse(data_dir, engine) == 2
+    assert _named(warehouse) == frozenset({lake / record.file.path})
+    built = _built(before)
+    names = [n for n in load_models(models_dir()).order if n in built] + ["meta.pulls"]
+    assert {"core.store_installs_daily", "hist.store_installs_daily_versions"} <= set(names)
+    assert _differences(before, warehouse, names) == dict.fromkeys(names, 0)
+
+    # the next day's generation adds one file; the open month stays as it is below the threshold
+    (later,) = write_generations(lake, 1, month=month, start=now, first_generation=201)
+    _run_job(lake, engine, close_after_days=lambda: windows, lock=REFRESH_LOCK)
+    live = {f.path for f in LakeIndex.read(lake).live_files()}
+    assert live == {record.file.path, later.files[0].path}
+    assert len(LakeIndex.read(lake).compactions) == 1
+
+    # more churn passes the threshold again: one new file replaces the earlier compaction and the new pulls
+    write_generations(
+        lake, OPEN_MONTH_FILE_THRESHOLD, month=month, start=now + timedelta(minutes=1), first_generation=202
+    )
+    _run_job(lake, engine, close_after_days=lambda: windows, lock=REFRESH_LOCK)
+    index = LakeIndex.read(lake)
+    second = max(index.compactions, key=lambda c: c.compacted_at)
+    assert record.file.path in second.replaces
+    assert later.files[0].path in second.replaces
+    assert [f.path for f in index.live_files()] == [second.file.path]
+    assert second.file.rows == sum(g % 3 + 1 for g in range(1, 202 + OPEN_MONTH_FILE_THRESHOLD))
+    assert refresh_warehouse(data_dir, engine) == 3
+    with duckdb.connect(str(warehouse), read_only=True) as conn:
+        assert conn.execute(f"SELECT count(*) FROM {RAW_VIEW}").fetchone() == (second.file.rows,)  # noqa: S608
+        newest = 201 + OPEN_MONTH_FILE_THRESHOLD
+        assert conn.execute("SELECT count(*) FROM core.store_installs_daily").fetchone() == (newest % 3 + 1,)
 
 
 # -- retention -----------------------------------------------------------------------------------------------

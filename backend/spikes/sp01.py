@@ -322,7 +322,7 @@ def _worker_main(args: argparse.Namespace) -> int:
 # ---------------------------------------------------------------- experiments
 
 
-FIRST_BATCH_WAIT_S = 60.0  # bound on waiting for the first ingest batch before the block starts
+FIRST_BATCH_WAIT_S = 60.0  # bound on waiting for the first ingest batch; past it ``ingesting`` raises
 
 
 @dataclass(slots=True)
@@ -346,6 +346,7 @@ def ingesting(writer: Writer, *, interval: float = 0.05, rows: int = 1000) -> It
 
     The block starts only once the first batch has landed (or failed), so ingestion is already running when
     the block's work begins; on a loaded host the thread could otherwise start after a fast block ended.
+    If neither happens within ``FIRST_BATCH_WAIT_S`` the block does not start: ``TimeoutError`` is raised.
     """
     trace = IngestTrace()
     stop = threading.Event()
@@ -366,7 +367,11 @@ def ingesting(writer: Writer, *, interval: float = 0.05, rows: int = 1000) -> It
 
     t = threading.Thread(target=loop, name="sp01-ingest", daemon=True)
     t.start()
-    first.wait(FIRST_BATCH_WAIT_S)
+    if not first.wait(FIRST_BATCH_WAIT_S):
+        # Starting the block now would measure nothing: the trace is empty and no error is recorded.
+        stop.set()
+        t.join()
+        raise TimeoutError(f"no first ingest batch landed (or failed) within {FIRST_BATCH_WAIT_S} s")
     try:
         yield trace
     finally:

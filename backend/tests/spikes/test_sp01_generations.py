@@ -279,6 +279,27 @@ def test_ingesting_yields_only_once_the_first_batch_has_landed() -> None:
     assert trace.errors == []
 
 
+def test_ingesting_fails_loudly_when_the_first_batch_has_not_landed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """P11.76: when the bounded wait for the first batch runs out, ``ingesting`` must not start the block
+    with an empty trace (the out-of-memory test would then fail ``before >= 1`` with no error recorded)."""
+    import spikes.sp01 as sp01
+
+    monkeypatch.setattr(sp01, "FIRST_BATCH_WAIT_S", 0.05)
+    calls: list[int] = []
+
+    class DelayedFirstWrite:
+        def ingest(self, batch: int, rows: int = 1000) -> None:
+            calls.append(batch)
+            time.sleep(0.5)
+
+    entered = False
+    writer = cast(Writer, DelayedFirstWrite())
+    with pytest.raises(TimeoutError, match="first ingest batch"), ingesting(writer):
+        entered = True
+    assert not entered
+    assert calls == [0]  # the ingest thread was stopped and joined, not left running
+
+
 # ---------------------------------------------------------------- retention
 
 

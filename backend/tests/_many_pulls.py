@@ -18,6 +18,7 @@ import json
 import resource
 import subprocess
 import sys
+import uuid
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -67,60 +68,106 @@ def run_limited(soft: int, *args: str, timeout: float = 300) -> dict[str, object
 
 def write_many_pulls(lake: Path, n: int) -> list[PullRecord]:
     """``n`` complete one-row pulls of ``google_play/stats_installs``, one object each, all in 2026-01."""
+    return write_pulls(lake, [(f"com.example.app{i:05d}", i + 1, 1) for i in range(n)])
+
+
+def write_generations(
+    lake: Path,
+    generations: int,
+    *,
+    month: date,
+    start: datetime,
+    objects: int = 1,
+    first_generation: int = 1,
+    account: str = ACCOUNT,
+) -> list[PullRecord]:
+    """``generations`` daily-churn pulls of ``objects`` Play report files of ``month`` (P11.31).
+
+    Google rewrites the current and the previous month's files daily and the connector writes one pull per
+    new object generation; pull ``g`` of an object holds ``g % 3 + 1`` lines, so every generation differs.
+    """
+    specs = [
+        (f"com.example.churn{o:03d}", first_generation + g, (first_generation + g) % 3 + 1)
+        for g in range(generations)
+        for o in range(objects)
+    ]
+    return write_pulls(lake, specs, month=month, start=start, account=account)
+
+
+def write_pulls(
+    lake: Path,
+    specs: list[tuple[str, int, int]],
+    *,
+    month: date = MONTH,
+    start: datetime = START,
+    account: str = ACCOUNT,
+) -> list[PullRecord]:
+    """One complete pull per ``(package, generation, lines)``: the package's ``month`` country file at that
+    generation, laid out as ``LakeWriter.write_pull`` writes it (one Parquet file and one pull record)."""
     schema = LakeWriter.output_schema(BUCKET_SCHEMA)
-    partition = Path(f"source={SOURCE}", f"stream={STREAM}", f"account={ACCOUNT}")
-    data = lake / partition / f"month={MONTH:%Y-%m}"
+    partition = Path(f"source={SOURCE}", f"stream={STREAM}", f"account={account}")
+    data = lake / partition / f"month={month:%Y-%m}"
     manifest = lake / MANIFEST_DIR / partition
     data.mkdir(parents=True, exist_ok=True)
     manifest.mkdir(parents=True, exist_ok=True)
+    last_day = (month.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
     records = []
-    for i in range(n):
-        pulled_at = START + timedelta(seconds=i)
-        pull_id = f"00000000-0000-4000-8000-{i:012d}"
-        package = f"com.example.app{i:05d}"
-        obj = f"stats/installs/installs_{package}_{MONTH:%Y%m}_country.csv"
-        revision = f"{obj}@{i + 1:020d}"
-        fields = {"Date": "2026-01-05", "Package Name": package, "Country": "US", "Daily User Installs": "1"}
-        row = {
-            "source_date": date(2026, 1, 5),
-            "source_tz": "America/Los_Angeles",
-            "object_name": obj,
-            "report_month": f"{MONTH:%Y-%m}",
-            "package_name": package,
-            "dimension": "country",
-            "line_number": 2,
-            "fields_json": json.dumps(fields, separators=(",", ":")),
-            "source": SOURCE,
-            "stream": STREAM,
-            "account_id": ACCOUNT,
-            "pulled_at": pulled_at,
-            "pull_id": pull_id,
-            "source_revision": revision,
-        }
+    for i, (package, generation, lines) in enumerate(specs):
+        pulled_at = start + timedelta(seconds=i)
+        pull_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{account}/{package}/{month:%Y-%m}/{generation}"))
+        obj = f"stats/installs/installs_{package}_{month:%Y%m}_country.csv"
+        revision = f"{obj}@{generation:020d}"
+        rows = []
+        for line in range(lines):
+            day = month + timedelta(days=4 + line)  # from the 5th, as the first helper wrote them
+            fields = {
+                "Date": day.isoformat(),
+                "Package Name": package,
+                "Country": "US",
+                "Daily User Installs": str(generation + line),
+            }
+            rows.append(
+                {
+                    "source_date": day,
+                    "source_tz": "America/Los_Angeles",
+                    "object_name": obj,
+                    "report_month": f"{month:%Y-%m}",
+                    "package_name": package,
+                    "dimension": "country",
+                    "line_number": line + 2,
+                    "fields_json": json.dumps(fields, separators=(",", ":")),
+                    "source": SOURCE,
+                    "stream": STREAM,
+                    "account_id": account,
+                    "pulled_at": pulled_at,
+                    "pull_id": pull_id,
+                    "source_revision": revision,
+                }
+            )
         name = f"pull={pulled_at.strftime('%Y%m%dT%H%M%S%fZ')}-{pull_id}"
         path = data / f"{name}.parquet"
-        pq.write_table(pa.Table.from_pylist([row], schema=schema), path, compression=COMPRESSION)
+        pq.write_table(pa.Table.from_pylist(rows, schema=schema), path, compression=COMPRESSION)
         content = path.read_bytes()
         record = PullRecord(
             pull_id=pull_id,
             source=SOURCE,
             stream=STREAM,
-            account_id=ACCOUNT,
+            account_id=account,
             pulled_at=pulled_at,
-            window_start=MONTH,
-            window_end=date(2026, 1, 31),
+            window_start=month,
+            window_end=last_day,
             source_revision=revision,
             complete=True,
             api_version="v1",
             content_hash=hashlib.sha256(content).hexdigest(),
-            rows=1,
+            rows=lines,
             status="written",
             same_as=None,
             files=(
                 LakeFile(
                     path=path.relative_to(lake).as_posix(),
-                    month=f"{MONTH:%Y-%m}",
-                    rows=1,
+                    month=f"{month:%Y-%m}",
+                    rows=lines,
                     bytes=len(content),
                     sha256=hashlib.sha256(content).hexdigest(),
                 ),

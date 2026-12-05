@@ -16,7 +16,10 @@ Measured and held to the documented targets:
   portfolio scope), < 1.5 s; one warm-up call that starts the query worker is not counted;
 - **lake file count and open time** (V-08): at most one file per pull before compaction, at most one file
   per (source, stream, account, month) after it, every file on disk listed in the manifest, and the raw
-  views over the whole lake open (``attach_lake``) within the boot target.
+  views over the whole lake open (``attach_lake``) within the boot target;
+- **open-month churn** (P11.31): a lake where Google rewrites the current and previous month daily (one file
+  per new object generation) keeps at most about months + ``OPEN_MONTH_FILE_THRESHOLD`` live files per stream
+  after one maintenance run.
 
 The queries aggregate in the agent's SQL, never in MIA (U-01); the bench only times them. Every number is
 printed as one ``perf:bench`` line so a run can be recorded.
@@ -34,7 +37,7 @@ import sys
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -47,13 +50,14 @@ from mcp.shared._httpx_utils import create_mcp_http_client
 
 from mia.cli import main, version_rules
 from mia.demo.generator import write_demo
-from mia.lake.compaction import Compactor
+from mia.lake.compaction import OPEN_MONTH_FILE_THRESHOLD, Compactor
 from mia.lake.manifest import LakeIndex
 from mia.mcp.server import MCP_PATH
 from mia.state import DATA_DIR_ENV, open_state, state_path
 from mia.state.projects import ProjectStore
 from mia.vault import MASTER_KEY_PATH_ENV
 from mia.warehouse.raw import attach_lake
+from tests._many_pulls import write_generations
 
 # docs/operations/performance.md
 BOOT_LIMIT_S = 10.0
@@ -348,3 +352,39 @@ def test_lake_writes_stay_linear_as_the_lake_grows(tmp_path: Path) -> None:
     assert end <= LINEAR_FACTOR * start, (
         f"a write took {end * 1000:.1f} ms at the end, {start * 1000:.1f} at the start"
     )
+
+
+CHURN_MONTHS = 6
+CHURN_OBJECTS = 7  # one package's seven breakdown files (country, device, ...), as on the pilot
+CHURN_DAYS = 31
+
+
+def test_an_uncompacted_daily_churn_lake_stays_bounded_after_maintenance(tmp_path: Path) -> None:
+    """P11.31: six months of a Play stream, each written as 31 daily generations of seven report files and
+    never compacted, keep at most months + the open-month threshold live files after one maintenance run."""
+    from mia.lake.maintenance import run_maintenance
+
+    lake = tmp_path / "lake"
+    today = date(2026, 12, 5)
+    months = [date(2026, m, 1) for m in range(7, 13)]
+    assert len(months) == CHURN_MONTHS
+    for i, month in enumerate(months):
+        start = datetime(2026, month.month, 1, tzinfo=UTC) + timedelta(hours=i)
+        days = CHURN_DAYS if month < today.replace(day=1) else today.day
+        write_generations(lake, days, month=month, start=start, objects=CHURN_OBJECTS)
+    files_before = len(LakeIndex.read(lake).live_files())
+    engine = open_state(state_path(tmp_path))
+    try:
+        t0 = time.perf_counter()
+        report = run_maintenance(
+            lake, engine, clock=lambda: datetime(2026, 12, 5, 3, tzinfo=UTC), in_use=lambda: ()
+        )
+        maintenance_s = time.perf_counter() - t0
+    finally:
+        engine.dispose()
+    files_after = len(LakeIndex.read(lake).live_files())
+    print("perf:bench " + json.dumps({"churn_files_before": files_before, "churn_files_after": files_after,
+                                      "churn_maintenance_s": round(maintenance_s, 3)}))  # fmt: skip
+    assert report.compaction is not None
+    assert files_before > CHURN_MONTHS * OPEN_MONTH_FILE_THRESHOLD
+    assert files_after <= CHURN_MONTHS + OPEN_MONTH_FILE_THRESHOLD
