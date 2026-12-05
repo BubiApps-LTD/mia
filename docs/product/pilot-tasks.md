@@ -1,6 +1,6 @@
 # P11 pilot task specs (P11.10–P11.74)
 
-> Last updated: 2026-12-04 — P11.73, P11.72 and P11.59 outcomes; 2026-12-03 — P11.05 review (P11.74 folded back into P11.05; P11.61, P11.62, P11.68–P11.70 moved from TODO; P11.73, P11.74 added in P11.05)
+> Last updated: 2026-12-05 — P11.31 outcome; 2026-12-04 — P11.73, P11.72 and P11.59 outcomes; 2026-12-03 — P11.05 review (P11.74 folded back into P11.05; P11.61, P11.62, P11.68–P11.70 moved from TODO; P11.73, P11.74 added in P11.05)
 > Source: P11 tasks in [TODO](../../TODO.md); kept here so TODO stays within its budget.
 
 ## P11.10 — eval_agent_pack checks app and country breakdowns on their own.
@@ -167,6 +167,7 @@ Compaction merges only months whose end plus the close window has passed (`backe
   - If built: a test with 200 generations of one object in the current month compacts to 1 file; raw view row counts, `core.store_installs_daily` and `hist.store_installs_daily_versions` are identical before and after; a later pull adds one file that the next run merges again.
   - `perf:bench` variant: an uncompacted daily-churn lake keeps its live file count per stream at most about months + threshold after maintenance.
 - **Status (2026-12-03, NOT RUN):** Play sat on `auth_error` from 11-27 until the second redeploy (20:05Z, P11.66), so only one daily pull ran on new code. Partial counts: `stats_installs` 7 of 5,103 objects with more than one generation, `stats_ratings` 170 of 6,491. Measure again after 2026-12-05T00:15Z.
+- **Outcome (2026-12-05, done):** measured from the pilot lake `_manifest` pull records over the two daily Play pulls of 12-04 and 12-05 (00:00Z, jobs 3867/3868 and 3981/3982, Play `active`): `stats_installs` 0 and 7 new pull files (new generations of the seven `202611` files of `example.atlantica.vpn`, the only bound package), `stats_ratings` 0 and 7 (the first `202612` files); multi-generation objects 7 of 5,103 and 170 of 6,498. Live files in the open months: `stats_installs` 2026-11 70, `stats_ratings` 2026-11 195 and 2026-12 7. The growth is real, about 7 files a day per bound package and stream (not the 112–224 estimated for 16 packages), so the open-month compaction was built: [ADR-0040](../architecture/adr/0040-open-month-compaction-threshold.md), threshold 64.
 - **Touches:** V-01/U-04 (new object plus manifest; replaced files released only when unreferenced), V-02, V-08, ADR-0026 (as-of intervals unchanged), new ADR amending P1.15. Critical path lake (`.claude/rules/lake-warehouse.md`).
 - Source: pilot sync investigation 2026-11-27 (owner report).
 

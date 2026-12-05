@@ -11,7 +11,8 @@ be checked nothing is deleted and the next run tries again. ``maintenance_handle
 wraps it as the scheduler's ``lake_maintenance`` job, which the scheduler queues once a day; the service
 registers it (P11.30) and runs it under the warehouse refresh lock, so a compaction or a release never
 runs while the service's own rebuild names lake files. A stream's month closes after
-``max(restatement_days, DEFAULT_CLOSE_DAYS)`` days (``close_windows``).
+``max(restatement_days, DEFAULT_CLOSE_DAYS)`` days (``close_windows``); an open month is compacted once it
+holds more than ``OPEN_MONTH_FILE_THRESHOLD`` live files (P11.31, ADR-0040).
 """
 
 import asyncio

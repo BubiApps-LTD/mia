@@ -533,7 +533,9 @@ def _parser() -> argparse.ArgumentParser:
     )
     rebuild.add_argument("--data-dir", help=data_help)
     compact = commands.add_parser(
-        "compact", help="merge the lake files of closed months into one file per month (V-08)"
+        "compact",
+        help="merge the lake files of closed months, and of open months above 64 files,"
+        " into one file per month (V-08)",
     )
     compact.add_argument("--data-dir", help=data_help)
     compact.add_argument(

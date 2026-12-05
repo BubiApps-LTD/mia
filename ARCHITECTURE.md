@@ -79,6 +79,7 @@
 | [0037](docs/architecture/adr/0037-coalesced-warehouse-publishing.md) | Coalesced warehouse publishing: jobs mark the lake dirty, one publisher publishes when the queue is idle or after a 10-minute cap | D-22 |
 | [0038](docs/architecture/adr/0038-per-connection-sync-interval.md) | Per-connection "Sync every" (default 3 h, 1–24 h) over a per-stream freshness floor; no-drift `next_due` | — |
 | [0039](docs/architecture/adr/0039-mcp-sync-scope.md) | A `sync` MCP scope that allows `sync_request` only; `propose` implies it | D-18 |
+| [0040](docs/architecture/adr/0040-open-month-compaction-threshold.md) | Open lake months are compacted once they hold more than 64 live files (no thinning); closed months as before | D-03 |
 
 ## Deferred decisions and their triggers
 Source: blueprint §23.2. A deferred decision becomes an ADR when its trigger fires.
