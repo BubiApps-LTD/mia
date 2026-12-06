@@ -87,11 +87,22 @@ def load_demo(folder: Path, engine: Engine) -> int:
 
 
 class DemoLoader:
-    """Runs one demo load at a time on a background thread; the outcome is kept in ``setup.demo``."""
+    """Runs one demo load at a time on a background thread; the outcome is kept in ``setup.demo``.
 
-    def __init__(self, folder: Path, load: Callable[[Path, Engine], object] = load_demo) -> None:
+    ``warm`` runs after a successful load and before "done" (P11 review r1): the first panel read of the new
+    generation starts the query worker and loads the generation's metadata, seconds on a loaded host, so the
+    loader pays that here and Projects answers at once after the wizard. A failed warm-up is only logged.
+    """
+
+    def __init__(
+        self,
+        folder: Path,
+        load: Callable[[Path, Engine], object] = load_demo,
+        warm: Callable[[], object] | None = None,
+    ) -> None:
         self._folder = folder
         self._load = load
+        self._warm = warm
         self._lock = threading.Lock()
         self._thread: threading.Thread | None = None
 
@@ -118,6 +129,11 @@ class DemoLoader:
             log.exception("demo load failed")
             set_demo_status(engine, "failed", f"{type(exc).__name__}: {exc}")
         else:
+            if self._warm is not None:
+                try:
+                    self._warm()
+                except Exception:  # the data is published; the panel's own read retries the warm-up
+                    log.exception("warming the panel reads after the demo load failed")
             set_demo_status(engine, "done")
 
     def join(self, timeout: float | None = None) -> None:

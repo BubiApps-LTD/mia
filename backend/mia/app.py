@@ -170,8 +170,10 @@ def create_app(
 
     login_limiter = LoginRateLimiter()
     log_buffer = LogBuffer()
-    demo_loader = DemoLoader(folder)
     reader = ReadService(lambda: app_state.get("engine"), worker)
+    # P11 review r1: the demo load starts the query worker and caches the new generation's metadata
+    # before it says "done", so the panel's first reads after the wizard do not wait on either
+    demo_loader = DemoLoader(folder, warm=reader.generation_meta)
 
     def audit() -> AuditLog | None:
         # P3.12: every MCP tool call is written to state.sqlite -> mcp_calls once the state is open.
