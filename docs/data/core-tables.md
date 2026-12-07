@@ -1,6 +1,6 @@
 # `core` tables and common columns
 
-> Last updated: 2026-11-02 — P9.16 · Source: blueprint §8.4, §8.5 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-12-07 — P14.02 · Source: blueprint §8.4, §8.5 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Common columns (in every fact table)
 
@@ -31,7 +31,7 @@ The grain and natural key of each table are defined in the catalog. The list bel
 |---|---|---|
 | `core.projects` | Project | `project_id`, `name`, `aliases` (list), `description`, `reporting_currency_hint`, `created_at` |
 | `core.connections` | Connection (view without secrets) | `connection_id`, `source`, `level` (account/project), `owner_project_id` (if project-level), `display_name`, `status`, `expires_at` |
-| `core.project_bindings` | Project × connection × part | `project_id`, `connection_id`, `source`, `selector_type` (store_app / ad_account / campaign / rc_project / adapty_app / ga4_property / bq_dataset / ad_unit / mmp_app / repo), `selector_value`, `method` (auto/manual) |
+| `core.project_bindings` | Project × connection × part | `project_id`, `connection_id`, `source`, `selector_type` (store_app / ad_account / campaign / rc_project / adapty_app / ga4_property / bq_dataset / ad_unit / mmp_app / repo), `selector_value`, `method` (auto/manual); an account-level store connection is bound per app (`store_app` = Apple ID or package), and its raw rows reach the project row by row through `link.store_item_app` (P14.02, [link layer](link-layer.md)) |
 | `core.apps` | App | `app_id`, `project_id`, `name`, `platform` (ios/android), `bundle_id`/`package_name`, `apple_adam_id`, `play_package`, `revenuecat_app_id`, `adapty_app_id`, `superwall_app_id`, `ga4_property_id`, `ga4_stream_id`, `bq_dataset`, `admob_app_id`, `max_package`, `appsflyer_app_id`, `adjust_app_token`, `tenjin_app_id`, `reporting_tz` (informational). Built since P2.04 from the panel's app registry: `app_id`, `project_id`, `name`, `platform`, `bundle_id`, `package_name`, `apple_adam_id`, `created_at`; the other source IDs arrive with their sources (P7.02) |
 | `core.project_repos` | Project × repo | `project_id`, `repo`, `default_branch`, `paths` (monorepo subpath), `role` (app/backend/shared). Built since P8.01 from the panel's repo binding, plus `connection_id` (the GitHub token it is read through) and `created_at`; `paths` is a `VARCHAR[]` (empty = the whole repository) |
 | `core.ad_accounts` | Ad account | `platform`, `account_id`, `name`, `currency`, `timezone`, `status` |

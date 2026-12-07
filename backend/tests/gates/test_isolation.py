@@ -354,3 +354,127 @@ def test_sync_status_tracks_only_the_projects_own_jobs_and_accounts(tmp_path: Pa
             assert "secret-b-campaign" not in text
     finally:
         engine.dispose()
+
+
+def test_store_raw_rows_follow_store_app_bindings_in_a_built_warehouse(tmp_path: Path) -> None:
+    """P14.02 (U-09): account-level store connections bound per app (store_app). In project scope every App
+    Store Connect and Google Play raw view returns exactly the bound apps' rows, also for account-wide lines
+    that name their app only in fields_json (old Play headers, ASC 'App Apple ID', an in-app purchase whose
+    'Parent Identifier' is the app's SKU); meta.pulls shows the store pulls of an account bound to the project
+    alone. The portfolio keeps every row."""
+    import json
+    from datetime import date
+    from typing import Any
+
+    import duckdb
+    import pyarrow as pa
+
+    from mia.connectors.app_store_connect.connector import APPS_SCHEMA
+    from mia.connectors.app_store_connect.reports import REPORT_SCHEMA
+    from mia.connectors.google_play.bucket import BUCKET_SCHEMA
+    from mia.lake import LakeWriter, PullMeta
+    from mia.mcp.sandbox.compiler import Relations, Scope, compile_query
+    from mia.state import open_state
+    from mia.state.projects import ProjectStore
+    from mia.warehouse.catalog import catalog_dir, load_catalog
+    from mia.warehouse.graph import load_models, models_dir
+    from mia.warehouse.raw import rebuild_warehouse
+
+    lake = tmp_path / "lake"
+
+    def pull(source: str, stream: str, account: str, schema: pa.Schema, rows: list[dict[str, Any]]) -> None:
+        filled = [{f.name: r.get(f.name) for f in schema} for r in rows]
+        meta = PullMeta(source=source, stream=stream, account_id=account, api_version="v1")
+        LakeWriter(lake).write_pull(meta, schema, [pa.RecordBatch.from_pylist(filled, schema=schema)])
+
+    def bucket(package: str | None, fields: dict[str, str], line: int) -> dict[str, Any]:
+        return {
+            "source_date": date(2026, 10, 1), "source_tz": "UTC", "object_name": f"obj-{line}",
+            "report_month": "2026-10", "package_name": package, "dimension": "overview",
+            "line_number": line, "fields_json": json.dumps(fields),
+        }  # fmt: skip
+
+    def report(fields: dict[str, str], line: int, report_type: str) -> dict[str, Any]:
+        return {
+            "source_date": date(2026, 10, 1), "source_tz": "America/Los_Angeles", "report_type": report_type,
+            "report_sub_type": "SUMMARY", "frequency": "DAILY", "report_version": "1_0",
+            "line_number": line, "fields_json": json.dumps(fields),
+        }  # fmt: skip
+
+    pull("google_play", "stats_installs", "dev-1", BUCKET_SCHEMA, [
+        bucket(p, {"Date": "2026-10-01", "Package Name": p, "Daily User Installs": "1"}, i)
+        for i, p in enumerate(("pkg.a", "pkg.b", "pkg.c"), start=2)
+    ])  # fmt: skip
+    pull("google_play", "sales_reports", "dev-1", BUCKET_SCHEMA, [
+        bucket(None, {"Package ID": "pkg.a"}, 2),
+        bucket(None, {"Product ID": "pkg.b"}, 3),  # the header before Google's 2025-11 rename
+        bucket(None, {"Package ID": "pkg.c"}, 4),
+    ])  # fmt: skip
+    pull("app_store_connect", "apps", "vendor-1", APPS_SCHEMA, [
+        {"app_id": "111", "sku": "sku-111", "name": "Alpha"},
+        {"app_id": "999", "sku": "sku-999", "name": "Other"},
+    ])  # fmt: skip
+    pull("app_store_connect", "subscription_event_daily", "vendor-1", REPORT_SCHEMA, [
+        report({"App Apple ID": "111", "Event": "Renew"}, 2, "SUBSCRIPTION_EVENT"),
+        report({"App Apple ID": "999", "Event": "Renew"}, 3, "SUBSCRIPTION_EVENT"),
+    ])  # fmt: skip
+    pull("app_store_connect", "sales_summary_daily", "vendor-1", REPORT_SCHEMA, [
+        report({"Apple Identifier": "111", "SKU": "sku-111", "Units": "1"}, 2, "SALES"),
+        report({"Apple Identifier": "555", "Parent Identifier": "sku-111", "Units": "1"}, 3, "SALES"),
+        report({"Apple Identifier": "999", "SKU": "sku-999", "Units": "1"}, 4, "SALES"),
+    ])  # fmt: skip
+
+    engine = open_state(tmp_path / "state.sqlite")
+    try:
+        projects = ProjectStore(engine)
+        projects.create_project("Project One", project_id="p1")
+        projects.create_project("Project Two", project_id="p2")
+        projects.add_connection("conn-play", source="google_play", level="account", display_name="Play")
+        projects.add_connection("conn-asc", source="app_store_connect", level="account", display_name="ASC")
+        projects.bind("p1", "conn-play", "store_app", "pkg.a")
+        projects.bind("p2", "conn-play", "store_app", "pkg.b")
+        projects.bind("p1", "conn-asc", "store_app", "111")
+        snapshot = projects.snapshot()
+    finally:
+        engine.dispose()
+    target = tmp_path / "mia.duckdb"
+    rebuild_warehouse(lake, target, load_models(models_dir()), load_catalog(catalog_dir()), snapshot)
+
+    with duckdb.connect(str(target), read_only=True) as conn:
+        columns = conn.execute(
+            "SELECT schema_name || '.' || table_name, list(column_name ORDER BY column_index) "
+            "FROM duckdb_columns() WHERE schema_name IN ('core', 'hist', 'link', 'raw', 'meta') GROUP BY ALL"
+        ).fetchall()
+        relations = Relations.from_columns(dict(columns))
+        store_views = [
+            r for r in relations.rules if r.startswith(("raw.google_play__", "raw.app_store_connect__"))
+        ]
+        unfiltered = [
+            r
+            for r in store_views
+            if r.split("__")[1] != "installs_daily" and "store_item_ref" not in relations.columns[r]
+        ]
+        assert store_views
+        assert unfiltered == [], unfiltered  # every connector store stream declares its app key
+
+        def run(sql: str, scope: Scope) -> list[tuple[object, ...]]:
+            return sorted(conn.execute(compile_query(sql, scope, relations).sql).fetchall(), key=repr)
+
+        def refs(relation: str, scope: Scope) -> list[object]:
+            return [r[0] for r in run(f"SELECT store_item_ref FROM {relation}", scope)]  # noqa: S608
+
+        p1, p2, portfolio = Scope("p1"), Scope("p2"), Scope(None, portfolio=True)
+        assert refs("raw.google_play__stats_installs", p1) == ["pkg.a"]
+        assert refs("raw.google_play__stats_installs", p2) == ["pkg.b"]
+        assert refs("raw.google_play__sales_reports", p1) == ["pkg.a"]
+        assert refs("raw.google_play__sales_reports", p2) == ["pkg.b"]
+        assert refs("raw.app_store_connect__subscription_event_daily", p1) == ["111"]
+        assert refs("raw.app_store_connect__sales_summary_daily", p1) == ["111", "555"]
+        assert refs("raw.app_store_connect__sales_summary_daily", p2) == []
+        assert refs("raw.app_store_connect__apps", p1) == ["111"]
+        assert len(refs("raw.google_play__sales_reports", portfolio)) == 3
+        assert len(refs("raw.app_store_connect__sales_summary_daily", portfolio)) == 3
+        # meta.pulls: the vendor bound to p1 alone; the Play account is shared with p2
+        pulls = run("SELECT DISTINCT source, account_id FROM meta.pulls", p1)
+        assert pulls == [("app_store_connect", "vendor-1")]
+        assert run("SELECT DISTINCT source FROM meta.pulls", p2) == []

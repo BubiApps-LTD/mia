@@ -7,7 +7,9 @@ error kinds, egress refusal); ``mia dev record <id>`` records fixtures from any 
 join with their phases (P4 onwards); a connector's ``contract_api`` names the fake API the contract drives.
 """
 
+import re
 from collections.abc import Callable, Mapping, Sequence
+from typing import Final
 
 import pyarrow as pa
 
@@ -76,4 +78,29 @@ def raw_schemas(connectors: Sequence[ConnectorFactory] = CONNECTORS) -> dict[str
         declared: Mapping[str, pa.Schema] = getattr(connector, "RAW_SCHEMAS", {})
         for stream, schema in declared.items():
             out[f"{connector.id}__{stream}"] = schema
+    return out
+
+
+_APP_KEY: Final = re.compile(r"\A[A-Za-z0-9_][A-Za-z0-9 _.-]{0,63}\Z")
+"""The charset of a declared app key (a raw column or a ``fields_json`` key): it is written into view SQL."""
+
+
+def raw_app_keys(connectors: Sequence[ConnectorFactory] = CONNECTORS) -> dict[str, tuple[str, ...]]:
+    """``<source>__<stream>`` → where the stream's rows name their store item (``RAW_APP_KEYS``, P14.02).
+
+    Each entry is an ordered list of raw columns or ``fields_json`` keys, first non-empty wins; the warehouse
+    exposes the result as ``store_item_ref`` (``mia.warehouse.raw``). A key outside the charset or a stream
+    the connector does not declare is refused.
+    """
+    out: dict[str, tuple[str, ...]] = {}
+    for factory in connectors:
+        connector = factory()
+        declared: Mapping[str, Sequence[str]] = getattr(connector, "RAW_APP_KEYS", {})
+        schemas: Mapping[str, pa.Schema] = getattr(connector, "RAW_SCHEMAS", {})
+        for stream, keys in declared.items():
+            if stream not in schemas:
+                raise ValueError(f"{connector.id}: app keys for the undeclared stream {stream!r}")
+            if not keys or any(not _APP_KEY.match(k) for k in keys):
+                raise ValueError(f"{connector.id}__{stream}: an app key outside the allowed charset")
+            out[f"{connector.id}__{stream}"] = tuple(keys)
     return out

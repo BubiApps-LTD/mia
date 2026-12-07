@@ -15,6 +15,7 @@ Links between apps, campaigns, store listings and people, only from source-repor
 | [link.attribution_claims](#linkattribution_claims) | one row per claim source, provider account, user and attributed acquisition episode |
 | [link.campaign_app](#linkcampaign_app) | one row per ad platform campaign that a network reported or a campaign binding names |
 | [link.store_app](#linkstore_app) | one row per store app a store connection reported or a store_app binding names |
+| [link.store_item_app](#linkstore_item_app) | one row per store item (an app, a Play package or an App Store in-app purchase) a raw store row or a store app names |
 | [link.transaction_xref](#linktransaction_xref) | one row per copy of a store transaction in a source feed |
 | [link.user_alias](#linkuser_alias) | one row per provider customer, linked app user id, relation and evidence source |
 | [link.user_identity](#linkuser_identity) | one row per source namespace, account, reported app and pair of ids the source reports together |
@@ -187,6 +188,34 @@ Store app to app to project link. Every store app a store connection reported (t
 | `project_id` |  | The project its store_app binding gives; NULL without one (candidate, unmatched, ambiguous) or with a conflict. |  |
 | `method` |  | auto or manual: how the store_app binding was made; NULL without a project. |  |
 | `status` |  | confirmed (bound to one project), candidate (a registered app has its key; waiting for confirmation in the panel), unmatched (no registered app has its key), ambiguous (its keys match more than one registered app) or conflict (bound to several projects). |  |
+
+## link.store_item_app
+
+Store item to store app to project link. Every App Store Connect and Google Play raw view names the store item of its row in store_item_ref; this link maps that item to its store app and project, only through keys the store itself reports. Project scope keeps a raw store row only when its item has this project.
+
+- **Grain:** one row per store item (an app, a Play package or an App Store in-app purchase) a raw store row or a store app names
+- **Keys:** `source`, `item_ref`
+- **Sources:** `link.store_app`, `app_store_connect/apps`, `app_store_connect/sales_summary_daily`, `app_store_connect/finance_monthly`, `app_store_connect/price_schedules`
+- **Catalog file:** `warehouse/catalog/link/store_item_app.yaml`
+
+**Join recipes**
+
+- `raw.<store stream>.source = link.store_item_app.source AND raw.<store stream>.store_item_ref = link.store_item_app.item_ref`
+- `link.store_item_app.source = link.store_app.source AND link.store_item_app.store_app_ref = link.store_app.store_app_ref`
+
+**Pitfalls**
+
+- An in-app purchase maps to its app only through the parent app's SKU on a sales line or the product id of a price schedule; an item no such key reaches has no app and its raw rows stay portfolio-only.
+- Raw rows whose store_item_ref is NULL (e.g. a Play earnings fee line without a package) never reach a project; read them in the portfolio scope.
+- An item that maps to more than one app has no app and no project.
+
+| Column | Type | Description | Notes |
+|---|---|---|---|
+| `source` |  | Connector id of the store: app_store_connect or google_play. |  |
+| `account_id` |  | The store account that reported the item (vendor number, Play developer account); NULL for a store app only a binding names. |  |
+| `item_ref` |  | The store item key a raw row names in store_item_ref: an Apple ID (app or in-app purchase) or a Play package name. |  |
+| `store_app_ref` |  | The store app the item belongs to (Apple ID or package name); NULL when its keys reach no app or more than one. |  |
+| `project_id` |  | The project of the store app's confirmed store_app binding (link.store_app); NULL without one or with a conflict. |  |
 
 ## link.transaction_xref
 

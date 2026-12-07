@@ -232,6 +232,23 @@ RAW_SCHEMAS: Final[Mapping[str, pa.Schema]] = {
     RELEASES_STREAM: RELEASES_SCHEMA,
 }
 """Every declared stream's raw schema; the warehouse stands in an empty view for a stream without pulls."""
+_LINE_PACKAGE: Final = ("package_name", "Package ID", "Product id", "Product ID")
+RAW_APP_KEYS: Final[Mapping[str, tuple[str, ...]]] = {
+    **{family.stream: ("package_name",) for family in BUCKET_FAMILIES},
+    "sales_reports": _LINE_PACKAGE,
+    "earnings_reports": _LINE_PACKAGE,
+    "subscriptions_financial": ("package_name", "Package Name"),
+    VITALS_STREAM: ("package_name",),
+    VOIDED_STREAM: ("package_name",),
+    REVIEWS_STREAM: ("package_name",),
+    BASE_PLAN_PRICES_STREAM: ("package_name",),
+    RELEASES_STREAM: ("package_name",),
+}
+"""Where each stream's rows name their app (P14.02): raw columns or ``fields_json`` keys, first non-empty
+wins. The raw views expose it as ``store_item_ref``, by which project scope keeps the bound apps' rows.
+Account-wide report lines carry the package in ``package_name`` since P14.01; the line's own header
+('Package ID', or the older 'Product id' (earnings) / 'Product ID' (sales); Google renamed it in 2025-11)
+covers older pulls."""
 
 Row = dict[str, Any]
 Cursor = Mapping[str, tuple[str, str | None]]
@@ -448,6 +465,7 @@ class GooglePlayConnector:
     id: str = SOURCE
     API_VERSION: str = API_VERSION
     RAW_SCHEMAS: Mapping[str, pa.Schema] = RAW_SCHEMAS
+    RAW_APP_KEYS: Mapping[str, tuple[str, ...]] = RAW_APP_KEYS
     CAPABILITIES: Sequence[Mapping[str, str]] = CAPABILITIES
     personal_fields: frozenset[str] = frozenset({"authorName", "purchaseToken"})
     """Recorded fixtures pseudonymise reviewer names and purchase tokens."""

@@ -22,8 +22,14 @@ A filtered view alone is not a security boundary, so every agent query is compil
    - ``connections``: ``core.connections`` keeps the connections bound to the project;
    - ``campaign``: mixed raw pulls with a campaign column are filtered **row by row** through
      ``link.campaign_app`` (an account-level pull of one ad account holds many projects' campaigns);
+   - ``store_app``: raw store pulls with a ``store_item_ref`` column (the app key every App Store Connect and
+     Google Play raw view declares, P14.02) are filtered **row by row** through ``link.store_item_app`` (an
+     account-level store pull holds every app of the developer account); a row without a mapped key stays
+     portfolio-only;
    - ``account``: rows without a campaign column are kept only for accounts bound to this project alone,
-     through a connection no other project uses (otherwise the rows cannot be split by project);
+     through a connection no other project uses (otherwise the rows cannot be split by project); a store
+     account whose ``link.store_app`` apps are confirmed for this project and for no other one counts as
+     bound (P14.02);
    - ``global``: catalog documentation and public reference data with no project data
      (``meta.datasets``, ``meta.columns``, ``core.fx_rates``);
    - ``portfolio_only``: a relation that cannot be filtered is not visible in project scope.
@@ -61,6 +67,10 @@ from mia.mcp.sandbox.exposure import HASH, HIDE, SHOW, Exposure, Policy
 from mia.mcp.sandbox.precheck import AS_OF_SCHEMA, DIALECT, SCHEMAS, Checked, SandboxRejected, precheck
 
 PROJECT_COLUMN: Final = "project_id"
+STORE_ITEM_COLUMN: Final = "store_item_ref"
+"""The app key column every store raw view declares (``mia.warehouse.raw``, P14.02)."""
+STORE_ITEM_LINK: Final = "link.store_item_app"
+STORE_APP_LINK: Final = "link.store_app"
 GLOBAL_RELATIONS: Final = frozenset({"meta.datasets", "meta.columns", "core.fx_rates"})
 """Catalog documentation and public reference data (ECB rates): the same for every project, free of project
 data."""
@@ -144,6 +154,7 @@ class Filter(StrEnum):
     PROJECT_COLUMN = "project_column"
     CONNECTIONS = "connections"
     CAMPAIGN = "campaign"
+    STORE_APP = "store_app"
     ACCOUNT = "account"
     GLOBAL = "global"
     PORTFOLIO_ONLY = "portfolio_only"
@@ -154,7 +165,7 @@ class Rule:
     """How a logical relation is filtered in project scope."""
 
     filter: Filter
-    source_column: str | None = None  # CAMPAIGN/ACCOUNT: the column holding the connector id
+    source_column: str | None = None  # CAMPAIGN/STORE_APP/ACCOUNT: the column holding the connector id
 
 
 def rule_for(relation: str, columns: Iterable[str]) -> Rule:
@@ -170,6 +181,8 @@ def rule_for(relation: str, columns: Iterable[str]) -> Rule:
     source = next((c for c in ("source", "platform") if c in cols), None)
     if source is not None and "campaign_id" in cols:
         return Rule(Filter.CAMPAIGN, source)
+    if source is not None and STORE_ITEM_COLUMN in cols:
+        return Rule(Filter.STORE_APP, source)
     if source is not None and "account_id" in cols:
         return Rule(Filter.ACCOUNT, source)
     return Rule(Filter.PORTFOLIO_ONLY)
@@ -395,6 +408,11 @@ _TEMPLATES: Final[Mapping[Filter, str]] = {
         "(__mia_scope_source__, campaign_id) IN (SELECT platform, campaign_id FROM link.campaign_app "
         "WHERE project_id = __mia_scope_project__)"
     ),
+    # store pulls: row by row through the store item -> app -> project link (P14.02)
+    Filter.STORE_APP: (
+        "(__mia_scope_source__, store_item_ref) IN (SELECT source, item_ref FROM link.store_item_app "
+        "WHERE project_id = __mia_scope_project__)"
+    ),
     # accounts bound to this project alone, through connections no other project uses
     Filter.ACCOUNT: (
         "(__mia_scope_source__, account_id) IN ("
@@ -406,19 +424,50 @@ _TEMPLATES: Final[Mapping[Filter, str]] = {
         "WHERE project_id IS DISTINCT FROM __mia_scope_project__)))"
     ),
 }
+_STORE_ACCOUNT: Final = (
+    # P14.02: the account filter where the generation has link.store_app. A store account counts as bound
+    # through the store apps confirmed for this project, minus every account with an app confirmed for another
+    # project or bound to several (conflict), so the rows still belong to this project alone.
+    "(__mia_scope_source__, account_id) IN ("
+    "SELECT source, account FROM ("
+    "SELECT source, selector_value AS account FROM core.project_bindings "
+    "WHERE selector_type <> 'campaign' AND project_id = __mia_scope_project__ "
+    "UNION SELECT source, account_id FROM link.store_app "
+    "WHERE project_id = __mia_scope_project__ AND account_id IS NOT NULL) AS bound "
+    "EXCEPT SELECT source, selector_value FROM core.project_bindings "
+    "WHERE selector_type <> 'campaign' AND (project_id IS DISTINCT FROM __mia_scope_project__ "
+    "OR connection_id IN (SELECT connection_id FROM core.project_bindings "
+    "WHERE project_id IS DISTINCT FROM __mia_scope_project__)) "
+    "EXCEPT SELECT source, account_id FROM link.store_app WHERE account_id IS NOT NULL "
+    "AND (status = 'conflict' OR project_id <> __mia_scope_project__))"
+)
 _PARSED: Final[Mapping[Filter, exp.Expr]] = {
     kind: sqlglot.parse_one(text, read=DIALECT) for kind, text in _TEMPLATES.items()
 }
+_PARSED_STORE_ACCOUNT: Final[exp.Expr] = sqlglot.parse_one(_STORE_ACCOUNT, read=DIALECT)
 
 
-def _filter(relation: str, rule: Rule, scope: Scope) -> exp.Expr | None:
-    """The row filter of ``relation`` in ``scope``; ``None`` for no filter."""
+def _portfolio_only(relation: str) -> SandboxRejected:
+    return SandboxRejected(
+        "scope", f"{relation} cannot be split by project; it is available only in portfolio scope"
+    )
+
+
+def _filter(relation: str, rule: Rule, scope: Scope, relations: Relations | None = None) -> exp.Expr | None:
+    """The row filter of ``relation`` in ``scope``; ``None`` for no filter.
+
+    ``relations`` tells which link tables the generation has: a store pull without ``link.store_item_app`` is
+    refused, and the account filter counts store accounts only where ``link.store_app`` exists.
+    """
     if scope.portfolio or rule.filter is Filter.GLOBAL:
         return None
     if rule.filter is Filter.PORTFOLIO_ONLY:
-        raise SandboxRejected(
-            "scope", f"{relation} cannot be split by project; it is available only in portfolio scope"
-        )
+        raise _portfolio_only(relation)
+    template = _PARSED[rule.filter]
+    if rule.filter is Filter.STORE_APP and (relations is None or relations.get(STORE_ITEM_LINK) is None):
+        raise _portfolio_only(relation)
+    if rule.filter is Filter.ACCOUNT and relations is not None and relations.get(STORE_APP_LINK) is not None:
+        template = _PARSED_STORE_ACCOUNT
     project = exp.Literal.string(str(scope.project))
     source = rule.source_column or ""
 
@@ -430,7 +479,7 @@ def _filter(relation: str, rule: Rule, scope: Scope) -> exp.Expr | None:
                 return exp.column(source)
         return node
 
-    return _PARSED[rule.filter].copy().transform(fill)
+    return template.copy().transform(fill)
 
 
 def _projection(relation: str, relations: Relations, policy: Policy) -> list[exp.Expr] | None:
@@ -501,7 +550,7 @@ def _rewrite_relations(
         if refusal is not None:
             raise SandboxRejected("exposure", refusal)
         touched.add(relation)
-        condition = _filter(relation, rule, scope)
+        condition = _filter(relation, rule, scope, relations)
         projection = _projection(relation, relations, policy)
         source: exp.Table = exp.table_(name, db=schema)
         if as_of is not None and schema == "core":

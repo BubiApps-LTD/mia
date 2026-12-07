@@ -396,3 +396,112 @@ def test_ordinary_analytics_run(conn: duckdb.DuckDBPyConnection, relations: Rela
 def test_allowlist_excludes_dangerous_names() -> None:
     for name in ("query", "query_table", "read_csv", "glob", "getenv", "current_setting", "duckdb_tables"):
         assert name not in ALLOWED_FUNCTIONS
+
+
+# --- store_app-bound account-level store connections (P14.02) ------------------------------------------
+
+STORE_SETUP = """
+CREATE SCHEMA core; CREATE SCHEMA link; CREATE SCHEMA raw; CREATE SCHEMA meta;
+CREATE TABLE core.project_bindings (project_id VARCHAR, connection_id VARCHAR, source VARCHAR,
+    selector_type VARCHAR, selector_value VARCHAR, method VARCHAR);
+INSERT INTO core.project_bindings VALUES
+    ('p1', 'k-play', 'google_play', 'store_app', 'pkg.a', 'manual'),
+    ('p2', 'k-play', 'google_play', 'store_app', 'pkg.b', 'manual'),
+    ('p1', 'k-asc', 'app_store_connect', 'store_app', '111', 'manual');
+CREATE TABLE link.store_app (source VARCHAR, store_app_ref VARCHAR, account_id VARCHAR, project_id VARCHAR,
+    status VARCHAR);
+INSERT INTO link.store_app VALUES
+    ('google_play', 'pkg.a', 'dev-1', 'p1', 'confirmed'),
+    ('google_play', 'pkg.b', 'dev-1', 'p2', 'confirmed'),
+    ('google_play', 'pkg.c', 'dev-1', NULL, 'unmatched'),
+    ('app_store_connect', '111', 'vendor-1', 'p1', 'confirmed'),
+    ('app_store_connect', '999', 'vendor-1', NULL, 'unmatched');
+CREATE TABLE link.store_item_app (source VARCHAR, account_id VARCHAR, item_ref VARCHAR, store_app_ref VARCHAR,
+    project_id VARCHAR);
+INSERT INTO link.store_item_app VALUES
+    ('google_play', 'dev-1', 'pkg.a', 'pkg.a', 'p1'),
+    ('google_play', 'dev-1', 'pkg.b', 'pkg.b', 'p2'),
+    ('google_play', 'dev-1', 'pkg.c', 'pkg.c', NULL),
+    ('app_store_connect', 'vendor-1', '111', '111', 'p1'),
+    ('app_store_connect', 'vendor-1', '555', '111', 'p1'),
+    ('app_store_connect', 'vendor-1', '999', '999', NULL);
+CREATE TABLE raw.google_play__stats_installs (source VARCHAR, account_id VARCHAR, package_name VARCHAR,
+    fields_json VARCHAR, store_item_ref VARCHAR);
+INSERT INTO raw.google_play__stats_installs VALUES
+    ('google_play', 'dev-1', 'pkg.a', '{}', 'pkg.a'),
+    ('google_play', 'dev-1', 'pkg.b', '{}', 'pkg.b'),
+    ('google_play', 'dev-1', 'pkg.c', '{}', 'pkg.c');
+CREATE TABLE raw.google_play__sales_reports (source VARCHAR, account_id VARCHAR, package_name VARCHAR,
+    fields_json VARCHAR, store_item_ref VARCHAR);
+INSERT INTO raw.google_play__sales_reports VALUES
+    ('google_play', 'dev-1', NULL, '{"Package ID":"pkg.a"}', 'pkg.a'),
+    ('google_play', 'dev-1', NULL, '{"Product ID":"pkg.b"}', 'pkg.b'),
+    ('google_play', 'dev-1', NULL, '{"Package ID":"pkg.c"}', 'pkg.c'),
+    ('google_play', 'dev-1', NULL, '{"Description":"fee"}', NULL);
+CREATE TABLE raw.app_store_connect__subscription_event_daily (source VARCHAR, account_id VARCHAR,
+    fields_json VARCHAR, store_item_ref VARCHAR);
+INSERT INTO raw.app_store_connect__subscription_event_daily VALUES
+    ('app_store_connect', 'vendor-1', '{"App Apple ID":"111"}', '111'),
+    ('app_store_connect', 'vendor-1', '{"App Apple ID":"999"}', '999');
+CREATE TABLE raw.app_store_connect__sales_summary_daily (source VARCHAR, account_id VARCHAR,
+    fields_json VARCHAR, store_item_ref VARCHAR);
+INSERT INTO raw.app_store_connect__sales_summary_daily VALUES
+    ('app_store_connect', 'vendor-1', '{"Apple Identifier":"111"}', '111'),
+    ('app_store_connect', 'vendor-1', '{"Apple Identifier":"555","Parent Identifier":"sku-111"}', '555'),
+    ('app_store_connect', 'vendor-1', '{"Apple Identifier":"999"}', '999');
+CREATE TABLE meta.pulls (pull_id VARCHAR, source VARCHAR, stream VARCHAR, account_id VARCHAR);
+INSERT INTO meta.pulls VALUES
+    ('u-play', 'google_play', 'stats_installs', 'dev-1'),
+    ('u-asc', 'app_store_connect', 'sales_summary_daily', 'vendor-1');
+"""
+STORE_RELATIONS = (
+    "raw.google_play__stats_installs",
+    "raw.google_play__sales_reports",
+    "raw.app_store_connect__subscription_event_daily",
+    "raw.app_store_connect__sales_summary_daily",
+)
+
+
+@pytest.fixture(scope="module")
+def store_conn() -> Iterator[duckdb.DuckDBPyConnection]:
+    c = duckdb.connect()
+    c.execute(STORE_SETUP)
+    yield c
+    c.close()
+
+
+@pytest.fixture(scope="module")
+def store_relations(store_conn: duckdb.DuckDBPyConnection) -> Relations:
+    rows = store_conn.execute(
+        "SELECT table_schema || '.' || table_name, list(column_name ORDER BY ordinal_position) "
+        "FROM information_schema.columns WHERE table_schema IN ('core', 'link', 'raw', 'meta') GROUP BY ALL"
+    ).fetchall()
+    return Relations.from_columns(dict(rows))
+
+
+def test_store_app_raw_rows_follow_store_app_bindings(
+    store_conn: duckdb.DuckDBPyConnection, store_relations: Relations
+) -> None:
+    """P14.02 (U-09): account-level store pulls bound per app keep exactly the bound apps' rows."""
+    for relation in STORE_RELATIONS:
+        assert store_relations.rules[relation].filter is Filter.STORE_APP, relation
+
+    def refs(relation: str, scope: Scope) -> list[object]:
+        sql = f"SELECT store_item_ref FROM {relation}"  # noqa: S608 - known names
+        return sorted((r[0] for r in run(store_conn, store_relations, sql, scope)), key=str)
+
+    p2 = Scope("p2")
+    assert refs("raw.google_play__stats_installs", P1) == ["pkg.a"]
+    assert refs("raw.google_play__stats_installs", p2) == ["pkg.b"]
+    assert refs("raw.google_play__sales_reports", P1) == ["pkg.a"]
+    assert refs("raw.google_play__sales_reports", p2) == ["pkg.b"]
+    assert refs("raw.app_store_connect__subscription_event_daily", P1) == ["111"]
+    assert refs("raw.app_store_connect__sales_summary_daily", P1) == ["111", "555"]
+    assert refs("raw.app_store_connect__sales_summary_daily", p2) == []
+    # the portfolio keeps every row, also the lines with no app key
+    assert len(refs("raw.google_play__sales_reports", PORTFOLIO)) == 4
+    assert len(refs("raw.app_store_connect__sales_summary_daily", PORTFOLIO)) == 3
+    # meta.pulls: the vendor bound to p1 alone shows; the Play account shared with p2 does not
+    pulls = run(store_conn, store_relations, "SELECT pull_id FROM meta.pulls")
+    assert pulls == [("u-asc",)]
+    assert run(store_conn, store_relations, "SELECT pull_id FROM meta.pulls", p2) == []

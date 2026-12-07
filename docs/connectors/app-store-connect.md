@@ -1,6 +1,6 @@
 # C-04 App Store Connect
 
-> Last updated: 2026-12-04 — P11.72 · Source: blueprint §10.6 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-12-07 — P14.02 · Source: blueprint §10.6 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 - **Credential:** ES256 JWT, `aud = appstoreconnect-v1`. Most endpoints reject a token with a lifetime longer than 20 minutes; MIA generates a token on every run.
   - Creating the Analytics report request **for the first time requires the Admin role**. After that, the "Sales and Reports" or "Finance" role is enough to download.
@@ -32,7 +32,7 @@
 - **Missing file:** HTTP 404 is a day without a file (an `empty` pull); before 12:00 PT of the next day (finance: before the second month after the label) it is `NotPublished`, asked again within the hour (`NOT_PUBLISHED_RECHECK`) so a late file is picked up soon. The 12:00 PT moment is declared once in `connector.yaml` (`publication_time: "08:00"` + `publication_grace: 4h`, `America/Los_Angeles`): the 404 guard (`ScheduleSpec.published_at`), the scheduled pull's window and the gap scan all use it, so a pull or scan between 00:00 and 20:00Z never asks for a Pacific day Apple has not published, and a `NotPublished` wait holds back only its own job, never the other ASC jobs (P11.34).
 - **Reviews:** `customer_reviews`, newest first (`sort=-createdDate`, `include=response`, 200 a page), stopping at the last seen review id; one pull per read, `keyed_upsert` on the review id; a monthly full re-read (`deep_reconcile`) brings replies written later to older reviews.
 - **Apps:** `apps`, full snapshot by account; maps an in-app purchase line's Parent Identifier (the app's SKU) to the app's Apple ID.
-- **Models:** `core.store_sales` (one row per SALES line of the newest pull of each vendor day; Apple's per-unit proceeds and price as `DECIMAL(38,9)` in their own currencies, units negative for refunds; `store_app_ref` and `project_id` through the `store_app` binding) and `core.store_reviews` (newest observation per review; the reviewer nickname is `pii_class: direct`, hashed for agents). The subscription reports and the financial report stay in `raw`.
+- **Models:** `core.store_sales` (one row per SALES line of the newest pull of each vendor day; Apple's per-unit proceeds and price as `DECIMAL(38,9)` in their own currencies, units negative for refunds; `store_app_ref` and `project_id` through the `store_app` binding) and `core.store_reviews` (newest observation per review; the reviewer nickname is `pii_class: direct`, hashed for agents). The subscription reports and the financial report stay in `raw`. Every raw view has `store_item_ref` (P14.02): `app_id` of the per-app streams, `App Apple ID` of the subscription reports, `Apple Identifier` of the sales and finance lines (an in-app purchase maps to its parent app through `link.store_item_app`), so project scope keeps the bound apps' rows.
 
 ## Analytics Reports (P4.06)
 

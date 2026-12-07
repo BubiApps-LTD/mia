@@ -202,6 +202,23 @@ RAW_SCHEMAS: Final[Mapping[str, pa.Schema]] = {
     PRODUCT_PAGE_EXPERIMENTS_STREAM: PRODUCT_PAGE_EXPERIMENTS_SCHEMA,
 }
 """Every declared stream's raw schema; the warehouse stands in an empty view for a stream without pulls."""
+RAW_APP_KEYS: Final[Mapping[str, tuple[str, ...]]] = {
+    **{report.stream: ("app_id",) for report in ANALYTICS_REPORTS},
+    "sales_summary_daily": ("Apple Identifier",),
+    "finance_monthly": ("Apple Identifier",),
+    "subscription_summary_daily": ("App Apple ID",),
+    "subscription_event_daily": ("App Apple ID",),
+    "subscriber_detailed_daily": ("App Apple ID",),
+    REVIEWS_STREAM: ("app_id",),
+    APPS_STREAM: ("app_id",),
+    PRICE_SCHEDULES_STREAM: ("app_id",),
+    BUILDS_STREAM: ("app_id",),
+    CUSTOM_PRODUCT_PAGES_STREAM: ("app_id",),
+    PRODUCT_PAGE_EXPERIMENTS_STREAM: ("app_id",),
+}
+"""Where each stream's rows name their store item (P14.02): raw columns or ``fields_json`` keys, first
+non-empty wins. The raw views expose it as ``store_item_ref``; ``link.store_item_app`` maps it to its app (an
+in-app purchase's 'Apple Identifier' to its parent app) and project."""
 
 Row = dict[str, Any]
 
@@ -406,6 +423,7 @@ class AppStoreConnectConnector:
     id: str = SOURCE
     API_VERSION: str = API_VERSION
     RAW_SCHEMAS: Mapping[str, pa.Schema] = RAW_SCHEMAS
+    RAW_APP_KEYS: Mapping[str, tuple[str, ...]] = RAW_APP_KEYS
     CAPABILITIES: Sequence[Mapping[str, str]] = CAPABILITIES
     personal_fields: frozenset[str] = frozenset({"subscriber_id", "reviewernickname"})
     """Recorded fixtures pseudonymise Apple's Subscriber ID column and reviewer nicknames."""

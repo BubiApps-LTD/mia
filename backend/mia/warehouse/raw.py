@@ -12,6 +12,12 @@ streams): then an empty stand-in view with the stream's columns and the provenan
 so a model that unions several optional streams (e.g. the RevenueCat export, REST and webhook paths) builds
 from the streams a user has, not only once every stream has a pull (P4.04).
 
+Every App Store Connect and Google Play view also has ``store_item_ref`` (P14.02): the store item its row
+names, from the stream's declared app keys (``raw_app_keys``: raw columns or ``fields_json`` keys, first
+non-empty wins; NULL when none names one). It is computed in the view, so raw files stay untouched (U-04,
+V-01) and pulls written before a parse fix are covered too; project scope filters these views through
+``link.store_item_app`` on it (``mia.mcp.sandbox.compiler``).
+
 Rows alone do not say which pull replaced a scope, so ``attach_lake`` also writes ``raw.published_pulls``:
 one row per publishable pull with its own ``pulled_at``, ``source_revision`` and window, and
 ``data_pull_id``, the pull whose rows it has. ``replace_scope`` models rank these pulls, not the rows: an
@@ -149,9 +155,32 @@ def _empty_select(schema: pa.Schema) -> str:
     return f"SELECT {columns} WHERE false"
 
 
-def _stand_in(view: str, schema: pa.Schema) -> str:
-    """An empty view with the columns a stream's lake files have (its own and the provenance columns)."""
-    return f"CREATE OR REPLACE VIEW raw.{quote_identifier(view)} AS {_empty_select(schema)}"
+STORE_ITEM_COLUMN: Final = "store_item_ref"
+_FIELDS_JSON: Final = "fields_json"
+
+
+def _app_key_expr(keys: Sequence[str], columns: Sequence[str]) -> str:
+    """``coalesce(...)`` of the declared app keys present in the view; ``fields_json`` keys otherwise."""
+    parts = []
+    for key in keys:
+        if key in columns:
+            value = f"CAST({quote_identifier(key)} AS VARCHAR)"
+        elif _FIELDS_JSON in columns:
+            value = f"json_extract_string({_FIELDS_JSON}, {_literal(f'$."{key}"')})"
+        else:
+            continue
+        parts.append(f"nullif(trim({value}), '')")
+    if not parts:
+        return "CAST(NULL AS VARCHAR)"
+    return parts[0] if len(parts) == 1 else f"coalesce({', '.join(parts)})"
+
+
+def _create_view(conn: duckdb.DuckDBPyConnection, view: str, body: str, keys: Sequence[str] | None) -> None:
+    """``raw.<view>`` over ``body``; with app ``keys`` also its ``store_item_ref`` column (P14.02)."""
+    if keys is not None:
+        columns = [str(r[0]) for r in conn.execute(f"DESCRIBE {body}").fetchall()]
+        body = f"SELECT *, {_app_key_expr(keys, columns)} AS {STORE_ITEM_COLUMN} FROM ({body})"  # noqa: S608
+    conn.execute(f"CREATE OR REPLACE VIEW raw.{quote_identifier(view)} AS {body}")
 
 
 def _read_parquet(paths: Sequence[Path]) -> str:
@@ -164,6 +193,7 @@ def attach_lake(
     lake: Path,
     declared: Mapping[str, pa.Schema] | None = None,
     deleted: Sequence[DeletedAccount] = (),
+    app_keys: Mapping[str, Sequence[str]] | None = None,
 ) -> tuple[str, ...]:
     """(Re)create the ``raw`` views over the lake and ``raw.published_pulls``; returns the view names.
 
@@ -171,8 +201,13 @@ def attach_lake(
     empty stand-in view (not in the returned names). The pulls of a ``deleted`` project's lake accounts made
     up to its deletion are left out (KARAR review r1, KR9); their files stay (U-04) and are read only when a
     later pull's rows are theirs (``unchanged``, V-08). A compaction file that merged such a pull with a
-    published one serves only the published pulls' rows (``pull_id``, KARAR review r2).
+    published one serves only the published pulls' rows (``pull_id``, KARAR review r2). A view named in
+    ``app_keys`` (default: ``raw_app_keys()``) gets ``store_item_ref`` (P14.02).
     """
+    if app_keys is None:
+        from mia.connectors.registry import raw_app_keys  # connectors load lazily
+
+        app_keys = raw_app_keys()
     index = LakeIndex.read(lake)
     published = without_deleted(publishable(index.pulls), deleted)
     holders = {data_pull_id(r) for r in published}
@@ -223,13 +258,11 @@ def attach_lake(
         # (e.g. the demo's narrower day files next to a connector's)
         if view in schemas:
             selects.append(_empty_select(schemas[view]))
-        conn.execute(
-            f"CREATE OR REPLACE VIEW raw.{quote_identifier(view)} AS {' UNION ALL BY NAME '.join(selects)}"
-        )
+        _create_view(conn, view, " UNION ALL BY NAME ".join(selects), app_keys.get(view))
         names.append(f"raw.{view}")
     for view, schema in sorted(schemas.items()):
         if f"raw.{view}" not in names:
-            conn.execute(_stand_in(view, schema))
+            _create_view(conn, view, _empty_select(schema), app_keys.get(view))
     return tuple(names)
 
 

@@ -1,6 +1,6 @@
 # Query sandbox
 
-> Last updated: 2026-11-27 — P11.29 · Source: blueprint §11.4 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-12-07 — P14.02 · Source: blueprint §11.4 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 - **Where it runs:** The query worker process, on the published generation ([§7.3](../architecture/overview.md)). Only the `raw`, `core`, `hist`, `link` and `meta` schemas exist. `state.sqlite` is never ATTACHed.
 - **DuckDB settings** (applied once when the worker instance is opened, then `lock_configuration = true`):
@@ -18,7 +18,8 @@
     - `project_id` column: rows of the project (unassigned rows only in the portfolio);
     - `core.connections`: connections bound to the project or owned by it;
     - raw/meta rows with `source`/`platform` and `campaign_id`: row by row through `link.campaign_app`;
-    - rows with `source`/`platform` and `account_id` but no campaign: only accounts bound to this project alone, through connections no other project uses;
+    - raw store rows with `source` and `store_item_ref` (every `raw.app_store_connect__*` and `raw.google_play__*` view, P14.02): row by row through `link.store_item_app`, so an account-level store connection bound per app (`store_app`) gives each project exactly its apps' rows, also for account-wide report lines that name their app only in `fields_json`; a row without a mapped key (e.g. a Play earnings fee line) stays portfolio-only;
+    - rows with `source`/`platform` and `account_id` but no campaign: only accounts bound to this project alone, through connections no other project uses; where the generation has `link.store_app`, a store account whose apps are confirmed for this project counts as bound unless one of its apps is confirmed for another project or bound to several (so `meta.pulls` shows the store pulls of an account bound to this project alone);
     - `meta.datasets`, `meta.columns`, `core.fx_rates`: no filter (catalog documentation and public ECB reference rates, P4.02);
     - anything else: refused in project scope, visible only in the portfolio.
   - `Compiled.relations` lists the logical relations a query touches, for the provenance footer (P3.06).
