@@ -64,6 +64,10 @@ class BucketFamily:
     cumulative: bool = False
     """One file per app with every line so far and no month in its name (cancellation surveys): the report
     month is each line's own month, the pull's window the file's first to last day (P4.14 live check)."""
+    package_fields: tuple[str, ...] = ()
+    """Line columns naming the app of an account-wide file whose name carries no package, first non-empty
+    wins (P14.01). Google renamed the header in 2025-11 ('Product ID'/'Product id' -> 'Package ID'); a line
+    with none of them (a fee line) keeps no package and reaches portfolio scope only."""
 
 
 def _stats(kind: str) -> re.Pattern[str]:
@@ -99,17 +103,28 @@ REVIEW_FILES: Final = BucketFamily(
     ),
 )  # fmt: skip
 SALES_FILES: Final = BucketFamily(
-    "sales_reports", "sales/", re.compile(r"\Asalesreport_(?P<month>\d{6})\.(?:zip|csv)\Z"), daily=False
+    "sales_reports",
+    "sales/",
+    re.compile(r"\Asalesreport_(?P<month>\d{6})\.(?:zip|csv)\Z"),
+    daily=False,
+    package_fields=("Package ID", "Product ID"),
 )
 EARNINGS_FILES: Final = BucketFamily(
-    "earnings_reports", "earnings/", re.compile(r"\Aearnings_(?P<month>\d{6})_.*\.(?:zip|csv)\Z"), daily=False
+    "earnings_reports",
+    "earnings/",
+    re.compile(r"\Aearnings_(?P<month>\d{6})_.*\.(?:zip|csv)\Z"),
+    daily=False,
+    package_fields=("Package ID", "Product id"),
 )
 SUBSCRIPTION_STATS: Final = BucketFamily(
     "subscriptions_financial",
     "financial-stats/subscriptions/",
     re.compile(r"\Asubscriptions_.*\.csv\Z"),
-    daily=False,
+    daily=True,
+    package_fields=("Package Name",),
 )
+"""``subscriptions_<package>_<product>_<YYYYMM>_country.csv``: product ids may hold '_', so the name is not
+split; each line names its day ('Date') and app ('Package Name'), the report month is the file's (P14.01)."""
 SUBSCRIPTION_CANCELLATIONS: Final = BucketFamily(
     "subscription_cancellations",
     "subscriptions/cancellations/",
@@ -267,6 +282,11 @@ def _check_line(family: BucketFamily, fields: Mapping[str, str], where: str) -> 
         raise BadResponse(f"{where}: {column} {text!r} is not a calendar day") from None
 
 
+def _line_package(family: BucketFamily, fields: Mapping[str, str]) -> str | None:
+    """The app an account-wide line names in its own cells, or ``None`` (P14.01)."""
+    return next((v for c in family.package_fields if (v := fields.get(c, "").strip())), None)
+
+
 def object_rows(obj: BucketObject, text: str) -> list[dict[str, Any]]:
     """The raw rows of one object generation in ``BUCKET_SCHEMA``."""
     where = f"{obj.name}#{obj.generation}"
@@ -286,7 +306,7 @@ def object_rows(obj: BucketObject, text: str) -> list[dict[str, Any]]:
                 "source_tz": BUCKET_TZ,
                 "object_name": obj.name,
                 "report_month": (obj.month or source_date).strftime("%Y-%m"),
-                "package_name": obj.package,
+                "package_name": obj.package or _line_package(obj.family, fields),
                 "dimension": obj.dimension,
                 "line_number": offset + 2,
                 "fields_json": json.dumps(fields, ensure_ascii=False, separators=(",", ":")),
