@@ -36,6 +36,9 @@ export type HealthKind =
   | "no_credential";
 
 /** Every status word of the one model, in the order a source moves through them (docs/panel/panel.md). */
+/** The id prefix of a built-in connection (`mia.state.builtin`, P14.06). */
+export const BUILTIN_PREFIX = "builtin-";
+
 export const STATUS_WORDS = {
   needs_sign_in: "Needs sign-in",
   untested: "Key not tested",
@@ -93,7 +96,8 @@ export interface Health {
 export type HealthInput = Pick<
   ConnectionSummary,
   "status" | "expires_at" | "credential_set" | "sync" | "needs_sign_in" | "demo"
->;
+> &
+  Partial<Pick<ConnectionSummary, "connection_id">>;
 
 /**
  * A connection's status for the Connections list and the detail header (P13.10, P13.18). It follows
@@ -105,6 +109,8 @@ export type HealthInput = Pick<
 export function connectionHealth(c: HealthInput, now: Date = new Date()): Health {
   // P13.27 (R-04): the demo data set's connections have data but no credential and never sync
   if (c.demo) return { kind: "demo", text: STATUS_WORDS.demo };
+  // P14.06: a built-in source (ECB rates) has no credential and is always on
+  if (c.connection_id?.startsWith(BUILTIN_PREFIX) === true) return builtinHealth(c.sync);
   if (c.status === "disconnected" && !c.credential_set) {
     return { kind: "no_credential", text: "Disconnected" };
   }
@@ -116,6 +122,15 @@ export function connectionHealth(c: HealthInput, now: Date = new Date()): Health
   if (c.needs_sign_in) return { kind: "needs_sign_in", text: STATUS_WORDS.needs_sign_in };
   if (c.status === "untested") return { kind: "untested", text: STATUS_WORDS.untested };
   return dataState(c.sync);
+}
+
+/**
+ * The built-in ECB exchange rates (P14.06): no credential and always on, so their tile reads the
+ * connection's data state only. A held feed (the egress host unreachable, say) needs attention.
+ */
+export function builtinHealth(sync: SyncInfo): Health {
+  if (sync.feeds_attention > 0) return { kind: "attention", text: "Needs attention" };
+  return dataState(sync);
 }
 
 /**

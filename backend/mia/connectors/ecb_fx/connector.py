@@ -28,7 +28,7 @@ import io
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Final
@@ -39,6 +39,7 @@ from mia.connectors.base import (
     BadResponse,
     ConnectorSpec,
     HttpClient,
+    UnknownStream,
     load_spec,
     split_window,
 )
@@ -82,6 +83,8 @@ _COLUMNS: Final[tuple[tuple[str, pa.DataType], ...]] = (
 )
 SCHEMA: Final[pa.Schema] = pa.schema([pa.field(name, kind, nullable=False) for name, kind in _COLUMNS])
 """The raw ``ecb_fx/daily_rates`` pull (the lake adds the provenance columns, V-02)."""
+RAW_SCHEMAS: Final[Mapping[str, pa.Schema]] = {STREAM: SCHEMA}
+"""The declared raw stream (P14.06): ``core.fx_rates`` builds empty before the first pull."""
 
 
 @dataclass(frozen=True, slots=True, order=True)
@@ -164,12 +167,28 @@ def to_batch(rates: Sequence[FxRate]) -> pa.RecordBatch:
 
 
 class EcbFxConnector:
-    """The C-17 connector: ``fetch`` reads a window, ``pull_to_lake`` writes it as one pull."""
+    """The C-17 connector: ``fetch`` reads a window, ``pull_to_lake`` writes it as one pull.
+
+    P14.06: the scheduler builds it like any connector (``values`` is the credential, always empty: the ECB
+    needs none) and pulls ``daily_rates`` through ``pull_stream_to_lake`` for the built-in connection
+    (``mia.state.builtin``). ``RAW_SCHEMAS`` gives the warehouse a stand-in for ``raw.ecb_fx__daily_rates``,
+    so ``core.fx_rates`` exists in every generation, empty until the first pull.
+    """
 
     id: str = SOURCE
     API_VERSION: str = API_VERSION
+    RAW_SCHEMAS: Mapping[str, pa.Schema] = RAW_SCHEMAS
 
-    def __init__(self, spec_path: Path | None = None) -> None:
+    def __init__(
+        self,
+        values: Mapping[str, str] | None = None,
+        *,
+        spec_path: Path | None = None,
+        transport: object | None = None,
+    ) -> None:
+        # the credential (none) and the transport are accepted for the scheduler's factory call: the client
+        # every pull gets is built by the caller with the allowlist (U-05)
+        del values, transport
         self.spec: ConnectorSpec = load_spec(
             spec_path or Path(__file__).with_name("connector.yaml"), API_VERSION
         )
@@ -248,6 +267,51 @@ class EcbFxConnector:
             )
             records.append(writer.write_pull(meta, SCHEMA, _batches(rates)))
         return records
+
+    async def pull_stream_to_lake(
+        self, client: HttpClient, writer: LakeWriter, stream: str, start: date, end: date
+    ) -> list[PullRecord]:
+        """The scheduler's pull of ``stream`` (only ``daily_rates``) over ``[start, end]`` (P14.06)."""
+        if stream != STREAM:
+            raise UnknownStream(f"ECB exchange rates have no data feed {stream!r}")
+        return await self.pull_to_lake(client, writer, start, end)
+
+
+def _easter(year: int) -> date:
+    """Easter Sunday of ``year`` (Gregorian calendar, the Meeus/Jones/Butcher algorithm)."""
+    a, b, c = year % 19, year // 100, year % 100
+    d, e = divmod(b, 4)
+    f = (b + 8) // 25
+    g = (b - f + 1) // 3
+    h = (19 * a + b - d - g + 15) % 30
+    i, k = divmod(c, 4)
+    weekday = (32 + 2 * e + 2 * i - h - k) % 7
+    m = (a + 11 * h + 22 * weekday) // 451
+    month, day = divmod(h + weekday - 7 * m + 114, 31)
+    return date(year, month, day + 1)
+
+
+def is_target_day(day: date) -> bool:
+    """Whether the ECB fixes reference rates on ``day``: a weekday that is not a TARGET holiday (1 January,
+    Good Friday, Easter Monday, 1 May, 25 and 26 December)."""
+    if day.weekday() >= 5 or (day.month, day.day) in {(1, 1), (5, 1), (12, 25), (12, 26)}:
+        return False
+    easter = _easter(day.year)
+    return day not in {easter - timedelta(days=2), easter + timedelta(days=1)}
+
+
+def last_fixing_day(today: date) -> date:
+    """The last TARGET business day before ``today`` (today's 16:00 fixing may not be out yet)."""
+    day = today - timedelta(days=1)
+    while not is_target_day(day):
+        day -= timedelta(days=1)
+    return day
+
+
+def rates_stale(covered_through: date, today: date) -> bool:
+    """Whether the newest pulled day is older than the last TARGET business day plus one day of grace
+    (P14.06: a status warning, never a computed value)."""
+    return covered_through + timedelta(days=1) < last_fixing_day(today)
 
 
 def _media_type(headers: Mapping[str, str]) -> str | None:

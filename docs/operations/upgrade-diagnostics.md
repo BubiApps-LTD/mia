@@ -1,6 +1,6 @@
 # Upgrade and diagnostics
 
-> Last updated: 2026-11-02 — P10 review rx · Source: blueprint §16.3, §16.4 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-12-07 — P14.06 · Source: blueprint §16.3, §16.4 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Upgrade
 
@@ -21,7 +21,7 @@
 
 ## Diagnostics
 
-`mia doctor` checks the following and produces a shareable report with secrets redacted: disk, memory, clock sync, master key access, DuckDB integrity, source statuses, open ports and bind address.
+`mia doctor` checks the following and produces a shareable report with secrets redacted: disk, memory, clock sync, master key access, DuckDB integrity, source statuses, the built-in ECB rates, open ports and bind address.
 
 Built so far (P1.14, `backend/mia/doctor.py`): `mia doctor [--json] [--data-dir] [--key-file]` prints one line per check with a status (`ok`, `info`, `warn`, `fail`) and exits 1 when any check fails. The header and the JSON `build` field carry the build identity (`mia.build.build_id`, P14.05) next to the version. The doctor only reads: it never generates a master key, never creates or migrates `state.sqlite` and opens `mia.duckdb` read-only (a lock held by the writer is reported, not an error).
 
@@ -34,6 +34,7 @@ Built so far (P1.14, `backend/mia/doctor.py`): `mia doctor [--json] [--data-dir]
 | state database | `PRAGMA quick_check`, current vs head revision | the file is missing or damaged (an old revision only warns) |
 | duckdb | `mia.duckdb` read-only | the file exists but cannot be opened |
 | sources | job counts per source and status, open gaps (`state.sqlite`) | never (warns on failed jobs) |
+| ECB exchange rates | the built-in `builtin-ecb-fx` connection (P14.06): demo or not added yet (info), held (hold kind only) or never pulled (warn), else its last finished pull | never |
 | ports | listening sockets from `/proc/net/tcp{,6}` | never (reports where 8790 is bound) |
 
 Every stored credential is opened once so that the redactor knows it, and the whole report passes the redactor before it is printed ([secrets](../security/secrets.md)). `mia init` prepares a data folder idempotently: the layout folders of the [directory layout](../architecture/overview.md#directory-layout-data-volume) (`0700`), the master key on first start and `state.sqlite` at the head revision. `verify:smoke` runs both through `docker exec`.

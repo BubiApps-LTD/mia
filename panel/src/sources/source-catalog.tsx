@@ -19,7 +19,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Kbd } from "@/components/ui/kbd";
 import { StatusText } from "@/connections/parts";
-import { cardHealth } from "@/connections/state";
+import { builtinHealth, cardHealth } from "@/connections/state";
 import { STATUS_PULSE_CLASS, useJustChanged } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 import { ProviderDialog } from "@/sources/provider-dialog";
@@ -233,7 +233,7 @@ export function SourceCatalog({
           ))}
           {showEcb ? (
             <li>
-              <EcbTile />
+              <EcbTile summaries={summaries} />
             </li>
           ) : null}
           {showGithub ? (
@@ -361,16 +361,28 @@ function Tile({
   );
 }
 
-function EcbTile() {
+/**
+ * P14.06: the built-in ECB connection's real state (Syncing, Data available, Needs attention) once its
+ * summary is loaded; "Built in · always on" before the app has added it (and on a demo install).
+ */
+function EcbTile({ summaries }: { summaries: readonly ConnectionSummary[] | undefined }) {
+  const builtin = summaries?.find((c) => c.source === "ecb_fx" && !c.demo);
+  const state = builtin === undefined ? null : builtinHealth(builtin.sync);
   return (
     <div className={TILE_CLASS} data-source="ecb_fx">
       <ProviderMark provider="ecb_fx" />
       <span className="min-w-0 flex-1">
         <span className="block font-medium">ECB exchange rates</span>
-        <span className="flex items-center gap-1 text-xs font-medium whitespace-nowrap text-success">
-          <CircleCheck aria-hidden="true" className="size-3.5 shrink-0" />
-          <span className="truncate">Built in · no setup</span>
-        </span>
+        {state === null ? (
+          <span className="flex items-center gap-1 text-xs font-medium whitespace-nowrap text-muted-foreground">
+            <CircleCheck aria-hidden="true" className="size-3.5 shrink-0" />
+            <span className="truncate">Built in · always on</span>
+          </span>
+        ) : (
+          <span className="flex min-w-0 items-center text-xs font-medium">
+            <StatusText health={state} className="[&_svg]:size-3.5" />
+          </span>
+        )}
       </span>
     </div>
   );

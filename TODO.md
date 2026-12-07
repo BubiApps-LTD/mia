@@ -279,7 +279,7 @@ infra/scripts/gate verify:smoke
 - [x] ⛓P14.02 **P14.03 — meta.pulls, raw.published_pulls and GA4 agent reports are visible in project scope.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1403). Kritik yol.
 - [x] **P14.04 — Unbound apps never hold, fail or leak into a project.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1404). Kritik yol.
 - [x] **P14.05 — Stream holds lapse when the code changes.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1405). Kritik yol.
-- [ ] **P14.06 — Built-in ECB FX is always on and core.fx_rates always exists.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1406).
+- [x] **P14.06 — Built-in ECB FX is always on and core.fx_rates always exists.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1406).
 - [ ] ⛓P14.06 **P14.07 — The catalog never advertises a relation an agent cannot query.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1407). Kritik yol.
 - [ ] **P14.08 — Connectors that can be connected also sync.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1408).
 - [ ] **P14.09 — RevenueCat raw tables are documented and marker rows are explained.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1409). Kritik yol.

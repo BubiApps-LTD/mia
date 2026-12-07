@@ -402,3 +402,27 @@ def test_cli_rebuild_warehouse_reports_a_broken_catalog(
     assert cli.main(["rebuild-warehouse", "--data-dir", str(data_dir)]) == 1
     assert "pii_class `secret`" in capsys.readouterr().err
     assert not (data_dir / "mia.duckdb").exists()
+
+
+def test_empty_install_builds_every_cataloged_model(tmp_path: Path) -> None:
+    """P14.06: on an empty install every shipped model builds (no raw stream a model reads is undeclared),
+    so every cataloged table is in the generation; core.fx_rates is empty until the first ECB pull."""
+    from mia.state.projects import ProjectSnapshot
+    from mia.warehouse.graph import models_dir
+
+    lake = tmp_path / "lake"
+    lake.mkdir()
+    target = tmp_path / "mia.duckdb"
+    graph, catalog = load_models(models_dir()), load_catalog(catalog_dir())
+    result = rebuild_warehouse(lake, target, graph, catalog, ProjectSnapshot())
+    assert result.report.waiting == ()
+    with duckdb.connect(str(target), read_only=True) as conn:
+        documented = {r[0] for r in conn.execute("SELECT dataset FROM meta.datasets").fetchall()}
+        built = {
+            f"{s}.{t}"
+            for s, t in conn.execute(
+                "SELECT DISTINCT schema_name, table_name FROM duckdb_columns()"
+            ).fetchall()
+        }
+        assert documented - built == set()  # in_generation is true for every cataloged table
+        assert conn.execute("SELECT count(*) FROM core.fx_rates").fetchone() == (0,)

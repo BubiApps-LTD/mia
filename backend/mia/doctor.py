@@ -34,7 +34,10 @@ from mia.state import (
     current_revision,
 )
 from mia.state import head_revision as state_head_revision
-from mia.state.schema import gaps, jobs
+from mia.state.builtin import BUILTIN_ECB_FX
+from mia.state.schema import connection_streams, connections, gaps, jobs
+from mia.state.settings import get_setting
+from mia.state.setup import MODE_KEY
 from mia.vault import REDACTOR, MasterKeyError, Redactor, VaultError, load_master_key, open_record
 from mia.warehouse import WarehouseState, inspect_warehouse
 
@@ -275,6 +278,54 @@ def check_sources(engine: Engine | None) -> Check:
     return Check("sources", Status.WARN if failing else Status.OK, "; ".join(parts))
 
 
+def check_reference_rates(engine: Engine | None) -> Check:
+    """The built-in ECB exchange rates (P14.06): present, not held, and pulled at least once.
+
+    Only the hold's kind is printed, never its source error text."""
+    name = "ECB exchange rates"
+    if engine is None:
+        return Check(name, Status.INFO, "not checked (state database unavailable)")
+    try:
+        if get_setting(engine, MODE_KEY) == "demo":
+            return Check(name, Status.INFO, "demo install: the demo's synthetic rates, no built-in pull")
+        with engine.connect() as conn:
+            present = conn.execute(
+                select(connections.c.status).where(connections.c.connection_id == BUILTIN_ECB_FX)
+            ).scalar_one_or_none()
+            last = conn.execute(
+                select(func.max(jobs.c.finished_at)).where(
+                    jobs.c.source_id == BUILTIN_ECB_FX,
+                    jobs.c.status == "done",
+                    jobs.c.kind.in_(("pull", "backfill", "gap_fill")),
+                )
+            ).scalar_one_or_none()
+            held = (
+                conn.execute(
+                    select(connection_streams.c.hold_kind).where(
+                        connection_streams.c.connection_id == BUILTIN_ECB_FX,
+                        connection_streams.c.hold_kind.is_not(None),
+                    )
+                )
+                .scalars()
+                .all()
+            )
+    except SQLAlchemyError as exc:
+        return Check(name, Status.FAIL, f"cannot read the built-in connection: {type(exc).__name__}")
+    if present is None:
+        return Check(name, Status.INFO, f"{BUILTIN_ECB_FX} is added when the app starts")
+    if held:
+        return Check(
+            name,
+            Status.WARN,
+            f"{BUILTIN_ECB_FX} is held ({', '.join(sorted(held))}); core.fx_rates gets no new rates",
+        )
+    if last is None:
+        return Check(
+            name, Status.WARN, f"{BUILTIN_ECB_FX} has not completed a pull yet; core.fx_rates is empty"
+        )
+    return Check(name, Status.OK, f"{BUILTIN_ECB_FX} last pull finished at {last}")
+
+
 def _listening(proc: Path) -> set[tuple[str, int]]:
     """(address, port) pairs in LISTEN state from /proc/net/tcp and tcp6."""
     found: set[tuple[str, int]] = set()
@@ -353,6 +404,7 @@ def run_doctor(
             state,
             check_warehouse(folder),
             check_sources(usable),
+            check_reference_rates(usable),
             check_ports(proc),
         )
     finally:

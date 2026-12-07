@@ -5,7 +5,7 @@ import { useState } from "react";
 import { describe, expect, it } from "vitest";
 
 import type { ConnectionSummary } from "@/api/client";
-import { cardHealth } from "@/connections/state";
+import { cardHealth, connectionHealth } from "@/connections/state";
 import { SourceCatalog, SourceCatalogDialog } from "@/sources/source-catalog";
 import { expectAccessible } from "@/test/axe";
 import { adsCard, connection, FakeSources, renderWithApi, revenueCard } from "@/test/sources";
@@ -250,6 +250,26 @@ describe("tile state", () => {
         NOW,
       ),
     ).toEqual({ kind: "needs_sign_in", text: "Needs sign-in" });
+  });
+
+  it("drives the built-in ECB tile from its connection summary (P14.06)", async () => {
+    const fake = catalogFake();
+    const ecb = {
+      ...connectionSummary("builtin-ecb-fx"),
+      source: "ecb_fx",
+      display_name: "ECB exchange rates",
+      credential_set: false,
+    };
+    fake.summaries = [{ ...ecb, sync: { ...ecb.sync, feeds_attention: 1 } }];
+    renderCatalog(fake);
+    const list = await screen.findByRole("list", { name: "Sources" });
+    const tile = list.querySelector<HTMLElement>('[data-source="ecb_fx"]');
+    expect(tile).not.toBeNull();
+    await within(tile as HTMLElement).findByText("Needs attention");
+    expect(tile).not.toHaveTextContent("no setup");
+    // the Connections list says the same: never "No credential" for the built-in source
+    const data = { ...ecb, sync: { ...ecb.sync, has_data: true } };
+    expect(connectionHealth(data, NOW)).toEqual({ kind: "data", text: "Data available" });
   });
 
   it("reads the data state from the connection summaries when they are loaded", () => {

@@ -46,6 +46,7 @@ def no_app_scheduler(monkeypatch: pytest.MonkeyPatch) -> None:
     """``create_app()`` runs no scheduler in tests (a bound repository would be fetched from github.com);
     the wiring test passes ``scheduler=True``."""
     monkeypatch.setattr("mia.app.RUN_SCHEDULER", False)
+    monkeypatch.setattr("mia.app.ADD_BUILTINS", False)  # P14.06: no built-in ECB pull from the network
 
 
 @pytest.fixture(autouse=True)

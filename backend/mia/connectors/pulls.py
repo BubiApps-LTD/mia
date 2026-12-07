@@ -9,7 +9,9 @@ The app is the writer process: its scheduler runs the saved connections' pulls n
   settings applied (``ConnectionStreamStore.plans``: switched-off streams dropped, overrides kept). A
   connection added, verified, switched off or disconnected since the last tick is planned accordingly; a
   rejected or disconnected one is held by ``credential_hold`` (J-09). Connections the demo registered have
-  no credential and are never pulled.
+  no credential and are never pulled. A connector that declares no credential (``auth.type: none``: the
+  built-in ECB rates, ``mia.state.builtin``, P14.06) is planned and pulled without one, except in demo
+  mode (the demo lake holds synthetic rates under the same account).
 - **Handler.** One handler per job kind (``pull``, ``backfill``, ``gap_fill``), wrapped in
   ``credential_guard`` so a rejected credential sets ``auth_error`` and holds the connection. A job names
   the connection (``Job.source_id``); the handler decrypts its credential here, in the writer (never shown,
@@ -97,7 +99,7 @@ from mia.connectors.base.http import Transport, make_client
 from mia.connectors.base.jobs import credential_guard, credential_hold
 from mia.connectors.base.plannable import ConnectionFacts, not_plannable
 from mia.connectors.base.scope import NothingBound, PullScope
-from mia.connectors.base.spec import CONNECTOR_DISPATCH, ConnectorSpec, Cursor, StreamSpec
+from mia.connectors.base.spec import CONNECTOR_DISPATCH, AuthType, ConnectorSpec, Cursor, StreamSpec
 from mia.connectors.base.windows import pull_window
 from mia.lake.coverage import ConnectionLake, LakeCoverage
 from mia.lake.manifest import LakeIndex, PullRecord
@@ -127,6 +129,7 @@ from mia.state.holds import StreamHoldStore, current_basis
 from mia.state.projects import Connection, ProjectStore
 from mia.state.records import SqliteRecordStore
 from mia.state.settings import get_setting, set_setting
+from mia.state.setup import MODE_KEY
 from mia.warehouse.publisher import mark_dirty, mark_job_published_now
 
 __all__ = ["PULL_KINDS", "ConnectionPulls", "named_lake_accounts", "shipped_connectors"]
@@ -155,6 +158,12 @@ def _takes(function: Callable[..., object], name: str) -> bool:
         return name in inspect.signature(function).parameters
     except (TypeError, ValueError):
         return False
+
+
+def _no_credential(connector: Any) -> bool:
+    """Whether ``connector`` declares no credential (``auth.type: none``, the built-in ECB rates, P14.06)."""
+    spec = getattr(connector, "spec", None)
+    return isinstance(spec, ConnectorSpec) and spec.auth.type is AuthType.NONE
 
 
 def shipped_connectors() -> dict[str, Any]:
@@ -294,12 +303,15 @@ class ConnectionPulls:
         snapshot = self._projects.snapshot()
         bound = {(b.connection_id, b.selector_type) for b in snapshot.bindings}
         held = self._current_holds()
+        demo = get_setting(self._engine, MODE_KEY) == "demo"
         out: list[StreamPlan] = []
         for c in snapshot.connections:
             connector = shipped.get(c.source)
             if connector is None or c.status != PLANNED_STATUS:
                 continue
-            if records.load(credential_record_id(c.connection_id)) is None:
+            if demo and _no_credential(connector):
+                continue  # P14.06: a real ECB backfill would replace the demo's synthetic rates
+            if not _no_credential(connector) and records.load(credential_record_id(c.connection_id)) is None:
                 continue  # the demo's connections: their data is in the lake, nothing to pull
             selector = getattr(connector, "bound_selector", None)
             if selector is not None and (c.connection_id, selector) not in bound:
@@ -685,12 +697,14 @@ class ConnectionPulls:
                 f"MIA can't pull {spec.display_name} data on a schedule in this version yet",
                 kind=UNKNOWN_STREAM,
             )
-        try:
-            values = await anyio.to_thread.run_sync(self._credential, job.source_id)
-        except LookupError:
-            raise StopJob("no credential is saved for this connection") from None
-        # P11.52: the filled field names (never a value), so the planner needs no credential read
-        await anyio.to_thread.run_sync(record_credential_fields, self._engine, job.source_id, values)
+        values: Mapping[str, str] = {}
+        if not _no_credential(shipped):  # P14.06: a built-in source (ECB) needs no credential
+            try:
+                values = await anyio.to_thread.run_sync(self._credential, job.source_id)
+            except LookupError:
+                raise StopJob("no credential is saved for this connection") from None
+            # P11.52: the filled field names (never a value), so the planner needs no credential read
+            await anyio.to_thread.run_sync(record_credential_fields, self._engine, job.source_id, values)
         window = self._window(job, declared)
         if window is None:
             log.info(

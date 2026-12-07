@@ -31,7 +31,7 @@ import threading
 import unicodedata
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, Final
 
@@ -59,6 +59,7 @@ from mia.mcp.sandbox.runner import QuerySandbox, Worker
 from mia.mcp.tokens import MiaAccessToken
 from mia.mcp.untrusted import escape, field_mark, scrub_foreign_parts
 from mia.scheduler.model import RATE_LIMITED
+from mia.state.builtin import is_builtin
 from mia.state.connections import ConnectionStreamStore, StreamSetting
 from mia.state.generations import Generation, GenerationStore
 from mia.state.holds import StreamHoldStore
@@ -543,6 +544,19 @@ class ReadService:
         sources = {c.source for c in snapshot.connections if c.connection_id in connection_ids}
         return sources, connection_ids
 
+    @classmethod
+    def _status_sources(
+        cls, snapshot: ProjectSnapshot, project_ids: Collection[str]
+    ) -> tuple[set[str], set[str]]:
+        """``_project_sources`` plus the built-in connections (ECB rates, P14.06): reference data with no
+        project rows and no account beyond ``ecb``, so every scope's status tools list them (U-09 safe)."""
+        sources, connection_ids = cls._project_sources(snapshot, project_ids)
+        for c in snapshot.connections:
+            if is_builtin(c.connection_id):
+                sources.add(c.source)
+                connection_ids.add(c.connection_id)
+        return sources, connection_ids
+
     def _scope_sources(
         self, caller: Caller, snapshot: ProjectSnapshot, scope: Scope | None
     ) -> set[str] | None:
@@ -565,7 +579,7 @@ class ReadService:
         if caller.projects is None:
             connection_ids = {c.connection_id for c in snapshot.connections}
         else:
-            connection_ids = self._project_sources(snapshot, ids)[1]
+            connection_ids = self._status_sources(snapshot, ids)[1]
         now = self._clock()
         connections = [
             self._connection(c, now) for c in snapshot.connections if c.connection_id in connection_ids
@@ -573,13 +587,19 @@ class ReadService:
         generation = self._generation()
         meta = self.generation_meta() if generation is not None else None
         sources = self._scope_sources(caller, snapshot, None)
+        if sources is not None:
+            sources |= self._status_sources(snapshot, ())[0]
         streams = (
             []
             if meta is None
             else [self._stream(p) for p in meta.pulls if sources is None or p.source in sources]
         )
         state = self._state_rows(sources, connection_ids if caller.projects is not None else None)
-        warnings = self._warnings(connections, state) + self._publish_warnings(generation)
+        warnings = (
+            self._warnings(connections, state)
+            + self._builtin_warnings(snapshot, meta, now)
+            + self._publish_warnings(generation)
+        )
         return {
             "provenance": self._state_provenance(generation),
             "mia_version": self._version,
@@ -678,7 +698,7 @@ class ReadService:
             raise ReadError("project_overview takes one project; use mia_overview for the portfolio")
         pid = str(scope.project)
         p = next(x for x in snapshot.projects if x.project_id == pid)
-        sources, connection_ids = self._project_sources(snapshot, {pid})
+        sources, connection_ids = self._status_sources(snapshot, {pid})
         now = self._clock()
         generation = self._generation()
         meta = self.generation_meta() if generation is not None else None
@@ -709,7 +729,9 @@ class ReadService:
             "campaigns": _count(b.source for b in bindings if b.selector_type == "campaign"),
             "repos": [b.selector_value for b in bindings if b.selector_type == "repo"],
             "pending_proposals": pending_counts(self._engine(), [pid], now).get(pid, 0),
-            "warnings": self._warnings(connections, state) + self._publish_warnings(generation),
+            "warnings": self._warnings(connections, state)
+            + self._builtin_warnings(snapshot, meta, now)
+            + self._publish_warnings(generation),
         }
 
     # --- tools: catalog ----------------------------------------------------------------------------------
@@ -1058,7 +1080,9 @@ class ReadService:
             raise ReadError(f"at most {MAX_JOB_IDS} job_ids per sync_status call")
         sources = self._scope_sources(caller, snapshot, scope)
         project_id = None if scope.portfolio else scope.project
-        connection_ids = None if project_id is None else self._project_sources(snapshot, {str(project_id)})[1]
+        connection_ids = None if project_id is None else self._status_sources(snapshot, {str(project_id)})[1]
+        if sources is not None:
+            sources |= self._status_sources(snapshot, ())[0]
         generation = self._generation()
         meta = self.generation_meta() if generation is not None else None
         owned = self._own_accounts(snapshot, connection_ids)
@@ -1099,6 +1123,7 @@ class ReadService:
                 continue
             entry = streams.setdefault((sid, stream), {**_empty_stream(sid, stream), **_state_defaults()})
             entry["will_not_sync"] = reason
+        self._fold_builtin(snapshot, streams, source)
         rows: list[dict[str, Any]] = [streams[k] for k in sorted(streams)]
         tracked: list[dict[str, Any]] | None = None
         if job_ids is not None:
@@ -1128,7 +1153,8 @@ class ReadService:
             "streams": rows,
             "jobs": tracked,
             "warehouse": self._warehouse(generation),
-            "warnings": self._publish_warnings(generation),
+            "warnings": self._builtin_warnings(snapshot, meta, self._clock())
+            + self._publish_warnings(generation),
         }
 
     # --- sync_status: requested jobs and stream progress (P11.47) ------------------------------------------
@@ -1491,6 +1517,80 @@ class ReadService:
                 out.append(f"stream {sid}/{stream}: last pull failed")
             if e["gaps"].get("open"):
                 out.append(f"stream {sid}/{stream}: {e['gaps']['open']} open gap day(s)")
+        return out
+
+    @staticmethod
+    def _fold_builtin(
+        snapshot: ProjectSnapshot, streams: dict[tuple[str, str], dict[str, Any]], source: str | None
+    ) -> None:
+        """One row per built-in stream (P14.06), keyed by its connector: listed with its health even before
+        the first pull, with the connection's job state folded into the pulled row."""
+        from mia.connectors.ecb_fx.connector import SOURCE as ECB
+        from mia.connectors.ecb_fx.connector import STREAM as ECB_STREAM
+
+        for c in snapshot.connections:
+            if (
+                not is_builtin(c.connection_id)
+                or c.source != ECB
+                or source not in (None, ECB, c.connection_id)
+            ):
+                continue
+            row = streams.setdefault(
+                (c.source, ECB_STREAM), {**_empty_stream(c.source, ECB_STREAM), **_state_defaults()}
+            )
+            state = streams.pop((c.connection_id, ECB_STREAM), None)
+            if state is not None:
+                row.update(
+                    {
+                        k: v
+                        for k, v in state.items()
+                        if k not in ("source", "stream") and k in _state_defaults()
+                    }
+                )
+
+    def _builtin_warnings(
+        self, snapshot: ProjectSnapshot, meta: "GenerationMeta | None", now: datetime
+    ) -> list[str]:
+        """A warning while a built-in ECB source has never completed a pull, is held or is stale (P14.06)."""
+        from mia.connectors.ecb_fx.connector import (
+            SOURCE as ECB,
+        )
+        from mia.connectors.ecb_fx.connector import (
+            STREAM as ECB_STREAM,
+        )
+        from mia.connectors.ecb_fx.connector import (
+            last_fixing_day,
+            rates_stale,
+        )
+
+        builtin = [c for c in snapshot.connections if is_builtin(c.connection_id) and c.source == ECB]
+        if not builtin:
+            return []
+        name = "ECB exchange rates (built-in source ecb_fx/daily_rates)"
+        holds = StreamHoldStore(self._engine()).holds()
+        out: list[str] = []
+        for c in builtin:
+            hold = holds.get((c.connection_id, ECB_STREAM))
+            if hold is not None:
+                out.append(
+                    f"{name}: held ({hold.kind}), so core.fx_rates gets no new rates; "
+                    "see sync_status for the reason"
+                )
+        pulls = [] if meta is None else [p for p in meta.pulls if (p.source, p.stream) == (ECB, ECB_STREAM)]
+        covered = max(
+            (p.covered_through for p in pulls if p.last_complete and p.covered_through), default=None
+        )
+        today = now.astimezone(UTC).date()
+        if covered is None:
+            out.append(
+                f"{name}: never pulled yet, so core.fx_rates is empty until the first pull completes "
+                "(see sync_status)"
+            )
+        elif rates_stale(date.fromisoformat(covered[:10]), today):
+            out.append(
+                f"{name}: the newest rate is for {covered[:10]}, older than the last fixing day "
+                f"{last_fixing_day(today).isoformat()}; see sync_status"
+            )
         return out
 
     def _warehouse(self, generation: Generation | None) -> dict[str, Any]:

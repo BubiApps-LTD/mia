@@ -5,6 +5,7 @@ test_demo_generator.py (P1.13) and ``rebuild-warehouse`` by test_warehouse_build
 
 import json
 import stat
+from datetime import UTC, datetime
 from pathlib import Path
 
 import duckdb
@@ -84,12 +85,15 @@ def test_doctor_on_fresh_install_passes(tmp_path: Path, capsys: pytest.CaptureFi
         "state database",
         "duckdb",
         "sources",
+        "ECB exchange rates",
         "ports",
     }
     assert checks["master key"]["status"] == "ok"
     assert checks["state database"]["status"] == "ok"
     assert checks["duckdb"]["status"] == "info"  # not built yet
     assert checks["sources"]["detail"] == "no source has run yet"
+    # P14.06: the built-in ECB connection is added at the first app start, not by ``mia init``
+    assert checks["ECB exchange rates"]["status"] == "info"
 
 
 def test_doctor_is_read_only_on_an_empty_folder(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -195,3 +199,35 @@ def test_ports_check_reads_proc_net(tmp_path: Path) -> None:
 def test_console_script_is_declared() -> None:
     pyproject = (Path(__file__).parents[2] / "pyproject.toml").read_text()
     assert 'mia = "mia.cli:main"' in pyproject
+
+
+def test_doctor_reports_the_builtin_ecb_rates(tmp_path: Path) -> None:
+    """P14.06: never pulled or held is a warning; a finished pull is ok."""
+    from mia.connectors.ecb_fx import EcbFxConnector
+    from mia.doctor import check_reference_rates
+    from mia.scheduler import JobKind, JobQueue, Priority
+    from mia.state import open_state, state_path
+    from mia.state.builtin import BUILTIN_ECB_FX, ensure_builtin_connections
+    from mia.state.holds import StreamHoldStore
+
+    engine = open_state(state_path(tmp_path))
+    try:
+        ensure_builtin_connections(engine, {"ecb_fx": EcbFxConnector()})
+        assert check_reference_rates(engine).status is Status.WARN
+        now = datetime(2026, 12, 7, 18, 0, tzinfo=UTC)
+        queue = JobQueue(engine)
+        job_id = queue.enqueue(JobKind.PULL, BUILTIN_ECB_FX, "daily_rates", priority=Priority.PULL, now=now)
+        assert job_id is not None
+        assert queue.claim(job_id, now)
+        queue.complete(job_id, now)
+        ok = check_reference_rates(engine)
+        assert ok.status is Status.OK
+        StreamHoldStore(engine).hold(
+            BUILTIN_ECB_FX, "daily_rates", kind="egress", reason="unreachable", basis={}, now=now
+        )
+        held = check_reference_rates(engine)
+        assert held.status is Status.WARN
+        assert "egress" in held.detail
+        assert "unreachable" not in held.detail  # never the source error text
+    finally:
+        engine.dispose()

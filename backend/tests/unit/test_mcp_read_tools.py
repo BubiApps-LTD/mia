@@ -409,3 +409,104 @@ async def test_sync_status_and_entity_history(site: dict[str, str]) -> None:
     assert got["rows"] == []
     # hist.ad_entity_changes exists since P7.05: an entity without changes is an empty page, no warning
     assert not got.get("warning")
+
+
+# --- P14.06: the built-in ECB source is visible in every scope -------------------------------------------
+
+SOLO = "prj-solo"
+
+
+def _publish(engine: Any, folder: Any, n: int) -> None:
+    target = folder / "mia.duckdb"
+    graph, catalog = load_models(models_dir()), load_catalog(catalog_dir())
+    rebuild_warehouse(folder / "lake", target, graph, catalog, ProjectStore(engine).snapshot())
+    published = folder / PUBLISHED_DIR / generation_file(n)
+    published.parent.mkdir(exist_ok=True)
+    shutil.copyfile(target, published)
+    GenerationStore(engine).record_and_switch(n, published.stat().st_size)
+
+
+@pytest.fixture(scope="module")
+def ecb_site(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[str, Any]]:
+    """A connect-mode install with one project, the built-in ECB connection planned but never pulled."""
+    from mia.connectors.ecb_fx import EcbFxConnector
+    from mia.state.builtin import ensure_builtin_connections
+    from mia.state.settings import set_setting
+    from mia.state.setup import MODE_KEY
+
+    folder = tmp_path_factory.mktemp("ecb-status")
+    key = folder / "master_key"
+    key.write_bytes(secrets.token_bytes(32))
+    os.chmod(key, 0o400)
+    engine = open_state(state_path(folder))
+    try:
+        set_setting(engine, MODE_KEY, "connect")
+        ProjectStore(engine).create_project("Solo", project_id=SOLO)
+        ensure_builtin_connections(engine, {"ecb_fx": EcbFxConnector()})
+        (folder / "lake").mkdir()
+        _publish(engine, folder, 1)
+        tokens = TokenStore(engine)
+        issued = {"all": tokens.create("all").token, "solo": tokens.create("solo", projects=[SOLO]).token}
+    finally:
+        engine.dispose()
+    # no scheduler: the module-scoped app starts before the per-test RUN_SCHEDULER switch, and a real one
+    # would pull the built-in ECB source from the network
+    app = create_app(master_key_path=key, data_dir=folder, scheduler=False)
+    port = _free_port()
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 10
+    while not server.started:
+        assert thread.is_alive(), "uvicorn stopped during startup"
+        assert time.monotonic() < deadline, "uvicorn did not start"
+        time.sleep(0.05)
+    try:
+        yield {"url": f"http://127.0.0.1:{port}{MCP_PATH}", "folder": folder, **issued}
+    finally:
+        server.should_exit = True
+        thread.join(timeout=10)
+
+
+def _ecb_warnings(result: dict[str, Any]) -> list[str]:
+    return [w for w in result["warnings"] if "ECB exchange rates" in w]
+
+
+async def test_builtin_ecb_status_is_visible_in_every_scope(ecb_site: dict[str, Any]) -> None:
+    """P14.06: a never-pulled built-in ECB source is a warning in the overviews and a sync_status row with
+    health in project and portfolio scope; after a pull the warning is gone."""
+    from datetime import UTC, datetime, timedelta
+
+    from mia.connectors.base.http import make_client
+    from mia.connectors.ecb_fx import EcbFxConnector
+    from mia.connectors.ecb_fx.fake import FakeEcbApi
+    from mia.lake.writer import LakeWriter
+
+    for who in ("solo", "all"):
+        assert _ecb_warnings(ok(await call(ecb_site, who, "mia_overview")))
+    assert _ecb_warnings(ok(await call(ecb_site, "solo", "project_overview", project=SOLO)))
+    for who, project in (("solo", SOLO), ("all", "portfolio")):
+        status = ok(await call(ecb_site, who, "sync_status", project=project))
+        (row,) = [s for s in status["streams"] if (s["source"], s["stream"]) == ("ecb_fx", "daily_rates")]
+        assert row["health"] == "never_synced"
+        assert _ecb_warnings(status)
+
+    today = datetime.now(UTC).date()
+    connector = EcbFxConnector()
+    await connector.pull_to_lake(
+        make_client(connector.egress_domains, FakeEcbApi()),
+        LakeWriter(ecb_site["folder"] / "lake"),
+        today - timedelta(days=6),
+        today,
+    )
+    engine = open_state(state_path(ecb_site["folder"]))
+    try:
+        _publish(engine, ecb_site["folder"], 2)
+    finally:
+        engine.dispose()
+    for who in ("solo", "all"):
+        assert _ecb_warnings(ok(await call(ecb_site, who, "mia_overview"))) == []
+    status = ok(await call(ecb_site, "solo", "sync_status", project=SOLO))
+    (row,) = [s for s in status["streams"] if (s["source"], s["stream"]) == ("ecb_fx", "daily_rates")]
+    assert row["pulls"] > 0
+    assert row["covered_through"] is not None

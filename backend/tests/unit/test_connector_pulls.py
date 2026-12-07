@@ -303,3 +303,115 @@ async def test_a_connector_without_a_lake_pull_stops_its_job_with_a_reason(
         await pulls.handle(
             Job(2, JobKind.PULL, "conn-gone", "campaigns", None, None, 0, 1, JobStatus.RUNNING)
         )
+
+
+# --- P14.06: the built-in ECB reference rates -------------------------------------------------------------
+
+
+async def test_builtin_ecb_is_planned_and_pulls_without_credential(engine: Engine, data_dir: Path) -> None:
+    """A fresh connect-mode install gets the built-in ECB connection at app start; it is planned without a
+    credential, its first queued backfill chunk pulls through the fake ECB API into the lake, and after a
+    publish core.fx_rates has rows in a project scope."""
+    from mia.connectors.ecb_fx import EcbFxConnector
+    from mia.connectors.ecb_fx.fake import FakeEcbApi
+    from mia.mcp.sandbox.compiler import Relations, Scope, compile_query
+    from mia.state.builtin import BUILTIN_ECB_FX, ensure_builtin_connections
+    from mia.state.settings import set_setting
+    from mia.state.setup import MODE_KEY
+    from mia.warehouse import catalog_dir, load_catalog, load_models, rebuild_warehouse
+    from mia.warehouse.graph import models_dir
+
+    set_setting(engine, MODE_KEY, "connect")
+    connectors: dict[str, Any] = {"ecb_fx": EcbFxConnector()}
+    assert ensure_builtin_connections(engine, connectors) == [BUILTIN_ECB_FX]
+    assert ensure_builtin_connections(engine, connectors) == []  # idempotent: an app restart adds nothing
+    (connection,) = ProjectStore(engine).snapshot().connections
+    assert (connection.connection_id, connection.source, connection.level) == (
+        BUILTIN_ECB_FX,
+        "ecb_fx",
+        "account",
+    )
+    assert connection.owner_project_id is None
+    assert connection.status == "active"
+
+    def no_credential(connection_id: str) -> dict[str, str]:
+        raise LookupError(connection_id)  # the ECB needs none; a lookup would be a bug
+
+    pulls = ConnectionPulls(
+        engine,
+        data_dir / "lake",
+        no_credential,
+        lambda: connectors,
+        transport=FakeEcbApi(),
+        clock=lambda: datetime(2026, 11, 5, 18, 0, tzinfo=UTC),
+    )
+    assert (BUILTIN_ECB_FX, "daily_rates") in [(p.source_id, p.stream) for p in pulls.plans()]
+    chunks = JobQueue(engine).jobs(kind=JobKind.BACKFILL, source_id=BUILTIN_ECB_FX)
+    assert len(chunks) == 31  # 11000 days in 366-day chunks
+    newest = max(chunks, key=lambda j: j.window_end or date.min)
+    await pulls.handle(newest)
+    records = [r for r in LakeIndex.read(data_dir / "lake").pulls if r.source == "ecb_fx"]
+    assert records
+    assert {(r.stream, r.account_id) for r in records} == {("daily_rates", "ecb")}
+
+    ProjectStore(engine).create_project("Alpha", project_id="p1")
+    target = data_dir / "mia.duckdb"
+    graph, catalog = load_models(models_dir()), load_catalog(catalog_dir())
+    rebuild_warehouse(data_dir / "lake", target, graph, catalog, ProjectStore(engine).snapshot())
+    import duckdb
+
+    with duckdb.connect(str(target), read_only=True) as conn:
+        rows = conn.execute(
+            "SELECT table_schema || '.' || table_name, list(column_name ORDER BY ordinal_position) "
+            "FROM information_schema.columns GROUP BY ALL"
+        ).fetchall()
+        compiled = compile_query(
+            "SELECT count(*) FROM core.fx_rates", Scope("p1"), Relations.from_columns(dict(rows))
+        )
+        (count,) = conn.execute(compiled.sql).fetchone() or (0,)
+    assert count > 0
+
+
+def test_a_demo_install_gets_no_builtin_connection(engine: Engine) -> None:
+    """The demo lake holds synthetic rates under the account ``ecb``; a real backfill would replace them."""
+    from mia.connectors.ecb_fx import EcbFxConnector
+    from mia.state.builtin import ensure_builtin_connections
+    from mia.state.settings import set_setting
+    from mia.state.setup import MODE_KEY
+
+    set_setting(engine, MODE_KEY, "demo")
+    assert ensure_builtin_connections(engine, {"ecb_fx": EcbFxConnector()}) == []
+    assert ProjectStore(engine).snapshot().connections == ()
+
+
+def test_the_app_adds_the_builtin_ecb_connection_at_start_and_pulls_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The writer adds the built-in connection before its scheduler starts and pulls it without a credential
+    (an offline ECB: the fake API instead of the network)."""
+    from mia.connectors.base.http import make_client
+    from mia.connectors.ecb_fx import EcbFxConnector
+    from mia.connectors.ecb_fx.fake import FakeEcbApi
+    from mia.state.builtin import BUILTIN_ECB_FX
+
+    class OfflineEcb(EcbFxConnector):
+        async def pull_stream_to_lake(
+            self, client: Any, writer: LakeWriter, stream: str, start: date, end: date
+        ) -> list[Any]:
+            offline = make_client(self.egress_domains, FakeEcbApi())
+            return await super().pull_stream_to_lake(offline, writer, stream, start, end)
+
+    monkeypatch.setattr("mia.app.SCHEDULER_POLL", timedelta(milliseconds=50))
+    monkeypatch.setattr("mia.app.ADD_BUILTINS", True)
+    app = create_app(scheduler=True)
+    app.state.source_connectors = {"ecb_fx": OfflineEcb()}
+    with TestClient(app) as client:
+        engine = client.app.state.state_engine  # type: ignore[attr-defined]
+        assert [c.connection_id for c in ProjectStore(engine).snapshot().connections] == [BUILTIN_ECB_FX]
+        queue = JobQueue(engine)
+        _wait(lambda: bool(queue.jobs(status=JobStatus.DONE, source_id=BUILTIN_ECB_FX)))
+        # the built-in source is always on: the panel cannot disconnect it
+        assert client.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        refused = client.delete(f"/api/connections/{BUILTIN_ECB_FX}", headers=_headers(client))
+        assert refused.status_code == 409
+        assert ProjectStore(engine).connection_status(BUILTIN_ECB_FX) == "active"

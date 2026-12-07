@@ -74,6 +74,7 @@ from mia.scheduler.manual import (
 )
 from mia.scheduler.model import DEFAULT_SYNC_EVERY
 from mia.state import SqliteRecordStore
+from mia.state.builtin import is_builtin
 from mia.state.connections import (
     FAILING,
     ConnectionStreamStore,
@@ -967,11 +968,16 @@ async def disconnect(connection_id: ConnectionId, request: Request) -> Connectio
 
     The read and write credentials leave the vault (never shown, U-08), queued pulls and the stream
     schedule are dropped and the status ``disconnected`` holds the connection in the scheduler. The
-    connection, its assignments and every raw file and job record stay. Repeating it changes nothing.
+    connection, its assignments and every raw file and job record stay. Repeating it changes nothing. A
+    built-in connection (ECB rates, P14.06) is always on and cannot be disconnected (409).
     """
     engine = state_engine(request)
     store = ProjectStore(engine)
     _connection(store.snapshot(), connection_id)
+    if is_builtin(connection_id):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "a built-in source is always on; it cannot be disconnected"
+        )
     vault = vault_of(request)
     vault.delete(credential_record_id(connection_id))
     vault.delete(write_credential_record_id(connection_id))
