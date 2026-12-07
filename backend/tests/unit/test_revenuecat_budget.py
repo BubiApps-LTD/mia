@@ -142,7 +142,7 @@ def test_the_scan_keeps_three_requests_in_flight_at_the_declared_pace() -> None:
     result = asyncio.run(vt.run(connector.scan_project(paced_client(connector, slow, vt), PROJECT)))
     assert len(result.snapshot["customers"]) == 250
     assert result.read == {f"c{i:05d}" for i in range(250)}
-    assert len(slow.starts) == budget.full_scan_requests(250)  # 3 list pages + 750 + apps + products
+    assert len(slow.starts) == budget.full_scan_requests(250)  # 3 list pages + 1,000 + apps + products
 
     times = [t for t, _url in slow.starts]
     assert slow.max_open == IN_FLIGHT
@@ -153,7 +153,7 @@ def test_the_scan_keeps_three_requests_in_flight_at_the_declared_pace() -> None:
     detail = [
         t
         for t, url in slow.starts
-        if url.split("?")[0].endswith(("/subscriptions", "/purchases", "/attributes"))
+        if url.split("?")[0].endswith(("/subscriptions", "/purchases", "/attributes", "/events"))
     ]
     rate = (len(detail) - 1) / (detail[-1] - detail[0])
     assert rate == pytest.approx(RPS, rel=0.01)
@@ -204,23 +204,26 @@ def test_a_fake_transport_is_not_paced() -> None:
 
 def test_the_plan_bounds_a_scan_whose_estimate_exceeds_six_hours() -> None:
     limit = budget.budget_customers(RPS)
-    assert 57_000 <= limit <= 57_500  # ADR-0032: "about 57k customers"
+    assert (
+        43_000 <= limit <= 43_200
+    )  # ADR-0032 as amended by P14.11: "about 43k customers" at 4 requests each
     assert budget.estimate_seconds(limit, RPS) <= BUDGET_SECONDS < budget.estimate_seconds(limit + 1, RPS)
     small = plan_scan(limit, RPS)
     assert not small.bounded
     assert small.read_limit == limit
     large = plan_scan(100_000, RPS)
     assert large.bounded
-    assert large.estimated_seconds / 3600 == pytest.approx(10.5, abs=0.1)  # SP-03's figure at 8/s
+    # SP-03's 10.5 h at three requests a customer; P14.11 adds the events request
+    assert large.estimated_seconds / 3600 == pytest.approx(13.9, abs=0.1)
     # the reads left in the budget after the list (1,000 pages) and the catalog (2 requests)
-    assert large.read_limit == (BUDGET_SECONDS * 8 - 1_000 - 2) // 3
+    assert large.read_limit == (BUDGET_SECONDS * 8 - 1_000 - 2) // 4
     pilot = plan_scan(196_000, RPS)
     assert pilot.bounded
-    assert pilot.estimated_seconds / 3600 == pytest.approx(20.5, abs=0.1)
+    assert pilot.estimated_seconds / 3600 == pytest.approx(27.2, abs=0.1)
 
     text = large.card_text(RPS)
     assert "100,000 customers" in text
-    assert "about 10.5 hours" in text
+    assert "about 13.9 hours" in text
     assert "Scheduled Data Exports" in text
     assert "webhook" in text
     assert f"{REREAD_DAYS} days" in text
@@ -230,7 +233,7 @@ def test_the_plan_bounds_a_scan_whose_estimate_exceeds_six_hours() -> None:
 def test_the_refresh_bound_follows_the_nightly_read_limit() -> None:
     huge = plan_scan(1_000_000, RPS)
     assert huge.bounded
-    assert huge.read_limit == 54_266  # (6 h x 8/s - 10,000 list pages - 2) // 3
+    assert huge.read_limit == 40_699  # (6 h x 8/s - 10,000 list pages - 2) // 4
     assert REREAD_DAYS * huge.read_limit < 1_000_000  # 14 nights cannot cover the list
     assert huge.refresh_days is not None
     assert huge.refresh_days >= 19
@@ -254,16 +257,16 @@ def test_the_refresh_bound_follows_the_nightly_read_limit() -> None:
 async def test_a_bounded_scan_rereads_every_customer_within_the_refresh_bound_on_a_fake_clock(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The 1M-at-8/s ratio scaled down: at 0.02 requests a second, 2,600 customers leave 134 reads a night."""
+    """The 1M-at-8/s ratio scaled down: at 0.02 requests a second, 2,600 customers leave 101 reads a night."""
     slow = 0.02
     monkeypatch.setattr(rc, "plan_scan", lambda n, rps: plan_scan(n, slow))
     p = project(2_600)
     ids = [str(c["id"]) for c in p.customers]
     plan = plan_scan(len(ids), slow)
-    assert plan.read_limit == 134
+    assert plan.read_limit == 101
     days = plan.refresh_days
     assert days is not None
-    assert days >= 19  # 14 nights x 134 reads cover only 1,876 of the 2,600 customers
+    assert days >= 19  # 14 nights x 101 reads cover only 1,414 of the 2,600 customers
     api = FakeRevenueCatApi([p], page_size=100)
     day = [date(2026, 11, 1)]
     history: dict[str, CustomerRead] = {}

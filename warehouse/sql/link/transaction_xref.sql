@@ -2,7 +2,8 @@
 -- grain: one row per copy of a store transaction in a source feed
 -- keys: provider, account_id, copy_source, copy_id
 -- Which records of different feeds are the same store transaction (C-01): the RevenueCat export row, the
--- REST purchase and the webhook events of a transaction share the store's transaction id. Copies are linked
+-- REST purchase, the REST subscription transaction (P14.11) and the webhook events of a transaction share the
+-- store's transaction id. Copies are linked
 -- only through that id as the sources report it (V-07); a copy without one is marked unresolved, a store
 -- transaction seen in one feed only is single. The agent picks the basis; no copy is dropped or merged
 -- here. project_id comes from the rc_project binding (U-09).
@@ -100,6 +101,54 @@ rest_copies AS (
                 OR (q.pulled_at = l.pulled_at AND q.pull_id > l.pull_id))
     )
 ),
+st_reads AS (
+    -- each customer's complete REST subscription-transaction reads (P14.11): a transaction row or its marker
+    SELECT DISTINCT l.account_id, r.customer_id, l.pull_id, l.data_pull_id, l.pulled_at
+    FROM raw.published_pulls AS l
+    JOIN raw.revenuecat__subscription_transactions AS r
+        ON r.account_id = l.account_id AND r.pull_id = l.data_pull_id
+    WHERE l.source = 'revenuecat' AND l.stream = 'subscription_transactions'
+),
+st_listed AS (
+    -- the customer's newest read, unless a customer list published after it no longer has the customer
+    SELECT *
+    FROM st_reads AS l
+    WHERE NOT EXISTS (
+        SELECT 1
+        FROM st_reads AS o
+        WHERE o.account_id = l.account_id AND o.customer_id = l.customer_id
+            AND (o.pulled_at > l.pulled_at OR (o.pulled_at = l.pulled_at AND o.pull_id > l.pull_id))
+    )
+    AND NOT EXISTS (
+        SELECT 1
+        FROM lists AS n
+        WHERE n.account_id = l.account_id AND n.pulled_at > l.pulled_at
+            AND NOT EXISTS (
+                SELECT 1
+                FROM raw.revenuecat__customers AS c
+                WHERE c.account_id = n.account_id AND c.pull_id = n.data_pull_id AND c.customer_id = l.customer_id
+            )
+    )
+),
+subscription_copies AS (
+    SELECT
+        t.account_id, 'revenuecat_rest_subscription_transaction' AS copy_source, t.transaction_id AS copy_id,
+        t.transaction_id AS store_transaction_id, t.store
+    FROM st_listed AS l
+    JOIN raw.revenuecat__subscription_transactions AS t
+        ON t.account_id = l.account_id AND t.pull_id = l.data_pull_id AND t.customer_id = l.customer_id
+    WHERE t.transaction_id IS NOT NULL
+    AND NOT EXISTS (
+        -- a newer read holds the same transaction under another customer: the newest observation wins
+        SELECT 1
+        FROM raw.published_pulls AS q
+        JOIN raw.revenuecat__subscription_transactions AS o
+            ON o.account_id = q.account_id AND o.pull_id = q.data_pull_id
+        WHERE q.source = 'revenuecat' AND q.stream = 'subscription_transactions' AND o.account_id = t.account_id
+            AND o.transaction_id = t.transaction_id
+            AND (q.pulled_at > l.pulled_at OR (q.pulled_at = l.pulled_at AND q.pull_id > l.pull_id))
+    )
+),
 webhook_copies AS (
     SELECT DISTINCT
         account_id, 'revenuecat_webhook' AS copy_source, event_id AS copy_id,
@@ -111,6 +160,8 @@ copies AS (
     SELECT * FROM export_copies
     UNION ALL
     SELECT * FROM rest_copies
+    UNION ALL
+    SELECT * FROM subscription_copies
     UNION ALL
     SELECT * FROM webhook_copies
 ),

@@ -18,6 +18,11 @@ without a bearer key and HTTP 403 ``authorization_error`` for a permission the k
   ``.../packages/{package_id}/products`` (items ``{"product": {...}, "eligibility_criteria"}``) answer the
   project's ``offerings`` (each with its nested ``packages`` and their ``products``); the docs sample has a
   current offering with three packages, a second one with an empty package and one without packages.
+- Subscription transactions and customer events (P14.11): ``GET /v2/projects/{id}/subscriptions/{sub_id}/
+  transactions`` answers the subscription's ``transactions`` sorted by ``purchased_at`` (a 404 for an unknown
+  subscription) and ``GET /v2/projects/{id}/customers/{cid}/events`` the customer's ``events``; the docs
+  sample has two App Store renewals in USD, one Play purchase in TRY and three events, one of which the
+  webhook sample delivers too.
 - Charts (P4.04): ``GET /v2/projects/{id}/charts/{name}`` answers the project's ``charts`` (a 404 for any
   other chart). ``FakeExportBucket`` is an S3/GCS (ListObjectsV2, SigV4 header) or Azure (List Blobs, SAS)
   bucket of export files; ``docs_export_files()`` are the Transactions files of the docs sample and
@@ -49,6 +54,10 @@ class FakeProject:
     subscriptions: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     purchases: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     attributes: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    events: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    """Per customer id: its ``customer.event`` objects (P14.11)."""
+    transactions: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    """Per subscription id: its ``subscription_transaction`` objects (P14.11)."""
     apps: list[dict[str, Any]] = field(default_factory=list)
     products: list[dict[str, Any]] = field(default_factory=list)
     charts: dict[str, dict[str, Any]] = field(default_factory=dict)
@@ -62,9 +71,25 @@ class FakeProject:
 
     def rows(self) -> int:
         """The raw rows a full scan of this project yields."""
-        per_customer = (self.subscriptions, self.purchases, self.attributes)
+        per_customer = (self.subscriptions, self.purchases, self.attributes, self.events)
+        asked = {
+            str(sub["id"])
+            for subs in self.subscriptions.values()
+            for sub in subs
+            if sub.get("store") in ("app_store", "play_store")
+        }
+        renewals = sum(len(v) for sid, v in self.transactions.items() if sid in asked)
         return (
-            len(self.customers) + len(self.products) + sum(len(v) for m in per_customer for v in m.values())
+            len(self.customers)
+            + len(self.products)
+            + sum(len(v) for m in per_customer for v in m.values())
+            + renewals
+        )
+
+    def subscription(self, subscription_id: str) -> dict[str, Any] | None:
+        return next(
+            (sub for subs in self.subscriptions.values() for sub in subs if sub["id"] == subscription_id),
+            None,
         )
 
 
@@ -82,6 +107,27 @@ def _usd(gross: str, commission: str, tax: str, proceeds: str) -> dict[str, Any]
         "tax": float(tax),
         "proceeds": float(proceeds),
     }
+
+
+def _money(currency: str, gross: str, commission: str, tax: str, proceeds: str) -> dict[str, Any]:
+    return {**_usd(gross, commission, tax, proceeds), "currency": currency}
+
+
+def renewal(
+    tx_id: str, day: str, hour: int, ends: str, local: dict[str, Any], usd: dict[str, Any], store_product: str
+) -> dict[str, Any]:
+    """One ``subscription_transaction`` in the documented shape (P14.11)."""
+    return {"object": "subscription_transaction", "id": tx_id, "purchased_at": _ms(day, hour),
+            "expiration_date": _ms(ends, hour), "effective_expiration_date": _ms(ends, hour),
+            "product_store_identifier": store_product, "revenue_in_local_currency": local,
+            "revenue_in_usd": usd}  # fmt: skip
+
+
+def customer_event(event_id: str, kind: str, day: str, hour: int, **body: object) -> dict[str, Any]:
+    """One ``customer.event`` in the documented shape (P14.11); ``body`` varies by type."""
+    return {"object": "customer.event", "id": event_id, "app_id": body.pop("app_id", "app1a2b3c4"),
+            "type": kind, "body": body, "created_at": _ms(day, hour) + 1500,
+            "occurred_at": _ms(day, hour)}  # fmt: skip
 
 
 def _attr(name: str, value: str, day: str) -> dict[str, Any]:
@@ -189,6 +235,35 @@ def docs_sample() -> list[FakeProject]:
         ],
         "rc-user-003": [_attr("$displayName", "Test Person", "2026-01-10")],
     }
+    p.transactions = {
+        "sub1ab2c3d4e5": [
+            renewal("2000000845123456", "2026-01-02", 8, "2026-01-09", _money("USD", "0", "0", "0", "0"),
+                    _usd("0", "0", "0", "0"), "mw_premium_monthly"),
+            renewal("2000000845123457", "2026-01-09", 8, "2026-02-09",
+                    _money("USD", "9.99", "1.5", "0.75", "7.74"), _usd("9.99", "1.5", "0.75", "7.74"),
+                    "mw_premium_monthly"),
+        ],
+        "sub6f7g8h9i0j": [
+            renewal("GPA.3345-1234-5678-90123", "2025-11-14", 7, "2026-01-04",
+                    _money("TRY", "899.99", "135", "150.03", "614.96"), _usd("29.99", "4.5", "5.4", "20.09"),
+                    "mw_premium_annual:base"),
+        ],
+    }  # fmt: skip
+    p.events = {
+        "rc-user-001": [
+            # the webhook delivers the same event (whevt-0001): core keeps one row per event id
+            customer_event("whevt-0001", "INITIAL_PURCHASE", "2026-01-02", 8, period_type="TRIAL",
+                           transaction_id="2000000845123456", app_user_id="rc-user-001"),
+            customer_event("rcevt-0101", "RENEWAL", "2026-01-09", 8, period_type="NORMAL",
+                           is_trial_conversion=True, transaction_id="2000000845123457",
+                           app_user_id="rc-user-001"),
+        ],
+        "rc-user-002": [
+            customer_event("rcevt-0201", "EXPIRATION", "2026-01-04", 7, app_id="app5e6f7g8",
+                           expiration_reason="UNSUBSCRIBE", app_user_id="rc-user-002"),
+        ],
+        "rc-user-003": [],
+    }  # fmt: skip
     p.charts = docs_charts()
     p.offerings = docs_offerings(p.id)
     return [p]
@@ -470,6 +545,7 @@ def contract_world() -> list[FakeProject]:
         p.subscriptions[cid] = [{"object": "subscription", "id": f"subc{i}", "product_id": "prodc0"}]
         p.purchases[cid] = [{"object": "purchase", "id": f"purc{i}", "product_id": "prodc1"}]
         p.attributes[cid] = [_attr("$mediaSource", "Contract", "2026-01-01")]
+        p.events[cid] = [customer_event(f"evtc{i}", "RENEWAL", "2026-01-01", 9)]
     return [p]
 
 
@@ -481,6 +557,8 @@ _PERMISSIONS: Final = {
     "attributes": "customer_information:customers:read",
     "subscriptions": "customer_information:subscriptions:read",
     "purchases": "customer_information:purchases:read",
+    "events": "customer_information:customers:read",
+    "transactions": "customer_information:subscriptions:read",
     "charts": "charts_metrics:charts:read",
     "offerings": "project_configuration:offerings:read",
     "packages": "project_configuration:packages:read",
@@ -555,13 +633,18 @@ class FakeRevenueCatApi:
             elif (
                 len(rest) == 4
                 and rest[1] == "customers"
-                and rest[3] in ("subscriptions", "purchases", "attributes")
+                and rest[3] in ("subscriptions", "purchases", "attributes", "events")
             ):
                 kind = rest[3]
                 by_customer: Mapping[str, list[dict[str, Any]]] = getattr(project, kind)
                 if rest[2] not in by_customer and all(c["id"] != rest[2] for c in project.customers):
                     return _error(404, "resource_missing", "Customer not found.")
                 items = by_customer.get(rest[2], [])
+            elif len(rest) == 4 and rest[1] == "subscriptions" and rest[3] == "transactions":
+                kind = "transactions"
+                if project.subscription(rest[2]) is None:
+                    return _error(404, "resource_missing", "Subscription not found.")
+                items = sorted(project.transactions.get(rest[2], []), key=lambda t: int(t["purchased_at"]))
             elif rest[1:] == ["offerings"]:
                 kind = "offerings"
                 items = [{k: v for k, v in o.items() if k != "packages"} for o in project.offerings]

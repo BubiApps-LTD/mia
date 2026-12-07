@@ -2,20 +2,23 @@
 
 """The REST scan budget of a RevenueCat project (P4.21, ADR-0032, SP-03).
 
-RevenueCat's customer list has no ``updated_since`` filter and every customer needs three requests
-(subscriptions, purchases, attributes), so a nightly full scan of a large project does not fit a night even
-at the declared 480 requests a minute (SP-03: 100k customers take 10.5 h). This module holds the parts of
-the bounded scan that do not talk to the network:
+RevenueCat's customer list has no ``updated_since`` filter and every customer needs four requests
+(subscriptions, purchases, attributes, events) plus one per App Store or Play Store subscription (its
+transactions, P14.11), so a nightly full scan of a large project does not fit a night even at the declared
+480 requests a minute (SP-03 measured three requests a customer: 100k customers took 10.5 h; four take
+13.9 h). This module holds the parts of the bounded scan that do not talk to the network:
 
 - **Pace** (``Pacer``): the scan keeps ``IN_FLIGHT`` (three) requests open and starts them no closer than
   ``1 / requests_per_second`` apart, so it reaches the declared pace at the measured round trip
   (0.35 s) and never exceeds it in any one-second window.
 - **Plan** (``plan_scan``): after the customer list is read, the estimate of a full scan at the declared
-  pace (``ceil(n/100) + 3n + 2`` requests) decides the mode. Up to ``BUDGET_SECONDS`` (6 h, about 57,000
-  customers) every customer is read; above it the scan is **bounded**.
+  pace (``ceil(n/100) + 4n + s + 2`` requests, ``s`` the App Store and Play Store subscriptions the last
+  reads found) decides the mode. Up to ``BUDGET_SECONDS`` (6 h, about 43,000 customers without
+  subscriptions) every customer is read; above it the scan is **bounded**, and the subscriptions' transactions
+  calls come off the night's per-customer reads.
 - **Refresh bound** (``refresh_days``, P4.24): a bounded night reads at most ``read_limit`` customers, so
   every customer can be read again only within ``ceil(customers / read_limit)`` nights, never fewer than
-  ``REREAD_DAYS`` (14). 1,000,000 customers at 8 a second leave 54,266 reads a night: 19 days, not 14. A
+  ``REREAD_DAYS`` (14). 1,000,000 customers at 8 a second leave 40,699 reads a night: 25 days, not 14. A
   project whose list and catalog alone fill the budget has no bound (``None``), and the card says so.
 - **Selection** (``select_customers``): a bounded scan reads, in this order and up to the requests left in
   the budget, the known subscribers (customers whose last complete read had a subscription or purchase,
@@ -29,7 +32,9 @@ the bounded scan that do not talk to the network:
 - **History** (``read_history``): the last complete read of every customer comes from the lake itself: the
   newest ``customers`` pull whose row has ``details_read`` true (a pull written before P4.21 has no such
   column: its full scan read every customer). ``has_items`` comes from the ``subscriptions`` and
-  ``purchases`` pulls: true when the newest pull holding the customer (an item or a marker row) has an item.
+  ``purchases`` pulls: true when the newest pull holding the customer (an item or a marker row) has an item;
+  ``store_subscriptions`` counts the App Store and Play Store subscriptions of the newest ``subscriptions``
+  pull holding the customer (each costs one transactions request, P14.11).
 
 Nothing here computes a business metric (U-01): the estimate is a request count over the declared pace.
 """
@@ -55,7 +60,12 @@ BUDGET_SECONDS: Final = 6 * 3600
 REREAD_DAYS: Final = 14
 """The shortest refresh bound: a bounded scan re-reads every customer within ``refresh_days`` (>= 14)."""
 PAGE_LIMIT: Final = 100
-REQUESTS_PER_CUSTOMER: Final = 3
+REQUESTS_PER_CUSTOMER: Final = 4
+"""Subscriptions, purchases, attributes and events (P14.11); each App Store or Play Store subscription adds
+one transactions request."""
+TRANSACTION_STORES: Final = frozenset({"app_store", "play_store"})
+"""Stores whose subscriptions RevenueCat's transactions endpoint covers (P14.11); a subscription of another
+store (Stripe, RevenueCat Billing, Paddle) is not asked."""
 FIXED_REQUESTS: Final = 2
 """The apps and products lists (one page each in the estimate)."""
 UNPACED_RPS: Final = 1000.0
@@ -65,14 +75,20 @@ Monotonic = Callable[[], float]
 Sleep = Callable[[float], Awaitable[None]]
 
 
-def full_scan_requests(customers: int) -> int:
-    """Requests of a full scan when every per-customer list fits one page (SP-03 model)."""
-    return max(1, math.ceil(customers / PAGE_LIMIT)) + REQUESTS_PER_CUSTOMER * customers + FIXED_REQUESTS
+def full_scan_requests(customers: int, store_subscriptions: int = 0) -> int:
+    """Requests of a full scan when every per-customer list fits one page (SP-03 model), with one
+    transactions request per App Store or Play Store subscription (P14.11)."""
+    return (
+        max(1, math.ceil(customers / PAGE_LIMIT))
+        + REQUESTS_PER_CUSTOMER * customers
+        + store_subscriptions
+        + FIXED_REQUESTS
+    )
 
 
-def estimate_seconds(customers: int, requests_per_second: float) -> float:
+def estimate_seconds(customers: int, requests_per_second: float, store_subscriptions: int = 0) -> float:
     """Wall time of a full scan at the declared pace (the floor: three in flight reach it)."""
-    return full_scan_requests(customers) / requests_per_second
+    return full_scan_requests(customers, store_subscriptions) / requests_per_second
 
 
 def duration_text(seconds: float) -> str:
@@ -173,12 +189,22 @@ def bounded_advice(requests_per_second: float, days: int | None, *, at_least: bo
     )
 
 
-def plan_scan(customers: int, requests_per_second: float) -> ScanPlan:
-    """Full scan within the budget, else a bounded one capped at the requests the budget leaves."""
-    seconds = estimate_seconds(customers, requests_per_second)
+def plan_scan(customers: int, requests_per_second: float, *, store_subscriptions: int = 0) -> ScanPlan:
+    """Full scan within the budget, else a bounded one capped at the requests the budget leaves.
+
+    ``store_subscriptions`` are the App Store and Play Store subscriptions the last reads found: a bounded
+    night reads the known subscribers first, so their transactions requests come off the budget before the
+    per-customer reads are counted (P14.11).
+    """
+    seconds = estimate_seconds(customers, requests_per_second, store_subscriptions)
     if seconds <= BUDGET_SECONDS:
         return ScanPlan(customers, seconds, bounded=False, read_limit=customers)
-    left = BUDGET_SECONDS * requests_per_second - max(1, math.ceil(customers / PAGE_LIMIT)) - FIXED_REQUESTS
+    left = (
+        BUDGET_SECONDS * requests_per_second
+        - max(1, math.ceil(customers / PAGE_LIMIT))
+        - FIXED_REQUESTS
+        - store_subscriptions
+    )
     limit = max(0, int(left // REQUESTS_PER_CUSTOMER))
     return ScanPlan(customers, seconds, bounded=True, read_limit=min(customers, limit))
 
@@ -194,6 +220,8 @@ class CustomerRead:
     read_at: datetime
     has_items: bool = False
     """The read returned at least one subscription or purchase: a known subscriber, read every night."""
+    store_subscriptions: int = 0
+    """App Store and Play Store subscriptions of the read: one transactions request each (P14.11)."""
 
 
 def select_customers(
@@ -297,14 +325,19 @@ def read_history(lake: Path, source: str, project_id: str) -> dict[str, Customer
     for path in _paths(index, records, source, "customers", project_id):
         _merge(history, (lake / path), published)
     has_items: set[str] = set()
+    store_subscriptions: dict[str, int] = {}
     for stream, item_key in ITEM_STREAMS:
-        newest: dict[str, tuple[datetime, bool]] = {}
+        newest: dict[str, tuple[datetime, bool, int]] = {}
         stream_records, stream_published = _published(index, source, stream, project_id)
         for path in _paths(index, stream_records, source, stream, project_id):
             _merge_items(newest, lake / path, item_key, stream_published)
-        has_items |= {cid for cid, (_at, has) in newest.items() if has}
-    for cid in has_items & history.keys():
-        history[cid] = replace(history[cid], has_items=True)
+        has_items |= {cid for cid, (_at, has, _stores) in newest.items() if has}
+        if stream == "subscriptions":
+            store_subscriptions = {cid: n for cid, (_at, _has, n) in newest.items() if n}
+    for cid in history.keys() & (has_items | store_subscriptions.keys()):
+        history[cid] = replace(
+            history[cid], has_items=cid in has_items, store_subscriptions=store_subscriptions.get(cid, 0)
+        )
     return history
 
 
@@ -341,30 +374,36 @@ def _paths(index: LakeIndex, records: Sequence[Any], source: str, stream: str, p
 
 
 def _merge_items(
-    newest: dict[str, tuple[datetime, bool]], path: Path, item_key: str, published: Mapping[str, datetime]
+    newest: dict[str, tuple[datetime, bool, int]],
+    path: Path,
+    item_key: str,
+    published: Mapping[str, datetime],
 ) -> None:
-    """Per customer, the newest published pull holding a row of it and whether that pull had an item.
+    """Per customer, the newest published pull holding a row of it, whether that pull had an item and how
+    many of its items are App Store or Play Store subscriptions (a ``store`` column of that value).
 
     A marker row (``item_key`` empty) is a full read without items. A legacy pull (before P4.21) has no
     marker rows, so a customer without items there keeps an older pull's answer until its next read writes a
     marker: at worst one extra nightly read.
     """
-    table = pq.read_table(path, columns=["customer_id", item_key, "pull_id"])
-    for cid, item, pid in zip(
+    table = pq.read_table(path, columns=["customer_id", item_key, "pull_id", "store"])
+    for cid, item, pid, store in zip(
         table.column("customer_id").to_pylist(),
         table.column(item_key).to_pylist(),
         table.column("pull_id").to_pylist(),
+        table.column("store").to_pylist(),
         strict=True,
     ):
         at = published.get(str(pid))
         if at is None or cid is None:
             continue
         key = str(cid)
+        stores = int(item is not None and store in TRANSACTION_STORES)
         prev = newest.get(key)
         if prev is None or at > prev[0]:
-            newest[key] = (at, item is not None)
-        elif at == prev[0] and item is not None:
-            newest[key] = (at, True)
+            newest[key] = (at, item is not None, stores)
+        elif at == prev[0]:
+            newest[key] = (at, prev[1] or item is not None, prev[2] + stores)
 
 
 def _merge(history: dict[str, CustomerRead], path: Path, published: Mapping[str, datetime]) -> None:

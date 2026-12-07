@@ -284,7 +284,7 @@ infra/scripts/gate verify:smoke
 - [x] **P14.08 — Connectors that can be connected also sync.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1408).
 - [x] **P14.09 — RevenueCat raw tables are documented and marker rows are explained.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1409). Kritik yol.
 - [x] **P14.10 — RevenueCat nightly scan reads paying customers first.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1410).
-- [ ] ⛓P14.10 **P14.11 — RevenueCat subscription transactions and events through REST.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1411). Kritik yol.
+- [x] ⛓P14.10 **P14.11 — RevenueCat subscription transactions and events through REST.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1411). Kritik yol.
 - [ ] **P14.12 — RevenueCat chart measures are identified by name.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1412). Kritik yol.
 - [ ] ⛓P14.12 **P14.13 — RevenueCat charts are segmented by store, country and product.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1413). Kritik yol.
 - [ ] ⛓P14.11,P14.13 **P14.14 — RevenueCat status, capabilities and field semantics are truthful.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1414).
@@ -341,6 +341,7 @@ infra/scripts/gate verify:smoke
 | M27 | In the pilot panel, bind a GA4 property to the duplicate connection `ga4-1a2b3c4d` or disconnect it (`ga4-5e6f7a8b` is the bound one); optionally grant the Play service account 'View app information' (and 'Release apps to testing tracks') for `com.example.otherapp`, whose releases read returns 403, or accept releases as unavailable for it; after P11.58, P11.46 and P11.47 are merged and deployed, create the MCP token with the scope the P11.58 ADR chose and connect the agent with it | Sync investigation 2026-11-27: the unbound GA4 copy is 7 of 12 failing feeds; the only MCP token is read-only | — (no task waits; needed for agent-triggered sync after P11.58, P11.46 and P11.47 are deployed by P11.03) | OPEN |
 | M28 | In the pilot panel: add Simple Kashbok as a project, reconnect Apple Ads and bind it there; give Q-01…Q-03 ad spend (a PX v4 project or bound Google Ads campaigns); optionally set the public URL ([Q sessions](docs/product/pilot-apps.md#q-sessions)) | The VPN Atlantica pilot has no ad spend or Apple Ads data | P11.05 | OPEN |
 | M29 | Give 30-day UI totals for one fixed window (ad spend per network, store and RevenueCat revenue), or choose vendor API totals | Reconciliation input | P11.04 | OPEN |
+| M30 | Record the RevenueCat pilot project again with `mia dev record revenuecat --probe` (GET only, read-only key) so the account fixture covers `/customers/{id}/events` and `/subscriptions/{id}/transactions` | Confirms the event body key set before amounts, store and product are parsed from it (P14.11); the P4.14 account fixture predates both reads | — | OPEN |
 
 ## Manual verification queue
 

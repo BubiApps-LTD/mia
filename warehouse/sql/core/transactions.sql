@@ -4,9 +4,12 @@
 -- Store transactions as RevenueCat reports them (C-01). The export path (Scheduled Data Exports) is
 -- keyed_upsert on the store transaction id: a later file can bring a newer revision of a transaction (a
 -- refund sets refunded_at and zeroes price), and the revision with the newest updated_at wins, then the
--- newest pull. A project without export files gets its non-subscription purchases from each customer's newest
--- complete REST read instead (per customer since P4.21), so one project never mixes both paths. Amounts are as reported: MIA converts and sums nothing
--- (U-01, V-04). project_id comes from the rc_project binding (U-09).
+-- newest pull. A project without export files gets its transactions from each customer's newest complete REST
+-- read instead (per customer since P4.21): the non-subscription purchases and, since P14.11, every
+-- transaction (initial purchase and renewal) of its App Store and Play Store subscriptions, keyed by the
+-- store's transaction id, with store, country, environment and product of the parent subscription. One
+-- project never mixes both paths. Amounts are as reported: MIA converts and sums nothing (U-01, V-04).
+-- project_id comes from the rc_project binding (U-09).
 WITH export_rows AS (
     SELECT *
     FROM raw.revenuecat__transactions
@@ -109,6 +112,56 @@ rest_rows AS (
                 OR (q.pulled_at = l.pulled_at AND q.pull_id > l.pull_id))
     )
 ),
+st_reads AS (
+    -- every customer each published subscription_transactions pull read in full: a transaction row or its
+    -- marker row (P14.11); an unchanged pull reads data_pull_id (V-08)
+    SELECT DISTINCT l.account_id, r.customer_id, l.pull_id, l.data_pull_id, l.pulled_at
+    FROM raw.published_pulls AS l
+    JOIN raw.revenuecat__subscription_transactions AS r
+        ON r.account_id = l.account_id AND r.pull_id = l.data_pull_id
+    WHERE l.source = 'revenuecat' AND l.stream = 'subscription_transactions'
+),
+st_listed AS (
+    -- replace_scope by account x customer: the customer's newest complete read, unless a customer list
+    -- published after it no longer has the customer
+    SELECT *
+    FROM st_reads AS l
+    WHERE NOT EXISTS (
+        SELECT 1
+        FROM st_reads AS o
+        WHERE o.account_id = l.account_id AND o.customer_id = l.customer_id
+            AND (o.pulled_at > l.pulled_at OR (o.pulled_at = l.pulled_at AND o.pull_id > l.pull_id))
+    )
+    AND NOT EXISTS (
+        SELECT 1
+        FROM lists AS n
+        WHERE n.account_id = l.account_id AND n.pulled_at > l.pulled_at
+            AND NOT EXISTS (
+                SELECT 1
+                FROM raw.revenuecat__customers AS c
+                WHERE c.account_id = n.account_id AND c.pull_id = n.data_pull_id AND c.customer_id = l.customer_id
+            )
+    )
+),
+st_rows AS (
+    SELECT t.*, l.pulled_at AS scan_pulled_at, l.pull_id AS scan_pull_id
+    FROM st_listed AS l
+    JOIN raw.revenuecat__subscription_transactions AS t
+        ON t.account_id = l.account_id AND t.pull_id = l.data_pull_id AND t.customer_id = l.customer_id
+    WHERE l.account_id NOT IN (SELECT account_id FROM export_accounts) AND t.transaction_id IS NOT NULL
+    AND NOT EXISTS (
+        -- a newer read holds the same transaction under another customer (a transfer): the newest
+        -- observation wins until the old customer is read again, as for purchases
+        SELECT 1
+        FROM raw.published_pulls AS q
+        JOIN raw.revenuecat__subscription_transactions AS o
+            ON o.account_id = q.account_id AND o.pull_id = q.data_pull_id
+        WHERE q.source = 'revenuecat' AND q.stream = 'subscription_transactions' AND o.account_id = t.account_id
+            AND o.transaction_id = t.transaction_id
+            AND (q.pulled_at > l.pulled_at
+                OR (q.pulled_at = l.pulled_at AND q.pull_id > l.pull_id))
+    )
+),
 rc_projects AS (
     SELECT
         source,
@@ -158,6 +211,12 @@ observed AS (
         CAST(purchase_price_in_purchased_currency AS DECIMAL(38, 9)) AS purchase_price,
         CAST(price_in_usd AS DECIMAL(38, 9)) AS price_usd,
         CAST(purchase_price_in_usd AS DECIMAL(38, 9)) AS purchase_price_usd,
+        CAST(NULL AS DECIMAL(38, 9)) AS commission,
+        CAST(NULL AS DECIMAL(38, 9)) AS tax,
+        CAST(NULL AS DECIMAL(38, 9)) AS proceeds,
+        CAST(NULL AS DECIMAL(38, 9)) AS commission_usd,
+        CAST(NULL AS DECIMAL(38, 9)) AS tax_usd,
+        CAST(NULL AS DECIMAL(38, 9)) AS proceeds_usd,
         CAST(takehome_percentage AS DECIMAL(38, 9)) AS takehome_percentage,
         CAST(tax_percentage AS DECIMAL(38, 9)) AS tax_percentage,
         CAST(commission_percentage AS DECIMAL(38, 9)) AS commission_percentage,
@@ -207,6 +266,12 @@ observed AS (
         CAST(NULL AS DECIMAL(38, 9)) AS purchase_price,
         CAST(revenue_usd_gross AS DECIMAL(38, 9)) AS price_usd,
         CAST(NULL AS DECIMAL(38, 9)) AS purchase_price_usd,
+        CAST(NULL AS DECIMAL(38, 9)) AS commission,
+        CAST(NULL AS DECIMAL(38, 9)) AS tax,
+        CAST(NULL AS DECIMAL(38, 9)) AS proceeds,
+        CAST(revenue_usd_commission AS DECIMAL(38, 9)) AS commission_usd,
+        CAST(revenue_usd_tax AS DECIMAL(38, 9)) AS tax_usd,
+        CAST(revenue_usd_proceeds AS DECIMAL(38, 9)) AS proceeds_usd,
         CAST(NULL AS DECIMAL(38, 9)) AS takehome_percentage,
         CAST(NULL AS DECIMAL(38, 9)) AS tax_percentage,
         CAST(NULL AS DECIMAL(38, 9)) AS commission_percentage,
@@ -216,6 +281,61 @@ observed AS (
         scan_pulled_at AS pulled_at,
         scan_pull_id AS pull_id
     FROM rest_rows
+    UNION ALL
+    SELECT
+        'revenuecat' AS provider,
+        account_id,
+        'rest' AS observation_source,
+        transaction_id,
+        transaction_id AS store_transaction_id,
+        CAST(NULL AS VARCHAR) AS original_store_transaction_id,
+        CAST(NULL AS VARCHAR) AS rc_original_app_user_id,
+        customer_id AS rc_last_seen_app_user_id_alias,
+        product_id,
+        CAST(NULL AS VARCHAR) AS product_display_name,
+        store,
+        CAST(NULL AS VARCHAR) AS platform,
+        country,
+        CAST(NULL AS VARCHAR) AS country_source,
+        environment,
+        CAST(NULL AS VARCHAR) AS ownership_type,
+        CAST(NULL AS VARCHAR) AS product_duration,
+        CAST(NULL AS VARCHAR) AS presented_offering,
+        CAST(NULL AS VARCHAR) AS offer,
+        CAST(NULL AS VARCHAR) AS offer_type,
+        purchased_at,
+        expires_at,
+        effective_expires_at AS effective_end_time,
+        CAST(NULL AS TIMESTAMPTZ) AS auto_resume_time,
+        CAST(NULL AS TIMESTAMPTZ) AS refunded_at,
+        CAST(NULL AS TIMESTAMPTZ) AS unsubscribe_detected_at,
+        CAST(NULL AS TIMESTAMPTZ) AS billing_issues_detected_at,
+        CAST(NULL AS TIMESTAMPTZ) AS updated_at,
+        true AS is_auto_renewable,
+        CAST(NULL AS BOOLEAN) AS is_trial_period,
+        CAST(NULL AS BOOLEAN) AS is_in_intro_offer_period,
+        CAST(NULL AS BOOLEAN) AS is_trial_conversion,
+        CAST(NULL AS BIGINT) AS renewal_number,
+        local_currency AS currency,
+        CAST(local_gross AS DECIMAL(38, 9)) AS price,
+        CAST(NULL AS DECIMAL(38, 9)) AS purchase_price,
+        CAST(usd_gross AS DECIMAL(38, 9)) AS price_usd,
+        CAST(NULL AS DECIMAL(38, 9)) AS purchase_price_usd,
+        CAST(local_commission AS DECIMAL(38, 9)) AS commission,
+        CAST(local_tax AS DECIMAL(38, 9)) AS tax,
+        CAST(local_proceeds AS DECIMAL(38, 9)) AS proceeds,
+        CAST(usd_commission AS DECIMAL(38, 9)) AS commission_usd,
+        CAST(usd_tax AS DECIMAL(38, 9)) AS tax_usd,
+        CAST(usd_proceeds AS DECIMAL(38, 9)) AS proceeds_usd,
+        CAST(NULL AS DECIMAL(38, 9)) AS takehome_percentage,
+        CAST(NULL AS DECIMAL(38, 9)) AS tax_percentage,
+        CAST(NULL AS DECIMAL(38, 9)) AS commission_percentage,
+        CAST(NULL AS VARCHAR) AS export_file,
+        CAST(timezone('UTC', purchased_at) AS DATE) AS source_date,
+        'UTC' AS source_tz,
+        scan_pulled_at AS pulled_at,
+        scan_pull_id AS pull_id
+    FROM st_rows
 )
 SELECT
     o.provider AS provider,
@@ -256,6 +376,12 @@ SELECT
     o.purchase_price AS purchase_price,
     o.price_usd AS price_usd,
     o.purchase_price_usd AS purchase_price_usd,
+    o.commission AS commission,
+    o.tax AS tax,
+    o.proceeds AS proceeds,
+    o.commission_usd AS commission_usd,
+    o.tax_usd AS tax_usd,
+    o.proceeds_usd AS proceeds_usd,
     o.takehome_percentage AS takehome_percentage,
     o.tax_percentage AS tax_percentage,
     o.commission_percentage AS commission_percentage,

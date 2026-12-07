@@ -219,11 +219,11 @@ Store item to store app to project link. Every App Store Connect and Google Play
 
 ## link.transaction_xref
 
-The copies of each store transaction in the RevenueCat feeds (export row, REST purchase, webhook events), linked only through the store transaction id the sources report. Superwall, Adapty and the store reports join with their connectors.
+The copies of each store transaction in the RevenueCat feeds (export row, REST purchase, REST subscription transaction, webhook events), linked only through the store transaction id the sources report. Superwall, Adapty and the store reports join with their connectors.
 
 - **Grain:** one row per copy of a store transaction in a source feed
 - **Keys:** `provider`, `account_id`, `copy_source`, `copy_id`
-- **Sources:** `revenuecat/transactions`, `revenuecat/purchases`, `revenuecat/webhook_events`
+- **Sources:** `revenuecat/transactions`, `revenuecat/purchases`, `revenuecat/subscription_transactions`, `revenuecat/webhook_events`
 - **Catalog file:** `warehouse/catalog/link/transaction_xref.yaml`
 
 **Join recipes**
@@ -240,8 +240,8 @@ The copies of each store transaction in the RevenueCat feeds (export row, REST p
 |---|---|---|---|
 | `provider` |  | Connector id of the revenue provider: revenuecat. |  |
 | `account_id` |  | The RevenueCat project id. |  |
-| `copy_source` |  | The feed of the copy: revenuecat_export, revenuecat_rest_purchase or revenuecat_webhook. |  |
-| `copy_id` |  | The copy's id in its feed: the store transaction id (export), RevenueCat's purchase id (rest) or the webhook event id. | personal data: pseudonymous_id |
+| `copy_source` |  | The feed of the copy: revenuecat_export, revenuecat_rest_purchase, revenuecat_rest_subscription_transaction or revenuecat_webhook. |  |
+| `copy_id` |  | The copy's id in its feed: the store transaction id (export, REST subscription transaction), RevenueCat's purchase id (REST purchase) or the webhook event id. | personal data: pseudonymous_id |
 | `store_transaction_id` |  | The store's transaction id as the feed reports it; NULL when it reports none. | personal data: pseudonymous_id |
 | `store` |  | The store, as reported (lower case). |  |
 | `resolution` |  | matched (the same store transaction is in another feed), single (in this feed only) or unresolved (no store transaction id). |  |

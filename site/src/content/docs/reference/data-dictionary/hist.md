@@ -1210,7 +1210,7 @@ Every pull version of core.revenue_events: the rows of every complete pull, the 
 
 - **Grain:** one row per revenue provider event, in every complete pull that held it
 - **Keys:** `provider`, `account_id`, `event_id`, `pull_id`
-- **Sources:** `revenuecat/events`, `revenuecat/transactions`, `revenuecat/webhook_events`, `adapty/events`
+- **Sources:** `revenuecat/events`, `revenuecat/transactions`, `revenuecat/webhook_events`, `revenuecat/customer_events`, `adapty/events`
 - **Catalog file:** `warehouse/catalog/hist/revenue_events_versions.yaml`
 
 **Join recipes**
@@ -1228,6 +1228,8 @@ Every pull version of core.revenue_events: the rows of every complete pull, the 
 - Amounts are in the purchase currency; currencies differ by country and MIA converts nothing.
 - The same bundle id can name the iOS and the Android app; store tells them apart.
 - user_key is missing for some events; such events still belong to their app and project.
+- rest events (observation_source rest) carry type, time and customer only: price, currency, store, product_id, country, environment and transaction_id stay NULL until a recorded probe confirms the event body's fields; amounts per transaction are in core.transactions. An event the webhook also delivered appears once (the webhook copy); with export files, purchase and refund events come from the export instead.
+- rest event_type reads period_type, is_trial_conversion and cancel_reason from the event body when RevenueCat sends them; without them a trial start shows as initial_purchase, a trial conversion as renewal and a refund as cancellation. raw_event_type keeps RevenueCat's own type.
 - A version with NULL valid_from never was in core.
 - The rows with valid_to = infinity are exactly core.revenue_events.
 
@@ -1248,13 +1250,13 @@ Every pull version of core.revenue_events: the rows of every complete pull, the 
 | `price` |  | Amount in the purchase currency as reported; its sign follows amount_semantics. | unit currency; additivity overlaps_with:core.transactions |
 | `currency` |  | ISO 4217 code of price. |  |
 | `price_usd` | DECIMAL(38,9) | The provider's own USD conversion of the amount (RevenueCat price_in_usd, Adapty revenue_usd), when reported. | unit currency; vendor_computed (the source computed it; MIA keeps it raw); additivity overlaps_with:core.transactions |
-| `amount_semantics` |  | How to read price: signed_price (refunds negative), purchase_price (the amount paid) refunded_purchase_price (the paid amount that was refunded, positive) or as_reported (Adapty revenue_local with the sign it was exported with). |  |
+| `amount_semantics` |  | How to read price: signed_price (refunds negative), purchase_price (the amount paid) refunded_purchase_price (the paid amount that was refunded, positive) or as_reported (Adapty revenue_local with the sign it was exported with; rest events carry no amount). |  |
 | `country` |  | ISO 3166 alpha-2 country code of the customer as reported. |  |
 | `renewal_number` |  | 1 for the first purchase, then counts the renewals, as reported. |  |
 | `period_type` |  | TRIAL, INTRO, NORMAL or PROMOTIONAL, as reported by the webhook. |  |
 | `transaction_id` |  | The store transaction id of the event, when reported. | personal data: pseudonymous_id |
 | `original_transaction_id` |  | The store transaction id that started the subscription. | personal data: pseudonymous_id |
-| `observation_source` |  | The feed: webhook, export or lifecycle (demo). |  |
+| `observation_source` |  | The feed: webhook, rest (RevenueCat's customer event history from the nightly REST read), export or lifecycle (demo). |  |
 | `first_seen_at` |  | When the provider first saw the customer (UTC), when reported. |  |
 | `project_id` |  | The project from the rc_project (RevenueCat) or adapty_app (Adapty) binding. |  |
 | `pulled_at` |  | When MIA pulled this version (UTC). |  |
@@ -1546,7 +1548,7 @@ Every pull version of core.transactions: the rows of every complete pull, the re
 
 - **Grain:** one row per provider transaction (its newest observation), in every complete pull that held it
 - **Keys:** `provider`, `account_id`, `observation_source`, `transaction_id`, `pull_id`
-- **Sources:** `revenuecat/transactions`, `revenuecat/purchases`
+- **Sources:** `revenuecat/transactions`, `revenuecat/purchases`, `revenuecat/subscription_transactions`
 - **Catalog file:** `warehouse/catalog/hist/transactions_versions.yaml`
 
 **Join recipes**
@@ -1559,9 +1561,14 @@ Every pull version of core.transactions: the rows of every complete pull, the re
 - Every pull of a unit is here; never add versions of one key to each other, pick one instant or one pull_id.
 - A transaction is a mutable observation; after a refund price and price_usd are 0 and purchase_price keeps the amount paid.
 - Transactions overlap with core.revenue_events (built from the same rows) and with core.subscriptions totals; they are not summed together.
-- A project uses either the export (observation_source export) or the REST scan (observation_source rest), never both; REST rows have no local price.
+- A project uses either the export (observation_source export) or the REST scan (observation_source rest), never both.
+- REST rows (observation_source rest) leave renewal_number, is_trial_period, is_trial_conversion, refunded_at, offer, offer_type and the *_percentage columns NULL: only the export reports them. A refunded REST transaction is not marked; core.revenue_events (refund events) or the export tell refunds.
+- REST purchases (non-subscription) have no local price (price and currency NULL, price_usd set); REST subscription transactions have both.
+- Subscriptions of web stores (stripe, rc_billing, paddle) have no REST transactions: RevenueCat's transactions endpoint covers App Store and Play Store only. Their revenue is only in core.subscriptions total_revenue_usd_* and the RevenueCat Charts (core.vendor_charts).
+- A REST transaction's store, country, environment and product_id are those of its subscription as RevenueCat reports it now, not a value per renewal.
 - Amounts are in the purchase currency; price_usd is RevenueCat's own conversion. MIA converts nothing.
 - Sandbox transactions are included; environment tells them apart.
+- RevenueCat revenue per store, country, product and day comes from this table filtered environment = 'production' (store, country, product_id, source_date are columns of each row); read price with its currency, or RevenueCat's own USD in price_usd, and never mix currencies.
 - A version with NULL valid_from never was in core.
 - The rows with valid_to = infinity are exactly core.transactions.
 
@@ -1569,8 +1576,8 @@ Every pull version of core.transactions: the rows of every complete pull, the re
 |---|---|---|---|
 | `provider` |  | Connector id of the revenue provider: revenuecat. |  |
 | `account_id` |  | The RevenueCat project id. |  |
-| `observation_source` |  | export (Scheduled Data Exports file) or rest (REST scan purchase). |  |
-| `transaction_id` |  | The key of the observation: the store transaction id (export) or RevenueCat's purchase id (rest). | personal data: pseudonymous_id |
+| `observation_source` |  | export (Scheduled Data Exports file) or rest (nightly REST read: a non-subscription purchase or a subscription transaction). |  |
+| `transaction_id` |  | The key of the observation: the store transaction id (export and REST subscription transactions) or RevenueCat's purchase id (REST non-subscription purchase). | personal data: pseudonymous_id |
 | `store_transaction_id` |  | The store's transaction id (App Store transaction id, Play order id); NULL when the source does not report it. | source field store_transaction_id; personal data: pseudonymous_id |
 | `original_store_transaction_id` |  | The store transaction id that started the subscription. | source field original_store_transaction_id; personal data: pseudonymous_id |
 | `rc_original_app_user_id` |  | RevenueCat's original app user id of the customer. | source field rc_original_app_user_id; personal data: pseudonymous_id |
@@ -1605,6 +1612,12 @@ Every pull version of core.transactions: the rows of every complete pull, the re
 | `purchase_price` | DECIMAL(38,9) | The amount paid in the purchase currency, kept after a refund. | unit currency; additivity overlaps_with:core.revenue_events; source field purchase_price_in_purchased_currency |
 | `price_usd` | DECIMAL(38,9) | RevenueCat's USD conversion of price (rest: RevenueCat's gross USD revenue of the purchase). | unit currency; vendor_computed (the source computed it; MIA keeps it raw); additivity overlaps_with:core.revenue_events; source field price_in_usd |
 | `purchase_price_usd` | DECIMAL(38,9) | RevenueCat's USD conversion of purchase_price. | unit currency; vendor_computed (the source computed it; MIA keeps it raw); additivity overlaps_with:core.revenue_events; source field purchase_price_in_usd |
+| `commission` | DECIMAL(38,9) | The store commission in the purchase currency as RevenueCat reports it; REST subscription transactions only (NULL for export and REST purchases). | unit currency; vendor_computed (the source computed it; MIA keeps it raw); additivity overlaps_with:core.revenue_events; source field subscription_transaction.revenue_in_local_currency.commission |
+| `tax` | DECIMAL(38,9) | The tax in the purchase currency as RevenueCat reports it; REST subscription transactions only. | unit currency; vendor_computed (the source computed it; MIA keeps it raw); additivity overlaps_with:core.revenue_events; source field subscription_transaction.revenue_in_local_currency.tax |
+| `proceeds` | DECIMAL(38,9) | The developer's proceeds in the purchase currency as RevenueCat reports it; REST subscription transactions only. | unit currency; vendor_computed (the source computed it; MIA keeps it raw); additivity overlaps_with:core.revenue_events; source field subscription_transaction.revenue_in_local_currency.proceeds |
+| `commission_usd` | DECIMAL(38,9) | RevenueCat's USD store commission; REST rows only (NULL for export). | unit currency; vendor_computed (the source computed it; MIA keeps it raw); additivity overlaps_with:core.revenue_events; source field revenue_in_usd.commission |
+| `tax_usd` | DECIMAL(38,9) | RevenueCat's USD tax; REST rows only (NULL for export). | unit currency; vendor_computed (the source computed it; MIA keeps it raw); additivity overlaps_with:core.revenue_events; source field revenue_in_usd.tax |
+| `proceeds_usd` | DECIMAL(38,9) | RevenueCat's USD proceeds; REST rows only (NULL for export). | unit currency; vendor_computed (the source computed it; MIA keeps it raw); additivity overlaps_with:core.revenue_events; source field revenue_in_usd.proceeds |
 | `takehome_percentage` | DECIMAL(38,9) | Share of the price the developer keeps, as RevenueCat reports it (0 to 1). | vendor_computed (the source computed it; MIA keeps it raw); additivity not_additive; source field takehome_percentage |
 | `tax_percentage` | DECIMAL(38,9) | Share of the price that is tax, as RevenueCat reports it (0 to 1). | vendor_computed (the source computed it; MIA keeps it raw); additivity not_additive; source field tax_percentage |
 | `commission_percentage` | DECIMAL(38,9) | Share of the price the store keeps, as RevenueCat reports it (0 to 1). | vendor_computed (the source computed it; MIA keeps it raw); additivity not_additive; source field commission_percentage |

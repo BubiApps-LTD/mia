@@ -51,7 +51,15 @@ EXPORT = {
     "export_access_id": "AKIAFAKEFAKE",
     "export_secret": "fake-secret",
 }
-NEVER = {"webhook_events", "subscriptions", "purchases", "customer_attributes", "products"}
+NEVER = {
+    "webhook_events",
+    "subscriptions",
+    "purchases",
+    "customer_attributes",
+    "products",
+    "subscription_transactions",
+    "customer_events",
+}
 
 
 @pytest.fixture
@@ -149,14 +157,22 @@ def test_revenuecat_reasons_read_field_names_only() -> None:
     with_export = ConnectionFacts(CONNECTION, frozenset(EXPORT))
     unknown = ConnectionFacts(CONNECTION)
     assert not_plannable(rc, "transactions", key_only) == (
-        "no export bucket is configured; the nightly customers scan reads the purchases"
+        "transactions come from the nightly REST read; an export bucket adds renewal_number, refunded_at, "
+        "offer and tax columns"
     )
     assert not_plannable(rc, "transactions", with_export) is None
     assert not_plannable(rc, "transactions", unknown) is None
     assert "webhook" in (not_plannable(rc, "webhook_events", key_only) or "")
     hooked = ConnectionFacts(CONNECTION, frozenset({*KEY, "webhook_authorization"}))
     assert "webhook route" in (not_plannable(rc, "webhook_events", hooked) or "")
-    for stream in ("subscriptions", "purchases", "customer_attributes", "products"):
+    for stream in (
+        "subscriptions",
+        "purchases",
+        "customer_attributes",
+        "products",
+        "subscription_transactions",
+        "customer_events",
+    ):
         assert not_plannable(rc, stream, key_only) == "written by the nightly customers scan"
     for stream in ("customers", "charts", "offerings"):
         assert not_plannable(rc, stream, key_only) is None
@@ -212,7 +228,8 @@ def test_the_panel_says_not_scheduled_and_sync_now_skips_those_streams(client: T
     detail = _detail(client)
     reasons = {s["name"]: s["not_scheduled"] for s in detail["streams"]}
     assert reasons["transactions"] == (
-        "no export bucket is configured; the nightly customers scan reads the purchases"
+        "transactions come from the nightly REST read; an export bucket adds renewal_number, refunded_at, "
+        "offer and tax columns"
     )
     assert reasons["customers"] is None
     assert {name for name, reason in reasons.items() if reason is not None} == NEVER | {"transactions"}

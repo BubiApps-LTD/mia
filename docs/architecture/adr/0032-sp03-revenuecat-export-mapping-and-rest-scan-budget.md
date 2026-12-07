@@ -1,6 +1,6 @@
 # ADR-0032: SP-03 result — RevenueCat export mapping from the docs, the full nightly REST scan does not fit a large project
 
-> Last updated: 2026-11-04 — P4.01 · Status: Accepted · Spike SP-03 ([spikes](../../reference/spikes.md)); amends the REST path of [revenuecat](../../connectors/revenuecat.md)
+> Last updated: 2026-12-07 — P14.11 (amendment); 2026-11-04 — P4.01 · Status: Accepted · Spike SP-03 ([spikes](../../reference/spikes.md)); amends the REST path of [revenuecat](../../connectors/revenuecat.md)
 
 ## Context
 SP-03 asked two things before the pilot: how the Scheduled Data Exports **Transactions** columns map to `core.transactions`, `core.customer_attributes` and the attribution fields, and how long the nightly REST customer scan takes at 10k, 100k and 1M customers. Success criterion: mapping table complete, 100k customers in under 6 hours. Fallback named by the blueprint: REST for the fields the export lacks, the webhook path for large projects.
@@ -40,6 +40,11 @@ The criterion **fails**: 100k customers need 10.5 h even at the rate limit, and 
   - the customer list is still read every night (20 min for 196k customers), and the per-customer reads go to new customers, customers whose `last_seen_at` moved since the last complete read, and a rolling slice so every customer is re-read within a bounded number of days; the streams' replacement rule changes from one project-wide snapshot to the newest complete read per customer, declared and tested like every rule (V-02);
   - status changes between those reads come from the export (transactions) and the webhook path (subscription events); the panel shows the estimated duration and recommends both for a large project.
 - The attribution question stays open on a real export: the pilot project sends no attribution attributes to RevenueCat in the sample, and it has no export bucket. P4.14 records the answer on the first project that has both.
+
+## Amendment (P14.11)
+The current API v2 reference serves per-renewal transactions (`GET /projects/{id}/subscriptions/{subscription_id}/transactions`, App Store and Play Store only, `customer_information:subscriptions:read`) and each customer's event history (`GET /projects/{id}/customers/{customer_id}/events`, `customer_information:customers:read`); the 2026-11 assumption that REST cannot give transactions no longer holds. The nightly read now asks, per customer, for its events (a fourth request) and, per App Store or Play Store subscription, for its transactions (one more request each), into the per-customer streams `subscription_transactions` and `customer_events` (`replace_scope [account, customer_id]`, marker rows as before). `core.transactions` takes the REST subscription transactions (store transaction id, local and USD amounts, store, country, product and day of the parent subscription) while the project has no export files, and `core.revenue_events` gets a `rest` feed. So the **Scheduled Data Export becomes optional** for small and medium projects: it adds `renewal_number`, `refunded_at`, offers and tax rates, and it is still the advice for a project whose scan is bounded. Web-store subscriptions (Stripe, RevenueCat Billing, Paddle) have no transactions endpoint and stay in `total_revenue_in_usd` and the Charts.
+
+The budget model becomes `ceil(n/100) + 4n + s + 2` requests (`s` = the App Store and Play Store subscriptions of the last reads): the full-scan limit at 8 a second falls from about 57,400 to about 43,100 customers, 100k customers take 13.9 h instead of 10.5 h, and 1,000,000 customers leave 40,699 reads a night (refresh bound 25 days instead of 19). A bounded night takes the `s` transactions requests off its budget before the per-customer reads are counted.
 
 ## Alternatives
 - **Full scan, only faster:** at the rate limit 100k customers take 10.5 h and 1M take 4.4 days; the limit is RevenueCat's, so no concurrency fixes it.

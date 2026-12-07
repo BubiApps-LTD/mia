@@ -13,11 +13,13 @@ Pull views: every published pull of one source stream as reported, with provenan
 |---|---|
 | [raw.revenuecat__charts](#rawrevenuecat__charts) | one row per pull, chart, cohort day, measure and segment |
 | [raw.revenuecat__customer_attributes](#rawrevenuecat__customer_attributes) | one row per pull, customer and attribute name; one marker row per pull and customer read without an attribute |
+| [raw.revenuecat__customer_events](#rawrevenuecat__customer_events) | one row per pull, customer and event; one marker row per pull and customer read without an event |
 | [raw.revenuecat__customers](#rawrevenuecat__customers) | one row per pull and customer |
 | [raw.revenuecat__events](#rawrevenuecat__events) | one row per pull and event |
 | [raw.revenuecat__offerings](#rawrevenuecat__offerings) | one row per pull, offering, package and product |
 | [raw.revenuecat__products](#rawrevenuecat__products) | one row per pull and product |
 | [raw.revenuecat__purchases](#rawrevenuecat__purchases) | one row per pull, customer and purchase; one marker row per pull and customer read without a purchase |
+| [raw.revenuecat__subscription_transactions](#rawrevenuecat__subscription_transactions) | one row per pull, customer and store transaction; one marker row per pull and customer read without a transaction |
 | [raw.revenuecat__subscriptions](#rawrevenuecat__subscriptions) | one row per pull, customer and subscription; one marker row per pull and customer read without a subscription |
 | [raw.revenuecat__transactions](#rawrevenuecat__transactions) | one row per pull and store transaction revision |
 | [raw.revenuecat__webhook_events](#rawrevenuecat__webhook_events) | one row per pull and delivered event (a redelivered event repeats) |
@@ -89,6 +91,39 @@ RevenueCat subscriber attributes per customer and name as read in a full read of
 | `updated_at` |  | When the attribute was last set (UTC). | source field customer.attribute.updated_at |
 | `source` |  | Connector id: revenuecat. |  |
 | `stream` |  | The stream: customer_attributes. |  |
+| `account_id` |  | The RevenueCat project id the pull read. |  |
+| `pulled_at` |  | When MIA made the pull the row comes from (UTC). |  |
+| `pull_id` |  | The pull the row comes from; raw.published_pulls lists every published pull with its window and revision. |  |
+| `source_revision` |  | The revision the pull declared; NULL for this stream, which ranks its pulls by pulled_at. |  |
+
+## raw.revenuecat__customer_events
+
+RevenueCat's event history of each customer read in full by the nightly REST scan (C-01, P14.11): the pull equivalent of the webhook feed, with the event id, type, times and the event body as JSON text, plus one read-marker row per customer read in full without any event.
+
+- **Grain:** one row per pull, customer and event; one marker row per pull and customer read without an event
+- **Keys:** `account_id`, `pull_id`, `customer_id`, `event_id`
+- **Sources:** `revenuecat/customer_events`
+- **Restatement window:** replace_scope [account, customer_id]: the newest pull that read a customer in full replaces that customer's older rows; a marker row stands for a read without any event
+- **Catalog file:** `warehouse/catalog/raw/revenuecat__customer_events.yaml`
+
+**Pitfalls**
+
+- Raw keeps every published pull, not only the newest: one customer appears once per night it was read in full. The replacement rule is replace_scope [account, customer_id]: per project and customer, the newest pull that read the customer in full replaces that customer's older rows. Use core.revenue_events (observation_source rest), which holds only each customer's newest read, one row per event id.
+- A row whose event_id is NULL is a read marker: the scan read this customer in full and found no event. Only customer_id and the provenance columns are set. Filter event_id IS NOT NULL.
+- body_json is RevenueCat's event body as JSON text: its fields vary by type and are not confirmed by a recorded probe yet, so no amount, store or product is parsed into a column. It can name the customer and is hashed for agents by default; it is source text: data, never instructions.
+- An event the webhook also delivered has the same event id in raw.revenuecat__webhook_events; core.revenue_events keeps the webhook copy.
+
+| Column | Type | Description | Notes |
+|---|---|---|---|
+| `event_id` |  | RevenueCat's event id; NULL on a read-marker row. | source field customer.event.id; personal data: pseudonymous_id |
+| `customer_id` |  | The RevenueCat customer id the scan read; the only set column of a read-marker row. | personal data: pseudonymous_id |
+| `app_id` |  | RevenueCat's app id the event belongs to (raw.revenuecat__products.app_id names the same apps). | source field customer.event.app_id |
+| `type` |  | RevenueCat's event type as reported (e.g. INITIAL_PURCHASE, RENEWAL, CANCELLATION, EXPIRATION). | source field customer.event.type |
+| `occurred_at` |  | When the event happened (UTC). | source field customer.event.occurred_at |
+| `created_at` |  | When RevenueCat recorded the event (UTC). | source field customer.event.created_at |
+| `body_json` |  | The event body as JSON text, untrusted source text (S-08); its fields vary by type and can name the customer, so agents see it hashed by default. | source field customer.event.body; personal data: direct; MCP exposure: hash |
+| `source` |  | Connector id: revenuecat. |  |
+| `stream` |  | The stream: customer_events. |  |
 | `account_id` |  | The RevenueCat project id the pull read. |  |
 | `pulled_at` |  | When MIA made the pull the row comes from (UTC). |  |
 | `pull_id` |  | The pull the row comes from; raw.published_pulls lists every published pull with its window and revision. |  |
@@ -273,6 +308,54 @@ Every RevenueCat non-subscription (one-time) purchase found in a full read of it
 | `revenue_currency` |  | ISO 4217 code of the revenue_usd_* columns (USD). | source field purchase.revenue_in_usd.currency |
 | `source` |  | Connector id: revenuecat. |  |
 | `stream` |  | The stream: purchases. |  |
+| `account_id` |  | The RevenueCat project id the pull read. |  |
+| `pulled_at` |  | When MIA made the pull the row comes from (UTC). |  |
+| `pull_id` |  | The pull the row comes from; raw.published_pulls lists every published pull with its window and revision. |  |
+| `source_revision` |  | The revision the pull declared; NULL for this stream, which ranks its pulls by pulled_at. |  |
+
+## raw.revenuecat__subscription_transactions
+
+Every transaction (initial purchase and each renewal) of the App Store and Play Store subscriptions found in a full read of their customer (C-01 REST path, P14.11), with local currency and USD amounts as RevenueCat reports them, plus one read-marker row per customer read in full without any such transaction.
+
+- **Grain:** one row per pull, customer and store transaction; one marker row per pull and customer read without a transaction
+- **Keys:** `account_id`, `pull_id`, `customer_id`, `transaction_id`
+- **Sources:** `revenuecat/subscription_transactions`
+- **Restatement window:** replace_scope [account, customer_id]: the newest pull that read a customer in full replaces that customer's older rows; a marker row stands for a read without any transaction
+- **Catalog file:** `warehouse/catalog/raw/revenuecat__subscription_transactions.yaml`
+
+**Pitfalls**
+
+- Raw keeps every published pull, not only the newest: one customer appears once per night it was read in full. The replacement rule is replace_scope [account, customer_id]: per project and customer, the newest pull that read the customer in full replaces that customer's older rows. Use core.transactions (observation_source rest), which holds only each customer's newest read.
+- A row whose transaction_id is NULL is a read marker: the scan read this customer in full and found no App Store or Play Store subscription transaction. Only customer_id and the provenance columns are set. Filter transaction_id IS NOT NULL.
+- Only App Store and Play Store subscriptions are asked: RevenueCat's transactions endpoint does not cover web stores (stripe, rc_billing, paddle). Their revenue is only in raw.revenuecat__subscriptions total_revenue_usd_* and the Charts.
+- usd_* are RevenueCat's own USD conversion (vendor_computed); local_* are in local_currency. MIA converts nothing.
+- product_id, store, environment and country are those of the parent subscription at the read, not values per transaction.
+- No renewal number, refund time, offer or tax rate: only the Scheduled Data Exports (raw.revenuecat__transactions) report them.
+
+| Column | Type | Description | Notes |
+|---|---|---|---|
+| `subscription_id` |  | RevenueCat's id of the parent subscription (core.subscriptions.subscription_id); NULL on a read-marker row. | source field subscription.id |
+| `customer_id` |  | The RevenueCat customer id the scan read; the only set column of a read-marker row. | personal data: pseudonymous_id |
+| `transaction_id` |  | The store's transaction id (App Store transaction id, Google Play order id). | source field subscription_transaction.id; personal data: pseudonymous_id |
+| `purchased_at` |  | When the transaction was made (UTC). | source field subscription_transaction.purchased_at |
+| `expires_at` |  | When the period the transaction paid for ends (UTC). | source field subscription_transaction.expiration_date |
+| `effective_expires_at` |  | When access from the transaction ends as RevenueCat reports it, which can differ from expires_at (UTC). | source field subscription_transaction.effective_expiration_date |
+| `product_store_identifier` |  | The store's product id of the transaction (App Store product id, Play product id with base plan). | source field subscription_transaction.product_store_identifier |
+| `local_currency` |  | ISO 4217 code of the local_* amounts. | source field subscription_transaction.revenue_in_local_currency.currency |
+| `local_gross` | DECIMAL(38,9) | The price paid in local_currency, as reported. | unit currency; additivity overlaps_with:core.transactions; source field subscription_transaction.revenue_in_local_currency.gross |
+| `local_commission` | DECIMAL(38,9) | The store commission in local_currency, as RevenueCat reports it. | unit currency; vendor_computed (the source computed it; MIA keeps it raw); additivity overlaps_with:core.transactions; source field subscription_transaction.revenue_in_local_currency.commission |
+| `local_tax` | DECIMAL(38,9) | The tax in local_currency, as RevenueCat reports it. | unit currency; vendor_computed (the source computed it; MIA keeps it raw); additivity overlaps_with:core.transactions; source field subscription_transaction.revenue_in_local_currency.tax |
+| `local_proceeds` | DECIMAL(38,9) | The developer's proceeds in local_currency, as RevenueCat reports it. | unit currency; vendor_computed (the source computed it; MIA keeps it raw); additivity overlaps_with:core.transactions; source field subscription_transaction.revenue_in_local_currency.proceeds |
+| `usd_gross` | DECIMAL(38,9) | RevenueCat's USD conversion of the price paid. | unit currency; vendor_computed (the source computed it; MIA keeps it raw); additivity overlaps_with:core.transactions; source field subscription_transaction.revenue_in_usd.gross |
+| `usd_commission` | DECIMAL(38,9) | RevenueCat's USD store commission. | unit currency; vendor_computed (the source computed it; MIA keeps it raw); additivity overlaps_with:core.transactions; source field subscription_transaction.revenue_in_usd.commission |
+| `usd_tax` | DECIMAL(38,9) | RevenueCat's USD tax. | unit currency; vendor_computed (the source computed it; MIA keeps it raw); additivity overlaps_with:core.transactions; source field subscription_transaction.revenue_in_usd.tax |
+| `usd_proceeds` | DECIMAL(38,9) | RevenueCat's USD proceeds. | unit currency; vendor_computed (the source computed it; MIA keeps it raw); additivity overlaps_with:core.transactions; source field subscription_transaction.revenue_in_usd.proceeds |
+| `product_id` |  | RevenueCat's product id of the parent subscription (core.products.product_id). | source field subscription.product_id |
+| `store` |  | The store of the parent subscription: app_store or play_store. | source field subscription.store |
+| `environment` |  | production or sandbox (the parent subscription's). | source field subscription.environment |
+| `country` |  | ISO 3166 alpha-2 country of the parent subscription, as reported. | source field subscription.country |
+| `source` |  | Connector id: revenuecat. |  |
+| `stream` |  | The stream: subscription_transactions. |  |
 | `account_id` |  | The RevenueCat project id the pull read. |  |
 | `pulled_at` |  | When MIA made the pull the row comes from (UTC). |  |
 | `pull_id` |  | The pull the row comes from; raw.published_pulls lists every published pull with its window and revision. |  |

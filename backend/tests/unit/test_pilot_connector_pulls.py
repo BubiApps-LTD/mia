@@ -140,9 +140,10 @@ async def test_revenuecat_pulls_its_bound_project(
     pulls = _pulls(engine, lake, shipped, RC_CREDENTIAL, FakeRevenueCatApi())
     await _pull_every_stream(pulls, shipped, "conn-rc")
     pulled = _pulled(lake, "revenuecat")
-    # the customers scan wrote all five scan streams once; charts and offerings read the bound project
+    # the customers scan wrote all seven scan streams once; charts and offerings read the bound project
     assert set(pulled) == {
-        "customers", "subscriptions", "purchases", "customer_attributes", "products", "charts", "offerings",
+        "customers", "subscriptions", "purchases", "customer_attributes", "products",
+        "subscription_transactions", "customer_events", "charts", "offerings",
     }  # fmt: skip
     assert set().union(*pulled.values()) == {RC_PROJECT}
     assert sum(1 for r in LakeIndex.read(lake).pulls if r.stream == "subscriptions") == 1

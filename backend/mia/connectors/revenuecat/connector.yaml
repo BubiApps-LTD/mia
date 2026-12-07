@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # C-01 RevenueCat (docs/connectors/revenuecat.md): a nightly customer scan of one project (REST; bounded above
-# a 6-hour estimate, P4.21), the
+# a 6-hour estimate, P4.21; with subscription transactions and customer events since P14.11), the
 # Scheduled Data Exports bucket (transactions), optional Charts, optional webhooks and the daily offerings
 # snapshot (P7.13).
 id: revenuecat
@@ -106,11 +106,12 @@ streams:
       publication_lag_days: 0
     retention_window_days: null
     caveats: >-
-      The whole customer list every night (no updated-since filter), with three requests per customer for
-      the details at up to 480 requests a minute (about 1 hour per 10,000 customers). Above a 6-hour
-      estimate (about 57,000 customers) the details are read only for new, recently seen and a rolling
+      The whole customer list every night (no updated-since filter), with four requests per customer for
+      the details (subscriptions, purchases, attributes, events) plus one per App Store or Play Store
+      subscription (its transactions) at up to 480 requests a minute (about 1.4 hours per 10,000 customers).
+      Above a 6-hour estimate (about 43,000 customers) the details are read only for new, recently seen and a rolling
       slice of customers, so every customer is re-read within max(14, customers / nightly read limit) days
-      (19 days at 1,000,000 customers; the connection test states the project's bound) while new and
+      (25 days at 1,000,000 customers; the connection test states the project's bound) while new and
       recently seen customers fit; details_read marks the customers read in full that night. Use the Scheduled Data Exports and webhook paths for the changes in between.
   - name: subscriptions
     cursor: full_snapshot
@@ -129,7 +130,7 @@ streams:
     retention_window_days: null
     caveats: >-
       Current state of every subscription as of its customer's last complete read (every night, or within
-      the refresh bound of a bounded scan of a large project: at least 14 days, 19 at 1,000,000 customers). total_revenue_in_usd is
+      the refresh bound of a bounded scan of a large project: at least 14 days, 25 at 1,000,000 customers). total_revenue_in_usd is
       RevenueCat's own USD figure.
   - name: purchases
     cursor: full_snapshot
@@ -148,7 +149,8 @@ streams:
     retention_window_days: null
     caveats: >-
       Non-subscription purchases as of the customer's last complete read; revenue_in_usd is RevenueCat's own USD
-      figure. Store transactions with local prices come from the export path (P4.04).
+      figure. Subscription renewals come from subscription_transactions (P14.11); the export path (P4.04) adds
+      renewal numbers, refunds, offers and tax columns.
   - name: customer_attributes
     cursor: full_snapshot
     max_window_days: 1
@@ -183,6 +185,48 @@ streams:
     retention_window_days: null
     caveats: >-
       RevenueCat's product catalog with the store of each product's app. Prices are not part of it.
+  - name: subscription_transactions
+    cursor: full_snapshot
+    max_window_days: 1
+    backfill_depth_days: 0
+    restatement_days: 0
+    replacement:
+      # per customer: the newest pull that read the customer in full (a marker row stands for a customer
+      # read without any transaction); a failed read publishes nothing for that customer (P14.11)
+      mode: replace_scope
+      scope: [account, customer_id]
+    schedule:
+      every: 1d
+      min_every: 1d
+      publication_lag_days: 0
+    retention_window_days: null
+    caveats: >-
+      Every transaction (initial purchase and each renewal) of the customer's App Store and Play Store
+      subscriptions as of the customer's last complete read, with the store's transaction id, local
+      currency amounts and RevenueCat's own USD conversion (vendor_computed). Subscriptions of other stores
+      (Stripe, RevenueCat Billing, Paddle) have no transactions endpoint: their revenue is only in the
+      subscription's total_revenue_in_usd and the Charts. No renewal number, refund time, offer or tax rate:
+      those come only from the Scheduled Data Exports.
+  - name: customer_events
+    cursor: full_snapshot
+    max_window_days: 1
+    backfill_depth_days: 0
+    restatement_days: 0
+    replacement:
+      # per customer: the newest pull that read the customer in full (a marker row stands for a customer
+      # read without any event); a failed read publishes nothing for that customer (P14.11)
+      mode: replace_scope
+      scope: [account, customer_id]
+    schedule:
+      every: 1d
+      min_every: 1d
+      publication_lag_days: 0
+    retention_window_days: null
+    caveats: >-
+      RevenueCat's event history of the customer (the pull equivalent of the webhook feed) as of its last
+      complete read: id, type, times and the event body as JSON text. The body's fields vary by event type
+      and are not parsed into columns until a recorded probe confirms them; the body is source text, never
+      instructions.
   - name: transactions
     cursor: file_listing
     max_window_days: 1

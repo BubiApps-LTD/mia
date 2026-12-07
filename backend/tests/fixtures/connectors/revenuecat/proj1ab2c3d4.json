@@ -625,6 +625,28 @@
      "Authorization": "[REDACTED]"
     },
     "method": "GET",
+    "url": "https://api.revenuecat.com/v2/projects/proj1ab2c3d4/customers/rc-user-003/events?limit=100"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json"
+    },
+    "json": {
+     "items": [],
+     "next_page": null,
+     "object": "list",
+     "url": "/v2/projects/proj1ab2c3d4/customers/rc-user-003/events"
+    },
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "[REDACTED]"
+    },
+    "method": "GET",
     "url": "https://api.revenuecat.com/v2/projects/proj1ab2c3d4/customers/rc-user-001/attributes?starting_after=%24keyword&limit=2"
    },
    "response": {
@@ -730,6 +752,41 @@
      "Authorization": "[REDACTED]"
     },
     "method": "GET",
+    "url": "https://api.revenuecat.com/v2/projects/proj1ab2c3d4/customers/rc-user-002/events?limit=100"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json"
+    },
+    "json": {
+     "items": [
+      {
+       "app_id": "app5e6f7g8",
+       "body": {
+        "app_user_id": "pii:c8c58350bf64",
+        "expiration_reason": "UNSUBSCRIBE"
+       },
+       "created_at": 1767510001500,
+       "id": "rcevt-0201",
+       "object": "customer.event",
+       "occurred_at": 1767510000000,
+       "type": "EXPIRATION"
+      }
+     ],
+     "next_page": null,
+     "object": "list",
+     "url": "/v2/projects/proj1ab2c3d4/customers/rc-user-002/events"
+    },
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "[REDACTED]"
+    },
+    "method": "GET",
     "url": "https://api.revenuecat.com/v2/projects/proj1ab2c3d4/customers/rc-user-001/attributes?starting_after=%24appleAdsAdId&limit=2"
    },
    "response": {
@@ -754,6 +811,51 @@
      "next_page": "/v2/projects/proj1ab2c3d4/customers/rc-user-001/attributes?starting_after=$appleAdsCountryOrRegion&limit=2",
      "object": "list",
      "url": "/v2/projects/proj1ab2c3d4/customers/rc-user-001/attributes"
+    },
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "[REDACTED]"
+    },
+    "method": "GET",
+    "url": "https://api.revenuecat.com/v2/projects/proj1ab2c3d4/subscriptions/sub6f7g8h9i0j/transactions?limit=100&sort=purchased_at"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json"
+    },
+    "json": {
+     "items": [
+      {
+       "effective_expiration_date": 1767510000000,
+       "expiration_date": 1767510000000,
+       "id": "GPA.3345-1234-5678-90123",
+       "object": "subscription_transaction",
+       "product_store_identifier": "mw_premium_annual:base",
+       "purchased_at": 1763103600000,
+       "revenue_in_local_currency": {
+        "commission": 135.0,
+        "currency": "TRY",
+        "gross": 899.99,
+        "proceeds": 614.96,
+        "tax": 150.03
+       },
+       "revenue_in_usd": {
+        "commission": 4.5,
+        "currency": "USD",
+        "gross": 29.99,
+        "proceeds": 20.09,
+        "tax": 5.4
+       }
+      }
+     ],
+     "next_page": null,
+     "object": "list",
+     "url": "/v2/projects/proj1ab2c3d4/subscriptions/sub6f7g8h9i0j/transactions"
     },
     "status": 200
    }
@@ -824,6 +926,123 @@
      "next_page": null,
      "object": "list",
      "url": "/v2/projects/proj1ab2c3d4/customers/rc-user-001/attributes"
+    },
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "[REDACTED]"
+    },
+    "method": "GET",
+    "url": "https://api.revenuecat.com/v2/projects/proj1ab2c3d4/customers/rc-user-001/events?limit=100"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json"
+    },
+    "json": {
+     "items": [
+      {
+       "app_id": "app1a2b3c4",
+       "body": {
+        "app_user_id": "pii:ec3c975ac953",
+        "period_type": "TRIAL",
+        "transaction_id": "2000000845123456"
+       },
+       "created_at": 1767340801500,
+       "id": "whevt-0001",
+       "object": "customer.event",
+       "occurred_at": 1767340800000,
+       "type": "INITIAL_PURCHASE"
+      },
+      {
+       "app_id": "app1a2b3c4",
+       "body": {
+        "app_user_id": "pii:ec3c975ac953",
+        "is_trial_conversion": true,
+        "period_type": "NORMAL",
+        "transaction_id": "2000000845123457"
+       },
+       "created_at": 1767945601500,
+       "id": "rcevt-0101",
+       "object": "customer.event",
+       "occurred_at": 1767945600000,
+       "type": "RENEWAL"
+      }
+     ],
+     "next_page": null,
+     "object": "list",
+     "url": "/v2/projects/proj1ab2c3d4/customers/rc-user-001/events"
+    },
+    "status": 200
+   }
+  },
+  {
+   "request": {
+    "headers": {
+     "Accept": "application/json",
+     "Authorization": "[REDACTED]"
+    },
+    "method": "GET",
+    "url": "https://api.revenuecat.com/v2/projects/proj1ab2c3d4/subscriptions/sub1ab2c3d4e5/transactions?limit=100&sort=purchased_at"
+   },
+   "response": {
+    "headers": {
+     "Content-Type": "application/json"
+    },
+    "json": {
+     "items": [
+      {
+       "effective_expiration_date": 1767945600000,
+       "expiration_date": 1767945600000,
+       "id": "2000000845123456",
+       "object": "subscription_transaction",
+       "product_store_identifier": "mw_premium_monthly",
+       "purchased_at": 1767340800000,
+       "revenue_in_local_currency": {
+        "commission": 0.0,
+        "currency": "USD",
+        "gross": 0.0,
+        "proceeds": 0.0,
+        "tax": 0.0
+       },
+       "revenue_in_usd": {
+        "commission": 0.0,
+        "currency": "USD",
+        "gross": 0.0,
+        "proceeds": 0.0,
+        "tax": 0.0
+       }
+      },
+      {
+       "effective_expiration_date": 1770624000000,
+       "expiration_date": 1770624000000,
+       "id": "2000000845123457",
+       "object": "subscription_transaction",
+       "product_store_identifier": "mw_premium_monthly",
+       "purchased_at": 1767945600000,
+       "revenue_in_local_currency": {
+        "commission": 1.5,
+        "currency": "USD",
+        "gross": 9.99,
+        "proceeds": 7.74,
+        "tax": 0.75
+       },
+       "revenue_in_usd": {
+        "commission": 1.5,
+        "currency": "USD",
+        "gross": 9.99,
+        "proceeds": 7.74,
+        "tax": 0.75
+       }
+      }
+     ],
+     "next_page": null,
+     "object": "list",
+     "url": "/v2/projects/proj1ab2c3d4/subscriptions/sub1ab2c3d4e5/transactions"
     },
     "status": 200
    }

@@ -138,9 +138,25 @@ def test_revenuecat_account_fixture_keeps_customer_ids_only_as_pseudonyms() -> N
             assert re.search(r"starting_after=pii:[0-9a-f]{12}", following)
 
 
+class _BeforeRestTransactions:
+    """The P4.14 recording predates the event and transaction reads of P14.11: those two endpoints answer
+    an empty list until the owner records the account again (``mia dev record revenuecat --probe``); every
+    other request must still be in the recording."""
+
+    def __init__(self, replay: ReplayTransport) -> None:
+        self.replay = replay
+
+    async def __call__(self, request: Request) -> Response:
+        path = urlsplit(request.url).path
+        if path.endswith(("/events", "/transactions")):
+            body: dict[str, Any] = {"object": "list", "items": [], "next_page": None, "url": path}
+            return Response(200, json.dumps(body).encode(), {"Content-Type": "application/json"})
+        return await self.replay(request)
+
+
 async def test_revenuecat_account_fixture_replays_through_the_live_probe() -> None:
     connector = RevenueCatConnector({"secret_key": "sk_replay_only"})
-    replay = ReplayTransport(_account(RC_FIXTURE))
+    replay = _BeforeRestTransactions(ReplayTransport(_account(RC_FIXTURE)))
     rows = await connector.live_probe(make_client(connector.egress_domains, replay), *WINDOW)
     streams = {key.split(":", 1)[0] for _day, key in rows}
     assert {"customers", "products"} <= streams

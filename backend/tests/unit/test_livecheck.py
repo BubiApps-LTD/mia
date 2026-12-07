@@ -263,7 +263,9 @@ async def test_revenuecat_live_check_does_not_scan_every_customer(monkeypatch: p
     assert customer_calls, "the first customer's subscriptions, purchases and attributes are read"
     assert all("contract-user-0" in u for u in customer_calls), customer_calls
     assert not any("starting_after" in u for u in api.seen), "no list is followed past its first page"
-    assert len(api.seen) <= 1 + 6 * len(world)
+    # per project: customers, apps, products, the first customer's four lists (P14.11: events) and the
+    # transactions of its first App Store or Play Store subscription
+    assert len(api.seen) <= 1 + 8 * len(world)
 
 
 def test_cli_reports_a_connector_whose_environment_is_invalid(

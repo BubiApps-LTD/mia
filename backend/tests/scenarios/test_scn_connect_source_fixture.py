@@ -269,7 +269,8 @@ async def test_scn_connect_source_fixture_revenuecat(data_dir: Path) -> None:
     replay = ReplayTransport(load_fixture(RC_FIXTURE))
     first = await connector.pull_to_lake(make_client(connector.egress_domains, replay), writer, RC_PROJECT)
     assert [(r.stream, r.status) for r in first] == [(s, "written") for s in (
-        "customers", "subscriptions", "purchases", "customer_attributes", "products")]  # fmt: skip
+        "customers", "subscriptions", "purchases", "customer_attributes", "products",
+        "subscription_transactions", "customer_events")]  # fmt: skip
     assert rc_build(data_dir) == {
         "core.customers": 3,
         "core.subscriptions": 2,
@@ -278,11 +279,31 @@ async def test_scn_connect_source_fixture_revenuecat(data_dir: Path) -> None:
         "link.attribution_claims": 2,
     }
     with duckdb.connect(str(data_dir / "mia.duckdb"), read_only=True) as conn:
-        # no export files: the scan's non-subscription purchase is the project's transaction
+        # no export files: the scan's non-subscription purchase and the App Store and Play Store subscription
+        # transactions (P14.11) are the project's transactions
         assert conn.execute(
-            "SELECT observation_source, transaction_id, store_transaction_id, CAST(price_usd AS VARCHAR), "
-            "project_id FROM core.transactions"
-        ).fetchall() == [("rest", "purc1a2b3c4d5e", "2000000845999999", "49.990000000", "prj-weather")]
+            "SELECT observation_source, transaction_id, store_transaction_id, CAST(price AS VARCHAR), "
+            "currency, CAST(price_usd AS VARCHAR), store, country, project_id FROM core.transactions "
+            "ORDER BY transaction_id"
+        ).fetchall() == [
+            ("rest", "2000000845123456", "2000000845123456", "0.000000000", "USD", "0.000000000", "app_store",
+             "US", "prj-weather"),
+            ("rest", "2000000845123457", "2000000845123457", "9.990000000", "USD", "9.990000000", "app_store",
+             "US", "prj-weather"),
+            ("rest", "GPA.3345-1234-5678-90123", "GPA.3345-1234-5678-90123", "899.990000000", "TRY",
+             "29.990000000", "play_store", "TR", "prj-weather"),
+            ("rest", "purc1a2b3c4d5e", "2000000845999999", None, None, "49.990000000", "app_store", "DE",
+             "prj-weather"),
+        ]  # fmt: skip
+        # the customer event history: one row per event id (P14.11)
+        assert conn.execute(
+            "SELECT event_id, event_type, raw_event_type, user_key FROM core.revenue_events "
+            "WHERE observation_source = 'rest' ORDER BY event_id"
+        ).fetchall() == [
+            ("rcevt-0101", "trial_convert", "RENEWAL", "rc-user-001"),
+            ("rcevt-0201", "expiration", "EXPIRATION", "rc-user-002"),
+            ("whevt-0001", "trial_start", "INITIAL_PURCHASE", "rc-user-001"),
+        ]
 
     golden = json.loads(RC_GOLDEN.read_text(encoding="utf-8"))
     target = data_dir / "mia.duckdb"
@@ -364,6 +385,24 @@ async def test_scn_connect_source_fixture_revenuecat(data_dir: Path) -> None:
         assert "@" not in hashed
         other = compile_query("SELECT count(*) FROM core.customers", Scope("prj-other"), relations, policy)
         assert conn.execute(other.sql).fetchall() == [(0,)]
+        # the REST subscription transactions and customer events too, raw and core (P14.11)
+        for table in (
+            "core.transactions",
+            "core.revenue_events",
+            "link.transaction_xref",
+            "raw.revenuecat__subscription_transactions",
+            "raw.revenuecat__customer_events",
+        ):
+            count = f"SELECT count(*) FROM {table}"  # noqa: S608 - a fixed table name
+            assert (
+                conn.execute(compile_query(count, Scope("prj-weather"), relations, policy).sql).fetchall()[0][
+                    0
+                ]
+                > 0
+            ), table
+            assert conn.execute(
+                compile_query(count, Scope("prj-other"), relations, policy).sql
+            ).fetchall() == [(0,)], table
 
     # the same scan again: no new file, the same rows (T-02, V-08)
     files = sorted((data_dir / "lake").rglob("*.parquet"))
@@ -393,7 +432,7 @@ async def test_scn_connect_source_fixture_revenuecat(data_dir: Path) -> None:
     )
     # every stream is empty now; the previous purchases pull held marker rows of the two customers read
     # without a purchase (P4.21), so this one is a new, empty pull too
-    assert [r.status for r in records] == ["empty", "empty", "empty", "empty", "empty"]
+    assert [r.status for r in records] == ["empty"] * 7
     assert rc_build(data_dir) == dict.fromkeys(RC_TABLES, 0)
 
 
@@ -464,6 +503,8 @@ async def test_scn_connect_source_fixture_revenuecat_export_webhook_charts(data_
             ("export", "export:GPA.3345-1234-5678-90123:purchase", "initial_purchase", None, "899.990000000",
              "purchase_price"),
             ("export", "export:2000000845123456:purchase", "trial_start", None, ZERO, "purchase_price"),
+            # the REST event history adds the events neither the webhook nor the export has (P14.11)
+            ("rest", "rcevt-0201", "expiration", "EXPIRATION", None, "as_reported"),
             ("webhook", "whevt-0003", "expiration", "EXPIRATION", None, "signed_price"),
             ("export", "export:2000000845123457:purchase", "trial_convert", None, "9.990000000",
              "purchase_price"),
@@ -479,12 +520,20 @@ async def test_scn_connect_source_fixture_revenuecat_export_webhook_charts(data_
             "ORDER BY store_transaction_id, copy_source, copy_id"
         ).fetchall() == [
             ("revenuecat_export", "2000000845123456", "2000000845123456", "matched"),
+            ("revenuecat_rest_subscription_transaction", "2000000845123456", "2000000845123456", "matched"),
             ("revenuecat_webhook", "whevt-0001", "2000000845123456", "matched"),
-            ("revenuecat_export", "2000000845123457", "2000000845123457", "single"),
+            ("revenuecat_export", "2000000845123457", "2000000845123457", "matched"),
+            ("revenuecat_rest_subscription_transaction", "2000000845123457", "2000000845123457", "matched"),
             ("revenuecat_webhook", "whevt-0004", "2000000845123458", "single"),
             ("revenuecat_export", "2000000845999999", "2000000845999999", "matched"),
             ("revenuecat_rest_purchase", "purc1a2b3c4d5e", "2000000845999999", "matched"),
             ("revenuecat_export", "GPA.3345-1234-5678-90123", "GPA.3345-1234-5678-90123", "matched"),
+            (
+                "revenuecat_rest_subscription_transaction",
+                "GPA.3345-1234-5678-90123",
+                "GPA.3345-1234-5678-90123",
+                "matched",
+            ),
             ("revenuecat_webhook", "whevt-0002", "GPA.3345-1234-5678-90123", "matched"),
             ("revenuecat_webhook", "whevt-0003", "GPA.3345-1234-5678-90123", "matched"),
         ]
