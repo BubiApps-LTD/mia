@@ -5033,6 +5033,10 @@
             "title": "Source",
             "type": "string"
           },
+          "syncs": {
+            "title": "Syncs",
+            "type": "boolean"
+          },
           "verification": {
             "enum": [
               "account",
@@ -5054,7 +5058,8 @@
           "guide",
           "guides",
           "credential_fields",
-          "connections"
+          "connections",
+          "syncs"
         ],
         "title": "SourceCard",
         "type": "object"
@@ -7505,7 +7510,7 @@
     },
     "/api/connections/{connection_id}": {
       "delete": {
-        "description": "\"Disconnect\": stop syncing and delete the saved credentials; synced data stays (P13.19, U-04).\n\nThe read and write credentials leave the vault (never shown, U-08), queued pulls and the stream\nschedule are dropped and the status ``disconnected`` holds the connection in the scheduler. The\nconnection, its assignments and every raw file and job record stay. Repeating it changes nothing.",
+        "description": "\"Disconnect\": stop syncing and delete the saved credentials; synced data stays (P13.19, U-04).\n\nThe read and write credentials leave the vault (never shown, U-08), queued pulls and the stream\nschedule are dropped and the status ``disconnected`` holds the connection in the scheduler. The\nconnection, its assignments and every raw file and job record stay. Repeating it changes nothing. A\nbuilt-in connection (ECB rates, P14.06) is always on and cannot be disconnected (409).",
         "operationId": "disconnectConnection",
         "parameters": [
           {

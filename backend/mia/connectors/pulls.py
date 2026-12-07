@@ -78,7 +78,8 @@ The app is the writer process: its scheduler runs the saved connections' pulls n
   connection's holds in the panel. A released stream's history backfill is queued again.
 
 A connector without ``pull_stream_to_lake`` cannot be pulled by this version: its job stops at once with a
-message the panel shows ("Sync failed"), instead of waiting in the queue for a pull that never starts.
+message the panel shows ("Sync failed"), instead of waiting in the queue for a pull that never starts. A
+shipped one is marked ``schedulable = False`` (P14.08), so the panel saves no key for it.
 """
 
 import inspect

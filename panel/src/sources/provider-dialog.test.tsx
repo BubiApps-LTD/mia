@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { SEARCH_LABEL } from "@/components/list-search";
 import { SYNC_EVERY_RANGE_ERROR } from "@/connections/sync-every";
 import { credentialLabel } from "@/sources/field-label";
-import { CONNECTED_CLOSE_MS, UNCONFIRMED_SAVE } from "@/sources/provider-dialog";
+import { CONNECTED_CLOSE_MS, NOT_SYNCING, UNCONFIRMED_SAVE } from "@/sources/provider-dialog";
 import { SourceCatalog } from "@/sources/source-catalog";
 import { expectAccessible } from "@/test/axe";
 import {
@@ -45,6 +45,22 @@ describe("provider dialog", () => {
     expect(within(dialog).getByText("Docs-verified:").parentElement).toHaveTextContent(
       /checked against the official API documentation, not yet on a real account/,
     );
+    await expectAccessible(dialog);
+  });
+
+  it("says a source that does not sync yet cannot be connected and saves nothing (P14.08)", async () => {
+    const fake = new FakeSources();
+    fake.cards = [{ ...adsCard(), syncs: false }];
+    renderCatalog(fake);
+    const dialog = await openTile(/^Connect Example Ads/);
+    expect(within(dialog).getByRole("status")).toHaveTextContent(
+      `${NOT_SYNCING}. MIA cannot pull Example Ads data on a schedule yet, so it cannot be connected.`,
+    );
+    const save = within(dialog).getByRole("button", { name: "Test and save" });
+    expect(save).toBeDisabled();
+    fireEvent.change(within(dialog).getByLabelText("API token"), { target: { value: "tok-1" } });
+    fireEvent.submit(within(dialog).getByRole("form"));
+    expect(fake.requests.filter((r) => r.route.startsWith("POST"))).toEqual([]);
     await expectAccessible(dialog);
   });
 

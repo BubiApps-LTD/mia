@@ -22,7 +22,7 @@ import { StatusText } from "@/connections/parts";
 import { builtinHealth, cardHealth } from "@/connections/state";
 import { STATUS_PULSE_CLASS, useJustChanged } from "@/lib/motion";
 import { cn } from "@/lib/utils";
-import { ProviderDialog } from "@/sources/provider-dialog";
+import { NOT_SYNCING, ProviderDialog } from "@/sources/provider-dialog";
 import { ProviderMark } from "@/sources/provider-mark";
 import {
   CARD_CATEGORIES,
@@ -344,9 +344,11 @@ function Tile({
             ) : (
               <Lock aria-hidden="true" className="size-3.5 shrink-0" />
             )}
-            <span className="truncate">
-              {level.name}
-              {card.setup_minutes === null ? "" : ` · ~${String(card.setup_minutes)} min`}
+            <span className="truncate" {...(card.syncs ? {} : { "data-not-syncing": "" })}>
+              {/* P14.08: a source MIA cannot pull on a schedule yet says so instead of its setup time */}
+              {card.syncs
+                ? `${level.name}${card.setup_minutes === null ? "" : ` · ~${String(card.setup_minutes)} min`}`
+                : NOT_SYNCING}
             </span>
           </span>
         ) : (

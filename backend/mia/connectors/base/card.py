@@ -7,11 +7,15 @@ smallest call that proves the credential and its permissions, ``discover`` lists
 properties the credential sees. Both raise the shared error kinds (``errors.py``) on failure, and
 ``readable_error`` turns a kind into the sentence and the fix link the card shows. The credential arrives
 as the form's values (``auth.credential_schema``); a connector never logs or echoes it (S-01).
+
+A shipped connector the app's scheduler cannot pull yet (no ``pull_stream_to_lake``) is marked
+``schedulable = False`` (P14.08): its card says ``NOT_SYNCING`` and the panel refuses to save its key, so no
+connection waits for pulls that would only stop. ``syncs_on_schedule`` reads the mark.
 """
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Protocol, runtime_checkable
+from typing import Final, Protocol, runtime_checkable
 
 from mia.connectors.base.errors import (
     AuthError,
@@ -25,6 +29,14 @@ from mia.connectors.base.errors import (
     TransientError,
 )
 from mia.connectors.base.spec import ConnectorSpec
+
+NOT_SYNCING: Final = "Not syncing in this version"
+"""What the card of a connector marked ``schedulable = False`` says (P14.08)."""
+
+
+def syncs_on_schedule(connector: object) -> bool:
+    """Whether the panel may connect ``connector``: not marked ``schedulable = False`` (P14.08)."""
+    return getattr(connector, "schedulable", True) is not False
 
 
 @dataclass(frozen=True, slots=True)

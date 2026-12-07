@@ -170,7 +170,9 @@ def test_tiktok_sign_in_trades_the_auth_code_for_the_permanent_token(data_dir: P
 
     api = FakeTikTokApi(advertisers=[tiktok_sample()], token="tiktok-permanent-token-0001")  # noqa: S106
     app = create_app()
-    app.state.source_connectors = {"tiktok_ads": TikTokAdsConnector(transport=api)}
+    tiktok = TikTokAdsConnector(transport=api)
+    tiktok.schedulable = True  # P14.08: the shipped card saves no key yet; this test covers the sign-in only
+    app.state.source_connectors = {"tiktok_ads": tiktok}
     with TestClient(app) as c:
         assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
         values = {k: v for k, v in tiktok_credential().items() if k != "access_token"}

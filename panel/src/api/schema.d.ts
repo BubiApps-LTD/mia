@@ -545,7 +545,8 @@ export interface paths {
          *
          *     The read and write credentials leave the vault (never shown, U-08), queued pulls and the stream
          *     schedule are dropped and the status ``disconnected`` holds the connection in the scheduler. The
-         *     connection, its assignments and every raw file and job record stay. Repeating it changes nothing.
+         *     connection, its assignments and every raw file and job record stay. Repeating it changes nothing. A
+         *     built-in connection (ECB rates, P14.06) is always on and cannot be disconnected (409).
          */
         delete: operations["disconnectConnection"];
         options?: never;
@@ -3354,6 +3355,8 @@ export interface components {
             setup_minutes: number | null;
             /** Source */
             source: string;
+            /** Syncs */
+            syncs: boolean;
             /**
              * Verification
              * @enum {string}

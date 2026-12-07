@@ -24,8 +24,8 @@ from sqlalchemy import Engine
 
 from mia.app import create_app
 from mia.connectors.base.errors import AuthError
-from mia.connectors.base.spec import ConnectorSpec, load_spec
-from mia.connectors.pulls import ConnectionPulls
+from mia.connectors.base.spec import AuthType, ConnectorSpec, load_spec
+from mia.connectors.pulls import ConnectionPulls, shipped_connectors
 from mia.lake.manifest import LakeIndex
 from mia.lake.writer import LakeWriter, PullMeta
 from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
@@ -303,6 +303,42 @@ async def test_a_connector_without_a_lake_pull_stops_its_job_with_a_reason(
         await pulls.handle(
             Job(2, JobKind.PULL, "conn-gone", "campaigns", None, None, 0, 1, JobStatus.RUNNING)
         )
+
+
+# --- P14.08: a connector the panel can connect also syncs ---------------------------------------------------
+
+NOT_SYNCING_YET = frozenset({"meta_ads", "tiktok_ads", "adapty", "bigquery_bridge"})
+"""The shipped card connectors without a scheduler entry point yet (P14.08 default: marked, not hidden)."""
+
+
+def test_every_card_connector_is_schedulable() -> None:
+    """P14.08: every shipped connector with a source card and declared streams either pulls through the app's
+    scheduler (``pull_stream_to_lake``) or is marked not schedulable, so the panel says "Not syncing in this
+    version" and refuses to save it. AdMob (the owner's ad revenue path) syncs."""
+    from mia.connectors.base.card import syncs_on_schedule
+    from mia.panel_api.sources import CARD_CATEGORIES
+
+    unmarked: list[str] = []
+    both: list[str] = []
+    not_syncing: set[str] = set()
+    shipped = shipped_connectors()  # every registry connector with a declaration, by connector id
+    assert "admob" in shipped
+    for connector in shipped.values():
+        spec: ConnectorSpec = connector.spec
+        if spec.category not in CARD_CATEGORIES or spec.auth.type is AuthType.NONE or not spec.streams:
+            continue
+        pulls = getattr(connector, "pull_stream_to_lake", None) is not None
+        marked = not syncs_on_schedule(connector)
+        if not pulls and not marked:
+            unmarked.append(spec.id)
+        if pulls and marked:
+            both.append(spec.id)
+        if marked:
+            not_syncing.add(spec.id)
+    assert unmarked == [], "a card connector without pull_stream_to_lake must be marked schedulable = False"
+    assert both == [], "a connector that pulls on schedule must not be marked not schedulable"
+    assert not_syncing == NOT_SYNCING_YET
+    assert "admob" not in not_syncing
 
 
 # --- P14.06: the built-in ECB reference rates -------------------------------------------------------------

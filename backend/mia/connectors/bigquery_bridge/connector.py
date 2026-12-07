@@ -253,6 +253,8 @@ class BigQueryBridgeConnector:
     """The C-07 connector: the GA4 export's daily event tables of the datasets a service account sees."""
 
     id: str = SOURCE
+    schedulable: bool = False
+    """No ``pull_stream_to_lake`` yet: the card says "Not syncing in this version" (P14.08)."""
     API_VERSION: str = API_VERSION
     RAW_SCHEMAS: Mapping[str, pa.Schema] = RAW_SCHEMAS
     CAPABILITIES: Sequence[Mapping[str, str]] = CAPABILITIES

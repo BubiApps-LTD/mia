@@ -221,6 +221,7 @@ class FakePanel {
             category: "revenue",
             connection_level: "project",
             verification: "account",
+            syncs: true,
             auth_type: "api_key",
             notice: null,
             setup_minutes: 2,

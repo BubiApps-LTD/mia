@@ -48,6 +48,7 @@ export function adsCard(connections: CardConnection[] = []): SourceCard {
     category: "ads",
     connection_level: "account",
     verification: "account",
+    syncs: true,
     auth_type: "api_key",
     notice: "Example Ads accepts company accounts only.",
     setup_minutes: 2,

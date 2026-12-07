@@ -142,6 +142,8 @@ class AdaptyConnector:
     """The C-02 connector: one Adapty app's export bucket and its optional Analytics Export API."""
 
     id: str = SOURCE
+    schedulable: bool = False
+    """No ``pull_stream_to_lake`` yet: the card says "Not syncing in this version" (P14.08)."""
     API_VERSION: str = API_VERSION
     RAW_SCHEMAS: Mapping[str, pa.Schema] = RAW_SCHEMAS
     CAPABILITIES: Sequence[Mapping[str, str]] = CAPABILITIES

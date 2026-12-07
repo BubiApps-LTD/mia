@@ -20,6 +20,9 @@
   source's connections in the same owner scope; a match answers 409 "Already connected as <name>" with that
   connection, and nothing is saved until the owner picks "Replace key" (``connection_id``) or "Add anyway"
   (``allow_duplicate``).
+- **Not syncing (P14.08):** a connector marked ``schedulable = False`` (no scheduler entry point yet) keeps
+  its card with ``syncs: false``; the panel says "Not syncing in this version", and both save routes refuse
+  its key with 409 before the source is called, so no connection waits for pulls that would only stop.
 - ``POST /api/connections/{id}/test``: the connector's ``test_connection``; a failure comes back as a
   readable reason with a link to the fix, and the connection's status follows (``auth_error`` turns the
   card red, J-09). A passed test plans the first sync of every stream that is on and has none planned
@@ -43,7 +46,13 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, status
 from pydantic import BaseModel, ConfigDict, Field
 
-from mia.connectors.base.card import CardConnector, ReadableError, readable_error
+from mia.connectors.base.card import (
+    NOT_SYNCING,
+    CardConnector,
+    ReadableError,
+    readable_error,
+    syncs_on_schedule,
+)
 from mia.connectors.base.errors import AuthError, ConnectorError, TransientError
 from mia.connectors.base.spec import AuthType, Category, ConnectionLevel, ConnectorSpec
 from mia.panel_api.auth import require_session
@@ -133,6 +142,9 @@ class SourceCard(_Body):
     """The official setup guides (https), each named by its destination."""
     credential_fields: list[CredentialField]
     connections: list[CardConnection]
+    syncs: bool
+    """``false``: MIA cannot pull this source on a schedule yet; the card says "Not syncing in this version"
+    and saving a key is refused (P14.08)."""
 
 
 class SourceConnect(_Body):
@@ -224,6 +236,16 @@ def _card_connector(request: Request, source: str) -> CardConnector:
 
 def _is_card(spec: ConnectorSpec) -> bool:
     return spec.category in CARD_CATEGORIES and spec.auth.type is not AuthType.NONE
+
+
+def _check_syncs(connector: CardConnector) -> None:
+    """A source the scheduler cannot pull yet saves no key (P14.08): its connection would never sync."""
+    if not syncs_on_schedule(connector):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"{NOT_SYNCING}: MIA can't pull {connector.spec.display_name} data on a schedule yet, so it "
+            "cannot be connected",
+        )
 
 
 def _connection(store: ProjectStore, connection_id: str) -> Connection:
@@ -354,10 +376,13 @@ async def list_source_cards(
     if project_id is not None and snapshot.project(project_id) is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"project {project_id} does not exist")
     vault = vault_of(request)
-    specs = [c.spec for c in source_connectors(request).values() if _is_card(c.spec)]
-    specs.sort(key=lambda s: (CARD_CATEGORIES.index(s.category), s.display_name.lower(), s.id))
+    shipped = [c for c in source_connectors(request).values() if _is_card(c.spec)]
+    shipped.sort(
+        key=lambda c: (CARD_CATEGORIES.index(c.spec.category), c.spec.display_name.lower(), c.spec.id)
+    )
     cards = []
-    for spec in specs:
+    for connector in shipped:
+        spec = connector.spec
         connections = [
             CardConnection(
                 connection_id=c.connection_id,
@@ -389,6 +414,7 @@ async def list_source_cards(
                 guides=[GuideLinkInfo(title=g.title, url=g.url) for g in spec.auth.guides],
                 credential_fields=credential_fields(spec),
                 connections=connections,
+                syncs=syncs_on_schedule(connector),
             )
         )
     return cards
@@ -407,6 +433,7 @@ async def create_source_connection(
     spec = connector.spec
     if not _is_card(spec):
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"{source} has no source card")
+    _check_syncs(connector)
     store = ProjectStore(state_engine(request))
     _check_owner(store, spec, body.project_id)
     values = validate_credential(spec, body.values)
@@ -441,6 +468,7 @@ async def test_and_save(
     spec = connector.spec
     if not _is_card(spec):
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"{source} has no source card")
+    _check_syncs(connector)
     store = ProjectStore(state_engine(request))
     _check_owner(store, spec, body.project_id)
     replaced = (

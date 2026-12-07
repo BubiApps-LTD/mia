@@ -62,6 +62,18 @@ describe("source catalog", () => {
     expect(bq.className).toContain("hover:shadow-md");
   });
 
+  it("says on its tile that a source does not sync in this version (P14.08)", async () => {
+    const fake = new FakeSources();
+    fake.cards = [{ ...adsCard(), syncs: false }, revenueCard()];
+    renderCatalog(fake);
+    const ads = await screen.findByRole("button", { name: /Example Ads/ });
+    expect(ads).toHaveTextContent("Not syncing in this version");
+    expect(ads).not.toHaveTextContent("~2 min");
+    const revenue = screen.getByRole("button", { name: /RevenueCat/ });
+    expect(revenue).not.toHaveTextContent("Not syncing");
+    expect(revenue).toHaveTextContent("~2 min");
+  });
+
   it("shows search, category chips with counts, the legend, tiles and the built-in ECB tile", async () => {
     renderCatalog(catalogFake());
     const search = await screen.findByRole("searchbox", { name: "Search sources" });
