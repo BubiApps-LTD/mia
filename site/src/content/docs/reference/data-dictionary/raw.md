@@ -51,6 +51,7 @@ RevenueCat Charts values (optional, vendor_computed): one row per chart, day, me
 | `cohort_at` |  | The start of the period the value belongs to (UTC). |  |
 | `measure_index` |  | The measure's position in the pull's answer; not stable across pulls. |  |
 | `measure_name` |  | RevenueCat's display name of the measure. |  |
+| `measure_description` |  | RevenueCat's own definition of the measure (measures.description), as reported; untrusted text. |  |
 | `measure_unit` |  | The measure's unit as reported (e.g. $, #, %). |  |
 | `segment_index` |  | The segment's position in the answer; NULL for the chart total. |  |
 | `segment_name` |  | RevenueCat's display name of the segment; NULL for the chart total. |  |

@@ -1685,13 +1685,13 @@ Every pull version of core.user_ad_revenue: the rows of every complete pull, the
 Every pull version of core.vendor_charts: the rows of every complete pull, the replacement rule not applied, with the interval in which each version was the one core showed.
 
 - **Grain:** one row per provider chart, day, measure and segment, in every complete pull that held it
-- **Keys:** `provider`, `account_id`, `chart_name`, `source_date`, `measure_index`, `segment_index`, `pull_id`
+- **Keys:** `provider`, `account_id`, `chart_name`, `source_date`, `measure_name`, `segment_index`, `pull_id`
 - **Sources:** `revenuecat/charts`, `adapty/analytics`, `superwall/hourly_summary`, `tenjin/cohort_daily`
 - **Catalog file:** `warehouse/catalog/hist/vendor_charts_versions.yaml`
 
 **Join recipes**
 
-- `hist.vendor_charts_versions.provider = core.vendor_charts.provider AND hist.vendor_charts_versions.account_id = core.vendor_charts.account_id AND hist.vendor_charts_versions.chart_name = core.vendor_charts.chart_name AND hist.vendor_charts_versions.source_date = core.vendor_charts.source_date AND hist.vendor_charts_versions.measure_index = core.vendor_charts.measure_index AND hist.vendor_charts_versions.segment_index = core.vendor_charts.segment_index`
+- `hist.vendor_charts_versions.provider = core.vendor_charts.provider AND hist.vendor_charts_versions.account_id = core.vendor_charts.account_id AND hist.vendor_charts_versions.chart_name = core.vendor_charts.chart_name AND hist.vendor_charts_versions.source_date = core.vendor_charts.source_date AND hist.vendor_charts_versions.measure_name = core.vendor_charts.measure_name AND hist.vendor_charts_versions.segment_index = core.vendor_charts.segment_index`
 - `The state at instant T: hist.vendor_charts_versions.valid_from <= T AND hist.vendor_charts_versions.valid_to > T`
 
 **Pitfalls**
@@ -1701,6 +1701,7 @@ Every pull version of core.vendor_charts: the rows of every complete pull, the r
 - RevenueCat and Adapty charts of the same app measure the same business with different definitions; provider tells them apart.
 - incomplete marks a day RevenueCat has not finished; recent days change and are pulled again.
 - Rows of different measures or segments of one chart are not added together.
+- Select a measure by measure_name, never by measure_index: RevenueCat added and removed measures (2026-10-28 voluntary/involuntary churn split; Ad Impressions dropped from revenue), so a position named different measures over time, and a measure exists only on the days a pull reported it.
 - Superwall rows have resolution hour: cohort_at is the hour, segment_name the JSON of the row's dimension columns (e.g. the event name); a uniq value of one hour is not additive across hours.
 - Tenjin rows (chart spend_cohort): source_date is the install day, measure_name Tenjin's cohort metric (e.g. users_7d, total_rev_7d, retention_7d, roas_7d: N days after install, cohort_strategy RELATIVE), segment_name the JSON of channel, campaign and country. A cohort keeps growing for N days; the last 37 days are pulled again. Retention and ROAS are Tenjin's ratios, never added or averaged.
 - A version with NULL valid_from never was in core.
@@ -1716,8 +1717,9 @@ Every pull version of core.vendor_charts: the rows of every complete pull, the r
 | `source_date` |  | The cohort day of the value. |  |
 | `source_tz` |  | Time zone of source_date: UTC. |  |
 | `cohort_at` |  | The cohort start RevenueCat reports, or the Superwall summary hour (UTC); NULL for Adapty. | source field values.cohort |
-| `measure_index` |  | Position of the measure in the chart's measures (Adapty: the metric's position in the answer; Superwall: the value column's position in the table). | source field values.measure |
-| `measure_name` |  | The measure's name as the provider shows it (Adapty metric_name, Superwall column name). | source field measures.display_name |
+| `measure_index` |  | Position of the measure in the answer of the pull that wrote this version (Adapty: the metric's position in the answer; Superwall: the value column's position in the table). Not an identity: select a measure by measure_name. | source field values.measure |
+| `measure_name` |  | The measure's name as the provider shows it (Adapty metric_name, Superwall column name); the measure's identity, since RevenueCat gives measures no id. | source field measures.display_name |
+| `measure_description` |  | RevenueCat's own definition of the measure, as reported (untrusted text); NULL for Adapty, Superwall and Tenjin. | source field measures.description |
 | `measure_unit` |  | The measure's unit as reported ($, #, % for RevenueCat; e.g. USD for Adapty). | source field measures.unit |
 | `segment_index` |  | Position of the segment in the chart's segments; NULL when a RevenueCat chart is not segmented; for Adapty the position of the point among the metric's points of that day (0 when there is one); for Superwall the position of the hour and dimension set within the day. | source field values.segment |
 | `segment_name` |  | The segment's name as the provider reports it (Superwall: JSON of the dimension columns). | source field segments.display_name |

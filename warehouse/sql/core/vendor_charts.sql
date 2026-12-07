@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
 -- grain: one row per provider chart, day, measure and segment
--- keys: provider, account_id, chart_name, source_date, measure_index, segment_index
+-- keys: provider, account_id, chart_name, source_date, measure_name, segment_index
 -- RevenueCat Charts (C-01), the Adapty Analytics Export (C-02) and the Superwall hourly summaries (C-03)
 -- as the provider computed them (D-10):
 -- always vendor_computed, never merged, corrected or recomputed by MIA (U-01). Each charts/analytics pull
@@ -64,8 +64,8 @@ adapty_reported AS (
 reported AS (
     SELECT
         'revenuecat' AS provider, account_id, pull_id, chart_name, chart_display_name, resolution,
-        source_date, source_tz, cohort_at, measure_index, measure_name, measure_unit, segment_index,
-        segment_name, value, incomplete, currency, last_computed_at
+        source_date, source_tz, cohort_at, measure_index, measure_name, measure_unit, measure_description,
+        segment_index, segment_name, value, incomplete, currency, last_computed_at
     FROM raw.revenuecat__charts
     UNION ALL BY NAME
     SELECT 'adapty' AS provider, * FROM adapty_reported
@@ -126,6 +126,7 @@ SELECT
     r.measure_index AS measure_index,
     r.measure_name AS measure_name,
     r.measure_unit AS measure_unit,
+    r.measure_description AS measure_description,
     r.segment_index AS segment_index,
     r.segment_name AS segment_name,
     CAST(r.value AS DECIMAL(38, 9)) AS value,

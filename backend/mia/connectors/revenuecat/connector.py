@@ -87,7 +87,7 @@ from mia.connectors.base import (
     make_client,
 )
 from mia.connectors.base.card import ConnectionCheck, DiscoveredPart
-from mia.connectors.base.scope import PullScope
+from mia.connectors.base.scope import PullScope, Restatement
 from mia.connectors.base.spec import RateLimitSpec
 from mia.connectors.revenuecat.budget import (
     IN_FLIGHT,
@@ -109,8 +109,11 @@ from mia.connectors.revenuecat.charts import (
     CHARTS_RATE_LIMIT,
     CHARTS_SCHEMA,
     PERMISSION_CHARTS,
+    layout_changes,
+    measure_layout,
     parse_chart,
     sort_rows,
+    stored_layout,
 )
 from mia.connectors.revenuecat.export import (
     TRANSACTIONS_SCHEMA,
@@ -637,6 +640,8 @@ class ChartsResult:
     record: PullRecord
     skipped: tuple[str, ...]
     """Charts the project does not offer (HTTP 404)."""
+    layout_changed: tuple[str, ...] = ()
+    """Charts whose measure positions name other measures than in the newest earlier pull (P14.12)."""
 
 
 # --- connector ---------------------------------------------------------------------------------------------
@@ -692,6 +697,8 @@ class RevenueCatConnector:
         self._sleep = sleep
         self.last_plan: ScanPlan | None = None
         """The plan of the newest ``pull_to_lake`` (its estimate and mode)."""
+        self.restatements: list[Restatement] = []
+        """Streams a pull of this connector asks the scheduler to read again in full (P14.12)."""
 
     @staticmethod
     def contract_api(host: str, status: int = 200, next_host: str | None = None) -> object:
@@ -1117,7 +1124,11 @@ class RevenueCatConnector:
         end: date,
         charts: Sequence[str] = CHARTS,
     ) -> ChartsResult:
-        """Every chart's values of the window as one ``charts`` pull, written only when all were read."""
+        """Every chart's values of the window as one ``charts`` pull, written only when all were read.
+
+        P14.12: RevenueCat's measures have no id, only a display name, and their order in the answer changes
+        (2026-10-28 churn split). The pull compares each chart's layout with the newest earlier pull holding
+        that chart; ``layout_changed`` names the charts whose positions now name other measures."""
         key = self._key()
         rows: list[Row] = []
         skipped: list[str] = []
@@ -1138,8 +1149,10 @@ class RevenueCatConnector:
             api_version=API_VERSION,
         )
         ordered = sort_rows(rows)
+        before = stored_layout(writer.lake, SOURCE, CHARTS_STREAM, project_id)
+        changed = tuple(layout_changes(before, measure_layout(ordered)))
         batches = [pa.RecordBatch.from_pylist(ordered, schema=CHARTS_SCHEMA)] if ordered else []
-        return ChartsResult(writer.write_pull(meta, CHARTS_SCHEMA, batches), tuple(skipped))
+        return ChartsResult(writer.write_pull(meta, CHARTS_SCHEMA, batches), tuple(skipped), changed)
 
     # --- offerings (P7.13) -----------------------------------------------------------------------------
 
@@ -1248,6 +1261,13 @@ class RevenueCatConnector:
             elif stream == CHARTS_STREAM:
                 charts = await self.pull_charts_to_lake(self.charts_client(), writer, project_id, start, end)
                 records.append(charts.record)
+                if charts.layout_changed:
+                    # P14.12: older days keep the old positions; every stored day is read again
+                    names = ", ".join(charts.layout_changed)
+                    log.warning("RevenueCat project %s: the measure layout of %s changed", project_id, names)
+                    self.restatements.append(
+                        Restatement(CHARTS_STREAM, f"RevenueCat changed the measures of chart {names}")
+                    )
             else:
                 records.append(await self.pull_offerings_to_lake(client, writer, project_id))
         return records

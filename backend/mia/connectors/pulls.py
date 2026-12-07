@@ -69,6 +69,13 @@ The app is the writer process: its scheduler runs the saved connections' pulls n
   writing (KARAR review r2). ``named_lake_accounts`` gives the accounts a connection's credential and bound
   parts name, so deleting a project also finds the accounts its connections pulled before revision 0023.
 
+- **Restatements (P14.12).** A pull whose connector lists a ``Restatement`` afterwards (RevenueCat changed
+  the measure layout of a chart) gets the stream's whole history depth queued again as backfill chunks, their
+  ``requested_by`` naming the reason (``restatement: ...``), and the days to read again kept in the
+  ``settings`` key ``pulls.restate.<connection id>`` (stream -> reason, time and day ranges). A backfill
+  chunk that overlaps those days reads every bound part even where the lake holds its days; once it wrote,
+  its days leave the record. History chunks queued again later (a released hold) restate the same way.
+
 - **Stream holds (P11.39).** A pull that fails with a permanent error kind (``HOLDING_KINDS``: a missing
   permission, nothing bound, a refused egress host, a request rejected twice, a feed this version cannot
   read) puts only that stream on a "Needs attention" hold (``on_stopped``, the scheduler's ``stopped``
@@ -99,7 +106,7 @@ from mia.connectors.base.errors import CONFIG_UNBOUND, HOLDING_KINDS, UNKNOWN_ST
 from mia.connectors.base.http import Transport, make_client
 from mia.connectors.base.jobs import credential_guard, credential_hold
 from mia.connectors.base.plannable import ConnectionFacts, not_plannable
-from mia.connectors.base.scope import NothingBound, PullScope
+from mia.connectors.base.scope import NothingBound, PullScope, Restatement
 from mia.connectors.base.spec import CONNECTOR_DISPATCH, AuthType, ConnectorSpec, Cursor, StreamSpec
 from mia.connectors.base.windows import pull_window
 from mia.lake.coverage import ConnectionLake, LakeCoverage
@@ -143,6 +150,10 @@ BACKFILLED_KEY: Final = "pulls.backfilled."
 """``settings`` key prefix: a bound-part connection's backfilled parts by stream (``+ connection id``)."""
 BACKFILL_OWED_KEY: Final = "pulls.backfill_owed."
 """``settings`` key prefix: chunks to queue again once their run ends, by stream (``+ connection id``)."""
+RESTATE_KEY: Final = "pulls.restate."
+"""``settings`` key prefix: days a restatement must read again, by stream (``+ connection id``, P14.12)."""
+RESTATED_BY: Final = "restatement: "
+"""``requested_by`` prefix of a restatement's chunks in the job history (P14.12)."""
 PLANNED_STATUS: Final = "active"
 """Only a connection whose credential passed its test is pulled on schedule (P13.31); "Sync now" may queue
 an untested one, and its pull then tests the credential the same way."""
@@ -561,8 +572,11 @@ class ConnectionPulls:
             owed[stream] = keep
         return changed
 
-    def _enqueue_history(self, connection_id: str, declared: StreamSpec) -> list[tuple[date, date]]:
-        """Queue ``declared``'s history chunks; returns every chunk window (queued now or already active)."""
+    def _enqueue_history(
+        self, connection_id: str, declared: StreamSpec, *, requested_by: str | None = None
+    ) -> list[tuple[date, date]]:
+        """Queue ``declared``'s history chunks; returns every chunk window (queued now or already active).
+        ``requested_by`` is recorded on the chunks queued now (a restatement's reason, P14.12)."""
         now = self._clock()
         today = now.date()
         newest = today - timedelta(days=declared.schedule.publication_lag_days)
@@ -571,7 +585,7 @@ class ConnectionPulls:
         oldest = today - timedelta(days=depth)
         if oldest > newest:
             return []
-        self._queue.enqueue_backfill(
+        queued = self._queue.enqueue_backfill(
             connection_id,
             declared.name,
             oldest=oldest,
@@ -579,6 +593,9 @@ class ConnectionPulls:
             max_window_days=declared.max_window_days,
             now=now,
         )
+        if requested_by is not None:
+            for job_id in queued:
+                self._queue.set_requested_by(job_id, requested_by)
         return chunks_newest_first(oldest, newest, declared.max_window_days)
 
     def dispatch_policy(self, connection_id: str) -> BucketPolicy:
@@ -718,10 +735,18 @@ class ConnectionPulls:
         client = make_client(spec.egress_domains, self._transport, rate_limit=spec.rate_limit)
         pull: Callable[..., Awaitable[object]] = connector.pull_stream_to_lake
         extra: dict[str, PullScope] = {}
+        restating = job.kind is JobKind.BACKFILL and await anyio.to_thread.run_sync(
+            self._restates, job.source_id, job.stream, start, end
+        )
         if _takes(pull, "scope"):
             scope = self._scope(job.source_id)
             selector = getattr(shipped, "bound_selector", None)
-            if job.kind is JobKind.BACKFILL and selector is not None and scope.bound(selector):
+            if (
+                job.kind is JobKind.BACKFILL
+                and not restating
+                and selector is not None
+                and scope.bound(selector)
+            ):
                 missing = await anyio.to_thread.run_sync(
                     self._missing_parts, connector, job, selector, scope, start, end
                 )
@@ -734,8 +759,75 @@ class ConnectionPulls:
             await pull(client, writer, job.stream, start, end, **extra)
         except NothingBound as exc:
             raise StopJob(str(exc), kind=CONFIG_UNBOUND) from None
+        if restating:
+            await anyio.to_thread.run_sync(self._restated, job.source_id, job.stream, start, end)
+        requested = tuple(getattr(connector, "restatements", None) or ())
+        if requested:
+            await anyio.to_thread.run_sync(self._plan_restatements, job.source_id, spec, requested)
         # the job ends here: the lake write marked the lake dirty and the publisher publishes it (P11.33)
         return writer.written > 0
+
+    # --- restatements (P14.12) ---------------------------------------------------------------------------
+
+    def _restate_days(self, connection_id: str) -> dict[str, dict[str, Any]]:
+        stored = get_setting(self._engine, RESTATE_KEY + connection_id)
+        return dict(stored) if isinstance(stored, dict) else {}
+
+    def _plan_restatements(
+        self, connection_id: str, spec: ConnectorSpec, requests: tuple[Restatement, ...]
+    ) -> None:
+        """Queue the whole history depth of each requested stream again and record the days to restate."""
+        data = self._restate_days(connection_id)
+        now = self._clock()
+        for request in requests:
+            try:
+                declared = spec.stream(request.stream)
+            except KeyError:
+                continue
+            if declared.cursor is not Cursor.DATE_WINDOW or declared.backfill_depth_days <= 0:
+                continue
+            windows = self._enqueue_history(
+                connection_id, declared, requested_by=RESTATED_BY + request.reason
+            )
+            if not windows:
+                continue
+            before = data.get(request.stream, {}).get("days", [])
+            ranges = [(date.fromisoformat(a), date.fromisoformat(b)) for a, b in before] + windows
+            data[request.stream] = {
+                "reason": request.reason,
+                "requested_at": now.isoformat(),
+                "days": [[a.isoformat(), b.isoformat()] for a, b in _merged(ranges)],
+            }
+            log.warning(
+                "connection %s: %s is read again over %s..%s (%s)",
+                connection_id, request.stream, min(w[0] for w in windows), max(w[1] for w in windows),
+                request.reason,
+            )  # fmt: skip
+        set_setting(self._engine, RESTATE_KEY + connection_id, data)
+
+    def _restates(self, connection_id: str, stream: str, start: date, end: date) -> bool:
+        """Whether a backfill chunk of ``start``..``end`` overlaps days a restatement must read again."""
+        days = self._restate_days(connection_id).get(stream, {}).get("days", [])
+        return any(date.fromisoformat(a) <= end and start <= date.fromisoformat(b) for a, b in days)
+
+    def _restated(self, connection_id: str, stream: str, start: date, end: date) -> None:
+        """A restating chunk wrote: its days leave the record (the stream's entry goes when none is left)."""
+        data = self._restate_days(connection_id)
+        entry = data.get(stream)
+        if not isinstance(entry, dict):
+            return
+        left: list[list[str]] = []
+        for a, b in entry.get("days", []):
+            first, last = date.fromisoformat(a), date.fromisoformat(b)
+            if first < start:
+                left.append([first.isoformat(), min(last, start - timedelta(days=1)).isoformat()])
+            if last > end:
+                left.append([max(first, end + timedelta(days=1)).isoformat(), last.isoformat()])
+        if left:
+            data[stream] = {**entry, "days": left}
+        else:
+            data.pop(stream)
+        set_setting(self._engine, RESTATE_KEY + connection_id, data)
 
     def _missing_parts(
         self, connector: Any, job: Job, selector: str, scope: PullScope, start: date, end: date
@@ -785,6 +877,17 @@ class ConnectionPulls:
         )
         # a history shorter than the publication lag leaves no day to re-read: pull the newest published one
         return window if window is not None else (newest, newest)
+
+
+def _merged(ranges: Iterable[tuple[date, date]]) -> list[tuple[date, date]]:
+    """Overlapping or adjacent inclusive day ranges joined, oldest first."""
+    out: list[tuple[date, date]] = []
+    for first, last in sorted(ranges):
+        if out and first <= out[-1][1] + timedelta(days=1):
+            out[-1] = (out[-1][0], max(out[-1][1], last))
+        else:
+            out.append((first, last))
+    return out
 
 
 def retention_clamp(

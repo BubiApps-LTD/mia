@@ -285,7 +285,7 @@ infra/scripts/gate verify:smoke
 - [x] **P14.09 — RevenueCat raw tables are documented and marker rows are explained.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1409). Kritik yol.
 - [x] **P14.10 — RevenueCat nightly scan reads paying customers first.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1410).
 - [x] ⛓P14.10 **P14.11 — RevenueCat subscription transactions and events through REST.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1411). Kritik yol.
-- [ ] **P14.12 — RevenueCat chart measures are identified by name.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1412). Kritik yol.
+- [x] **P14.12 — RevenueCat chart measures are identified by name.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1412). Kritik yol.
 - [ ] ⛓P14.12 **P14.13 — RevenueCat charts are segmented by store, country and product.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1413). Kritik yol.
 - [ ] ⛓P14.11,P14.13 **P14.14 — RevenueCat status, capabilities and field semantics are truthful.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1414).
 - [ ] **P14.15 — sync_status returns one truthful row per stream.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1415). Kritik yol.

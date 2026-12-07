@@ -8,7 +8,7 @@ keys:
 - account_id
 - chart_name
 - source_date
-- measure_index
+- measure_name
 - segment_index
 - pull_id
 sources:
@@ -19,8 +19,8 @@ sources:
 join_recipes:
 - hist.vendor_charts_versions.provider = core.vendor_charts.provider AND hist.vendor_charts_versions.account_id
   = core.vendor_charts.account_id AND hist.vendor_charts_versions.chart_name = core.vendor_charts.chart_name AND
-  hist.vendor_charts_versions.source_date = core.vendor_charts.source_date AND hist.vendor_charts_versions.measure_index
-  = core.vendor_charts.measure_index AND hist.vendor_charts_versions.segment_index = core.vendor_charts.segment_index
+  hist.vendor_charts_versions.source_date = core.vendor_charts.source_date AND hist.vendor_charts_versions.measure_name
+  = core.vendor_charts.measure_name AND hist.vendor_charts_versions.segment_index = core.vendor_charts.segment_index
 - 'The state at instant T: hist.vendor_charts_versions.valid_from <= T AND hist.vendor_charts_versions.valid_to
   > T'
 pitfalls:
@@ -31,6 +31,9 @@ pitfalls:
   them apart.
 - incomplete marks a day RevenueCat has not finished; recent days change and are pulled again.
 - Rows of different measures or segments of one chart are not added together.
+- 'Select a measure by measure_name, never by measure_index: RevenueCat added and removed measures (2026-10-28
+  voluntary/involuntary churn split; Ad Impressions dropped from revenue), so a position named different measures
+  over time, and a measure exists only on the days a pull reported it.'
 - 'Superwall rows have resolution hour: cohort_at is the hour, segment_name the JSON of the row''s dimension columns
   (e.g. the event name); a uniq value of one hour is not additive across hours.'
 - 'Tenjin rows (chart spend_cohort): source_date is the install day, measure_name Tenjin''s cohort metric (e.g.
@@ -60,11 +63,17 @@ columns:
   description: The cohort start RevenueCat reports, or the Superwall summary hour (UTC); NULL for Adapty.
 - name: measure_index
   source_field: values.measure
-  description: 'Position of the measure in the chart''s measures (Adapty: the metric''s position in the answer;
-    Superwall: the value column''s position in the table).'
+  description: 'Position of the measure in the answer of the pull that wrote this version (Adapty: the metric''s
+    position in the answer; Superwall: the value column''s position in the table). Not an identity: select a
+    measure by measure_name.'
 - name: measure_name
   source_field: measures.display_name
-  description: The measure's name as the provider shows it (Adapty metric_name, Superwall column name).
+  description: The measure's name as the provider shows it (Adapty metric_name, Superwall column name); the
+    measure's identity, since RevenueCat gives measures no id.
+- name: measure_description
+  source_field: measures.description
+  description: RevenueCat's own definition of the measure, as reported (untrusted text); NULL for Adapty, Superwall
+    and Tenjin.
 - name: measure_unit
   source_field: measures.unit
   description: 'The measure''s unit as reported ($, #, % for RevenueCat; e.g. USD for Adapty).'

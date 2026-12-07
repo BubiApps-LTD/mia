@@ -11,15 +11,19 @@ The Charts & Metrics endpoints allow 25 requests a minute, so the charts have th
 a 403 names the optional permission ``charts_metrics:charts:read``.
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
+from pathlib import Path
 from typing import Any, Final
 
 import pyarrow as pa
+import pyarrow.parquet as pq
 
 from mia.connectors.base import BadResponse
 from mia.connectors.base.spec import RateLimitSpec
+from mia.lake.manifest import LakeIndex
+from mia.lake.replacement import data_pull_id
 
 PERMISSION_CHARTS: Final = "charts_metrics:charts:read"
 SOURCE_TZ: Final = "UTC"
@@ -68,6 +72,7 @@ _CHARTS_SCHEMA_FIELDS: list["pa.Field[Any]"] = [
     pa.field("measure_index", pa.int64(), nullable=False),
     pa.field("measure_name", pa.string()),
     pa.field("measure_unit", pa.string()),
+    pa.field("measure_description", pa.string()),
     pa.field("segment_index", pa.int64()),
     pa.field("segment_name", pa.string()),
     pa.field("value", MONEY),
@@ -168,6 +173,7 @@ def parse_chart(chart_name: str, body: Mapping[str, Any], start: date, end: date
                 "measure_index": measure,
                 "measure_name": _text(about, "display_name"),
                 "measure_unit": _text(about, "unit"),
+                "measure_description": _text(about, "description"),
                 "segment_index": segment,
                 "segment_name": _text(segments[segment], "display_name") if segment is not None else None,
                 "value": _value(item.get("value"), f"{where}: value"),
@@ -190,3 +196,74 @@ def sort_rows(rows: Sequence[Row]) -> list[Row]:
             -1 if r["segment_index"] is None else r["segment_index"],
         ),
     )
+
+
+Layout = dict[str, dict[int, str | None]]
+"""Per chart: the measure name at each position of the answer (``measure_index`` → ``measure_name``)."""
+
+
+def measure_layout(rows: Iterable[Mapping[str, Any]]) -> Layout:
+    """The measure layout the rows of one charts pull show, per chart (P14.12).
+
+    RevenueCat's measures carry no stable id, only a display name, and their order in the answer changed
+    (2026-10-28: churn split into voluntary and involuntary churn; 'Ad Impressions' dropped from revenue).
+    """
+    layout: Layout = {}
+    for row in rows:
+        layout.setdefault(str(row["chart_name"]), {})[int(row["measure_index"])] = row.get("measure_name")
+    return layout
+
+
+def layout_changes(before: Layout, after: Layout) -> list[str]:
+    """The charts whose measure positions name a different measure ``after`` than ``before`` (sorted).
+
+    A chart missing from either pull (not offered, or no value in the window) and a measure added at a new
+    position change nothing a stored day means; a position that now names another measure does.
+    """
+    changed = []
+    for chart in sorted(before.keys() & after.keys()):
+        old, new = before[chart], after[chart]
+        if any(old[i] != new[i] for i in old.keys() & new.keys()):
+            changed.append(chart)
+    return changed
+
+
+def stored_layout(lake: Path, source: str, stream: str, project_id: str) -> Layout:
+    """Per chart, the measure layout of the newest complete ``charts`` pull of ``project_id`` that holds
+    values of that chart (an ``unchanged`` pull counts with its own ``pulled_at`` for its ``same_as`` rows).
+
+    A pull without values of a chart (a window before the project's history, a chart not offered) says
+    nothing about that chart's layout, so each chart is compared with the newest pull that has it.
+    """
+    index = LakeIndex.read(lake)
+    records = [
+        r
+        for r in index.pulls
+        if r.complete and r.source == source and r.stream == stream and r.account_id == project_id
+    ]
+    newest: dict[str, tuple[datetime, str]] = {}
+    for r in records:
+        holder = data_pull_id(r)
+        newest[holder] = max(newest.get(holder, (r.pulled_at, r.pull_id)), (r.pulled_at, r.pull_id))
+    if not newest:
+        return {}
+    paths = {f.path for r in records for f in index.live_pull_files(r)}
+    paths |= {
+        c.file.path
+        for c in index.live_compactions()
+        if (c.source, c.stream, c.account_id) == (source, stream, project_id)
+    }
+    seen: dict[str, tuple[tuple[datetime, str], dict[int, str | None]]] = {}
+    for path in sorted(paths):
+        columns = ("pull_id", "chart_name", "measure_index", "measure_name")
+        table = pq.read_table(lake / path, columns=list(columns))
+        for pid, chart, measure, name in zip(*(table.column(c).to_pylist() for c in columns), strict=True):
+            at = newest.get(str(pid))
+            if at is None or chart is None or measure is None:
+                continue
+            held = seen.get(str(chart))
+            if held is None or held[0] < at:
+                seen[str(chart)] = held = (at, {})
+            if held[0] == at:
+                held[1][int(measure)] = name
+    return {chart: layout for chart, (_at, layout) in seen.items()}

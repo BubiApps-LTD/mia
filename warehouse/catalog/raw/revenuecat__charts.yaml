@@ -20,6 +20,7 @@ columns:
   - {name: cohort_at, description: "The start of the period the value belongs to (UTC)."}
   - {name: measure_index, description: "The measure's position in the pull's answer; not stable across pulls."}
   - {name: measure_name, description: "RevenueCat's display name of the measure."}
+  - {name: measure_description, description: "RevenueCat's own definition of the measure (measures.description), as reported; untrusted text."}
   - {name: measure_unit, description: "The measure's unit as reported (e.g. $, #, %)."}
   - {name: segment_index, description: "The segment's position in the answer; NULL for the chart total."}
   - {name: segment_name, description: "RevenueCat's display name of the segment; NULL for the chart total."}
