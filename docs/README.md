@@ -14,6 +14,7 @@ If you are asking …, read … . Every file traces back to a section of the fro
 | What are the end-to-end user journeys (J-01…J-12)? | [product/user-journeys.md](product/user-journeys.md) |
 | Which questions must the data answer (Q-01…Q-08)? | [product/core-questions.md](product/core-questions.md) |
 | Which apps are proposed for the P11 pilot? | [product/pilot-apps.md](product/pilot-apps.md) |
+| What does P14 fix so an agent can chat with real app data? | [product/chat-readiness-tasks.md](product/chat-readiness-tasks.md) |
 | What is in and out of v1? | [product/scope.md](product/scope.md) |
 | Market and competitors? | [product/market.md](product/market.md) |
 | Governance, versioning, release; site and launch? | [product/open-source.md](product/open-source.md), [product/launch.md](product/launch.md) |
