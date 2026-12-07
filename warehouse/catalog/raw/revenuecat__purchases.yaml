@@ -8,7 +8,7 @@ sources: [revenuecat/purchases]
 pitfalls:
   - "Raw keeps every published pull, not only the newest: one customer appears once per night it was read in full. The replacement rule is replace_scope [account, customer_id]: per project and customer, the newest pull that read the customer in full replaces that customer's older rows. Use core.transactions, which holds only each customer's newest read, or rank pulls per customer yourself."
   - "A row whose purchase_id is NULL is a read marker: the scan read this customer in full and found no one-time purchase. Only customer_id and the provenance columns are set. It is not a parse failure. Filter purchase_id IS NOT NULL, or use core.transactions, which holds only each customer's newest read."
-  - "A large project's scan is bounded: a night reads new, recently seen and a rolling slice of customers, so different customers' newest reads come from different pulls."
+  - "A large project's scan is bounded: a night reads every known subscriber, new and recently seen customers and a rolling slice of the rest, so different customers' newest reads come from different pulls."
   - "RevenueCat's /customers/{id}/purchases lists non-subscription (one-time) purchases only. A subscription-only app has no purchase rows at all: every row is a read marker. Subscription state is in raw.revenuecat__subscriptions and core.subscriptions."
   - "revenue_usd_* are RevenueCat's own USD figures (vendor_computed); the local price comes only from the export path (raw.revenuecat__transactions)."
 restatement_window: "replace_scope [account, customer_id]: the newest pull that read a customer in full replaces that customer's older rows; a marker row stands for a read without any purchase"

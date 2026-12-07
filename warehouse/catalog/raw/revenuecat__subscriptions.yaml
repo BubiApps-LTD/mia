@@ -8,7 +8,7 @@ sources: [revenuecat/subscriptions]
 pitfalls:
   - "Raw keeps every published pull, not only the newest: one customer appears once per night it was read in full. The replacement rule is replace_scope [account, customer_id]: per project and customer, the newest pull that read the customer in full replaces that customer's older rows. Use core.subscriptions, which holds only each customer's newest read, or rank pulls per customer yourself."
   - "A row whose subscription_id is NULL is a read marker: the scan read this customer in full and found no subscription. Only customer_id and the provenance columns are set. It is not a parse failure. Filter subscription_id IS NOT NULL, or use core.subscriptions, which holds only each customer's newest read."
-  - "A large project's scan is bounded: a night reads new, recently seen and a rolling slice of customers, so different customers' newest reads come from different pulls."
+  - "A large project's scan is bounded: a night reads every known subscriber, new and recently seen customers and a rolling slice of the rest, so different customers' newest reads come from different pulls."
   - "total_revenue_usd_* are RevenueCat's own lifetime figures in USD (vendor_computed), not store amounts, and they are repeated in every pull that read the customer; never add rows of different pulls."
   - "Sandbox subscriptions are included; environment tells them apart."
 restatement_window: "replace_scope [account, customer_id]: the newest pull that read a customer in full replaces that customer's older rows; a marker row stands for a read without any subscription"

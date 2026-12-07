@@ -485,7 +485,9 @@ async def test_a_bounded_scan_keeps_each_customers_newest_complete_read(
     result = await night2.scan_project(
         client(), PROJECT, history=lambda: read_history(tmp_path / "lake", rc.SOURCE, PROJECT)
     )
-    assert result.read == {a, c}  # limit 2: never read first, then the moved ones (a before b)
+    # limit 2: a and b had a subscription at their last read, so they come first (P14.10), ahead of the
+    # never-read c; b's refused read publishes nothing
+    assert result.read == {a}
     api.refuse = (f"/customers/{a}/purchases",)  # now refuse a: its read publishes nothing
     monkeypatch.setattr(rc, "plan_scan", bounded(3))
     night2 = connector()
@@ -761,3 +763,96 @@ def test_a_transferred_subscription_has_one_owner_before_its_old_customer_is_rea
     assert per_customer_core(conn)["subscriptions"] == []
     assert per_customer_core(conn)["transactions"] == []
     conn.close()
+
+
+# --- P14.10: known subscribers first ----------------------------------------------------------------------
+
+
+def test_known_subscribers_are_read_every_bounded_night() -> None:
+    """P14.10: a store renewal, expiry or billing retry does not move ``last_seen_at``, so a subscriber who
+    does not open the app was re-read only when the rolling slice reached them (up to 14 days stale). A
+    customer whose last complete read had a subscription or purchase is read every bounded night."""
+    today = date(2026, 12, 7)
+    seen = datetime(2026, 10, 1, tzinfo=UTC)
+    customers: list[dict[str, Any]] = []
+    history: dict[str, CustomerRead] = {}
+    for i in range(119_000):  # anonymous customers, read 0..13 days ago, unchanged since
+        cid = f"a{i:06d}"
+        customers.append({"customer_id": cid, "last_seen_at": seen})
+        at = datetime.combine(today - timedelta(days=i % REREAD_DAYS), datetime.min.time(), UTC)
+        history[cid] = CustomerRead(seen, at + timedelta(hours=3))
+    subscribers = [f"s{i:04d}" for i in range(1_000)]
+    five_days_ago = datetime.combine(today - timedelta(days=5), datetime.min.time(), UTC) + timedelta(hours=3)
+    for cid in subscribers:
+        customers.append({"customer_id": cid, "last_seen_at": seen})
+        history[cid] = CustomerRead(seen, five_days_ago, has_items=True)
+    picked = select_customers(customers, history, today, 20_000)
+    assert len(picked) <= 20_000
+    assert set(subscribers) <= set(picked)
+    assert picked[: len(subscribers)] == subscribers  # tier 0: ahead of every other tier
+
+
+def test_known_subscribers_are_capped_at_the_limit_and_the_card_warns() -> None:
+    today = date(2026, 12, 7)
+    seen = datetime(2026, 10, 1, tzinfo=UTC)
+    at = datetime(2026, 12, 6, 3, tzinfo=UTC)
+    ids = [f"s{i}" for i in range(5)]
+    history = {cid: CustomerRead(seen, at, has_items=True) for cid in ids}
+    customers = _customers([*ids, "never"], dict.fromkeys([*ids, "never"], seen))
+    assert select_customers(customers, history, today, 3) == ["s0", "s1", "s2"]
+    plan = ScanPlan(200_000, BUDGET_SECONDS * 3, bounded=True, read_limit=3, subscribers=5)
+    assert "5 customers with a subscription or purchase exceed the 3 customers" in plan.card_text(RPS)
+    quiet = ScanPlan(200_000, BUDGET_SECONDS * 3, bounded=True, read_limit=10, subscribers=5)
+    assert "exceed" not in quiet.card_text(RPS)
+    assert "every known subscriber" in quiet.card_text(RPS)
+
+
+def test_read_history_marks_customers_whose_last_complete_read_had_items(tmp_path: Path) -> None:
+    """``has_items`` comes from the per-customer streams' non-marker rows of the customer's newest read."""
+    clock = Clock(datetime(2026, 12, 1, tzinfo=UTC))
+    lake = tmp_path / "lake"
+    writer = LakeWriter(lake, clock=clock)
+    new_scan(
+        writer,
+        ["sub", "buyer", "anon", "lapsed"],
+        {"sub", "buyer", "anon", "lapsed"},
+        {
+            "subscriptions": [_s("sub", "s1", "expired"), _s("lapsed", "s2")],
+            "purchases": [_p("buyer", "p1")],
+            "customer_attributes": [_a("anon", "$campaign")],  # attributes alone are no item
+        },
+    )
+    clock.now = datetime(2026, 12, 2, tzinfo=UTC)  # the next night reads lapsed only: its items are gone
+    new_scan(writer, ["sub", "buyer", "anon", "lapsed"], {"lapsed"}, {})
+    history = read_history(lake, rc.SOURCE, PROJECT)
+    assert {cid: read.has_items for cid, read in history.items()} == {
+        "sub": True,
+        "buyer": True,
+        "anon": False,
+        "lapsed": False,
+    }
+
+
+async def test_a_bounded_scan_reads_the_known_subscribers_from_the_lake(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """End to end: night 1 reads everyone, night 2 (limit 1, nobody moved) reads the subscriber."""
+    p = project(3)
+    a, b, c = (str(x["id"]) for x in p.customers)
+    p.subscriptions = {c: [_sub("sc", "active")]}
+    api = FakeRevenueCatApi([p], page_size=100)
+    clock = Clock(datetime(2026, 12, 1, tzinfo=UTC))
+    writer = LakeWriter(tmp_path / "lake", clock=clock)
+    day = [date(2026, 12, 1)]
+
+    async def night() -> set[str]:
+        clock.now = datetime.combine(day[0], datetime.min.time(), UTC)
+        connector = RevenueCatConnector(CREDENTIAL, transport=api, now=lambda: clock.now)
+        await connector.pull_to_lake(make_client(connector.egress_domains, api), writer, PROJECT)
+        history = read_history(tmp_path / "lake", rc.SOURCE, PROJECT)
+        return {cid for cid, read in history.items() if read.read_at.date() == day[0]}
+
+    assert await night() == {a, b, c}
+    monkeypatch.setattr(rc, "plan_scan", bounded(1))
+    day[0] = date(2026, 12, 2)
+    assert await night() == {c}

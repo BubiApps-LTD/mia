@@ -1626,7 +1626,7 @@ Current state of every RevenueCat subscription as of its customer's newest compl
 
 **Pitfalls**
 
-- The state is that of the customer's last complete read, not of right now. A small project reads every customer each night; above a 6-hour scan estimate only new, recently seen and a rolling slice of customers are read (every customer within 14 days), so pulled_at differs per customer.
+- The state is that of the customer's last complete read, not of right now. Each night reads every subscriber (a customer whose last read had a subscription or purchase) plus new and recently seen customers, so a subscription's state is at most a day old; a project under a 6-hour scan estimate also reads every other customer each night. Above that estimate customers who have never paid are re-read only by a rolling slice, within 14 days or more (the card names the bound), so pulled_at differs per customer. When subscribers alone exceed a night's read limit the card warns and some are read less often.
 - total_revenue_usd_* are RevenueCat's own lifetime figures in USD, not store amounts; they overlap with core.revenue_events and core.transactions and are not summed with them.
 - Sandbox subscriptions are included; environment tells them apart.
 

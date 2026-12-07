@@ -26,7 +26,9 @@ account):
   is bounded: the list is still read in full, but the per-customer reads go only to the customers
   ``budget.select_customers`` picks (overdue for the plan's ``refresh_days`` bound, P4.24: at least 14
   nights, more when the nightly read limit cannot cover the list in 14; never read, ``last_seen_at`` moved,
-  tonight's rolling share of the oldest of the rest), capped at the requests the budget leaves.
+  tonight's rolling share of the oldest of the rest), capped at the requests the budget leaves. Known
+  subscribers (the last complete read had a subscription or purchase) come first and are read every night
+  (P14.10); when they alone exceed the limit the plan says so and the scan logs a warning.
   ``customers.details_read`` marks the customers read in full tonight; the next night's selection reads
   that history from the lake.
 - **Replacement:** ``customers`` and ``products`` are ``replace_scope`` by account: the newest complete
@@ -51,10 +53,11 @@ account):
 """
 
 import asyncio
+import logging
 import os
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Collection, Mapping, Sequence
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -91,6 +94,7 @@ from mia.connectors.revenuecat.budget import (
     plan_scan,
     read_history,
     select_customers,
+    subscribers_warning,
 )
 from mia.connectors.revenuecat.charts import (
     CHARTS,
@@ -120,6 +124,8 @@ from mia.connectors.revenuecat.webhook import STREAM as WEBHOOK_STREAM
 from mia.connectors.revenuecat.webhook import WEBHOOK_SCHEMA, WebhookInbox
 from mia.lake.manifest import PullRecord
 from mia.lake.writer import LakeWriter, PullMeta
+
+log = logging.getLogger(__name__)
 
 API_VERSION: Final = "v2"
 """RevenueCat REST API version (T-08, docs/deprecations.yaml)."""
@@ -720,6 +726,9 @@ class RevenueCatConnector:
             known = history() if history is not None else {}
             days = plan.refresh_days or REREAD_DAYS  # no bound: the limit is 0, nothing is selected
             selected = select_customers(customers, known, self._today(), plan.read_limit, days=days)
+            plan = replace(plan, subscribers=sum(1 for read in known.values() if read.has_items))
+            if plan.subscribers_over_limit:
+                log.warning("%s", subscribers_warning(plan.subscribers, plan.read_limit))
         else:
             selected = [str(c["customer_id"]) for c in customers]
 
