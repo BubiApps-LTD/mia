@@ -91,7 +91,7 @@ import anyio.to_thread
 import pyarrow as pa
 from sqlalchemy import Engine
 
-from mia import __version__
+from mia import build
 from mia.connectors.base.errors import CONFIG_UNBOUND, HOLDING_KINDS, UNKNOWN_STREAM, ConnectorError
 from mia.connectors.base.http import Transport, make_client
 from mia.connectors.base.jobs import credential_guard, credential_hold
@@ -272,7 +272,6 @@ class ConnectionPulls:
         self._unplannable: set[tuple[str, str]] = set()  # streams that cannot have data, dropped (P11.52)
         self._holds = StreamHoldStore(engine)
         self._held: set[tuple[str, str]] = set()  # streams held at the last plan (P11.39)
-        self._version = __version__
 
     # --- planning ---------------------------------------------------------------------------------------
 
@@ -342,7 +341,7 @@ class ConnectionPulls:
             basis = bases.get(hold.connection_id)
             if basis is None:
                 basis = bases[hold.connection_id] = current_basis(
-                    self._engine, hold.connection_id, self._version
+                    self._engine, hold.connection_id, build.build_id()
                 )
             if self._holds.lapsed(hold, basis):
                 self._holds.release(hold.connection_id, hold.stream)
@@ -373,7 +372,7 @@ class ConnectionPulls:
             job.stream,
             kind=kind,
             reason=reason,
-            basis=current_basis(self._engine, job.source_id, self._version),
+            basis=current_basis(self._engine, job.source_id, build.build_id()),
             now=self._clock(),
         )
         self._queue.stop_stream(job.source_id, job.stream)

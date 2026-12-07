@@ -6,7 +6,7 @@ All data tools (except `catalog_*`) take a mandatory `project` field; its value 
 
 | Tool | Scope | Annotations | What it does |
 |---|---|---|---|
-| `mia_overview` | read | readOnly | Setup summary (portfolio): apps, connected sources, stream freshness, error and token expiry warnings, pending proposal count, MIA version |
+| `mia_overview` | read | readOnly | Setup summary (portfolio): apps, connected sources, stream freshness, error and token expiry warnings, pending proposal count, MIA version and build identity (`mia_version`, `mia_build`, P14.05) |
 | `projects_list` | read | readOnly | Projects: name, aliases, apps, connected source summary |
 | `project_resolve` | read | readOnly | Finds the project from free text ("twitter video download" → Twitter Video Downloader). Fuzzy matching on name, alias, bundle/package name and repo name; if ambiguous, returns candidates and confidence information; it does not guess |
 | `project_overview` | read | readOnly | The project's apps, bound sources and their freshness, campaign counts, repos, pending proposals, warnings |

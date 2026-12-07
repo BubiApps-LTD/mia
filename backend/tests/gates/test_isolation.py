@@ -235,7 +235,7 @@ def test_shared_play_connection_errors_never_leak_foreign_package(tmp_path: Path
     import json
     from datetime import UTC, datetime
 
-    from mia import __version__
+    from mia.build import build_id
     from mia.connectors.base.spec import load_spec
     from mia.mcp.reader import Caller, ReadService
     from mia.mcp.sync_tool import SyncRequestService
@@ -272,7 +272,7 @@ def test_shared_play_connection_errors_never_leak_foreign_package(tmp_path: Path
             "releases",
             kind="permission",
             reason="HTTP 403 on applications/pkg.b/edits",
-            basis=current_basis(engine, "conn-play", __version__),
+            basis=current_basis(engine, "conn-play", build_id()),
             now=now,
         )
 
@@ -306,7 +306,7 @@ def test_unbound_package_on_shared_play_connection_never_reaches_a_project(tmp_p
     import json
     from datetime import UTC, datetime
 
-    from mia import __version__
+    from mia.build import build_id
     from mia.connectors.base.spec import load_spec
     from mia.mcp.reader import Caller, ReadService
     from mia.mcp.sync_tool import SyncRequestService
@@ -350,7 +350,7 @@ def test_unbound_package_on_shared_play_connection_never_reaches_a_project(tmp_p
             "releases",
             kind="permission",
             reason=reason,
-            basis=current_basis(engine, "conn-play", __version__),
+            basis=current_basis(engine, "conn-play", build_id()),
             now=now,
         )
 

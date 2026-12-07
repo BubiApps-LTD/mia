@@ -43,7 +43,7 @@ from mcp.types import ToolAnnotations
 from pydantic import BaseModel, Field
 from sqlalchemy import Engine, or_, select
 
-from mia import __version__
+from mia.build import build_id
 from mia.connectors.base.spec import ConnectorSpec
 from mia.mcp.read_tools import Project, UntrustedFields
 from mia.mcp.reader import PORTFOLIO, READ_SCOPE, Caller, ReadError
@@ -396,7 +396,7 @@ class SyncRequestService:
         part_names = PartNameStore(engine).all()
         holds_store = StreamHoldStore(engine)
         active_holds = holds_store.holds(conn.connection_id)
-        basis = current_basis(engine, conn.connection_id, __version__) if active_holds else None
+        basis = current_basis(engine, conn.connection_id, build_id()) if active_holds else None
 
         def clean_reason(text: str | None) -> str | None:
             if text is None:

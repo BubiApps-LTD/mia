@@ -10,6 +10,7 @@ first. The panel and MCP ``sync_status`` show the hold; ``feeds_failed`` does no
 
 import asyncio
 import json
+import shutil
 from collections.abc import Iterator
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -241,12 +242,37 @@ def test_a_new_credential_releases_the_hold(engine: Engine, data_dir: Path, mast
     assert HELD in _planned(pulls)
 
 
-def test_another_mia_version_releases_the_hold(engine: Engine, data_dir: Path) -> None:
+def test_a_new_build_releases_the_hold_without_a_version_bump(
+    engine: Engine, data_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P14.05: ``__version__`` stays "0.0.0", so only the build identity tells a new image apart."""
+    from mia import __version__, build
+
+    current = build.build_id()
+    assert current != "0.0.0"
+    assert current.startswith(f"{__version__}+")
     pulls = _pulls(engine, data_dir, _Clock(START))
     pulls.on_stopped(_job(1), "unknown_stream", "no such feed")
     assert HELD not in _planned(pulls)
-    pulls._version = "9.9.9"
-    assert HELD in _planned(pulls)
+    assert StreamHoldStore(engine).holds()[(CONNECTION, HELD)].basis["version"] == current
+
+    # the same code on the next start keeps the hold
+    copy = tmp_path / "mia"
+    shutil.copytree(build.PACKAGE_ROOT, copy, ignore=shutil.ignore_patterns("__pycache__"))
+    assert build.build_id(root=copy) == current
+    monkeypatch.setattr(build, "PACKAGE_ROOT", copy)
+    assert HELD not in _planned(_pulls(engine, data_dir, _Clock(START)))
+
+    # a new image: one file of the package changed, __version__ did not
+    image = tmp_path / "image" / "mia"
+    shutil.copytree(build.PACKAGE_ROOT, image)
+    held_by = image / "connectors" / "pulls.py"
+    held_by.write_text(held_by.read_text(encoding="utf-8") + "\n# fixed\n", encoding="utf-8")
+    monkeypatch.setattr(build, "PACKAGE_ROOT", image)
+    assert build.build_id() != current
+    assert build.build_id().startswith(f"{__version__}+")
+    assert HELD in _planned(_pulls(engine, data_dir, _Clock(START)))
+    assert StreamHoldStore(engine).holds() == {}
 
 
 def test_a_changed_stream_setting_releases_the_hold(engine: Engine, data_dir: Path) -> None:

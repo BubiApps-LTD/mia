@@ -41,6 +41,7 @@ from sqlglot import exp
 
 from mia import __version__
 from mia.actions.store import pending_counts
+from mia.build import build_id
 from mia.connectors.base.scope import NOTHING_BOUND_TEXT
 from mia.mcp.budget import Binding, Page, QueryIdDenied, QueryResult, ResultCache, binding_for
 from mia.mcp.provenance import Caveat, Freshness, build_provenance
@@ -582,6 +583,7 @@ class ReadService:
         return {
             "provenance": self._state_provenance(generation),
             "mia_version": self._version,
+            "mia_build": build_id(),
             "projects": [
                 {"project_id": p.project_id, "name": p.name, "apps": len(self._apps(snapshot, p.project_id))}
                 for p in visible

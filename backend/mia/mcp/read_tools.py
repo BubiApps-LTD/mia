@@ -212,6 +212,7 @@ class GenerationInfo(BaseModel):
 
 class Overview(_Out):
     mia_version: str
+    mia_build: str
     projects: list[ProjectSummary]
     connections: list[Connection]
     streams: list[Stream]

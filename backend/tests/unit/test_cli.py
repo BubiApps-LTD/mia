@@ -12,6 +12,7 @@ import pytest
 from sqlalchemy import insert
 
 from mia import cli
+from mia.build import build_id
 from mia.datadir import LAYOUT, WAREHOUSE_FILE
 from mia.doctor import Status, check_clock, check_ports, run_doctor
 from mia.state import SqliteRecordStore, open_state, state_path
@@ -73,6 +74,7 @@ def test_doctor_on_fresh_install_passes(tmp_path: Path, capsys: pytest.CaptureFi
     code, report = _report(capsys, "--data-dir", str(folder), "--key-file", str(key))
     assert code == 0
     assert report["result"] == "ok"
+    assert report["build"] == build_id()  # P14.05: the build identity, not only "0.0.0"
     checks = _checks(report)
     assert set(checks) == {
         "disk",

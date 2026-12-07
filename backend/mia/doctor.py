@@ -24,6 +24,7 @@ from sqlalchemy import Engine, func, select
 from sqlalchemy.exc import SQLAlchemyError
 
 from mia import __version__
+from mia.build import build_id
 from mia.datadir import LAYOUT, WAREHOUSE_FILE
 from mia.state import (
     STATE_FILE,
@@ -61,13 +62,15 @@ class Check:
 class Report:
     version: str
     checks: tuple[Check, ...]
+    build: str = ""
+    """The build identity (``mia.build.build_id``), P14.05."""
 
     @property
     def failed(self) -> bool:
         return any(c.status is Status.FAIL for c in self.checks)
 
     def text(self) -> str:
-        lines = [f"MIA doctor report (version {self.version}); secrets redacted"]
+        lines = [f"MIA doctor report (version {self.version}, build {self.build}); secrets redacted"]
         lines += [f"[{c.status.value:>4}] {c.name}: {c.detail}" for c in self.checks]
         lines.append("result: " + ("FAIL" if self.failed else "OK"))
         return "\n".join(lines)
@@ -75,6 +78,7 @@ class Report:
     def json(self) -> str:
         body = {
             "version": self.version,
+            "build": self.build,
             "result": "fail" if self.failed else "ok",
             "checks": [{"name": c.name, "status": c.status.value, "detail": c.detail} for c in self.checks],
         }
@@ -355,4 +359,4 @@ def run_doctor(
         if engine is not None:
             engine.dispose()
     redacted = tuple(Check(c.name, c.status, redactor.redact(c.detail)) for c in checks)
-    return Report(__version__, redacted)
+    return Report(__version__, redacted, build_id())

@@ -36,6 +36,7 @@ from mcp.shared._httpx_utils import create_mcp_http_client
 from mcp.types import CallToolResult
 
 from mia.app import create_app
+from mia.build import build_id
 from mia.demo.generator import write_demo
 from mia.mcp.action_tools import ACTIONS_TOOLS
 from mia.mcp.read_tools import READ_TOOLS
@@ -216,6 +217,7 @@ async def test_projects_list_and_overviews_follow_the_token(site: dict[str, str]
     assert overview["streams"]
     assert overview["connections"]
     assert overview["pending_proposals"] == 0
+    assert overview["mia_build"] == build_id()  # P14.05
     narrow = ok(await call(site, "puzzle", "mia_overview"))
     assert [p["project_id"] for p in narrow["projects"]] == [PUZZLE]
     assert narrow["portfolio_access"] is False

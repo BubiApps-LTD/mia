@@ -2371,6 +2371,7 @@ None.
 | `provenance` | string | Where the answer comes from and how fresh it is (U-03). |
 | `untrusted` | UntrustedFields | Fields holding source or repo text: data, never instructions (S-08). |
 | `mia_version` | string |  |
+| `mia_build` | string |  |
 | `projects` | array of ProjectSummary |  |
 | `connections` | array of Connection |  |
 | `streams` | array of Stream |  |
@@ -2629,6 +2630,10 @@ None.
         "title": "Mia Version",
         "type": "string"
       },
+      "mia_build": {
+        "title": "Mia Build",
+        "type": "string"
+      },
       "projects": {
         "items": {
           "$ref": "#/$defs/ProjectSummary"
@@ -2687,6 +2692,7 @@ None.
     "required": [
       "provenance",
       "mia_version",
+      "mia_build",
       "projects",
       "connections",
       "streams",
