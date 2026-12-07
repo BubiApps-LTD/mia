@@ -102,6 +102,8 @@ NOT_FACTS = {
     "subscriptions": "RevenueCat REST state snapshot",
     "customer_attributes": "RevenueCat REST state snapshot",
     "products": "RevenueCat REST state snapshot",
+    # P14.06 puts core.fx_rates in every generation; docs/data/hist-layer.md lists it as not versioned
+    "fx_rates": "ECB reference data, the same rows for every project",
 }
 
 
