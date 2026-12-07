@@ -31,6 +31,12 @@ warehouse holds a ``core``/``hist``/``link``/``meta`` table or column the catalo
 documented column the table lacks, or a column whose type differs from the declared one: no undocumented
 table or column reaches an agent. The rows are a pure function of the catalog and the warehouse schema,
 so a rebuild from raw produces the same tables (T-04).
+
+Every documented table stays in ``meta.datasets`` whether this build created it or not (P14.07): ``built``
+says whether the generation holds it, and ``not_built_reason`` says why not, from the builder's waiting
+models (``RunReport.not_built_reasons``, e.g. "waiting for the first pull of ecb_fx/daily_rates"). The read
+tools and the sandbox compiler name that reason instead of advertising, or calling unknown, a table an agent
+cannot query.
 """
 
 import re
@@ -92,7 +98,8 @@ _DDL: Final = (
     """CREATE OR REPLACE TABLE meta.datasets (
     dataset VARCHAR NOT NULL, layer VARCHAR NOT NULL, description VARCHAR NOT NULL, grain VARCHAR NOT NULL,
     keys VARCHAR[] NOT NULL, sources VARCHAR[] NOT NULL, join_recipes VARCHAR[] NOT NULL,
-    pitfalls VARCHAR[] NOT NULL, restatement_window VARCHAR, catalog_file VARCHAR NOT NULL)""",
+    pitfalls VARCHAR[] NOT NULL, restatement_window VARCHAR, catalog_file VARCHAR NOT NULL,
+    built BOOLEAN NOT NULL, not_built_reason VARCHAR)""",
     """CREATE OR REPLACE TABLE meta.columns (
     dataset VARCHAR NOT NULL, column_name VARCHAR NOT NULL, ordinal INTEGER NOT NULL, data_type VARCHAR,
     description VARCHAR NOT NULL, unit VARCHAR, example VARCHAR, vendor_computed BOOLEAN NOT NULL,
@@ -357,8 +364,17 @@ def undocumented(conn: duckdb.DuckDBPyConnection, catalog: Catalog) -> list[str]
     return problems
 
 
-def publish_catalog(conn: duckdb.DuckDBPyConnection, catalog: Catalog) -> None:
-    """(Re)write ``meta.datasets`` and ``meta.columns``; refuses an undocumented table or column."""
+NOT_BUILT: Final = "not built by this warehouse build"
+"""The reason of a documented table the build neither created nor reported waiting."""
+
+
+def publish_catalog(
+    conn: duckdb.DuckDBPyConnection, catalog: Catalog, not_built: Mapping[str, str] | None = None
+) -> None:
+    """(Re)write ``meta.datasets`` and ``meta.columns``; refuses an undocumented table or column.
+
+    ``not_built`` maps the tables the build left out to the reason (``RunReport.not_built_reasons``)."""
+    reasons = dict(not_built or {})
     conn.execute("BEGIN TRANSACTION")
     try:
         conn.execute("CREATE SCHEMA IF NOT EXISTS meta")
@@ -369,7 +385,7 @@ def publish_catalog(conn: duckdb.DuckDBPyConnection, catalog: Catalog) -> None:
             raise CatalogError(problems)
         types = _schema(conn)
         conn.executemany(
-            "INSERT INTO meta.datasets VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO meta.datasets VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [
                 (
                     d.name,
@@ -382,6 +398,8 @@ def publish_catalog(conn: duckdb.DuckDBPyConnection, catalog: Catalog) -> None:
                     list(d.pitfalls),
                     d.restatement_window,
                     d.path,
+                    d.name in types,
+                    None if d.name in types else reasons.get(d.name, NOT_BUILT),
                 )
                 for d in catalog.datasets.values()
             ],

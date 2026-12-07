@@ -362,7 +362,7 @@ def rebuild_warehouse(
             report = WarehouseBuilder(graph).build(conn)
             publish_as_of_macros(conn)  # P7.06: core_as_of.<table>(ts) over the hist versions
             if catalog is not None:
-                publish_catalog(conn, catalog)
+                publish_catalog(conn, catalog, report.not_built_reasons())
             conn.execute("CHECKPOINT")
         os.replace(tmp, target)
         target.with_name(target.name + ".wal").unlink(missing_ok=True)

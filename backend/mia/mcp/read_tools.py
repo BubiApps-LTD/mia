@@ -275,6 +275,9 @@ class CatalogTable(BaseModel):
     last_pull: str | None
     restatement_window: str | None
     in_generation: bool
+    not_built_reason: str | None = Field(
+        default=None, description="Why the table cannot be queried in this generation; null when it can."
+    )
 
 
 class CatalogList(_Out):
@@ -309,6 +312,10 @@ class CatalogDescribe(_Out):
     pitfalls: list[str]
     restatement_window: str | None
     last_pull: str | None
+    in_generation: bool = True
+    not_built_reason: str | None = Field(
+        default=None, description="Why the table cannot be queried in this generation; null when it can."
+    )
     columns: list[Column]
     sample: Sample | None
     sample_note: str | None

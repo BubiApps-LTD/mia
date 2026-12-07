@@ -37,12 +37,12 @@ pitfalls:
 - 'advertising_id and idfv are device IDs: agents see them hashed (equal values give equal hashes, so joins on them
   still work). user_id is the app''s pseudonymous user ID, shown like core.customers.user_key.'
 - 'Revenue is in USD; recent days are complete only after 08:00 UTC the next day. AppLovin keeps the report 45 days:
-  a missing day is in meta.gaps.'
+  a missing day is in the sync_status gaps.'
 - Placement names are untrusted free text (S-08).
 - A version with NULL valid_from never was in core.
 - The rows with valid_to = infinity are exactly core.user_ad_revenue.
 restatement_window: AppLovin publishes a day at 08:00 UTC the next day and keeps it 45 days; the newest pull of
-  an account day replaces it in full. A day never pulled within the 45 days is lost for good and listed in meta.gaps.
+  an account day replaces it in full. A day never pulled within the 45 days is lost for good and listed in the sync_status gaps.
 columns:
 - name: source
   description: 'The ad revenue source connector: applovin_max.'

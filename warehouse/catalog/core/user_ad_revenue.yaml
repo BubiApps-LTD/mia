@@ -8,7 +8,7 @@ keys: [source, account_id, source_date, app_id, platform, ad_unit_id, placement,
 sources: [applovin_max/user_revenue_daily]
 restatement_window: >-
   AppLovin publishes a day at 08:00 UTC the next day and keeps it 45 days; the newest pull of an account day
-  replaces it in full. A day never pulled within the 45 days is lost for good and listed in meta.gaps.
+  replaces it in full. A day never pulled within the 45 days is lost for good and listed in the sync_status gaps.
 join_recipes:
   - "core.user_ad_revenue.project_id = core.projects.project_id"
   - "core.user_ad_revenue.ad_unit_id = core.ad_revenue_daily.ad_unit_id AND core.user_ad_revenue.source_date = core.ad_revenue_daily.source_date AND core.ad_revenue_daily.source = 'applovin_max'"
@@ -18,7 +18,7 @@ pitfalls:
   - "The user-level revenue of a day need not equal the day's revenue in core.ad_revenue_daily: the two MAX reports are estimated separately. Never add the two tables."
   - "advertising_id, idfv and user_id are what the app's SDK sent; any of them can be empty, and an iOS user without tracking consent reports an all-zero IDFA. MIA links no IDs that the source did not report together (V-07)."
   - "advertising_id and idfv are device IDs: agents see them hashed (equal values give equal hashes, so joins on them still work). user_id is the app's pseudonymous user ID, shown like core.customers.user_key."
-  - "Revenue is in USD; recent days are complete only after 08:00 UTC the next day. AppLovin keeps the report 45 days: a missing day is in meta.gaps."
+  - "Revenue is in USD; recent days are complete only after 08:00 UTC the next day. AppLovin keeps the report 45 days: a missing day is in the sync_status gaps."
   - Placement names are untrusted free text (S-08).
 columns:
   - {name: source, description: "The ad revenue source connector: applovin_max."}

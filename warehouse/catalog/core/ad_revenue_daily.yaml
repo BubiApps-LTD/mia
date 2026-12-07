@@ -24,7 +24,7 @@ pitfalls:
   - "There is no user, campaign or install cohort dimension: ad revenue by campaign or install cohort does not come from AdMob (meta.capabilities: campaign_cohort_ad_revenue unavailable). Firebase ad_impression events (core.firebase_events) carry impression-level revenue in deep mode."
   - "revenue is AdMob's estimated earnings in the account's reporting currency (currency); recent days change until AdMob finalizes them. MIA converts nothing."
   - Days are the account's reporting time zone days (source_tz, usually America/Los_Angeles, AdMob) or UTC days (MAX).
-  - "MAX revenue is in USD; ecpm is AppLovin's own value (vendor_computed), never a MIA computation, and is NULL for AdMob. AppLovin keeps report data for 45 days only: a day never pulled in time is listed in meta.gaps."
+  - "MAX revenue is in USD; ecpm is AppLovin's own value (vendor_computed), never a MIA computation, and is NULL for AdMob. AppLovin keeps report data for 45 days only: a day never pulled in time is listed in the sync_status gaps."
   - "Report tenjin is the ad revenue Tenjin received from the ad networks per channel (network) and country in USD, without ad unit or format; it can be the same revenue as an AdMob or MAX row and is never added to them. Its project comes from the app's tenjin mmp_app binding (account_id is the Tenjin app id)."
   - "Ad revenue per user for MAX apps is in core.user_ad_revenue (same days and ad units, user grain)."
 

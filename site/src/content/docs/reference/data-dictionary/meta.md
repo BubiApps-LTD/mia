@@ -103,6 +103,8 @@ Data dictionary of the warehouse, one row per documented table or view. Loaded f
 | `pitfalls` | VARCHAR[] | Known caveats of the table in natural language. |  |
 | `restatement_window` | VARCHAR | How far back the source restates rows, as the source documents it. |  |
 | `catalog_file` | VARCHAR | The catalog file the row was loaded from, relative to warehouse/catalog. |  |
+| `built` | BOOLEAN | Whether this generation holds the table; a documented table that is not built cannot be queried yet. |  |
+| `not_built_reason` | VARCHAR | Why the table is not built in this generation (for example waiting for the first pull of a stream); empty when built. |  |
 
 ## meta.ga4_report_defs
 

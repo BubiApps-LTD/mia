@@ -17,3 +17,5 @@ columns:
   - {name: pitfalls, type: "VARCHAR[]", description: Known caveats of the table in natural language.}
   - {name: restatement_window, type: VARCHAR, description: "How far back the source restates rows, as the source documents it."}
   - {name: catalog_file, type: VARCHAR, description: "The catalog file the row was loaded from, relative to warehouse/catalog."}
+  - {name: built, type: BOOLEAN, description: "Whether this generation holds the table; a documented table that is not built cannot be queried yet."}
+  - {name: not_built_reason, type: VARCHAR, description: "Why the table is not built in this generation (for example waiting for the first pull of a stream); empty when built."}

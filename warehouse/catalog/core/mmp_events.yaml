@@ -11,7 +11,7 @@ keys: [mmp, app_id, report, source_date, appsflyer_id, adid, event_at, event_nam
 sources: [appsflyer/in_app_events, appsflyer/organic_in_app_events, appsflyer/uninstalls, appsflyer/ad_revenue, adjust/raw_activities]
 restatement_window: >-
   A raw day is read on the day after and once more the day after that; the newest pull of an app day replaces
-  it in full. AppsFlyer serves events for 31 days only: a day never read in that time is in meta.gaps.
+  it in full. AppsFlyer serves events for 31 days only: a day never read in that time is in the sync_status gaps.
   Adjust uploads every hour; each file is read once (a re-written file again, only its newest copy counts).
 join_recipes:
   - "core.mmp_events.adid = core.mmp_installs.adid AND core.mmp_events.app_id = core.mmp_installs.app_id"

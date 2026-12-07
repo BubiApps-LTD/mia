@@ -10,7 +10,7 @@ keys: [mmp, app_id, report, source_date, appsflyer_id, adid, installed_at, conve
 sources: [appsflyer/installs, appsflyer/organic_installs, adjust/raw_activities]
 restatement_window: >-
   A raw day is read on the day after and once more the day after that; the newest pull of an app day replaces
-  it in full. AppsFlyer serves installs for 60 of the last 90 days: a missing day is in meta.gaps.
+  it in full. AppsFlyer serves installs for 60 of the last 90 days: a missing day is in the sync_status gaps.
   Adjust uploads every hour; each file is read once (a re-written file again, only its newest copy counts).
 join_recipes:
   - "core.mmp_installs.adid = core.mmp_events.adid AND core.mmp_installs.app_id = core.mmp_events.app_id"

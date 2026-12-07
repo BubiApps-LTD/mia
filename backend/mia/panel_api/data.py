@@ -253,7 +253,8 @@ def catalog(request: Request) -> DataCatalog:
         generation=generation.n,
         published_at=generation.published_at.strftime("%Y-%m-%dT%H:%M:%SZ"),
         provenance=listed["provenance"],
-        tables=[CatalogTable(**t) for t in listed["tables"]],
+        # the panel's table list keeps its own fields (the MCP list adds not_built_reason, P14.07)
+        tables=[CatalogTable(**{k: t[k] for k in CatalogTable.model_fields}) for t in listed["tables"]],
         projects=projects,
     )
 

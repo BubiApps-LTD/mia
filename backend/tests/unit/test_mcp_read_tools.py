@@ -26,8 +26,10 @@ import threading
 import time
 from collections.abc import Iterator
 from datetime import date
-from typing import Any
+from pathlib import Path
+from typing import Any, cast
 
+import duckdb
 import pytest
 import uvicorn
 from mcp import Client
@@ -40,14 +42,16 @@ from mia.build import build_id
 from mia.demo.generator import write_demo
 from mia.mcp.action_tools import ACTIONS_TOOLS
 from mia.mcp.read_tools import READ_TOOLS
-from mia.mcp.reader import bind_params, match_score
+from mia.mcp.reader import Caller, ReadError, ReadService, bind_params, match_score
 from mia.mcp.repo_tools import REPO_TOOLS
+from mia.mcp.sandbox.runner import Worker
 from mia.mcp.server import MCP_PATH
 from mia.mcp.tokens import TokenStore
 from mia.mcp.tools import forbidden_tool_names, tool_names
 from mia.state import open_state, state_path
 from mia.state.generations import PUBLISHED_DIR, GenerationStore, generation_file
 from mia.state.projects import ProjectStore
+from mia.supervisor import QueryError, QueryResult
 from mia.warehouse import catalog_dir, load_catalog, load_models, rebuild_warehouse
 from mia.warehouse.graph import models_dir
 
@@ -510,3 +514,74 @@ async def test_builtin_ecb_status_is_visible_in_every_scope(ecb_site: dict[str, 
     (row,) = [s for s in status["streams"] if (s["source"], s["stream"]) == ("ecb_fx", "daily_rates")]
     assert row["pulls"] > 0
     assert row["covered_through"] is not None
+
+
+# --- P14.07: a documented table the generation lacks is named with its reason ------------------------------
+
+
+class _FileWorker:
+    """The query worker over one generation file (the real worker is covered above)."""
+
+    def __init__(self, path: Path) -> None:
+        self._path = path
+        self._conn = duckdb.connect(str(path), read_only=True)
+
+    def query(self, sql: str, *, max_rows: int = 10_000, **_: Any) -> QueryResult:
+        try:
+            cur = self._conn.execute(sql)
+        except duckdb.Error as exc:
+            raise QueryError(type(exc).__name__, str(exc)) from exc
+        rows = cur.fetchmany(max_rows + 1)
+        return QueryResult(
+            tuple(d[0] for d in cur.description), tuple(rows[:max_rows]), len(rows) > max_rows, self._path
+        )
+
+
+def test_unbuilt_cataloged_table_is_named_with_its_reason(tmp_path: Path) -> None:
+    """A build with ``declared={}`` and no ECB pull leaves core.fx_rates waiting: catalog_list,
+    catalog_describe and sql_query all say it is not built and why, never a bare "does not exist"."""
+    engine = open_state(state_path(tmp_path))
+    try:
+        store = ProjectStore(engine)
+        store.create_project("Solo", project_id="prj-solo")
+        (tmp_path / "lake").mkdir()
+        target = tmp_path / "mia.duckdb"
+        result = rebuild_warehouse(
+            tmp_path / "lake",
+            target,
+            load_models(models_dir()),
+            load_catalog(catalog_dir()),
+            store.snapshot(),
+            declared={},
+        )
+        assert "core.fx_rates" in result.report.waiting
+        published = tmp_path / PUBLISHED_DIR / generation_file(1)
+        published.parent.mkdir(exist_ok=True)
+        shutil.copyfile(target, published)
+        GenerationStore(engine).record_and_switch(1, published.stat().st_size)
+        worker = _FileWorker(published)
+        reader = ReadService(lambda: engine, lambda: cast("Worker", worker))
+        caller = Caller("tok_solo", ("read",), ("prj-solo",))
+
+        described = reader.catalog_describe(caller, "core.fx_rates")
+        assert described["in_generation"] is False
+        assert "ecb_fx/daily_rates" in str(described["not_built_reason"])
+        listed = {t["table"]: t for t in reader.catalog_list(caller)["tables"]}
+        assert listed["core.fx_rates"]["in_generation"] is False
+        assert listed["core.fx_rates"]["not_built_reason"] == described["not_built_reason"]
+        assert listed["core.projects"]["in_generation"] is True
+        assert listed["core.projects"]["not_built_reason"] is None
+        assert reader.catalog_describe(caller, "core.projects")["not_built_reason"] is None
+
+        with pytest.raises(ReadError) as refused:
+            reader.sql_query(caller, "prj-solo", "SELECT * FROM core.fx_rates")
+        message = str(refused.value)
+        assert "not built" in message
+        assert "generation 1" in message
+        assert str(described["not_built_reason"]) in message
+        assert "does not exist" not in message
+
+        with pytest.raises(ReadError, match="does not exist"):
+            reader.sql_query(caller, "prj-solo", "SELECT * FROM core.no_such_table")
+    finally:
+        engine.dispose()

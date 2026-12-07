@@ -7,7 +7,7 @@ MIA is a data layer. It pulls the user's ad, revenue, store, analytics and code 
 ## How to start
 
 1. Find the project the user means with `project_resolve`. If you are not sure, show the options from `projects_list` and ask the user which one they mean.
-2. Read `project_overview`, then `catalog_list` and `catalog_describe` for the tables you plan to use.
+2. Read `project_overview`, then `catalog_list` and `catalog_describe` for the tables you plan to use. A table with `in_generation: false` cannot be queried yet; `not_built_reason` says why, so tell the user instead of working around it.
 3. Query with `sql_query`.
 
 Pass `project` in every call. To compare several projects, request `scope: "portfolio"` and tell the user that you are looking across projects.
@@ -18,11 +18,11 @@ Every result carries provenance in `meta`. In your answer, name the tables you u
 
 ## Time and money
 
-Each source reports in its own day boundary: `source_date` and `source_tz` tell you which one. Align days before you join sources, and say which time zone your answer uses. Money columns carry a currency and currencies may be mixed; convert them yourself with `core.fx_rates` and state the rate date you used.
+Each source reports in its own day boundary: `source_date` and `source_tz` tell you which one. Align days before you join sources, and say which time zone your answer uses. Money columns carry a currency and currencies may be mixed; convert them yourself with `core.fx_rates` (ECB reference rates) and state the rate date you used.
 
 ## Restatement and maturity
 
-Sources revise recent days after the fact; `meta.streams.restatement_days` tells you how far back each stream can still change. Treat those days as provisional. Revenue of recent cohorts has not accumulated yet; when a conclusion depends on young cohorts, say so explicitly.
+Sources revise recent days after the fact; the `restatement_window` of each table in `catalog_describe` tells you how far back its source can still change. Treat those days as provisional. Revenue of recent cohorts has not accumulated yet; when a conclusion depends on young cohorts, say so explicitly.
 
 ## Attribution and capabilities
 

@@ -105,9 +105,10 @@ _AS_OF_MACROS_SQL: Final = (
 )
 """The ``core`` tables the generation has a ``core_as_of`` macro for (``mia.warehouse.asof``, P7.06)."""
 _DATASETS_SQL: Final = (
-    "SELECT dataset, layer, description, grain, keys, sources, join_recipes, pitfalls, restatement_window "
-    "FROM meta.datasets ORDER BY dataset"
+    "SELECT dataset, layer, description, grain, keys, sources, join_recipes, pitfalls, "
+    "restatement_window{reason} FROM meta.datasets ORDER BY dataset"
 )
+"""``not_built_reason`` exists from P14.07 on; an older generation's catalog is read without it."""
 _CATALOG_COLUMNS_SQL: Final = (
     "SELECT dataset, column_name, data_type, description, unit, example, vendor_computed, source_field, "
     "additivity, pii_class, mcp_exposure FROM meta.columns ORDER BY dataset, ordinal"
@@ -205,6 +206,8 @@ class Dataset:
     join_recipes: tuple[str, ...]
     pitfalls: tuple[str, ...]
     restatement_window: str | None
+    not_built_reason: str | None = None
+    """Why the generation lacks the table (``meta.datasets.not_built_reason``, P14.07); None when built."""
 
     @property
     def restatement_days(self) -> int | None:
@@ -280,6 +283,18 @@ class GenerationMeta:
     available" reads it per connection, P11.50); never served to an agent."""
     account_pulls: tuple[StreamPulls, ...] = ()
     """``pulls`` per lake account (P11.47): a project scope merges only its own accounts' rows (U-09)."""
+
+
+NOT_BUILT: Final = "not built in this generation"
+"""The reason of a documented table an older generation (before P14.07) left out without one."""
+
+
+def _not_built(meta: GenerationMeta, name: str) -> str | None:
+    """Why ``name`` cannot be queried in ``meta``'s generation; None when it can (P14.07)."""
+    if name in meta.columns:
+        return None
+    d = meta.datasets.get(name)
+    return (d.not_built_reason if d is not None else None) or NOT_BUILT
 
 
 def _ms(value: object) -> datetime | None:
@@ -457,11 +472,14 @@ class ReadService:
             columns.setdefault(f"{schema}.{table}".lower(), []).append((str(column), str(dtype)))
         datasets: dict[str, Dataset] = {}
         if "meta.datasets" in columns:
-            for r in self._run(_DATASETS_SQL, max_rows=MAX_ROWS)[1]:
+            has_reason = any(c == "not_built_reason" for c, _ in columns["meta.datasets"])
+            sql = _DATASETS_SQL.format(reason=", not_built_reason" if has_reason else "")
+            for r in self._run(sql, max_rows=MAX_ROWS)[1]:
                 datasets[str(r[0])] = Dataset(
                     str(r[0]), str(r[1]), str(r[2] or ""), None if r[3] is None else str(r[3]),
                     _strings(r[4]), _strings(r[5]), _strings(r[6]), _strings(r[7]),
                     None if r[8] is None else str(r[8]),
+                    None if not has_reason or r[9] is None else str(r[9]),
                 )  # fmt: skip
         catalog_columns: dict[str, list[dict[str, Any]]] = {}
         if "meta.columns" in columns:
@@ -476,8 +494,15 @@ class ReadService:
         )
         as_of = [str(r[0]) for r in self._run(_AS_OF_MACROS_SQL, max_rows=MAX_ROWS)[1]]
         as_of = [t for t in as_of if f"core.{t.lower()}" in columns]
+        unbuilt = {
+            name: d.not_built_reason or NOT_BUILT for name, d in datasets.items() if name not in columns
+        }
         relations = Relations.from_columns(
-            {k: [c for c, _ in v] for k, v in columns.items()}, exposure, as_of
+            {k: [c for c, _ in v] for k, v in columns.items()},
+            exposure,
+            as_of,
+            unbuilt=unbuilt,
+            generation=generation.n,
         )
         account_pulls: list[StreamPulls] = []
         accounts: set[tuple[str, str]] = set()
@@ -773,6 +798,7 @@ class ReadService:
                     "last_pull": _iso(fresh.last_pull) if fresh else None,
                     "restatement_window": d.restatement_window if d else None,
                     "in_generation": name in meta.columns,
+                    "not_built_reason": _not_built(meta, name),
                 }
             )
         return {"provenance": self._generation_provenance(meta), "tables": tables}
@@ -839,6 +865,8 @@ class ReadService:
             "pitfalls": list(d.pitfalls) if d else [],
             "restatement_window": d.restatement_window if d else None,
             "last_pull": _iso(fresh.last_pull) if fresh else None,
+            "in_generation": name in meta.columns,
+            "not_built_reason": _not_built(meta, name),
             "columns": columns,
             "sample": samples,
             "sample_note": None if scope is not None else "pass project to see sample rows of that project",

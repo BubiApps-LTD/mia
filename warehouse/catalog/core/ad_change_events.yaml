@@ -14,7 +14,7 @@ join_recipes:
   - "core.ad_change_events.campaign_id = core.ad_campaigns.campaign_id AND core.ad_change_events.platform = core.ad_campaigns.platform"
   - "core.ad_change_events.platform = core.ad_perf_campaign_country_daily.platform AND core.ad_change_events.campaign_id = core.ad_perf_campaign_country_daily.campaign_id"
 pitfalls:
-  - Google keeps change_event for 30 days and leaves out Google Ads Editor changes; a day MIA could not pull before then is a permanent gap (meta.gaps).
+  - Google keeps change_event for 30 days and leaves out Google Ads Editor changes; a day MIA could not pull before then is a permanent gap (the sync_status gaps).
   - Changes of campaigns that are not App campaigns are left out; account-level changes (an asset, campaign_id NULL) are kept and have no project_id.
   - old_value and new_value are Google's values as text (micros stay micros, e.g. amount_micros 75500000 is 75.5 in the account currency); names in them are untrusted free text (S-08).
   - Meta names no changed field; field is Meta's event_type (e.g. update_ad_set_bid_amount) and old_value/new_value come from its extra_data (budgets and bids in the currency's smallest unit, e.g. 5000 is 50.00 USD).

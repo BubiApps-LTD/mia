@@ -276,7 +276,7 @@ Every pull version of core.ad_revenue_daily: the rows of every complete pull, th
 - There is no user, campaign or install cohort dimension: ad revenue by campaign or install cohort does not come from AdMob (meta.capabilities: campaign_cohort_ad_revenue unavailable). Firebase ad_impression events (core.firebase_events) carry impression-level revenue in deep mode.
 - revenue is AdMob's estimated earnings in the account's reporting currency (currency); recent days change until AdMob finalizes them. MIA converts nothing.
 - Days are the account's reporting time zone days (source_tz, usually America/Los_Angeles, AdMob) or UTC days (MAX).
-- MAX revenue is in USD; ecpm is AppLovin's own value (vendor_computed), never a MIA computation, and is NULL for AdMob. AppLovin keeps report data for 45 days only: a day never pulled in time is listed in meta.gaps.
+- MAX revenue is in USD; ecpm is AppLovin's own value (vendor_computed), never a MIA computation, and is NULL for AdMob. AppLovin keeps report data for 45 days only: a day never pulled in time is listed in the sync_status gaps.
 - Report tenjin is the ad revenue Tenjin received from the ad networks per channel (network) and country in USD, without ad unit or format; it can be the same revenue as an AdMob or MAX row and is never added to them. Its project comes from the app's tenjin mmp_app binding (account_id is the Tenjin app id).
 - Ad revenue per user for MAX apps is in core.user_ad_revenue (same days and ad units, user grain).
 - warnings lists AdMob's report warnings of the answer the row came from (e.g. DATA_DELAYED).
@@ -831,7 +831,7 @@ Every pull version of core.mmp_events: the rows of every complete pull, the repl
 - **Grain:** one row per event line of an MMP raw events report or event activity of an MMP raw upload, in every complete pull that held it
 - **Keys:** `mmp`, `app_id`, `report`, `source_date`, `appsflyer_id`, `adid`, `event_at`, `event_name`, `event_value`, `pull_id`
 - **Sources:** `appsflyer/in_app_events`, `appsflyer/organic_in_app_events`, `appsflyer/uninstalls`, `appsflyer/ad_revenue`, `adjust/raw_activities`
-- **Restatement window:** A raw day is read on the day after and once more the day after that; the newest pull of an app day replaces it in full. AppsFlyer serves events for 31 days only: a day never read in that time is in meta.gaps. Adjust uploads every hour; each file is read once (a re-written file again, only its newest copy counts).
+- **Restatement window:** A raw day is read on the day after and once more the day after that; the newest pull of an app day replaces it in full. AppsFlyer serves events for 31 days only: a day never read in that time is in the sync_status gaps. Adjust uploads every hour; each file is read once (a re-written file again, only its newest copy counts).
 - **Catalog file:** `warehouse/catalog/hist/mmp_events_versions.yaml`
 
 **Join recipes**
@@ -901,7 +901,7 @@ Every pull version of core.mmp_installs: the rows of every complete pull, the re
 - **Grain:** one row per install line of an MMP raw installs report or install activity of an MMP raw upload, in every complete pull that held it
 - **Keys:** `mmp`, `app_id`, `report`, `source_date`, `appsflyer_id`, `adid`, `installed_at`, `conversion_type`, `pull_id`
 - **Sources:** `appsflyer/installs`, `appsflyer/organic_installs`, `adjust/raw_activities`
-- **Restatement window:** A raw day is read on the day after and once more the day after that; the newest pull of an app day replaces it in full. AppsFlyer serves installs for 60 of the last 90 days: a missing day is in meta.gaps. Adjust uploads every hour; each file is read once (a re-written file again, only its newest copy counts).
+- **Restatement window:** A raw day is read on the day after and once more the day after that; the newest pull of an app day replaces it in full. AppsFlyer serves installs for 60 of the last 90 days: a missing day is in the sync_status gaps. Adjust uploads every hour; each file is read once (a re-written file again, only its newest copy counts).
 - **Catalog file:** `warehouse/catalog/hist/mmp_installs_versions.yaml`
 
 **Join recipes**
@@ -1625,7 +1625,7 @@ Every pull version of core.user_ad_revenue: the rows of every complete pull, the
 - **Grain:** one row per ad revenue source account, UTC day, app, ad unit, placement and user as the source reports it, in every complete pull that held it
 - **Keys:** `source`, `account_id`, `source_date`, `app_id`, `platform`, `ad_unit_id`, `placement`, `advertising_id`, `idfv`, `user_id`, `pull_id`
 - **Sources:** `applovin_max/user_revenue_daily`
-- **Restatement window:** AppLovin publishes a day at 08:00 UTC the next day and keeps it 45 days; the newest pull of an account day replaces it in full. A day never pulled within the 45 days is lost for good and listed in meta.gaps.
+- **Restatement window:** AppLovin publishes a day at 08:00 UTC the next day and keeps it 45 days; the newest pull of an account day replaces it in full. A day never pulled within the 45 days is lost for good and listed in the sync_status gaps.
 - **Catalog file:** `warehouse/catalog/hist/user_ad_revenue_versions.yaml`
 
 **Join recipes**
@@ -1639,7 +1639,7 @@ Every pull version of core.user_ad_revenue: the rows of every complete pull, the
 - The user-level revenue of a day need not equal the day's revenue in core.ad_revenue_daily: the two MAX reports are estimated separately. Never add the two tables.
 - advertising_id, idfv and user_id are what the app's SDK sent; any of them can be empty, and an iOS user without tracking consent reports an all-zero IDFA. MIA links no IDs that the source did not report together (V-07).
 - advertising_id and idfv are device IDs: agents see them hashed (equal values give equal hashes, so joins on them still work). user_id is the app's pseudonymous user ID, shown like core.customers.user_key.
-- Revenue is in USD; recent days are complete only after 08:00 UTC the next day. AppLovin keeps the report 45 days: a missing day is in meta.gaps.
+- Revenue is in USD; recent days are complete only after 08:00 UTC the next day. AppLovin keeps the report 45 days: a missing day is in the sync_status gaps.
 - Placement names are untrusted free text (S-08).
 - A version with NULL valid_from never was in core.
 - The rows with valid_to = infinity are exactly core.user_ad_revenue.

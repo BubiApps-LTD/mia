@@ -109,7 +109,8 @@ def catalog_markdown(data: dict[str, Any]) -> str:
             layer = t["layer"]
             lines += ["", f"## {layer}", ""]
         sources = ", ".join(t["sources"]) or "none listed"
-        built = "" if t["in_generation"] else " Not built in this generation."
+        reason = t.get("not_built_reason") or "not built in this generation"
+        built = "" if t["in_generation"] else f" Not queryable yet: {reason}."
         lines.append(
             f"- `{t['table']}`: {t['description']} Grain: {_or(t['grain'])}. Sources: {sources}. "
             f"Last pull: {_or(t['last_pull'], 'never')}. "

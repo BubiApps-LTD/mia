@@ -1620,6 +1620,8 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
 | `pitfalls` | array of string |  |
 | `restatement_window` | string |  |
 | `last_pull` | string |  |
+| `in_generation` | boolean |  |
+| `not_built_reason` | string | Why the table cannot be queried in this generation; null when it can. |
 | `columns` | array of Column |  |
 | `sample` | Sample |  |
 | `sample_note` | string |  |
@@ -1911,6 +1913,24 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
         ],
         "title": "Last Pull"
       },
+      "in_generation": {
+        "default": true,
+        "title": "In Generation",
+        "type": "boolean"
+      },
+      "not_built_reason": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Why the table cannot be queried in this generation; null when it can.",
+        "title": "Not Built Reason"
+      },
       "columns": {
         "items": {
           "$ref": "#/$defs/Column"
@@ -2080,6 +2100,19 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
           "in_generation": {
             "title": "In Generation",
             "type": "boolean"
+          },
+          "not_built_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Why the table cannot be queried in this generation; null when it can.",
+            "title": "Not Built Reason"
           }
         },
         "required": [

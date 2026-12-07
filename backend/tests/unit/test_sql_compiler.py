@@ -635,3 +635,72 @@ def test_ga4_agent_reports_follow_their_property_in_project_scope(
     assert _ids(pull_conn, pull_relations, sql, P1) == ["prop-1:agent_x"]
     assert _ids(pull_conn, pull_relations, sql, Scope("p2")) == ["prop-2:agent_y"]
     assert _ids(pull_conn, pull_relations, sql, Scope("p3")) == []
+
+
+# --- P14.07: the catalog never advertises a relation an agent cannot query ---------------------------------
+
+GA4_REPORT_DEFS_COLUMNS = (
+    "report_def_id", "title", "origin", "stream", "dimensions", "metrics", "cohort", "definition_json",
+)  # fmt: skip
+
+
+def test_ga4_report_defs_is_readable_in_project_scope() -> None:
+    assert rule_for("meta.ga4_report_defs", GA4_REPORT_DEFS_COLUMNS).filter is Filter.GLOBAL
+    relations = Relations.from_columns({"meta.ga4_report_defs": GA4_REPORT_DEFS_COLUMNS})
+    compiled = compile_query("SELECT report_def_id FROM meta.ga4_report_defs", P1, relations)
+    assert compiled.relations == ("meta.ga4_report_defs",)
+    assert "WHERE" not in compiled.sql.upper()
+
+
+def test_ga4_report_defs_holds_only_shipped_defaults() -> None:
+    """The global rule holds only while the table carries no agent (per-project) definitions."""
+    from mia.warehouse.reportdefs import publish_report_defs
+
+    with duckdb.connect() as c:
+        publish_report_defs(c)
+        origins = c.execute("SELECT DISTINCT origin FROM meta.ga4_report_defs").fetchall()
+        columns = [r[0] for r in c.execute("DESCRIBE meta.ga4_report_defs").fetchall()]
+    assert origins == [("default",)]
+    assert "project_id" not in columns
+
+
+def test_unknown_relation_refusal_points_to_the_catalog(relations: Relations) -> None:
+    tables = {**relations.columns, "core.store_reviews": ("project_id", "review_id")}
+    known = Relations.from_columns(tables)
+    with pytest.raises(SandboxRejected) as system:
+        compile_query("select * from information_schema.columns", P1, known)
+    assert "meta.columns" in str(system.value)
+    assert "catalog_list" in str(system.value)
+    with pytest.raises(SandboxRejected) as typo:
+        compile_query("select * from core.store_review", P1, known)
+    assert "does not exist" in str(typo.value)
+    assert "closest: core.store_reviews" in str(typo.value)
+    with pytest.raises(SandboxRejected) as gaps:
+        compile_query("select * from meta.gaps", P1, known)
+    assert "meta.gaps does not exist" in str(gaps.value)
+    assert "catalog_list" in str(gaps.value)
+
+
+def test_unknown_relation_hints_only_at_relations_the_token_may_read(relations: Relations) -> None:
+    from mia.mcp.sandbox.exposure import Policy
+
+    tables = {**relations.columns, "core.store_reviews": ("project_id", "review_id")}
+    known = Relations.from_columns(tables)
+    policy = Policy("k", frozenset({"core.projects", "core.store_review"}))
+    with pytest.raises(SandboxRejected) as refused:
+        compile_query("select * from core.store_review", P1, known, policy)
+    assert "core.store_reviews" not in str(refused.value)
+
+
+def test_documented_but_unbuilt_relation_names_its_reason(relations: Relations) -> None:
+    reason = "waiting for the first pull of ecb_fx/daily_rates"
+    unbuilt = Relations.from_columns(
+        relations.columns, unbuilt={"core.fx_rates": reason, "core.projects": "ignored: it is built"},
+        generation=7,
+    )  # fmt: skip
+    assert "core.projects" not in unbuilt.unbuilt
+    with pytest.raises(SandboxRejected) as refused:
+        compile_query("SELECT * FROM core.fx_rates", P1, unbuilt)
+    assert str(refused.value).endswith(
+        f"core.fx_rates is documented but not built in generation 7: {reason}; see sync_status"
+    )

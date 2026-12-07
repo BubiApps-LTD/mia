@@ -36,7 +36,7 @@ A filtered view alone is not a security boundary, so every agent query is compil
      account whose ``link.store_app`` apps are confirmed for this project and for no other one counts as
      bound (P14.02);
    - ``global``: catalog documentation and public reference data with no project data
-     (``meta.datasets``, ``meta.columns``, ``core.fx_rates``);
+     (``meta.datasets``, ``meta.columns``, ``core.fx_rates``, ``meta.ga4_report_defs``);
    - ``portfolio_only``: a relation that cannot be filtered is not visible in project scope.
 
    ``DESCRIBE``/``SUMMARIZE`` of a table become ``DESCRIBE``/``SUMMARIZE SELECT * FROM <filtered>`` so
@@ -56,8 +56,15 @@ A filtered view alone is not a security boundary, so every agent query is compil
 
 The result is the regenerated text of the rewritten tree (``Compiled.sql``); the worker never sees the
 agent's own text. ``Compiled.relations`` lists the logical relations the query touches (provenance, P3.06).
+
+A name the generation does not hold is refused with an actionable text (P14.07): a relation the catalog
+documents but the build left out names its ``not_built_reason`` and the generation; any other name says it
+does not exist and offers up to three close names of the same schema the token may read. The pre-check
+answers a system schema (``information_schema``, ``pg_catalog``, ``main``, ``system``, ``temp``) by pointing
+to ``meta.datasets``/``meta.columns`` and the catalog tools. Access is never widened.
 """
 
+import difflib
 import re
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
@@ -81,9 +88,14 @@ PULL_APP_COLUMN: Final = "store_app_ref"
 """The app a per-app pull read (``mia.lake.manifest.PullRecord.store_app_ref``, P14.03)."""
 PULL_RELATIONS: Final = frozenset({"meta.pulls", "raw.published_pulls", "meta.retention_log"})
 """Pull metadata: filtered by the project's own lake accounts and, per pull, by the app it read (P14.03)."""
-GLOBAL_RELATIONS: Final = frozenset({"meta.datasets", "meta.columns", "core.fx_rates"})
+GLOBAL_RELATIONS: Final = frozenset(
+    {"meta.datasets", "meta.columns", "core.fx_rates", "meta.ga4_report_defs"}
+)
 """Catalog documentation and public reference data (ECB rates): the same for every project, free of project
-data."""
+data. ``meta.ga4_report_defs`` holds only MIA's shipped default GA4 report definitions (``origin`` =
+``default``, ``mia.warehouse.reportdefs``); agent-defined reports stay per project in ``state.sqlite``. If
+they are ever published there, they must carry ``project_id`` and the rule moves to ``project_column``
+(P14.07)."""
 
 _IDENT: Final = re.compile(r"\A[A-Za-z_][A-Za-z0-9_]*\Z")
 _HEAD: Final = re.compile(r"\A\s*([A-Za-z_][A-Za-z0-9_]*)\s*\(")
@@ -210,6 +222,10 @@ class Relations:
     exposure: Exposure = field(default_factory=Exposure)
     as_of: frozenset[str] = frozenset()
     """``core.<table>`` relations the generation has a ``core_as_of.<table>`` macro for."""
+    unbuilt: Mapping[str, str] = field(default_factory=dict)
+    """Relations the catalog documents but the generation does not hold, with the reason (P14.07)."""
+    generation: int | None = None
+    """The generation's number, named in the refusal of an unbuilt relation."""
 
     @classmethod
     def from_columns(
@@ -217,9 +233,13 @@ class Relations:
         tables: Mapping[str, Iterable[str]],
         exposure: Exposure | None = None,
         as_of: Iterable[str] = (),
+        *,
+        unbuilt: Mapping[str, str] | None = None,
+        generation: int | None = None,
     ) -> "Relations":
         """Build the rules from ``{"<schema>.<table>": [column, ...]}`` of the generation; ``as_of`` names the
-        ``core`` tables (bare table names) that have an ``as_of`` macro."""
+        ``core`` tables (bare table names) that have an ``as_of`` macro. ``unbuilt`` maps the documented
+        relations the generation lacks (``meta.datasets.not_built_reason``) to why."""
         rules: dict[str, Rule] = {}
         ordered: dict[str, tuple[str, ...]] = {}
         for relation, columns in tables.items():
@@ -235,7 +255,8 @@ class Relations:
             if not _IDENT.match(table) or name not in rules:
                 raise ValueError(f"an as_of macro without its core table: {table}")
             macros.add(name)
-        return cls(rules, ordered, exposure or Exposure(), frozenset(macros))
+        missing = {k.lower(): v for k, v in (unbuilt or {}).items() if k.lower() not in rules}
+        return cls(rules, ordered, exposure or Exposure(), frozenset(macros), missing, generation)
 
     def get(self, relation: str) -> Rule | None:
         return self.rules.get(relation.lower())
@@ -606,6 +627,34 @@ def _as_of_source(table: str, instant: datetime) -> exp.Table:
     return exp.Table(this=call, db=exp.to_identifier(AS_OF_SCHEMA))
 
 
+CLOSEST: Final = 3
+"""Most near-miss names a refusal of an unknown relation offers."""
+
+
+def _unknown_relation(relation: str, relations: Relations, policy: Policy) -> SandboxRejected:
+    """The refusal of a name the generation does not hold, made actionable (P14.07).
+
+    A relation the catalog documents but the generation lacks names the reason (``meta.datasets``); any other
+    name says it does not exist and offers up to three close names of the same schema the token may read, so
+    a refusal never reveals more than ``catalog_list`` shows."""
+    refusal = policy.refusal(relation, relations.exposure)
+    if refusal is not None:
+        return SandboxRejected("exposure", refusal)
+    reason = relations.unbuilt.get(relation)
+    if reason is not None:
+        where = "this generation" if relations.generation is None else f"generation {relations.generation}"
+        return SandboxRejected(
+            "relation", f"{relation} is documented but not built in {where}: {reason}; see sync_status"
+        )
+    schema = relation.partition(".")[0]
+    names = sorted(
+        r for r in relations.rules if r.partition(".")[0] == schema and policy.readable(r, relations.exposure)
+    )
+    closest = difflib.get_close_matches(relation, names, n=CLOSEST, cutoff=0.6)
+    hint = f"; closest: {', '.join(closest)}" if closest else ""
+    return SandboxRejected("relation", f"{relation} does not exist{hint}; see catalog_list")
+
+
 def _rewrite_relations(
     tree: exp.Expr,
     scope: Scope,
@@ -633,7 +682,7 @@ def _rewrite_relations(
         relation = f"{schema}.{name}"
         rule = relations.get(relation)
         if rule is None:
-            raise SandboxRejected("relation", f"{relation} does not exist")
+            raise _unknown_relation(relation, relations, policy)
         extra = sorted(
             k for k, v in table.args.items() if v and k not in _TABLE_KEEP and k not in _TABLE_MOVE
         )

@@ -42,7 +42,7 @@ pitfalls:
 - A version with NULL valid_from never was in core.
 - The rows with valid_to = infinity are exactly core.mmp_events.
 restatement_window: 'A raw day is read on the day after and once more the day after that; the newest pull of an
-  app day replaces it in full. AppsFlyer serves events for 31 days only: a day never read in that time is in meta.gaps.
+  app day replaces it in full. AppsFlyer serves events for 31 days only: a day never read in that time is in the sync_status gaps.
   Adjust uploads every hour; each file is read once (a re-written file again, only its newest copy counts).'
 columns:
 - name: mmp
