@@ -1,6 +1,6 @@
 # Project isolation
 
-> Last updated: 2026-10-30 — P0.01 · Source: blueprint §3.4 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-12-07 — P14.04 · Source: blueprint §3.4 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 The user thinks in terms of products: "How is tROAS doing in my Twitter video download project?" MIA works the same way.
 
@@ -38,3 +38,4 @@ What the user sees is always **the project's own source list.** Account-level co
 - A write proposal can only be made on entities **assigned to that project**. A proposal on another project's campaign is rejected ([§12.1](../writes/approval-engine.md)).
 - Portfolio questions ("which of my projects is doing best?") are possible, but the agent must request this explicitly with `scope: "portfolio"`. Project-scoped tokens do not have this scope.
 - An MCP token can optionally be limited to a single project (e.g. to open only one project to a consultant).
+- **Parts bound to no project (P14.04):** an app of a shared store account that no project binds is read only by the snapshot streams (Google Play prices and releases, App Store Connect price schedules, builds and product pages), which stay account-wide; its failure there never holds a project's stream, and the per-app time-series and review streams never read it ([Google Play](../connectors/google-play.md#bound-apps-only-in-the-per-app-api-streams-p1404), [App Store Connect](../connectors/app-store-connect.md)). Status texts served in project scope (`sync_status`, `sync_request`) redact every discovered part of a connection that is not bound to the project, also one bound to no project, and a connector's skip list names only the project's own apps and counts the rest (`scrub_foreign_parts`, `mia.connectors.base.skips`).

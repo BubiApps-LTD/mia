@@ -66,7 +66,9 @@ from mia.connectors.base import (
     split_window,
 )
 from mia.connectors.base.card import ConnectionCheck, DiscoveredPart
+from mia.connectors.base.plannable import ConnectionFacts, bound_part_wait
 from mia.connectors.base.scope import PullScope
+from mia.connectors.base.skips import SKIPPED_SHOWN, skipped_text
 from mia.connectors.base.spec import RateLimitSpec
 from mia.connectors.google_play.bucket import (
     BUCKET_FAMILIES,
@@ -162,8 +164,6 @@ FINANCE_STREAMS: Final[frozenset[str]] = frozenset({"sales_reports", "earnings_r
 """Bucket families read with the 'View financial data' permission."""
 VOIDED_MARGIN: Final = timedelta(minutes=5)
 """How far inside the API's 30-day limit a voided purchases request starts (clock skew, request time)."""
-SKIPPED_SHOWN: Final = 10
-"""How many skipped apps a stopped per-app stream names in its reason."""
 VITALS_BEHIND_WAIT: Final = timedelta(hours=6)
 """How long a vitals job waits for an app behind the others on days older than the restatement window."""
 SUSPENDED_TEXT: Final = "the app is suspended"
@@ -380,6 +380,10 @@ def unreachable_app(error: ConnectorError) -> str | None:
     return None
 
 
+UNBOUND_FAILED: Final = "bound to no project, its read failed"
+"""Why a snapshot left out an app no project binds (P14.04): its failure never holds the stream."""
+
+
 def _out_of_reach(stream: str, unreachable: Sequence[tuple[str, str]]) -> None:
     """Name the apps out of reach once, in one line of the pull's log; the stream is not stopped for them."""
     if unreachable:
@@ -391,11 +395,9 @@ def _skipped(stream: str, skipped: Sequence[tuple[str, ConnectorError]], total: 
     """The error a per-app stream stops with after reading every app it could: the skipped apps and the
     first reason. An optional permission wins over a rejected request, so the stream's hold names what the
     owner can grant (P11.39); the connection is never put on ``auth_error``."""
-    apps = ", ".join(p for p, _ in skipped[:SKIPPED_SHOWN])
-    more = f" and {len(skipped) - SKIPPED_SHOWN} more" if len(skipped) > SKIPPED_SHOWN else ""
     ordered = sorted(skipped, key=lambda item: not isinstance(item[1], PermissionMissing))
     package, first = ordered[0]
-    text = f"{stream}: {len(skipped)} of {total} app(s) skipped ({apps}{more}); {package}: {first}"
+    text = skipped_text(stream, [p for p, _ in skipped], total, package, str(first))
     if isinstance(first, RequestRejected):
         return RequestRejected(text, first.status, first.body, first.headers)
     permission = first.permission if isinstance(first, PermissionMissing) else None
@@ -481,6 +483,15 @@ class GooglePlayConnector:
     project through this connection (``store_app``); a newly bound package gets one history pull of every
     ``file_listing`` stream (``ConnectionPulls._queue_listing_backfill``). Account-wide files (sales,
     earnings, subscription statistics) carry no package and are always read."""
+    part_streams: frozenset[str] = frozenset({VITALS_STREAM, VOIDED_STREAM, REVIEWS_STREAM})
+    """P14.04: the per-app API streams the scheduler's pulls read only for the packages bound to a project
+    through this connection; with none bound they are not planned (``plannable``), and a newly bound package
+    gets the vitals history queued (``ConnectionPulls._queue_listing_backfill``)."""
+
+    def plannable(self, stream: str, connection: ConnectionFacts) -> str | None:
+        """Why ``stream`` is not scheduled for ``connection`` (P11.52, P14.04), or ``None`` when it is."""
+        return bound_part_wait(self.part_streams, APP_SELECTOR, "app", stream, connection)
+
     optional_permission_streams: frozenset[str] = FINANCE_STREAMS | {
         VOIDED_STREAM,
         REVIEWS_STREAM,
@@ -1007,22 +1018,32 @@ class GooglePlayConnector:
         return [str(app["package_name"]) for app in await self.apps(client, tokens)]
 
     async def pull_base_plan_prices_to_lake(
-        self, client: HttpClient, writer: LakeWriter, packages: Sequence[str] | None = None
+        self,
+        client: HttpClient,
+        writer: LakeWriter,
+        packages: Sequence[str] | None = None,
+        *,
+        bound: Sequence[str] | None = None,
     ) -> PullRecord:
         """The prices of every app the service account sees (or of ``packages``) as one full-snapshot pull,
         written only after the last page read (V-02); an unchanged snapshot writes nothing (V-08). Only the
         writer process calls this (T-01). An app that fails is skipped (``_write_snapshot``)."""
         return await self._snapshot(
             client, writer, packages, self.base_plan_prices, BASE_PLAN_PRICES_STREAM, BASE_PLAN_PRICES_SCHEMA,
-            price_key,
+            price_key, bound,
         )  # fmt: skip
 
     async def pull_releases_to_lake(
-        self, client: HttpClient, writer: LakeWriter, packages: Sequence[str] | None = None
+        self,
+        client: HttpClient,
+        writer: LakeWriter,
+        packages: Sequence[str] | None = None,
+        *,
+        bound: Sequence[str] | None = None,
     ) -> PullRecord:
         """The track releases of every app (or of ``packages``) as one full-snapshot pull (V-02, V-08)."""
         return await self._snapshot(
-            client, writer, packages, self.releases, RELEASES_STREAM, RELEASES_SCHEMA, release_key
+            client, writer, packages, self.releases, RELEASES_STREAM, RELEASES_SCHEMA, release_key, bound
         )
 
     async def _snapshot(
@@ -1034,6 +1055,7 @@ class GooglePlayConnector:
         stream: str,
         schema: pa.Schema,
         key: Callable[[Row], Any],
+        bound: Sequence[str] | None = None,
     ) -> PullRecord:
         """One full snapshot of ``stream`` over every app (P11.40: per-app isolation).
 
@@ -1045,9 +1067,15 @@ class GooglePlayConnector:
 
         An app Google answers as suspended or not found (``unreachable_app``, P11.71) is out of reach: it is
         named once in the log and left out, and the snapshot of the other apps is complete; when no app was
-        readable, the pull stops naming them all."""
+        readable, the pull stops naming them all.
+
+        P14.04: with ``bound`` (the scheduler's pulls: the packages bound to a project), an app bound to no
+        project whose read fails is left out the same way: the snapshot stays complete and the stream is
+        never held for it. hist reads a snapshot as the whole account, so the snapshot still covers every
+        app; an app bound to no project reaches no project (hist and core take project_id from bindings)."""
         tokens = self._tokens_for(None)
         names = await self._packages(client, tokens, packages)
+        mine = None if bound is None else set(bound)
         rows: list[Row] = []
         skipped: list[tuple[str, ConnectorError]] = []
         unreachable: list[tuple[str, ConnectorError]] = []
@@ -1055,7 +1083,7 @@ class GooglePlayConnector:
             try:
                 rows += await read(client, tokens, package)
             except (PermissionMissing, RequestRejected) as exc:
-                if unreachable_app(exc):
+                if unreachable_app(exc) or (mine is not None and package not in mine and _skippable(exc)):
                     unreachable.append((package, exc))
                     continue
                 if not _skippable(exc):
@@ -1063,7 +1091,7 @@ class GooglePlayConnector:
                 skipped.append((package, exc))
         if names and len(skipped) + len(unreachable) == len(names):
             raise _skipped(stream, skipped + unreachable, len(names))
-        _out_of_reach(stream, [(p, unreachable_app(e) or "") for p, e in unreachable])
+        _out_of_reach(stream, [(p, unreachable_app(e) or UNBOUND_FAILED) for p, e in unreachable])
         record = self._write_snapshot(writer, stream, schema, sorted(rows, key=key), complete=not skipped)
         if skipped:
             raise _skipped(stream, skipped, len(names) - len(unreachable))
@@ -1118,23 +1146,27 @@ class GooglePlayConnector:
         A bucket family downloads the objects whose generation the lake does not hold yet (the window is not
         used: the listing names every file), of the packages ``scope`` binds (P11.41; account-wide files
         and a call without ``scope`` read every package); vitals read ``[start, end]``, voided purchases
-        their last 30 days and reviews their last 7 days, for every app the service account sees; prices and
-        releases are full snapshots. Only the writer process calls this (T-01).
+        their last 30 days and reviews their last 7 days, for the packages ``scope`` binds (P14.04; a call
+        without ``scope`` reads every app the service account sees); prices and releases are full snapshots
+        of every app, where an app bound to no project that fails is left out (``_snapshot``). Only the
+        writer process calls this (T-01).
         """
         families = {f.stream: f for f in BUCKET_FAMILIES}
+        bound = scope.bound(APP_SELECTOR) if scope is not None else None
         if stream in families:
             family = families[stream]
             seen = self.bucket_cursor(writer, family)
-            packages = scope.bound(APP_SELECTOR) if scope is not None else None
-            return (await self.pull_bucket_to_lake(client, writer, (family,), seen, packages)).records
+            return (await self.pull_bucket_to_lake(client, writer, (family,), seen, bound)).records
         if stream == BASE_PLAN_PRICES_STREAM:
-            return [await self.pull_base_plan_prices_to_lake(client, writer)]
+            return [await self.pull_base_plan_prices_to_lake(client, writer, bound=bound)]
         if stream == RELEASES_STREAM:
-            return [await self.pull_releases_to_lake(client, writer)]
+            return [await self.pull_releases_to_lake(client, writer, bound=bound)]
         if stream not in (VITALS_STREAM, VOIDED_STREAM, REVIEWS_STREAM):
             raise KeyError(f"{SOURCE} has no stream {stream!r}")
         records: list[PullRecord] = []
-        names = await self._packages(client, self._tokens_for(None), None)
+        if bound is not None and not bound:
+            return records  # P14.04: nothing bound, nothing of the account is read (``plannable`` waits)
+        names = await self._packages(client, self._tokens_for(None), bound)
         skipped: list[tuple[str, ConnectorError]] = []
         unreachable: list[tuple[str, ConnectorError]] = []
         not_published: list[tuple[str, NotPublished]] = []

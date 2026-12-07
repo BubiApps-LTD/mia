@@ -300,6 +300,85 @@ def test_shared_play_connection_errors_never_leak_foreign_package(tmp_path: Path
         engine.dispose()
 
 
+def test_unbound_package_on_shared_play_connection_never_reaches_a_project(tmp_path: Path) -> None:
+    """P14.04 (U-09): an app of the shared Play account that no project binds (known from discovery, or never
+    discovered at all) is never named to project A: not in sync_status, not in sync_request."""
+    import json
+    from datetime import UTC, datetime
+
+    from mia import __version__
+    from mia.connectors.base.spec import load_spec
+    from mia.mcp.reader import Caller, ReadService
+    from mia.mcp.sync_tool import SyncRequestService
+    from mia.repos import RepoSync
+    from mia.scheduler import JobKind, JobQueue, Priority
+    from mia.state import SqliteRecordStore, open_state
+    from mia.state.connections import credential_record_id
+    from mia.state.holds import StreamHoldStore, current_basis
+    from mia.state.part_names import PartNameStore
+    from mia.state.projects import ProjectStore
+    from mia.vault import MasterKey, Secret, Vault
+
+    now = datetime(2026, 11, 27, 10, 0, tzinfo=UTC)
+    engine = open_state(Path(tmp_path) / "state.sqlite")
+    try:
+        vault = Vault(MasterKey.generate(), SqliteRecordStore(engine))
+        projects = ProjectStore(engine)
+        projects.create_project("Project A", project_id="prj-a")
+        projects.create_project("Project B", project_id="prj-b")
+        projects.add_connection(
+            "conn-play", source="google_play", level="account", display_name="Shared Play"
+        )
+        projects.bind("prj-a", "conn-play", "store_app", "pkg.a")
+        projects.bind("prj-b", "conn-play", "store_app", "pkg.b")
+        PartNameStore(engine).save(
+            "conn-play", [("store_app", "pkg.a", "Alpha", None), ("store_app", "pkg.c", "Coin C", None)]
+        )
+        vault.put(credential_record_id("conn-play"), Secret('{"service_account_json": "{}"}'))
+
+        reason = (
+            "releases: 3 of 4 app(s) skipped (pkg.b, pkg.c, com.never.discovered); "
+            "com.never.discovered: HTTP 403 on applications/com.never.discovered/edits: Coin C"
+        )
+        queue = JobQueue(engine)
+        job_id = queue.enqueue(JobKind.PULL, "conn-play", "releases", priority=Priority.PULL, now=now)
+        assert job_id is not None
+        assert queue.claim(job_id, now)
+        queue.fail(job_id, now, f"stopped: PermissionMissing: {reason}", error_kind="permission")
+        StreamHoldStore(engine).hold(
+            "conn-play",
+            "releases",
+            kind="permission",
+            reason=reason,
+            basis=current_basis(engine, "conn-play", __version__),
+            now=now,
+        )
+
+        play_spec = load_spec(
+            Path(__file__).resolve().parents[2] / "mia" / "connectors" / "google_play" / "connector.yaml"
+        )
+        repos = RepoSync(lambda: engine, Path(tmp_path) / "repos", lambda _cid: {}, clock=lambda: now)
+        sync_service = SyncRequestService(
+            repos,
+            vault=lambda: vault,
+            specs=lambda: {play_spec.id: play_spec},
+            clock=lambda: now,
+        )
+        caller_a = Caller("tok_a", ("read", "sync"), ("prj-a",))
+        sync_result = json.dumps(
+            sync_service.run(
+                caller_a, "prj-a", repo=None, log_depth=None, source="conn-play", streams=["releases"]
+            )
+        )
+        status = json.dumps(ReadService(lambda: engine, lambda: None).sync_status(caller_a, "prj-a"))
+        for text in (sync_result, status):
+            for foreign in ("pkg.b", "pkg.c", "Coin C", "com.never.discovered"):
+                assert foreign not in text
+        assert "3 other app(s)" in status  # the count stays, the names go
+    finally:
+        engine.dispose()
+
+
 def test_sync_status_tracks_only_the_projects_own_jobs_and_accounts(tmp_path: Path) -> None:
     """P11.47 (U-09): an A-scoped token gets ``not_found`` for B's job ids, and with two connections of the
     same connector (one per project) A's ``pulls`` and ``last_pull`` are A's own, never B's."""

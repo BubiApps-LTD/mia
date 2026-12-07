@@ -166,10 +166,11 @@ async def test_a_pull_that_needs_a_bound_part_stops_with_the_reason(
 async def test_app_store_connect_pulls_every_stream_of_the_team(
     engine: Engine, data_dir: Path, master_key_file: Path
 ) -> None:
-    _connect(engine, master_key_file, "conn-asc", "app_store_connect")
+    team = asc_fake.docs_sample()
+    # P14.04: the per-app streams (analytics, reviews) read the apps bound to a project
+    _connect(engine, master_key_file, "conn-asc", "app_store_connect", (("store_app", team.apps[0]["id"]),))
     lake = data_dir / "lake"
     key = asc_fake.docs_key()
-    team = asc_fake.docs_sample()
     for app in team.apps:  # an app without reviews answers an empty list (the fake knows only some)
         team.reviews.setdefault(app["id"], [])
     api = asc_fake.FakeAppStoreConnectApi(team=team, public_key=key.public_key())

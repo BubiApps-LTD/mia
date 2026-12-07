@@ -49,6 +49,9 @@ The app is the writer process: its scheduler runs the saved connections' pulls n
   downloads only the bound parts' report files; account-wide files are always read and the connection is
   planned with nothing bound. Every part bound later gets one history pull of each ``file_listing`` stream
   (``_queue_listing_backfill``), recorded in ``pulls.backfilled.<connection id>`` like the part backfill.
+  P14.04: the connector's ``part_streams`` (Play and App Store Connect per-app API streams) read only the
+  bound apps; with none bound they are not planned (their ``plannable`` hook reads ``bound_selectors``), and
+  a newly bound part gets the history of the ``date_window`` ones queued again.
 - **Unplannable streams (P11.52).** A stream the connector's ``plannable(stream, connection)`` hook names a
   reason for cannot have data for the connection (RevenueCat ``transactions`` without an export bucket): it
   is not planned and its queued jobs and schedule row are dropped once. The hook reads ``ConnectionFacts``:
@@ -305,7 +308,11 @@ class ConnectionPulls:
                 continue
             self._waiting.discard(c.connection_id)
             spec: ConnectorSpec = connector.spec
-            facts = ConnectionFacts(c.connection_id, saved_credential_fields(self._engine, c.connection_id))
+            facts = ConnectionFacts(
+                c.connection_id,
+                saved_credential_fields(self._engine, c.connection_id),
+                frozenset(t for cid, t in bound if cid == c.connection_id),
+            )
             plannable = [s for s in spec.streams if self._plannable(connector, s.name, facts)]
             planned = self._streams.plans(c.connection_id, [s.plan(c.connection_id) for s in plannable])
             planned = [p for p in planned if (c.connection_id, p.stream) not in held]  # P11.39
@@ -320,7 +327,8 @@ class ConnectionPulls:
                         for b in snapshot.bindings
                         if (b.connection_id, b.selector_type) == (c.connection_id, listing)
                     }
-                    self._queue_listing_backfill(c.connection_id, spec, planned, parts)
+                    part_streams = frozenset(getattr(connector, "part_streams", frozenset()))
+                    self._queue_listing_backfill(c.connection_id, spec, planned, parts, part_streams)
             out += planned
         return out
 
@@ -461,7 +469,12 @@ class ConnectionPulls:
             set_setting(self._engine, key, done)
 
     def _queue_listing_backfill(
-        self, connection_id: str, spec: ConnectorSpec, planned: list[StreamPlan], bound: set[str]
+        self,
+        connection_id: str,
+        spec: ConnectorSpec,
+        planned: list[StreamPlan],
+        bound: set[str],
+        part_streams: frozenset[str] = frozenset(),
     ) -> None:
         """Queue one history pull of each planned ``file_listing`` stream when a part is newly bound (P11.41).
 
@@ -469,7 +482,11 @@ class ConnectionPulls:
         only the bound parts' files whose generation the lake does not hold, so one pull now fetches a new
         part's whole history; the parts already covered are kept in ``pulls.backfilled.<connection id>``
         (stream -> parts), so a restart queues nothing twice. A history pull of the same day already active
-        deduplicates it; the next scheduled pull then downloads the new part's files the same way."""
+        deduplicates it; the next scheduled pull then downloads the new part's files the same way.
+
+        P14.04: a ``date_window`` stream among the connector's ``part_streams`` (Play ``vitals_daily``) reads
+        only the bound parts, so a newly bound part gets that stream's history chunks queued again (they
+        read every bound part; a part's unchanged days write nothing, V-08)."""
         if not bound:
             return
         key = BACKFILLED_KEY + connection_id
@@ -478,7 +495,10 @@ class ConnectionPulls:
         todo = [
             declared
             for declared in (spec.stream(p.stream) for p in planned)
-            if declared.cursor is Cursor.FILE_LISTING
+            if (
+                declared.cursor is Cursor.FILE_LISTING
+                or (declared.cursor is Cursor.DATE_WINDOW and declared.name in part_streams)
+            )
             and declared.backfill_depth_days > 0
             and not bound <= set(done.get(declared.name, ()))
         ]
@@ -486,6 +506,10 @@ class ConnectionPulls:
             return  # the steady state of every tick: one settings read
         now = self._clock()
         for declared in todo:
+            if declared.cursor is Cursor.DATE_WINDOW:
+                self._enqueue_history(connection_id, declared)
+                done[declared.name] = sorted(set(done.get(declared.name, ())) | bound)
+                continue
             self._queue.enqueue(
                 JobKind.BACKFILL,
                 connection_id,

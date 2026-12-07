@@ -49,6 +49,8 @@ def engine(data_dir: Path, master_key_file: Path) -> Iterator[Engine]:
     store.create_project("Pilot", project_id=PROJECT)
     store.add_connection(CONNECTION, source="app_store_connect", level="account", display_name="ASC")
     store.set_connection_status(CONNECTION, "active")
+    for app_id in (MAGIC_WEATHER, POCKET_SKY):  # P14.04: per-app streams read bound apps only
+        store.bind(PROJECT, CONNECTION, "store_app", app_id)
     Vault(load_master_key(master_key_file).key, SqliteRecordStore(opened)).put(
         credential_record_id(CONNECTION), Secret("{}")
     )

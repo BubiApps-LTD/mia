@@ -42,6 +42,7 @@
 
 import hashlib
 import json
+import logging
 import os
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from contextlib import aclosing, asynccontextmanager
@@ -118,10 +119,14 @@ from mia.connectors.base import (
     split_window,
 )
 from mia.connectors.base.card import ConnectionCheck, DiscoveredPart
+from mia.connectors.base.plannable import ConnectionFacts, bound_part_wait
 from mia.connectors.base.scope import PullScope
+from mia.connectors.base.skips import skipped_text
 from mia.connectors.base.spec import RateLimitSpec
 from mia.lake.manifest import PullRecord
 from mia.lake.writer import LakeWriter, PullMeta
+
+log = logging.getLogger(__name__)
 
 API_VERSION: Final = "v1"
 """App Store Connect API version (T-08, docs/deprecations.yaml)."""
@@ -153,8 +158,8 @@ OPTIONAL_ROLES: Final[frozenset[str]] = frozenset({ROLE_FINANCE, ROLE_REVIEWS, R
 """Roles the connection test reports as optional (P11.60): a 403 on one at pull time stops only its stream
 (``PermissionMissing(optional=True)``), never the connection (J-09). The Sales and Reports role stays
 required."""
-SKIPPED_SHOWN: Final = 10
-"""How many skipped apps a stopped per-app stream names in its reason."""
+APP_SELECTOR: Final = "store_app"
+"""The part of the team a project binds: one app, by its Apple ID."""
 
 ENV_ISSUER: Final = "MIA_ASC_ISSUER_ID"
 ENV_KEY_ID: Final = "MIA_ASC_KEY_ID"
@@ -369,10 +374,8 @@ def _skipped(stream: str, skipped: Sequence[tuple[str, PermissionMissing]], tota
     """The error a per-app stream stops with after reading every app it could: the skipped apps and the
     first reason, optional, so the stream's hold names the role the owner can grant (P11.39) and the
     connection is never put on ``auth_error`` (P11.60)."""
-    apps = ", ".join(a for a, _ in skipped[:SKIPPED_SHOWN])
-    more = f" and {len(skipped) - SKIPPED_SHOWN} more" if len(skipped) > SKIPPED_SHOWN else ""
     app_id, first = skipped[0]
-    text = f"{stream}: {len(skipped)} of {total} app(s) skipped ({apps}{more}); {app_id}: {first}"
+    text = skipped_text(stream, [a for a, _ in skipped], total, app_id, str(first))
     return PermissionMissing(text, permission=first.permission, optional=True)
 
 
@@ -514,29 +517,46 @@ class AppStoreConnectConnector:
             ) from None
 
     async def _per_app[T](
-        self, client: HttpClient, stream: str, read: Callable[[str], Awaitable[list[T]]]
+        self,
+        client: HttpClient,
+        stream: str,
+        read: Callable[[str], Awaitable[list[T]]],
+        *,
+        apps: Sequence[str] | None = None,
+        bound: Sequence[str] | None = None,
     ) -> tuple[list[T], PermissionMissing | None]:
-        """``read`` of every app of the team (P11.60: per-app isolation, as Google Play since P11.40).
+        """``read`` of every app of the team, or of ``apps`` (P11.60: per-app isolation, as Google Play since
+        P11.40).
 
         An app whose read fails with an optional ``PermissionMissing`` is skipped and the other apps are
         read. Returns the results and, when an app was skipped, the error the stream stops with after its
-        caller wrote the others (``_skipped``); when every app failed, the stream stops at once."""
-        app_ids = await self._team_app_ids(client, self._tokens_for(None))
+        caller wrote the others (``_skipped``); when every app failed, the stream stops at once.
+
+        P14.04: with ``bound`` (a snapshot of the scheduler's pull: the apps bound to a project), an app bound
+        to no project whose read fails is left out and named once in the log; the snapshot stays complete and
+        the stream is never held for it."""
+        app_ids = list(apps) if apps is not None else await self._team_app_ids(client, self._tokens_for(None))
+        mine = None if bound is None else set(bound)
         out: list[T] = []
         skipped: list[tuple[str, PermissionMissing]] = []
+        left_out: list[tuple[str, PermissionMissing]] = []
         for app_id in app_ids:
             try:
                 out += await read(app_id)
             except PermissionMissing as exc:
                 if not exc.optional:
                     raise
-                skipped.append((app_id, exc))
+                (left_out if mine is not None and app_id not in mine else skipped).append((app_id, exc))
+        if app_ids and len(skipped) + len(left_out) == len(app_ids):
+            raise _skipped(stream, skipped + left_out, len(app_ids))
+        if left_out:
+            log.warning(
+                "app_store_connect %s: %d app(s) bound to no project left out, their read failed: %s",
+                stream, len(left_out), ", ".join(a for a, _ in left_out),
+            )  # fmt: skip
         if not skipped:
             return out, None
-        error = _skipped(stream, skipped, len(app_ids))
-        if len(skipped) == len(app_ids):
-            raise error
-        return out, error
+        return out, _skipped(stream, skipped, len(app_ids) - len(left_out))
 
     # --- report files ----------------------------------------------------------------------------------
 
@@ -1012,22 +1032,29 @@ class AppStoreConnectConnector:
         versions of every other app (P4 review r1)."""
         return [str(app["app_id"]) for app in await self.apps(client, tokens)]
 
-    async def pull_price_schedules_to_lake(self, client: HttpClient, writer: LakeWriter) -> PullRecord:
+    async def pull_price_schedules_to_lake(
+        self, client: HttpClient, writer: LakeWriter, *, bound: Sequence[str] | None = None
+    ) -> PullRecord:
         """The price entries of every app of the team as one full-snapshot pull, written
         only after the last page read (V-02); an unchanged snapshot writes nothing (V-08). Only the writer
         process calls this (T-01)."""
         tokens = self._tokens_for(None)
         rows, skipped = await self._per_app(
-            client, PRICE_SCHEDULES_STREAM, lambda app_id: self.price_schedules(client, tokens, app_id)
+            client,
+            PRICE_SCHEDULES_STREAM,
+            lambda app_id: self.price_schedules(client, tokens, app_id),
+            bound=bound,
         )
         return self._write_snapshot(writer, PRICE_SCHEDULES_STREAM, PRICE_SCHEDULES_SCHEMA,
                                     sorted(rows, key=price_key), skipped)  # fmt: skip
 
-    async def pull_builds_to_lake(self, client: HttpClient, writer: LakeWriter) -> PullRecord:
+    async def pull_builds_to_lake(
+        self, client: HttpClient, writer: LakeWriter, *, bound: Sequence[str] | None = None
+    ) -> PullRecord:
         """The builds of every app of the team as one full-snapshot pull (V-02, V-08)."""
         tokens = self._tokens_for(None)
         rows, skipped = await self._per_app(
-            client, BUILDS_STREAM, lambda app_id: self.builds(client, tokens, app_id)
+            client, BUILDS_STREAM, lambda app_id: self.builds(client, tokens, app_id), bound=bound
         )
         return self._write_snapshot(
             writer, BUILDS_STREAM, BUILDS_SCHEMA, sorted(rows, key=build_key), skipped
@@ -1063,26 +1090,28 @@ class AppStoreConnectConnector:
             rows += experiment_rows(page, app_id)
         return rows
 
-    async def pull_custom_product_pages_to_lake(self, client: HttpClient, writer: LakeWriter) -> PullRecord:
+    async def pull_custom_product_pages_to_lake(
+        self, client: HttpClient, writer: LakeWriter, *, bound: Sequence[str] | None = None
+    ) -> PullRecord:
         """The custom product pages of every app of the team as one full-snapshot pull
         (V-02, V-08). Only the writer process calls this (T-01)."""
         tokens = self._tokens_for(None)
         rows, skipped = await self._per_app(
             client, CUSTOM_PRODUCT_PAGES_STREAM,
-            lambda app_id: self.custom_product_pages(client, tokens, app_id),
+            lambda app_id: self.custom_product_pages(client, tokens, app_id), bound=bound,
         )  # fmt: skip
         return self._write_snapshot(writer, CUSTOM_PRODUCT_PAGES_STREAM, CUSTOM_PRODUCT_PAGES_SCHEMA,
                                     sorted(rows, key=page_key), skipped)  # fmt: skip
 
     async def pull_product_page_experiments_to_lake(
-        self, client: HttpClient, writer: LakeWriter
+        self, client: HttpClient, writer: LakeWriter, *, bound: Sequence[str] | None = None
     ) -> PullRecord:
         """The product page experiments of every app of the team as one full-snapshot
         pull (V-02, V-08). Only the writer process calls this (T-01)."""
         tokens = self._tokens_for(None)
         rows, skipped = await self._per_app(
             client, PRODUCT_PAGE_EXPERIMENTS_STREAM,
-            lambda app_id: self.product_page_experiments(client, tokens, app_id),
+            lambda app_id: self.product_page_experiments(client, tokens, app_id), bound=bound,
         )  # fmt: skip
         return self._write_snapshot(writer, PRODUCT_PAGE_EXPERIMENTS_STREAM, PRODUCT_PAGE_EXPERIMENTS_SCHEMA,
                                     sorted(rows, key=experiment_key), skipped)  # fmt: skip
@@ -1110,6 +1139,14 @@ class AppStoreConnectConnector:
 
     # --- the app's scheduler (P11.14) --------------------------------------------------------------------
 
+    part_streams: frozenset[str] = frozenset({*(r.stream for r in ANALYTICS_REPORTS), REVIEWS_STREAM})
+    """P14.04: the per-app streams the scheduler's pulls read only for the apps bound to a project through
+    this connection; with none bound they are not planned (``plannable``)."""
+
+    def plannable(self, stream: str, connection: ConnectionFacts) -> str | None:
+        """Why ``stream`` is not scheduled for ``connection`` (P11.52, P14.04), or ``None`` when it is."""
+        return bound_part_wait(self.part_streams, APP_SELECTOR, "app", stream, connection)
+
     gap_streams: frozenset[str] = frozenset(k.stream for k in SALES_REPORTS)
     """The day streams the daily gap scan checks: each daily report file is a pull of exactly its day."""
 
@@ -1130,13 +1167,14 @@ class AppStoreConnectConnector:
         """The scheduler's pull of one declared stream of the team (the credential's vendor number).
 
         The Sales and Trends reports read ``[start, end]`` day by day and the financial report its fiscal
-        months; the Analytics Reports, reviews and the snapshots read every app of the team (an analytics
-        instance or review read again writes no new file, V-08). Only the writer process calls this (T-01).
+        months; the Analytics Reports and reviews read the apps ``scope`` binds (P14.04; nothing with none
+        bound, every app of the team without ``scope``) and the snapshots read every app of the team, where an
+        app bound to no project that fails is left out (``_per_app``). An analytics instance or review read
+        again writes no new file (V-08). Only the writer process calls this (T-01).
         """
         sales = {k.stream: k for k in SALES_REPORTS}
         analytics = {r.stream: r for r in ANALYTICS_REPORTS}
         snapshots = {
-            APPS_STREAM: self.pull_apps_to_lake,
             PRICE_SCHEDULES_STREAM: self.pull_price_schedules_to_lake,
             BUILDS_STREAM: self.pull_builds_to_lake,
             CUSTOM_PRODUCT_PAGES_STREAM: self.pull_custom_product_pages_to_lake,
@@ -1146,21 +1184,27 @@ class AppStoreConnectConnector:
             return await self.pull_reports_to_lake(client, writer, start, end, (sales[stream],))
         if stream == FINANCE.stream:
             return await self.pull_finance_to_lake(client, writer, start, end)
+        bound = scope.bound(APP_SELECTOR) if scope is not None else None
+        if stream == APPS_STREAM:
+            return [await self.pull_apps_to_lake(client, writer)]
         if stream in snapshots:
-            return [await snapshots[stream](client, writer)]
+            return [await snapshots[stream](client, writer, bound=bound)]
         if stream not in analytics and stream != REVIEWS_STREAM:
             raise KeyError(f"{SOURCE} has no stream {stream!r}")
+        if bound is not None and not bound:
+            return []  # P14.04: nothing bound, no app of the team is read (``plannable`` waits)
+        apps = sorted(set(bound)) if bound is not None else None
         if stream == REVIEWS_STREAM:
             # P11.60: one app's optional 403 (Customer Support role) skips only that app
             async def reviews(app_id: str) -> list[PullRecord]:
                 return [(await self.pull_reviews_to_lake(client, writer, app_id)).record]
 
-            records, skipped = await self._per_app(client, stream, reviews)
+            records, skipped = await self._per_app(client, stream, reviews, apps=apps)
             if skipped is not None:
                 raise skipped
             return records
         records = []
-        for app_id in await self._team_app_ids(client, self._tokens_for(None)):
+        for app_id in apps if apps is not None else await self._team_app_ids(client, self._tokens_for(None)):
             records += (
                 await self.pull_analytics_to_lake(client, writer, app_id, (analytics[stream],))
             ).records
@@ -1174,7 +1218,7 @@ class AppStoreConnectConnector:
         self._vendor(credential)
         return [
             DiscoveredPart(
-                selector_type="store_app",
+                selector_type=APP_SELECTOR,
                 selector_value=str(app["app_id"]),
                 label=f"{app['name'] or app['app_id']} ({app['bundle_id'] or 'no bundle ID'})",
             )

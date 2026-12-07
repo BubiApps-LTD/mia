@@ -124,7 +124,10 @@ def unscheduled_streams(
     (P11.52). Only the saved credential's filled field names are read, never a value (U-08)."""
     if connector is None or spec is None:
         return {}
-    facts = ConnectionFacts(connection_id, saved_credential_fields(engine, connection_id))
+    bound = frozenset(
+        b.selector_type for b in ProjectStore(engine).snapshot().bindings if b.connection_id == connection_id
+    )
+    facts = ConnectionFacts(connection_id, saved_credential_fields(engine, connection_id), bound)
     found: dict[str, str] = {}
     for s in spec.streams:
         reason = not_plannable(connector, s.name, facts)

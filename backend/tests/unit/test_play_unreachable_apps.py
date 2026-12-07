@@ -88,7 +88,9 @@ def _connect(engine: Engine, master_key_file: Path) -> None:
     store = ProjectStore(engine)
     store.add_connection(CONNECTION, source="google_play", level="account", display_name="Google Play")
     store.set_connection_status(CONNECTION, "active")
-    store.bind(PROJECT, CONNECTION, "store_app", MAGIC_WEATHER)
+    # P14.04: the per-app streams read only bound apps, and only a bound app's failure stops a snapshot
+    for package in (MAGIC_WEATHER, POCKET_SKY, SUSPENDED, REMOVED):
+        store.bind(PROJECT, CONNECTION, "store_app", package)
     Vault(load_master_key(master_key_file).key, SqliteRecordStore(engine)).put(
         credential_record_id(CONNECTION), Secret("{}")
     )
