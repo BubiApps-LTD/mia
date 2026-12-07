@@ -1,6 +1,6 @@
 # P11 pilot task specs (P11.10–P11.74)
 
-> Last updated: 2026-12-05 — P11.31 outcome; 2026-12-04 — P11.73, P11.72 and P11.59 outcomes; 2026-12-03 — P11.05 review (P11.74 folded back into P11.05; P11.61, P11.62, P11.68–P11.70 moved from TODO; P11.73, P11.74 added in P11.05)
+> Last updated: 2026-12-07 — P11.77 outcome; 2026-12-05 — P11.31 outcome; 2026-12-04 — P11.73, P11.72 and P11.59 outcomes; 2026-12-03 — P11.05 review (P11.74 folded back into P11.05; P11.61, P11.62, P11.68–P11.70 moved from TODO; P11.73, P11.74 added in P11.05)
 > Source: P11 tasks in [TODO](../../TODO.md); kept here so TODO stays within its budget.
 
 ## P11.10 — eval_agent_pack checks app and country breakdowns on their own.
@@ -165,7 +165,7 @@ Compaction merges only months whose end plus the close window has passed (`backe
 - **Acceptance:**
   - The measurement is recorded (numbers, the manifest as its source, and the date), or the task stays open with a NOT RUN reason.
   - If built: a test with 200 generations of one object in the current month compacts to 1 file; raw view row counts, `core.store_installs_daily` and `hist.store_installs_daily_versions` are identical before and after; a later pull adds one file that the next run merges again.
-  - `perf:bench` variant: an uncompacted daily-churn lake keeps its live file count per stream at most about months + threshold after maintenance.
+  - `perf:bench` variant: an uncompacted daily-churn lake keeps its live file count per stream at most months + open_months × threshold after maintenance (open_months = 2 for Play; corrected by P11.77).
 - **Status (2026-12-03, NOT RUN):** Play sat on `auth_error` from 11-27 until the second redeploy (20:05Z, P11.66), so only one daily pull ran on new code. Partial counts: `stats_installs` 7 of 5,103 objects with more than one generation, `stats_ratings` 170 of 6,491. Measure again after 2026-12-05T00:15Z.
 - **Outcome (2026-12-05, done):** measured from the pilot lake `_manifest` pull records over the two daily Play pulls of 12-04 and 12-05 (00:00Z, jobs 3867/3868 and 3981/3982, Play `active`): `stats_installs` 0 and 7 new pull files (new generations of the seven `202611` files of `example.atlantica.vpn`, the only bound package), `stats_ratings` 0 and 7 (the first `202612` files); multi-generation objects 7 of 5,103 and 170 of 6,498. Live files in the open months: `stats_installs` 2026-11 70, `stats_ratings` 2026-11 195 and 2026-12 7. The growth is real, about 7 files a day per bound package and stream (not the 112–224 estimated for 16 packages), so the open-month compaction was built: [ADR-0040](../architecture/adr/0040-open-month-compaction-threshold.md), threshold 64.
 - **Touches:** V-01/U-04 (new object plus manifest; replaced files released only when unreferenced), V-02, V-08, ADR-0026 (as-of intervals unchanged), new ADR amending P1.15. Critical path lake (`.claude/rules/lake-warehouse.md`).
@@ -669,6 +669,8 @@ Only `_RecordingWriter.write_pull` calls `mark_dirty` (`backend/mia/warehouse/pu
 ## P11.77 — State the open-month lake bound as months + open_months × threshold.
 
 The ADR-0040 Consequences (`docs/architecture/adr/0040-open-month-compaction-threshold.md:21`), the P11.31 spec and the docstring of `test_an_uncompacted_daily_churn_lake_stays_bounded_after_maintenance` (`backend/tests/perf/test_perf_bench.py`, about lines 386-390) say live files per stream stay at about months + threshold (64) after maintenance. The threshold applies per month partition and Play keeps two months open (the current and the previous month, through the 31-day close window): with Nov and Dec both at 64 files maintenance compacts neither, so the lake holds about (months - 2) + 2 x 64 live files, roughly 130 for 6 months, not about 70. The test passes only because of its shape (Nov 217 files, compacted; Dec 35 files, left alone; 40 live files); a Dec case of 63 files holds about 4 + 64 + 63 files, above the stated bound, and fails although nothing is broken, so the bound neither matches the behaviour nor guards a regression. State the bound as months + open_months x threshold (open_months = 2 for Play) in the ADR, this spec and the docstring, and assert that, adding a case that leaves both open months just under the threshold. Source: P11 phase review (P11-R3-1).
+
+- **Outcome (2026-12-07, done):** ADR-0040, the P11.31 acceptance and the perf test docstring state the bound as months + open_months × threshold; `test_an_uncompacted_daily_churn_lake_stays_bounded_after_maintenance` gained a case with both open months at 63 files (130 live files after maintenance, red against the old months + threshold bound of 70) and also checks one file per closed month and at most the threshold per open month.
 
 ## P11.76 — SP-01 block waits for the first batch.
 

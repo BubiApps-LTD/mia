@@ -18,8 +18,8 @@ Measured and held to the documented targets:
   per (source, stream, account, month) after it, every file on disk listed in the manifest, and the raw
   views over the whole lake open (``attach_lake``) within the boot target;
 - **open-month churn** (P11.31): a lake where Google rewrites the current and previous month daily (one file
-  per new object generation) keeps at most about months + ``OPEN_MONTH_FILE_THRESHOLD`` live files per stream
-  after one maintenance run.
+  per new object generation) keeps at most months + open_months x ``OPEN_MONTH_FILE_THRESHOLD`` live files per
+  stream after one maintenance run (two open months for Play, P11.77).
 
 The queries aggregate in the agent's SQL, never in MIA (U-01); the bench only times them. Every number is
 printed as one ``perf:bench`` line so a run can be recorded.
@@ -357,20 +357,35 @@ def test_lake_writes_stay_linear_as_the_lake_grows(tmp_path: Path) -> None:
 CHURN_MONTHS = 6
 CHURN_OBJECTS = 7  # one package's seven breakdown files (country, device, ...), as on the pilot
 CHURN_DAYS = 31
+PLAY_OPEN_MONTHS = 2  # Google rewrites the current and previous month; the close window keeps both open
 
 
-def test_an_uncompacted_daily_churn_lake_stays_bounded_after_maintenance(tmp_path: Path) -> None:
-    """P11.31: six months of a Play stream, each written as 31 daily generations of seven report files and
-    never compacted, keep at most months + the open-month threshold live files after one maintenance run."""
+@pytest.mark.parametrize(
+    "open_generations",
+    [
+        pytest.param((CHURN_DAYS, 5), id="nov-full-dec-5-days"),
+        # 63 files in each open month: just under the threshold, so maintenance compacts neither
+        pytest.param((9, 9), id="both-open-months-just-under-threshold"),
+    ],
+)
+def test_an_uncompacted_daily_churn_lake_stays_bounded_after_maintenance(
+    tmp_path: Path, open_generations: tuple[int, int]
+) -> None:
+    """P11.31, P11.77: six months of a Play stream, written as daily generations of seven report files and
+    never compacted, keep at most months + open_months x threshold live files after one maintenance run.
+
+    The threshold applies per month partition and Play keeps two months open (the current and the previous
+    month, through the 31-day close window), so after maintenance each closed month holds one file and each
+    open month at most ``OPEN_MONTH_FILE_THRESHOLD``: about (months - 2) + 2 x 64 files, not months + 64."""
     from mia.lake.maintenance import run_maintenance
 
     lake = tmp_path / "lake"
-    today = date(2026, 12, 5)
     months = [date(2026, m, 1) for m in range(7, 13)]
     assert len(months) == CHURN_MONTHS
+    open_months = months[-PLAY_OPEN_MONTHS:]
     for i, month in enumerate(months):
         start = datetime(2026, month.month, 1, tzinfo=UTC) + timedelta(hours=i)
-        days = CHURN_DAYS if month < today.replace(day=1) else today.day
+        days = open_generations[open_months.index(month)] if month in open_months else CHURN_DAYS
         write_generations(lake, days, month=month, start=start, objects=CHURN_OBJECTS)
     files_before = len(LakeIndex.read(lake).live_files())
     engine = open_state(state_path(tmp_path))
@@ -382,9 +397,16 @@ def test_an_uncompacted_daily_churn_lake_stays_bounded_after_maintenance(tmp_pat
         maintenance_s = time.perf_counter() - t0
     finally:
         engine.dispose()
-    files_after = len(LakeIndex.read(lake).live_files())
+    live = LakeIndex.read(lake).live_files()
+    files_after = len(live)
     print("perf:bench " + json.dumps({"churn_files_before": files_before, "churn_files_after": files_after,
                                       "churn_maintenance_s": round(maintenance_s, 3)}))  # fmt: skip
     assert report.compaction is not None
     assert files_before > CHURN_MONTHS * OPEN_MONTH_FILE_THRESHOLD
-    assert files_after <= CHURN_MONTHS + OPEN_MONTH_FILE_THRESHOLD
+    per_month: dict[str, int] = {}
+    for f in live:
+        per_month[f.month] = per_month.get(f.month, 0) + 1
+    open_keys = {f"{m:%Y-%m}" for m in open_months}
+    for key, count in per_month.items():
+        assert count <= (OPEN_MONTH_FILE_THRESHOLD if key in open_keys else 1), (key, count)
+    assert files_after <= CHURN_MONTHS + PLAY_OPEN_MONTHS * OPEN_MONTH_FILE_THRESHOLD

@@ -137,7 +137,13 @@ def test_wizard_end_to_end_in_demo_mode(fresh: TestClient, new_key_path: Path, d
     engine = fresh.app.state.state_engine  # type: ignore[attr-defined]
     assert {p.project_id for p in ProjectStore(engine).snapshot().projects} == DEMO_PROJECTS
     assert fresh.get("/api/setup").json()["project_id"] is None
-    assert GenerationStore(engine).current() is not None
+    current = GenerationStore(engine).current()
+    assert current is not None
+    # P11 review r1: "done" comes only once the panel's reads of the new generation are warm (the query
+    # worker started and the generation's metadata cached), so Projects after the wizard answers at once
+    warmed = fresh.app.state.read_service._meta.meta  # type: ignore[attr-defined]
+    assert warmed is not None
+    assert warmed.n == current.n
 
     # 8. connect your agent: the MCP tab's token flow (P2.12), shown once with the client snippets
     issued = _post(fresh, "/api/mcp/tokens", {"name": "my laptop", "scopes": ["read"], "projects": None})
@@ -255,6 +261,37 @@ def test_a_failed_demo_load_is_reported_and_can_be_started_again(fresh: TestClie
     _post(fresh, "/api/setup/mode", {"mode": "demo"})
     assert _wait_for_demo(fresh)["demo"]["status"] == "done"
     assert len(calls) == 2
+
+
+def test_the_demo_load_warms_the_panel_reads_before_it_says_done(fresh: TestClient) -> None:
+    # P11 review r1: the first panel read of a new generation starts the query worker and loads the
+    # generation's metadata, seconds on a loaded host; the loader does it before "done", never after
+    assert fresh.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+    seen: list[str | None] = []
+
+    def warm() -> None:
+        seen.append(fresh.get("/api/setup").json()["demo"]["status"])
+
+    fresh.app.state.demo_loader = DemoLoader(  # type: ignore[attr-defined]
+        Path("/nowhere"), load=lambda folder, e: None, warm=warm
+    )
+    _post(fresh, "/api/setup/mode", {"mode": "demo"})
+    assert _wait_for_demo(fresh)["demo"] == {"status": "done", "error": None}
+    assert seen == ["running"]
+
+
+def test_a_failed_warm_up_still_finishes_the_demo_load(fresh: TestClient) -> None:
+    # the warm-up is a speed-up: the data is published, so a read that fails now is retried by the panel
+    assert fresh.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+
+    def warm() -> None:
+        raise RuntimeError("worker did not start")
+
+    fresh.app.state.demo_loader = DemoLoader(  # type: ignore[attr-defined]
+        Path("/nowhere"), load=lambda folder, e: None, warm=warm
+    )
+    _post(fresh, "/api/setup/mode", {"mode": "demo"})
+    assert _wait_for_demo(fresh)["demo"] == {"status": "done", "error": None}
 
 
 def test_the_choice_can_change_until_the_demo_data_starts_loading(fresh: TestClient) -> None:
