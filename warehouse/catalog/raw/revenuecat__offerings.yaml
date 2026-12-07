@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: raw.revenuecat__offerings
+description: >-
+  Every RevenueCat offering of the project with its packages and attached products, metadata and the current flag, one snapshot a day (optional: needs the offerings and packages read permissions).
+grain: one row per pull, offering, package and product
+keys: [account_id, pull_id, offering_id, package_id, product_id]
+sources: [revenuecat/offerings]
+pitfalls:
+  - "Raw keeps every daily snapshot; use hist.offerings for versions with valid_from/valid_to."
+  - "An offering without packages has one row with package_id NULL; a package without products one row with product_id NULL."
+  - "metadata_json and targeting_json are RevenueCat's JSON as returned (user text, untrusted); targeting_json stays empty unless the answer carries targeting rules."
+restatement_window: "append: every daily snapshot is kept; hist.offerings turns them into versions"
+columns:
+  - {name: offering_id, description: "RevenueCat's offering id."}
+  - {name: offering_lookup_key, description: "The offering identifier the app asks for (presented_offering_id elsewhere)."}
+  - {name: offering_display_name, description: "The offering's display name (user text)."}
+  - {name: is_current, description: "Whether the offering was the project's current (default) offering."}
+  - {name: package_id, description: "RevenueCat's package id; NULL for an offering without packages."}
+  - {name: package_lookup_key, description: "The package identifier, e.g. $rc_annual."}
+  - {name: package_position, description: "The package's position in the offering as RevenueCat returns it."}
+  - {name: product_id, description: "The RevenueCat product attached to the package; NULL for a package without products."}
+  - {name: metadata_json, description: "The offering's metadata JSON as RevenueCat returns it."}
+  - {name: targeting_json, description: "The targeting rules that show the offering, as RevenueCat returns them; NULL when untargeted."}
+  - {name: source, description: "Connector id: revenuecat."}
+  - {name: stream, description: "The stream: offerings."}
+  - {name: account_id, description: "The RevenueCat project id the pull read."}
+  - {name: pulled_at, description: "When MIA made the pull the row comes from (UTC)."}
+  - {name: pull_id, description: "The pull the row comes from; raw.published_pulls lists every published pull with its window and revision."}
+  - {name: source_revision, description: "The revision the pull declared; NULL for this stream, which ranks its pulls by pulled_at."}

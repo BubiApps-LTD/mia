@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: raw.revenuecat__products
+description: >-
+  RevenueCat's product catalog of the project with the store of each product's app, one full snapshot a night (C-01 REST path).
+grain: one row per pull and product
+keys: [account_id, pull_id, product_id]
+sources: [revenuecat/products]
+pitfalls:
+  - "Raw keeps every nightly snapshot: one product appears once per pull. The newest published pull of the project is the current catalog; core.products holds it."
+  - "RevenueCat does not report prices in its catalog; prices are in the store and transaction tables."
+  - "subscription_duration, trial_duration and grace_period_duration are ISO 8601 durations (P1M, P1W) as reported; NULL for one-time products."
+restatement_window: "every pull is a full snapshot of the catalog; the newest pull of the project replaces the older ones (replace_scope [account])"
+columns:
+  - {name: product_id, source_field: "product.id", description: "RevenueCat's product id."}
+  - {name: store_identifier, source_field: "product.store_identifier", description: "The store's product id (SKU, Play product:base plan)."}
+  - {name: type, source_field: "product.type", description: "subscription, one_time, consumable, non_consumable or non_renewing_subscription, as reported."}
+  - {name: app_id, source_field: "product.app_id", description: "RevenueCat's id of the app the product belongs to."}
+  - {name: app_type, source_field: "app.type", description: "The type of the product's RevenueCat app: app_store, play_store, stripe, amazon, ..."}
+  - {name: display_name, source_field: "product.display_name", description: "The product's display name in RevenueCat (user text)."}
+  - {name: subscription_duration, source_field: "product.subscription.duration", description: "Subscription period as an ISO 8601 duration."}
+  - {name: trial_duration, source_field: "product.subscription.trial_duration", description: "Free trial length as an ISO 8601 duration."}
+  - {name: grace_period_duration, source_field: "product.subscription.grace_period_duration", description: "Grace period length as an ISO 8601 duration."}
+  - {name: created_at, source_field: "product.created_at", description: "When the product was created in RevenueCat (UTC)."}
+  - {name: source, description: "Connector id: revenuecat."}
+  - {name: stream, description: "The stream: products."}
+  - {name: account_id, description: "The RevenueCat project id the pull read."}
+  - {name: pulled_at, description: "When MIA made the pull the row comes from (UTC)."}
+  - {name: pull_id, description: "The pull the row comes from; raw.published_pulls lists every published pull with its window and revision."}
+  - {name: source_revision, description: "The revision the pull declared; NULL for this stream, which ranks its pulls by pulled_at."}

@@ -282,7 +282,7 @@ infra/scripts/gate verify:smoke
 - [x] **P14.06 — Built-in ECB FX is always on and core.fx_rates always exists.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1406).
 - [x] ⛓P14.06 **P14.07 — The catalog never advertises a relation an agent cannot query.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1407). Kritik yol.
 - [x] **P14.08 — Connectors that can be connected also sync.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1408).
-- [ ] **P14.09 — RevenueCat raw tables are documented and marker rows are explained.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1409). Kritik yol.
+- [x] **P14.09 — RevenueCat raw tables are documented and marker rows are explained.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1409). Kritik yol.
 - [ ] **P14.10 — RevenueCat nightly scan reads paying customers first.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1410).
 - [ ] ⛓P14.10 **P14.11 — RevenueCat subscription transactions and events through REST.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1411). Kritik yol.
 - [ ] **P14.12 — RevenueCat chart measures are identified by name.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1412). Kritik yol.

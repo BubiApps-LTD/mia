@@ -29,8 +29,11 @@ explicitly. Unknown keys are rejected, so a misspelt ``pii_class`` cannot silent
 ``publish_catalog`` writes the two tables in one transaction and then refuses the result when the
 warehouse holds a ``core``/``hist``/``link``/``meta`` table or column the catalog does not document, a
 documented column the table lacks, or a column whose type differs from the declared one: no undocumented
-table or column reaches an agent. The rows are a pure function of the catalog and the warehouse schema,
-so a rebuild from raw produces the same tables (T-04).
+table or column reaches an agent. ``raw.<source>__<stream>`` pull views may be documented too
+(``warehouse/catalog/raw/<source>__<stream>.yaml``, P14.09): such a view is held to its file the same way,
+and the read tools serve its description, grain, replacement rule and pitfalls; a raw view without a file is
+not refused yet (P14.19 documents every connector's streams). The rows are a pure function of the catalog
+and the warehouse schema, so a rebuild from raw produces the same tables (T-04).
 
 Every documented table stays in ``meta.datasets`` whether this build created it or not (P14.07): ``built``
 says whether the generation holds it, and ``not_built_reason`` says why not, from the builder's waiting
@@ -50,6 +53,9 @@ import yaml
 
 from mia.warehouse.graph import LAYERS
 
+RAW: Final = "raw"
+CATALOG_LAYERS: Final = (*LAYERS, RAW)
+"""Layers a catalog file may document: the model layers and ``raw`` (the pull views, P14.09)."""
 ADDITIVITY: Final = ("sum_safe", "not_additive")
 OVERLAPS_PREFIX: Final = "overlaps_with:"
 PII_CLASSES: Final = ("none", "pseudonymous_id", "ad_id", "direct")
@@ -249,8 +255,10 @@ def parse_dataset(rel: Path, data: Any) -> Dataset:
     problems: list[str] = []
     name = _table_name(rel, data)
     layer, _, table = name.partition(".")
-    if layer not in LAYERS or not _IDENT.fullmatch(table):
-        problems.append(f"{where}: table `{name}` is not <layer>.<table> with layer in {', '.join(LAYERS)}")
+    if layer not in CATALOG_LAYERS or not _IDENT.fullmatch(table):
+        problems.append(
+            f"{where}: table `{name}` is not <layer>.<table> with layer in {', '.join(CATALOG_LAYERS)}"
+        )
     for key in sorted(set(data) - TABLE_KEYS):
         problems.append(f"{where}: unknown key `{key}`")
     description, grain = _text(data.get("description")), _text(data.get("grain"))
@@ -325,12 +333,12 @@ def load_catalog(root: Path) -> Catalog:
 
 
 def _schema(conn: duckdb.DuckDBPyConnection) -> dict[str, dict[str, str]]:
-    """``<layer>.<table>`` → {column: DuckDB type} for every documented-layer table and view."""
+    """``<layer>.<table>`` → {column: DuckDB type} for every table and view of a catalog layer."""
     rows = conn.execute(
         "SELECT schema_name, table_name, column_name, data_type FROM duckdb_columns()"
         " WHERE database_name = current_database() AND schema_name IN (SELECT unnest($1))"
         " ORDER BY schema_name, table_name, column_index",
-        [list(LAYERS)],
+        [list(CATALOG_LAYERS)],
     ).fetchall()
     out: dict[str, dict[str, str]] = {}
     for schema, table, column, data_type in rows:
@@ -343,11 +351,16 @@ def _norm_type(text: str) -> str:
 
 
 def undocumented(conn: duckdb.DuckDBPyConnection, catalog: Catalog) -> list[str]:
-    """Every way the warehouse and the catalog disagree; empty when every table and column is documented."""
+    """Every way the warehouse and the catalog disagree; empty when every table and column is documented.
+
+    A ``raw`` view needs no catalog file yet (P14.19 documents the rest); one that has a file is held to it
+    like a model table, so a documented raw view never serves an undocumented column (P14.09)."""
     problems: list[str] = []
     for table, columns in sorted(_schema(conn).items()):
         dataset = catalog.datasets.get(table)
         if dataset is None:
+            if table.partition(".")[0] == RAW:
+                continue
             problems.append(f"table {table} is not documented in warehouse/catalog")
             continue
         for column, data_type in columns.items():

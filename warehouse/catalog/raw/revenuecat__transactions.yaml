@@ -1,0 +1,69 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: raw.revenuecat__transactions
+description: >-
+  RevenueCat Scheduled Data Exports transaction rows, one pull per export file; written only when the connection has an export bucket. Each row is one revision of a store transaction as the export reported it.
+grain: one row per pull and store transaction revision
+keys: [account_id, pull_id, store_transaction_id]
+sources: [revenuecat/transactions]
+pitfalls:
+  - "Empty without an export bucket: the REST path has no transaction rows here (one-time purchases are in raw.revenuecat__purchases)."
+  - "The feed is incremental: a transaction comes back with a newer updated_at after a refund or renewal change, and raw keeps every revision. Rank per store_transaction_id by updated_at, or use core.transactions, which keeps the newest revision."
+  - "Prices are in purchased_currency as the export reports them; price_in_usd and purchase_price_in_usd are RevenueCat's own conversions (vendor_computed). MIA converts nothing."
+  - "reserved_subscriber_attributes and custom_subscriber_attributes are JSON text that can hold contact details; they are hashed for agents by default."
+restatement_window: "keyed_upsert [account, store_transaction_id] with source_revision updated_at: the newest revision of a transaction wins"
+columns:
+  - {name: source_date, description: "The UTC day of start_time."}
+  - {name: source_tz, description: "Time zone of source_date: UTC."}
+  - {name: store_transaction_id, pii_class: "pseudonymous_id", source_field: "store_transaction_id", description: "The store's transaction id (App Store transaction id, Play order id)."}
+  - {name: original_store_transaction_id, pii_class: "pseudonymous_id", source_field: "original_store_transaction_id", description: "The store transaction id that started the subscription."}
+  - {name: rc_original_app_user_id, pii_class: "pseudonymous_id", source_field: "rc_original_app_user_id", description: "RevenueCat's original app user id of the customer."}
+  - {name: rc_last_seen_app_user_id_alias, pii_class: "pseudonymous_id", source_field: "rc_last_seen_app_user_id_alias", description: "The app user id RevenueCat last saw for the customer."}
+  - {name: product_identifier, source_field: "product_identifier", description: "The store product id."}
+  - {name: product_duration, source_field: "product_duration", description: "ISO 8601 duration of the product's period, as reported."}
+  - {name: store, source_field: "store", description: "The store, as reported (app_store, play_store, stripe, ...)."}
+  - {name: platform, source_field: "platform", description: "The platform of the purchase, as reported."}
+  - {name: country, source_field: "country", description: "ISO 3166 alpha-2 country of the purchase, as reported."}
+  - {name: ownership_type, source_field: "ownership_type", description: "PURCHASED or FAMILY_SHARED, as reported."}
+  - {name: presented_offering, source_field: "presented_offering", description: "The offering shown when the customer bought."}
+  - {name: offer, source_field: "offer", description: "The store offer used, as reported."}
+  - {name: offer_type, source_field: "offer_type", description: "The kind of store offer, as reported."}
+  - {name: entitlement_identifiers, source_field: "entitlement_identifiers", description: "The entitlements the product unlocks, as the export lists them."}
+  - {name: start_time, source_field: "start_time", description: "When the transaction started (UTC)."}
+  - {name: end_time, source_field: "end_time", description: "When the period of the transaction ends (UTC)."}
+  - {name: refunded_at, source_field: "refunded_at", description: "When the transaction was refunded (UTC); NULL if not refunded."}
+  - {name: unsubscribe_detected_at, source_field: "unsubscribe_detected_at", description: "When RevenueCat saw auto-renewal turned off (UTC)."}
+  - {name: billing_issues_detected_at, source_field: "billing_issues_detected_at", description: "When RevenueCat saw a billing issue (UTC)."}
+  - {name: grace_period_end_time, source_field: "grace_period_end_time", description: "When the billing grace period ends (UTC), as reported."}
+  - {name: updated_at, source_field: "updated_at", description: "When RevenueCat last changed the row (UTC); orders the revisions."}
+  - {name: is_auto_renewable, source_field: "is_auto_renewable", description: "Whether the product renews automatically."}
+  - {name: is_trial_period, source_field: "is_trial_period", description: "Whether the transaction is a free trial."}
+  - {name: is_in_intro_offer_period, source_field: "is_in_intro_offer_period", description: "Whether the transaction is in an introductory offer."}
+  - {name: is_sandbox, source_field: "is_sandbox", description: "Whether the transaction is a sandbox (test) transaction."}
+  - {name: is_trial_conversion, source_field: "is_trial_conversion", description: "Whether the transaction is the first paid period after a trial."}
+  - {name: renewal_number, source_field: "renewal_number", description: "1 for the first purchase, then counts the renewals, as reported."}
+  - {name: purchased_currency, source_field: "purchased_currency", description: "ISO 4217 code of the *_in_purchased_currency columns."}
+  - {name: price_in_purchased_currency, type: "DECIMAL(38,9)", unit: "currency", additivity: "overlaps_with:core.transactions", source_field: "price_in_purchased_currency", description: "Price in the purchase currency as reported; 0 after a refund."}
+  - {name: purchase_price_in_purchased_currency, type: "DECIMAL(38,9)", unit: "currency", additivity: "overlaps_with:core.transactions", source_field: "purchase_price_in_purchased_currency", description: "The amount paid in the purchase currency, kept after a refund."}
+  - {name: price_in_usd, type: "DECIMAL(38,9)", unit: "currency", additivity: "overlaps_with:core.transactions", vendor_computed: true, source_field: "price_in_usd", description: "RevenueCat's USD conversion of the price."}
+  - {name: purchase_price_in_usd, type: "DECIMAL(38,9)", unit: "currency", additivity: "overlaps_with:core.transactions", vendor_computed: true, source_field: "purchase_price_in_usd", description: "RevenueCat's USD conversion of the amount paid."}
+  - {name: takehome_percentage, type: "DECIMAL(38,9)", additivity: "not_additive", vendor_computed: true, source_field: "takehome_percentage", description: "Share of the price the developer keeps, as RevenueCat reports it (0 to 1)."}
+  - {name: tax_percentage, type: "DECIMAL(38,9)", additivity: "not_additive", vendor_computed: true, source_field: "tax_percentage", description: "Share of the price that is tax, as RevenueCat reports it (0 to 1)."}
+  - {name: commission_percentage, type: "DECIMAL(38,9)", additivity: "not_additive", vendor_computed: true, source_field: "commission_percentage", description: "Share of the price the store keeps, as RevenueCat reports it (0 to 1)."}
+  - {name: reserved_subscriber_attributes, pii_class: "direct", source_field: "reserved_subscriber_attributes", description: "The customer's reserved attributes as JSON text, as exported (can hold contact details)."}
+  - {name: custom_subscriber_attributes, pii_class: "direct", source_field: "custom_subscriber_attributes", description: "The customer's custom attributes as JSON text, as exported (user text, untrusted)."}
+  - {name: country_source, source_field: "country_source", description: "Where RevenueCat got country from, as reported (the store or an estimate); NULL in export files without the column."}
+  - {name: product_display_name, source_field: "product_display_name", description: "The product's display name as RevenueCat reports it (user text, untrusted); NULL in export files without the column."}
+  - {name: effective_end_time, source_field: "effective_end_time", description: "When the transaction's access ends as RevenueCat reports it, which can differ from end_time (UTC); NULL in export files without the column."}
+  - {name: first_seen_time, source_field: "first_seen_time", description: "When RevenueCat first saw the customer (UTC), as exported; NULL in export files without the column."}
+  - {name: first_seen_or_purchased_time, source_field: "first_seen_or_purchased_time", description: "The earlier of first_seen_time and the first purchase (UTC), as exported; NULL in export files without the column."}
+  - {name: auto_resume_time, source_field: "auto_resume_time", description: "When a paused Google Play subscription resumes (UTC), as reported; NULL when not paused."}
+  - {name: cancel_survey_reason, source_field: "cancel_survey_reason", description: "The reason the customer gave when cancelling, as reported (user text, untrusted)."}
+  - {name: enrolled_experiments_by_layer, source_field: "enrolled_experiments_by_layer", description: "RevenueCat experiments the customer was enrolled in, as exported JSON text."}
+  - {name: payment_objects, source_field: "payment_objects", description: "The export's payment objects as JSON text, as reported."}
+  - {name: export_file, description: "The export file the row was read from."}
+  - {name: source, description: "Connector id: revenuecat."}
+  - {name: stream, description: "The stream: transactions."}
+  - {name: account_id, description: "The RevenueCat project id the pull read."}
+  - {name: pulled_at, description: "When MIA made the pull the row comes from (UTC)."}
+  - {name: pull_id, description: "The pull the row comes from; raw.published_pulls lists every published pull with its window and revision."}
+  - {name: source_revision, description: "The row's updated_at as text: orders the revisions of one store transaction (keyed_upsert)."}

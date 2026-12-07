@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: raw.revenuecat__subscriptions
+description: >-
+  Every RevenueCat subscription found in a full read of its customer (C-01 REST path), with status, auto-renewal, current period, store and RevenueCat's own lifetime USD totals, plus one read-marker row per customer read in full without any subscription.
+grain: one row per pull, customer and subscription; one marker row per pull and customer read without a subscription
+keys: [account_id, pull_id, customer_id, subscription_id]
+sources: [revenuecat/subscriptions]
+pitfalls:
+  - "Raw keeps every published pull, not only the newest: one customer appears once per night it was read in full. The replacement rule is replace_scope [account, customer_id]: per project and customer, the newest pull that read the customer in full replaces that customer's older rows. Use core.subscriptions, which holds only each customer's newest read, or rank pulls per customer yourself."
+  - "A row whose subscription_id is NULL is a read marker: the scan read this customer in full and found no subscription. Only customer_id and the provenance columns are set. It is not a parse failure. Filter subscription_id IS NOT NULL, or use core.subscriptions, which holds only each customer's newest read."
+  - "A large project's scan is bounded: a night reads new, recently seen and a rolling slice of customers, so different customers' newest reads come from different pulls."
+  - "total_revenue_usd_* are RevenueCat's own lifetime figures in USD (vendor_computed), not store amounts, and they are repeated in every pull that read the customer; never add rows of different pulls."
+  - "Sandbox subscriptions are included; environment tells them apart."
+restatement_window: "replace_scope [account, customer_id]: the newest pull that read a customer in full replaces that customer's older rows; a marker row stands for a read without any subscription"
+columns:
+  - {name: subscription_id, source_field: "subscription.id", description: "RevenueCat's subscription id; NULL on a read-marker row."}
+  - {name: customer_id, pii_class: "pseudonymous_id", description: "The RevenueCat customer id the scan read; the only set column of a read-marker row."}
+  - {name: original_customer_id, pii_class: "pseudonymous_id", source_field: "subscription.original_customer_id", description: "The customer id that originally made the purchase."}
+  - {name: product_id, source_field: "subscription.product_id", description: "RevenueCat's product id (core.products.product_id)."}
+  - {name: store, source_field: "subscription.store", description: "The store, as reported (app_store, play_store, stripe, ...)."}
+  - {name: store_subscription_identifier, pii_class: "pseudonymous_id", source_field: "subscription.store_subscription_identifier", description: "The store's id of the subscription (e.g. the original transaction id)."}
+  - {name: environment, source_field: "subscription.environment", description: "production or sandbox."}
+  - {name: status, source_field: "subscription.status", description: "RevenueCat's status: trialing, active, expired, in_grace_period, in_billing_retry, paused, incomplete or unknown."}
+  - {name: auto_renewal_status, source_field: "subscription.auto_renewal_status", description: "will_renew, will_not_renew, will_change_product, will_pause, requires_price_increase_consent or has_already_renewed."}
+  - {name: gives_access, source_field: "subscription.gives_access", description: "Whether the subscription granted its entitlements when read, as reported."}
+  - {name: pending_payment, source_field: "subscription.pending_payment", description: "Whether a payment was pending when read, as reported."}
+  - {name: starts_at, source_field: "subscription.starts_at", description: "When the subscription started (UTC)."}
+  - {name: current_period_starts_at, source_field: "subscription.current_period_starts_at", description: "Start of the billing period current when read (UTC)."}
+  - {name: current_period_ends_at, source_field: "subscription.current_period_ends_at", description: "End of the billing period current when read (UTC)."}
+  - {name: ends_at, source_field: "subscription.ends_at", description: "When the subscription ended or will end (UTC); NULL while it renews."}
+  - {name: country, source_field: "subscription.country", description: "ISO 3166 alpha-2 country of the purchase, as reported."}
+  - {name: ownership, source_field: "subscription.ownership", description: "purchased or family_shared."}
+  - {name: presented_offering_id, source_field: "subscription.presented_offering_id", description: "The offering shown when the customer subscribed."}
+  - {name: total_revenue_usd_gross, type: "DECIMAL(38,9)", unit: "currency", additivity: "overlaps_with:core.revenue_events", vendor_computed: true, source_field: "subscription.total_revenue_in_usd.gross", description: "RevenueCat's lifetime gross revenue of the subscription in USD, as reported."}
+  - {name: total_revenue_usd_commission, type: "DECIMAL(38,9)", unit: "currency", additivity: "overlaps_with:core.revenue_events", vendor_computed: true, source_field: "subscription.total_revenue_in_usd.commission", description: "RevenueCat's lifetime store commission of the subscription in USD, as reported."}
+  - {name: total_revenue_usd_tax, type: "DECIMAL(38,9)", unit: "currency", additivity: "overlaps_with:core.revenue_events", vendor_computed: true, source_field: "subscription.total_revenue_in_usd.tax", description: "RevenueCat's lifetime tax of the subscription in USD, as reported."}
+  - {name: total_revenue_usd_proceeds, type: "DECIMAL(38,9)", unit: "currency", additivity: "overlaps_with:core.revenue_events", vendor_computed: true, source_field: "subscription.total_revenue_in_usd.proceeds", description: "RevenueCat's lifetime proceeds of the subscription in USD, as reported."}
+  - {name: total_revenue_currency, source_field: "subscription.total_revenue_in_usd.currency", description: "ISO 4217 code of the total_revenue_usd_* columns (USD)."}
+  - {name: source, description: "Connector id: revenuecat."}
+  - {name: stream, description: "The stream: subscriptions."}
+  - {name: account_id, description: "The RevenueCat project id the pull read."}
+  - {name: pulled_at, description: "When MIA made the pull the row comes from (UTC)."}
+  - {name: pull_id, description: "The pull the row comes from; raw.published_pulls lists every published pull with its window and revision."}
+  - {name: source_revision, description: "The revision the pull declared; NULL for this stream, which ranks its pulls by pulled_at."}
