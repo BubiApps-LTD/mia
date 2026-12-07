@@ -729,8 +729,9 @@ class AppStoreConnectConnector:
         """The reviews newer than ``last_seen_id`` as one pull (written only after the last page read)."""
         rows = await self.reviews(client, self._tokens_for(None), app_id, last_seen_id)
         meta = PullMeta(
-            source=SOURCE, stream=REVIEWS_STREAM, account_id=self._vendor(), api_version=API_VERSION
-        )
+            source=SOURCE, stream=REVIEWS_STREAM, account_id=self._vendor(), api_version=API_VERSION,
+            store_app_ref=app_id,
+        )  # fmt: skip
         ordered = sorted(rows, key=lambda r: str(r["review_id"]))
         batch = pa.RecordBatch.from_pylist(ordered, schema=REVIEWS_SCHEMA)
         record = writer.write_pull(meta, REVIEWS_SCHEMA, [batch] if ordered else [])
@@ -894,6 +895,7 @@ class AppStoreConnectConnector:
                     window_end=max(days) if days else None,
                     source_revision=instance.processing_date.isoformat(),
                     api_version=API_VERSION,
+                    store_app_ref=app_id,
                 )
                 records.append(
                     writer.write_pull(meta, ANALYTICS_SCHEMA, [to_analytics_batch(rows)] if rows else [])

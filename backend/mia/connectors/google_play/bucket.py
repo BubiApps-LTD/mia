@@ -214,6 +214,19 @@ def classify(name: str, generation: str, md5: str | None, family: BucketFamily) 
     return BucketObject(name, generation, md5, family, groups.get("package"), month, groups.get("dimension"))
 
 
+def revision_package(stream: str, revision: str | None) -> str | None:
+    """The app of a bucket pull from its revision ``<object name>@<generation>`` (P14.03): the package of a
+    per-app family's file name; ``None`` for an account-wide file, another stream or no revision."""
+    if not revision or "@" not in revision:
+        return None
+    name, _, generation = revision.rpartition("@")
+    for family in BUCKET_FAMILIES:
+        if family.stream == stream and generation.isdigit():
+            obj = classify(name, generation, None, family)
+            return None if obj is None else obj.package
+    return None
+
+
 def decode_report(body: object, where: str) -> str:
     """The text of a report file: a ZIP with one CSV inside, UTF-16 (with or without a BOM) or UTF-8."""
     if not isinstance(body, bytes | bytearray):

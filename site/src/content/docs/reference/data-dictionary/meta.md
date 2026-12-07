@@ -150,6 +150,8 @@ Every pull the lake recorded, one row per pull manifest entry, including pulls t
 
 - An unchanged pull has no rows of its own in raw; its rows are those of the pull named in same_as.
 - A pull with complete = false was truncated and never reaches core or hist.
+- Project scope shows the account-wide pulls of a store account shared with other projects (their counts, times and windows), but per-app pulls only of the project's own apps (store_app_ref).
+- A GA4 agent_reports pull has account_id '&lt;property&gt;:&lt;report_def_id&gt;'; it belongs to its property.
 
 | Column | Type | Description | Notes |
 |---|---|---|---|
@@ -168,6 +170,7 @@ Every pull the lake recorded, one row per pull manifest entry, including pulls t
 | `status` | VARCHAR | written, unchanged (no file, see same_as) or empty. |  |
 | `same_as` | VARCHAR | For an unchanged pull, the pull that holds the identical rows; else NULL. |  |
 | `file_count` | INTEGER | Parquet files the pull wrote (one per month partition). | unit files; additivity not_additive |
+| `store_app_ref` | VARCHAR | The one store app a per-app pull read (Play package name or Apple app id), e.g. the reviews or vitals of one app or a Play bucket file named after its package; NULL for an account-wide pull (sales, earnings, finance, snapshots of every app) and for a per-app API pull recorded before this column existed. In project scope a per-app pull shows where its app is bound to the project; any other pull shows where its account is one of the project's own connection accounts. |  |
 
 ## meta.retention_log
 

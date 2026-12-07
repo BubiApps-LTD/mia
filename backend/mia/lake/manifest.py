@@ -66,9 +66,12 @@ class PullRecord:
     status: Status
     same_as: str | None
     files: tuple[LakeFile, ...] = field(default=())
+    store_app_ref: str | None = None
+    """The one store app a per-app pull read (Play package, Apple app id; P14.03); ``None`` for an
+    account-wide pull and for records written before the field existed (the key is then absent)."""
 
     def to_json(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "pull_id": self.pull_id,
             "source": self.source,
             "stream": self.stream,
@@ -85,6 +88,9 @@ class PullRecord:
             "same_as": self.same_as,
             "files": [f.__dict__ for f in self.files],
         }
+        if self.store_app_ref is not None:
+            out["store_app_ref"] = self.store_app_ref
+        return out
 
     @classmethod
     def from_json(cls, data: dict[str, Any]) -> "PullRecord":
@@ -107,6 +113,7 @@ class PullRecord:
             status=data["status"],
             same_as=data["same_as"],
             files=tuple(LakeFile(**f) for f in data["files"]),
+            store_app_ref=data.get("store_app_ref"),
         )
 
 

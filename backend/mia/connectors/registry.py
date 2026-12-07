@@ -104,3 +104,19 @@ def raw_app_keys(connectors: Sequence[ConnectorFactory] = CONNECTORS) -> dict[st
                 raise ValueError(f"{connector.id}__{stream}: an app key outside the allowed charset")
             out[f"{connector.id}__{stream}"] = tuple(keys)
     return out
+
+
+PullAppRef = Callable[[str, str | None], str | None]
+"""``(stream, source_revision)`` → the one store app a pull read, for records written without it."""
+
+
+def pull_app_refs(connectors: Sequence[ConnectorFactory] = CONNECTORS) -> dict[str, PullAppRef]:
+    """``source`` → the connector's ``pull_app_ref`` (P14.03): derives the app of an older per-app pull record
+    that has no ``store_app_ref`` (e.g. a Play bucket file's package from its object name)."""
+    out: dict[str, PullAppRef] = {}
+    for factory in connectors:
+        connector = factory()
+        derive = getattr(connector, "pull_app_ref", None)
+        if callable(derive):
+            out[connector.id] = derive
+    return out

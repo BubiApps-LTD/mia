@@ -1,6 +1,6 @@
 # Query sandbox
 
-> Last updated: 2026-12-07 — P14.02 · Source: blueprint §11.4 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-12-07 — P14.03 · Source: blueprint §11.4 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 - **Where it runs:** The query worker process, on the published generation ([§7.3](../architecture/overview.md)). Only the `raw`, `core`, `hist`, `link` and `meta` schemas exist. `state.sqlite` is never ATTACHed.
 - **DuckDB settings** (applied once when the worker instance is opened, then `lock_configuration = true`):
@@ -19,7 +19,8 @@
     - `core.connections`: connections bound to the project or owned by it;
     - raw/meta rows with `source`/`platform` and `campaign_id`: row by row through `link.campaign_app`;
     - raw store rows with `source` and `store_item_ref` (every `raw.app_store_connect__*` and `raw.google_play__*` view, P14.02): row by row through `link.store_item_app`, so an account-level store connection bound per app (`store_app`) gives each project exactly its apps' rows, also for account-wide report lines that name their app only in `fields_json`; a row without a mapped key (e.g. a Play earnings fee line) stays portfolio-only;
-    - rows with `source`/`platform` and `account_id` but no campaign: only accounts bound to this project alone, through connections no other project uses; where the generation has `link.store_app`, a store account whose apps are confirmed for this project counts as bound unless one of its apps is confirmed for another project or bound to several (so `meta.pulls` shows the store pulls of an account bound to this project alone);
+    - pull metadata (`meta.pulls`, `raw.published_pulls`, `meta.retention_log`; P14.03): a pull that read one store app (`store_app_ref`: the record's own field, or a Play bucket file's package from its object name) shows where that app has a `store_app` binding of this project; any other pull shows where its lake account, or the account it is a part of (`<property>:<report_def_id>`), is one of the project's own: the lake accounts its connections recorded (`connection_lake_accounts`, the `OwnAccounts` rule of `sync_status`, passed by the reader as `compile_query(..., lake_accounts=)`), or, without them, the accounts it binds plus the store accounts of its `link.store_app` apps. So account-wide pulls of a store account shared with other projects show (counts, times, windows; the P14 default taken in [chat-readiness-tasks](../product/chat-readiness-tasks.md#defaults-taken-where-docs-and-adrs-were-silent)), per-app pulls of other apps and other connections' accounts do not, and SQL agrees with `sync_status`;
+    - rows with `source`/`platform` and `account_id` but no campaign: only accounts bound to this project alone, through connections no other project uses, compared by the root of the account family so a part account `<property>:<report_def_id>` (`raw.ga4__agent_reports`) follows its property (P14.03); where the generation has `link.store_app`, a store account whose apps are confirmed for this project counts as bound unless one of its apps is confirmed for another project or bound to several;
     - `meta.datasets`, `meta.columns`, `core.fx_rates`: no filter (catalog documentation and public ECB reference rates, P4.02);
     - anything else: refused in project scope, visible only in the portfolio.
   - `Compiled.relations` lists the logical relations a query touches, for the provenance footer (P3.06).

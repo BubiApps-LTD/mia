@@ -372,8 +372,9 @@ def test_store_raw_rows_follow_store_app_bindings_in_a_built_warehouse(tmp_path:
     from mia.connectors.app_store_connect.connector import APPS_SCHEMA
     from mia.connectors.app_store_connect.reports import REPORT_SCHEMA
     from mia.connectors.google_play.bucket import BUCKET_SCHEMA
+    from mia.connectors.google_play.connector import REVIEWS_SCHEMA
     from mia.lake import LakeWriter, PullMeta
-    from mia.mcp.sandbox.compiler import Relations, Scope, compile_query
+    from mia.mcp.sandbox.compiler import LakeAccounts, Relations, Scope, compile_query
     from mia.state import open_state
     from mia.state.projects import ProjectStore
     from mia.warehouse.catalog import catalog_dir, load_catalog
@@ -382,9 +383,11 @@ def test_store_raw_rows_follow_store_app_bindings_in_a_built_warehouse(tmp_path:
 
     lake = tmp_path / "lake"
 
-    def pull(source: str, stream: str, account: str, schema: pa.Schema, rows: list[dict[str, Any]]) -> None:
+    def pull(
+        source: str, stream: str, account: str, schema: pa.Schema, rows: list[dict[str, Any]], **extra: Any
+    ) -> None:
         filled = [{f.name: r.get(f.name) for f in schema} for r in rows]
-        meta = PullMeta(source=source, stream=stream, account_id=account, api_version="v1")
+        meta = PullMeta(source=source, stream=stream, account_id=account, api_version="v1", **extra)
         LakeWriter(lake).write_pull(meta, schema, [pa.RecordBatch.from_pylist(filled, schema=schema)])
 
     def bucket(package: str | None, fields: dict[str, str], line: int) -> dict[str, Any]:
@@ -410,6 +413,17 @@ def test_store_raw_rows_follow_store_app_bindings_in_a_built_warehouse(tmp_path:
         bucket(None, {"Product ID": "pkg.b"}, 3),  # the header before Google's 2025-11 rename
         bucket(None, {"Package ID": "pkg.c"}, 4),
     ])  # fmt: skip
+    # P14.03: per-app pulls of the shared Play account (one recorded with its app, one older bucket file whose
+    # app is derived from the object name) and a third project's own Play account
+    pull("google_play", "reviews", "dev-1", REVIEWS_SCHEMA, [
+        {"review_id": "r-a", "package_name": "pkg.a"},
+    ], store_app_ref="pkg.a")  # fmt: skip
+    pull("google_play", "bucket_reviews", "dev-1", BUCKET_SCHEMA, [
+        bucket("pkg.c", {"Package Name": "pkg.c"}, 2),
+    ], source_revision="reviews/reviews_pkg.c_202610.csv@0000000000000001")  # fmt: skip
+    pull("google_play", "earnings_reports", "dev-2", BUCKET_SCHEMA, [
+        bucket(None, {"Package ID": "pkg.z"}, 2),
+    ])  # fmt: skip
     pull("app_store_connect", "apps", "vendor-1", APPS_SCHEMA, [
         {"app_id": "111", "sku": "sku-111", "name": "Alpha"},
         {"app_id": "999", "sku": "sku-999", "name": "Other"},
@@ -434,6 +448,9 @@ def test_store_raw_rows_follow_store_app_bindings_in_a_built_warehouse(tmp_path:
         projects.bind("p1", "conn-play", "store_app", "pkg.a")
         projects.bind("p2", "conn-play", "store_app", "pkg.b")
         projects.bind("p1", "conn-asc", "store_app", "111")
+        projects.create_project("Project Three", project_id="p3")
+        projects.add_connection("conn-play3", source="google_play", level="account", display_name="Play 3")
+        projects.bind("p3", "conn-play3", "store_app", "pkg.z")
         snapshot = projects.snapshot()
     finally:
         engine.dispose()
@@ -457,8 +474,18 @@ def test_store_raw_rows_follow_store_app_bindings_in_a_built_warehouse(tmp_path:
         assert store_views
         assert unfiltered == [], unfiltered  # every connector store stream declares its app key
 
+        # the lake accounts each project's connections recorded (connection_lake_accounts), as the reader
+        # passes them (P14.03)
+        own = {
+            "p1": LakeAccounts(frozenset({("google_play", "dev-1"), ("app_store_connect", "vendor-1")})),
+            "p2": LakeAccounts(frozenset({("google_play", "dev-1")})),
+            "p3": LakeAccounts(frozenset({("google_play", "dev-2")})),
+        }
+
         def run(sql: str, scope: Scope) -> list[tuple[object, ...]]:
-            return sorted(conn.execute(compile_query(sql, scope, relations).sql).fetchall(), key=repr)
+            accounts = None if scope.project is None else own[scope.project]
+            compiled = compile_query(sql, scope, relations, lake_accounts=accounts)
+            return sorted(conn.execute(compiled.sql).fetchall(), key=repr)
 
         def refs(relation: str, scope: Scope) -> list[object]:
             return [r[0] for r in run(f"SELECT store_item_ref FROM {relation}", scope)]  # noqa: S608
@@ -474,7 +501,16 @@ def test_store_raw_rows_follow_store_app_bindings_in_a_built_warehouse(tmp_path:
         assert refs("raw.app_store_connect__apps", p1) == ["111"]
         assert len(refs("raw.google_play__sales_reports", portfolio)) == 3
         assert len(refs("raw.app_store_connect__sales_summary_daily", portfolio)) == 3
-        # meta.pulls: the vendor bound to p1 alone; the Play account is shared with p2
-        pulls = run("SELECT DISTINCT source, account_id FROM meta.pulls", p1)
-        assert pulls == [("app_store_connect", "vendor-1")]
-        assert run("SELECT DISTINCT source FROM meta.pulls", p2) == []
+        # meta.pulls and raw.published_pulls (P14.03): the account-wide pulls of the project's store accounts,
+        # also of the Play account shared with p2, and per-app pulls of its own apps only; never another
+        # project's own account
+        for table in ("meta.pulls", "raw.published_pulls"):
+            pulls = run(f"SELECT DISTINCT source, account_id FROM {table}", p1)  # noqa: S608
+            assert pulls == [("app_store_connect", "vendor-1"), ("google_play", "dev-1")], table
+            apps = run(f"SELECT DISTINCT store_app_ref FROM {table} WHERE store_app_ref IS NOT NULL", p1)  # noqa: S608
+            assert apps == [("pkg.a",)], table
+            assert run(f"SELECT DISTINCT store_app_ref FROM {table}", p2) == [(None,)], table  # noqa: S608
+            assert run(f"SELECT DISTINCT account_id FROM {table}", Scope("p3")) == [("dev-2",)], table  # noqa: S608
+            hidden = f"SELECT count(*) FROM {table} WHERE source_revision LIKE '%pkg.c%'"  # noqa: S608
+            assert run(hidden, p1) == run(hidden, p2) == [(0,)], table
+            assert run(hidden, portfolio) == [(1,)], table

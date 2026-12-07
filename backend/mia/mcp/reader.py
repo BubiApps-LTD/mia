@@ -44,7 +44,14 @@ from mia.actions.store import pending_counts
 from mia.connectors.base.scope import NOTHING_BOUND_TEXT
 from mia.mcp.budget import Binding, Page, QueryIdDenied, QueryResult, ResultCache, binding_for
 from mia.mcp.provenance import Caveat, Freshness, build_provenance
-from mia.mcp.sandbox.compiler import Relations, Scope, compile_query, parse_as_of, resolve_scope
+from mia.mcp.sandbox.compiler import (
+    LakeAccounts,
+    Relations,
+    Scope,
+    compile_query,
+    parse_as_of,
+    resolve_scope,
+)
 from mia.mcp.sandbox.exposure import HIDE, Exposure, Policy
 from mia.mcp.sandbox.precheck import AS_OF_SCHEMA, DIALECT, SCHEMAS, SandboxRejected, precheck
 from mia.mcp.sandbox.runner import QuerySandbox, Worker
@@ -836,7 +843,9 @@ class ReadService:
             raise ReadError("no warehouse generation has been published yet")
         policy = self._policy(caller)
         try:
-            compiled = compile_query(sql, scope, meta.relations, policy, as_of)
+            compiled = compile_query(
+                sql, scope, meta.relations, policy, as_of, lake_accounts=self._lake_accounts(snapshot, scope)
+            )
             ran = QuerySandbox(worker).run(
                 compiled.sql, timeout=timeout, max_rows=max_rows, as_of=compiled.as_of is not None
             )
@@ -1136,6 +1145,14 @@ class ReadService:
             return None
         recorded = ConnectionStreamStore(self._engine()).lake_accounts()
         return OwnAccounts.of(snapshot, connection_ids, recorded)
+
+    def _lake_accounts(self, snapshot: ProjectSnapshot, scope: Scope) -> LakeAccounts | None:
+        """The project's own lake accounts for the pull metadata filter of SQL (P14.03): the same
+        ``OwnAccounts`` as ``sync_status``, so SQL on ``meta.pulls`` and the status tools agree."""
+        if scope.portfolio:
+            return None
+        own = self._own_accounts(snapshot, self._project_sources(snapshot, {str(scope.project)})[1])
+        return None if own is None else LakeAccounts(own.accounts, own.whole_sources)
 
     def _stream_progress(
         self,

@@ -22,6 +22,7 @@ from mia.mcp.sandbox import SandboxRejected
 from mia.mcp.sandbox.compiler import (
     ALLOWED_FUNCTIONS,
     Filter,
+    LakeAccounts,
     Relations,
     Scope,
     ScopeDenied,
@@ -131,7 +132,7 @@ def test_rules_follow_the_columns(relations: Relations) -> None:
         "raw.revenuecat__events": Filter.ACCOUNT,
         "raw.loose_stream": Filter.PORTFOLIO_ONLY,
         "meta.datasets": Filter.GLOBAL,
-        "meta.pulls": Filter.ACCOUNT,
+        "meta.pulls": Filter.PULL,
     }
     assert {k: v.filter for k, v in relations.rules.items()} == expected
     assert rule_for("core.ad_accounts", ["platform", "account_id"]).source_column == "platform"
@@ -172,7 +173,8 @@ def test_ecb_reference_rates_are_global() -> None:
         ("SELECT campaign_id, spend FROM raw.meta_ads__campaign_country_daily", [("c-alpha", 10)]),
         ("SELECT count(*) FROM raw.meta_ads__account_daily", [(0,)]),
         ("SELECT account_id, event_type FROM raw.revenuecat__events", [("rc-alpha", "renewal")]),
-        ("SELECT pull_id FROM meta.pulls", [("u2",)]),
+        # P14.03 default: the pull metadata of an account the project binds shows, also when shared
+        ("SELECT pull_id FROM meta.pulls ORDER BY 1", [("u1",), ("u2",)]),
         ("SELECT dataset FROM meta.datasets", [("core.projects",)]),
         ("FROM core.projects SELECT name", [("Alpha app",)]),
         # unaliased, aliased, column-aliased and fully qualified column references
@@ -501,7 +503,135 @@ def test_store_app_raw_rows_follow_store_app_bindings(
     # the portfolio keeps every row, also the lines with no app key
     assert len(refs("raw.google_play__sales_reports", PORTFOLIO)) == 4
     assert len(refs("raw.app_store_connect__sales_summary_daily", PORTFOLIO)) == 3
-    # meta.pulls: the vendor bound to p1 alone shows; the Play account shared with p2 does not
-    pulls = run(store_conn, store_relations, "SELECT pull_id FROM meta.pulls")
-    assert pulls == [("u-asc",)]
-    assert run(store_conn, store_relations, "SELECT pull_id FROM meta.pulls", p2) == []
+    # meta.pulls (P14.03): the account-wide pulls of every store account with an app of the project show,
+    # also of the Play account shared with p2
+    pulls = run(store_conn, store_relations, "SELECT pull_id FROM meta.pulls ORDER BY 1")
+    assert pulls == [("u-asc",), ("u-play",)]
+    assert run(store_conn, store_relations, "SELECT pull_id FROM meta.pulls", p2) == [("u-play",)]
+
+
+# --- pull metadata and GA4 part accounts in project scope (P14.03) -------------------------------------
+
+PULL_SETUP = """
+CREATE SCHEMA core; CREATE SCHEMA link; CREATE SCHEMA raw; CREATE SCHEMA meta;
+CREATE TABLE core.project_bindings (project_id VARCHAR, connection_id VARCHAR, source VARCHAR,
+    selector_type VARCHAR, selector_value VARCHAR, method VARCHAR);
+INSERT INTO core.project_bindings VALUES
+    ('p1', 'k-play', 'google_play', 'store_app', 'pkg.a', 'manual'),
+    ('p2', 'k-play', 'google_play', 'store_app', 'pkg.b', 'manual'),
+    ('p3', 'k-play3', 'google_play', 'store_app', 'pkg.z', 'manual'),
+    ('p1', 'k-ga4', 'ga4', 'ga4_property', 'prop-1', 'manual'),
+    ('p2', 'k-ga4b', 'ga4', 'ga4_property', 'prop-2', 'manual');
+CREATE TABLE link.store_app (source VARCHAR, store_app_ref VARCHAR, account_id VARCHAR, project_id VARCHAR,
+    status VARCHAR);
+INSERT INTO link.store_app VALUES
+    ('google_play', 'pkg.a', 'dev-1', 'p1', 'confirmed'),
+    ('google_play', 'pkg.b', 'dev-1', 'p2', 'confirmed'),
+    ('google_play', 'pkg.c', 'dev-1', NULL, 'unmatched'),
+    ('google_play', 'pkg.z', 'dev-2', 'p3', 'confirmed');
+CREATE TABLE meta.pulls (pull_id VARCHAR, source VARCHAR, stream VARCHAR, account_id VARCHAR,
+    source_revision VARCHAR, store_app_ref VARCHAR);
+INSERT INTO meta.pulls VALUES
+    ('g-a', 'google_play', 'bucket_reviews', 'dev-1', 'reviews/reviews_pkg.a_202601.csv@1', 'pkg.a'),
+    ('g-b', 'google_play', 'bucket_reviews', 'dev-1', 'reviews/reviews_pkg.b_202601.csv@1', 'pkg.b'),
+    ('g-c', 'google_play', 'bucket_reviews', 'dev-1', 'reviews/reviews_pkg.c_202601.csv@1', 'pkg.c'),
+    ('g-sales', 'google_play', 'sales_reports', 'dev-1', 'sales/salesreport_202601.zip@1', NULL),
+    ('g-z', 'google_play', 'sales_reports', 'dev-2', 'sales/salesreport_202601.zip@2', NULL),
+    ('ga-1', 'ga4', 'events_daily', 'prop-1', NULL, NULL),
+    ('ga-1x', 'ga4', 'agent_reports', 'prop-1:agent_x', NULL, NULL),
+    ('ga-2y', 'ga4', 'agent_reports', 'prop-2:agent_y', NULL, NULL);
+CREATE TABLE raw.published_pulls (source VARCHAR, stream VARCHAR, account_id VARCHAR, pull_id VARCHAR,
+    data_pull_id VARCHAR, store_app_ref VARCHAR);
+INSERT INTO raw.published_pulls
+    SELECT source, stream, account_id, pull_id, pull_id, store_app_ref FROM meta.pulls;
+CREATE TABLE meta.retention_log (retention_id VARCHAR, reason VARCHAR, source VARCHAR, stream VARCHAR,
+    account_id VARCHAR);
+INSERT INTO meta.retention_log VALUES
+    ('r-1', 'retention', 'google_play', 'sales_reports', 'dev-1'),
+    ('r-2', 'retention', 'google_play', 'sales_reports', 'dev-2'),
+    ('r-3', 'erasure', NULL, NULL, NULL);
+CREATE TABLE raw.ga4__agent_reports (source VARCHAR, account_id VARCHAR, property_id VARCHAR);
+INSERT INTO raw.ga4__agent_reports VALUES
+    ('ga4', 'prop-1:agent_x', 'prop-1'), ('ga4', 'prop-2:agent_y', 'prop-2');
+"""
+
+
+@pytest.fixture(scope="module")
+def pull_conn() -> Iterator[duckdb.DuckDBPyConnection]:
+    c = duckdb.connect()
+    c.execute(PULL_SETUP)
+    yield c
+    c.close()
+
+
+@pytest.fixture(scope="module")
+def pull_relations(pull_conn: duckdb.DuckDBPyConnection) -> Relations:
+    rows = pull_conn.execute(
+        "SELECT table_schema || '.' || table_name, list(column_name ORDER BY ordinal_position) "
+        "FROM information_schema.columns WHERE table_schema IN ('core', 'link', 'raw', 'meta') GROUP BY ALL"
+    ).fetchall()
+    return Relations.from_columns(dict(rows))
+
+
+def _ids(
+    conn: duckdb.DuckDBPyConnection,
+    relations: Relations,
+    sql: str,
+    scope: Scope,
+    lake_accounts: LakeAccounts | None = None,
+) -> list[object]:
+    compiled = compile_query(sql, scope, relations, lake_accounts=lake_accounts)
+    return sorted(r[0] for r in conn.execute(compiled.sql).fetchall())
+
+
+P1_LAKE = LakeAccounts(frozenset({("google_play", "dev-1"), ("ga4", "prop-1")}))
+
+
+@pytest.mark.parametrize("lake_accounts", [P1_LAKE, None], ids=["state", "bindings"])
+def test_meta_pulls_project_scope_uses_lake_accounts(
+    pull_conn: duckdb.DuckDBPyConnection, pull_relations: Relations, lake_accounts: LakeAccounts | None
+) -> None:
+    """P14.03 (U-09): project scope shows the pulls of the project's own lake accounts (the OwnAccounts rule
+    of sync_status): its apps' per-app pulls and the account-wide pulls of a shared store account, never an
+    unbound or another project's app pull, nor another connection's account; GA4 part accounts
+    '<property>:<report_def_id>' follow their property."""
+    for relation in ("meta.pulls", "raw.published_pulls", "meta.retention_log"):
+        assert pull_relations.rules[relation].filter is Filter.PULL, relation
+    for relation in ("meta.pulls", "raw.published_pulls"):
+        sql = f"SELECT pull_id FROM {relation}"  # noqa: S608 - known names
+        assert _ids(pull_conn, pull_relations, sql, P1, lake_accounts) == ["g-a", "g-sales", "ga-1", "ga-1x"]
+    assert _ids(
+        pull_conn, pull_relations, "SELECT count(*) FROM meta.pulls WHERE source = 'google_play'", P1,
+        lake_accounts,
+    ) == [2]  # fmt: skip
+    retention = "SELECT retention_id FROM meta.retention_log"
+    assert _ids(pull_conn, pull_relations, retention, P1, lake_accounts) == ["r-1"]
+    # the portfolio keeps every pull
+    assert len(_ids(pull_conn, pull_relations, "SELECT pull_id FROM meta.pulls", PORTFOLIO)) == 8
+
+
+def test_meta_pulls_other_projects_see_their_own_pulls(
+    pull_conn: duckdb.DuckDBPyConnection, pull_relations: Relations
+) -> None:
+    """P14.03: the second project of the shared account sees its app and the account-wide pull; a project with
+    its own connection (another lake account) sees only that account's pulls."""
+    sql = "SELECT pull_id FROM meta.pulls"
+    assert _ids(pull_conn, pull_relations, sql, Scope("p2")) == ["g-b", "g-sales", "ga-2y"]
+    assert _ids(pull_conn, pull_relations, sql, Scope("p3")) == ["g-z"]
+    own = LakeAccounts(frozenset({("google_play", "dev-2")}))
+    assert _ids(pull_conn, pull_relations, sql, Scope("p3"), own) == ["g-z"]
+    # a connection with no recorded account owns its whole connector while it is the only one (OwnAccounts)
+    whole = LakeAccounts(frozenset(), frozenset({"ga4"}))
+    assert _ids(pull_conn, pull_relations, sql, Scope("p3"), whole) == ["ga-1", "ga-1x", "ga-2y"]
+
+
+def test_ga4_agent_reports_follow_their_property_in_project_scope(
+    pull_conn: duckdb.DuckDBPyConnection, pull_relations: Relations
+) -> None:
+    """P14.03: raw.ga4__agent_reports rows of part account 'prop-1:agent_x' belong to the property bound to p1
+    (the ACCOUNT filter compares the root of the account family)."""
+    assert pull_relations.rules["raw.ga4__agent_reports"].filter is Filter.ACCOUNT
+    sql = "SELECT account_id FROM raw.ga4__agent_reports"
+    assert _ids(pull_conn, pull_relations, sql, P1) == ["prop-1:agent_x"]
+    assert _ids(pull_conn, pull_relations, sql, Scope("p2")) == ["prop-2:agent_y"]
+    assert _ids(pull_conn, pull_relations, sql, Scope("p3")) == []

@@ -99,6 +99,9 @@ class PullMeta:
     complete: bool = True
     """False when pagination was truncated: the pull is kept but never published (V-02)."""
     api_version: str | None = None
+    store_app_ref: str | None = None
+    """The one store app a per-app pull reads (P14.03): project scope shows the pull where that app is bound;
+    ``None`` for an account-wide pull."""
 
 
 def _segment(value: str) -> str:
@@ -310,6 +313,7 @@ class LakeWriter:
                 status=status,
                 same_as=same_as,
                 files=files,
+                store_app_ref=meta.store_app_ref,
             )
             self._commit_manifest(partition, name, record)
             return record

@@ -1004,6 +1004,28 @@ async def test_scn_connect_source_fixture_google_play(data_dir: Path) -> None:
             assert conn.execute(mine.sql).fetchall()[0][0] > 0
         assert exposure.of("core.store_reviews", "reviewer_nickname") == "hash"
 
+        # P14.03: the bound app's pulls and the account-wide pulls are traceable in project scope; the other
+        # app's per-app pulls (their object names) are not
+        def count(sql: str, project: str) -> int:
+            row = conn.execute(compile_query(sql, Scope(project), relations, policy).sql).fetchone()
+            assert row is not None
+            return int(row[0])
+
+        reviews = "SELECT count(*) FROM meta.pulls WHERE source = 'google_play' AND stream = 'bucket_reviews'"
+        assert count(reviews, "prj-weather") > 0
+        sky = "SELECT count(*) FROM meta.pulls WHERE source_revision LIKE '%pocketsky%'"
+        assert count(sky, "prj-weather") == 0
+        assert count(sky, "prj-other") > 0
+        assert count(sky.replace("meta.pulls", "raw.published_pulls"), "prj-weather") == 0
+        sales = "SELECT count(*) FROM meta.pulls WHERE store_app_ref IS NULL AND stream = 'sales_reports'"
+        assert count(sales, "prj-weather") == 1
+        untraced = (
+            "SELECT count(*) FROM core.store_reviews r WHERE r.source = 'google_play' AND NOT EXISTS ("
+            "SELECT 1 FROM meta.pulls p WHERE p.pull_id = r.pull_id)"
+        )
+        assert count(untraced, "prj-weather") == 0
+        assert count("SELECT count(*) FROM core.store_reviews", "prj-weather") > 0
+
     # the next run with the cursor: nothing downloaded, no new file (T-02, V-08)
     lake_files = sorted((data_dir / "lake").rglob("*.parquet"))
     again = await connector.pull_bucket_to_lake(client, writer, seen=bucket.objects)

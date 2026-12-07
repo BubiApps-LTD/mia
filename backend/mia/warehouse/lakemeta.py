@@ -7,7 +7,10 @@ rebuild from the lake yields the same rows (U-04, T-04):
 
 - ``meta.pulls``: one row per pull record, every status included: ``written``, ``empty`` and ``unchanged``
   (no file; ``content_hash`` equals that of ``same_as``), and truncated pulls (``complete = false``, never
-  published). Duration, errors and warnings arrive with the connector runs.
+  published). Duration, errors and warnings arrive with the connector runs. ``store_app_ref`` names the one
+  store app a per-app pull read (P14.03): the record's own field, else what the connector derives from the
+  record (``pull_app_ref``: a Play bucket file's package from its object name); NULL for an account-wide pull.
+  Project scope shows a per-app pull only where that app is bound (``mia.mcp.sandbox.compiler``).
 - The pulls of a deleted project's own lake accounts (``DeletedAccount``, KARAR review r1) made up to the
   deletion are left out of ``meta.pulls`` as they are out of the ``raw`` views (``without_deleted``), and so
   are the pulls of their parts (``<account>:<part>``, ``mia.lake.accounts``; KARAR root cause).
@@ -16,7 +19,7 @@ rebuild from the lake yields the same rows (U-04, T-04):
   ``erasure``: no months kept, source, stream or account (it spans every source), and never the erased ids.
 """
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Final
@@ -38,13 +41,31 @@ _DDL: Final = {
     pull_id VARCHAR NOT NULL, source VARCHAR NOT NULL, stream VARCHAR NOT NULL, account_id VARCHAR NOT NULL,
     pulled_at TIMESTAMPTZ NOT NULL, window_start DATE, window_end DATE, source_revision VARCHAR,
     complete BOOLEAN NOT NULL, api_version VARCHAR, content_hash VARCHAR NOT NULL, row_count BIGINT NOT NULL,
-    status VARCHAR NOT NULL, same_as VARCHAR, file_count INTEGER NOT NULL)""",
+    status VARCHAR NOT NULL, same_as VARCHAR, file_count INTEGER NOT NULL, store_app_ref VARCHAR)""",
     RETENTION_LOG: """CREATE OR REPLACE TABLE meta.retention_log (
     retention_id VARCHAR NOT NULL, deleted_at TIMESTAMPTZ NOT NULL, reason VARCHAR NOT NULL,
     setting VARCHAR NOT NULL, months_kept INTEGER, source VARCHAR, stream VARCHAR,
     account_id VARCHAR, months VARCHAR[] NOT NULL, file_count INTEGER NOT NULL,
     row_count BIGINT NOT NULL, byte_count BIGINT NOT NULL)""",
 }
+
+
+PullApps = Mapping[str, Callable[[str, str | None], str | None]]
+"""``source`` → ``(stream, source_revision)`` → the app of a pull recorded without ``store_app_ref``."""
+
+
+def default_pull_apps() -> PullApps:
+    from mia.connectors.registry import pull_app_refs  # connectors load lazily
+
+    return pull_app_refs()
+
+
+def pull_app_ref(record: PullRecord, pull_apps: PullApps) -> str | None:
+    """The one store app ``record`` read (P14.03); ``None`` for an account-wide pull."""
+    if record.store_app_ref is not None:
+        return record.store_app_ref
+    derive = pull_apps.get(record.source)
+    return None if derive is None else derive(record.stream, record.source_revision)
 
 
 def without_deleted(records: Iterable[PullRecord], deleted: Sequence[DeletedAccount]) -> list[PullRecord]:
@@ -64,7 +85,10 @@ def without_deleted(records: Iterable[PullRecord], deleted: Sequence[DeletedAcco
     return [r for r in records if (last := until(r)) is None or r.pulled_at > last]
 
 
-def _rows(index: LakeIndex, deleted: Sequence[DeletedAccount] = ()) -> dict[str, list[tuple[object, ...]]]:
+def _rows(
+    index: LakeIndex, deleted: Sequence[DeletedAccount] = (), pull_apps: PullApps | None = None
+) -> dict[str, list[tuple[object, ...]]]:
+    apps = default_pull_apps() if pull_apps is None else pull_apps
     return {
         PULLS: [
             (
@@ -83,6 +107,7 @@ def _rows(index: LakeIndex, deleted: Sequence[DeletedAccount] = ()) -> dict[str,
                 r.status,
                 r.same_as,
                 len(r.files),
+                pull_app_ref(r, apps),
             )
             for r in without_deleted(index.pulls, deleted)
         ],

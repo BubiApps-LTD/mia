@@ -76,6 +76,7 @@ from mia.connectors.google_play.bucket import (
     classify,
     decode_report,
     object_rows,
+    revision_package,
     schema_of,
     to_bucket_batch,
 )
@@ -466,6 +467,12 @@ class GooglePlayConnector:
     API_VERSION: str = API_VERSION
     RAW_SCHEMAS: Mapping[str, pa.Schema] = RAW_SCHEMAS
     RAW_APP_KEYS: Mapping[str, tuple[str, ...]] = RAW_APP_KEYS
+
+    @staticmethod
+    def pull_app_ref(stream: str, source_revision: str | None) -> str | None:
+        """The app of a pull recorded without ``store_app_ref`` (P14.03): a per-app bucket file's package."""
+        return revision_package(stream, source_revision)
+
     CAPABILITIES: Sequence[Mapping[str, str]] = CAPABILITIES
     personal_fields: frozenset[str] = frozenset({"authorName", "purchaseToken"})
     """Recorded fixtures pseudonymise reviewer names and purchase tokens."""
@@ -685,6 +692,7 @@ class GooglePlayConnector:
                     window_end=last,
                     source_revision=obj.revision,
                     api_version=STORAGE_API_VERSION,
+                    store_app_ref=obj.package,
                 )
                 records.append(
                     writer.write_pull(meta, BUCKET_SCHEMA, [to_bucket_batch(rows)] if rows else [])
@@ -777,6 +785,7 @@ class GooglePlayConnector:
                 window_start=first,
                 window_end=last,
                 api_version=REPORTING_API_VERSION,
+                store_app_ref=package,
             )
             records.append(writer.write_pull(meta, VITALS_SCHEMA, [to_vitals_batch(rows)] if rows else []))
         return records
@@ -847,6 +856,7 @@ class GooglePlayConnector:
             window_start=start,
             window_end=end,
             api_version=API_VERSION,
+            store_app_ref=package,
         )
         return writer.write_pull(
             meta, VOIDED_SCHEMA, [pa.RecordBatch.from_pylist(rows, schema=VOIDED_SCHEMA)] if rows else []
@@ -925,8 +935,9 @@ class GooglePlayConnector:
         """The app's recent reviews as one pull (written only after the last page)."""
         rows = await self.reviews(client, self._tokens_for(None), package)
         meta = PullMeta(
-            source=SOURCE, stream=REVIEWS_STREAM, account_id=self.account_id(), api_version=API_VERSION
-        )
+            source=SOURCE, stream=REVIEWS_STREAM, account_id=self.account_id(), api_version=API_VERSION,
+            store_app_ref=package,
+        )  # fmt: skip
         batch = pa.RecordBatch.from_pylist(rows, schema=REVIEWS_SCHEMA)
         return writer.write_pull(meta, REVIEWS_SCHEMA, [batch] if rows else [])
 

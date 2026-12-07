@@ -26,8 +26,13 @@ A filtered view alone is not a security boundary, so every agent query is compil
      Google Play raw view declares, P14.02) are filtered **row by row** through ``link.store_item_app`` (an
      account-level store pull holds every app of the developer account); a row without a mapped key stays
      portfolio-only;
+   - ``pull``: pull metadata (``meta.pulls``, ``raw.published_pulls``, ``meta.retention_log``; P14.03): a pull
+     that read one store app (``store_app_ref``) is kept where that app is bound to the project; any other
+     pull where its lake account (or the account it is a part of) is one of the project's own
+     (``LakeAccounts``, the ``OwnAccounts`` rule of ``sync_status``; without them, the accounts it binds);
    - ``account``: rows without a campaign column are kept only for accounts bound to this project alone,
-     through a connection no other project uses (otherwise the rows cannot be split by project); a store
+     through a connection no other project uses (otherwise the rows cannot be split by project), compared by
+     the root of the account family (a GA4 part account ``<property>:<report_def_id>``, P14.03); a store
      account whose ``link.store_app`` apps are confirmed for this project and for no other one counts as
      bound (P14.02);
    - ``global``: catalog documentation and public reference data with no project data
@@ -63,6 +68,7 @@ from typing import Final
 import sqlglot
 from sqlglot import exp
 
+from mia.lake.accounts import PART_SEPARATOR
 from mia.mcp.sandbox.exposure import HASH, HIDE, SHOW, Exposure, Policy
 from mia.mcp.sandbox.precheck import AS_OF_SCHEMA, DIALECT, SCHEMAS, Checked, SandboxRejected, precheck
 
@@ -71,6 +77,10 @@ STORE_ITEM_COLUMN: Final = "store_item_ref"
 """The app key column every store raw view declares (``mia.warehouse.raw``, P14.02)."""
 STORE_ITEM_LINK: Final = "link.store_item_app"
 STORE_APP_LINK: Final = "link.store_app"
+PULL_APP_COLUMN: Final = "store_app_ref"
+"""The app a per-app pull read (``mia.lake.manifest.PullRecord.store_app_ref``, P14.03)."""
+PULL_RELATIONS: Final = frozenset({"meta.pulls", "raw.published_pulls", "meta.retention_log"})
+"""Pull metadata: filtered by the project's own lake accounts and, per pull, by the app it read (P14.03)."""
 GLOBAL_RELATIONS: Final = frozenset({"meta.datasets", "meta.columns", "core.fx_rates"})
 """Catalog documentation and public reference data (ECB rates): the same for every project, free of project
 data."""
@@ -155,6 +165,7 @@ class Filter(StrEnum):
     CONNECTIONS = "connections"
     CAMPAIGN = "campaign"
     STORE_APP = "store_app"
+    PULL = "pull"
     ACCOUNT = "account"
     GLOBAL = "global"
     PORTFOLIO_ONLY = "portfolio_only"
@@ -179,6 +190,8 @@ def rule_for(relation: str, columns: Iterable[str]) -> Rule:
     if name in GLOBAL_RELATIONS:
         return Rule(Filter.GLOBAL)
     source = next((c for c in ("source", "platform") if c in cols), None)
+    if name in PULL_RELATIONS and source is not None and "account_id" in cols:
+        return Rule(Filter.PULL, source)
     if source is not None and "campaign_id" in cols:
         return Rule(Filter.CAMPAIGN, source)
     if source is not None and STORE_ITEM_COLUMN in cols:
@@ -307,12 +320,22 @@ def parse_as_of(value: object) -> datetime:
         raise SandboxRejected("as_of", _AS_OF_FORMAT) from exc
 
 
+@dataclass(frozen=True)
+class LakeAccounts:
+    """The lake accounts of a project's own connections (``mia.mcp.reader.OwnAccounts``, P14.03)."""
+
+    accounts: frozenset[tuple[str, str]]
+    whole_sources: frozenset[str] = frozenset()
+
+
 def compile_query(
     sql: str,
     scope: Scope,
     relations: Relations,
     policy: Policy | None = None,
     as_of: datetime | None = None,
+    *,
+    lake_accounts: LakeAccounts | None = None,
 ) -> Compiled:
     """Pre-check ``sql``, resolve its relations and functions, and rewrite it for ``scope`` and ``policy``.
 
@@ -326,7 +349,7 @@ def compile_query(
     if isinstance(tree, exp.Table):  # DESCRIBE/SUMMARIZE <table>: statistics of the filtered rows only
         tree = exp.select("*").from_(tree)
     _check_functions(tree)
-    touched, hashed = _rewrite_relations(tree, scope, relations, policy or Policy(), instant)
+    touched, hashed = _rewrite_relations(tree, scope, relations, policy or Policy(), instant, lake_accounts)
     if hashed and checked.kind == "EXPLAIN":
         raise SandboxRejected("exposure", "EXPLAIN is not available for queries over hashed columns (S-10)")
     body = tree.sql(dialect=DIALECT, comments=False)
@@ -396,6 +419,8 @@ _P: Final = "__mia_scope_project__"
 """Placeholder column in the filter templates, replaced by the quoted project literal."""
 _S: Final = "__mia_scope_source__"
 """Placeholder column for the relation's connector-id column."""
+_SEP: Final = "__mia_part_separator__"
+"""Placeholder column for ``mia.lake.accounts.PART_SEPARATOR``."""
 
 _TEMPLATES: Final[Mapping[Filter, str]] = {
     Filter.PROJECT_COLUMN: "project_id = __mia_scope_project__",
@@ -413,9 +438,10 @@ _TEMPLATES: Final[Mapping[Filter, str]] = {
         "(__mia_scope_source__, store_item_ref) IN (SELECT source, item_ref FROM link.store_item_app "
         "WHERE project_id = __mia_scope_project__)"
     ),
-    # accounts bound to this project alone, through connections no other project uses
+    # accounts bound to this project alone, through connections no other project uses; a part account
+    # '<account>:<part>' (GA4 agent_reports) follows its account (P14.03)
     Filter.ACCOUNT: (
-        "(__mia_scope_source__, account_id) IN ("
+        "(__mia_scope_source__, split_part(account_id, __mia_part_separator__, 1)) IN ("
         "SELECT source, selector_value FROM core.project_bindings "
         "WHERE selector_type <> 'campaign' AND project_id = __mia_scope_project__ "
         "EXCEPT SELECT source, selector_value FROM core.project_bindings "
@@ -428,7 +454,7 @@ _STORE_ACCOUNT: Final = (
     # P14.02: the account filter where the generation has link.store_app. A store account counts as bound
     # through the store apps confirmed for this project, minus every account with an app confirmed for another
     # project or bound to several (conflict), so the rows still belong to this project alone.
-    "(__mia_scope_source__, account_id) IN ("
+    "(__mia_scope_source__, split_part(account_id, __mia_part_separator__, 1)) IN ("
     "SELECT source, account FROM ("
     "SELECT source, selector_value AS account FROM core.project_bindings "
     "WHERE selector_type <> 'campaign' AND project_id = __mia_scope_project__ "
@@ -445,6 +471,57 @@ _PARSED: Final[Mapping[Filter, exp.Expr]] = {
     kind: sqlglot.parse_one(text, read=DIALECT) for kind, text in _TEMPLATES.items()
 }
 _PARSED_STORE_ACCOUNT: Final[exp.Expr] = sqlglot.parse_one(_STORE_ACCOUNT, read=DIALECT)
+_ROOT: Final = "(__mia_scope_source__, split_part(account_id, __mia_part_separator__, 1))"
+_OWN_FROM_BINDINGS: Final = (
+    # P14.03, without the state's lake accounts (a generation read alone): the accounts the project binds,
+    # plus the store accounts of its confirmed apps
+    "SELECT source, selector_value FROM core.project_bindings "
+    "WHERE selector_type <> 'campaign' AND project_id = __mia_scope_project__"
+)
+_OWN_FROM_STORE_APPS: Final = (
+    " UNION SELECT source, account_id FROM link.store_app "
+    "WHERE project_id = __mia_scope_project__ AND account_id IS NOT NULL"
+)
+_PULL_APP: Final = (
+    "(__mia_scope_source__, store_app_ref) IN (SELECT source, selector_value FROM core.project_bindings "
+    "WHERE selector_type = 'store_app' AND project_id = __mia_scope_project__)"
+)
+
+
+def _quote(text: str) -> str:
+    return "'" + text.replace("'", "''") + "'"
+
+
+def _own_accounts(lake_accounts: LakeAccounts | None, relations: Relations | None) -> str:
+    """The predicate "the row's lake account (or the account it is a part of) is one of the project's own".
+
+    With ``lake_accounts`` (the state's ``connection_lake_accounts`` of the project's connections) it is the
+    ``OwnAccounts`` rule of ``sync_status`` as literals; without, the accounts the project binds."""
+    if lake_accounts is None:
+        own = _OWN_FROM_BINDINGS
+        if relations is not None and relations.get(STORE_APP_LINK) is not None:
+            own += _OWN_FROM_STORE_APPS
+        return f"{_ROOT} IN ({own})"
+    terms = []
+    if lake_accounts.whole_sources:
+        listed = ", ".join(_quote(s) for s in sorted(lake_accounts.whole_sources))
+        terms.append(f"__mia_scope_source__ IN ({listed})")
+    if lake_accounts.accounts:
+        listed = ", ".join(f"({_quote(s)}, {_quote(a)})" for s, a in sorted(lake_accounts.accounts))
+        terms.append(f"(__mia_scope_source__, account_id) IN ({listed})")
+        terms.append(f"{_ROOT} IN ({listed})")
+    return "(" + " OR ".join(terms) + ")" if terms else "FALSE"
+
+
+def _pull_filter(relation: str, lake_accounts: LakeAccounts | None, relations: Relations | None) -> exp.Expr:
+    """``Filter.PULL`` (P14.03): a pull that read one app (``store_app_ref``) shows where that app is bound to
+    the project; any other pull where its lake account is one of the project's own (account-wide pulls of a
+    shared store account included: counts, times and windows, no app rows)."""
+    own = _own_accounts(lake_accounts, relations)
+    columns = () if relations is None else relations.columns.get(relation, ())
+    if PULL_APP_COLUMN in columns:
+        own = f"(store_app_ref IS NULL AND {own}) OR (store_app_ref IS NOT NULL AND {_PULL_APP})"
+    return sqlglot.parse_one(own, read=DIALECT)
 
 
 def _portfolio_only(relation: str) -> SandboxRejected:
@@ -453,7 +530,13 @@ def _portfolio_only(relation: str) -> SandboxRejected:
     )
 
 
-def _filter(relation: str, rule: Rule, scope: Scope, relations: Relations | None = None) -> exp.Expr | None:
+def _filter(
+    relation: str,
+    rule: Rule,
+    scope: Scope,
+    relations: Relations | None = None,
+    lake_accounts: LakeAccounts | None = None,
+) -> exp.Expr | None:
     """The row filter of ``relation`` in ``scope``; ``None`` for no filter.
 
     ``relations`` tells which link tables the generation has: a store pull without ``link.store_item_app`` is
@@ -463,7 +546,10 @@ def _filter(relation: str, rule: Rule, scope: Scope, relations: Relations | None
         return None
     if rule.filter is Filter.PORTFOLIO_ONLY:
         raise _portfolio_only(relation)
-    template = _PARSED[rule.filter]
+    if rule.filter is Filter.PULL:
+        template = _pull_filter(relation, lake_accounts, relations)
+    else:
+        template = _PARSED[rule.filter]
     if rule.filter is Filter.STORE_APP and (relations is None or relations.get(STORE_ITEM_LINK) is None):
         raise _portfolio_only(relation)
     if rule.filter is Filter.ACCOUNT and relations is not None and relations.get(STORE_APP_LINK) is not None:
@@ -477,6 +563,8 @@ def _filter(relation: str, rule: Rule, scope: Scope, relations: Relations | None
                 return project.copy()
             if node.name == _S:
                 return exp.column(source)
+            if node.name == _SEP:
+                return exp.Literal.string(PART_SEPARATOR)
         return node
 
     return template.copy().transform(fill)
@@ -519,7 +607,12 @@ def _as_of_source(table: str, instant: datetime) -> exp.Table:
 
 
 def _rewrite_relations(
-    tree: exp.Expr, scope: Scope, relations: Relations, policy: Policy, as_of: datetime | None = None
+    tree: exp.Expr,
+    scope: Scope,
+    relations: Relations,
+    policy: Policy,
+    as_of: datetime | None = None,
+    lake_accounts: LakeAccounts | None = None,
 ) -> tuple[set[str], bool]:
     touched: set[str] = set()
     hashed = False
@@ -550,7 +643,7 @@ def _rewrite_relations(
         if refusal is not None:
             raise SandboxRejected("exposure", refusal)
         touched.add(relation)
-        condition = _filter(relation, rule, scope, relations)
+        condition = _filter(relation, rule, scope, relations, lake_accounts)
         projection = _projection(relation, relations, policy)
         source: exp.Table = exp.table_(name, db=schema)
         if as_of is not None and schema == "core":

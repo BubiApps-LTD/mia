@@ -19,8 +19,9 @@ V-01) and pulls written before a parse fix are covered too; project scope filter
 ``link.store_item_app`` on it (``mia.mcp.sandbox.compiler``).
 
 Rows alone do not say which pull replaced a scope, so ``attach_lake`` also writes ``raw.published_pulls``:
-one row per publishable pull with its own ``pulled_at``, ``source_revision`` and window, and
-``data_pull_id``, the pull whose rows it has. ``replace_scope`` models rank these pulls, not the rows: an
+one row per publishable pull with its own ``pulled_at``, ``source_revision`` and window,
+``data_pull_id``, the pull whose rows it has, and ``store_app_ref``, the one store app a per-app pull read
+(``mia.warehouse.lakemeta.pull_app_ref``, P14.03). ``replace_scope`` models rank these pulls, not the rows: an
 ``empty`` pull still replaces the account days of its window (V-02), and an ``unchanged`` pull ranks with
 its own revision and time while its rows are read from ``same_as`` (V-08).
 
@@ -62,7 +63,7 @@ from mia.warehouse.builder import RunReport, WarehouseBuilder, quote_identifier
 from mia.warehouse.capabilities import publish_capabilities
 from mia.warehouse.catalog import Catalog, publish_catalog
 from mia.warehouse.graph import ModelGraph
-from mia.warehouse.lakemeta import publish_lake_meta, without_deleted
+from mia.warehouse.lakemeta import default_pull_apps, publish_lake_meta, pull_app_ref, without_deleted
 from mia.warehouse.projects import publish_projects
 from mia.warehouse.reportdefs import publish_report_defs
 from mia.warehouse.worker import BuildLimits, default_build_limits
@@ -82,7 +83,7 @@ PUBLISHED_PULLS: Final = "raw.published_pulls"
 _PUBLISHED_PULLS_DDL: Final = f"""CREATE OR REPLACE TABLE {PUBLISHED_PULLS} (
     source VARCHAR NOT NULL, stream VARCHAR NOT NULL, account_id VARCHAR NOT NULL, pull_id VARCHAR NOT NULL,
     data_pull_id VARCHAR NOT NULL, pulled_at TIMESTAMPTZ NOT NULL, source_revision VARCHAR,
-    window_start DATE, window_end DATE)"""
+    window_start DATE, window_end DATE, store_app_ref VARCHAR)"""
 
 
 def declared_raw_schemas() -> dict[str, pa.Schema]:
@@ -223,9 +224,10 @@ def attach_lake(
     }
     conn.execute("CREATE SCHEMA IF NOT EXISTS raw")
     conn.execute(_PUBLISHED_PULLS_DDL)
+    apps = default_pull_apps()
     if published:
         conn.executemany(
-            f"INSERT INTO {PUBLISHED_PULLS} VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",  # noqa: S608 - fixed name
+            f"INSERT INTO {PUBLISHED_PULLS} VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",  # noqa: S608 - fixed name
             [
                 (
                     r.source,
@@ -237,6 +239,7 @@ def attach_lake(
                     r.source_revision,
                     r.window_start,
                     r.window_end,
+                    pull_app_ref(r, apps),
                 )
                 for r in published
             ],
