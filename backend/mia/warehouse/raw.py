@@ -45,7 +45,7 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final
+from typing import TYPE_CHECKING, Final
 
 import duckdb
 import pyarrow as pa
@@ -65,8 +65,12 @@ from mia.warehouse.catalog import Catalog, publish_catalog
 from mia.warehouse.graph import ModelGraph
 from mia.warehouse.lakemeta import default_pull_apps, publish_lake_meta, pull_app_ref, without_deleted
 from mia.warehouse.projects import publish_projects
+from mia.warehouse.raw_current import current_sql, current_view
 from mia.warehouse.reportdefs import publish_report_defs
 from mia.warehouse.worker import BuildLimits, default_build_limits
+
+if TYPE_CHECKING:  # connectors load lazily
+    from mia.connectors.base.spec import ReplacementSpec
 
 _PARQUET_LITERAL: Final = re.compile(r"'((?:[^']|'')*\.parquet)'")
 
@@ -195,6 +199,7 @@ def attach_lake(
     declared: Mapping[str, pa.Schema] | None = None,
     deleted: Sequence[DeletedAccount] = (),
     app_keys: Mapping[str, Sequence[str]] | None = None,
+    replacements: "Mapping[str, ReplacementSpec] | None" = None,
 ) -> tuple[str, ...]:
     """(Re)create the ``raw`` views over the lake and ``raw.published_pulls``; returns the view names.
 
@@ -203,12 +208,18 @@ def attach_lake(
     up to its deletion are left out (KARAR review r1, KR9); their files stay (U-04) and are read only when a
     later pull's rows are theirs (``unchanged``, V-08). A compaction file that merged such a pull with a
     published one serves only the published pulls' rows (``pull_id``, KARAR review r2). A view named in
-    ``app_keys`` (default: ``raw_app_keys()``) gets ``store_item_ref`` (P14.02).
+    ``app_keys`` (default: ``raw_app_keys()``) gets ``store_item_ref`` (P14.02). Every view with a declared
+    replacement rule (``replacements``, default: ``raw_replacements()``) also gets its ``__current`` view
+    (``mia.warehouse.raw_current``, P14.18; not in the returned names).
     """
     if app_keys is None:
         from mia.connectors.registry import raw_app_keys  # connectors load lazily
 
         app_keys = raw_app_keys()
+    if replacements is None:
+        from mia.connectors.registry import raw_replacements
+
+        replacements = raw_replacements()
     index = LakeIndex.read(lake)
     published = without_deleted(publishable(index.pulls), deleted)
     holders = {data_pull_id(r) for r in published}
@@ -266,6 +277,12 @@ def attach_lake(
     for view, schema in sorted(schemas.items()):
         if f"raw.{view}" not in names:
             _create_view(conn, view, _empty_select(schema), app_keys.get(view))
+    for view, spec in sorted(replacements.items()):
+        if f"raw.{view}" in names or view in schemas:
+            source, _, stream = view.partition("__")
+            columns = [str(r[0]) for r in conn.execute(f"DESCRIBE raw.{quote_identifier(view)}").fetchall()]
+            body = current_sql(view, source, stream, spec, columns)
+            conn.execute(f"CREATE OR REPLACE VIEW raw.{quote_identifier(current_view(view))} AS {body}")
     return tuple(names)
 
 

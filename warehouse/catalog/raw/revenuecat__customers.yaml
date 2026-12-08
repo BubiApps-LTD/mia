@@ -6,6 +6,7 @@ grain: one row per pull and customer
 keys: [account_id, pull_id, customer_id]
 sources: [revenuecat/customers]
 pitfalls:
+  - "Rows of superseded pulls are kept; use raw.revenuecat__customers__current for the rows the stream's replacement rule leaves current."
   - "Raw keeps every nightly snapshot: one customer appears once per pull. The replacement rule is replace_scope [account]: the newest published pull of the project is the current list. Use core.customers for the current list."
   - "details_read marks the customers whose subscriptions, purchases and attributes were read in full that night; a bounded scan of a large project reads only some customers each night."
   - "An anonymous RevenueCat id ($RCAnonymousID:...) and the identified id of the same person can both appear; aliases are not merged here."

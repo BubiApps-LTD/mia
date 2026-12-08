@@ -6,6 +6,7 @@ grain: one row per pull, customer and store transaction; one marker row per pull
 keys: [account_id, pull_id, customer_id, transaction_id]
 sources: [revenuecat/subscription_transactions]
 pitfalls:
+  - "Rows of superseded pulls are kept; use raw.revenuecat__subscription_transactions__current for the rows the stream's replacement rule leaves current."
   - "Raw keeps every published pull, not only the newest: one customer appears once per night it was read in full. The replacement rule is replace_scope [account, customer_id]: per project and customer, the newest pull that read the customer in full replaces that customer's older rows. Use core.transactions (observation_source rest), which holds only each customer's newest read."
   - "A row whose transaction_id is NULL is a read marker: the scan read this customer in full and found no App Store or Play Store subscription transaction. Only customer_id and the provenance columns are set. Filter transaction_id IS NOT NULL."
   - "Only App Store and Play Store subscriptions are asked: RevenueCat's transactions endpoint does not cover web stores (stripe, rc_billing, paddle). Their revenue is only in raw.revenuecat__subscriptions total_revenue_usd_* and the Charts."

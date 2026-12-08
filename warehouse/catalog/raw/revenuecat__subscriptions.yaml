@@ -6,6 +6,7 @@ grain: one row per pull, customer and subscription; one marker row per pull and 
 keys: [account_id, pull_id, customer_id, subscription_id]
 sources: [revenuecat/subscriptions]
 pitfalls:
+  - "Rows of superseded pulls are kept; use raw.revenuecat__subscriptions__current for the rows the stream's replacement rule leaves current."
   - "Raw keeps every published pull, not only the newest: one customer appears once per night it was read in full. The replacement rule is replace_scope [account, customer_id]: per project and customer, the newest pull that read the customer in full replaces that customer's older rows. Use core.subscriptions, which holds only each customer's newest read, or rank pulls per customer yourself."
   - "A row whose subscription_id is NULL is a read marker: the scan read this customer in full and found no subscription. Only customer_id and the provenance columns are set. It is not a parse failure. Filter subscription_id IS NOT NULL, or use core.subscriptions, which holds only each customer's newest read."
   - "A large project's scan is bounded: a night reads every known subscriber, new and recently seen customers and a rolling slice of the rest, so different customers' newest reads come from different pulls."

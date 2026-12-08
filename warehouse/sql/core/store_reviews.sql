@@ -51,29 +51,13 @@ play_api AS (
     FROM play_api_pulls AS p
     JOIN raw.google_play__reviews AS r ON r.account_id = p.account_id AND r.pull_id = p.data_pull_id
 ),
-play_file_pulls AS (
-    -- every published review file pull; the object is the part of the revision before "@"
-    SELECT
-        account_id, pull_id, data_pull_id, pulled_at, source_revision,
-        regexp_extract(source_revision, '^(.*)@[0-9]+$', 1) AS object_name
-    FROM raw.published_pulls
-    WHERE source = 'google_play' AND stream = 'bucket_reviews'
-),
-play_file_winners AS (
-    -- per object the newest generation, then the newest pull
-    SELECT *
-    FROM play_file_pulls
-    QUALIFY row_number() OVER (
-        PARTITION BY account_id, object_name ORDER BY source_revision DESC, pulled_at DESC, pull_id DESC
-    ) = 1
-),
 play_file_lines AS (
     SELECT
         b.account_id,
         b.package_name,
         b.fields_json,
-        w.pulled_at,
-        w.pull_id,
+        b.pulled_at,
+        b.pull_id,
         nullif(
             regexp_extract(json_extract_string(b.fields_json, '$."Review Link"'), '(?i)reviewid=([^&#]+)', 1), ''
         ) AS review_id,
@@ -83,9 +67,9 @@ play_file_lines AS (
             AS updated_ms,
         CAST(nullif(json_extract_string(b.fields_json, '$."Developer Reply Millis Since Epoch"'), '') AS BIGINT)
             AS reply_ms
-    FROM play_file_winners AS w
-    JOIN raw.google_play__bucket_reviews AS b
-        ON b.account_id = w.account_id AND b.pull_id = w.data_pull_id AND b.object_name = w.object_name
+    -- per object the newest generation's lines (the stream's declared replacement rule, applied by the
+    -- shared builder of the __current views; pull_id and pulled_at name the winning pull)
+    FROM raw.google_play__bucket_reviews__current AS b
 ),
 play_file AS (
     SELECT

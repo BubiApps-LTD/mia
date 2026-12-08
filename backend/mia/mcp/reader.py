@@ -80,6 +80,12 @@ from mia.state.schema import gaps, jobs
 from mia.state.settings import mcp_hash_key
 from mia.supervisor import QueryError
 from mia.warehouse.publish_state import read_publish_state
+from mia.warehouse.raw_current import (
+    current_view,
+    raw_stream,
+    superseded_pitfall,
+    undocumented_raw_description,
+)
 
 READ_SCOPE: Final = "read"
 PORTFOLIO: Final = "portfolio"
@@ -349,10 +355,9 @@ class FreshnessLookup:
     def freshness(self, table: str) -> Freshness | None:
         dataset = self._dataset(table)
         if dataset is None:
-            schema, _, name = table.partition(".")
-            if schema == "raw" and "__" in name:
-                source, _, stream = name.partition("__")
-                return self._streams_freshness(((source, stream),), None)
+            stream = raw_stream(table)
+            if stream is not None:  # a raw view or its __current view (P14.18)
+                return self._streams_freshness((stream,), None)
             return None
         streams = dataset.streams
         if not streams:  # built from MIA's own state or catalog: as fresh as the generation
@@ -361,7 +366,12 @@ class FreshnessLookup:
 
     def caveats(self, table: str) -> Sequence[Caveat]:
         dataset = self._dataset(table)
-        return () if dataset is None else tuple(Caveat(f"catalog {table}", p) for p in dataset.pitfalls)
+        if dataset is not None:
+            return tuple(Caveat(f"catalog {table}", p) for p in dataset.pitfalls)
+        pitfall = superseded_pitfall(table)
+        if pitfall is None or current_view(table) not in self._meta.columns:
+            return ()
+        return (Caveat(f"catalog {table}", pitfall),)
 
 
 # --- fuzzy project matching ------------------------------------------------------------------------------
@@ -827,9 +837,7 @@ class ReadService:
                 {
                     "table": name,
                     "layer": schema,
-                    "description": d.description
-                    if d
-                    else "Raw pull view of one source stream; undocumented.",
+                    "description": d.description if d else undocumented_raw_description(name),
                     "grain": d.grain if d else None,
                     "sources": list(d.sources) if d else [],
                     "last_pull": _iso(fresh.last_pull) if fresh else None,

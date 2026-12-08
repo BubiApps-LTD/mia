@@ -29,6 +29,7 @@ from typing import Final
 import duckdb
 
 from mia.warehouse.graph import ModelGraph, build_graph, parse_model
+from mia.warehouse.raw_current import raw_stream
 
 
 class _All:
@@ -62,10 +63,9 @@ class RunReport:
 
 
 def _missing_input(relation: str) -> str:
-    schema, _, table = relation.partition(".")
-    if schema == "raw" and "__" in table:
-        source, _, stream = table.partition("__")
-        return f"the first pull of {source}/{stream}"
+    stream = raw_stream(relation)
+    if stream is not None:
+        return f"the first pull of {stream[0]}/{stream[1]}"
     return relation
 
 

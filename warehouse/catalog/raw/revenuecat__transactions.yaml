@@ -6,6 +6,7 @@ grain: one row per pull and store transaction revision
 keys: [account_id, pull_id, store_transaction_id]
 sources: [revenuecat/transactions]
 pitfalls:
+  - "Rows of superseded pulls are kept; use raw.revenuecat__transactions__current for the rows the stream's replacement rule leaves current."
   - "Empty without an export bucket: the REST path has no transaction rows here (one-time purchases are in raw.revenuecat__purchases)."
   - "The feed is incremental: a transaction comes back with a newer updated_at after a refund or renewal change, and raw keeps every revision. Rank per store_transaction_id by updated_at, or use core.transactions, which keeps the newest revision."
   - "Prices are in purchased_currency as the export reports them; price_in_usd and purchase_price_in_usd are RevenueCat's own conversions (vendor_computed). MIA converts nothing."

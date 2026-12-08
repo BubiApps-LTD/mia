@@ -21,6 +21,7 @@ from mia.connectors.apple_ads import AppleAdsConnector
 from mia.connectors.applovin_max import AppLovinMaxConnector
 from mia.connectors.appsflyer import AppsFlyerConnector
 from mia.connectors.base.recorder import RecordableConnector
+from mia.connectors.base.spec import ConnectorSpec, ReplacementSpec
 from mia.connectors.bigquery_bridge import BigQueryBridgeConnector
 from mia.connectors.ecb_fx import EcbFxConnector
 from mia.connectors.ga4 import Ga4Connector
@@ -103,6 +104,22 @@ def raw_app_keys(connectors: Sequence[ConnectorFactory] = CONNECTORS) -> dict[st
             if not keys or any(not _APP_KEY.match(k) for k in keys):
                 raise ValueError(f"{connector.id}__{stream}: an app key outside the allowed charset")
             out[f"{connector.id}__{stream}"] = tuple(keys)
+    return out
+
+
+def raw_replacements(connectors: Sequence[ConnectorFactory] = CONNECTORS) -> dict[str, ReplacementSpec]:
+    """``<source>__<stream>`` → the stream's declared replacement rule (``connector.yaml``, V-02).
+
+    The warehouse builds ``raw.<source>__<stream>__current`` from it (``mia.warehouse.raw_current``, P14.18).
+    """
+    out: dict[str, ReplacementSpec] = {}
+    for factory in connectors:
+        connector = factory()
+        spec: ConnectorSpec | None = getattr(connector, "spec", None)
+        if spec is None:
+            continue
+        for stream in spec.streams:
+            out[f"{connector.id}__{stream.name}"] = stream.replacement
     return out
 
 

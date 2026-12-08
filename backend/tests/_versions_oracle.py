@@ -22,9 +22,11 @@ from typing import Any, Final
 
 import duckdb
 
+from mia.connectors.registry import raw_replacements
 from mia.lake.replacement import INFINITY
 from mia.warehouse.graph import Model, load_models, models_dir
 from mia.warehouse.raw import rebuild_warehouse
+from mia.warehouse.raw_current import CURRENT_SUFFIX, current_sql
 
 LOOKUP_VIEWS: Final = frozenset({"app_store_connect__apps", "apple_ads__campaigns"})
 """Raw views a fact model reads as a current lookup, never cut at an instant."""
@@ -77,6 +79,13 @@ def check_versions(db: Path, tables: Iterable[str] | None = None) -> dict[str, i
 def _check(conn: duckdb.DuckDBPyConnection, table: str, model: Model, instants: list[Any]) -> int:
     keys = model.keys
     views = sorted(i.partition(".")[2] for i in model.inputs if i.startswith("raw."))
+    # a __current view is rebuilt at each instant from its cut raw view and pulls (P14.18), never row-cut
+    current = [v for v in views if v.endswith(CURRENT_SUFFIX)]
+    views = sorted(
+        {v for v in views if v not in current}
+        | {v.removesuffix(CURRENT_SUFFIX) for v in current}
+        | ({"published_pulls"} if current else set())
+    )
     cut = _RAW.sub(lambda m: f"memory.asof_raw.{m.group(1).lower()}", model.sql)
     core_cols = [
         str(r[0])
@@ -103,6 +112,7 @@ def _check(conn: duckdb.DuckDBPyConnection, table: str, model: Model, instants: 
     ).fetchone()
     assert bad == (0,), f"{table}: malformed intervals"
 
+    replacements = raw_replacements() if current else {}
     lookups = ", ".join(repr(x) for x in sorted(LOOKUP_VIEWS))
     key_idx = [compared.index(k) for k in keys]
     present: list[set[str]] = []
@@ -117,6 +127,12 @@ def _check(conn: duckdb.DuckDBPyConnection, table: str, model: Model, instants: 
                 where = f" WHERE pulled_at <= {at}"
             view = f"CREATE OR REPLACE VIEW memory.asof_raw.{v} AS SELECT * FROM w.raw.{v}{where}"  # noqa: S608
             conn.execute(view)
+        for v in current:
+            base = v.removesuffix(CURRENT_SUFFIX)
+            source, _, stream = base.partition("__")
+            cols = [str(r[0]) for r in conn.execute(f"DESCRIBE memory.asof_raw.{base}").fetchall()]
+            body = current_sql(base, source, stream, replacements[base], cols, schema="memory.asof_raw")
+            conn.execute(f"CREATE OR REPLACE VIEW memory.asof_raw.{v} AS {body}")
         expected = f"SELECT {select} FROM ({cut}) AS m"  # noqa: S608
         got = f"SELECT {select} FROM {versions} WHERE valid_from <= {at} AND valid_to > {at}"  # noqa: S608
         _same(conn, expected, got, f"{table} as of {t}")
