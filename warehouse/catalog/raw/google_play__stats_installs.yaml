@@ -97,3 +97,21 @@ json_fields:
   unit: count
   additivity: sum_safe
   description: Uninstall events that day.
+- key: Package name
+  type: VARCHAR
+  description: The app's Android package (the header spelling of some files, e.g. crash and store performance files).
+- key: Device
+  type: VARCHAR
+  description: The device (Google's device code name) of a device breakdown line; absent from the other breakdown files.
+- key: Carrier
+  type: VARCHAR
+  description: The mobile carrier of a carrier breakdown line, as Google names it; absent from the other breakdown files.
+- key: Language
+  type: VARCHAR
+  description: The device language of a language breakdown line, as Google writes it; absent from the other breakdown files.
+- key: Android OS Version
+  type: VARCHAR
+  description: The Android OS version of an os_version breakdown line, as Google writes it; absent from the other breakdown files.
+- key: App Version Code
+  type: VARCHAR
+  description: The app version code of an app_version breakdown line; absent from the other breakdown files.

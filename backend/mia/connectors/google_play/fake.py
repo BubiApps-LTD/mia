@@ -64,6 +64,12 @@ INSTALLS_COLUMNS: Final = (
 )  # fmt: skip
 RATINGS_COLUMNS: Final = ("Date", "Package Name", "Daily Average Rating", "Total Average Rating")
 """The columns of a ``stats/ratings/..._overview.csv`` file (P14.20); 'NA' marks a day without ratings."""
+BREAKDOWN_KEYS: Final = {
+    "country": "Country", "device": "Device", "device_name": "Device", "carrier": "Carrier",
+    "language": "Language", "os_version": "Android OS Version", "app_version": "App Version Code",
+}  # fmt: skip
+"""The header of the breakdown value column of a statistics file per file dimension, as the real report files
+write it (store performance files: 'Country / region' and 'Traffic source'); overview files have none."""
 REVIEW_COLUMNS: Final = (
     "Package Name", "App Version Code", "App Version Name", "Reviewer Language", "Device",
     "Review Submit Date and Time", "Review Submit Millis Since Epoch", "Review Last Update Date and Time",
@@ -122,6 +128,11 @@ def ratings_line(day: str, package: str, daily: str, total: str) -> dict[str, st
         "Daily Average Rating": daily,
         "Total Average Rating": total,
     }
+
+
+def breakdown_line(dimension: str, value: str) -> dict[str, str]:
+    """The breakdown value cell of a statistics file line of ``dimension`` (merged into a line's cells)."""
+    return {BREAKDOWN_KEYS[dimension]: value}
 
 
 def _ms(moment: str) -> str:

@@ -80,6 +80,11 @@ cells AS (
         nullif(json_extract_string(l.fields_json, '$."Country/Region"'), '') AS country_region,
         nullif(json_extract_string(l.fields_json, '$."Country / region"'), '') AS country_region_spaced,
         nullif(json_extract_string(l.fields_json, '$."Traffic source"'), '') AS traffic_source,
+        nullif(json_extract_string(l.fields_json, '$."Device"'), '') AS device,
+        nullif(json_extract_string(l.fields_json, '$."Carrier"'), '') AS carrier,
+        nullif(json_extract_string(l.fields_json, '$."Language"'), '') AS language,
+        nullif(json_extract_string(l.fields_json, '$."Android OS Version"'), '') AS os_version,
+        nullif(json_extract_string(l.fields_json, '$."App Version Code"'), '') AS app_version,
         nullif(json_extract_string(l.fields_json, '$."Daily User Installs"'), '') AS daily_user_installs,
         nullif(json_extract_string(l.fields_json, '$."Daily User Uninstalls"'), '') AS daily_user_uninstalls,
         nullif(json_extract_string(l.fields_json, '$."Daily Device Installs"'), '') AS daily_device_installs,
@@ -122,6 +127,11 @@ stats AS (
         CASE
             WHEN dimension = 'country' THEN coalesce(country, country_region, country_region_spaced)
             WHEN dimension = 'traffic_source' THEN traffic_source
+            WHEN dimension IN ('device', 'device_name') THEN device
+            WHEN dimension = 'carrier' THEN carrier
+            WHEN dimension = 'language' THEN language
+            WHEN dimension = 'os_version' THEN os_version
+            WHEN dimension = 'app_version' THEN app_version
         END AS breakdown_value,
         line_number,
         TRY_CAST(replace(daily_user_installs, ',', '') AS BIGINT) AS daily_user_installs,

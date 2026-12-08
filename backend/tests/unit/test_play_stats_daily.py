@@ -19,6 +19,7 @@ import duckdb
 import pyarrow as pa
 
 from mia.connectors.google_play.bucket import BUCKET_SCHEMA
+from mia.connectors.google_play.fake import BREAKDOWN_KEYS, breakdown_line
 from mia.lake import LakeWriter, PullMeta
 from mia.mcp.sandbox.compiler import Relations, Scope, compile_query
 from mia.mcp.sandbox.exposure import Exposure, Policy
@@ -49,6 +50,15 @@ VENDOR_COLUMNS = {
     ),
     "core.store_ratings_daily": ("daily_average_rating", "total_average_rating"),
 }  # fmt: skip
+
+
+SEGMENTS = (
+    ("ratings", "device", "synthphone1"), ("ratings", "carrier", "Synthetic Mobile"),
+    ("ratings", "language", "de_DE"), ("ratings", "os_version", "Android 14"),
+    ("ratings", "app_version", "320"), ("ratings", "country", "DE"),
+    ("crashes", "device", "synthphone2"), ("crashes", "device_name", "synthphone3"),
+    ("crashes", "os_version", "Android 13"), ("crashes", "app_version", "321"),
+)  # fmt: skip
 
 
 class Clock:
@@ -131,13 +141,21 @@ def _lake(tmp_path: Path) -> Path:
     _file(writer, "store_performance", PKG, "traffic_source", 1, [{
         "Date": D1.isoformat(), "Traffic source": "Google Play search", "Search term": "weather radar",
         "UTM source": "", "UTM campaign": "", "Store listing visitors": "1,234",
-        "Store listing acquisitions": "12", "Store listing conversion rate": "0.97%",
+        "Store listing acquisitions": "12", "Store listing conversion rate": "0.0097",
     }])  # fmt: skip
     _file(writer, "store_performance", PKG, "country", 1, [{
         "Date": D1.isoformat(), "Country / region": "US", "Store listing visitors": "140",
         "Store listing acquisitions": "12",
     }])  # fmt: skip
     _file(writer, "ratings", OTHER, "overview", 1, [_ratings(D1, "2.00", "2.50")])
+    # every segment breakdown file, with the value header Google writes (synthetic values)
+    for family, dimension, value in SEGMENTS:
+        cells = (
+            _ratings(D1, "4.00", "3.90")
+            if family == "ratings"
+            else {"Date": D1.isoformat(), "Daily Crashes": "2"}
+        )
+        _file(writer, family, OTHER, dimension, 1, [cells | breakdown_line(dimension, value)])
     return lake
 
 
@@ -183,7 +201,9 @@ def test_one_row_per_package_day_family_breakdown_and_value_from_the_newest_gene
             ("2026-11-02", "overview", None, Decimal("4.250000000"), Decimal("3.510000000")),
         ]
         assert conn.execute(
-            "SELECT daily_crashes, daily_anrs FROM core.play_stats_daily WHERE family = 'crashes'"
+            "SELECT daily_crashes, daily_anrs FROM core.play_stats_daily"
+            " WHERE family = 'crashes' AND store_app_ref = ?",
+            [PKG],
         ).fetchall() == [(4, 1)]
         assert conn.execute(
             "SELECT breakdown, breakdown_value, store_listing_visitors, store_listing_acquisitions,"
@@ -191,7 +211,7 @@ def test_one_row_per_package_day_family_breakdown_and_value_from_the_newest_gene
             " WHERE family = 'store_performance' ORDER BY ALL"
         ).fetchall() == [
             ("country", "US", 140, 12, None, None, None),
-            ("traffic_source", "Google Play search", 1234, 12, "0.97%", "weather radar", None),
+            ("traffic_source", "Google Play search", 1234, 12, "0.0097", "weather radar", None),
         ]
         # every row names its winning pull
         assert conn.execute(
@@ -207,12 +227,19 @@ def test_store_ratings_daily_holds_googles_averages_of_the_newest_generation(tmp
             " CAST(daily_average_rating AS VARCHAR), CAST(total_average_rating AS VARCHAR),"
             " source_tz, project_id"
             " FROM core.store_ratings_daily ORDER BY ALL"
-        ).fetchall() == [
-            (PKG, "2026-11-01", "country", "US", "5.000000000", "4.200000000", "UTC", "prj-weather"),
-            (PKG, "2026-11-01", "overview", None, None, "3.500000000", "UTC", "prj-weather"),
-            (PKG, "2026-11-02", "overview", None, "4.250000000", "3.510000000", "UTC", "prj-weather"),
-            (OTHER, "2026-11-01", "overview", None, "2.000000000", "2.500000000", "UTC", "prj-other"),
-        ]
+        ).fetchall() == sorted(
+            [
+                (PKG, "2026-11-01", "country", "US", "5.000000000", "4.200000000", "UTC", "prj-weather"),
+                (PKG, "2026-11-01", "overview", None, None, "3.500000000", "UTC", "prj-weather"),
+                (PKG, "2026-11-02", "overview", None, "4.250000000", "3.510000000", "UTC", "prj-weather"),
+                (OTHER, "2026-11-01", "overview", None, "2.000000000", "2.500000000", "UTC", "prj-other"),
+            ]
+            + [
+                (OTHER, "2026-11-01", d, v, "4.000000000", "3.900000000", "UTC", "prj-other")
+                for f, d, v in SEGMENTS
+                if f == "ratings"
+            ]
+        )
 
 
 def test_googles_own_computations_are_flagged_vendor_computed(tmp_path: Path) -> None:
@@ -244,3 +271,24 @@ def test_project_scope_returns_only_the_bound_packages_rows(tmp_path: Path) -> N
             for project, package in (("prj-weather", PKG), ("prj-other", OTHER)):
                 compiled = compile_query(sql, Scope(project), relations, policy)
                 assert conn.execute(compiled.sql).fetchall() == [(package,)], (table, project)
+
+
+def test_every_segment_breakdown_names_its_value(tmp_path: Path) -> None:
+    """Segment questions (country, device, carrier, language, OS, app version) need the breakdown value."""
+    assert set(BREAKDOWN_KEYS) >= {d for _, d, _ in SEGMENTS}
+    with _build(tmp_path) as conn:
+        assert conn.execute(
+            "SELECT family, breakdown, breakdown_value FROM core.play_stats_daily"
+            " WHERE store_app_ref = ? AND family IN ('ratings', 'crashes') AND breakdown <> 'overview'"
+            " ORDER BY ALL",
+            [OTHER],
+        ).fetchall() == sorted(SEGMENTS)
+        assert conn.execute(
+            "SELECT 'ratings', dimension, dimension_value FROM core.store_ratings_daily"
+            " WHERE store_app_ref = ? AND dimension <> 'overview' ORDER BY ALL",
+            [OTHER],
+        ).fetchall() == sorted(s for s in SEGMENTS if s[0] == "ratings")
+        assert conn.execute(
+            "SELECT count(*) FROM core.play_stats_daily"
+            " WHERE breakdown <> 'overview' AND breakdown_value IS NULL"
+        ).fetchall() == [(0,)]

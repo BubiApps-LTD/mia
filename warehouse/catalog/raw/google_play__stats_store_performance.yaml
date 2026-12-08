@@ -62,8 +62,8 @@ json_fields:
   additivity: sum_safe
   description: Unique users who visited the store listing, as Google counts them.
 - key: Store listing conversion rate
-  type: DECIMAL(38,9)
-  format: decimal or percent text as Google writes it
+  type: DECIMAL(38,18)
+  format: decimal fraction text from 0 to 1, no percent sign, up to 18 decimal places (e.g. 0.0123 = 1.23%)
   additivity: not_additive
   vendor_computed: true
   description: Google's conversion rate of visitors to acquisitions, as Google computed it.

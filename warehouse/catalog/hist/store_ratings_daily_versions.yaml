@@ -28,8 +28,7 @@ pitfalls:
 - 'Both ratings are Google''s own averages, not ratios of MIA rows: never average them again over days, dimensions or apps.
   Use dimension = ''overview'' for the app''s rating; total_average_rating of the newest day is the app''s current store rating.'
 - daily_average_rating is NULL where Google wrote NA (no rating that day).
-- 'dimension_value is the country (ZZ is Google''s unknown country) of a country file; NULL for overview and for breakdowns
-  whose value column is not documented yet (device, carrier, language, os_version, app_version): there rows differ by line_number.'
+- 'dimension_value is the file''s breakdown value as Google writes it: the country (ZZ is Google''s unknown country), device, carrier, language, Android OS version or app version code; NULL only for overview files.'
 - Days are UTC days as the bucket files are read (P4.14).
 - A version with NULL valid_from never was in core.
 - The rows with valid_to = infinity are exactly core.store_ratings_daily.
@@ -51,8 +50,8 @@ columns:
 - name: dimension
   description: The rating file's breakdown from its name, e.g. overview, country, device, language, app_version.
 - name: dimension_value
-  source_field: Country
-  description: The country (ISO 3166-1 alpha-2, ZZ unknown) of a country file line; NULL otherwise.
+  source_field: Country / Device / Carrier / Language / Android OS Version / App Version Code
+  description: 'dimension_value is the file''s breakdown value as Google writes it: the country (ZZ is Google''s unknown country), device, carrier, language, Android OS version or app version code; NULL only for overview files.'
 - name: line_number
   description: The line's number in its file (header = 1).
 - name: daily_average_rating

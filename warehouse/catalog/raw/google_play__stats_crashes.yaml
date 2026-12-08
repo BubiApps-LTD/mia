@@ -45,3 +45,12 @@ json_fields:
   type: VARCHAR
   description: The country (ISO 3166-1 alpha-2, ZZ unknown) of a country breakdown line; absent from the other
     breakdown files.
+- key: Device
+  type: VARCHAR
+  description: The device (Google's device code name) of a device or device_name breakdown line; absent from the other breakdown files.
+- key: Android OS Version
+  type: VARCHAR
+  description: The Android OS version of an os_version breakdown line, as Google writes it; absent from the other breakdown files.
+- key: App Version Code
+  type: VARCHAR
+  description: The app version code of an app_version breakdown line; absent from the other breakdown files.

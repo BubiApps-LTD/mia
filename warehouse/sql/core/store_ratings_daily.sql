@@ -18,6 +18,11 @@ WITH lines AS (
         dimension,
         line_number,
         nullif(json_extract_string(fields_json, '$."Country"'), '') AS country,
+        nullif(json_extract_string(fields_json, '$."Device"'), '') AS device,
+        nullif(json_extract_string(fields_json, '$."Carrier"'), '') AS carrier,
+        nullif(json_extract_string(fields_json, '$."Language"'), '') AS language,
+        nullif(json_extract_string(fields_json, '$."Android OS Version"'), '') AS os_version,
+        nullif(json_extract_string(fields_json, '$."App Version Code"'), '') AS app_version,
         nullif(json_extract_string(fields_json, '$."Daily Average Rating"'), '') AS daily_average_rating,
         nullif(json_extract_string(fields_json, '$."Total Average Rating"'), '') AS total_average_rating,
         pulled_at,
@@ -39,7 +44,14 @@ SELECT
     l.source_date AS source_date,
     l.source_tz AS source_tz,
     l.dimension AS dimension,
-    CASE WHEN l.dimension = 'country' THEN l.country END AS dimension_value,
+    CASE
+        WHEN l.dimension = 'country' THEN l.country
+        WHEN l.dimension IN ('device', 'device_name') THEN l.device
+        WHEN l.dimension = 'carrier' THEN l.carrier
+        WHEN l.dimension = 'language' THEN l.language
+        WHEN l.dimension = 'os_version' THEN l.os_version
+        WHEN l.dimension = 'app_version' THEN l.app_version
+    END AS dimension_value,
     l.line_number AS line_number,
     TRY_CAST(l.daily_average_rating AS DECIMAL(38, 9)) AS daily_average_rating,
     TRY_CAST(l.total_average_rating AS DECIMAL(38, 9)) AS total_average_rating,
