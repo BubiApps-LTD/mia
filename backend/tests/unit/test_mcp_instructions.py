@@ -149,3 +149,7 @@ def test_instructions_route_revenue_to_revenuecat() -> None:
         assert name in money, name
     assert "RevenueCat" in money
     assert "reconciliation" in money
+    # A project with no ad network connected has an empty core.ad_revenue_daily: the agent says ad revenue is
+    # not connected and does not estimate it.
+    assert "not connected" in money
+    assert "do not estimate" in money
