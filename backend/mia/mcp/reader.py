@@ -42,7 +42,6 @@ from sqlglot import exp
 from mia import __version__
 from mia.actions.store import pending_counts
 from mia.build import build_id
-from mia.connectors.base.scope import NOTHING_BOUND_TEXT
 from mia.mcp.budget import Binding, Page, QueryIdDenied, QueryResult, ResultCache, binding_for
 from mia.mcp.provenance import Caveat, Freshness, build_provenance
 from mia.mcp.sandbox.compiler import (
@@ -56,7 +55,18 @@ from mia.mcp.sandbox.compiler import (
 from mia.mcp.sandbox.exposure import HIDE, Exposure, Policy
 from mia.mcp.sandbox.precheck import AS_OF_SCHEMA, DIALECT, SCHEMAS, SandboxRejected, precheck
 from mia.mcp.sandbox.runner import QuerySandbox, Worker
-from mia.mcp.status import OwnAccounts, StatusKey, StreamPulls, attribute_pulls, merge_pulls
+from mia.mcp.status import (
+    OwnAccounts,
+    StatusKey,
+    StreamHealth,
+    StreamPulls,
+    attribute_pulls,
+    blank_health,
+    gap_warning,
+    hold_warning,
+    merge_pulls,
+    stream_health,
+)
 from mia.mcp.tokens import MiaAccessToken
 from mia.mcp.untrusted import escape, field_mark, scrub_foreign_parts
 from mia.scheduler.model import RATE_LIMITED
@@ -66,7 +76,7 @@ from mia.state.generations import Generation, GenerationStore
 from mia.state.holds import StreamHoldStore
 from mia.state.part_names import PartNameStore
 from mia.state.projects import ProjectSnapshot, ProjectStore
-from mia.state.schema import gaps, jobs, stream_schedule
+from mia.state.schema import gaps, jobs
 from mia.state.settings import mcp_hash_key
 from mia.supervisor import QueryError
 from mia.warehouse.publish_state import read_publish_state
@@ -80,7 +90,6 @@ DEFAULT_MAX_ROWS: Final = 10_000
 MAX_ROWS: Final = 100_000
 SAMPLE_ROWS: Final = 3
 HISTORY_ROWS: Final = 1_000
-_HISTORY_KINDS: Final = frozenset({"backfill", "gap_fill"})
 """Job kinds of a stream's history lane (P11.37): they never set or clear its health."""
 CANDIDATES: Final = 5
 RESOLVE_AT: Final = 0.75
@@ -137,6 +146,8 @@ _PULL_KINDS: Final = ("pull", "backfill", "gap_fill")
 MAX_JOB_IDS: Final = 50
 """Most job IDs one ``sync_status`` call tracks (P11.47)."""
 JOB_ERROR_CHARS: Final = 100
+POLL_OPEN_GAPS: Final = 3
+"""Open gap days per stream in a ``job_ids`` poll (P14.16); ``open_gap_count`` still counts them all."""
 """With ``job_ids``, a job's error and its stream's error texts are cut to this many characters, so 50 tracked
 jobs fit the token budget; a call without ``job_ids`` keeps the whole text."""
 TYPICAL_JOBS: Final = 10
@@ -292,15 +303,23 @@ def _quote(value: str) -> str:
 
 
 class FreshnessLookup:
-    """``ProvenanceLookup`` over one generation, limited to the sources a scope may see."""
+    """``ProvenanceLookup`` over one generation, limited to the lake accounts a scope owns (P14.16, U-09).
 
-    def __init__(self, meta: GenerationMeta, sources: Collection[str] | None) -> None:
+    ``own`` is the scope's ``OwnAccounts`` (``None`` = every account: portfolio or a token for all projects).
+    Freshness is merged over the scope's own accounts only, never another project's connection of the same
+    connector; public reference data (ECB rates) is visible in every scope."""
+
+    def __init__(self, meta: GenerationMeta, own: OwnAccounts | None) -> None:
         self._meta = meta
         self._last: dict[tuple[str, str], datetime] = {}
-        for p in meta.pulls:
-            visible = sources is None or p.source in sources or p.source in PUBLIC_SOURCES
-            if p.last_complete is not None and visible:
-                self._last[(p.source, p.stream)] = p.last_complete
+        rows = meta.account_pulls or meta.pulls
+        for p in rows:
+            visible = own is None or p.source in PUBLIC_SOURCES or own.holds(p.source, p.account_id)
+            if p.last_complete is None or not visible:
+                continue
+            key = (p.source, p.stream)
+            if key not in self._last or p.last_complete > self._last[key]:
+                self._last[key] = p.last_complete
 
     def _dataset(self, table: str) -> Dataset | None:
         return self._meta.datasets.get(table)
@@ -563,6 +582,21 @@ class ReadService:
             return None
         return self._project_sources(snapshot, set(caller.projects))[0]
 
+    def _scope_own(
+        self, caller: Caller, snapshot: ProjectSnapshot, scope: Scope | None
+    ) -> OwnAccounts | None:
+        """The lake accounts whose freshness a scope may see (P14.16): the scope's project, else the token's
+        projects; ``None`` = all (portfolio or a token for all projects)."""
+        if scope is not None and scope.portfolio:
+            return None
+        if scope is not None and scope.project is not None:
+            project_ids: set[str] = {str(scope.project)}
+        elif caller.projects is None:
+            return None
+        else:
+            project_ids = set(caller.projects)
+        return self._own_accounts(snapshot, self._status_sources(snapshot, project_ids)[1])
+
     # --- tools: setup and projects -----------------------------------------------------------------------
 
     def mia_overview(self, caller: Caller) -> dict[str, Any]:
@@ -575,29 +609,40 @@ class ReadService:
         else:
             connection_ids = self._status_sources(snapshot, ids)[1]
         now = self._clock()
-        connections = [
-            self._connection(c, now) for c in snapshot.connections if c.connection_id in connection_ids
-        ]
         generation = self._generation()
         meta = self.generation_meta() if generation is not None else None
         sources = self._scope_sources(caller, snapshot, None)
         if sources is not None:
             sources |= self._status_sources(snapshot, ())[0]
-        attributed = self._attributed(
-            snapshot, meta, None if caller.projects is None else connection_ids
-        )  # one row per connection and stream (P14.15)
+        restricted = None if caller.projects is None else connection_ids
+        # one row per connection and stream (P14.15)
+        attributed = self._attributed(snapshot, meta, restricted)
+        connections = [
+            self._with_last_pull(self._connection(c, now), attributed)
+            for c in snapshot.connections
+            if c.connection_id in connection_ids
+        ]
         streams = [
             {"connection_id": key[0], **self._stream(attributed[key])}
             for key in sorted(attributed, key=_status_order)
         ]
-        state = self._state_rows(sources, connection_ids if caller.projects is not None else None)
+        # a hold's reason is scrubbed for one project; a token for several projects is pointed to sync_status
+        only = sorted(ids)[0] if caller.projects is not None and len(ids) == 1 else None
+        state = self._state_rows(
+            sources,
+            restricted,
+            snapshot=snapshot,
+            project_id=only,
+            scrub=caller.projects is None or only is not None,
+        )
         warnings = (
-            self._warnings(connections, state)
+            self._warnings(connections, state, self._binding_waits(snapshot, restricted, state))
             + self._builtin_warnings(snapshot, meta, now)
             + self._publish_warnings(generation)
         )
         return {
             "provenance": self._state_provenance(generation),
+            "untrusted": field_mark(["warnings[]"]),
             "mia_version": self._version,
             "mia_build": build_id(),
             "projects": [
@@ -607,8 +652,7 @@ class ReadService:
             "connections": connections,
             "streams": streams,
             "warnings": warnings,
-            "failed_jobs": state["failed"],
-            "open_gaps": state["open_gaps"],
+            **self._counters(state),
             "pending_proposals": sum(
                 pending_counts(self._engine(), None if caller.projects is None else ids, now).values()
             ),
@@ -708,15 +752,8 @@ class ReadService:
             item["selectors"] = _count(
                 b.selector_type for b in bindings if b.connection_id == c.connection_id
             )
-            # the connection's own accounts only (P14.15), never another connection of the same connector
-            times = [
-                p.last_complete
-                for (cid, _, _), p in attributed.items()
-                if cid == c.connection_id and p.last_complete is not None
-            ]
-            item["last_pull"] = _iso(max(times)) if times else None
-            connections.append(item)
-        state = self._state_rows(sources, connection_ids)
+            connections.append(self._with_last_pull(item, attributed))
+        state = self._state_rows(sources, connection_ids, snapshot=snapshot, project_id=pid)
         return {
             "provenance": self._state_provenance(generation),
             "project_id": pid,
@@ -729,9 +766,13 @@ class ReadService:
             "campaigns": _count(b.source for b in bindings if b.selector_type == "campaign"),
             "repos": [b.selector_value for b in bindings if b.selector_type == "repo"],
             "pending_proposals": pending_counts(self._engine(), [pid], now).get(pid, 0),
-            "warnings": self._warnings(connections, state)
+            "untrusted": field_mark(["warnings[]"]),
+            "warnings": self._warnings(
+                connections, state, self._binding_waits(snapshot, connection_ids, state)
+            )
             + self._builtin_warnings(snapshot, meta, now)
             + self._publish_warnings(generation),
+            **self._counters(state),
         }
 
     # --- tools: catalog ----------------------------------------------------------------------------------
@@ -748,7 +789,7 @@ class ReadService:
         caller.require_read()
         meta = self._require_meta()
         snapshot = self._snapshot()
-        lookup = FreshnessLookup(meta, self._scope_sources(caller, snapshot, None))
+        lookup = FreshnessLookup(meta, self._scope_own(caller, snapshot, None))
         policy = self._policy(caller)
         tables = []
         for name in sorted(set(meta.datasets) | {r for r in meta.columns if r.startswith("raw.")}):
@@ -789,7 +830,7 @@ class ReadService:
             raise ReadError(refusal)
         snapshot = self._snapshot()
         scope = self._scope(caller, project, snapshot) if project is not None else None
-        lookup = FreshnessLookup(meta, self._scope_sources(caller, snapshot, scope))
+        lookup = FreshnessLookup(meta, self._scope_own(caller, snapshot, scope))
         d = meta.datasets.get(name)
         documented = {c["column_name"]: c for c in meta.catalog_columns.get(name, ())}
         built = dict(meta.columns.get(name, ()))
@@ -882,7 +923,7 @@ class ReadService:
             raise ReadError(policy.redact(_query_error(exc))) from exc
         except ValueError as exc:
             raise ReadError(policy.redact(str(exc))) from exc
-        lookup = FreshnessLookup(meta, self._scope_sources(caller, snapshot, scope))
+        lookup = FreshnessLookup(meta, self._scope_own(caller, snapshot, scope))
         provenance = build_provenance(compiled.relations, lookup, compiled.as_of)
         return QueryResult.of(ran.columns, ran.rows, provenance, source_truncated=ran.truncated)
 
@@ -971,7 +1012,7 @@ class ReadService:
         snapshot = self._snapshot()
         scope = self._scope(caller, project, snapshot)
         meta = self._require_meta()
-        lookup = FreshnessLookup(meta, self._scope_sources(caller, snapshot, scope))
+        lookup = FreshnessLookup(meta, self._scope_own(caller, snapshot, scope))
         result = QueryResult.of(
             tuple(columns), [tuple(r) for r in rows], build_provenance([relation], lookup)
         )
@@ -1000,7 +1041,7 @@ class ReadService:
         return self._query(scope, text, meta, snapshot, caller, max_rows=max_rows, timeout=timeout)
 
     def gaps(self, caller: Caller, project: str) -> list[dict[str, Any]]:
-        """The ``meta.gaps`` records (``state.sqlite`` ``gaps``) of the sources a scope may see, by date."""
+        """The ``state.sqlite`` ``gaps`` records of the sources a scope may see, by date (panel list)."""
         snapshot = self._snapshot()
         scope = self._scope(caller, project, snapshot)
         sources = self._scope_sources(caller, snapshot, scope)
@@ -1051,7 +1092,7 @@ class ReadService:
         meta = self._require_meta()
         columns = [c for c, _ in meta.columns.get(ENTITY_HISTORY, ())]
         if not columns:
-            lookup = FreshnessLookup(meta, self._scope_sources(caller, snapshot, scope))
+            lookup = FreshnessLookup(meta, self._scope_own(caller, snapshot, scope))
             empty = QueryResult.of(("note",), [], build_provenance([ENTITY_HISTORY], lookup))
             page = self._cache.first_page(self._binding(caller, scope), empty, budget)
             page.structured["warning"] = "no entity change history in this warehouse yet"
@@ -1137,12 +1178,25 @@ class ReadService:
                 if (e["connection_id"], e["stream"]) in by_connection
                 or (e["connection_id"] is None and (e["source"], e["stream"]) in by_connector)
             ]
+            errors = {(j["connection_id"], j["stream"], j["error"]): j["job_id"] for j in found if j["error"]}
             for e in rows:  # the whole text stays in a call without job_ids
-                for name in ("last_error", "will_not_sync"):
+                for name in ("last_error", "will_not_sync", "history_last_error"):
                     if e.get(name) is not None:
                         e[name] = _clip(str(e[name]), JOB_ERROR_CHARS)
+                same = errors.get((e["connection_id"], e["stream"], e["last_error"]))
+                if same is not None:  # P14.16: the tracked job carries this text already (jobs[].error)
+                    e["last_error"] = f"see jobs[] job {same}"
                 if e.get("hold") is not None:
                     e["hold"] = {**e["hold"], "reason": _clip(str(e["hold"]["reason"]), JOB_ERROR_CHARS)}
+                e["open_gaps"] = [
+                    {**g, "reason": _clip(str(g["reason"]), JOB_ERROR_CHARS)}
+                    | (
+                        {}
+                        if g["last_fill_error"] is None
+                        else {"last_fill_error": _clip(str(g["last_fill_error"]), JOB_ERROR_CHARS)}
+                    )
+                    for g in e["open_gaps"][:POLL_OPEN_GAPS]
+                ]
         return {
             "provenance": self._state_provenance(generation),
             "untrusted": field_mark(
@@ -1150,6 +1204,9 @@ class ReadService:
                     "streams[].last_error",
                     "streams[].hold.reason",
                     "streams[].will_not_sync",
+                    "streams[].history_last_error",
+                    "streams[].open_gaps[].reason",
+                    "streams[].open_gaps[].last_fill_error",
                     "jobs[].error",
                     "jobs[].waiting_for",
                 ]
@@ -1380,11 +1437,12 @@ class ReadService:
         detail: bool = False,
         snapshot: ProjectSnapshot | None = None,
         project_id: str | None = None,
+        scrub: bool = True,
     ) -> dict[str, Any]:
-        """Jobs, schedule and gaps of the visible sources (``source_id`` is a source or a connection ID)."""
-        part_names = (
-            PartNameStore(self._engine()).all() if detail and snapshot is not None and project_id else None
-        )
+        """Jobs, schedule, holds and gaps of the visible sources (``source_id`` is a source or a connection
+        ID), read through the shared stream health (``mia.mcp.status.stream_health``, P14.16). Stored error
+        texts are scrubbed of other projects' parts when ``project_id`` is set (U-09) and escaped (S-08)."""
+        part_names = PartNameStore(self._engine()).all() if snapshot is not None and project_id else None
 
         def clean_error(raw: str) -> str:
             text = (
@@ -1399,92 +1457,53 @@ class ReadService:
                 return True
             return source_id in (sources or set()) or source_id in (connection_ids or set())
 
-        streams: dict[tuple[str, str], dict[str, Any]] = {}
-
-        def entry(sid: str, stream: str) -> dict[str, Any]:
-            return streams.setdefault(
-                (sid, stream),
-                {
-                    "next_due": None,
-                    "jobs": {},
-                    "last_error": None,
-                    "gaps": {},
-                    "health": "never_synced",
-                    "history": {"done": 0, "failed": 0, "pending": 0},
-                    "error_kind": None,
-                    "hold": None,
-                },
-            )
-
-        open_gaps = 0
-        # P11.37: a stream's health is its newest finished scheduled or manual pull only (the incremental
-        # lane); backfill and gap-fill parts are its history and never fail or clear it. "Newest" is
-        # completion order (finished_at, then job_id), not enqueue order: the scheduler runs by priority.
-        # ``failing`` keeps the failed pulls since the stream's last successful pull (J-09).
-        failing: dict[tuple[str, str], int] = {}
-        retrying: set[tuple[str, str]] = set()
-        with self._engine().connect() as conn:
-            for r in conn.execute(select(stream_schedule)).all():
-                if visible(r.source_id):
-                    entry(r.source_id, r.stream)["next_due"] = r.next_due
-            completion = select(jobs).order_by(jobs.c.finished_at.nulls_first(), jobs.c.job_id)
-            for r in conn.execute(completion).all():
-                if not visible(r.source_id):
-                    continue
-                e = entry(r.source_id, r.stream)
-                key = f"{r.kind}_{r.status}"
-                e["jobs"][key] = e["jobs"].get(key, 0) + 1
-                if r.kind in _HISTORY_KINDS:
-                    part = "pending" if r.status in ("queued", "running") else r.status
-                    if part in e["history"]:
-                        e["history"][part] += 1
-                    continue
-                if r.kind != "pull":
-                    continue
-                if r.status in ("queued", "running"):
-                    retrying.add((r.source_id, r.stream))
-                elif r.status == "failed" and NOTHING_BOUND_TEXT in (r.error or ""):
-                    # P11.61 (as the panel, P11.51): a pull that stopped only because nothing was bound is a
-                    # binding wait (``will_not_sync``), not a failed feed
-                    continue
-                elif r.status == "failed":
-                    e["last_error"] = None if r.error is None else clean_error(str(r.error))
-                    e["error_kind"] = r.error_kind
-                    e["health"] = "failed"
-                    failing[(r.source_id, r.stream)] = failing.get((r.source_id, r.stream), 0) + 1
-                elif r.status == "done":
-                    e["last_error"] = None
-                    e["error_kind"] = None
-                    e["health"] = "ok"
-                    failing.pop((r.source_id, r.stream), None)
-            for again in retrying & set(failing):
-                streams[again]["health"] = "retrying"
-            # P11.39: a permanent error holds only its stream; it needs attention and is not a failed feed
-            for (sid, stream), hold in StreamHoldStore(self._engine()).holds().items():
-                if not visible(sid):
-                    continue
-                e = entry(sid, stream)
-                e["health"] = "needs_attention"
-                e["hold"] = {
-                    "kind": hold.kind,
-                    "reason": clean_error(hold.reason),
-                    "held_at": hold.held_at,
-                }
-                failing.pop((sid, stream), None)
-            for r in conn.execute(select(gaps).order_by(gaps.c.source_date)).all():
-                if not visible(r.source_id):
-                    continue
-                e = entry(r.source_id, r.stream)
-                e["gaps"][r.status] = e["gaps"].get(r.status, 0) + 1
-                if r.status == "open":
-                    open_gaps += 1
+        health = stream_health(self._engine(), now=self._clock(), visible=visible, clean=clean_error)
         return {
-            "streams": streams if detail else {},
-            "failed": sum(failing.values()),
-            "open_gaps": open_gaps,
-            "all": streams,
-            "failing": set(failing),
+            "streams": health.streams if detail else {},
+            "failed": health.failed_jobs,
+            "open_gaps": health.open_gap_days,
+            "all": health.streams,
+            "failing": set(health.failing),
+            "health": health,
+            "texts": scrub,
         }
+
+    def _counters(self, state: Mapping[str, Any]) -> dict[str, int]:
+        """The status counters every overview reports from the shared stream health (P14.16)."""
+        health: StreamHealth = state["health"]
+        return {
+            "failed_jobs": health.failed_jobs,
+            "failing_streams": len(health.failing),
+            "held_streams": len(health.held),
+            "open_gaps": health.open_gap_days,
+            "history_failed_recent": health.history_failed_recent,
+        }
+
+    def _binding_waits(
+        self, snapshot: ProjectSnapshot, connection_ids: Collection[str] | None, state: Mapping[str, Any]
+    ) -> set[str]:
+        """Active connections that wait for a binding and pull nothing (P11.51): the connector's bound
+        selector has no binding, or (connectors not configured, as in older records) the connection's newest
+        pulls stopped only because nothing was bound and none of its streams pulls."""
+        from mia.scheduler.manual import waiting_part
+
+        health: StreamHealth = state["health"]
+        connectors = self._connectors() if self._connectors is not None else {}
+        out: set[str] = set()
+        for c in snapshot.connections:
+            if connection_ids is not None and c.connection_id not in connection_ids:
+                continue
+            if c.status != "active" or is_builtin(c.connection_id):
+                continue
+            selector = getattr(connectors.get(c.source), "bound_selector", None)
+            if waiting_part(snapshot, c, selector if isinstance(selector, str) else None) is not None:
+                out.add(c.connection_id)
+                continue
+            mine = {k: e for k, e in health.streams.items() if k[0] == c.connection_id}
+            waiting = {k for k in mine if k in health.binding_waits}
+            if waiting and not [e for e in mine.values() if e["health"] in ("ok", "failed", "retrying")]:
+                out.add(c.connection_id)
+        return out
 
     @staticmethod
     def _connection(c: Any, now: datetime) -> dict[str, Any]:
@@ -1497,6 +1516,17 @@ class ReadService:
             "expires_at": _iso(c.expires_at),
             "expired": c.expires_at is not None and c.expires_at <= now,
         }
+
+    @staticmethod
+    def _with_last_pull(item: dict[str, Any], attributed: Mapping[StatusKey, StreamPulls]) -> dict[str, Any]:
+        """``last_pull``: the newest complete pull of the connection's own lake accounts (P14.15, P14.16),
+        never another connection of the same connector; the same time sync_status reports."""
+        times = [
+            p.last_complete
+            for (cid, _, _), p in attributed.items()
+            if cid == item["connection_id"] and p.last_complete is not None
+        ]
+        return {**item, "last_pull": _iso(max(times)) if times else None}
 
     @staticmethod
     def _stream(p: StreamPulls) -> dict[str, Any]:
@@ -1513,7 +1543,14 @@ class ReadService:
         }
 
     @staticmethod
-    def _warnings(connections: Iterable[Mapping[str, Any]], state: Mapping[str, Any]) -> list[str]:
+    def _warnings(
+        connections: Iterable[Mapping[str, Any]],
+        state: Mapping[str, Any],
+        waits: Collection[str] = (),
+    ) -> list[str]:
+        """Credential, connection, failing, held, binding-wait and open-gap warnings (P14.16): the same
+        stream health as ``sync_status``. A hold's reason is quoted only where its text was scrubbed for the
+        scope (``state['texts']``); otherwise ``sync_status`` of the project has it."""
         out = []
         for c in connections:
             name = f"connection {c['connection_id']} ({c['source']})"
@@ -1529,11 +1566,17 @@ class ReadService:
                 )
             elif c["status"] != "active":
                 out.append(f"{name}: status {c['status']}")
+            elif c["connection_id"] in waits:
+                out.append(f"{name}: waiting for a binding, nothing is pulled")
         for (sid, stream), e in sorted(state["all"].items()):
             if (sid, stream) in state["failing"]:
                 out.append(f"stream {sid}/{stream}: last pull failed")
-            if e["gaps"].get("open"):
-                out.append(f"stream {sid}/{stream}: {e['gaps']['open']} open gap day(s)")
+            if e["hold"] is not None:
+                hold = e["hold"] if state.get("texts", True) else {**e["hold"], "reason": "see sync_status"}
+                out.append(hold_warning(f"{sid}/{stream}", hold))
+            gap = gap_warning(f"{sid}/{stream}", e)
+            if gap is not None:
+                out.append(gap)
         return out
 
     @staticmethod
@@ -1662,14 +1705,7 @@ def _clip(text: str, limit: int) -> str:
 
 def _state_defaults() -> dict[str, Any]:
     return {
-        "next_due": None,
-        "jobs": {},
-        "last_error": None,
-        "gaps": {},
-        "health": "never_synced",
-        "history": {"done": 0, "failed": 0, "pending": 0},
-        "error_kind": None,
-        "hold": None,
+        **blank_health(),
         "last_job_finished_at": None,
         "last_published_at": None,
         "pending_publish": False,

@@ -134,6 +134,22 @@ class StreamHoldInfo(BaseModel):
     held_at: str
 
 
+class OpenGap(BaseModel):
+    """One open gap day of a stream (``state.sqlite`` ``gaps``, P14.16) and its gap fills."""
+
+    source_date: str = Field(description="The missing day (the source's own date).")
+    detected_at: str = Field(description="When the gap scan found the day missing, UTC.")
+    reason: str = Field(description="Why the day is a gap (untrusted text).")
+    fill_attempts: int = Field(description="Finished gap-fill jobs whose window covered the day.")
+    last_fill_error: str | None = Field(
+        default=None, description="The newest gap fill's error when it failed (untrusted source text)."
+    )
+    last_fill_error_kind: str | None = Field(default=None, description="That failure's error kind.")
+    fill_failing_since: str | None = Field(
+        default=None, description="The first failed gap fill since the last successful one, UTC."
+    )
+
+
 class SyncStream(Stream):
     next_due: str | None
     jobs: dict[str, int]
@@ -146,6 +162,20 @@ class SyncStream(Stream):
     )
     history: dict[str, int] = Field(
         description="Backfill and gap-fill parts: done, failed and pending (queued or running)."
+    )
+    history_last_error: str | None = Field(
+        default=None,
+        description="The newest failed backfill or gap fill's error since the newest done one (untrusted "
+        "source text); null when the history has no open failure. Never changes health.",
+    )
+    history_error_kind: str | None = Field(default=None, description="That failure's error kind.")
+    open_gaps: list[OpenGap] = Field(
+        default_factory=list, description="Open gap days, newest first, at most 20 (see open_gap_count)."
+    )
+    open_gap_count: int = Field(default=0, description="Every open gap day of the stream.")
+    coverage: Literal["complete", "gaps_open"] = Field(
+        default="complete",
+        description="gaps_open while the stream has an open gap day; health stays the incremental lane's.",
     )
     error_kind: str | None = Field(
         default=None,
@@ -240,8 +270,23 @@ class Overview(_Out):
     connections: list[Connection]
     streams: list[Stream]
     warnings: list[str]
-    failed_jobs: int
-    open_gaps: int
+    failed_jobs: int = Field(
+        description="Failed scheduled or manual pulls since the last successful pull, of the streams whose "
+        "newest pull failed and of the held streams (a held stream counts at least one). Backfill, gap fill "
+        "and binding waits are not counted; doctor's lifetime count is history, not this."
+    )
+    failing_streams: int = Field(
+        default=0, description="Streams whose newest scheduled or manual pull failed."
+    )
+    held_streams: int = Field(
+        default=0, description="Streams held by a permanent error (needs attention; see sync_status hold)."
+    )
+    open_gaps: int = Field(
+        default=0, description="Open gap days of the visible streams (dates in sync_status)."
+    )
+    history_failed_recent: int = Field(
+        default=0, description="Backfill and gap-fill jobs that failed in the last 7 days."
+    )
     pending_proposals: int
     generation: GenerationInfo | None
     portfolio_access: bool
@@ -287,6 +332,23 @@ class ProjectOverview(_Out):
     repos: list[str]
     pending_proposals: int
     warnings: list[str]
+    failed_jobs: int = Field(
+        description="Failed scheduled or manual pulls since the last successful pull, of the streams whose "
+        "newest pull failed and of the held streams (a held stream counts at least one). Backfill, gap fill "
+        "and binding waits are not counted; doctor's lifetime count is history, not this."
+    )
+    failing_streams: int = Field(
+        default=0, description="Streams whose newest scheduled or manual pull failed."
+    )
+    held_streams: int = Field(
+        default=0, description="Streams held by a permanent error (needs attention; see sync_status hold)."
+    )
+    open_gaps: int = Field(
+        default=0, description="Open gap days of the visible streams (dates in sync_status)."
+    )
+    history_failed_recent: int = Field(
+        default=0, description="Backfill and gap-fill jobs that failed in the last 7 days."
+    )
 
 
 class CatalogTable(BaseModel):

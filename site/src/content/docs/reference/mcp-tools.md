@@ -2409,8 +2409,11 @@ None.
 | `connections` | array of Connection |  |
 | `streams` | array of Stream |  |
 | `warnings` | array of string |  |
-| `failed_jobs` | integer |  |
-| `open_gaps` | integer |  |
+| `failed_jobs` | integer | Failed scheduled or manual pulls since the last successful pull, of the streams whose newest pull failed and of the held streams (a held stream counts at least one). Backfill, gap fill and binding waits are not counted; doctor's lifetime count is history, not this. |
+| `failing_streams` | integer | Streams whose newest scheduled or manual pull failed. |
+| `held_streams` | integer | Streams held by a permanent error (needs attention; see sync_status hold). |
+| `open_gaps` | integer | Open gap days of the visible streams (dates in sync_status). |
+| `history_failed_recent` | integer | Backfill and gap-fill jobs that failed in the last 7 days. |
 | `pending_proposals` | integer |  |
 | `generation` | GenerationInfo |  |
 | `portfolio_access` | boolean |  |
@@ -2728,11 +2731,32 @@ None.
         "type": "array"
       },
       "failed_jobs": {
+        "description": "Failed scheduled or manual pulls since the last successful pull, of the streams whose newest pull failed and of the held streams (a held stream counts at least one). Backfill, gap fill and binding waits are not counted; doctor's lifetime count is history, not this.",
         "title": "Failed Jobs",
         "type": "integer"
       },
+      "failing_streams": {
+        "default": 0,
+        "description": "Streams whose newest scheduled or manual pull failed.",
+        "title": "Failing Streams",
+        "type": "integer"
+      },
+      "held_streams": {
+        "default": 0,
+        "description": "Streams held by a permanent error (needs attention; see sync_status hold).",
+        "title": "Held Streams",
+        "type": "integer"
+      },
       "open_gaps": {
+        "default": 0,
+        "description": "Open gap days of the visible streams (dates in sync_status).",
         "title": "Open Gaps",
+        "type": "integer"
+      },
+      "history_failed_recent": {
+        "default": 0,
+        "description": "Backfill and gap-fill jobs that failed in the last 7 days.",
+        "title": "History Failed Recent",
         "type": "integer"
       },
       "pending_proposals": {
@@ -2763,7 +2787,6 @@ None.
       "streams",
       "warnings",
       "failed_jobs",
-      "open_gaps",
       "pending_proposals",
       "generation",
       "portfolio_access"
@@ -2805,6 +2828,11 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
 | `repos` | array of string |  |
 | `pending_proposals` | integer |  |
 | `warnings` | array of string |  |
+| `failed_jobs` | integer | Failed scheduled or manual pulls since the last successful pull, of the streams whose newest pull failed and of the held streams (a held stream counts at least one). Backfill, gap fill and binding waits are not counted; doctor's lifetime count is history, not this. |
+| `failing_streams` | integer | Streams whose newest scheduled or manual pull failed. |
+| `held_streams` | integer | Streams held by a permanent error (needs attention; see sync_status hold). |
+| `open_gaps` | integer | Open gap days of the visible streams (dates in sync_status). |
+| `history_failed_recent` | integer | Backfill and gap-fill jobs that failed in the last 7 days. |
 
 <details>
 <summary>JSON schemas</summary>
@@ -3034,6 +3062,35 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
         },
         "title": "Warnings",
         "type": "array"
+      },
+      "failed_jobs": {
+        "description": "Failed scheduled or manual pulls since the last successful pull, of the streams whose newest pull failed and of the held streams (a held stream counts at least one). Backfill, gap fill and binding waits are not counted; doctor's lifetime count is history, not this.",
+        "title": "Failed Jobs",
+        "type": "integer"
+      },
+      "failing_streams": {
+        "default": 0,
+        "description": "Streams whose newest scheduled or manual pull failed.",
+        "title": "Failing Streams",
+        "type": "integer"
+      },
+      "held_streams": {
+        "default": 0,
+        "description": "Streams held by a permanent error (needs attention; see sync_status hold).",
+        "title": "Held Streams",
+        "type": "integer"
+      },
+      "open_gaps": {
+        "default": 0,
+        "description": "Open gap days of the visible streams (dates in sync_status).",
+        "title": "Open Gaps",
+        "type": "integer"
+      },
+      "history_failed_recent": {
+        "default": 0,
+        "description": "Backfill and gap-fill jobs that failed in the last 7 days.",
+        "title": "History Failed Recent",
+        "type": "integer"
       }
     },
     "required": [
@@ -3048,7 +3105,8 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
       "campaigns",
       "repos",
       "pending_proposals",
-      "warnings"
+      "warnings",
+      "failed_jobs"
     ],
     "title": "ProjectOverview",
     "type": "object"
@@ -6341,6 +6399,78 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
         "title": "JobState",
         "type": "object"
       },
+      "OpenGap": {
+        "description": "One open gap day of a stream (``state.sqlite`` ``gaps``, P14.16) and its gap fills.",
+        "properties": {
+          "source_date": {
+            "description": "The missing day (the source's own date).",
+            "title": "Source Date",
+            "type": "string"
+          },
+          "detected_at": {
+            "description": "When the gap scan found the day missing, UTC.",
+            "title": "Detected At",
+            "type": "string"
+          },
+          "reason": {
+            "description": "Why the day is a gap (untrusted text).",
+            "title": "Reason",
+            "type": "string"
+          },
+          "fill_attempts": {
+            "description": "Finished gap-fill jobs whose window covered the day.",
+            "title": "Fill Attempts",
+            "type": "integer"
+          },
+          "last_fill_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The newest gap fill's error when it failed (untrusted source text).",
+            "title": "Last Fill Error"
+          },
+          "last_fill_error_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "That failure's error kind.",
+            "title": "Last Fill Error Kind"
+          },
+          "fill_failing_since": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The first failed gap fill since the last successful one, UTC.",
+            "title": "Fill Failing Since"
+          }
+        },
+        "required": [
+          "source_date",
+          "detected_at",
+          "reason",
+          "fill_attempts"
+        ],
+        "title": "OpenGap",
+        "type": "object"
+      },
       "StreamHoldInfo": {
         "properties": {
           "kind": {
@@ -6514,6 +6644,56 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
             "description": "Backfill and gap-fill parts: done, failed and pending (queued or running).",
             "title": "History",
             "type": "object"
+          },
+          "history_last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The newest failed backfill or gap fill's error since the newest done one (untrusted source text); null when the history has no open failure. Never changes health.",
+            "title": "History Last Error"
+          },
+          "history_error_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "That failure's error kind.",
+            "title": "History Error Kind"
+          },
+          "open_gaps": {
+            "description": "Open gap days, newest first, at most 20 (see open_gap_count).",
+            "items": {
+              "$ref": "#/$defs/OpenGap"
+            },
+            "title": "Open Gaps",
+            "type": "array"
+          },
+          "open_gap_count": {
+            "default": 0,
+            "description": "Every open gap day of the stream.",
+            "title": "Open Gap Count",
+            "type": "integer"
+          },
+          "coverage": {
+            "default": "complete",
+            "description": "gaps_open while the stream has an open gap day; health stays the incremental lane's.",
+            "enum": [
+              "complete",
+              "gaps_open"
+            ],
+            "title": "Coverage",
+            "type": "string"
           },
           "error_kind": {
             "anyOf": [

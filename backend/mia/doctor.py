@@ -17,6 +17,7 @@ import os
 import shutil
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final
 
@@ -26,6 +27,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from mia import __version__
 from mia.build import build_id
 from mia.datadir import LAYOUT, WAREHOUSE_FILE
+from mia.mcp.status import stream_health
 from mia.state import (
     STATE_FILE,
     MigrationError,
@@ -35,7 +37,7 @@ from mia.state import (
 )
 from mia.state import head_revision as state_head_revision
 from mia.state.builtin import BUILTIN_ECB_FX
-from mia.state.schema import connection_streams, connections, gaps, jobs
+from mia.state.schema import connection_streams, connections, jobs
 from mia.state.settings import get_setting
 from mia.state.setup import MODE_KEY
 from mia.vault import REDACTOR, MasterKeyError, Redactor, VaultError, load_master_key, open_record
@@ -246,36 +248,51 @@ def check_warehouse(folder: Path) -> Check:
     return Check("duckdb", Status.OK, f"{path} opens read-only, {found.tables} tables")
 
 
-def check_sources(engine: Engine | None) -> Check:
+def check_sources(engine: Engine | None, now: datetime | None = None) -> Check:
+    """The current health of every stream (P14.16): the shared stream health of ``sync_status`` and the
+    overviews (``mia.mcp.status.stream_health``), not every failed job ever.
+
+    A failing pull, a held stream and an open gap whose gap fill fails warn, naming the stream; a pull that
+    stopped only because nothing was bound is a binding wait (P11.51), not a failure. Lifetime job counts
+    are one info part (history, not health). Only error kinds are printed, never a source's error text."""
     if engine is None:
         return Check("sources", Status.INFO, "not checked (state database unavailable)")
     try:
-        with engine.connect() as conn:
-            rows = conn.execute(
-                select(jobs.c.source_id, jobs.c.status, func.count()).group_by(
-                    jobs.c.source_id, jobs.c.status
-                )
-            ).all()
-            open_gaps = conn.execute(
-                select(gaps.c.source_id, func.count())
-                .where(gaps.c.status == "open")
-                .group_by(gaps.c.source_id)
-            ).all()
+        health = stream_health(engine, now=now or datetime.now(UTC))
     except SQLAlchemyError as exc:
         return Check("sources", Status.FAIL, f"cannot read the job queue: {type(exc).__name__}")
-    if not rows and not open_gaps:
+    if not health.lifetime and not health.held and not health.open_gap_days:
         return Check("sources", Status.INFO, "no source has run yet")
-    per_source: dict[str, dict[str, int]] = {}
-    for source_id, status, count in rows:
-        per_source.setdefault(source_id, {})[status] = count
-    for source_id, count in open_gaps:
-        per_source.setdefault(source_id, {})["open gaps"] = count
-    parts = [
-        f"{source_id} ({', '.join(f'{k} {v}' for k, v in sorted(counts.items()))})"
-        for source_id, counts in sorted(per_source.items())
-    ]
-    failing = any("failed" in counts for counts in per_source.values())
-    return Check("sources", Status.WARN if failing else Status.OK, "; ".join(parts))
+    problems: list[str] = []
+    notes: list[str] = []
+    for (sid, stream), e in sorted(health.streams.items()):
+        name = f"{sid}/{stream}"
+        if (sid, stream) in health.failing:
+            kind = f", {e['error_kind']}" if e["error_kind"] else ""
+            problems.append(
+                f"{name}: last pull failed (failed {health.failing[(sid, stream)]} since the last successful "
+                f"pull{kind})"
+            )
+        if e["hold"] is not None:
+            problems.append(f"{name}: held ({e['hold']['kind']}) since {e['hold']['held_at']}")
+        if e["open_gap_count"]:
+            dates = ", ".join(sorted(g["source_date"] for g in e["open_gaps"])[:5])
+            failing = [g for g in e["open_gaps"] if g["fill_failing_since"]]
+            text = f"{name}: {e['open_gap_count']} open gap day(s) ({dates})"
+            if failing:
+                oldest = min(failing, key=lambda g: g["fill_failing_since"])
+                kind = oldest["last_fill_error_kind"] or "error"
+                problems.append(f"{text}, gap fill failing since {oldest['fill_failing_since']}: {kind}")
+            else:
+                notes.append(text)
+    waiting = sorted({sid for sid, _ in health.binding_waits})
+    notes += [f"{sid}: waiting for a binding, nothing is pulled" for sid in waiting]
+    healthy = sum(1 for e in health.streams.values() if e["health"] == "ok")
+    lifetime = ", ".join(f"{k} {v}" for k, v in sorted(health.lifetime.items()))
+    parts = [*problems, *notes, f"{healthy} stream(s) ok"]
+    if lifetime:
+        parts.append(f"lifetime jobs (history, not current health): {lifetime}")
+    return Check("sources", Status.WARN if problems else Status.OK, "; ".join(parts))
 
 
 def check_reference_rates(engine: Engine | None) -> Check:

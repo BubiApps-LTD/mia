@@ -12,7 +12,7 @@ typical run time and ``will_not_sync`` for a stream MIA never pulls as it stands
 
 from collections.abc import Iterator
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
 
@@ -311,3 +311,92 @@ def test_one_row_per_connection_stream(engine: Engine) -> None:
     assert (agent["source"], agent["pulls"]) == ("ga4", 4)
     assert agent["visible_to_queries"] is True
     assert agent["last_published_at"] == "2026-11-27T08:00:00Z"
+
+
+GAP_STREAM = "subscription_event_daily"
+UTF8_ERROR = "BadResponse: SUBSCRIPTION_EVENT 2026-06-09: the report is not UTF-8 text"
+
+
+def _open_gap(engine: Engine, day: str, *, connection: str = "conn-meta-a") -> None:
+    from mia.state.schema import gaps
+
+    with engine.begin() as conn:
+        conn.execute(
+            gaps.insert().values(
+                source_id=connection,
+                stream=GAP_STREAM,
+                source_date=day,
+                status="open",
+                reason="missing day the source still holds",
+                detected_at="2026-11-20T02:00:00Z",
+                updated_at="2026-11-20T02:00:00Z",
+            )
+        )
+
+
+def _finished(engine: Engine, kind: JobKind, day: str | None, at: datetime, error: str | None = None) -> int:
+    queue = JobQueue(engine)
+    window = None if day is None else (date.fromisoformat(day), date.fromisoformat(day))
+    job_id = queue.enqueue(kind, "conn-meta-a", GAP_STREAM, priority=Priority.GAP_FILL, now=at, window=window)
+    assert job_id is not None
+    assert queue.claim(job_id, at)
+    if error is None:
+        queue.complete(job_id, at)
+    else:
+        queue.fail(job_id, at, error)
+    return job_id
+
+
+def test_open_gap_dates_and_fill_error(engine: Engine) -> None:
+    """P14.16: an open gap's date and its gap fill's error text reach the agent (sync_status and the
+    overview warning), with coverage 'gaps_open'; health stays the incremental lane's."""
+    clock = Clock()
+    _open_gap(engine, "2026-06-09")
+    _finished(engine, JobKind.GAP_FILL, "2026-06-09", T0 - timedelta(hours=3), UTF8_ERROR)
+    reader = _reader(engine, clock)
+    [row] = [
+        s
+        for s in reader.sync_status(CALLER_A, "prj-a")["streams"]
+        if (s["connection_id"], s["stream"]) == ("conn-meta-a", GAP_STREAM)
+    ]
+    assert row["open_gap_count"] == 1
+    [gap] = row["open_gaps"]
+    assert gap["source_date"] == "2026-06-09"
+    assert gap["fill_attempts"] == 1
+    assert "not UTF-8 text" in gap["last_fill_error"]
+    assert "not UTF-8 text" in row["history_last_error"]
+    assert row["coverage"] == "gaps_open"
+    overview = reader.mia_overview(CALLER_A)
+    [warning] = [w for w in overview["warnings"] if GAP_STREAM in w]
+    assert "2026-06-09" in warning
+    assert "gap fill failing since 2026-11-27T07:00:00Z" in warning
+    project = reader.project_overview(CALLER_A, "prj-a")
+    assert [w for w in project["warnings"] if "2026-06-09" in w]
+    # another project never sees the gap or its error (U-09)
+    assert not [s for s in reader.sync_status(CALLER_B, "prj-b")["streams"] if s["stream"] == GAP_STREAM]
+    assert not [w for w in reader.mia_overview(CALLER_B)["warnings"] if "2026-06-09" in w]
+
+
+def test_gap_fill_failure_is_visible(engine: Engine) -> None:
+    """P14.16: a stream whose daily pull succeeds but whose gap fill fails reads health ok (incremental
+    lane, P11.37) and still shows the open date and the newest history error; a later successful gap fill
+    clears the history error."""
+    clock = Clock()
+    _open_gap(engine, "2026-06-09")
+    _finished(engine, JobKind.PULL, None, T0 - timedelta(hours=5))
+    _finished(engine, JobKind.GAP_FILL, "2026-06-09", T0 - timedelta(hours=4), UTF8_ERROR)
+    reader = _reader(engine, clock)
+
+    def row() -> dict[str, Any]:
+        [found] = [s for s in reader.sync_status(CALLER_A, "prj-a")["streams"] if s["stream"] == GAP_STREAM]
+        return dict(found)
+
+    failing = row()
+    assert failing["health"] == "ok"
+    assert [g["source_date"] for g in failing["open_gaps"]] == ["2026-06-09"]
+    assert "not UTF-8 text" in failing["history_last_error"]
+    assert failing["coverage"] == "gaps_open"
+    _finished(engine, JobKind.BACKFILL, "2026-05-01", T0 - timedelta(hours=2))
+    cleared = row()
+    assert cleared["history_last_error"] is None
+    assert cleared["history_error_kind"] is None

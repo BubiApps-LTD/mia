@@ -542,10 +542,13 @@ async def test_source_text_in_json_tools_is_marked(site: dict[str, str]) -> None
     assert bare["untrusted"]["fields"] == []
 
     sync = _ok(status)
-    assert sync["untrusted"]["fields"] == [  # P11.39, P11.47
+    assert sync["untrusted"]["fields"] == [  # P11.39, P11.47; P14.16: history and gap fill errors
         "streams[].last_error",
         "streams[].hold.reason",
         "streams[].will_not_sync",
+        "streams[].history_last_error",
+        "streams[].open_gaps[].reason",
+        "streams[].open_gaps[].last_fill_error",
         "jobs[].error",
         "jobs[].waiting_for",
     ]
@@ -566,7 +569,9 @@ async def test_source_text_in_json_tools_is_marked(site: dict[str, str]) -> None
         args = {"project": PUZZLE} if name == "project_overview" else {}
         result = (await _calls(site, "puzzle", [(name, args)]))[0]
         _assert_not_forged(_text(result))
-        assert JOB_ERROR not in _text(result)  # warnings name the failed stream, never the source text
+        assert JOB_ERROR not in _text(result)  # warnings name the failed stream, never its pull error text
+        # P14.16: a hold's reason can be quoted in a warning, so the warnings are marked as source text
+        assert _ok(result)["untrusted"]["fields"] == ["warnings[]"]
 
 
 async def test_resources_carry_no_raw_payload(site: dict[str, str]) -> None:

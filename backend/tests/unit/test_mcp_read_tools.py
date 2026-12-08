@@ -25,7 +25,7 @@ import socket
 import threading
 import time
 from collections.abc import Iterator
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, cast
 
@@ -583,5 +583,122 @@ def test_unbuilt_cataloged_table_is_named_with_its_reason(tmp_path: Path) -> Non
 
         with pytest.raises(ReadError, match="does not exist"):
             reader.sql_query(caller, "prj-solo", "SELECT * FROM core.no_such_table")
+    finally:
+        engine.dispose()
+
+
+# --- P14.16: the overviews agree with sync_status per connection --------------------------------------------
+
+PULLED_A = "2026-12-07T09:00:00Z"
+PULLED_B = "2026-12-07T13:54:12Z"
+
+
+class _PullsWorker:
+    """A generation holding only ``meta.pulls`` of two google_play lake accounts and a raw view of them."""
+
+    def query(self, sql: str, **_: Any) -> QueryResult:
+        from datetime import datetime as _dt
+
+        def result(columns: tuple[str, ...], rows: tuple[tuple[Any, ...], ...]) -> QueryResult:
+            return QueryResult(columns, rows, False, Path("generation.duckdb"))
+
+        if "duckdb_columns()" in sql:
+            return result(
+                ("s", "t", "c", "d"),
+                (("meta", "pulls", "source", "VARCHAR"), ("raw", "google_play__releases", "x", "VARCHAR")),
+            )
+        if "FROM meta.pulls" in sql:
+            rows = []
+            for account, n, at in (("dev-a", 2, PULLED_A), ("dev-b", 9, PULLED_B)):
+                ms = int(_dt.fromisoformat(at.replace("Z", "+00:00")).timestamp() * 1000)
+                rows.append(("google_play", "releases", account, n, ms, ms, "ok", at[:10], 0, at[:10]))
+            return result(("source",), tuple(rows))
+        return result((), ())
+
+
+def _two_play_projects(tmp_path: Path) -> Any:
+    from mia.state.connections import record_lake_account
+
+    engine = open_state(tmp_path / "state.sqlite")
+    projects = ProjectStore(engine)
+    for p in ("a", "b"):
+        projects.create_project(f"Project {p.upper()}", project_id=f"prj-{p}")
+        projects.add_connection(
+            f"conn-play-{p}",
+            source="google_play",
+            level="project",
+            display_name=p,
+            owner_project_id=f"prj-{p}",
+        )
+        record_lake_account(engine, f"conn-play-{p}", "google_play", f"dev-{p}")
+    GenerationStore(engine).record_and_switch(1, 1)
+    return engine
+
+
+def test_overview_freshness_per_connection(tmp_path: Path) -> None:
+    engine = _two_play_projects(tmp_path)
+    try:
+        worker = cast("Worker", _PullsWorker())
+        service = ReadService(lambda: engine, lambda: worker)
+        portfolio = Caller("tok_all", ("read",), None)
+        only_a = Caller("tok_a", ("read",), ("prj-a",))
+
+        # (a) portfolio: every connection carries its own last pull, the same as project_overview's
+        overview = service.mia_overview(portfolio)
+        last = {c["connection_id"]: c["last_pull"] for c in overview["connections"]}
+        assert last == {"conn-play-a": PULLED_A, "conn-play-b": PULLED_B}
+        for p in ("a", "b"):
+            [c] = service.project_overview(portfolio, f"prj-{p}")["connections"]
+            assert c["last_pull"] == last[f"conn-play-{p}"]
+
+        # (b) a token for A sees A's own pull time and counts only, never B's
+        overview = service.mia_overview(only_a)
+        assert [(c["connection_id"], c["last_pull"]) for c in overview["connections"]] == [
+            ("conn-play-a", PULLED_A)
+        ]
+        assert [(s["connection_id"], s["pulls"]) for s in overview["streams"]] == [("conn-play-a", 2)]
+        [c] = service.project_overview(only_a, "prj-a")["connections"]
+        assert c["last_pull"] == PULLED_A
+        # the provenance freshness of a google_play table follows A's accounts only (FreshnessLookup)
+        described = service.catalog_describe(only_a, "raw.google_play__releases")
+        assert described["last_pull"] == PULLED_A
+        assert PULLED_B not in described["provenance"]
+        [listed] = [
+            t for t in service.catalog_list(only_a)["tables"] if t["table"] == "raw.google_play__releases"
+        ]
+        assert listed["last_pull"] == PULLED_A
+        assert service.catalog_describe(portfolio, "raw.google_play__releases")["last_pull"] == PULLED_B
+    finally:
+        engine.dispose()
+
+
+def test_overview_reports_held_streams(tmp_path: Path) -> None:
+    from mia import __version__
+    from mia.doctor import check_sources
+    from mia.state.holds import StreamHoldStore, current_basis
+
+    engine = _two_play_projects(tmp_path)
+    try:
+        StreamHoldStore(engine).hold(
+            "conn-play-a",
+            "vitals_daily",
+            kind="permission",
+            reason="HTTP 403: the caller lacks access",
+            basis=current_basis(engine, "conn-play-a", __version__),
+            now=datetime(2026, 12, 7, 2, 0, tzinfo=UTC),
+        )
+        worker = cast("Worker", _PullsWorker())
+        service = ReadService(lambda: engine, lambda: worker)
+        overview = service.mia_overview(Caller("tok_all", ("read",), None))
+        expected = (
+            "stream conn-play-a/vitals_daily: needs attention (held: permission) since 2026-12-07T02:00:00Z"
+        )
+        assert [w for w in overview["warnings"] if w.startswith(expected)], overview["warnings"]
+        assert overview["held_streams"] == 1
+        project = service.project_overview(Caller("tok_a", ("read",), ("prj-a",)), "prj-a")
+        assert [w for w in project["warnings"] if w.startswith(expected)]
+        assert project["held_streams"] == 1
+        assert service.project_overview(Caller("tok_b", ("read",), ("prj-b",)), "prj-b")["held_streams"] == 0
+        assert "conn-play-a/vitals_daily: held (permission)" in check_sources(engine).detail
     finally:
         engine.dispose()

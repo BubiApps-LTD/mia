@@ -445,8 +445,7 @@ def test_mcp_sync_status_exposes_error_kind_and_the_hold(engine: Engine, data_di
         basis={},
         now=START,
     )
-    reader = ReadService.__new__(ReadService)
-    reader._engine = lambda: engine  # type: ignore[method-assign]
+    reader = ReadService(lambda: engine, lambda: None)
     rows = reader._state_rows(None, None, detail=True)
     entry = rows["streams"][(CONNECTION, HELD)]
     assert entry["health"] == "needs_attention"

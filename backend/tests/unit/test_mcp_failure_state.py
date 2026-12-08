@@ -127,3 +127,56 @@ def test_a_queued_pull_of_a_failed_stream_reads_retrying(engine: Engine) -> None
     overview, stream = _state(engine)
     assert stream["health"] == "retrying"
     assert overview["failed_jobs"] == 1
+
+
+def test_overview_warns_on_held_streams_and_binding_waits(engine: Engine) -> None:
+    """P14.16: a held stream and a connection waiting for a binding are named in mia_overview's warnings and
+    the held stream counts in failed_jobs and held_streams (both tools read the shared stream health)."""
+    from typing import cast as _cast
+
+    from mia import __version__
+    from mia.connectors.ga4 import Ga4Connector
+    from mia.mcp.sandbox.runner import Worker
+    from mia.state.holds import StreamHoldStore, current_basis
+    from mia.state.projects import ProjectStore
+
+    projects = ProjectStore(engine)
+    projects.create_project("Project A", project_id="prj-a")
+    projects.add_connection(
+        "conn-play", source="google_play", level="project", display_name="Play", owner_project_id="prj-a"
+    )
+    projects.add_connection("ga4-unbound", source="ga4", level="account", display_name="GA4")
+    StreamHoldStore(engine).hold(
+        "conn-play",
+        "releases",
+        kind="permission",
+        reason="HTTP 403: the caller lacks access",
+        basis=current_basis(engine, "conn-play", __version__),
+        now=T0,
+    )
+
+    class _Empty:
+        def query(self, sql: str, **_: Any) -> Any:
+            class _R:
+                columns: tuple[str, ...] = ()
+                rows: tuple[tuple[Any, ...], ...] = ()
+
+            return _R()
+
+    worker = _cast("Worker", _Empty())
+    service = ReadService(lambda: engine, lambda: worker, clock=lambda: T0 + timedelta(hours=1))
+    service.configure_sources(lambda: {}, lambda: {"ga4": Ga4Connector()})
+    overview = service.mia_overview(READER)
+    held = [w for w in overview["warnings"] if "conn-play/releases" in w]
+    assert held, overview["warnings"]
+    assert "needs attention (held: permission)" in held[0]
+    assert "HTTP 403: the caller lacks access" in held[0]
+    waits = [w for w in overview["warnings"] if "ga4-unbound" in w]
+    assert waits == ["connection ga4-unbound (ga4): waiting for a binding, nothing is pulled"], overview[
+        "warnings"
+    ]
+    assert overview["held_streams"] == 1
+    assert overview["failed_jobs"] >= 1
+    project = service.project_overview(Caller("tok-a", ("read",), ("prj-a",)), "prj-a")
+    assert [w for w in project["warnings"] if "conn-play/releases" in w and "needs attention" in w]
+    assert not [w for w in project["warnings"] if "ga4-unbound" in w]  # not this project's connection

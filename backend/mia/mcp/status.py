@@ -21,12 +21,24 @@ Freshness fields (V-02): ``last_complete`` is the newest complete pull (truncate
 requested window end and never a day of an empty pull; ``requested_through`` is how far MIA asked.
 """
 
-from collections.abc import Collection, Iterable, Mapping
-from dataclasses import dataclass
-from datetime import UTC, datetime
+from collections.abc import Callable, Collection, Iterable, Mapping
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from typing import Any, Final
 
+from sqlalchemy import Engine, select
+
+from mia.connectors.base.scope import NOTHING_BOUND_TEXT
 from mia.lake.accounts import account_family
+from mia.state.holds import StreamHoldStore
 from mia.state.projects import ProjectSnapshot
+from mia.state.schema import gaps, jobs, stream_schedule
+
+HISTORY_KINDS: Final = frozenset({"backfill", "gap_fill"})
+MAX_OPEN_GAPS: Final = 20
+"""Open gap days listed per stream (newest first); ``open_gap_count`` counts them all."""
+RECENT_HISTORY: Final = timedelta(days=7)
+"""The window of ``history_failed_recent``: backfill and gap-fill failures of the last week."""
 
 
 @dataclass(frozen=True)
@@ -141,3 +153,218 @@ def attribute_pulls(
         [merged] = merge_pulls(rows)
         out[key] = merged
     return out
+
+
+# --- one stream health for sync_status, the overviews and doctor (P14.16) ---------------------------------
+
+StateKey = tuple[str, str]
+"""(jobs/schedule/gaps ``source_id`` (a connection ID, or a connector ID for older records), stream)."""
+
+
+def _when(value: object) -> datetime | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(UTC)
+    except ValueError:
+        return None
+
+
+def _stamp(moment: datetime | None) -> str | None:
+    return None if moment is None else moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def blank_health() -> dict[str, Any]:
+    """The state fields of a stream no job, schedule, hold or gap mentions yet."""
+    return {
+        "next_due": None,
+        "jobs": {},
+        "last_error": None,
+        "gaps": {},
+        "health": "never_synced",
+        "history": {"done": 0, "failed": 0, "pending": 0},
+        "error_kind": None,
+        "hold": None,
+        "open_gaps": [],
+        "open_gap_count": 0,
+        "coverage": "complete",
+        "history_last_error": None,
+        "history_error_kind": None,
+    }
+
+
+@dataclass
+class StreamHealth:
+    """The current state of every visible stream, read once from ``state.sqlite`` (P14.16).
+
+    ``health`` is the incremental lane's (P11.37): the newest finished scheduled or manual pull. Holds
+    (P11.39) are ``needs_attention``. A pull that stopped only because nothing was bound (P11.51/P11.61) is a
+    binding wait, never a failed feed. Backfill and gap fill are the history: ``history_last_error`` is the
+    newest failed one since the newest done one, and each open gap day lists its gap fills. This is status
+    reading only: no metric is computed (U-01)."""
+
+    streams: dict[StateKey, dict[str, Any]] = field(default_factory=dict)
+    failing: dict[StateKey, int] = field(default_factory=dict)
+    """Streams whose newest finished pull failed (not held): their failed pulls since the last success."""
+    held: dict[StateKey, int] = field(default_factory=dict)
+    """Held streams, with their failed pulls since the last success."""
+    binding_waits: set[StateKey] = field(default_factory=set)
+    """Streams whose newest finished pull stopped only because nothing of the connection is bound."""
+    open_gap_days: int = 0
+    history_failed_recent: int = 0
+    lifetime: dict[str, int] = field(default_factory=dict)
+    """Every job ever, by status (doctor's info line only; it is history, not health)."""
+
+    @property
+    def failed_jobs(self) -> int:
+        """Failed scheduled or manual pulls since the last successful pull of the failing and the held
+        streams; a held stream counts at least one (the permanent error that held it)."""
+        return sum(self.failing.values()) + sum(max(n, 1) for n in self.held.values())
+
+
+def stream_health(
+    engine: Engine,
+    *,
+    now: datetime,
+    visible: Callable[[str], bool] | None = None,
+    clean: Callable[[str], str] = lambda text: text,
+) -> StreamHealth:
+    """The shared stream health of ``sync_status``, ``mia_overview``, ``project_overview`` and ``mia doctor``.
+
+    ``visible`` filters ``source_id`` (U-09); ``clean`` scrubs and escapes every stored error text before it
+    is kept (S-08)."""
+    out = StreamHealth()
+    seen = visible or (lambda _sid: True)
+    since = now - RECENT_HISTORY
+
+    def entry(key: StateKey) -> dict[str, Any]:
+        return out.streams.setdefault(key, blank_health())
+
+    # gap fills per (source_id, stream): (finished, status, error, kind, window) in completion order
+    fills: dict[StateKey, list[tuple[datetime | None, str, str | None, str | None, str, str]]] = {}
+    failed_since_ok: dict[StateKey, int] = {}
+    retrying: set[StateKey] = set()
+    with engine.connect() as conn:
+        for r in conn.execute(select(stream_schedule)).all():
+            if seen(r.source_id):
+                entry((r.source_id, r.stream))["next_due"] = r.next_due
+        completion = select(jobs).order_by(jobs.c.finished_at.nulls_first(), jobs.c.job_id)
+        for r in conn.execute(completion).all():
+            out.lifetime[r.status] = out.lifetime.get(r.status, 0) + 1
+            if not seen(r.source_id):
+                continue
+            key = (r.source_id, r.stream)
+            e = entry(key)
+            counter = f"{r.kind}_{r.status}"
+            e["jobs"][counter] = e["jobs"].get(counter, 0) + 1
+            if r.kind in HISTORY_KINDS:
+                part = "pending" if r.status in ("queued", "running") else r.status
+                if part in e["history"]:
+                    e["history"][part] += 1
+                finished = _when(r.finished_at)
+                if r.status == "failed":
+                    e["history_last_error"] = None if r.error is None else clean(str(r.error))
+                    e["history_error_kind"] = r.error_kind
+                    if finished is not None and finished >= since:
+                        out.history_failed_recent += 1
+                elif r.status == "done":
+                    e["history_last_error"] = None
+                    e["history_error_kind"] = None
+                if r.kind == "gap_fill" and r.status in ("done", "failed") and r.window_start:
+                    end = r.window_end or r.window_start
+                    fill = (finished, r.status, r.error, r.error_kind, r.window_start, end)
+                    fills.setdefault(key, []).append(fill)
+                continue
+            if r.kind != "pull":
+                continue
+            if r.status in ("queued", "running"):
+                retrying.add(key)
+            elif r.status == "failed" and NOTHING_BOUND_TEXT in (r.error or ""):
+                out.binding_waits.add(key)
+            elif r.status == "failed":
+                out.binding_waits.discard(key)
+                e["last_error"] = None if r.error is None else clean(str(r.error))
+                e["error_kind"] = r.error_kind
+                e["health"] = "failed"
+                failed_since_ok[key] = failed_since_ok.get(key, 0) + 1
+            elif r.status == "done":
+                out.binding_waits.discard(key)
+                e["last_error"] = None
+                e["error_kind"] = None
+                e["health"] = "ok"
+                failed_since_ok.pop(key, None)
+        out.failing = dict(failed_since_ok)
+        for again in retrying & set(out.failing):
+            out.streams[again]["health"] = "retrying"
+        # P11.39: a permanent error holds only its stream; it needs attention and is not a failed feed
+        for key, hold in StreamHoldStore(engine).holds().items():
+            if not seen(key[0]):
+                continue
+            e = entry(key)
+            e["health"] = "needs_attention"
+            e["hold"] = {"kind": hold.kind, "reason": clean(hold.reason), "held_at": hold.held_at}
+            out.held[key] = out.failing.pop(key, 0)
+            out.binding_waits.discard(key)
+        open_days: dict[StateKey, list[Any]] = {}
+        for r in conn.execute(select(gaps).order_by(gaps.c.source_date)).all():
+            if not seen(r.source_id):
+                continue
+            key = (r.source_id, r.stream)
+            e = entry(key)
+            e["gaps"][r.status] = e["gaps"].get(r.status, 0) + 1
+            if r.status == "open":
+                out.open_gap_days += 1
+                open_days.setdefault(key, []).append(r)
+    for key, days in open_days.items():
+        e = out.streams[key]
+        e["open_gap_count"] = len(days)
+        e["coverage"] = "gaps_open"
+        listed = []
+        for r in sorted(days, key=lambda g: g.source_date, reverse=True)[:MAX_OPEN_GAPS]:
+            mine = [f for f in fills.get(key, []) if f[4] <= r.source_date <= f[5]]
+            last = mine[-1] if mine else None
+            failing_since: datetime | None = None
+            for finished, status, *_ in mine:
+                if status == "done":
+                    failing_since = None
+                elif failing_since is None:
+                    failing_since = finished
+            failed = last is not None and last[1] == "failed"
+            listed.append(
+                {
+                    "source_date": r.source_date,
+                    "detected_at": r.detected_at,
+                    "reason": clean(str(r.reason)),
+                    "fill_attempts": len(mine),
+                    "last_fill_error": clean(str(last[2])) if failed and last and last[2] else None,
+                    "last_fill_error_kind": last[3] if failed and last else None,
+                    "fill_failing_since": _stamp(failing_since) if failed else None,
+                }
+            )
+        e["open_gaps"] = listed
+    return out
+
+
+def gap_warning(name: str, e: Mapping[str, Any]) -> str | None:
+    """The overview warning of a stream's open gap days: the dates, and since when their gap fill fails."""
+    count = int(e.get("open_gap_count") or 0)
+    if not count:
+        return None
+    listed = list(e.get("open_gaps") or ())
+    dates = ", ".join(str(g["source_date"]) for g in sorted(listed, key=lambda g: g["source_date"])[:5])
+    more = f" and {count - min(len(listed), 5)} more" if count > min(len(listed), 5) else ""
+    text = f"stream {name}: {count} open gap day{'s' if count != 1 else ''}: {dates}{more}"
+    failing = [g for g in listed if g.get("fill_failing_since")]
+    if failing:
+        oldest = min(failing, key=lambda g: g["fill_failing_since"])
+        kind = oldest.get("last_fill_error_kind") or "error"
+        text += f", gap fill failing since {oldest['fill_failing_since']}: {kind}"
+    return text
+
+
+def hold_warning(name: str, hold: Mapping[str, Any]) -> str:
+    """The overview warning of a held stream (P11.39); the reason is stored source text (S-08)."""
+    return (
+        f"stream {name}: needs attention (held: {hold['kind']}) since {hold['held_at']}: {hold['reason']}; "
+        "fix the cause in the panel, then press Test or Sync now (see sync_status)"
+    )
