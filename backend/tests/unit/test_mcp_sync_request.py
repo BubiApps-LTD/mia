@@ -40,8 +40,8 @@ from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
 from mcp.server.mcpserver.exceptions import ToolError
 from sqlalchemy import Engine, select
 
-from mia import __version__
 from mia.app import create_app
+from mia.build import build_id
 from mia.connectors.base.spec import ConnectorSpec, load_spec
 from mia.mcp.audit import AuditLog
 from mia.mcp.reader import Caller, ReadError, ReadService
@@ -419,7 +419,7 @@ async def test_unplannable_named_stream_is_refused(site: _Site, spec: ConnectorS
 
 async def test_held_stream_is_refused_until_hold_lapses(site: _Site) -> None:
     holds = StreamHoldStore(site.engine)
-    basis = current_basis(site.engine, CONN_A, __version__)
+    basis = current_basis(site.engine, CONN_A, build_id())
     holds.hold(
         CONN_A,
         "campaigns",
@@ -625,7 +625,7 @@ async def test_shared_play_connection_error_never_leaks_other_projects_package(s
         "releases",
         kind="permission",
         reason="HTTP 403 on applications/pkg.b/edits (View app information)",
-        basis=current_basis(site.engine, CONN_PLAY, __version__),
+        basis=current_basis(site.engine, CONN_PLAY, build_id()),
         now=T0,
     )
 
