@@ -1544,7 +1544,8 @@ Every pull version of core.store_reviews: the rows of every complete pull, the r
 - A reply written later to an older review appears after the monthly full re-read (App Store) or the next review file (Google Play); between reads reply_body can be stale.
 - territory is Apple's ISO 3166 alpha-3 code (USA, DEU), not alpha-2; Google Play reports no country, only reviewer_language.
 - App Store reviews carry no app version; app_version is NULL for them.
-- Google Play rating-only reviews have no review id in the report file and are not in this table; they stay in raw.google_play__bucket_reviews.
+- rating_only rows are Google Play ratings without text; review_id of those rows is a MIA key, not a store id; App Store ratings without a written review are not available from the App Store Connect API.
+- Filter review windows on source_date. created_at is NULL for a Play review seen only through the Reviews API until the month's review file brings its submit time.
 - Google Play reviewer_nickname comes from the Reviews API only (the last 7 days); older reviews have none.
 - A version with NULL valid_from never was in core.
 - The rows with valid_to = infinity are exactly core.store_reviews.
@@ -1553,7 +1554,8 @@ Every pull version of core.store_reviews: the rows of every complete pull, the r
 |---|---|---|---|
 | `source` |  | Connector id of the store: app_store_connect or google_play. |  |
 | `account_id` |  | The vendor number (App Store) or developer account number (Google Play) of the connection that read the review. |  |
-| `review_id` |  | The store's review id. | source field customerReviews.id / reviewId |
+| `review_id` |  | The store's review id; for a rating_only row the MIA line key 'gp-rating:&lt;package&gt;:&lt;Review Submit Millis Since Epoch&gt;:&lt;Device&gt;:&lt;Reviewer Language&gt;' (a second line with the same key in one file gets '#2', and so on). | source field customerReviews.id / reviewId / Review Link |
+| `review_kind` |  | review (a store review with its id) or rating_only (a Google Play star rating without text and without a store review id). |  |
 | `store_app_ref` |  | Apple ID or package name of the reviewed app. |  |
 | `rating` |  | Star rating 1 to 5 as given. | additivity not_additive; source field rating / starRating / Star Rating |
 | `title` |  | Review title (untrusted text). | source field attributes.title / Review Title |
@@ -1564,6 +1566,8 @@ Every pull version of core.store_reviews: the rows of every complete pull, the r
 | `app_version` |  | App version of the review where the store reports it; NULL on the App Store. | source field appVersionName / App Version Name |
 | `created_at` |  | When the review was written (UTC); NULL for a Google Play review seen only through the Reviews API. | source field attributes.createdDate / Review Submit Millis Since Epoch |
 | `updated_at` |  | When a Google Play review was last edited (UTC); NULL on the App Store. | source field userComment.lastModified / Review Last Update Millis Since Epoch |
+| `source_date` |  | The day the store dates this version, in source_tz: App Store the day of createdDate in the offset Apple reported, Google Play the UTC day of the last update. | source field attributes.createdDate / userComment.lastModified / Review Last Update Millis Since Epoch |
+| `source_tz` |  | The time zone of source_date: UTC for Google Play; for the App Store the offset Apple reported as an IANA Etc/GMT zone (inverted POSIX sign, Etc/GMT+8 is UTC-08:00), +HH:MM for an offset that is not whole hours, UTC for a review read before P14.27. |  |
 | `reply_body` |  | The developer's reply (untrusted text); NULL without one. | source field customerReviewResponses.responseBody / developerComment.text / Developer Reply Text |
 | `reply_updated_at` |  | When the reply was last changed (UTC). | source field customerReviewResponses.lastModifiedDate / developerComment.lastModified |
 | `reply_state` |  | App Store reply state as reported: PUBLISHED or PENDING_PUBLISH; NULL on Google Play. | source field customerReviewResponses.state |

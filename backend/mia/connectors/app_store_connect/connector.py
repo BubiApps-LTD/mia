@@ -180,13 +180,17 @@ REVIEWS_SCHEMA: Final[pa.Schema] = schema_of(
         ("reviewer_nickname", pa.string(), True),
         ("territory", pa.string(), True),
         ("created_at", TS, True),
+        ("source_date", pa.date32(), True),
+        ("source_tz", pa.string(), True),
         ("response_id", pa.string(), True),
         ("response_body", pa.string(), True),
         ("response_last_modified_at", TS, True),
         ("response_state", pa.string(), True),
     ]
 )
-"""The raw ``customer_reviews`` pull: one row per review read (the lake adds provenance, V-02)."""
+"""The raw ``customer_reviews`` pull: one row per review read (the lake adds provenance, V-02).
+``source_date`` and ``source_tz`` (P14.27, V-03) are the day of ``createdDate`` in the offset Apple reported
+and that offset; files written before P14.27 have them NULL until the monthly full re-read."""
 APPS_SCHEMA: Final[pa.Schema] = schema_of(
     [
         ("app_id", pa.string(), False),
@@ -256,6 +260,29 @@ def _instant(obj: Mapping[str, Any], key: str, where: str) -> datetime | None:
     return moment.astimezone(UTC)
 
 
+def _reported_day(obj: Mapping[str, Any], key: str, where: str) -> Row:
+    """``source_date`` and ``source_tz`` of an ISO 8601 timestamp: its day in the offset the source wrote
+    (P14.27, V-03). A whole-hour offset is named as its IANA ``Etc/GMT`` zone (inverted POSIX sign: -08:00 is
+    Etc/GMT+8, Z is UTC); any other offset keeps the reported ``+HH:MM`` text."""
+    text = _text(obj, key, where, required=True)
+    try:
+        moment = datetime.fromisoformat(str(text).replace("Z", "+00:00"))
+    except ValueError:
+        raise BadResponse(f"{where}: {key} is not an ISO 8601 timestamp") from None
+    offset = moment.utcoffset()
+    if offset is None:
+        raise BadResponse(f"{where}: {key} has no time zone")
+    minutes = int(offset.total_seconds()) // 60
+    if minutes == 0:
+        zone = "UTC"
+    elif minutes % 60 == 0:
+        zone = f"Etc/GMT{-minutes // 60:+d}"
+    else:
+        sign = "+" if minutes > 0 else "-"
+        zone = f"{sign}{abs(minutes) // 60:02d}:{abs(minutes) % 60:02d}"
+    return {"source_date": moment.date(), "source_tz": zone}
+
+
 def _resource(item: object, kind: str, where: str) -> tuple[str, Mapping[str, Any]]:
     if not isinstance(item, Mapping) or item.get("type") != kind:
         raise BadResponse(f"{where}: expected {kind} resources")
@@ -300,6 +327,7 @@ def parse_review(item: object, app_id: str, responses: Mapping[str, Mapping[str,
         "reviewer_nickname": _text(attrs, "reviewerNickname", where),
         "territory": _text(attrs, "territory", where),
         "created_at": _instant(attrs, "createdDate", where),
+        **_reported_day(attrs, "createdDate", where),
         "response_id": response_id if response else None,
         "response_body": _text(response, "responseBody", where),
         "response_last_modified_at": _instant(response, "lastModifiedDate", where),

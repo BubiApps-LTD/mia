@@ -171,7 +171,7 @@ Google Play review files (reviews/reviews_&lt;package&gt;_&lt;YYYYMM&gt;.csv) pe
 **Pitfalls**
 
 - Every fields_json value is text as the source wrote it: read a key with json_extract_string(fields_json, '&lt;json_path&gt;') and cast it with the type and format json_fields gives; catalog_describe with a project also lists keys seen in the newest pull that are not documented (documented: false).
-- A rating-only line has no Review Link (no review id) and stays in raw; core.store_reviews holds the lines with one.
+- A rating-only line has no Review Link (no review id); core.store_reviews holds it as review_kind rating_only under a MIA key built from Package Name, Review Submit Millis Since Epoch, Device and Reviewer Language.
 - source_date is the line's own Date for daily files and the file month's first day for monthly files without a day column (sales, earnings, reviews); read the line's own date key for those.
 
 | Column | Type | Description | Notes |

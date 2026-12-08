@@ -49,6 +49,8 @@ columns:
   response_last_modified_at: {description: "When the developer reply was last changed (UTC)."}
   response_state: {description: "The reply's state (PUBLISHED, PENDING_PUBLISH)."}
   review_id: {description: "Apple's customer review id."}
+  customer_reviews.source_date: {description: "The day of createdDate in the offset Apple reported (P14.27); NULL in files written before P14.27 until the monthly full re-read."}
+  customer_reviews.source_tz: {description: "The offset Apple reported in createdDate: UTC, an IANA Etc/GMT zone for a whole-hour offset (inverted POSIX sign, Etc/GMT+8 is UTC-08:00) or +HH:MM otherwise; NULL in files written before P14.27."}
   reviewer_nickname: {description: "The reviewer's public nickname; hashed for agents by default.", pii_class: direct}
   sku: {description: "The app's SKU in App Store Connect."}
   start_date: {description: "The first day the price applies; NULL when it applies from the start."}

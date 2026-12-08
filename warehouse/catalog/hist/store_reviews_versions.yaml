@@ -30,8 +30,12 @@ pitfalls:
   columns: [territory, reviewer_language]
 - text: App Store reviews carry no app version; app_version is NULL for them.
   columns: [app_version]
-- text: Google Play rating-only reviews have no review id in the report file and are not in this table; they stay in raw.google_play__bucket_reviews.
-  always: true
+- text: rating_only rows are Google Play ratings without text; review_id of those rows is a MIA key, not a store id; App
+    Store ratings without a written review are not available from the App Store Connect API.
+  columns: [review_kind, review_id]
+- text: Filter review windows on source_date. created_at is NULL for a Play review seen only through the Reviews API
+    until the month's review file brings its submit time.
+  columns: [source_date, created_at]
 - text: Google Play reviewer_nickname comes from the Reviews API only (the last 7 days); older reviews have none.
   columns: [reviewer_nickname]
 - text: A version with NULL valid_from never was in core.
@@ -48,8 +52,13 @@ columns:
   description: The vendor number (App Store) or developer account number (Google Play) of the connection that read
     the review.
 - name: review_id
-  source_field: customerReviews.id / reviewId
-  description: The store's review id.
+  source_field: customerReviews.id / reviewId / Review Link
+  description: 'The store''s review id; for a rating_only row the MIA line key ''gp-rating:<package>:<Review Submit
+    Millis Since Epoch>:<Device>:<Reviewer Language>'' (a second line with the same key in one file gets ''#2'', and
+    so on).'
+- name: review_kind
+  description: review (a store review with its id) or rating_only (a Google Play star rating without text and without
+    a store review id).
 - name: store_app_ref
   description: Apple ID or package name of the reviewed app.
 - name: rating
@@ -81,6 +90,14 @@ columns:
 - name: updated_at
   source_field: userComment.lastModified / Review Last Update Millis Since Epoch
   description: When a Google Play review was last edited (UTC); NULL on the App Store.
+- name: source_date
+  source_field: attributes.createdDate / userComment.lastModified / Review Last Update Millis Since Epoch
+  description: 'The day the store dates this version, in source_tz: App Store the day of createdDate in the offset
+    Apple reported, Google Play the UTC day of the last update.'
+- name: source_tz
+  description: 'The time zone of source_date: UTC for Google Play; for the App Store the offset Apple reported as an
+    IANA Etc/GMT zone (inverted POSIX sign, Etc/GMT+8 is UTC-08:00), +HH:MM for an offset that is not whole hours,
+    UTC for a review read before P14.27.'
 - name: reply_body
   source_field: customerReviewResponses.responseBody / developerComment.text / Developer Reply Text
   description: The developer's reply (untrusted text); NULL without one.

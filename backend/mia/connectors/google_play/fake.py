@@ -186,6 +186,21 @@ def vitals_row(day: str, metrics: Mapping[str, str], dims: Mapping[str, str] | N
     }  # fmt: skip
 
 
+def rating_line(package: str, stars: int, language: str, device: str, submitted: str,
+                updated: str | None = None) -> dict[str, str]:  # fmt: skip
+    """A rating-only line of a review file: a star rating without title, text or review id (P14.27)."""
+    last = updated or submitted
+    return {
+        "Package Name": package, "App Version Code": "321", "App Version Name": "3.2.1",
+        "Reviewer Language": language, "Device": device,
+        "Review Submit Date and Time": submitted.replace("+00:00", "Z"),
+        "Review Submit Millis Since Epoch": _ms(submitted),
+        "Review Last Update Date and Time": last.replace("+00:00", "Z"),
+        "Review Last Update Millis Since Epoch": _ms(last),
+        "Star Rating": str(stars), "Review Title": "", "Review Text": "", "Review Link": "",
+    }  # fmt: skip
+
+
 def review_item(review_id: str, author: str, stars: int, text: str, modified: str,
                 reply: tuple[str, str] | None = None) -> dict[str, Any]:  # fmt: skip
     """An Android Publisher review with its user comment and, if any, the developer's reply."""
@@ -352,6 +367,12 @@ def docs_sample() -> FakeDeveloper:
              "Review Last Update Date and Time": "2026-01-05T10:00:00Z",
              "Review Last Update Millis Since Epoch": _ms("2026-01-05T10:00:00+00:00"),
              "Star Rating": "5", "Review Title": "", "Review Text": "", "Review Link": ""},
+            # P14.27: rating-only lines (no text, no review id); the last one is edited in February's file,
+            # the two 2026-01-08 lines share submit time, device and language (an exact key collision)
+            rating_line(MAGIC_WEATHER, 4, "tr", "a52q", "2026-01-06T07:15:00+00:00"),
+            rating_line(MAGIC_WEATHER, 5, "en", "oriole", "2026-01-08T12:00:00+00:00"),
+            rating_line(MAGIC_WEATHER, 3, "en", "oriole", "2026-01-08T12:00:00+00:00"),
+            rating_line(MAGIC_WEATHER, 1, "en", "panther", "2026-01-30T22:00:00+00:00"),
         ])),
     )  # fmt: skip
     sales = csv_text(

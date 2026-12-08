@@ -163,8 +163,10 @@ streams:
     retention_window_days: null
     caveats: >-
       Monthly review files (reviews/) per app: every review with its star rating, text, app version,
-      device and developer reply. A review with text carries its review id in Review Link; rating-only
-      lines have none and stay in raw. Review text is untrusted free text. Feeds core.store_reviews.
+      device and developer reply. A review with text carries its review id in Review Link; a rating-only
+      line has none and is in core.store_reviews as review_kind rating_only under a MIA key from its
+      package, submit time, device and language. Review text is untrusted free text. Feeds
+      core.store_reviews.
       Google rewrites the current and the previous month's files daily; an object is downloaded again only
       when its GCS generation changed and its content (MD5) is new, and the newest generation replaces the
       older one in full (rows it no longer has drop out). Files are UTF-16 CSV mapped by header name; days

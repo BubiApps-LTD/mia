@@ -7,7 +7,8 @@
 -- valid_to the pulled_at at which the next winner replaced it ('infinity' while current; both NULL for a
 -- version that never won). The open versions are core.store_reviews; retracted_at as in
 -- mia.lake.replacement.resolve. project_id and other lookups (bindings, links) are today's, as in core.
--- Nothing is computed (U-01).
+-- Rating-only Google Play lines carry the MIA line key and review_kind of core (P14.27). Nothing is
+-- computed (U-01).
 WITH pulls AS (
     -- every published reviews pull; an unchanged pull ranks with its own time, its rows are data_pull_id's
     SELECT account_id, pull_id, data_pull_id, pulled_at
@@ -22,17 +23,20 @@ observed AS (
             CAST('infinity' AS TIMESTAMPTZ)
         ) AS valid_to,
         r.account_id, r.review_id, r.app_id, r.rating, r.title, r.body, r.reviewer_nickname, r.territory,
-        r.created_at, r.response_body, r.response_last_modified_at, r.response_state,
-        p.pulled_at, p.pull_id
+        r.created_at, r.source_date AS reported_day, r.source_tz AS reported_tz, r.response_body,
+        r.response_last_modified_at, r.response_state, p.pulled_at, p.pull_id
     FROM pulls AS p
     JOIN raw.app_store_connect__customer_reviews AS r
         ON r.account_id = p.account_id AND r.pull_id = p.data_pull_id
 ),
 asc_reviews AS (
     SELECT
-        'app_store_connect' AS source, account_id, review_id, app_id AS store_app_ref, rating, title, body,
-        reviewer_nickname, territory, CAST(NULL AS VARCHAR) AS reviewer_language,
+        'app_store_connect' AS source, account_id, review_id, 'review' AS review_kind, app_id AS store_app_ref,
+        rating, title, body, reviewer_nickname, territory, CAST(NULL AS VARCHAR) AS reviewer_language,
         CAST(NULL AS VARCHAR) AS app_version, created_at, CAST(NULL AS TIMESTAMPTZ) AS updated_at,
+        -- the day in Apple's reported offset; a file written before P14.27 has none, then the UTC day
+        coalesce(reported_day, CAST(timezone('UTC', created_at) AS DATE)) AS source_date,
+        CASE WHEN reported_day IS NULL THEN 'UTC' ELSE reported_tz END AS source_tz,
         response_body AS reply_body, response_last_modified_at AS reply_updated_at,
         response_state AS reply_state, pulled_at, pull_id, valid_from, valid_to
     FROM observed
@@ -44,7 +48,8 @@ play_api_pulls AS (
 ),
 play_api AS (
     SELECT
-        r.account_id, r.review_id, r.package_name, r.rating, CAST(NULL AS VARCHAR) AS title, r.text AS body,
+        r.account_id, r.review_id, 'review' AS review_kind, r.package_name, r.rating,
+        CAST(NULL AS VARCHAR) AS title, r.text AS body,
         r.author_name, r.reviewer_language, r.app_version_name AS app_version,
         CAST(NULL AS TIMESTAMPTZ) AS submitted_at, r.last_modified_at AS updated_at,
         r.reply_text, r.reply_last_modified_at, p.pulled_at, p.pull_id,
@@ -108,6 +113,8 @@ play_file_lines AS (
         b.account_id,
         b.package_name,
         b.fields_json,
+        b.object_name,
+        b.line_number,
         w.pulled_at,
         w.pull_id,
         -- a file line is available while its object generation is the one core reads
@@ -115,7 +122,7 @@ play_file_lines AS (
         w.valid_to AS avail_to,
         nullif(
             regexp_extract(json_extract_string(b.fields_json, '$."Review Link"'), '(?i)reviewid=([^&#]+)', 1), ''
-        ) AS review_id,
+        ) AS link_review_id,
         CAST(nullif(json_extract_string(b.fields_json, '$."Review Submit Millis Since Epoch"'), '') AS BIGINT)
             AS submitted_ms,
         CAST(nullif(json_extract_string(b.fields_json, '$."Review Last Update Millis Since Epoch"'), '') AS BIGINT)
@@ -126,9 +133,33 @@ play_file_lines AS (
     JOIN raw.google_play__bucket_reviews AS b
         ON b.account_id = w.account_id AND b.pull_id = w.data_pull_id AND b.object_name = w.object_name
 ),
+play_file_keyed AS (
+    -- a rating-only line's MIA key from source-reported fields (as core); NULL without package or submit time
+    SELECT
+        *,
+        'gp-rating:' || package_name || ':' || CAST(submitted_ms AS VARCHAR) || ':'
+            || coalesce(nullif(json_extract_string(fields_json, '$."Device"'), ''), '') || ':'
+            || coalesce(nullif(json_extract_string(fields_json, '$."Reviewer Language"'), ''), '') AS line_key
+    FROM play_file_lines
+),
+play_file_ided AS (
+    SELECT
+        *,
+        CASE
+            WHEN link_review_id IS NOT NULL THEN link_review_id
+            WHEN row_number() OVER (
+                PARTITION BY account_id, pull_id, object_name, link_review_id IS NULL, line_key ORDER BY line_number
+            ) = 1 THEN line_key
+            ELSE line_key || '#' || CAST(row_number() OVER (
+                PARTITION BY account_id, pull_id, object_name, link_review_id IS NULL, line_key ORDER BY line_number
+            ) AS VARCHAR)
+        END AS review_id,
+        CASE WHEN link_review_id IS NULL THEN 'rating_only' ELSE 'review' END AS review_kind
+    FROM play_file_keyed
+),
 play_file AS (
     SELECT
-        account_id, review_id, package_name,
+        account_id, review_id, review_kind, package_name,
         CAST(nullif(json_extract_string(fields_json, '$."Star Rating"'), '') AS BIGINT) AS rating,
         nullif(json_extract_string(fields_json, '$."Review Title"'), '') AS title,
         nullif(json_extract_string(fields_json, '$."Review Text"'), '') AS body,
@@ -140,7 +171,7 @@ play_file AS (
         nullif(json_extract_string(fields_json, '$."Developer Reply Text"'), '') AS reply_text,
         to_timestamp(reply_ms / 1000) AS reply_last_modified_at,
         pulled_at, pull_id, avail_from, avail_to
-    FROM play_file_lines
+    FROM play_file_ided
     WHERE review_id IS NOT NULL
 ),
 play_observed AS (
@@ -209,8 +240,8 @@ play_intervals AS (
 play_reviews AS (
     -- reviewer_nickname and created_at come from whichever observation core reads reports them (today's)
     SELECT
-        'google_play' AS source, o.account_id, o.review_id, o.package_name AS store_app_ref, o.rating, o.title,
-        o.body,
+        'google_play' AS source, o.account_id, o.review_id, o.review_kind, o.package_name AS store_app_ref,
+        o.rating, o.title, o.body,
         max(o.author_name) FILTER (WHERE o.avail_to = CAST('infinity' AS TIMESTAMPTZ)) OVER (
             PARTITION BY o.account_id, o.review_id
         ) AS reviewer_nickname,
@@ -218,7 +249,10 @@ play_reviews AS (
         min(o.submitted_at) FILTER (WHERE o.avail_to = CAST('infinity' AS TIMESTAMPTZ)) OVER (
             PARTITION BY o.account_id, o.review_id
         ) AS created_at,
-        o.updated_at, o.reply_text AS reply_body, o.reply_last_modified_at AS reply_updated_at,
+        o.updated_at,
+        -- the UTC day of this version's last update (as core)
+        CAST(timezone('UTC', coalesce(o.updated_at, o.submitted_at)) AS DATE) AS source_date, 'UTC' AS source_tz,
+        o.reply_text AS reply_body, o.reply_last_modified_at AS reply_updated_at,
         CAST(NULL AS VARCHAR) AS reply_state, o.pulled_at, o.pull_id, i.valid_from, i.valid_to
     FROM play_ranked AS o
     LEFT JOIN play_intervals AS i ON i.observation_id = o.observation_id
@@ -242,6 +276,7 @@ versioned AS (
         o.source AS source,
         o.account_id AS account_id,
         o.review_id AS review_id,
+        o.review_kind AS review_kind,
         o.store_app_ref AS store_app_ref,
         o.rating AS rating,
         o.title AS title,
@@ -252,6 +287,8 @@ versioned AS (
         o.app_version AS app_version,
         o.created_at AS created_at,
         o.updated_at AS updated_at,
+        o.source_date AS source_date,
+        o.source_tz AS source_tz,
         o.reply_body AS reply_body,
         o.reply_updated_at AS reply_updated_at,
         o.reply_state AS reply_state,
@@ -285,9 +322,9 @@ retracted AS (
             greatest(coalesce(k.key_left_core_at, k.pulled_at), k.pulled_at)
         ) OVER (
             PARTITION BY
-            k.source, k.account_id, k.review_id, k.store_app_ref, k.rating, k.title, k.body,
+            k.source, k.account_id, k.review_id, k.review_kind, k.store_app_ref, k.rating, k.title, k.body,
             k.reviewer_nickname, k.territory, k.reviewer_language, k.app_version, k.created_at,
-            k.updated_at, k.reply_body, k.reply_updated_at, k.reply_state, k.project_id
+            k.updated_at, k.source_date, k.source_tz, k.reply_body, k.reply_updated_at, k.reply_state, k.project_id
         ) END AS retracted_at
     FROM keyed AS k
 )
@@ -295,6 +332,7 @@ SELECT
     r.source AS source,
     r.account_id AS account_id,
     r.review_id AS review_id,
+    r.review_kind AS review_kind,
     r.store_app_ref AS store_app_ref,
     r.rating AS rating,
     r.title AS title,
@@ -305,6 +343,8 @@ SELECT
     r.app_version AS app_version,
     r.created_at AS created_at,
     r.updated_at AS updated_at,
+    r.source_date AS source_date,
+    r.source_tz AS source_tz,
     r.reply_body AS reply_body,
     r.reply_updated_at AS reply_updated_at,
     r.reply_state AS reply_state,
@@ -316,4 +356,4 @@ SELECT
     r.retracted_at AS retracted_at
 FROM retracted AS r
 -- stored by (valid_to, source_date) so zone maps skip superseded versions for a recent as_of (ADR-0026)
-ORDER BY valid_to
+ORDER BY valid_to, source_date

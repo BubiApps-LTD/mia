@@ -18,8 +18,8 @@ pitfalls:
     and cast it with the type and format json_fields gives; catalog_describe with a project also lists keys seen in
     the newest pull that are not documented (documented: false).'
   columns: [fields_json]
-- text: A rating-only line has no Review Link (no review id) and stays in raw; core.store_reviews holds the lines with
-    one.
+- text: A rating-only line has no Review Link (no review id); core.store_reviews holds it as review_kind rating_only
+    under a MIA key built from Package Name, Review Submit Millis Since Epoch, Device and Reviewer Language.
   always: true
 - text: source_date is the line's own Date for daily files and the file month's first day for monthly files without a
     day column (sales, earnings, reviews); read the line's own date key for those.

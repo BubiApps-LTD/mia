@@ -126,6 +126,8 @@ grain: one row per review
 keys: [review_id]
 columns:
   - {name: review_id, description: The review.}
+  - {name: source_date, description: The day of the review in source_tz.}
+  - {name: source_tz, description: The time zone of source_date.}
   - {name: pull_id, description: %s}
 """
 
@@ -332,8 +334,41 @@ def test_deps_versions(root):
         'panel/pnpm-lock.yaml: ai is an LLM SDK (ADR-0007: no model in MIA)']
 
 
+EVENT_CATALOG = """table: core.%s
+description: Dated rows.
+grain: %s
+keys: [row_id]
+columns:
+  - {name: row_id, description: The row.}
+%s"""
+
+
+def test_catalog_check_requires_event_days(root):
+    """P14.27 (V-03): every core catalog whose grain names an event, a day or a review documents source_date and
+    source_tz; a source_date stated as a UTC day needs no source_tz; entity tables need neither."""
+    day = '  - {name: source_date, description: The day of the row in source_tz.}\n'
+    utc_day = '  - {name: source_date, description: The UTC day of occurred_at.}\n'
+    tz = '  - {name: source_tz, description: The time zone of source_date.}\n'
+    cases = {
+        'one row per store review (its newest observation)': ('', 'core.store_reviews has no source_date'),
+        'one row per revenue provider event': ('', 'core.revenue_events has no source_date'),
+        'one row per app, source day and country': (day, 'core.daily_rows has no source_tz'),
+    }
+    for name, (grain, (columns, needle)) in zip(('store_reviews', 'revenue_events', 'daily_rows'), cases.items()):
+        cat = 'warehouse/catalog/core/%s.yaml' % name
+        write(root, cat, EVENT_CATALOG % (name, grain, columns))
+        hits = catalog_check.check(root)
+        assert any(needle in h for h in hits), (needle, hits)
+        write(root, cat, EVENT_CATALOG % (name, grain, (utc_day if name == 'revenue_events' else day + tz)))
+        assert catalog_check.check(root) == [], catalog_check.check(root)
+    write(root, 'warehouse/catalog/core/customers.yaml',
+          EVENT_CATALOG % ('customers', 'one row per provider customer', ''))
+    assert catalog_check.check(root) == [], catalog_check.check(root)
+
+
 def main():
-    for test in (test_catalog, test_catalog_check_requires_pull_id_lineage, test_instructions, test_deprecations,
+    for test in (test_catalog, test_catalog_check_requires_pull_id_lineage, test_catalog_check_requires_event_days,
+                 test_instructions, test_deprecations,
                  test_deps_licenses, test_deps_locks,
                  test_deps_versions):
         with tempfile.TemporaryDirectory() as root:

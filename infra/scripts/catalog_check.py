@@ -34,6 +34,8 @@ tables (`core.apps`).
 Every core, hist or link catalog with a `pull_id` column (P14.23, V-08) ends that column's description with
 `PULL_ID_LINEAGE` and lists `PULL_ID_RECIPE` for its table: the pull_id names the winning pull, and when that
 pull is unchanged its raw rows carry meta.pulls.same_as.
+Every core catalog whose grain names an event, a day or a review (P14.27, V-03) documents source_date and
+source_tz (`day_problems`); a source_date described as a UTC day needs no source_tz.
 Every join recipe (P7.07, U-01, V-07) names keys only:
   - every `<layer>.<table>[.<column>]` it names (layer core, hist, link or meta) is a documented table and
     column, and it names its own table;
@@ -230,6 +232,25 @@ def lineage_problems(table, cols, recipes):
     return out
 
 
+EVENT_GRAIN = re.compile(r'\b(?:events?|days?|daily|reviews?)\b', re.I)
+"""A core grain naming one of these words is an event or day table (P14.27, V-03)."""
+UTC_DAY = re.compile(r'\bUTC day\b', re.I)
+
+
+def day_problems(table, cols, grain):
+    """V-03 (P14.27): a core catalog whose grain names an event, a day or a review documents source_date and
+    source_tz; a source_date whose description states a UTC day needs no source_tz. Entity tables (customers,
+    subscriptions) name none of these words and need neither."""
+    if not table.startswith('core.') or not EVENT_GRAIN.search(str(grain or '')):
+        return []
+    specs = {n.lower(): spec for n, spec in cols}
+    if 'source_date' not in specs:
+        return [f'{table} has no source_date: its grain names an event, a day or a review (V-03)']
+    if 'source_tz' not in specs and not UTC_DAY.search(str(specs['source_date'].get('description') or '')):
+        return [f'{table} has no source_tz and its source_date is not stated as a UTC day (V-03)']
+    return []
+
+
 def column_attribute_problems(spec):
     """Unknown keys and values outside the closed sets of one column's documentation properties."""
     out = [f'unknown key `{k}`' for k in sorted(set(spec) - COLUMN_KEYS)]
@@ -384,6 +405,7 @@ def check(root):
                 problems.append(f'{rel}: key `{k}` is not a documented column of {table}')
         problems += [f'{rel}: {p}' for p in pitfall_problems(table, data.get('pitfalls'), set(names))]
         problems += [f'{rel}: {p}' for p in lineage_problems(table, cols, data.get('join_recipes'))]
+        problems += [f'{rel}: {p}' for p in day_problems(table, cols, data.get('grain'))]
 
     problems += source_problems(root, catalog)
     documented = {t: {n.lower() for n, _ in catalog_columns(d)} for t, (_r, d) in catalog.items()}
