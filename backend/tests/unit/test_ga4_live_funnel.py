@@ -305,17 +305,25 @@ async def test_a_slow_publish_returns_a_handle_within_the_wait_and_the_answer_la
 
 
 async def _two_calls_of_one_definition(
-    site: Site, wait: float, monkeypatch: pytest.MonkeyPatch
+    site: Site,
+    wait: float,
+    monkeypatch: pytest.MonkeyPatch,
+    published: threading.Semaphore | None = None,
 ) -> tuple[list[Any], list[str]]:
     """Two concurrent runs of TOTALS whose publish starts only once both pulls are in the lake.
 
     Each call asks for its publish right after its pull is written, so the second such request is the
-    deterministic signal that both pulls are in the lake (no polling with a fixed sleep)."""
+    deterministic signal that both pulls are in the lake (no polling with a fixed sleep). ``published``,
+    when given, gets one permit per finished publish."""
     release = threading.Event()
 
     def held_publish(engine: Engine) -> int:
         assert release.wait(120)
-        return refresh_warehouse(site.folder, engine)
+        try:
+            return refresh_warehouse(site.folder, engine)
+        finally:
+            if published is not None:
+                published.release()
 
     service = site.service(held_publish, wait=wait)
     both_pulled = asyncio.Event()
@@ -357,14 +365,20 @@ async def test_a_pending_handle_stays_readable_when_a_newer_pull_of_its_definiti
 ) -> None:
     # Review r1 regression: core.ga4_report_rows keeps only the newest pull of a definition and range, so the
     # older handle's read_sql gave zero rows after publication although both pulls were published
-    results, pulls = await _two_calls_of_one_definition(site, 0.2, monkeypatch)
+    published = threading.Semaphore(0)  # one permit per finished publish: the test syncs on it, not on time
+    results, pulls = await _two_calls_of_one_definition(site, 0.2, monkeypatch, published)
     handles = [r.structured()["error"] for r in results]
     assert sorted(h["pull_id"] for h in handles) == pulls
-    for _ in range(300):
-        counts = [len(site.reader.query(CALLER, PROJECT, h["read_sql"]).rows) for h in handles]
-        if counts == [h["row_count"] for h in handles]:
+
+    def landed() -> bool:
+        return all(
+            len(site.reader.query(CALLER, PROJECT, h["read_sql"]).rows) == h["row_count"] for h in handles
+        )
+
+    for _ in range(2):  # the publishes go on after the calls returned: one shared, or one per pull
+        assert await asyncio.to_thread(published.acquire, True, 300)
+        if landed():
             break
-        await asyncio.sleep(0.1)
     for h in handles:
         assert h["row_count"] > 0
         assert len(site.reader.query(CALLER, PROJECT, h["read_sql"]).rows) == h["row_count"]
