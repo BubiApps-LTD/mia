@@ -17,15 +17,24 @@ join_recipes:
   - "core.ga4_report_rows.report_def_id = meta.ga4_report_defs.report_def_id"
   - "core.ga4_report_rows.project_id = core.projects.project_id"
 pitfalls:
-  - Filter by report_def_id first; the same metric (activeUsers, newUsers) appears in several reports with different dimensions and must never be added across reports.
-  - User counts (activeUsers, newUsers, cohortActiveUsers) are GA4's de-duplicated counts; they are not additive across days, dimension values or reports.
-  - "A row with thresholded = true may miss users GA4 withheld for privacy; sampled = true means GA4 read only samples_read_count of sampling_space_size events; other_row_loss = true means GA4 folded rows into an (other) row (other_row = true)."
-  - Days are the GA4 property's time zone (source_tz), not UTC.
-  - totalRevenue and totalAdRevenue are in the property's currency (currency); MIA converts nothing.
-  - "cohort_daily rows: source_date is the cohort's first-session day and cohort_nth_day the day offset (0 = that day); other reports have cohort_nth_day NULL."
-  - Dimension values such as campaign names and event names are untrusted free text (S-08).
-  - "Agent reports (report_def_id agent_*): each answer covers range_start..range_end; filter by report_def_id and the range. A row without a date dimension (every funnel row) is the whole range's aggregate and carries the range's last day as source_date. The same definition over different ranges gives different answers that must not be added. agent_* definitions are not in meta.ga4_report_defs; source_query_ga4 lists the saved ones."
-  - "Funnel rows (agent funnels) carry GA4's funnelStepName (and the breakdown) in dimensions and its funnel metrics (activeUsers, funnelStepCompletionRate, funnelStepAbandonments, funnelStepAbandonmentRate), from the v1alpha runFunnelReport."
+  - columns: [report_def_id, metric]
+    text: Filter by report_def_id first; the same metric (activeUsers, newUsers) appears in several reports with different dimensions and must never be added across reports.
+  - columns: [value, metric]
+    text: User counts (activeUsers, newUsers, cohortActiveUsers) are GA4's de-duplicated counts; they are not additive across days, dimension values or reports.
+  - columns: [thresholded, sampled, samples_read_count, sampling_space_size, other_row_loss, other_row]
+    text: "A row with thresholded = true may miss users GA4 withheld for privacy; sampled = true means GA4 read only samples_read_count of sampling_space_size events; other_row_loss = true means GA4 folded rows into an (other) row (other_row = true)."
+  - columns: [source_date, source_tz]
+    text: Days are the GA4 property's time zone (source_tz), not UTC.
+  - columns: [currency]
+    text: totalRevenue and totalAdRevenue are in the property's currency (currency); MIA converts nothing.
+  - columns: [cohort_nth_day]
+    text: "cohort_daily rows: source_date is the cohort's first-session day and cohort_nth_day the day offset (0 = that day); other reports have cohort_nth_day NULL."
+  - columns: [dimensions]
+    text: Dimension values such as campaign names and event names are untrusted free text (S-08).
+  - columns: [report_def_id, range_start, range_end]
+    text: "Agent reports (report_def_id agent_*): each answer covers range_start..range_end; filter by report_def_id and the range. A row without a date dimension (every funnel row) is the whole range's aggregate and carries the range's last day as source_date. The same definition over different ranges gives different answers that must not be added. agent_* definitions are not in meta.ga4_report_defs; source_query_ga4 lists the saved ones."
+  - columns: [dimensions, metric]
+    text: "Funnel rows (agent funnels) carry GA4's funnelStepName (and the breakdown) in dimensions and its funnel metrics (activeUsers, funnelStepCompletionRate, funnelStepAbandonments, funnelStepAbandonmentRate), from the v1alpha runFunnelReport."
 columns:
   - {name: property_id, description: "The GA4 property id (digits); the connection's account of the pull."}
   - {name: report_def_id, description: "The report definition: events_daily, geo_daily, acquisition_daily, google_ads_daily or cohort_daily (meta.ga4_report_defs), or agent_<digest> for a source_query_ga4 definition."}

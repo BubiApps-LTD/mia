@@ -12,12 +12,18 @@ join_recipes:
   - "core.ad_perf_campaign_country_daily.platform = link.campaign_app.platform AND core.ad_perf_campaign_country_daily.campaign_id = link.campaign_app.campaign_id"
   - "core.ad_perf_campaign_country_daily.source_date = core.fx_rates.source_date AND core.ad_perf_campaign_country_daily.currency = core.fx_rates.quote"
 pitfalls:
-  - source_date is the day in the ad account's time zone (source_tz), which differs between accounts and from store days.
-  - Spend is in the account currency; accounts use different currencies and MIA converts nothing.
-  - installs_reported is the network's attribution claim; networks claim overlapping installs, so claims of different networks or campaigns do not add up to store installs.
-  - Apple Ads leaves installs_reported NULL below its privacy threshold.
-  - "meta_ads installs_reported is Meta's mobile_app_install count under the ad account's attribution setting; Meta's \"unknown\" country is a NULL country."
-  - A restatement replaces the whole account day; rows that disappeared from the source are not here.
+  - columns: [source_date, source_tz]
+    text: source_date is the day in the ad account's time zone (source_tz), which differs between accounts and from store days.
+  - columns: [spend, currency]
+    text: Spend is in the account currency; accounts use different currencies and MIA converts nothing.
+  - columns: [installs_reported]
+    text: installs_reported is the network's attribution claim; networks claim overlapping installs, so claims of different networks or campaigns do not add up to store installs.
+  - columns: [installs_reported]
+    text: Apple Ads leaves installs_reported NULL below its privacy threshold.
+  - columns: [installs_reported, country]
+    text: "meta_ads installs_reported is Meta's mobile_app_install count under the ad account's attribution setting; Meta's \"unknown\" country is a NULL country."
+  - always: true
+    text: A restatement replaces the whole account day; rows that disappeared from the source are not here.
 restatement_window: 28 days
 columns:
   - {name: platform, description: "Connector id of the ad network, e.g. meta_ads."}

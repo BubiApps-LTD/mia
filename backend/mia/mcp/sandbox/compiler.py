@@ -56,6 +56,11 @@ A filtered view alone is not a security boundary, so every agent query is compil
 
 The result is the regenerated text of the rewritten tree (``Compiled.sql``); the worker never sees the
 agent's own text. ``Compiled.relations`` lists the logical relations the query touches (provenance, P3.06).
+``Compiled.referenced`` names the columns the query references per relation, ``Compiled.aggregates`` the
+``sum``/``avg`` applied to a relation's column and ``Compiled.outer_limit`` the literal LIMIT of the outermost
+query (P14.22): the read tools quote only the caveats of referenced columns, quote the catalog's additivity
+of a summed column and note when the statement's own LIMIT was reached. They are read from the agent's tree
+before the rewrite and only steer documentation; they never widen or narrow access.
 
 A name the generation does not hold is refused with an actionable text (P14.07): a relation the catalog
 documents but the build left out names its ``not_built_reason`` and the generation; any other name says it
@@ -316,6 +321,20 @@ class Compiled:
     aliases: tuple[tuple[str, str], ...] = ()
     """(alias of a rewritten subquery, logical relation): a DuckDB binder error names the alias as a 'Values
     list', which ``binder_message`` maps back to the relation (P14.21)."""
+    referenced: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    """(relation, the columns the query references, sorted), one entry per touched relation (P14.22). A
+    reference whose relation is not certain counts for every touched relation that has the column; ``*`` in
+    a select list references every column of its relations; ``count(*)`` references none."""
+    aggregates: tuple[tuple[str, str, str], ...] = ()
+    """(``sum`` or ``avg``, relation, column) per column summed or averaged, also as a window (P14.22)."""
+    outer_limit: int | None = None
+    """The literal LIMIT of the statement's outermost query; None without one (P14.22)."""
+
+    def columns_of(self) -> dict[str, frozenset[str]]:
+        """``referenced`` as a mapping, every touched relation included."""
+        out = {r: frozenset[str]() for r in self.relations}
+        out.update({r: frozenset(cols) for r, cols in self.referenced})
+        return out
 
     def binder_message(self, message: str) -> str:
         """``message`` with each ``Values list "<alias>"`` of a rewritten relation named by its relation."""
@@ -390,6 +409,8 @@ def compile_query(
         tree = exp.select("*").from_(tree)
     _check_functions(tree)
     _check_columns(tree, relations)
+    referenced, aggregates = _usage(tree, relations)
+    outer_limit = _outer_limit(tree) if checked.kind in {"SELECT", "WITH"} else None
     touched, hashed, aliases = _rewrite_relations(
         tree, scope, relations, policy or Policy(), instant, lake_accounts
     )
@@ -398,7 +419,16 @@ def compile_query(
     body = tree.sql(dialect=DIALECT, comments=False)
     sql_text = f"{head} {body}" if head else body
     return Compiled(
-        checked.kind, sql_text, scope, tuple(sorted(touched)), hashed, instant, tuple(sorted(aliases.items()))
+        checked.kind,
+        sql_text,
+        scope,
+        tuple(sorted(touched)),
+        hashed,
+        instant,
+        tuple(sorted(aliases.items())),
+        tuple((r, tuple(sorted(cols))) for r, cols in sorted(referenced.items()) if r in touched),
+        tuple(sorted(a for a in aggregates if a[1] in touched)),
+        outer_limit,
     )
 
 
@@ -526,6 +556,63 @@ def _check_columns(tree: exp.Expr, relations: Relations) -> None:
             known = {c.lower() for c in _visible_columns(relation, relations)}
             if column.name.lower() not in known:
                 raise unknown_column(relation, column.name, relations)
+
+
+# --- column usage (P14.22) --------------------------------------------------------------------------------
+
+_SUMS: Final[Mapping[type[exp.Expr], str]] = {exp.Sum: "sum", exp.Avg: "avg"}
+
+
+def _usage(tree: exp.Expr, relations: Relations) -> tuple[dict[str, set[str]], set[tuple[str, str, str]]]:
+    """The columns ``tree`` references per logical relation and the (function, relation, column) of each
+    column a ``sum``/``avg`` applies to. Lenient: a reference whose relation is not certain counts for every
+    relation of the statement that has the column. Never raises; the result only steers documentation."""
+    referenced: dict[str, set[str]] = {}
+    aggregates: set[tuple[str, str, str]] = set()
+    try:
+        logical = {r for t in tree.find_all(exp.Table) if (r := _logical(t, relations)) is not None}
+        columns = {r: {c.lower() for c in relations.columns.get(r, ())} for r in logical}
+        owners: dict[int, list[str]] = {}
+        for scope in traverse_scope(tree):
+            if not isinstance(scope.expression, exp.Select):
+                continue
+            if any(_is_star(s) for s in scope.expression.selects):
+                for source in scope.sources.values():
+                    relation = _logical(source, relations)
+                    if relation is not None:
+                        referenced.setdefault(relation, set()).update(columns.get(relation, ()))
+            for column in scope.columns:
+                if not isinstance(column, exp.Column) or isinstance(column.this, exp.Star):
+                    continue
+                owner = _owner(column, scope, relations)
+                name = column.name.lower()
+                found = [owner] if owner is not None else [r for r in sorted(logical) if name in columns[r]]
+                owners[id(column)] = found
+                for relation in found:
+                    referenced.setdefault(relation, set()).add(name)
+        for kind, function in _SUMS.items():
+            for node in tree.find_all(kind):
+                for column in node.this.find_all(exp.Column) if node.this is not None else ():
+                    if column.find_ancestor(exp.Predicate, kind) is not node:
+                        continue  # a column inside a condition (sum(CASE WHEN x > 0 ...)) is not summed
+                    for relation in owners.get(id(column), ()):
+                        aggregates.add((function, relation, column.name.lower()))
+    except (SqlglotError, ValueError, KeyError, AttributeError):
+        return referenced, aggregates
+    return referenced, aggregates
+
+
+def _is_star(node: exp.Expr) -> bool:
+    return isinstance(node, exp.Star) or (isinstance(node, exp.Column) and isinstance(node.this, exp.Star))
+
+
+def _outer_limit(tree: exp.Expr) -> int | None:
+    """The literal ``LIMIT n`` of the outermost query (a set operation's own LIMIT included)."""
+    limit = tree.args.get("limit")
+    value = limit.expression if isinstance(limit, exp.Limit) else None
+    if isinstance(value, exp.Literal) and value.is_int:
+        return int(value.this)
+    return None
 
 
 # --- relations -------------------------------------------------------------------------------------------

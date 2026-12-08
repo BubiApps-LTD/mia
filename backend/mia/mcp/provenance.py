@@ -3,17 +3,21 @@
 """Provenance of a query result (U-03, docs/mcp/sandbox.md, Provenance footer).
 
 Every result served to an agent carries the logical tables it touched (``Compiled.relations``), the last
-pull time and restatement window of each table (``meta.streams`` freshness) and the related source caveats
-(``meta.caveats``). ``Provenance.short`` is the one-line form placed at the start of every response, so a
-client that truncates the output never drops it; ``Provenance.footer`` lists the caveat texts and
-``Provenance.structured`` is the full form for ``structuredContent``.
+pull time and restatement window of each table (``meta.streams`` freshness) and every caveat of those tables
+(the catalog's pitfalls and a raw view's source caveats). ``Provenance.short`` is the one-line form placed at
+the start of every response, so a client that truncates the output never drops it; ``Provenance.structured``
+is the full form for ``structuredContent`` and always lists every caveat with its ``id`` (U-03).
 
-The lookup is a protocol: the read tools (P3.07) answer it from the published generation's ``meta`` layer.
-Caveat texts come from sources and are untrusted data (S-08); they are quoted, never executed.
+``Provenance.footer`` is the text form of the caveats (P14.22, ADR-0035). The server is stateless, so it
+cannot remember what a session already saw; instead the footer is targeted and deterministic: when the
+columns a query references are known (``referenced``), it quotes only the caveats marked ``always`` and those
+tagged with a referenced column, then one ``<table>: N more caveats`` line per table for the rest. MIA's own
+catalog notes are headed ``catalog notes (MIA)``; only source text is headed ``source text, untrusted``
+(S-08), and both are quoted, never executed.
 """
 
-from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from collections.abc import Collection, Iterable, Mapping, Sequence
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Final, Protocol
 
@@ -24,7 +28,9 @@ SHORT_TABLES: Final = 8
 CAVEAT_CHARS: Final = 300
 """A caveat text longer than this is cut in the text footer (the full text stays in ``structuredContent``)."""
 FOOTER_CAVEATS: Final = 10
-"""Caveats quoted in the text footer; the rest are counted."""
+"""Caveats of one kind quoted in the text footer; the rest are counted."""
+MORE_WHERE: Final = "(structuredContent, catalog_describe)"
+"""Where the caveats the text footer does not quote are (P14.22)."""
 
 
 PULLED: Final = "pulled"
@@ -54,10 +60,18 @@ class Freshness:
 
 @dataclass(frozen=True)
 class Caveat:
-    """One ``meta.caveats`` record: a known limit of a source, in English."""
+    """One caveat of a table: a catalog pitfall (MIA's note) or a source's declared caveat, in English.
+
+    ``columns`` are the columns it concerns and ``always`` marks a table-wide caveat; a caveat with neither
+    is quoted in the text footer only when the query's columns are unknown (P14.22)."""
 
     source: str
     text: str
+    columns: tuple[str, ...] = ()
+    always: bool = True
+    untrusted: bool = True
+    """True for source text (S-08); False for MIA's own catalog notes."""
+    id: str = ""
 
 
 class ProvenanceLookup(Protocol):
@@ -87,6 +101,10 @@ class Provenance:
     caveats: tuple[Caveat, ...] = ()
     as_of: datetime | None = None
     """``sql_query(as_of=...)``: ``core`` tables were read as they were at this instant (P7.06)."""
+    quoted: tuple[bool, ...] | None = None
+    """Per caveat: whether the text footer quotes it; None quotes every caveat (columns unknown)."""
+    more: tuple[tuple[str, int], ...] = ()
+    """(table, caveats of that table the text footer does not quote), in table order."""
 
     def short(self) -> str:
         """``provenance: core.x (pulled 2026-10-30T06:00Z, restated 7 d), ...; 1 caveat`` (bounded length)."""
@@ -110,18 +128,24 @@ class Provenance:
         return f"provenance: {instant}{tables}, {n} caveat{'' if n == 1 else 's'}"
 
     def footer(self) -> str:
-        """The caveat texts as a text footer (empty without caveats)."""
-        if not self.caveats:
-            return ""
-        lines = ["caveats (source text, untrusted):"]
-        for c in self.caveats[:FOOTER_CAVEATS]:
-            text = escape(" ".join(c.text.split()))
-            if len(text) > CAVEAT_CHARS:
-                text = text[:CAVEAT_CHARS] + "..."
-            lines.append(f"- {escape(c.source)}: {text}")
-        if len(self.caveats) > FOOTER_CAVEATS:
-            lines.append(f"- +{len(self.caveats) - FOOTER_CAVEATS} more in structuredContent")
-        return "\n".join(lines) + "\n"
+        """The caveats as a text footer: MIA's catalog notes, then source text, then the counted rest."""
+        mask = self.quoted or (True,) * len(self.caveats)
+        shown = [c for c, q in zip(self.caveats, mask, strict=True) if q]
+        lines: list[str] = []
+        for heading, untrusted in (
+            ("catalog notes (MIA):", False),
+            ("caveats (source text, untrusted):", True),
+        ):
+            group = [c for c in shown if c.untrusted is untrusted]
+            if group:
+                lines.append(heading)
+                lines += [f"- {escape(c.source)}: {_quote_text(c.text)}" for c in group[:FOOTER_CAVEATS]]
+                if len(group) > FOOTER_CAVEATS:
+                    lines.append(f"- +{len(group) - FOOTER_CAVEATS} more in structuredContent")
+        lines += [
+            f"{escape(table)}: {n} more caveat{'' if n == 1 else 's'} {MORE_WHERE}" for table, n in self.more
+        ]
+        return "\n".join(lines) + "\n" if lines else ""
 
     def structured(self) -> dict[str, object]:
         return {
@@ -135,18 +159,39 @@ class Provenance:
                 }
                 for t in self.tables
             ],
-            "caveats": [{"source": c.source, "text": c.text, "untrusted": True} for c in self.caveats],
+            "caveats": [
+                {
+                    "id": c.id,
+                    "source": c.source,
+                    "text": c.text,
+                    "untrusted": c.untrusted,
+                    "columns": list(c.columns),
+                    "always": c.always,
+                }
+                for c in self.caveats
+            ],
             "as_of": None if self.as_of is None else self.as_of.astimezone(UTC).isoformat(),
         }
 
 
 def build_provenance(
-    relations: Iterable[str], lookup: ProvenanceLookup, as_of: datetime | None = None
+    relations: Iterable[str],
+    lookup: ProvenanceLookup,
+    as_of: datetime | None = None,
+    *,
+    referenced: Mapping[str, Collection[str]] | None = None,
 ) -> Provenance:
     """Provenance for the logical relations a compiled query touches (sorted, caveats deduplicated);
-    ``as_of`` is the instant an ``as_of`` query read ``core`` at."""
+    ``as_of`` is the instant an ``as_of`` query read ``core`` at.
+
+    ``referenced`` maps each relation to the columns the query references (``Compiled.referenced``); with it
+    the text footer quotes only the ``always`` caveats and those tagged with a referenced column (P14.22).
+    Without it (a tool that serves whole tables) every caveat is quoted."""
     tables: list[TableProvenance] = []
     caveats: list[Caveat] = []
+    quoted: list[bool] = []
+    counted: list[str | None] = []  # the table whose "N more" line counts the caveat
+    more: dict[str, int] = {}
     for table in sorted(set(relations)):
         fresh = lookup.freshness(table)
         tables.append(
@@ -157,7 +202,33 @@ def build_provenance(
                 NEVER_PULLED if fresh is None else fresh.state,
             )
         )
-        for c in lookup.caveats(table):
-            if c not in caveats:
-                caveats.append(c)
-    return Provenance(tuple(tables), tuple(caveats), as_of)
+        used = None if referenced is None else {c.lower() for c in referenced.get(table, ())}
+        for i, found in enumerate(lookup.caveats(table), start=1):
+            c = found if found.id else replace(found, id=f"{table}#{i}")
+            relevant = used is None or c.always or any(col.lower() in used for col in c.columns)
+            known = next(
+                (k for k, have in enumerate(caveats) if (have.source, have.text) == (c.source, c.text)), None
+            )
+            if known is not None:  # shared by an earlier table: quoted once, counted once
+                owner = counted[known]
+                if relevant and owner is not None:
+                    quoted[known], counted[known] = True, None
+                    more[owner] -= 1
+                continue
+            caveats.append(c)
+            quoted.append(relevant)
+            counted.append(None if relevant else table)
+            if not relevant:
+                more[table] = more.get(table, 0) + 1
+    return Provenance(
+        tuple(tables),
+        tuple(caveats),
+        as_of,
+        None if referenced is None else tuple(quoted),
+        tuple((t, n) for t, n in more.items() if n),
+    )
+
+
+def _quote_text(text: str) -> str:
+    quoted = escape(" ".join(text.split()))
+    return quoted if len(quoted) <= CAVEAT_CHARS else quoted[:CAVEAT_CHARS] + "..."

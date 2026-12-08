@@ -498,3 +498,27 @@ def test_publish_refuses_an_undocumented_raw_column() -> None:
     problems = " ".join(refused.value.problems)
     assert "raw.google_play__stats_installs.surprise is not documented" in problems
     assert "raw.google_play__stats_installs.object_name" not in problems
+
+
+def test_pitfalls_carry_columns_or_always_tags(tmp_path: Path) -> None:
+    """P14.22: a pitfall is a text or {text, columns} / {text, always}; tags survive by text."""
+    tagged = DAYS_CATALOG.replace(
+        "pitfalls: [Days restate for 28 days.]",
+        "pitfalls:\n  - Days restate for 28 days.\n  - {text: Values overlap., columns: [value]}\n"
+        "  - {text: Rows are campaigns., always: true}",
+    )
+    days = load_catalog(write_catalog(tmp_path / "ok", {"core/days.yaml": tagged}))["core.days"]
+    assert days.pitfalls == ("Days restate for 28 days.", "Values overlap.", "Rows are campaigns.")
+    assert days.tags_of("Days restate for 28 days.") == ()
+    assert days.tags_of("Values overlap.") == ("value",)
+    assert days.tags_of("Rows are campaigns.") == ("*",)
+    for bad, problem in (
+        ("{text: X., columns: [valu]}", "column `valu` is not a documented column"),
+        ("{text: X.}", "exactly one of `columns` or `always: true`"),
+        ("{text: X., always: true, columns: [value]}", "exactly one of"),
+        ("{text: X., always: yes please}", "always must be true or false"),
+        ("{txt: X., always: true}", "unknown key `txt`"),
+    ):
+        broken = DAYS_CATALOG.replace("[Days restate for 28 days.]", f"[{bad}]")
+        with pytest.raises(CatalogError, match=problem):
+            load_catalog(write_catalog(tmp_path / str(abs(hash(bad))), {"core/days.yaml": broken}))

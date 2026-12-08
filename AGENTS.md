@@ -16,7 +16,7 @@ Full text and enforcement: [docs/architecture/invariants.md](docs/architecture/i
 |---|---|---|---|
 | U-01 | No business metric, score, signal or forecast anywhere; source-computed values only raw with `vendor_computed` | `metrics:guard` | [0002](docs/architecture/adr/0002-mia-does-not-compute.md) |
 | U-02 | No ad-account write without a per-action approval in the panel; no approve/execute tool in MCP | `writes:guard` | — |
-| U-03 | Every result served to an agent carries provenance | `mcp:conformance` | — |
+| U-03 | Every result served to an agent carries provenance | `mcp:conformance` | [0042](docs/architecture/adr/0042-targeted-caveat-footer.md) |
 | U-04 | Raw data is never changed or deleted (retention/erasure excepted); core is rebuildable from raw | `warehouse:rebuild` | [0003](docs/architecture/adr/0003-duckdb-parquet-sqlite-storage.md) |
 | U-05 | No telemetry; every outbound call goes through the connector's domain allowlist | `egress:test` | — |
 | U-06 | One container, one data folder; no extra service | `verify:smoke` | [0004](docs/architecture/adr/0004-in-process-scheduler.md) |

@@ -295,7 +295,7 @@ infra/scripts/gate verify:smoke
 - [x] ⛓P14.18,P14.09 **P14.19 — Every raw view is documented.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1419). Kritik yol.
 - [x] ⛓P14.18 **P14.20 — Google Play console statistics and ratings in core.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1420). Kritik yol.
 - [x] ⛓P14.19 **P14.21 — catalog_list shows columns within budget; unknown columns get hints.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1421). Kritik yol.
-- [ ] ⛓P14.21 **P14.22 — Caveats once per relevant column; not-additive and own-LIMIT notes.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1422). Kritik yol.
+- [x] ⛓P14.21 **P14.22 — Caveats once per relevant column; not-additive and own-LIMIT notes.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1422). Kritik yol.
 - [ ] ⛓P14.11 **P14.23 — Correct pitfalls and a revenue path in the instructions.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1423). Kritik yol.
 - [ ] **P14.24 — GA4 agent report definitions, funnel schema and tool timeout.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1424). Kritik yol.
 - [ ] **P14.25 — GA4 events_daily carries totalUsers.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1425).

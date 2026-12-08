@@ -34,6 +34,7 @@ from typing import TYPE_CHECKING, Any, Final
 import yaml
 
 from mia.warehouse.catalog import (
+    ALWAYS,
     RAW,
     Catalog,
     CatalogColumn,
@@ -96,6 +97,9 @@ PROVENANCE: Final[Mapping[str, str]] = {
 }
 """The provenance and bookkeeping columns MIA adds or every pull of a kind has, described once."""
 
+RETIRED_PITFALL: Final = (
+    "No shipped connector declares this stream: its columns are not classified or explained."
+)
 RETIRED_DESCRIPTION: Final = (
     "Raw pull view of {stream}, a stream no shipped connector declares (retired since its pulls, or written"
     " by a test or an older version); kept as the audit trail (U-04), without a column catalog."
@@ -314,6 +318,7 @@ def _raw_entry(docs: RawDocs, view: str, file: Dataset | None) -> Dataset:
         pitfalls=(pitfall,) if pitfall else (),
         restatement_window=replacement_text(doc),
         path=f"connectors/{source}/connector.yaml",
+        pitfall_tags=((pitfall, (ALWAYS,)),) if pitfall else (),  # table-wide (P14.22)
     )
     if file is None:
         return generated
@@ -326,6 +331,7 @@ def _raw_entry(docs: RawDocs, view: str, file: Dataset | None) -> Dataset:
         sources=file.sources or generated.sources,
         pitfalls=pitfalls,
         restatement_window=file.restatement_window or generated.restatement_window,
+        pitfall_tags=file.pitfall_tags + generated.pitfall_tags,
     )
 
 
@@ -355,7 +361,8 @@ def _retired_entry(docs: RawDocs, view: str, physical: Sequence[str]) -> Dataset
         grain=f"one row per source record per published pull of {source}/{stream}",
         keys=tuple(k for k in ("account_id", "pull_id") if k in physical) or (columns[0].name,),
         columns=columns,
-        pitfalls=("No shipped connector declares this stream: its columns are not classified or explained.",),
+        pitfalls=(RETIRED_PITFALL,),
+        pitfall_tags=((RETIRED_PITFALL, (ALWAYS,)),),
         restatement_window="unknown: no shipped connector declares the stream's replacement rule",
         path="(no catalog file)",
     )

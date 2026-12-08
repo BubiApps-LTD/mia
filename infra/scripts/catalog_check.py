@@ -163,6 +163,41 @@ def _ident(tok):
     return value[1:-1].replace('""', '"').lower() if kind == 'quoted' else value.lower()
 
 
+PITFALL_KEYS = {'text', 'columns', 'always'}
+
+
+def pitfall_problems(table, pitfalls, documented):
+    """A pitfall is a text, or {text, columns: [documented columns]} or {text, always: true} (P14.22)."""
+    if pitfalls is None:
+        return []
+    if not isinstance(pitfalls, list):
+        return [f'pitfalls of {table} must be a list']
+    out = []
+    for i, entry in enumerate(pitfalls, start=1):
+        at = f'pitfall {i} of {table}'
+        if isinstance(entry, (str, int, float)):
+            continue
+        if not isinstance(entry, dict):
+            out.append(f'{at} must be a text or a mapping with text and columns or always')
+            continue
+        out += [f'{at}: unknown key `{k}`' for k in sorted(set(entry) - PITFALL_KEYS)]
+        if not str(entry.get('text') or '').strip():
+            out.append(f'{at} has no `text`')
+        cols, always = entry.get('columns'), entry.get('always', False)
+        if not isinstance(always, bool):
+            out.append(f'{at}: always must be true or false')
+        names_ok = isinstance(cols, list) and bool(cols) and all(isinstance(c, str) for c in cols)
+        if cols is not None and not names_ok:
+            out.append(f'{at}: columns must be a non-empty list of column names')
+            continue
+        if bool(always) == bool(cols):
+            out.append(f'{at} needs exactly one of `columns` or `always: true`')
+        for col in cols or ():
+            if documented and col.lower() not in documented:
+                out.append(f'{at}: column `{col}` is not a documented column of {table}')
+    return out
+
+
 def column_attribute_problems(spec):
     """Unknown keys and values outside the closed sets of one column's documentation properties."""
     out = [f'unknown key `{k}`' for k in sorted(set(spec) - COLUMN_KEYS)]
@@ -315,6 +350,7 @@ def check(root):
         for k in keys:
             if cols and k.lower() not in names:
                 problems.append(f'{rel}: key `{k}` is not a documented column of {table}')
+        problems += [f'{rel}: {p}' for p in pitfall_problems(table, data.get('pitfalls'), set(names))]
 
     problems += source_problems(root, catalog)
     documented = {t: {n.lower() for n, _ in catalog_columns(d)} for t, (_r, d) in catalog.items()}

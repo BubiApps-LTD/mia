@@ -3,8 +3,9 @@
 """Token budget and paging of query results (U-03, docs/mcp/sandbox.md, Limits).
 
 - ``render(result, budget)`` turns a result into one page: the short provenance first (truncation never
-  drops it), then a compact CSV table, then the paging note and the caveat footer. The page fits about
-  8,000 tokens by default and at most about 20,000 even when more is asked for; tokens are counted
+  drops it), the untrusted marker and the result's warnings (a sum over a not_additive column, P14.22), then
+  a compact CSV table, then the paging note, the statement's own LIMIT note and the caveat footer. The page
+  fits about 8,000 tokens by default and at most about 20,000 even when more is asked for; tokens are counted
   conservatively as one per three UTF-8 bytes. Rows that do not fit are paged with a ``query_id`` and a
   "filter or aggregate in SQL" warning. ``Page.structured`` holds the same page for ``structuredContent``
   (the text is not repeated as JSON).
@@ -43,6 +44,9 @@ CELL_CHARS: Final = 200
 """A cell longer than this is cut and marked with ``...`` (text and structured form alike)."""
 WARNING: Final = "more rows: call sql_page with this query_id, or filter/aggregate in SQL"
 SOURCE_LIMIT_NOTE: Final = "the query returned more rows than the worker keeps; filter/aggregate in SQL"
+OWN_LIMIT_NOTE: Final = "the statement's own LIMIT {n} was reached; more rows may match"
+"""A result of exactly the outermost LIMIT's rows may be cut by it (P14.22); ``complete`` keeps its paging
+meaning (every row of the result was served)."""
 _QID_BYTES: Final = 16
 _TAIL_RESERVE: Final = 200  # bytes for the rows line, warning and query_id line
 
@@ -85,6 +89,10 @@ class QueryResult:
     provenance: str
     detail: Provenance | None = None
     source_truncated: bool = False  # the worker stopped at its row cap
+    warnings: tuple[str, ...] = ()
+    """Documentation the query's use of a column calls for, e.g. a sum over a not_additive column (P14.22)."""
+    outer_limit: int | None = None
+    """The literal LIMIT of the statement's outermost query (``Compiled.outer_limit``)."""
 
     @classmethod
     def of(
@@ -94,8 +102,18 @@ class QueryResult:
         provenance: Provenance,
         *,
         source_truncated: bool = False,
+        warnings: Sequence[str] = (),
+        outer_limit: int | None = None,
     ) -> "QueryResult":
-        return cls(tuple(columns), rows, provenance.short(), provenance, source_truncated)
+        return cls(
+            tuple(columns),
+            rows,
+            provenance.short(),
+            provenance,
+            source_truncated,
+            tuple(warnings),
+            outer_limit,
+        )
 
 
 @dataclass(frozen=True)
@@ -174,11 +192,18 @@ def render(
         raise ValueError("offset outside the result")
     detail: Provenance | None = getattr(result, "detail", None)
     source_truncated = bool(getattr(result, "source_truncated", False))
+    warnings = [str(w) for w in getattr(result, "warnings", ())]
+    outer_limit = getattr(result, "outer_limit", None)
+    limit_reached = (
+        outer_limit if outer_limit is not None and outer_limit > 0 and total == outer_limit else None
+    )
 
     untrusted = [result.columns[i] for i in text_columns(len(result.columns), rows)]
-    head = result.provenance + "\n" + marker_line(untrusted)
+    head = result.provenance + "\n" + marker_line(untrusted) + "".join(f"{escape(w)}\n" for w in warnings)
     footer = detail.footer() if detail is not None else ""
     note = SOURCE_LIMIT_NOTE + "\n" if source_truncated else ""
+    if limit_reached is not None:
+        note += OWN_LIMIT_NOTE.format(n=limit_reached) + "\n"
     fixed = len((head + footer + note).encode("utf-8")) + _TAIL_RESERVE
     if fixed > limit_bytes:  # an oversized footer gives way; the provenance line never does
         footer = _clip(footer, max(0, limit_bytes - len((head + note).encode("utf-8")) - _TAIL_RESERVE))
@@ -220,6 +245,8 @@ def render(
         "complete": not more and not source_truncated,
         "query_id": next_id,
         "warning": WARNING if more else (SOURCE_LIMIT_NOTE if source_truncated else None),
+        "warnings": warnings,
+        "limit_reached": limit_reached,
     }
     return Page(text, shown, next_id, offset, structured)
 

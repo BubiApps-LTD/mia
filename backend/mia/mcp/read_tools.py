@@ -484,6 +484,16 @@ class ResultPage(BaseModel):
     complete: bool
     query_id: str | None = Field(description="Pass to sql_page for the next page; null when complete.")
     warning: str | None
+    warnings: list[str] = Field(
+        default_factory=list,
+        description="Catalog documentation the query's use of a column calls for, e.g. a sum or average over "
+        "a column the catalog marks not_additive or overlaps_with (quoted, never computed).",
+    )
+    limit_reached: int | None = Field(
+        default=None,
+        description="The statement's own outermost LIMIT when the result has exactly that many rows: more "
+        "rows may match. complete only says every row of the result was served.",
+    )
 
 
 # --- registration -----------------------------------------------------------------------------------------

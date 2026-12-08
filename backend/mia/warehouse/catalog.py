@@ -11,7 +11,8 @@ path with a ``table:`` key), the same resolution as ``catalog:check``::
     keys: [campaign_id, source_date]
     sources: [meta_ads/insights]          # optional
     join_recipes: ["..."]                 # optional: which keys join which tables, never a formula
-    pitfalls: ["..."]                     # optional
+    pitfalls:                             # optional: a text, or {text, columns: [...]} / {text, always: true}
+      - "..."
     restatement_window: 28 days           # optional
     columns:
       - name: spend
@@ -21,6 +22,11 @@ path with a ``table:`` key), the same resolution as ``catalog:check``::
         additivity: sum_safe              # sum_safe | not_additive | overlaps_with:<column or table>
         pii_class: none                   # none | pseudonymous_id | ad_id | direct   (default none)
         mcp_exposure: show                # show | hash | hide   (default from pii_class)
+
+A pitfall may name the ``columns`` it concerns or be marked ``always`` (table-wide); ``sql_query``'s text
+footer quotes only those two kinds for the columns a query references and counts the rest (P14.22), while
+``meta.datasets.pitfall_tags`` (parallel to ``pitfalls``: ``*`` = always, ``a,b`` = columns, empty = untagged)
+keeps the tags for every reader.
 
 ``additivity`` is a documentation property and never a calculation (U-01). ``mcp_exposure`` defaults to
 ``hash`` for advertising IDs and direct identifiers and to ``show`` otherwise (S-10); a file may set it
@@ -106,6 +112,10 @@ COLUMN_KEYS: Final = frozenset(
 )
 JSON_COLUMN: Final = "fields_json"
 """The raw column holding a source line as JSON; its documented keys are ``meta.columns`` rows (P14.19)."""
+PITFALL_KEYS: Final = frozenset({"text", "columns", "always"})
+"""The keys of a tagged pitfall entry (P14.22)."""
+ALWAYS: Final = "*"
+"""The ``meta.datasets.pitfall_tags`` entry of a table-wide pitfall."""
 DATASETS: Final = "meta.datasets"
 COLUMNS: Final = "meta.columns"
 
@@ -117,7 +127,7 @@ _DDL: Final = (
     dataset VARCHAR NOT NULL, layer VARCHAR NOT NULL, description VARCHAR NOT NULL, grain VARCHAR NOT NULL,
     keys VARCHAR[] NOT NULL, sources VARCHAR[] NOT NULL, join_recipes VARCHAR[] NOT NULL,
     pitfalls VARCHAR[] NOT NULL, restatement_window VARCHAR, catalog_file VARCHAR NOT NULL,
-    built BOOLEAN NOT NULL, not_built_reason VARCHAR)""",
+    built BOOLEAN NOT NULL, not_built_reason VARCHAR, pitfall_tags VARCHAR[] NOT NULL)""",
     """CREATE OR REPLACE TABLE meta.columns (
     dataset VARCHAR NOT NULL, column_name VARCHAR NOT NULL, ordinal INTEGER NOT NULL, data_type VARCHAR,
     description VARCHAR NOT NULL, unit VARCHAR, example VARCHAR, vendor_computed BOOLEAN NOT NULL,
@@ -185,6 +195,12 @@ class Dataset:
     """The file it was loaded from, relative to the catalog folder."""
     json_fields: tuple[JsonField, ...] = ()
     """The documented ``fields_json`` keys of a raw view (P14.19)."""
+    pitfall_tags: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    """(pitfall text, its tags): ``("*",)`` = always, else the columns it concerns (P14.22). Keyed by text,
+    so a pitfall keeps its tags when an entry is merged or reordered; an absent text is untagged."""
+
+    def tags_of(self, pitfall: str) -> tuple[str, ...]:
+        return next((tags for text, tags in self.pitfall_tags if text == pitfall), ())
 
     @property
     def layer(self) -> str:
@@ -226,6 +242,60 @@ def _strings(value: Any, where: str, problems: list[str], *, comma: bool = False
         problems.append(f"{where} must be a list of strings")
         return ()
     return tuple(t for t in (_text(v) for v in value) if t)
+
+
+def _pitfalls(
+    table: str, value: Any, columns: set[str], where: str, problems: list[str]
+) -> tuple[tuple[str, ...], tuple[tuple[str, tuple[str, ...]], ...]]:
+    """The pitfall texts and the tags of the tagged ones (P14.22): an entry is a text, or a mapping with
+    ``text`` and either ``columns`` (documented columns of the table) or ``always: true``."""
+    if value is None:
+        return (), ()
+    if not isinstance(value, list):
+        problems.append(f"{where}: pitfalls must be a list")
+        return (), ()
+    texts: list[str] = []
+    tags: list[tuple[str, tuple[str, ...]]] = []
+    for i, entry in enumerate(value, start=1):
+        at = f"{where}: pitfall {i} of {table}"
+        if isinstance(entry, str | int | float):
+            if _text(entry):
+                texts.append(_text(entry))
+            continue
+        if not isinstance(entry, Mapping):
+            problems.append(f"{at} must be a text or a mapping with text and columns or always")
+            continue
+        for key in sorted(set(entry) - PITFALL_KEYS):
+            problems.append(f"{at}: unknown key `{key}`")
+        text = _text(entry.get("text"))
+        named = entry.get("columns")
+        always = entry.get("always", False)
+        if not text:
+            problems.append(f"{at} has no `text`")
+            continue
+        if not isinstance(always, bool):
+            problems.append(f"{at}: always must be true or false")
+            continue
+        if named is not None and (
+            not isinstance(named, list) or not named or not all(isinstance(c, str) for c in named)
+        ):
+            problems.append(f"{at}: columns must be a non-empty list of column names")
+            continue
+        cols = tuple(str(c).strip().lower() for c in named or ())
+        if always == bool(cols):
+            problems.append(f"{at} needs exactly one of `columns` or `always: true`")
+            continue
+        for col in cols:
+            if columns and col not in columns and not col.startswith(JSON_COLUMN + "."):
+                problems.append(f"{at}: column `{col}` is not a documented column of {table}")
+        texts.append(text)
+        tags.append((text, (ALWAYS,) if always else cols))
+    return tuple(texts), tuple(tags)
+
+
+def pitfall_tag(dataset: "Dataset", pitfall: str) -> str:
+    """The ``meta.datasets.pitfall_tags`` entry of ``pitfall``: ``*``, ``a,b`` or empty."""
+    return ",".join(dataset.tags_of(pitfall))
 
 
 def _table_name(rel: Path, data: Mapping[str, Any]) -> str:
@@ -375,7 +445,7 @@ def parse_dataset(rel: Path, data: Any) -> Dataset:
             problems.append(f"{where}: key `{key}` is not a documented column of {name}")
     sources = _strings(data.get("sources"), f"{where}: sources", problems)
     join_recipes = _strings(data.get("join_recipes"), f"{where}: join_recipes", problems)
-    pitfalls = _strings(data.get("pitfalls"), f"{where}: pitfalls", problems)
+    pitfalls, pitfall_tags = _pitfalls(name, data.get("pitfalls"), set(names), where, problems)
     json_fields = _json_fields(name, data.get("json_fields"), where, problems)
     if problems:
         raise CatalogError(problems)
@@ -391,6 +461,7 @@ def parse_dataset(rel: Path, data: Any) -> Dataset:
         restatement_window=_optional(data.get("restatement_window")),
         path=where,
         json_fields=json_fields,
+        pitfall_tags=pitfall_tags,
     )
 
 
@@ -509,7 +580,7 @@ def publish_catalog(
             raise CatalogError(problems)
         types = _schema(conn)
         conn.executemany(
-            "INSERT INTO meta.datasets VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO meta.datasets VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [
                 (
                     d.name,
@@ -524,6 +595,7 @@ def publish_catalog(
                     d.path,
                     d.name in types,
                     None if d.name in types else reasons.get(d.name, NOT_BUILT),
+                    [pitfall_tag(d, p) for p in d.pitfalls],
                 )
                 for d in catalog.datasets.values()
             ],

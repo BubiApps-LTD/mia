@@ -140,8 +140,9 @@ def _plant(warehouse: str) -> str:
         ).fetchone()
         assert row is not None, "the demo has no campaign for the project"
         con.execute(f"UPDATE {CAMPAIGNS} SET name = ? WHERE campaign_id = ?", [CAMPAIGN, row[0]])  # noqa: S608
-        con.execute(
-            "UPDATE meta.datasets SET pitfalls = list_append(pitfalls, ?) WHERE dataset = ?",
+        con.execute(  # a table-wide note (P14.22): the text footer quotes it for every query of the table
+            "UPDATE meta.datasets SET pitfalls = list_append(pitfalls, ?),"
+            " pitfall_tags = list_append(pitfall_tags, '*') WHERE dataset = ?",
             [CAVEAT, CAMPAIGNS],
         )
         return str(row[0])
@@ -515,8 +516,11 @@ async def test_source_text_in_a_query_result_is_marked_and_cannot_forge_lines(si
     caveat_lines = [ln for ln in lines if CAVEAT.split("\n")[0][:40] in ln]
     assert caveat_lines
     assert all(ln.startswith("- catalog ") for ln in caveat_lines)
-    planted = {"source": f"catalog {CAMPAIGNS}", "text": CAVEAT, "untrusted": True}
-    assert planted in data["provenance"]["caveats"]
+    # a catalog note is MIA's text (P14.22): labelled 'catalog notes (MIA)', still escaped and never executed
+    (planted,) = [c for c in data["provenance"]["caveats"] if c["text"] == CAVEAT]
+    assert planted["source"] == f"catalog {CAMPAIGNS}"
+    assert planted["untrusted"] is False
+    assert planted["always"] is True
 
 
 async def test_every_payload_is_escaped_in_a_page(site: dict[str, str]) -> None:

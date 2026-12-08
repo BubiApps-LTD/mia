@@ -2448,6 +2448,8 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
 | `complete` | boolean |  |
 | `query_id` | string | Pass to sql_page for the next page; null when complete. |
 | `warning` | string |  |
+| `warnings` | array of string | Catalog documentation the query's use of a column calls for, e.g. a sum or average over a column the catalog marks not_additive or overlaps_with (quoted, never computed). |
+| `limit_reached` | integer | The statement's own outermost LIMIT when the result has exactly that many rows: more rows may match. complete only says every row of the result was served. |
 
 <details>
 <summary>JSON schemas</summary>
@@ -2604,6 +2606,27 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
           }
         ],
         "title": "Warning"
+      },
+      "warnings": {
+        "description": "Catalog documentation the query's use of a column calls for, e.g. a sum or average over a column the catalog marks not_additive or overlaps_with (quoted, never computed).",
+        "items": {
+          "type": "string"
+        },
+        "title": "Warnings",
+        "type": "array"
+      },
+      "limit_reached": {
+        "anyOf": [
+          {
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "The statement's own outermost LIMIT when the result has exactly that many rows: more rows may match. complete only says every row of the result was served.",
+        "title": "Limit Reached"
       }
     },
     "required": [
@@ -5054,6 +5077,8 @@ Annotations: read-only yes, destructive no, idempotent no, open world yes.
 | `complete` | boolean |  |
 | `query_id` | string | Pass to sql_page for the next page; null when complete. |
 | `warning` | string |  |
+| `warnings` | array of string | Catalog documentation the query's use of a column calls for, e.g. a sum or average over a column the catalog marks not_additive or overlaps_with (quoted, never computed). |
+| `limit_reached` | integer | The statement's own outermost LIMIT when the result has exactly that many rows: more rows may match. complete only says every row of the result was served. |
 | `report` | Ga4RunInfo | The run: definition id, range, pull, saved/scheduled, quota spent. |
 
 <details>
@@ -5473,6 +5498,27 @@ Annotations: read-only yes, destructive no, idempotent no, open world yes.
         ],
         "title": "Warning"
       },
+      "warnings": {
+        "description": "Catalog documentation the query's use of a column calls for, e.g. a sum or average over a column the catalog marks not_additive or overlaps_with (quoted, never computed).",
+        "items": {
+          "type": "string"
+        },
+        "title": "Warnings",
+        "type": "array"
+      },
+      "limit_reached": {
+        "anyOf": [
+          {
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "The statement's own outermost LIMIT when the result has exactly that many rows: more rows may match. complete only says every row of the result was served.",
+        "title": "Limit Reached"
+      },
       "report": {
         "anyOf": [
           {
@@ -5534,6 +5580,8 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
 | `complete` | boolean |  |
 | `query_id` | string | Pass to sql_page for the next page; null when complete. |
 | `warning` | string |  |
+| `warnings` | array of string | Catalog documentation the query's use of a column calls for, e.g. a sum or average over a column the catalog marks not_additive or overlaps_with (quoted, never computed). |
+| `limit_reached` | integer | The statement's own outermost LIMIT when the result has exactly that many rows: more rows may match. complete only says every row of the result was served. |
 
 <details>
 <summary>JSON schemas</summary>
@@ -5664,6 +5712,27 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
           }
         ],
         "title": "Warning"
+      },
+      "warnings": {
+        "description": "Catalog documentation the query's use of a column calls for, e.g. a sum or average over a column the catalog marks not_additive or overlaps_with (quoted, never computed).",
+        "items": {
+          "type": "string"
+        },
+        "title": "Warnings",
+        "type": "array"
+      },
+      "limit_reached": {
+        "anyOf": [
+          {
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "The statement's own outermost LIMIT when the result has exactly that many rows: more rows may match. complete only says every row of the result was served.",
+        "title": "Limit Reached"
       }
     },
     "required": [
@@ -5718,6 +5787,8 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
 | `complete` | boolean |  |
 | `query_id` | string | Pass to sql_page for the next page; null when complete. |
 | `warning` | string |  |
+| `warnings` | array of string | Catalog documentation the query's use of a column calls for, e.g. a sum or average over a column the catalog marks not_additive or overlaps_with (quoted, never computed). |
+| `limit_reached` | integer | The statement's own outermost LIMIT when the result has exactly that many rows: more rows may match. complete only says every row of the result was served. |
 
 <details>
 <summary>JSON schemas</summary>
@@ -5941,6 +6012,27 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
           }
         ],
         "title": "Warning"
+      },
+      "warnings": {
+        "description": "Catalog documentation the query's use of a column calls for, e.g. a sum or average over a column the catalog marks not_additive or overlaps_with (quoted, never computed).",
+        "items": {
+          "type": "string"
+        },
+        "title": "Warnings",
+        "type": "array"
+      },
+      "limit_reached": {
+        "anyOf": [
+          {
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "The statement's own outermost LIMIT when the result has exactly that many rows: more rows may match. complete only says every row of the result was served.",
+        "title": "Limit Reached"
       }
     },
     "required": [

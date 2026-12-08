@@ -10,10 +10,14 @@ join_recipes:
   - "core.ad_conversions_daily.platform = 'google_ads' AND core.ad_conversions_daily.account_id = core.conversion_actions.account_id AND core.ad_conversions_daily.action_type = core.conversion_actions.conversion_action_id"
   - "core.ad_conversions_daily.platform = core.ad_campaigns.platform AND core.ad_conversions_daily.campaign_id = core.ad_campaigns.campaign_id"
 pitfalls:
-  - Measurement products describe the same conversions in different ways; never add rows of different products.
-  - "google_ads products are conversions (actions counted in the Conversions column) and all_conversions; a non-primary action has 0 conversions but its all_conversions."
-  - google_ads conversions are reported on the conversion's click or interaction day and keep maturing for the action's lookback window (core.conversion_actions).
-  - "meta_ads products are attribution windows (1d_click, 7d_click, 28d_click, 1d_ev, 1d_view) and default (the ad account's attribution setting); they overlap, and a window Meta does not report has no row."
+  - columns: [measurement_product, value_count, value_amount]
+    text: Measurement products describe the same conversions in different ways; never add rows of different products.
+  - columns: [measurement_product, action_name]
+    text: "google_ads products are conversions (actions counted in the Conversions column) and all_conversions; a non-primary action has 0 conversions but its all_conversions."
+  - columns: [source_date]
+    text: google_ads conversions are reported on the conversion's click or interaction day and keep maturing for the action's lookback window (core.conversion_actions).
+  - columns: [measurement_product]
+    text: "meta_ads products are attribution windows (1d_click, 7d_click, 28d_click, 1d_ev, 1d_view) and default (the ad account's attribution setting); they overlap, and a window Meta does not report has no row."
 restatement_window: 28 days
 columns:
   - {name: platform, description: "Connector id of the ad network, e.g. google_ads."}

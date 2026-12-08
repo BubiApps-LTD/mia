@@ -55,6 +55,7 @@ from mia.mcp.budget import (
 )
 from mia.mcp.provenance import Caveat, Freshness, build_provenance
 from mia.mcp.sandbox.compiler import (
+    Compiled,
     LakeAccounts,
     Relations,
     Scope,
@@ -89,7 +90,7 @@ from mia.state.projects import ProjectSnapshot, ProjectStore
 from mia.state.schema import gaps, jobs
 from mia.state.settings import mcp_hash_key
 from mia.supervisor import QueryError
-from mia.warehouse.catalog import JSON_COLUMN, JsonField
+from mia.warehouse.catalog import ALWAYS, JSON_COLUMN, JsonField
 from mia.warehouse.publish_state import read_publish_state
 from mia.warehouse.raw_current import (
     current_view,
@@ -137,9 +138,17 @@ _AS_OF_MACROS_SQL: Final = (
 """The ``core`` tables the generation has a ``core_as_of`` macro for (``mia.warehouse.asof``, P7.06)."""
 _DATASETS_SQL: Final = (
     "SELECT dataset, layer, description, grain, keys, sources, join_recipes, pitfalls, "
-    "restatement_window{reason} FROM meta.datasets ORDER BY dataset"
+    "restatement_window{reason}{tags} FROM meta.datasets ORDER BY dataset"
 )
-"""``not_built_reason`` exists from P14.07 on; an older generation's catalog is read without it."""
+"""``not_built_reason`` exists from P14.07 on and ``pitfall_tags`` from P14.22 on; an older generation's
+catalog is read without them (its pitfalls are then untagged)."""
+ADDITIVITY_WARNING: Final = (
+    "{function}({relation}.{column}): the catalog marks this column {additivity}: {doc}"
+)
+"""The warning of a sum or average over a column the catalog marks not_additive or overlaps_with (P14.22):
+it quotes the catalog (the pitfall tagged with the column, else the column description) and computes
+nothing (U-01, D-11)."""
+WARNING_CHARS: Final = 300
 _CATALOG_COLUMNS_SQL: Final = (
     "SELECT dataset, column_name, data_type, description, unit, example, vendor_computed, source_field, "
     "additivity, pii_class, mcp_exposure{json} FROM meta.columns ORDER BY dataset, ordinal"
@@ -263,6 +272,12 @@ class Dataset:
     restatement_window: str | None
     not_built_reason: str | None = None
     """Why the generation lacks the table (``meta.datasets.not_built_reason``, P14.07); None when built."""
+    pitfall_tags: tuple[str, ...] = ()
+    """Parallel to ``pitfalls``: ``*`` = always, ``a,b`` = its columns, empty = untagged (P14.22)."""
+
+    def tags(self, index: int) -> tuple[str, ...]:
+        tag = self.pitfall_tags[index] if index < len(self.pitfall_tags) else ""
+        return tuple(t for t in tag.split(",") if t)
 
     @property
     def restatement_days(self) -> int | None:
@@ -396,15 +411,56 @@ class FreshnessLookup:
     def caveats(self, table: str) -> Sequence[Caveat]:
         dataset = self._dataset(table)
         if dataset is not None:
-            caveats = tuple(Caveat(f"catalog {table}", p) for p in dataset.pitfalls)
+            caveats = tuple(_catalog_caveat(table, dataset, i) for i in range(len(dataset.pitfalls)))
             if raw_stream(table) is not None and dataset.description:
-                # a raw view's description is its stream's declared caveats (P14.19)
-                caveats = (Caveat(f"source {table}", dataset.description), *caveats)
+                # a raw view's description is its stream's declared caveats (P14.19): table-wide source text
+                caveats = (Caveat(f"source {table}", dataset.description, id=f"{table}#source"), *caveats)
             return caveats
         pitfall = superseded_pitfall(table)
         if pitfall is None or current_view(table) not in self._meta.columns:
             return ()
-        return (Caveat(f"catalog {table}", pitfall),)
+        return (Caveat(f"catalog {table}", pitfall, untrusted=False, id=f"{table}#1"),)
+
+
+def _catalog_caveat(table: str, dataset: Dataset, index: int) -> Caveat:
+    """Pitfall ``index`` of ``dataset`` as a caveat: MIA's own note, with its columns or ``always``."""
+    tags = dataset.tags(index)
+    always = tags == (ALWAYS,)
+    return Caveat(
+        f"catalog {table}",
+        dataset.pitfalls[index],
+        () if always else tags,
+        always,
+        untrusted=False,
+        id=f"{table}#{index + 1}",
+    )
+
+
+def additivity_warnings(compiled: Compiled, meta: GenerationMeta) -> tuple[str, ...]:
+    """One warning per ``sum``/``avg`` of a column the catalog marks not_additive or overlaps_with (P14.22).
+
+    It quotes the pitfall tagged with the column, else the column's description; MIA computes nothing."""
+    out: list[str] = []
+    for function, relation, column in compiled.aggregates:
+        doc = next(
+            (c for c in meta.catalog_columns.get(relation, ()) if c.get("column_name") == column), None
+        )
+        additivity = str((doc or {}).get("additivity") or "")
+        if additivity != "not_additive" and not additivity.startswith("overlaps_with:"):
+            continue
+        dataset = meta.datasets.get(relation)
+        tagged = next(
+            (p for i, p in enumerate(dataset.pitfalls) if column in dataset.tags(i)), None
+        ) if dataset is not None else None  # fmt: skip
+        text = " ".join(str(tagged or (doc or {}).get("description") or "").split())
+        if len(text) > WARNING_CHARS:
+            text = text[:WARNING_CHARS] + "..."
+        out.append(
+            ADDITIVITY_WARNING.format(
+                function=function, relation=relation, column=column, additivity=additivity, doc=text
+            )
+        )
+    return tuple(out)
 
 
 # --- fuzzy project matching ------------------------------------------------------------------------------
@@ -525,13 +581,17 @@ class ReadService:
         datasets: dict[str, Dataset] = {}
         if "meta.datasets" in columns:
             has_reason = any(c == "not_built_reason" for c, _ in columns["meta.datasets"])
-            sql = _DATASETS_SQL.format(reason=", not_built_reason" if has_reason else "")
+            has_tags = any(c == "pitfall_tags" for c, _ in columns["meta.datasets"])
+            sql = _DATASETS_SQL.format(
+                reason=", not_built_reason" if has_reason else "", tags=", pitfall_tags" if has_tags else ""
+            )
             for r in self._run(sql, max_rows=MAX_ROWS)[1]:
                 datasets[str(r[0])] = Dataset(
                     str(r[0]), str(r[1]), str(r[2] or ""), None if r[3] is None else str(r[3]),
                     _strings(r[4]), _strings(r[5]), _strings(r[6]), _strings(r[7]),
                     None if r[8] is None else str(r[8]),
                     None if not has_reason or r[9] is None else str(r[9]),
+                    _strings(r[-1]) if has_tags else (),
                 )  # fmt: skip
         catalog_columns: dict[str, list[dict[str, Any]]] = {}
         json_fields: dict[str, list[dict[str, Any]]] = {}
@@ -1188,8 +1248,17 @@ class ReadService:
         except ValueError as exc:
             raise ReadError(policy.redact(str(exc))) from exc
         lookup = FreshnessLookup(meta, self._scope_own(caller, snapshot, scope))
-        provenance = build_provenance(compiled.relations, lookup, compiled.as_of)
-        return QueryResult.of(ran.columns, ran.rows, provenance, source_truncated=ran.truncated)
+        provenance = build_provenance(
+            compiled.relations, lookup, compiled.as_of, referenced=compiled.columns_of()
+        )
+        return QueryResult.of(
+            ran.columns,
+            ran.rows,
+            provenance,
+            source_truncated=ran.truncated,
+            warnings=additivity_warnings(compiled, meta),
+            outer_limit=compiled.outer_limit,
+        )
 
     def _binding(self, caller: Caller, scope: Scope) -> Binding:
         """Token + scope + permission version, which covers the token's table access and the generation's

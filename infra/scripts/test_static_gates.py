@@ -82,6 +82,10 @@ def test_catalog(root):
     fails(cat, CATALOG.replace(spend, spend[:-2] + ', pii-class: direct}\n'), 'unknown key `pii-class`')
     fails(cat, CATALOG.replace(spend, spend[:-2] + ', vendor_computed: "yes"}\n'), '`vendor_computed` must be')
     fails(cat, CATALOG + 'caveat: typo of pitfalls\n', 'unknown key `caveat`')
+    # P14.22: a tagged pitfall names documented columns or is table-wide, never both or neither
+    fails(cat, CATALOG + 'pitfalls: [{text: Restated., columns: [spendz]}]\n', 'column `spendz` is not a documented')
+    fails(cat, CATALOG + 'pitfalls: [{text: Restated.}]\n', 'needs exactly one of `columns` or `always: true`')
+    fails(cat, CATALOG + 'pitfalls: [{text: Restated., always: true, colums: [spend]}]\n', 'unknown key `colums`')
     # P7.07: join recipes name documented keys only, never a formula or a fuzzy match
     recipe = 'join_recipes: ["core.ad_spend.{} = core.ad_spend.campaign_id"]\n'
     fails(cat, CATALOG + recipe.format('ad_id'), 'core.ad_spend.ad_id, which is not a documented column')
@@ -94,7 +98,8 @@ def test_catalog(root):
     write(root, 'backend/mia/connectors/meta_ads/connector.yaml', 'id: meta_ads\nstreams:\n  - name: insights\n')
     fails(cat, CATALOG + 'sources: [meta_ads/insightz]\n', 'source `meta_ads/insightz` of core.ad_spend is no stream')
     fails(cat, CATALOG + 'sources: [connectorz/capabilities]\n', 'source `connectorz/capabilities`')
-    write(root, cat, ok + 'sources: [meta_ads/insights]\npitfalls: [Spend restates for 28 days]\n'
+    write(root, cat, ok + 'sources: [meta_ads/insights]\npitfalls: [Spend restates for 28 days,'
+          ' {text: Spend is in account currency., columns: [spend]}, {text: Restated., always: true}]\n'
           + recipe.format('source_date'))
     assert catalog_check.check(root) == [], catalog_check.check(root)
     write(root, cat, CATALOG)

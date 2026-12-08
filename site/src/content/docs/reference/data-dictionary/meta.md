@@ -108,6 +108,7 @@ Data dictionary of the warehouse, one row per documented table or view. Loaded f
 | `catalog_file` | VARCHAR | The catalog file the row was loaded from, relative to warehouse/catalog. |  |
 | `built` | BOOLEAN | Whether this generation holds the table; a documented table that is not built cannot be queried yet. |  |
 | `not_built_reason` | VARCHAR | Why the table is not built in this generation (for example waiting for the first pull of a stream); empty when built. |  |
+| `pitfall_tags` | VARCHAR[] | Parallel to pitfalls: * marks a table-wide pitfall, a comma-separated list names the columns a pitfall concerns, empty means untagged. sql_query quotes only the table-wide pitfalls and those of the columns a query references. |  |
 
 ## meta.ga4_report_defs
 

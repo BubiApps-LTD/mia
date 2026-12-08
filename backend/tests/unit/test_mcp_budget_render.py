@@ -67,8 +67,15 @@ def test_provenance_names_tables_freshness_and_caveats() -> None:
         "core.revenue_events (no pull yet), 1 caveat"
     )
     s = p.structured()
-    assert s["caveats"] == [
-        {"source": "meta_ads", "text": "Spend for the last 3 days can be restated.", "untrusted": True}
+    assert s["caveats"] == [  # every caveat carries an id, its columns and whether it is table-wide (P14.22)
+        {
+            "id": "core.ad_campaigns#1",
+            "source": "meta_ads",
+            "text": "Spend for the last 3 days can be restated.",
+            "untrusted": True,
+            "columns": [],
+            "always": True,
+        }
     ]
     assert "restated" in p.footer()
 
@@ -235,3 +242,74 @@ def test_small_results_are_not_kept_and_source_truncation_is_noted() -> None:
     page = render(cut)
     assert "filter/aggregate in SQL" in page.text
     assert page.structured["complete"] is False
+
+
+# --- P14.22: caveats once per relevant column ---------------------------------------------------------------
+
+
+class Tagged:
+    """A table with an always note, two column-tagged notes, an untagged note and one source caveat."""
+
+    def freshness(self, table: str) -> Freshness | None:
+        return Freshness(PULL, 7)
+
+    def caveats(self, table: str) -> list[Caveat]:
+        def note(i: int, text: str, columns: tuple[str, ...] = (), always: bool = False) -> Caveat:
+            return Caveat(f"catalog {table}", text, columns, always, untrusted=False, id=f"{table}#{i}")
+
+        return [
+            note(1, "Applies to every query.", always=True),
+            note(2, "Installs exclude reinstalls.", ("installs",)),
+            note(3, "Country ZZ is unknown.", ("country",)),
+            note(4, "An untagged note.", ()),
+            Caveat(f"source {table}", "Vendor says rows restate.", id=f"{table}#source"),
+        ]
+
+
+def test_footer_quotes_only_caveats_for_referenced_columns() -> None:
+    p = build_provenance(["core.t"], Tagged(), referenced={"core.t": frozenset({"installs"})})
+    footer = p.footer()
+    assert "catalog notes (MIA):" in footer  # MIA's own notes are not labelled untrusted source text
+    assert "- catalog core.t: Applies to every query." in footer
+    assert "Installs exclude reinstalls." in footer
+    assert "Country ZZ" not in footer
+    assert "untagged" not in footer
+    assert "caveats (source text, untrusted):" in footer  # a source caveat stays untrusted and table-wide
+    assert "Vendor says rows restate." in footer
+    assert "core.t: 2 more caveats (structuredContent, catalog_describe)" in footer
+    s = p.structured()
+    caveats = s["caveats"]
+    assert isinstance(caveats, list)
+    assert [c["id"] for c in caveats] == ["core.t#1", "core.t#2", "core.t#3", "core.t#4", "core.t#source"]
+    assert [c["untrusted"] for c in caveats] == [False, False, False, False, True]
+    assert caveats[1]["columns"] == ["installs"]
+    assert p.short().endswith("5 caveats")  # the count names every caveat
+
+    counted = build_provenance(["core.t"], Tagged(), referenced={"core.t": frozenset()})  # count(*)
+    footer = counted.footer()
+    assert "Installs exclude" not in footer
+    assert "Country ZZ" not in footer
+    assert "core.t: 3 more caveats (structuredContent, catalog_describe)" in footer
+    assert len(counted.structured()["caveats"]) == 5  # type: ignore[arg-type]
+
+    page = render(QueryResult.of(("n",), [(1,)], p))
+    assert "Installs exclude reinstalls." in page.text
+    assert "Country ZZ" not in page.text
+
+
+def test_page_names_warnings_first_and_the_statements_own_limit() -> None:
+    warned = "sum(core.t.value): the catalog marks this column not_additive: User counts are not additive."
+    reached = render(
+        QueryResult.of(("n",), [(1,), (2,), (3,)], provenance(), warnings=(warned,), outer_limit=3)
+    )
+    lines = reached.text.splitlines()
+    assert lines[1] == warned  # right after the provenance (and the untrusted marker), before the CSV header
+    assert lines[2] == '"n"'
+    assert "the statement's own LIMIT 3 was reached; more rows may match" in reached.text
+    assert reached.structured["warnings"] == [warned]
+    assert reached.structured["limit_reached"] == 3
+    assert reached.structured["complete"] is True  # paging meaning only
+    below = render(QueryResult.of(("n",), [(1,), (2,)], provenance(), outer_limit=3))
+    assert below.structured["limit_reached"] is None
+    assert below.structured["warnings"] == []
+    assert "own LIMIT" not in below.text

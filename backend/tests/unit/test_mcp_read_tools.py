@@ -890,3 +890,87 @@ async def test_catalog_list_has_rows_follows_the_selected_project_only(site: dic
 
     refused = await call(site, "puzzle", "catalog_list", project=HABIT)
     assert refused.is_error
+
+
+# --- P14.22: caveats per referenced column, not-additive sums, the statement's own LIMIT --------------------
+
+INSTALLS = "core.store_installs_daily"
+ZZ_PITFALL = "privacy threshold into country ZZ"
+REINSTALLS_PITFALL = "first_time_installs excludes reinstalls"
+APP_REF_PITFALL = "store_app_ref is the Adam ID"
+
+
+async def test_footer_quotes_only_caveats_for_referenced_columns(site: dict[str, str]) -> None:
+    counted, picked = await _with(
+        site,
+        "all",
+        [
+            ("sql_query", {"project": PUZZLE, "sql": f"select count(*) from {INSTALLS}"}),  # noqa: S608
+            (
+                "sql_query",
+                {
+                    "project": PUZZLE,
+                    "sql": f"select country, sum(first_time_installs) as n from {INSTALLS} group by 1",  # noqa: S608
+                },
+            ),
+        ],
+    )
+    caveats = ok(counted)["provenance"]["caveats"]
+    assert len(caveats) == 7  # structuredContent keeps every caveat (U-03)
+    assert all(c["id"] and c["untrusted"] is False for c in caveats)
+    body = text(counted)
+    for needle in (ZZ_PITFALL, REINSTALLS_PITFALL, APP_REF_PITFALL):
+        assert needle not in body
+    assert f"{INSTALLS}: 7 more caveats (structuredContent, catalog_describe)" in body
+    assert "source text, untrusted" not in body
+    body = text(picked)
+    assert ZZ_PITFALL in body
+    assert REINSTALLS_PITFALL in body
+    assert APP_REF_PITFALL not in body
+    assert "catalog notes (MIA):" in body
+    assert len(ok(picked)["provenance"]["caveats"]) == 7
+
+
+async def test_sum_over_not_additive_column_warns(site: dict[str, str]) -> None:
+    summed, plain = await _with(
+        site,
+        "all",
+        [
+            (
+                "sql_query",
+                {
+                    "project": PUZZLE,
+                    "sql": "select sum(value) from core.ga4_report_rows where metric='newUsers'",
+                },
+            ),
+            ("sql_query", {"project": PUZZLE, "sql": "select value from core.ga4_report_rows limit 5"}),
+        ],
+    )
+    page = ok(summed)
+    (warning,) = page["warnings"]
+    assert warning.startswith("sum(core.ga4_report_rows.value): the catalog marks this column not_additive")
+    assert "not additive" in warning  # the tagged pitfall (or the column description) is quoted
+    lines = text(summed).splitlines()
+    assert lines[1] == warning  # before the CSV header
+    assert ok(plain)["warnings"] == []
+    assert "not_additive" not in text(plain).split("\n", 1)[1].split("catalog notes")[0]
+
+
+async def test_own_limit_reached_is_noted(site: dict[str, str]) -> None:
+    sql = f"select country from {INSTALLS} group by 1 order by 1 limit "  # noqa: S608
+    cut, whole = await _with(
+        site,
+        "all",
+        [
+            ("sql_query", {"project": PUZZLE, "sql": sql + "3"}),
+            ("sql_query", {"project": PUZZLE, "sql": sql + "100000"}),
+        ],
+    )
+    page = ok(cut)
+    assert page["rows_shown"] == 3
+    assert page["limit_reached"] == 3
+    assert page["complete"] is True
+    assert "the statement's own LIMIT 3 was reached; more rows may match" in text(cut)
+    assert ok(whole)["total_rows"] > 3  # more than 3 countries exist
+    assert ok(whole)["limit_reached"] is None
+    assert "own LIMIT" not in text(whole)
