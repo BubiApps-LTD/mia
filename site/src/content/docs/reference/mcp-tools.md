@@ -3444,6 +3444,14 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
           "matched_value": {
             "title": "Matched Value",
             "type": "string"
+          },
+          "matched_values": {
+            "description": "Every field value of this project the text names inside it (app ID, package, name...).",
+            "items": {
+              "type": "string"
+            },
+            "title": "Matched Values",
+            "type": "array"
           }
         },
         "required": [

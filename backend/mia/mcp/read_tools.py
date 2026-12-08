@@ -311,6 +311,10 @@ class Candidate(BaseModel):
     confidence: float = Field(description="Match confidence 0..1 of the text against this project's names.")
     matched_on: str
     matched_value: str
+    matched_values: list[str] = Field(
+        default_factory=list,
+        description="Every field value of this project the text names inside it (app ID, package, name...).",
+    )
 
 
 class Resolution(_Out):

@@ -43,7 +43,7 @@ from mia.demo.generator import write_demo
 from mia.mcp.action_tools import ACTIONS_TOOLS
 from mia.mcp.budget import DEFAULT_BUDGET, tokens
 from mia.mcp.read_tools import READ_TOOLS
-from mia.mcp.reader import Caller, ReadError, ReadService, bind_params, match_score
+from mia.mcp.reader import Caller, ReadError, ReadService, bind_params, contained_score, match_score
 from mia.mcp.repo_tools import REPO_TOOLS
 from mia.mcp.sandbox.runner import Worker
 from mia.mcp.server import MCP_PATH
@@ -179,6 +179,18 @@ def test_match_score_prefers_word_prefixes() -> None:
     assert match_score("bravo", "Puzzle Pals") < 0.3
 
 
+def test_contained_score_finds_a_field_inside_longer_text() -> None:
+    text = "VPN Atlantíca: com.xxx.vpnatlantica ve id 1234567890, lütfen"
+    assert contained_score(text, "com.xxx.vpnatlantica") == 1.0
+    assert contained_score(text, "1234567890") == 1.0
+    assert contained_score(text, "VPN Atlantica") == 0.95
+    assert contained_score("puzzle pal app", "Puzzle Pals") == 0.9
+    assert contained_score("vpn", "vpn") == 0.0  # under four characters
+    assert contained_score("12345678901", "1234567890") == 0.0  # a number is matched whole, never a prefix
+    assert contained_score("id 1234", "1234567890") == 0.0
+    assert contained_score("", "Puzzle Pals") == contained_score("puzzle", "") == 0.0
+
+
 async def test_project_resolve_resolves_or_returns_candidates(site: dict[str, str]) -> None:
     clear, typo, vague, nothing, partial = await _with(
         site,
@@ -206,6 +218,37 @@ async def test_project_resolve_resolves_or_returns_candidates(site: dict[str, st
     restricted = ok(await call(site, "puzzle", "project_resolve", text="habit harbor"))
     assert restricted["project_id"] is None
     assert all(c["project_id"] == PUZZLE for c in restricted["candidates"])
+
+
+async def test_project_resolve_text_naming_several_identifiers(site: dict[str, str]) -> None:
+    """P14.26: natural text that names the app, its store IDs and extra words resolves to its project."""
+    listing = ok(await call(site, "all", "projects_list"))
+    apps = next(p["apps"] for p in listing["projects"] if p["project_id"] == PUZZLE)
+    adam = next(a["app"] for a in apps if a["app"].isdigit())
+    package = next(a["app"] for a in apps if "." in a["app"])
+    full, worded, vague, nothing = await _with(
+        site,
+        "all",
+        [
+            ("project_resolve", {"text": f"Puzzle Pal (iOS {adam}, Android {package})"}),
+            ("project_resolve", {"text": "puzzle pal app"}),
+            ("project_resolve", {"text": "com.demostudio"}),
+            ("project_resolve", {"text": "zzzz qqqq"}),
+        ],
+    )
+    got = ok(full)
+    assert (got["status"], got["project_id"]) == ("resolved", PUZZLE)
+    best = got["candidates"][0]
+    assert best["project_id"] == PUZZLE
+    assert {adam, package} <= set(best["matched_values"])  # every contained field, with its value
+    assert ok(worded)["project_id"] == PUZZLE
+    amb = ok(vague)
+    assert (amb["status"], amb["project_id"], len(amb["candidates"])) == ("ambiguous", None, 3)
+    assert ok(nothing)["status"] == "no_match"
+    # a text naming two projects stays ambiguous
+    two = ok(await call(site, "all", "project_resolve", text="Puzzle Pals or Habit Harbor"))
+    assert (two["status"], two["project_id"]) == ("ambiguous", None)
+    assert {c["project_id"] for c in two["candidates"]} >= {PUZZLE, HABIT}
 
 
 async def test_projects_list_and_overviews_follow_the_token(site: dict[str, str]) -> None:

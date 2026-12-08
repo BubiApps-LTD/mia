@@ -496,6 +496,42 @@ def match_score(query: str, value: str) -> float:
     return round(max(prefix_score, joined, spelling), 3)
 
 
+CONTAINED_AT: Final = 4
+"""Fewest characters a field value needs before its occurrence inside a longer text counts (P14.26)."""
+_PREFIX_WORD: Final = 3
+"""Fewest characters a text word needs to stand for a longer word of a contained field ("pal" → "pals")."""
+
+
+def _stands_for(word: str, value_word: str) -> bool:
+    return len(word) >= _PREFIX_WORD and not value_word.isdigit() and value_word.startswith(word)
+
+
+def contained_score(query: str, value: str) -> float:
+    """How well ``value`` occurs inside ``query`` (0..1), the other direction of ``match_score`` (P14.26).
+
+    A field value whose normalized words all occur in the text as a contiguous run is named by the text even
+    when the text says more (several identifiers, extra words): an exact numeric app ID or dotted package
+    scores 1.0, other exact runs 0.95 and a run whose text words are prefixes of the value's words 0.9.
+    Values under ``CONTAINED_AT`` characters never count; a number is matched whole, never by a prefix.
+    """
+    q_words, v_words = _norm(query).split(), _norm(value).split()
+    if not q_words or not v_words or len("".join(v_words)) < CONTAINED_AT:
+        return 0.0
+    n = len(v_words)
+    exact = prefix = False
+    for i in range(len(q_words) - n + 1):
+        run = q_words[i : i + n]
+        if run == v_words:
+            exact = True
+            break
+        if all(q == v or _stands_for(q, v) for q, v in zip(run, v_words, strict=True)):
+            prefix = True
+    if exact:
+        identifier = v_words[0].isdigit() if n == 1 else "." in value and " " not in value.strip()
+        return 1.0 if identifier else 0.95
+    return 0.9 if prefix else 0.0
+
+
 # --- the service -----------------------------------------------------------------------------------------
 
 
@@ -828,10 +864,15 @@ class ReadService:
             for b in snapshot.bindings:
                 if b.project_id == p.project_id and b.selector_type in (*APP_SELECTORS, "repo"):
                     fields.append(("repo" if b.selector_type == "repo" else "app", b.selector_value))
-            best = max(
-                ((match_score(text, value), kind, value) for kind, value in fields), key=lambda t: t[0]
-            )
-            scored.append((best[0], p, best[1], best[2]))
+            # both directions (P14.26): the text against each field, and each field inside the text
+            ranked = [
+                (max(match_score(text, value), inside), kind, value, inside)
+                for kind, value in fields
+                for inside in (contained_score(text, value),)
+            ]
+            best = max(ranked, key=lambda t: t[0])
+            contained = list(dict.fromkeys(value for _, _, value, inside in ranked if inside > 0))
+            scored.append((best[0], p, best[1], best[2], contained))
         scored.sort(key=lambda t: (-t[0], t[1].project_id))
         candidates = [
             {
@@ -840,8 +881,9 @@ class ReadService:
                 "confidence": score,
                 "matched_on": kind,
                 "matched_value": value,
+                "matched_values": contained,
             }
-            for score, p, kind, value in scored
+            for score, p, kind, value, contained in scored
             if score >= CANDIDATE_AT
         ][:CANDIDATES]
         resolved = None
