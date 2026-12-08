@@ -313,3 +313,37 @@ def test_page_names_warnings_first_and_the_statements_own_limit() -> None:
     assert below.structured["limit_reached"] is None
     assert below.structured["warnings"] == []
     assert "own LIMIT" not in below.text
+
+
+class LongCaveats:
+    """One table with ten caveats of ``size`` characters each (P14.25: long catalog pitfalls)."""
+
+    def __init__(self, size: int) -> None:
+        self.size = size
+
+    def freshness(self, table: str) -> Freshness | None:
+        return Freshness(PULL, 7)
+
+    def caveats(self, table: str) -> list[Caveat]:
+        return [Caveat("ga4", f"{i}" + "c" * self.size) for i in range(10)]
+
+
+@pytest.mark.parametrize("budget", [1000, DEFAULT_BUDGET])
+def test_a_footer_that_nearly_fills_the_page_still_leaves_room_for_a_row(budget: int) -> None:
+    """P14.25: a caveat footer just under the page budget left the column header the rest of the room, so a
+    page showed no row and handed out a query_id whose next page did the same: paging never ended."""
+    for size in range(100, 300, 3):
+        p = build_provenance(["core.t"], LongCaveats(size))
+        rows = [(f"r{i}", "v" * 40) for i in range(3)]
+        cache = ResultCache()
+        b = Binding("t1", "p1", "v1")
+        page = cache.first_page(b, QueryResult.of(("id", "value"), rows, p), budget=budget)
+        seen = 0
+        while True:
+            assert tokens(page.text) <= budget, size
+            assert page.rows_shown >= 1, size
+            seen += page.rows_shown
+            if page.query_id is None:
+                break
+            page = cache.next_page(b, page.query_id, budget=budget)
+        assert seen == 3, size

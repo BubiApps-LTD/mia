@@ -299,7 +299,7 @@ infra/scripts/gate verify:smoke
 - [x] ⛓P14.21 **P14.22 — Caveats once per relevant column; not-additive and own-LIMIT notes.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1422). Kritik yol.
 - [x] ⛓P14.11 **P14.23 — Correct pitfalls and a revenue path in the instructions.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1423). Kritik yol.
 - [x] **P14.24 — GA4 agent report definitions, funnel schema and tool timeout.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1424). Kritik yol.
-- [ ] **P14.25 — GA4 events_daily carries totalUsers.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1425).
+- [x] **P14.25 — GA4 events_daily carries totalUsers.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1425).
 - [ ] **P14.26 — project_resolve resolves natural text with several identifiers.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1426). Kritik yol.
 - [ ] ⛓P14.02 **P14.27 — Store reviews are complete and dated.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1427). Kritik yol.
 - [ ] **P14.28 — App Store introductory offers are pulled.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1428). Kritik yol.

@@ -13,7 +13,7 @@ columns:
   event_mappings: {description: "The events and conditions of the conversion value mapping, JSON text as GA4 returned it."}
   fine_value: {description: "The SKAN fine value (0 to 63) of the mapping."}
   lock_enabled: {description: "Whether the conversion value locks for the postback window (lockEnabled)."}
-  metric: {description: "The GA4 metric name of the row's value (e.g. activeUsers, eventCount)."}
+  metric: {description: "The GA4 metric name of the row's value (e.g. activeUsers, totalUsers, eventCount)."}
   metric_type: {description: "GA4's metric type (TYPE_INTEGER, TYPE_FLOAT, TYPE_CURRENCY, ...)."}
   other_row: {description: "true for GA4's (other) row that groups the rows past its cardinality limit."}
   other_row_loss: {description: "true when GA4 said the report lost rows into (other)."}

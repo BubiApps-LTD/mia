@@ -2049,7 +2049,7 @@ async def test_scn_connect_source_fixture_ga4(data_dir: Path) -> None:
     tz, w = "Europe/Istanbul", "prj-weather"
     with duckdb.connect(str(target), read_only=True) as conn:
         rows = conn.execute(GA4_SQL).fetchall()
-        assert len(rows) == 10 + 12 + 6 + 2 + 4
+        assert len(rows) == 15 + 12 + 6 + 2 + 4  # P14.25: events_daily also carries totalUsers
         assert [r for r in rows if r[0] in ("cohort_daily", "google_ads_daily")] == [
             ("cohort_daily", "2026-01-05", 0, '{"firstUserCampaignName":"(organic)"}', "cohortActiveUsers",
              "10.000000000", None, False, True, False, False, tz, w),
@@ -2073,7 +2073,7 @@ async def test_scn_connect_source_fixture_ga4(data_dir: Path) -> None:
         ]
         assert [r[3] for r in rows if r[0] == "events_daily" and r[10]] == [
             '{"appVersion":"3.2.1","eventName":"(other)","platform":"Android"}'
-        ] * 2
+        ] * 3
         assert conn.execute(
             "SELECT report_def_id, stream, dimensions, metrics, cohort FROM meta.ga4_report_defs "
             "ORDER BY report_def_id"
@@ -2102,7 +2102,7 @@ async def test_scn_connect_source_fixture_ga4(data_dir: Path) -> None:
         count = "SELECT count(*) FROM core.ga4_report_rows"
         mine = compile_query(count, Scope("prj-weather"), relations, policy)
         other = compile_query(count, Scope("prj-other"), relations, policy)
-        assert conn.execute(mine.sql).fetchall() == [(34,)]
+        assert conn.execute(mine.sql).fetchall() == [(39,)]  # P14.25: 5 events_daily totalUsers rows
         assert conn.execute(other.sql).fetchall() == [(0,)]
 
     # GA4 restates inside its 14 days: 01-06 lost its row and 01-05 changed; the property days of the window

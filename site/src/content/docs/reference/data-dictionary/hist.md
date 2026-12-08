@@ -691,7 +691,11 @@ Every pull version of core.ga4_report_rows: the rows of every complete pull, the
 
 - Every pull of a unit is here; never add versions of one key to each other, pick one instant or one pull_id.
 - Filter by report_def_id first; the same metric (activeUsers, newUsers) appears in several reports with different dimensions and must never be added across reports.
-- User counts (activeUsers, newUsers, cohortActiveUsers) are GA4's de-duplicated counts; they are not additive across days, dimension values or reports.
+- User counts (activeUsers, totalUsers, newUsers, cohortActiveUsers) are GA4's de-duplicated counts; they are not additive across days, dimension values or reports.
+- activeUsers counts only users GA4 counts as active (an engaged session, first_open/first_visit, user_engagement or engagement_time_msec; GA4 metric definitions, developers.google.com/analytics/devguides/reporting/data/v1/api-schema). An event logged without engagement (server-side, background, Measurement Protocol, e.g. purchase) shows activeUsers 0 although users sent it; totalUsers counts every user who logged the event. For users who sent an event per day read metric = 'totalUsers' of events_daily, or ask GA4 for totalUsers with source_query_ga4.
+- events_daily asks for totalUsers since P14.25; a day last pulled before that has no totalUsers row (only eventCount and activeUsers) until a pull reads that day again: every pull re-reads the last 14 days, older days stay without one. MIA estimates no missing totalUsers from activeUsers or eventCount.
+- Funnel rows with a breakdown include GA4's RESERVED_TOTAL rows (the breakdown value RESERVED_TOTAL), which already sum the breakdown values of that step; never add them to the other rows.
+- GA4 types every funnel metric TYPE_INTEGER, the rates (funnelStepCompletionRate, funnelStepAbandonmentRate) too; read metric_type as reported, not as the value's kind.
 - A row with thresholded = true may miss users GA4 withheld for privacy; sampled = true means GA4 read only samples_read_count of sampling_space_size events; other_row_loss = true means GA4 folded rows into an (other) row (other_row = true).
 - Days are the GA4 property's time zone (source_tz), not UTC.
 - source_tz is the IANA name the source states; Etc/GMT+N and Etc/GMT-N zones have the inverted POSIX sign (Etc/GMT-3 is UTC+03:00).

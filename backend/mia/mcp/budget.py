@@ -49,6 +49,9 @@ OWN_LIMIT_NOTE: Final = "the statement's own LIMIT {n} was reached; more rows ma
 meaning (every row of the result was served)."""
 _QID_BYTES: Final = 16
 _TAIL_RESERVE: Final = 200  # bytes for the rows line, warning and query_id line
+_ROW_RESERVE: Final = 400
+"""Bytes an oversized footer always leaves for the column header and at least one row while rows remain
+(P14.25): without them a long caveat footer took the whole page, no row was shown and paging never ended."""
 
 
 def tokens(text: str) -> int:
@@ -204,10 +207,11 @@ def render(
     note = SOURCE_LIMIT_NOTE + "\n" if source_truncated else ""
     if limit_reached is not None:
         note += OWN_LIMIT_NOTE.format(n=limit_reached) + "\n"
-    fixed = len((head + footer + note).encode("utf-8")) + _TAIL_RESERVE
+    reserve = _TAIL_RESERVE + (_ROW_RESERVE if offset < total else 0)
+    fixed = len((head + footer + note).encode("utf-8")) + reserve
     if fixed > limit_bytes:  # an oversized footer gives way; the provenance line never does
-        footer = _clip(footer, max(0, limit_bytes - len((head + note).encode("utf-8")) - _TAIL_RESERVE))
-        fixed = len((head + footer + note).encode("utf-8")) + _TAIL_RESERVE
+        footer = _clip(footer, max(0, limit_bytes - len((head + note).encode("utf-8")) - reserve))
+    fixed = len((head + footer + note).encode("utf-8")) + _TAIL_RESERVE
     room = limit_bytes - fixed
 
     header = _clip(_line(result.columns), max(0, room // 2))

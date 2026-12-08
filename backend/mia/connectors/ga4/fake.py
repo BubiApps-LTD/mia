@@ -97,15 +97,15 @@ class FakeProperty:
 def docs_sample() -> list[FakeProperty]:
     """The documented-shape GA4 property of the committed fixture and the scenario."""
     r = []
-    for day, event, platform, version, count, users in (
-        ("20260105", "first_open", "Android", "3.2.1", "14", "14"),
-        ("20260105", "session_start", "Android", "3.2.1", "120", "61"),
-        ("20260105", "session_start", "iOS", "3.2.0", "88", "40"),
-        ("20260106", "session_start", "Android", "3.2.1", "131", "66"),
-        ("20260107", "(other)", "Android", "3.2.1", "9", "4"),
+    for day, event, platform, version, count, users, total in (
+        ("20260105", "first_open", "Android", "3.2.1", "14", "14", "14"),
+        ("20260105", "session_start", "Android", "3.2.1", "120", "61", "61"),
+        ("20260105", "session_start", "iOS", "3.2.0", "88", "40", "40"),
+        ("20260106", "session_start", "Android", "3.2.1", "131", "66", "67"),
+        ("20260107", "(other)", "Android", "3.2.1", "9", "4", "5"),
     ):
         r.append({"dims": {"date": day, "eventName": event, "platform": platform, "appVersion": version},
-                  "metrics": {"eventCount": count, "activeUsers": users}})  # fmt: skip
+                  "metrics": {"eventCount": count, "activeUsers": users, "totalUsers": total}})  # fmt: skip
     for day, country, platform, active, new, revenue, ads in (
         ("20260105", "TR", "Android", "61", "14", "129.990000", "3.418211"),
         ("20260105", "US", "iOS", "40", "9", "0", "1.2"),
@@ -433,7 +433,8 @@ class FakeGa4Api:
             [span] = query["dateRanges"]
             rows = [
                 {"dims": {"date": d.strftime("%Y%m%d"), "eventName": f"event_{i}", "platform": "Android",
-                          "appVersion": "1.0"}, "metrics": {"eventCount": "3", "activeUsers": "2"}}
+                          "appVersion": "1.0"}, "metrics": {"eventCount": "3", "activeUsers": "2",
+                                                     "totalUsers": "2"}}
                 for d in _days(span["startDate"], span["endDate"]) for i in range(2)
             ]  # fmt: skip
             limit = min(limit, CONTRACT_PAGE)
