@@ -233,16 +233,33 @@ async def test_the_q06_funnel_comes_back_as_a_valid_answer(site: Site) -> None:
     assert {r["metric"]: r["value"] for r in total}["activeUsers"] == "40.000000000"
 
 
-async def test_a_slow_publish_returns_a_handle_within_the_wait_and_the_answer_lands(site: Site) -> None:
+PUBLISH_WAIT = 5.0
+"""The call budget of the slow-publish test. It covers both calls' GA4 pulls, which share one lock; a 0.5 s
+budget ran out before the second pull under full-suite load (P14.25 check), so the call refused instead of
+returning a handle. The publish is held on an Event, so the handle comes from the budget, never from
+timing."""
+
+
+@pytest.mark.parametrize("pull_delay", [0.0, 0.3], ids=["fast-pulls", "pulls-under-load"])
+async def test_a_slow_publish_returns_a_handle_within_the_wait_and_the_answer_lands(
+    site: Site, pull_delay: float
+) -> None:
     release = threading.Event()
     started: list[float] = []
+    finished: list[float] = []
+    published = threading.Semaphore(0)  # one permit per finished publish: the test syncs on it, not on time
 
     def slow_publish(engine: Engine) -> int:
         started.append(1)
-        assert release.wait(30)
-        return refresh_warehouse(site.folder, engine)
+        assert release.wait(120)
+        try:
+            n = refresh_warehouse(site.folder, engine)
+            finished.append(1)
+            return n
+        finally:
+            published.release()
 
-    service = site.service(slow_publish, wait=0.5)
+    service = site.service(slow_publish, wait=PUBLISH_WAIT, transport=SlowGa4(site.api, pull_delay))
     server = build_server(None, site.reader, None, service)
     marker = auth_context_var.set(AuthenticatedUser(CALLER.access_token()))
     try:
@@ -255,7 +272,9 @@ async def test_a_slow_publish_returns_a_handle_within_the_wait_and_the_answer_la
         elapsed = loop.time() - began
     finally:
         auth_context_var.reset(marker)
-    assert elapsed < 10  # neither call waited for a publish to finish
+    assert started
+    assert not finished  # both calls returned while every publish was still held
+    assert elapsed < PUBLISH_WAIT + 10  # within the call budget, not after a publish
     handles = []
     for result in (first, second):
         assert result.is_error  # type: ignore[union-attr]
@@ -270,13 +289,16 @@ async def test_a_slow_publish_returns_a_handle_within_the_wait_and_the_answer_la
     pulls = {p.pull_id for p in LakeWriter(site.folder / "lake").pulls("ga4", AGENT_STREAM)}
     assert {h["pull_id"] for h in handles} == pulls
 
-    release.set()
-    for _ in range(200):  # the publishes go on after the calls returned
-        if all(
+    def landed() -> bool:
+        return all(
             len(site.reader.query(CALLER, PROJECT, h["read_sql"]).rows) == h["row_count"] for h in handles
-        ):
+        )
+
+    release.set()
+    for _ in range(2):  # the publishes go on after the calls returned: one shared, or one per pull
+        assert await asyncio.to_thread(published.acquire, True, 300)
+        if landed():
             break
-        await asyncio.sleep(0.1)
     for h in handles:
         assert len(site.reader.query(CALLER, PROJECT, h["read_sql"]).rows) == h["row_count"]
     assert 1 <= len(started) <= 2  # the second pull shared a queued publish or queued its own
