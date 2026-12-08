@@ -105,7 +105,7 @@ def site(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[str, str]]:
         assert time.monotonic() < deadline, "uvicorn did not start"
         time.sleep(0.05)
     try:
-        yield {"url": f"http://127.0.0.1:{port}{MCP_PATH}", **issued}
+        yield {"url": f"http://127.0.0.1:{port}{MCP_PATH}", "folder": str(folder), **issued}
     finally:
         server.should_exit = True
         thread.join(timeout=10)
@@ -835,3 +835,58 @@ async def test_catalog_list_names_columns_within_budget(site: dict[str, str]) ->
         )
     )
     assert count["rows"] == [[0]]
+
+
+EMPTY = "prj-empty"
+
+
+async def test_catalog_list_has_rows_follows_the_selected_project_only(site: dict[str, str]) -> None:
+    """U-09 (P14.21 check): ``has_rows`` of catalog_list(project=X) is answered in X's scope alone. Another
+    project's rows never make a table ``has_rows: true`` for X, the per-scope cache does not leak one
+    project's answer into the other's, and a token restricted to one project cannot ask about another."""
+    engine = open_state(state_path(Path(site["folder"])))
+    try:  # a project with no data yet: every project-scoped table has rows in PUZZLE but none here
+        ProjectStore(engine).create_project("Empty", project_id=EMPTY)
+    finally:
+        engine.dispose()
+
+    async def flags(who: str, project: str) -> tuple[str, dict[str, bool | None]]:
+        listed, texts, _ = await _listing(site, who, project=project, include_empty=True)
+        return texts[0].splitlines()[0], {t["table"]: t["has_rows"] for t in listed}
+
+    async def counted(project: str, names: list[str]) -> dict[str, bool | None]:
+        sql = "SELECT count(*) AS n FROM {}"
+        results = await _with(
+            site, "all", [("sql_query", {"project": project, "sql": sql.format(n)}) for n in names]
+        )
+        return {
+            n: None if r.is_error else ok(r)["rows"] != [[0]] for n, r in zip(names, results, strict=True)
+        }
+
+    # the site's scheduler may publish a new generation (now with EMPTY) at any time: compare within one
+    answers: dict[str, dict[str, bool | None]] = {}
+    for project in (PUZZLE, HABIT, EMPTY):
+        for _ in range(3):
+            generation, answer = await flags("all", project)
+            names = sorted(n for n, flag in answer.items() if flag is not None)
+            truth = await counted(project, names)
+            again, cached = await flags("all", project)  # answered from the per-scope cache
+            if again != generation:
+                continue
+            assert cached == answer, project
+            for name in names:
+                assert answer[name] is (truth[name] is True), (project, name)
+            if project == PUZZLE:
+                restricted = await flags("puzzle", PUZZLE)
+                assert restricted[0] != generation or restricted[1] == answer
+            answers[project] = answer
+            break
+        else:
+            raise AssertionError(f"no stable generation for {project}")
+    assert answers[PUZZLE][AD_TABLE] is True
+    assert answers[HABIT][AD_TABLE] is True
+    assert answers[EMPTY][AD_TABLE] is False  # PUZZLE's and HABIT's rows never count for EMPTY
+    assert [n for n, flag in answers[EMPTY].items() if flag is False and answers[PUZZLE].get(n)]
+
+    refused = await call(site, "puzzle", "catalog_list", project=HABIT)
+    assert refused.is_error

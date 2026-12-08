@@ -771,3 +771,80 @@ def test_binder_error_names_the_relation_not_the_rewrite(
     message = compiled.binder_message(str(failed.value))
     assert "core.projects (as p)" in message
     assert "Values list" not in message
+
+
+RAW_SETUP = """
+CREATE TABLE raw.play__current (source VARCHAR, account_id VARCHAR, "Country" VARCHAR, fields_json JSON);
+INSERT INTO raw.play__current VALUES ('google_play', 'act-shared', 'US', '{"Daily User Installs": "3"}');
+"""
+"""A raw __current view with a capitalised column and fields_json keys (P14.19)."""
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        # case and quoted identifiers: DuckDB matches names case-insensitively
+        "select COUNTRY, Spend from core.ad_perf_campaign_country_daily",
+        'select "Country", "SPEND" from core.ad_perf_campaign_country_daily',
+        'select "Country", country from raw.play__current',
+        # USING and NATURAL joins: the joined column belongs to both relations
+        "select campaign_id, sum(a.spend) from core.ad_perf_campaign_country_daily a "
+        "join link.campaign_app l using (platform, campaign_id) group by campaign_id",
+        "select a.campaign_id, status from core.ad_perf_campaign_country_daily a "
+        "natural join link.campaign_app l",
+        # fields_json keys of a raw __current view
+        "select fields_json->>'Daily User Installs' as installs from raw.play__current",
+        "select r.fields_json->>'$.\"Daily User Installs\"' from raw.play__current r",
+        "select json_extract_string(fields_json, '$.\"Daily User Installs\"') from raw.play__current",
+        # star modifiers and ALL
+        "select * exclude (spend) from core.ad_perf_campaign_country_daily",
+        "select a.* exclude (spend) from core.ad_perf_campaign_country_daily a",
+        "select * replace (spend * 2 as spend) from core.ad_perf_campaign_country_daily",
+        "select country, sum(spend) from core.ad_perf_campaign_country_daily group by all order by all",
+        # PIVOT and UNPIVOT as a relation
+        "select * from core.ad_perf_campaign_country_daily pivot (sum(spend) for country in ('US', 'DE'))",
+        "select * from (pivot core.ad_perf_campaign_country_daily on country using sum(spend) "
+        "group by campaign_id)",
+        "select k, v from (unpivot (select campaign_id, spend from core.ad_perf_campaign_country_daily) "
+        "on spend into name k value v)",
+        # window functions, QUALIFY and select aliases
+        "select campaign_id, row_number() over (partition by campaign_id order by spend desc) as rn "
+        "from core.ad_perf_campaign_country_daily qualify rn = 1",
+        "select campaign_id from core.ad_perf_campaign_country_daily "
+        "qualify row_number() over (partition by campaign_id order by spend) = 1",
+        "select sum(spend) over w from core.ad_perf_campaign_country_daily "
+        "window w as (partition by country)",
+        "select spend * 2 as d, d + 1 as e from core.ad_perf_campaign_country_daily",
+        'select spend as "My Total" from core.ad_perf_campaign_country_daily order by "My Total"',
+        # an unqualified outer column in a LATERAL subquery
+        "select a.campaign_id, x.n from core.ad_perf_campaign_country_daily a, lateral (select count(*) as n "
+        "from link.campaign_app where status = 'assigned' and campaign_id = a.campaign_id and spend > 0) x",
+    ],
+)
+def test_valid_queries_pass_the_column_check(sql: str) -> None:
+    """P14.21 check: the unknown-column refusal has no false positive; each query compiles and runs."""
+    with duckdb.connect() as c:
+        c.execute(SETUP)
+        c.execute(RAW_SETUP)
+        rows = c.execute(
+            "SELECT table_schema || '.' || table_name, list(column_name ORDER BY ordinal_position) "
+            "FROM information_schema.columns WHERE table_schema IN ('core', 'link', 'raw', 'meta') "
+            "GROUP BY ALL"
+        ).fetchall()
+        known = Relations.from_columns(dict(rows))
+        c.execute(compile_query(sql, P1, known).sql).fetchall()
+
+
+def test_an_ambiguous_unqualified_column_is_left_to_duckdb(
+    conn: duckdb.DuckDBPyConnection, relations: Relations
+) -> None:
+    """A column two joined relations both have is not refused by the column check; DuckDB names the
+    ambiguity (P14.21 check)."""
+    compiled = compile_query(
+        "select project_id from core.ad_perf_campaign_country_daily a "
+        "join link.campaign_app l on a.campaign_id = l.campaign_id",
+        P1,
+        relations,
+    )
+    with pytest.raises(duckdb.BinderException, match="Ambiguous reference to column name"):
+        conn.execute(compiled.sql)

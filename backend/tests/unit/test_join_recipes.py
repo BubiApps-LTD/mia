@@ -15,6 +15,7 @@ import re
 import sys
 from pathlib import Path
 from types import ModuleType
+from typing import Final
 
 import duckdb
 import pytest
@@ -206,6 +207,7 @@ _NAMED = re.compile(r"\b((?:raw|core|hist|link|meta)\.[a-z_][a-z0-9_]*)")
 def test_every_recipe_compiles_in_project_scope(tmp_path: Path) -> None:
     """P14.07: every relation a join recipe or pitfall names can be read in project scope, or the text says
     it is portfolio scope only, so the catalog never sends an agent to a relation the sandbox refuses."""
+    from mia.mcp.sandbox import SandboxRejected
     from mia.mcp.sandbox.compiler import Filter, Relations, Scope, compile_query
     from mia.warehouse import load_models, rebuild_warehouse
     from mia.warehouse.graph import models_dir
@@ -239,4 +241,23 @@ def test_every_recipe_compiles_in_project_scope(tmp_path: Path) -> None:
                     continue
                 if rule.filter is not Filter.PORTFOLIO_ONLY:
                     compile_query(f"SELECT * FROM {name}", Scope("p1"), relations)  # noqa: S608
+        for recipe in dataset.join_recipes:
+            # P14.21: the column check never refuses a recipe an agent copies into its JOIN condition
+            if "<" in recipe:
+                continue  # a placeholder (<fact>, <the day's start in UTC>), not SQL
+            condition = _PROSE.sub("", recipe)
+            names = sorted(set(_NAMED.findall(condition)))
+            rules = [relations.get(n) for n in names]
+            if any(r is None or r.filter is Filter.PORTFOLIO_ONLY for r in rules):
+                continue
+            sql = f"SELECT 1 FROM {', '.join(names)} WHERE {condition}"  # noqa: S608
+            try:
+                compile_query(sql, Scope("p1"), relations)
+            except SandboxRejected as exc:
+                problems.append(f"{dataset.name}: {recipe}: {exc}")
     assert problems == []
+
+
+_PROSE: Final = re.compile(r"\s+\((?![^()]*[=<>])[^()]*\)")
+"""A parenthetical note of a recipe ("(iOS, selector_type store_app)"): after a space and without a
+comparison, unlike a call's arguments or a grouped condition."""
