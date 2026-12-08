@@ -511,7 +511,8 @@ def contained_score(query: str, value: str) -> float:
 
     A field value whose normalized words all occur in the text as a contiguous run is named by the text even
     when the text says more (several identifiers, extra words): an exact numeric app ID or dotted package
-    scores 1.0, other exact runs 0.95 and a run whose text words are prefixes of the value's words 0.9.
+    scores 1.0, other exact runs 0.95 and a run of a multi-word value whose text words are the value's words
+    or their prefixes, at least one word whole, 0.9 (a lone prefix such as "the" never stands for "Therapy").
     Values under ``CONTAINED_AT`` characters never count; a number is matched whole, never by a prefix.
     """
     q_words, v_words = _norm(query).split(), _norm(value).split()
@@ -524,7 +525,10 @@ def contained_score(query: str, value: str) -> float:
         if run == v_words:
             exact = True
             break
-        if all(q == v or _stands_for(q, v) for q, v in zip(run, v_words, strict=True)):
+        # a prefix only stands for a word next to a whole word of the same value ("puzzle pal"), never alone
+        # ("the" is not "Therapy", "game" is not "Gamebox")
+        whole = sum(q == v for q, v in zip(run, v_words, strict=True))
+        if n > 1 and whole and all(q == v or _stands_for(q, v) for q, v in zip(run, v_words, strict=True)):
             prefix = True
     if exact:
         identifier = v_words[0].isdigit() if n == 1 else "." in value and " " not in value.strip()

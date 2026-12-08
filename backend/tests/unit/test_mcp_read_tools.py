@@ -191,6 +191,26 @@ def test_contained_score_finds_a_field_inside_longer_text() -> None:
     assert contained_score("", "Puzzle Pals") == contained_score("puzzle", "") == 0.0
 
 
+@pytest.mark.parametrize(
+    ("text", "value"),
+    [
+        ("show me the revenue", "Therapy"),
+        ("why does my app crash", "Appointment"),
+        ("revenue of pro users", "Productivity"),
+        ("all apps revenue last week", "Allspark"),
+        ("which game earns most", "Gamebox"),
+        ("vpn china revenue", "VPN Atlantica"),
+        ("the puzzle app", "Puzzle Pals"),
+        ("pro plan churn", "Pro"),
+        ("app installs", "app"),
+        ("vpn revenue", "vpn"),
+    ],
+)
+def test_contained_score_does_not_take_a_common_word_for_a_project(text: str, value: str) -> None:
+    """P14.26 check: a short common word in the text never stands for a field by itself."""
+    assert contained_score(text, value) < 0.75
+
+
 async def test_project_resolve_resolves_or_returns_candidates(site: dict[str, str]) -> None:
     clear, typo, vague, nothing, partial = await _with(
         site,
@@ -249,6 +269,40 @@ async def test_project_resolve_text_naming_several_identifiers(site: dict[str, s
     two = ok(await call(site, "all", "project_resolve", text="Puzzle Pals or Habit Harbor"))
     assert (two["status"], two["project_id"]) == ("ambiguous", None)
     assert {c["project_id"] for c in two["candidates"]} >= {PUZZLE, HABIT}
+
+
+async def test_project_resolve_never_shows_a_project_outside_the_token(site: dict[str, str]) -> None:
+    """P14.26 check (U-09): another project's name and IDs in the text never reach a one-project token."""
+    listing = ok(await call(site, "all", "projects_list"))
+    apps = next(p["apps"] for p in listing["projects"] if p["project_id"] == PUZZLE)
+    adam = next(a["app"] for a in apps if a["app"].isdigit())
+    package = next(a["app"] for a in apps if "." in a["app"])
+    got = ok(
+        await call(site, "habit", "project_resolve", text=f"Puzzle Pals (iOS {adam}, Android {package})")
+    )
+    assert (got["status"], got["project_id"]) != ("resolved", PUZZLE)
+    assert got["project_id"] is None
+    # only the token's own project may be a weak candidate (shared studio package prefix, spelling)
+    assert all(c["project_id"] == HABIT and c["confidence"] < 0.75 for c in got["candidates"])
+    assert all(c["matched_values"] == [] for c in got["candidates"])
+    shown = json.dumps({k: v for k, v in got.items() if k != "query"}).lower()
+    for foreign in (PUZZLE.lower(), "puzzle", adam, package.lower()):
+        assert foreign not in shown
+
+
+async def test_project_resolve_does_not_resolve_a_generic_question(site: dict[str, str]) -> None:
+    """P14.26 check: a question with common words names no demo project."""
+    replies = await _with(
+        site,
+        "all",
+        [
+            ("project_resolve", {"text": "show me the revenue of all apps"}),
+            ("project_resolve", {"text": "which app has the most pro users"}),
+            ("project_resolve", {"text": "snapshot of revenue"}),
+        ],
+    )
+    for reply in replies:
+        assert ok(reply)["status"] != "resolved", ok(reply)
 
 
 async def test_projects_list_and_overviews_follow_the_token(site: dict[str, str]) -> None:
