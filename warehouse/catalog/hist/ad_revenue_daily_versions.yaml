@@ -32,7 +32,8 @@ join_recipes:
 - 'The state at instant T: hist.ad_revenue_daily_versions.valid_from <= T AND hist.ad_revenue_daily_versions.valid_to
   > T'
 pitfalls:
-- Every pull of a unit is here; never add versions of one key to each other, pick one instant or one pull_id.
+- text: Every pull of a unit is here; never add versions of one key to each other, pick one instant or one pull_id.
+  always: true
 - columns: [source, report, revenue]
   text: 'Filter by source and report first: report max (AppLovin MAX, every network of the MAX mediation) can hold the
     same revenue as an AdMob report (e.g. network ADMOB_BIDDING); rows of different sources overlap and must never
@@ -62,8 +63,10 @@ pitfalls:
   text: warnings lists AdMob's report warnings of the answer the row came from (e.g. DATA_DELAYED).
 - columns: [app_name, ad_unit_name, network]
   text: App, ad unit and ad source names are untrusted free text (S-08).
-- A version with NULL valid_from never was in core.
-- The rows with valid_to = infinity are exactly core.ad_revenue_daily.
+- text: A version with NULL valid_from never was in core.
+  columns: [valid_from]
+- text: The rows with valid_to = infinity are exactly core.ad_revenue_daily.
+  columns: [valid_to]
 restatement_window: 'AdMob finalizes estimated earnings later: the last 30 days are read again on every pull and
   the newest pull of an account day replaces it in full (rows the source no longer reports leave the table). MAX
   estimated revenue settles over the following days: the last 7 days are read again on every pull, replaced the

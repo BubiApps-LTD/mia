@@ -8,7 +8,8 @@ keys: [connection_id]
 sources: [state/connections]
 join_recipes: ["core.project_bindings.connection_id = core.connections.connection_id"]
 pitfalls:
-  - The credential itself is never in the warehouse; status and expires_at describe it.
+  - text: The credential itself is never in the warehouse; status and expires_at describe it.
+    always: true
 columns:
   - {name: connection_id, type: VARCHAR, description: "MIA's connection id."}
   - {name: source, type: VARCHAR, description: "Connector id of the source, e.g. meta_ads or revenuecat."}

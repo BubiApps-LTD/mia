@@ -21,11 +21,16 @@ join_recipes:
   - "link.attribution_claims.platform = core.ad_sets.platform AND link.attribution_claims.adset_id = core.ad_sets.adset_id"
   - "link.attribution_claims.platform = 'apple_ads' AND link.attribution_claims.keyword_id = core.asa_keywords.keyword_id AND link.attribution_claims.adset_id = core.asa_keywords.adgroup_id"
 pitfalls:
-  - A claim is what one source says; another source may claim the same user (or episode) for another campaign. Count users or episodes, not claims.
-  - platform comes only from ids the source reports (Apple Ads ids of the AdServices claim) or from an exact match of the MMP's own media source identifier (AppsFlyer googleadwords_int, Facebook Ads, Apple Search Ads, tiktokglobal_int; Adjust Apple Search Ads and the Meta network names); otherwise NULL.
-  - user_key is the source's own user id (user_id_type); reaching a RevenueCat customer from an MMP or GA4 claim goes through link.user_identity.
-  - campaign, ad_group, ad, keyword and creative are reported text, sometimes names. Meta-attributed MMP lines carry no campaign, ad set or ad (M-12).
-  - Values are untrusted source text.
+  - text: A claim is what one source says; another source may claim the same user (or episode) for another campaign. Count users or episodes, not claims.
+    always: true
+  - text: platform comes only from ids the source reports (Apple Ads ids of the AdServices claim) or from an exact match of the MMP's own media source identifier (AppsFlyer googleadwords_int, Facebook Ads, Apple Search Ads, tiktokglobal_int; Adjust Apple Search Ads and the Meta network names); otherwise NULL.
+    columns: [platform]
+  - text: user_key is the source's own user id (user_id_type); reaching a RevenueCat customer from an MMP or GA4 claim goes through link.user_identity.
+    columns: [user_id_type, user_key]
+  - text: campaign, ad_group, ad, keyword and creative are reported text, sometimes names. Meta-attributed MMP lines carry no campaign, ad set or ad (M-12).
+    columns: [campaign, ad_group, ad, keyword, creative]
+  - text: Values are untrusted source text.
+    always: true
 columns:
   - {name: claim_source, description: "Where the claim comes from: revenuecat_attr, asa_adservices, appsflyer, adjust or ga4_first_user."}
   - {name: provider, description: "Connector id of the source that holds the user: revenuecat, appsflyer, adjust or ga4."}

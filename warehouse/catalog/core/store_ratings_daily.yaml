@@ -15,10 +15,14 @@ join_recipes:
   - "core.store_ratings_daily.project_id = core.projects.project_id"
   - "core.store_ratings_daily.store_app_ref = core.store_reviews.store_app_ref AND core.store_ratings_daily.source = core.store_reviews.source"
 pitfalls:
-  - "Both ratings are Google's own averages, not ratios of MIA rows: never average them again over days, dimensions or apps. Use dimension = 'overview' for the app's rating; total_average_rating of the newest day is the app's current store rating."
-  - "daily_average_rating is NULL where Google wrote NA (no rating that day)."
-  - "dimension_value is the file's breakdown value as Google writes it: the country (ZZ is Google's unknown country), device, carrier, language, Android OS version or app version code; NULL only for overview files."
-  - "Days are UTC days as the bucket files are read (P4.14)."
+  - text: "Both ratings are Google's own averages, not ratios of MIA rows: never average them again over days, dimensions or apps. Use dimension = 'overview' for the app's rating; total_average_rating of the newest day is the app's current store rating."
+    always: true
+  - text: "daily_average_rating is NULL where Google wrote NA (no rating that day)."
+    columns: [daily_average_rating]
+  - text: "dimension_value is the file's breakdown value as Google writes it: the country (ZZ is Google's unknown country), device, carrier, language, Android OS version or app version code; NULL only for overview files."
+    columns: [dimension, dimension_value]
+  - text: "Days are UTC days as the bucket files are read (P4.14)."
+    always: true
 columns:
   - {name: source, description: "Connector id of the store: google_play."}
   - {name: account_id, description: "The Google Play developer account number of the connection."}

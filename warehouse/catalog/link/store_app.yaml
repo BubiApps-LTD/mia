@@ -20,9 +20,12 @@ join_recipes:
   - "<store fact>.source = link.store_app.source AND <store fact>.store_app_ref = link.store_app.store_app_ref"
   - "link.store_app.app_id = core.apps.app_id"
 pitfalls:
-  - A candidate (status candidate) has no project until the user confirms it in the panel; its matched_app_id is a suggestion, not an assignment.
-  - The match is exact on the key the store reports; an app registered with a bundle ID or package name that differs in any character stays unmatched, never matched by name.
-  - A store app bound to two projects has status conflict and no project; its data mixes into neither.
+  - text: A candidate (status candidate) has no project until the user confirms it in the panel; its matched_app_id is a suggestion, not an assignment.
+    columns: [matched_app_id, status]
+  - text: The match is exact on the key the store reports; an app registered with a bundle ID or package name that differs in any character stays unmatched, never matched by name.
+    always: true
+  - text: A store app bound to two projects has status conflict and no project; its data mixes into neither.
+    columns: [status]
 columns:
   - {name: source, description: "Connector id of the store: app_store_connect or google_play."}
   - {name: store_app_ref, description: "The store's app key: the Apple ID (App Store Connect) or the package name (Google Play)."}

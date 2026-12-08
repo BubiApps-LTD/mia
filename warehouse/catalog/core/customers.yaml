@@ -12,9 +12,12 @@ join_recipes:
   - "core.customers.user_key = core.revenue_events.user_key AND core.customers.account_id = core.revenue_events.account_id"
   - "core.customers.user_key = link.attribution_claims.user_key AND core.customers.account_id = link.attribution_claims.account_id"
 pitfalls:
-  - The state is that of the last complete nightly scan; a customer created since then is not here yet.
-  - An anonymous RevenueCat id ($RCAnonymousID:...) and the identified id of the same person can both appear; aliases are not merged here.
-  - "first_seen_at can be an App Store install date from the receipt: Apple sandbox and TestFlight receipts carry the placeholder 2013-08-01 07:00 UTC, so such customers are test devices (their purchases have core.subscriptions.environment = sandbox). MIA keeps the value as reported."
+  - text: The state is that of the last complete nightly scan; a customer created since then is not here yet.
+    always: true
+  - text: An anonymous RevenueCat id ($RCAnonymousID:...) and the identified id of the same person can both appear; aliases are not merged here.
+    always: true
+  - text: "first_seen_at can be an App Store install date from the receipt: Apple sandbox and TestFlight receipts carry the placeholder 2013-08-01 07:00 UTC, so such customers are test devices (their purchases have core.subscriptions.environment = sandbox). MIA keeps the value as reported."
+    columns: [first_seen_at]
 columns:
   - {name: provider, description: "Connector id of the revenue provider: revenuecat."}
   - {name: account_id, description: "The RevenueCat project id."}

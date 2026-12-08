@@ -51,7 +51,8 @@ join_recipes:
 - 'The state at instant T: hist.ad_apple_attribution_daily_versions.valid_from <= T AND hist.ad_apple_attribution_daily_versions.valid_to
   > T'
 pitfalls:
-- Every pull of a unit is here; never add versions of one key to each other, pick one instant or one pull_id.
+- text: Every pull of a unit is here; never add versions of one key to each other, pick one instant or one pull_id.
+  always: true
 - columns: [source, report, value_count]
   text: 'Sources overlap: an ad network and an MMP report the same postbacks, and two MMPs of one app claim the same installs.
     Never add rows of different sources, or of different reports of one source (Tenjin''s skan_ad_network, sk_ad_network
@@ -89,8 +90,10 @@ pitfalls:
     at every pull, never pinned); a renamed metric starts a new measure.
 - columns: [campaign_name]
   text: Campaign names are free text from the networks (untrusted, S-08).
-- A version with NULL valid_from never was in core.
-- The rows with valid_to = infinity are exactly core.ad_apple_attribution_daily.
+- text: A version with NULL valid_from never was in core.
+  columns: [valid_from]
+- text: The rows with valid_to = infinity are exactly core.ad_apple_attribution_daily.
+  columns: [valid_to]
 restatement_window: AppsFlyer 40 days, Meta 28 days, Google 3 days plus a 90-day reconciliation every 30 days; the
   newest pull of an account day replaces it in full. Adjust lines are append-only per upload file; Adjust skad and
   Tenjin re-read 40 days.

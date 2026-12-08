@@ -13,10 +13,12 @@ keys:
 sources:
 - google_play/stats_crashes
 pitfalls:
-- 'Every fields_json value is text as the source wrote it: read a key with json_extract_string(fields_json, ''<json_path>'')
-  and cast it with the type and format json_fields gives; catalog_describe with a project also lists keys seen in
-  the newest pull that are not documented (documented: false).'
-- 'Each breakdown file restates the same counts: sum one dimension at a time.'
+- text: 'Every fields_json value is text as the source wrote it: read a key with json_extract_string(fields_json, ''<json_path>'')
+    and cast it with the type and format json_fields gives; catalog_describe with a project also lists keys seen in
+    the newest pull that are not documented (documented: false).'
+  columns: [fields_json]
+- text: 'Each breakdown file restates the same counts: sum one dimension at a time.'
+  always: true
 json_fields:
 - key: Date
   type: DATE

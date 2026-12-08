@@ -13,11 +13,14 @@ keys:
 sources:
 - google_play/sales_reports
 pitfalls:
-- 'Every fields_json value is text as the source wrote it: read a key with json_extract_string(fields_json, ''<json_path>'')
-  and cast it with the type and format json_fields gives; catalog_describe with a project also lists keys seen in
-  the newest pull that are not documented (documented: false).'
-- 'source_date is the file month''s first day, not the order''s day: use Order Charged Date.'
-- 'Amounts are in each line''s Currency of Sale: never sum across currencies.'
+- text: 'Every fields_json value is text as the source wrote it: read a key with json_extract_string(fields_json, ''<json_path>'')
+    and cast it with the type and format json_fields gives; catalog_describe with a project also lists keys seen in
+    the newest pull that are not documented (documented: false).'
+  columns: [fields_json]
+- text: 'source_date is the file month''s first day, not the order''s day: use Order Charged Date.'
+  columns: [source_date]
+- text: 'Amounts are in each line''s Currency of Sale: never sum across currencies.'
+  always: true
 json_fields:
 - key: Order Number
   type: VARCHAR

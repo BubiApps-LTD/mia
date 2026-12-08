@@ -11,10 +11,14 @@ join_recipes:
   - "hist.ad_conversions_daily_versions.platform = core.ad_conversions_daily.platform AND hist.ad_conversions_daily_versions.campaign_id = core.ad_conversions_daily.campaign_id AND hist.ad_conversions_daily_versions.source_date = core.ad_conversions_daily.source_date AND hist.ad_conversions_daily_versions.measurement_product = core.ad_conversions_daily.measurement_product AND hist.ad_conversions_daily_versions.action_type = core.ad_conversions_daily.action_type"
   - "The state at instant T: hist.ad_conversions_daily_versions.valid_from <= T AND hist.ad_conversions_daily_versions.valid_to > T"
 pitfalls:
-  - Every pull of a day is here; never add versions of one key to each other, pick one instant or one pull_id.
-  - Measurement products overlap and are never added to each other.
-  - A version with NULL valid_from never was in core (a stale out-of-order download).
-  - "The rows with valid_to = infinity are exactly core.ad_conversions_daily."
+  - text: Every pull of a day is here; never add versions of one key to each other, pick one instant or one pull_id.
+    always: true
+  - text: Measurement products overlap and are never added to each other.
+    always: true
+  - text: A version with NULL valid_from never was in core (a stale out-of-order download).
+    columns: [valid_from]
+  - text: "The rows with valid_to = infinity are exactly core.ad_conversions_daily."
+    columns: [valid_to]
 restatement_window: 28 days
 columns:
   - {name: platform, description: "Connector id of the ad network, e.g. google_ads."}

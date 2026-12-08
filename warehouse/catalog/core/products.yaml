@@ -10,9 +10,12 @@ join_recipes:
   - "core.products.product_id = core.subscriptions.product_id AND core.products.account_id = core.subscriptions.account_id"
   - "core.products.store_product_id = core.revenue_events.product_id AND core.products.store = core.revenue_events.store"
 pitfalls:
-  - RevenueCat does not report prices in its catalog; prices are in the store and transaction tables.
-  - "period, trial_period and grace_period are ISO 8601 durations (P1M, P1W) as RevenueCat reports them. grace_period is NULL for App Store products (Apple sets the billing grace period per app in App Store Connect, not per product); period is NULL when RevenueCat has no store duration for the product (not synced from the store) and for one-time products; trial_period is NULL when no free trial is configured or reported. Store-side trial and introductory offers are in hist.product_prices and the store connectors."
-  - "Filter store <> 'test_store' for real products: test_store is the RevenueCat Test Store (development purchases, no store and no money), and an offering can package test_store products next to the store products."
+  - text: RevenueCat does not report prices in its catalog; prices are in the store and transaction tables.
+    always: true
+  - text: "period, trial_period and grace_period are ISO 8601 durations (P1M, P1W) as RevenueCat reports them. grace_period is NULL for App Store products (Apple sets the billing grace period per app in App Store Connect, not per product); period is NULL when RevenueCat has no store duration for the product (not synced from the store) and for one-time products; trial_period is NULL when no free trial is configured or reported. Store-side trial and introductory offers are in hist.product_prices and the store connectors."
+    columns: [period, trial_period, grace_period]
+  - text: "Filter store <> 'test_store' for real products: test_store is the RevenueCat Test Store (development purchases, no store and no money), and an offering can package test_store products next to the store products."
+    always: true
 columns:
   - {name: provider, description: "Connector id of the catalog's provider: revenuecat."}
   - {name: account_id, description: "The RevenueCat project id."}

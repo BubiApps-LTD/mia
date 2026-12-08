@@ -8,7 +8,8 @@ keys: [project_id]
 sources: [state/projects]
 join_recipes: ["<fact table>.project_id = core.projects.project_id"]
 pitfalls:
-  - Aliases are the names the user calls the project by; use them to find a project, not to filter data.
+  - text: Aliases are the names the user calls the project by; use them to find a project, not to filter data.
+    columns: [aliases]
 columns:
   - {name: project_id, type: VARCHAR, description: "MIA's project id."}
   - {name: name, type: VARCHAR, description: Display name the user gave the project.}

@@ -6,12 +6,18 @@ grain: one row per pull, customer and purchase; one marker row per pull and cust
 keys: [account_id, pull_id, customer_id, purchase_id]
 sources: [revenuecat/purchases]
 pitfalls:
-  - "Rows of superseded pulls are kept; use raw.revenuecat__purchases__current for the rows the stream's replacement rule leaves current."
-  - "Raw keeps every published pull, not only the newest: one customer appears once per night it was read in full. The replacement rule is replace_scope [account, customer_id]: per project and customer, the newest pull that read the customer in full replaces that customer's older rows. Use core.transactions, which holds only each customer's newest read, or rank pulls per customer yourself."
-  - "A row whose purchase_id is NULL is a read marker: the scan read this customer in full and found no one-time purchase. Only customer_id and the provenance columns are set. It is not a parse failure. Filter purchase_id IS NOT NULL, or use core.transactions, which holds only each customer's newest read."
-  - "A large project's scan is bounded: a night reads every known subscriber, new and recently seen customers and a rolling slice of the rest, so different customers' newest reads come from different pulls."
-  - "RevenueCat's /customers/{id}/purchases lists non-subscription (one-time) purchases only. A subscription-only app has no purchase rows at all: every row is a read marker. Subscription state is in raw.revenuecat__subscriptions and core.subscriptions."
-  - "revenue_usd_* are RevenueCat's own USD figures (vendor_computed); the local price comes only from the export path (raw.revenuecat__transactions)."
+  - text: "Rows of superseded pulls are kept; use raw.revenuecat__purchases__current for the rows the stream's replacement rule leaves current."
+    always: true
+  - text: "Raw keeps every published pull, not only the newest: one customer appears once per night it was read in full. The replacement rule is replace_scope [account, customer_id]: per project and customer, the newest pull that read the customer in full replaces that customer's older rows. Use core.transactions, which holds only each customer's newest read, or rank pulls per customer yourself."
+    always: true
+  - text: "A row whose purchase_id is NULL is a read marker: the scan read this customer in full and found no one-time purchase. Only customer_id and the provenance columns are set. It is not a parse failure. Filter purchase_id IS NOT NULL, or use core.transactions, which holds only each customer's newest read."
+    always: true
+  - text: "A large project's scan is bounded: a night reads every known subscriber, new and recently seen customers and a rolling slice of the rest, so different customers' newest reads come from different pulls."
+    always: true
+  - text: "RevenueCat's /customers/{id}/purchases lists non-subscription (one-time) purchases only. A subscription-only app has no purchase rows at all: every row is a read marker. Subscription state is in raw.revenuecat__subscriptions and core.subscriptions."
+    always: true
+  - text: "revenue_usd_* are RevenueCat's own USD figures (vendor_computed); the local price comes only from the export path (raw.revenuecat__transactions)."
+    columns: [revenue_usd_gross, revenue_usd_commission, revenue_usd_tax, revenue_usd_proceeds, revenue_currency]
 restatement_window: "replace_scope [account, customer_id]: the newest pull that read a customer in full replaces that customer's older rows; a marker row stands for a read without any purchase"
 columns:
   - {name: purchase_id, source_field: "purchase.id", description: "RevenueCat's purchase id; NULL on a read-marker row."}

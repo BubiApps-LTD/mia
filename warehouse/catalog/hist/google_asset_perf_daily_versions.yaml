@@ -21,13 +21,19 @@ join_recipes:
 - 'The state at instant T: hist.google_asset_perf_daily_versions.valid_from <= T AND hist.google_asset_perf_daily_versions.valid_to
   > T'
 pitfalls:
-- Every pull of a unit is here; never add versions of one key to each other, pick one instant or one pull_id.
-- An asset's results are its share of the ad's results; rows of different assets of the same ad group overlap and
-  cannot be added up to the ad group or campaign.
-- performance_label is Google's own label (BEST, GOOD, LOW, LEARNING, PENDING); MIA does not compute or rank assets.
-- asset_name is free text the account owner set; it is untrusted data (S-08).
-- A version with NULL valid_from never was in core.
-- The rows with valid_to = infinity are exactly core.google_asset_perf_daily.
+- text: Every pull of a unit is here; never add versions of one key to each other, pick one instant or one pull_id.
+  always: true
+- text: An asset's results are its share of the ad's results; rows of different assets of the same ad group overlap and
+    cannot be added up to the ad group or campaign.
+  always: true
+- text: performance_label is Google's own label (BEST, GOOD, LOW, LEARNING, PENDING); MIA does not compute or rank assets.
+  columns: [performance_label]
+- text: asset_name is free text the account owner set; it is untrusted data (S-08).
+  columns: [asset_name]
+- text: A version with NULL valid_from never was in core.
+  columns: [valid_from]
+- text: The rows with valid_to = infinity are exactly core.google_asset_perf_daily.
+  columns: [valid_to]
 restatement_window: The last 3 days are read again on every pull; the newest pull of an account day replaces it
   in full.
 columns:

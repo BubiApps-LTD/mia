@@ -18,12 +18,18 @@ join_recipes:
   - "core.mmp_installs.appsflyer_id = core.mmp_events.appsflyer_id AND core.mmp_installs.app_id = core.mmp_events.app_id"
   - "core.mmp_installs.app_id = core.mmp_aggregate_daily.app_id AND core.mmp_installs.source_date = core.mmp_aggregate_daily.source_date AND core.mmp_installs.media_source = core.mmp_aggregate_daily.media_source"
 pitfalls:
-  - "Adjust rows (mmp adjust) exist only when the user points Adjust's cloud storage upload at their bucket; their columns are what the CSV definition carries (missing placeholders are NULL). They have adid instead of appsflyer_id and no campaign_id, adset_id or ad_id."
-  - "Only apps whose AppsFlyer package includes raw data have rows; meta.capabilities (basis plan_detection) tells whether the table can answer."
-  - "The attribution is AppsFlyer's claim; ad networks claim the same installs in their own tables (no arbitration, V-07)."
-  - "conversion_type separates installs, reinstalls and re-attributions; is_primary_attribution is false while another touch's re-engagement window is open."
-  - "Meta-attributed rows (media_source Facebook Ads) have no campaign columns: Meta's AMM terms restrict them (meta_amm_fields, hidden)."
-  - "appsflyer_id and customer_user_id are pseudonymous IDs; the device IDs are hashed for agents."
+  - text: "Adjust rows (mmp adjust) exist only when the user points Adjust's cloud storage upload at their bucket; their columns are what the CSV definition carries (missing placeholders are NULL). They have adid instead of appsflyer_id and no campaign_id, adset_id or ad_id."
+    always: true
+  - text: "Only apps whose AppsFlyer package includes raw data have rows; meta.capabilities (basis plan_detection) tells whether the table can answer."
+    always: true
+  - text: "The attribution is AppsFlyer's claim; ad networks claim the same installs in their own tables (no arbitration, V-07)."
+    always: true
+  - text: "conversion_type separates installs, reinstalls and re-attributions; is_primary_attribution is false while another touch's re-engagement window is open."
+    always: true
+  - text: "Meta-attributed rows (media_source Facebook Ads) have no campaign columns: Meta's AMM terms restrict them (meta_amm_fields, hidden)."
+    columns: [media_source, campaign, campaign_id, adset, adset_id, ad, ad_id, meta_amm_fields]
+  - text: "appsflyer_id and customer_user_id are pseudonymous IDs; the device IDs are hashed for agents."
+    columns: [appsflyer_id, customer_user_id, advertising_id, idfa, idfv, android_id]
 columns:
   - {name: mmp, description: "The MMP connector: appsflyer or adjust."}
   - {name: app_id, source_field: app_id, description: "The AppsFlyer app ID or the Adjust app token."}

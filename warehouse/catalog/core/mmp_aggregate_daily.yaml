@@ -19,15 +19,24 @@ join_recipes:
   - "core.mmp_aggregate_daily.project_id = core.projects.project_id"
   - "core.mmp_aggregate_daily.app_id = core.project_bindings.selector_value AND core.project_bindings.selector_type = 'mmp_app'"
 pitfalls:
-  - "report geo_by_date_report and partners_by_date_report hold the same installs, the second summed over countries: filter one report, never add them."
-  - "The installs are AppsFlyer's attribution; an ad network's own install count for the same campaign differs and overlaps (no arbitration, V-07)."
-  - "total_cost is present only for user acquisition campaigns of partners that send cost to AppsFlyer; NULL or 0 is not free traffic."
-  - "AppsFlyer's ratios (CTR, conversion rate, ROI, ARPU, average eCPI) and the per-event columns are in raw.appsflyer__agg_*.extra_columns as AppsFlyer reported them; MIA does not compute them."
-  - "Campaign names are free text from the ad networks (untrusted, S-08); media_source organic rows carry the campaign None."
-  - "Adjust rows (mmp adjust, report parquet_report) have no agency, no loyal_users and only Adjust's network as media_source; attribution_source (dynamic) and cohort_maturity (immature) say how Adjust was asked. Never add Adjust and AppsFlyer rows of the same app: both claim the same installs."
-  - "Adjust's total_cost is its ad spend (cost) and total_revenue its all_revenue (in-app plus ad revenue), both in USD as Adjust converted them."
-  - "Tenjin rows (mmp tenjin, report spend) carry Tenjin's channel as media_source and Tenjin's tracked impressions, clicks and installs; the ad network's own counts are in raw.tenjin__spend_daily (impressions, clicks, installs). total_cost is spend in USD; total_revenue is NULL because Tenjin's revenue is cohort based (core.vendor_charts, provider tenjin, vendor_computed). Never add Tenjin rows to another MMP's rows of the same app."
-  - "A stream the AppsFlyer package does not include has no rows: check meta.capabilities (basis plan_detection) before reading an empty answer as zero."
+  - text: "report geo_by_date_report and partners_by_date_report hold the same installs, the second summed over countries: filter one report, never add them."
+    always: true
+  - text: "The installs are AppsFlyer's attribution; an ad network's own install count for the same campaign differs and overlaps (no arbitration, V-07)."
+    always: true
+  - text: "total_cost is present only for user acquisition campaigns of partners that send cost to AppsFlyer; NULL or 0 is not free traffic."
+    columns: [total_cost]
+  - text: "AppsFlyer's ratios (CTR, conversion rate, ROI, ARPU, average eCPI) and the per-event columns are in raw.appsflyer__agg_*.extra_columns as AppsFlyer reported them; MIA does not compute them."
+    always: true
+  - text: "Campaign names are free text from the ad networks (untrusted, S-08); media_source organic rows carry the campaign None."
+    columns: [media_source, campaign]
+  - text: "Adjust rows (mmp adjust, report parquet_report) have no agency, no loyal_users and only Adjust's network as media_source; attribution_source (dynamic) and cohort_maturity (immature) say how Adjust was asked. Never add Adjust and AppsFlyer rows of the same app: both claim the same installs."
+    always: true
+  - text: "Adjust's total_cost is its ad spend (cost) and total_revenue its all_revenue (in-app plus ad revenue), both in USD as Adjust converted them."
+    columns: [total_revenue, total_cost]
+  - text: "Tenjin rows (mmp tenjin, report spend) carry Tenjin's channel as media_source and Tenjin's tracked impressions, clicks and installs; the ad network's own counts are in raw.tenjin__spend_daily (impressions, clicks, installs). total_cost is spend in USD; total_revenue is NULL because Tenjin's revenue is cohort based (core.vendor_charts, provider tenjin, vendor_computed). Never add Tenjin rows to another MMP's rows of the same app."
+    always: true
+  - text: "A stream the AppsFlyer package does not include has no rows: check meta.capabilities (basis plan_detection) before reading an empty answer as zero."
+    always: true
 columns:
   - {name: mmp, description: "The MMP connector: appsflyer, adjust or tenjin."}
   - {name: app_id, source_field: app_id, description: "The AppsFlyer app ID (id + App Store ID on iOS, the package name on Android) the Adjust app token or the Tenjin app id (UUID)."}

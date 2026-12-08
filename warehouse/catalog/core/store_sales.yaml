@@ -12,12 +12,18 @@ join_recipes:
   - "core.store_sales.project_id = core.projects.project_id"
   - "core.store_sales.store_app_ref = core.store_installs_daily.store_app_ref AND core.store_sales.source = core.store_installs_daily.source"
 pitfalls:
-  - developer_proceeds_per_unit and customer_price_per_unit are per unit; a line's amount is the unit count times the per-unit figure, in the line's own currency. MIA does not multiply or convert them.
-  - Refunds are lines with negative units; they are not separate rows elsewhere.
-  - Free downloads, updates (product types 7, 7F, 7T) and redownloads (3, 3F) are lines with zero amounts; filter by product_type_identifier before counting units.
-  - Days are Pacific Time days; a day without sales has no rows.
-  - In-app purchase lines carry the app's SKU in parent_identifier; store_app_ref is NULL when that SKU is not in the newest app list.
-  - These are Apple's sales report figures, not RevenueCat's; do not add them to core.transactions or core.revenue_events.
+  - text: developer_proceeds_per_unit and customer_price_per_unit are per unit; a line's amount is the unit count times the per-unit figure, in the line's own currency. MIA does not multiply or convert them.
+    columns: [developer_proceeds_per_unit, customer_price_per_unit, units, proceeds_currency, customer_currency]
+  - text: Refunds are lines with negative units; they are not separate rows elsewhere.
+    columns: [units]
+  - text: Free downloads, updates (product types 7, 7F, 7T) and redownloads (3, 3F) are lines with zero amounts; filter by product_type_identifier before counting units.
+    always: true
+  - text: Days are Pacific Time days; a day without sales has no rows.
+    always: true
+  - text: In-app purchase lines carry the app's SKU in parent_identifier; store_app_ref is NULL when that SKU is not in the newest app list.
+    columns: [parent_identifier, store_app_ref]
+  - text: These are Apple's sales report figures, not RevenueCat's; do not add them to core.transactions or core.revenue_events.
+    always: true
 columns:
   - {name: source, description: "Connector id of the store: app_store_connect."}
   - {name: account_id, description: "The vendor number the report belongs to."}

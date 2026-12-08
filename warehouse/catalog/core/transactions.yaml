@@ -14,16 +14,26 @@ join_recipes:
   - "core.transactions.rc_original_app_user_id = core.customers.user_key AND core.transactions.account_id = core.customers.account_id"
   - "core.transactions.rc_last_seen_app_user_id_alias = core.customers.user_key AND core.transactions.account_id = core.customers.account_id (rest rows: the customer whose read holds the transaction)"
 pitfalls:
-  - A transaction is a mutable observation; after a refund price and price_usd are 0 and purchase_price keeps the amount paid.
-  - Transactions overlap with core.revenue_events (built from the same rows) and with core.subscriptions totals; they are not summed together.
-  - A project uses either the export (observation_source export) or the REST scan (observation_source rest), never both.
-  - "REST rows (observation_source rest) leave renewal_number, is_trial_period, is_trial_conversion, refunded_at, offer, offer_type and the *_percentage columns NULL: only the export reports them. A refunded REST transaction is not marked; core.revenue_events (refund events) or the export tell refunds."
-  - "REST purchases (non-subscription) have no local price (price and currency NULL, price_usd set); REST subscription transactions have both."
-  - "Subscriptions of web stores (stripe, rc_billing, paddle) have no REST transactions: RevenueCat's transactions endpoint covers App Store and Play Store only. Their revenue is only in core.subscriptions total_revenue_usd_* and the RevenueCat Charts (core.vendor_charts)."
-  - "A REST transaction's store, country, environment and product_id are those of its subscription as RevenueCat reports it now, not a value per renewal."
-  - Amounts are in the purchase currency; price_usd is RevenueCat's own conversion. MIA converts nothing.
-  - Sandbox transactions are included; environment tells them apart.
-  - "RevenueCat revenue per store, country, product and day comes from this table filtered environment = 'production' (store, country, product_id, source_date are columns of each row); read price with its currency, or RevenueCat's own USD in price_usd, and never mix currencies."
+  - text: A transaction is a mutable observation; after a refund price and price_usd are 0 and purchase_price keeps the amount paid.
+    columns: [price, purchase_price, price_usd, purchase_price_usd]
+  - text: Transactions overlap with core.revenue_events (built from the same rows) and with core.subscriptions totals; they are not summed together.
+    always: true
+  - text: A project uses either the export (observation_source export) or the REST scan (observation_source rest), never both.
+    always: true
+  - text: "REST rows (observation_source rest) leave renewal_number, is_trial_period, is_trial_conversion, refunded_at, offer, offer_type and the *_percentage columns NULL: only the export reports them. A refunded REST transaction is not marked; core.revenue_events (refund events) or the export tell refunds."
+    columns: [observation_source, offer, offer_type, refunded_at, is_trial_period, is_trial_conversion, renewal_number, takehome_percentage, tax_percentage, commission_percentage]
+  - text: "REST purchases (non-subscription) have no local price (price and currency NULL, price_usd set); REST subscription transactions have both."
+    columns: [currency, price, price_usd]
+  - text: "Subscriptions of web stores (stripe, rc_billing, paddle) have no REST transactions: RevenueCat's transactions endpoint covers App Store and Play Store only. Their revenue is only in core.subscriptions total_revenue_usd_* and the RevenueCat Charts (core.vendor_charts)."
+    always: true
+  - text: "A REST transaction's store, country, environment and product_id are those of its subscription as RevenueCat reports it now, not a value per renewal."
+    columns: [product_id, store, country, environment]
+  - text: Amounts are in the purchase currency; price_usd is RevenueCat's own conversion. MIA converts nothing.
+    columns: [currency, price, price_usd, purchase_price, purchase_price_usd, commission, tax, proceeds, commission_usd, tax_usd, proceeds_usd]
+  - text: Sandbox transactions are included; environment tells them apart.
+    always: true
+  - text: "RevenueCat revenue per store, country, product and day comes from this table filtered environment = 'production' (store, country, product_id, source_date are columns of each row); read price with its currency, or RevenueCat's own USD in price_usd, and never mix currencies."
+    always: true
 columns:
   - {name: provider, description: "Connector id of the revenue provider: revenuecat."}
   - {name: account_id, description: "The RevenueCat project id."}

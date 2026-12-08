@@ -6,9 +6,12 @@ grain: one row per pull, offering, package and product
 keys: [account_id, pull_id, offering_id, package_id, product_id]
 sources: [revenuecat/offerings]
 pitfalls:
-  - "Raw keeps every daily snapshot; use hist.offerings for versions with valid_from/valid_to."
-  - "An offering without packages has one row with package_id NULL; a package without products one row with product_id NULL."
-  - "metadata_json and targeting_json are RevenueCat's JSON as returned (user text, untrusted); targeting_json stays empty unless the answer carries targeting rules."
+  - text: "Raw keeps every daily snapshot; use hist.offerings for versions with valid_from/valid_to."
+    always: true
+  - text: "An offering without packages has one row with package_id NULL; a package without products one row with product_id NULL."
+    columns: [package_id, product_id]
+  - text: "metadata_json and targeting_json are RevenueCat's JSON as returned (user text, untrusted); targeting_json stays empty unless the answer carries targeting rules."
+    columns: [metadata_json, targeting_json]
 restatement_window: "append: every daily snapshot is kept; hist.offerings turns them into versions"
 columns:
   - {name: offering_id, description: "RevenueCat's offering id."}

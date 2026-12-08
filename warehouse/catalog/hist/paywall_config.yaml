@@ -12,11 +12,16 @@ join_recipes:
   - "hist.paywall_config.provider = core.paywall_events.provider AND hist.paywall_config.account_id = core.paywall_events.account_id AND hist.paywall_config.placement_id = core.paywall_events.placement_id AND hist.paywall_config.valid_from <= core.paywall_events.occurred_at AND hist.paywall_config.valid_to > core.paywall_events.occurred_at"
   - "hist.paywall_config.provider = 'adapty' AND hist.paywall_config.provider = core.paywall_events.provider AND hist.paywall_config.account_id = core.paywall_events.account_id AND hist.paywall_config.paywall_name = core.paywall_events.paywall_name AND hist.paywall_config.valid_from <= core.paywall_events.occurred_at AND hist.paywall_config.valid_to > core.paywall_events.occurred_at"
 pitfalls:
-  - "Empty for a Superwall application whose key lacks campaigns:read or paywalls:read, and for an Adapty app without the secret key (both streams are optional)."
-  - "Adapty rows are paywalls only: placement_id, experiment_id, variant_id and paywall_revision are NULL because Adapty's public API serves no placements or A/B tests; core.paywall_events names them per visit. Adapty product_ids_json holds Adapty's product ids, not store ids."
-  - "Superwall: one row per campaign placement and audience variant; a holdout variant has paywall_id NULL, and a paywall no live campaign shows has one row with placement_id NULL. placement_id is the placement's event name; config_json.variant.percentage is the traffic share the user set, not a measured split."
-  - "A version is known from the first snapshot that showed it, so valid_from can be up to a snapshot interval after the real change."
-  - "config_json is the provider's configuration JSON as returned; names are user text (untrusted)."
+  - text: "Empty for a Superwall application whose key lacks campaigns:read or paywalls:read, and for an Adapty app without the secret key (both streams are optional)."
+    always: true
+  - text: "Adapty rows are paywalls only: placement_id, experiment_id, variant_id and paywall_revision are NULL because Adapty's public API serves no placements or A/B tests; core.paywall_events names them per visit. Adapty product_ids_json holds Adapty's product ids, not store ids."
+    columns: [placement_id, paywall_revision, experiment_id, variant_id, product_ids_json]
+  - text: "Superwall: one row per campaign placement and audience variant; a holdout variant has paywall_id NULL, and a paywall no live campaign shows has one row with placement_id NULL. placement_id is the placement's event name; config_json.variant.percentage is the traffic share the user set, not a measured split."
+    always: true
+  - text: "A version is known from the first snapshot that showed it, so valid_from can be up to a snapshot interval after the real change."
+    columns: [valid_from]
+  - text: "config_json is the provider's configuration JSON as returned; names are user text (untrusted)."
+    columns: [config_json, paywall_name]
 restatement_window: one snapshot per pull; a new version closes the previous one (valid_to)
 columns:
   - {name: provider, description: "superwall or adapty."}

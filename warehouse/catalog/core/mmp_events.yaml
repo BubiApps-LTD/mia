@@ -18,12 +18,18 @@ join_recipes:
   - "core.mmp_events.project_id = core.projects.project_id"
   - "core.mmp_events.appsflyer_id = core.mmp_installs.appsflyer_id AND core.mmp_events.app_id = core.mmp_installs.app_id"
 pitfalls:
-  - "Adjust rows (mmp adjust) exist only when the user points Adjust's cloud storage upload at their bucket; their columns are what the CSV definition carries (missing placeholders are NULL). They have adid instead of appsflyer_id and no campaign_id, adset_id or ad_id."
-  - "event_revenue is the amount the app's SDK sent with the event in event_revenue_currency; a store or revenue provider reports the same purchase in its own tables (never add them)."
-  - "report tells the kinds apart: uninstall rows come from uninstall_events_report, ad revenue rows from ad_revenue_raw."
-  - "Only apps whose AppsFlyer package includes the report have rows; check meta.capabilities (basis plan_detection)."
-  - "event_name and event_value are set by the app (untrusted text, S-08)."
-  - "Meta-attributed rows have no campaign columns (meta_amm_fields, hidden)."
+  - text: "Adjust rows (mmp adjust) exist only when the user points Adjust's cloud storage upload at their bucket; their columns are what the CSV definition carries (missing placeholders are NULL). They have adid instead of appsflyer_id and no campaign_id, adset_id or ad_id."
+    always: true
+  - text: "event_revenue is the amount the app's SDK sent with the event in event_revenue_currency; a store or revenue provider reports the same purchase in its own tables (never add them)."
+    columns: [event_revenue, event_revenue_currency]
+  - text: "report tells the kinds apart: uninstall rows come from uninstall_events_report, ad revenue rows from ad_revenue_raw."
+    always: true
+  - text: "Only apps whose AppsFlyer package includes the report have rows; check meta.capabilities (basis plan_detection)."
+    always: true
+  - text: "event_name and event_value are set by the app (untrusted text, S-08)."
+    columns: [event_name, event_value]
+  - text: "Meta-attributed rows have no campaign columns (meta_amm_fields, hidden)."
+    columns: [campaign, campaign_id, adset, adset_id, ad, ad_id, meta_amm_fields]
 columns:
   - {name: mmp, description: "The MMP connector: appsflyer or adjust."}
   - {name: app_id, source_field: app_id, description: "The AppsFlyer app ID or the Adjust app token."}

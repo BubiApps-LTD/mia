@@ -10,10 +10,14 @@ join_recipes:
   - "core.subscriptions.product_id = core.products.product_id AND core.subscriptions.account_id = core.products.account_id"
   - "core.subscriptions.user_key = core.customers.user_key AND core.subscriptions.account_id = core.customers.account_id"
 pitfalls:
-  - The state is that of the customer's last complete read, not of right now. Each night reads every subscriber (a customer whose last read had a subscription or purchase) plus new and recently seen customers, so a subscription's state is at most a day old; a project under a 6-hour scan estimate also reads every other customer each night. Above that estimate customers who have never paid are re-read only by a rolling slice, within 14 days or more (the card names the bound), so pulled_at differs per customer. When subscribers alone exceed a night's read limit the card warns and some are read less often.
-  - total_revenue_usd_* are RevenueCat's own lifetime figures in USD, not store amounts; they overlap with core.revenue_events and core.transactions and are not summed with them.
-  - Sandbox subscriptions are included; environment tells them apart.
-  - "Filter store <> 'test_store' for real subscriptions: test_store is the RevenueCat Test Store (development purchases, no store and no money)."
+  - text: The state is that of the customer's last complete read, not of right now. Each night reads every subscriber (a customer whose last read had a subscription or purchase) plus new and recently seen customers, so a subscription's state is at most a day old; a project under a 6-hour scan estimate also reads every other customer each night. Above that estimate customers who have never paid are re-read only by a rolling slice, within 14 days or more (the card names the bound), so pulled_at differs per customer. When subscribers alone exceed a night's read limit the card warns and some are read less often.
+    always: true
+  - text: total_revenue_usd_* are RevenueCat's own lifetime figures in USD, not store amounts; they overlap with core.revenue_events and core.transactions and are not summed with them.
+    columns: [total_revenue_usd_gross, total_revenue_usd_commission, total_revenue_usd_tax, total_revenue_usd_proceeds, total_revenue_currency]
+  - text: Sandbox subscriptions are included; environment tells them apart.
+    always: true
+  - text: "Filter store <> 'test_store' for real subscriptions: test_store is the RevenueCat Test Store (development purchases, no store and no money)."
+    always: true
 columns:
   - {name: provider, description: "Connector id of the revenue provider: revenuecat."}
   - {name: account_id, description: "The RevenueCat project id."}

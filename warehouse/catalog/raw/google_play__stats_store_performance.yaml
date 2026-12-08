@@ -14,10 +14,12 @@ keys:
 sources:
 - google_play/stats_store_performance
 pitfalls:
-- 'Every fields_json value is text as the source wrote it: read a key with json_extract_string(fields_json, ''<json_path>'')
-  and cast it with the type and format json_fields gives; catalog_describe with a project also lists keys seen in
-  the newest pull that are not documented (documented: false).'
-- 'The _country and _traffic_source files restate the same visitors: sum within one kind of file only.'
+- text: 'Every fields_json value is text as the source wrote it: read a key with json_extract_string(fields_json, ''<json_path>'')
+    and cast it with the type and format json_fields gives; catalog_describe with a project also lists keys seen in
+    the newest pull that are not documented (documented: false).'
+  columns: [fields_json]
+- text: 'The _country and _traffic_source files restate the same visitors: sum within one kind of file only.'
+  always: true
 json_fields:
 - key: Date
   type: DATE

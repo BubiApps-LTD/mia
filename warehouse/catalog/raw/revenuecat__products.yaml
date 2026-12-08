@@ -6,10 +6,14 @@ grain: one row per pull and product
 keys: [account_id, pull_id, product_id]
 sources: [revenuecat/products]
 pitfalls:
-  - "Rows of superseded pulls are kept; use raw.revenuecat__products__current for the rows the stream's replacement rule leaves current."
-  - "Raw keeps every nightly snapshot: one product appears once per pull. The newest published pull of the project is the current catalog; core.products holds it."
-  - "RevenueCat does not report prices in its catalog; prices are in the store and transaction tables."
-  - "subscription_duration, trial_duration and grace_period_duration are ISO 8601 durations (P1M, P1W) as reported; NULL for one-time products."
+  - text: "Rows of superseded pulls are kept; use raw.revenuecat__products__current for the rows the stream's replacement rule leaves current."
+    always: true
+  - text: "Raw keeps every nightly snapshot: one product appears once per pull. The newest published pull of the project is the current catalog; core.products holds it."
+    always: true
+  - text: "RevenueCat does not report prices in its catalog; prices are in the store and transaction tables."
+    always: true
+  - text: "subscription_duration, trial_duration and grace_period_duration are ISO 8601 durations (P1M, P1W) as reported; NULL for one-time products."
+    columns: [subscription_duration, trial_duration, grace_period_duration]
 restatement_window: "every pull is a full snapshot of the catalog; the newest pull of the project replaces the older ones (replace_scope [account])"
 columns:
   - {name: product_id, source_field: "product.id", description: "RevenueCat's product id."}

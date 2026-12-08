@@ -16,9 +16,12 @@ join_recipes:
   - "raw.<store stream>.source = link.store_item_app.source AND raw.<store stream>.store_item_ref = link.store_item_app.item_ref"
   - "link.store_item_app.source = link.store_app.source AND link.store_item_app.store_app_ref = link.store_app.store_app_ref"
 pitfalls:
-  - An in-app purchase maps to its app only through the parent app's SKU on a sales line or the product id of a price schedule; an item no such key reaches has no app and its raw rows stay portfolio-only.
-  - Raw rows whose store_item_ref is NULL (e.g. a Play earnings fee line without a package) never reach a project; read them in the portfolio scope.
-  - An item that maps to more than one app has no app and no project.
+  - text: An in-app purchase maps to its app only through the parent app's SKU on a sales line or the product id of a price schedule; an item no such key reaches has no app and its raw rows stay portfolio-only.
+    always: true
+  - text: Raw rows whose store_item_ref is NULL (e.g. a Play earnings fee line without a package) never reach a project; read them in the portfolio scope.
+    always: true
+  - text: An item that maps to more than one app has no app and no project.
+    always: true
 columns:
   - {name: source, description: "Connector id of the store: app_store_connect or google_play."}
   - {name: account_id, description: "The store account that reported the item (vendor number, Play developer account); NULL for a store app only a binding names."}

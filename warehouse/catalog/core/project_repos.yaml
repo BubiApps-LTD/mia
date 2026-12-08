@@ -11,8 +11,10 @@ join_recipes:
   - "core.project_repos.project_id = core.projects.project_id"
   - "core.project_repos.connection_id = core.connections.connection_id"
 pitfalls:
-  - The same repository may be bound to several projects (a shared package); each project has its own row.
-  - An empty paths list means the whole repository belongs to the project.
+  - text: The same repository may be bound to several projects (a shared package); each project has its own row.
+    always: true
+  - text: An empty paths list means the whole repository belongs to the project.
+    columns: [paths]
 columns:
   - {name: project_id, type: VARCHAR, description: The project the repository belongs to.}
   - {name: repo, type: VARCHAR, description: "The repository as owner/name, as GitHub reports it."}

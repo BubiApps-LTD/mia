@@ -9,8 +9,10 @@ grain: one row per retention deletion or personal data erasure
 keys: [retention_id]
 sources: [lake/_retention]
 pitfalls:
-  - Data of the listed months is gone from raw, core and hist; a question about those months has no answer.
-  - An erasure row removed one person's records from every source; totals over the listed months changed, and the person is not named anywhere.
+  - text: Data of the listed months is gone from raw, core and hist; a question about those months has no answer.
+    always: true
+  - text: An erasure row removed one person's records from every source; totals over the listed months changed, and the person is not named anywhere.
+    always: true
 columns:
   - {name: retention_id, type: VARCHAR, description: Id of the deletion.}
   - {name: deleted_at, type: TIMESTAMP WITH TIME ZONE, description: When the data was deleted (UTC).}

@@ -167,7 +167,8 @@ PITFALL_KEYS = {'text', 'columns', 'always'}
 
 
 def pitfall_problems(table, pitfalls, documented):
-    """A pitfall is a text, or {text, columns: [documented columns]} or {text, always: true} (P14.22)."""
+    """A pitfall is {text, columns: [documented columns]} or {text, always: true} (P14.22); a plain text is
+    refused: sql_query's text footer quotes only those two kinds and would only count it."""
     if pitfalls is None:
         return []
     if not isinstance(pitfalls, list):
@@ -176,6 +177,8 @@ def pitfall_problems(table, pitfalls, documented):
     for i, entry in enumerate(pitfalls, start=1):
         at = f'pitfall {i} of {table}'
         if isinstance(entry, (str, int, float)):
+            # an untagged text is never quoted in sql_query's text footer, so every pitfall is tagged
+            out.append(f'{at} is not tagged: give it `columns: [...]` or `always: true`')
             continue
         if not isinstance(entry, dict):
             out.append(f'{at} must be a text or a mapping with text and columns or always')

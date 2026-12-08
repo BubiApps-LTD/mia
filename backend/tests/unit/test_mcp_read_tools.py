@@ -41,6 +41,7 @@ from mia.app import create_app
 from mia.build import build_id
 from mia.demo.generator import write_demo
 from mia.mcp.action_tools import ACTIONS_TOOLS
+from mia.mcp.budget import DEFAULT_BUDGET, tokens
 from mia.mcp.read_tools import READ_TOOLS
 from mia.mcp.reader import Caller, ReadError, ReadService, bind_params, match_score
 from mia.mcp.repo_tools import REPO_TOOLS
@@ -974,3 +975,31 @@ async def test_own_limit_reached_is_noted(site: dict[str, str]) -> None:
     assert ok(whole)["total_rows"] > 3  # more than 3 countries exist
     assert ok(whole)["limit_reached"] is None
     assert "own LIMIT" not in text(whole)
+
+
+PILOT_QUERIES = (
+    "select country, currency, sum(price) as revenue from core.transactions"
+    " where environment = 'production' group by 1, 2",
+    "select breakdown_value, sum(install_events) as installs from core.play_stats_daily"
+    " where family = 'installs' and breakdown = 'country' group by 1",
+    "select source_date, total_average_rating from core.store_ratings_daily"
+    " where dimension = 'overview' order by 1",
+    "select country, sum(first_time_installs) as n from core.store_installs_daily group by 1",
+    "select source_date, quote, rate from core.fx_rates order by 1",
+)
+
+
+@pytest.mark.parametrize("sql", PILOT_QUERIES)
+async def test_pilot_queries_quote_every_always_caveat_within_the_budget(
+    site: dict[str, str], sql: str
+) -> None:
+    """P14.22 check: with every catalog pitfall tagged, a pilot-like query's text quotes each table-wide
+    caveat in full (none clipped or folded into '+N more') and stays inside the default token budget."""
+    page = await call(site, "all", "sql_query", project=PUZZLE, sql=sql)
+    body = text(page)
+    assert tokens(body) <= DEFAULT_BUDGET
+    assert "more in structuredContent" not in body
+    for caveat in ok(page)["provenance"]["caveats"]:
+        if caveat["always"]:
+            quoted = " ".join(caveat["text"].split())
+            assert quoted[:200] in body, caveat["id"]

@@ -12,13 +12,20 @@ join_recipes:
   - "hist.product_prices.source = link.store_app.source AND hist.product_prices.store_app_ref = link.store_app.store_app_ref"
   - "hist.product_prices.product_id = core.products.store_product_id AND hist.product_prices.valid_from <= <instant> AND hist.product_prices.valid_to > <instant>"
 pitfalls:
-  - "App Store Connect rows need a key with the App Manager role; Google Play rows need the service account's View app information permission."
-  - "A Play offer has one row per phase (offer_phase from 0) and region; phase_pricing says whether Google stated an absolute price, an absolute discount, a relative discount or a free phase. MIA never derives a price from a discount: for discount phases price is NULL."
-  - "Play prices for regions Google adds later (otherRegionsConfig) and one-time product offers are not pulled."
-  - "App Store Connect lists both manually set and automatically equalized prices (manual = false); a product has one entry per territory and scheduled start."
-  - "A version is known from the first snapshot that showed it, so valid_from can be up to a snapshot interval after the real change."
-  - "App Store Connect schedules carry their own start and end dates (source_start_date, source_end_date), which may lie in the future; valid_from/valid_to say when MIA saw the schedule entry, not when the price applies."
-  - "Prices are the store's amounts in the country's currency; MIA converts nothing."
+  - text: "App Store Connect rows need a key with the App Manager role; Google Play rows need the service account's View app information permission."
+    always: true
+  - text: "A Play offer has one row per phase (offer_phase from 0) and region; phase_pricing says whether Google stated an absolute price, an absolute discount, a relative discount or a free phase. MIA never derives a price from a discount: for discount phases price is NULL."
+    columns: [offer_phase, phase_pricing, price, absolute_discount, relative_discount]
+  - text: "Play prices for regions Google adds later (otherRegionsConfig) and one-time product offers are not pulled."
+    always: true
+  - text: "App Store Connect lists both manually set and automatically equalized prices (manual = false); a product has one entry per territory and scheduled start."
+    always: true
+  - text: "A version is known from the first snapshot that showed it, so valid_from can be up to a snapshot interval after the real change."
+    columns: [valid_from]
+  - text: "App Store Connect schedules carry their own start and end dates (source_start_date, source_end_date), which may lie in the future; valid_from/valid_to say when MIA saw the schedule entry, not when the price applies."
+    columns: [price, source_start_date, source_end_date, valid_from, valid_to]
+  - text: "Prices are the store's amounts in the country's currency; MIA converts nothing."
+    columns: [country, currency, price, proceeds]
 restatement_window: one snapshot per pull; a new version closes the previous one (valid_to)
 columns:
   - {name: source, description: "The store connector: app_store_connect or google_play."}

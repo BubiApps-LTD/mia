@@ -27,7 +27,8 @@ join_recipes:
 - 'The state at instant T: hist.vendor_charts_versions.valid_from <= T AND hist.vendor_charts_versions.valid_to
   > T'
 pitfalls:
-- Every pull of a unit is here; never add versions of one key to each other, pick one instant or one pull_id.
+- text: Every pull of a unit is here; never add versions of one key to each other, pick one instant or one pull_id.
+  always: true
 - columns: [value]
   text: The values are the provider's own calculations with its definitions; they do not equal sums over core.transactions
     or core.revenue_events.
@@ -40,9 +41,10 @@ pitfalls:
   text: Rows of different measures or segments of one chart are not added together.
 - columns: [segment_dimension, segment_name, segment_is_other, segment_is_total]
   text: 'RevenueCat charts are pulled once as the chart total (segment_dimension NULL) and, for revenue, actives, mrr, actives_new, trials_new, customers_new, conversion_to_paying and churn, once more per segment dimension RevenueCat offers (store, platform, country, product). Filter segment_dimension IS NULL for the chart total; rows of one segment_dimension partition the chart only where RevenueCat says so; is_other rows hold the folded remainder and is_total rows RevenueCat''s own total; never add rows of different segment_dimension.'
-- 'Select a measure by measure_name, never by measure_index: RevenueCat added and removed measures (2026-10-28
-  voluntary/involuntary churn split; Ad Impressions dropped from revenue), so a position named different measures
-  over time, and a measure exists only on the days a pull reported it.'
+- text: 'Select a measure by measure_name, never by measure_index: RevenueCat added and removed measures (2026-10-28
+    voluntary/involuntary churn split; Ad Impressions dropped from revenue), so a position named different measures
+    over time, and a measure exists only on the days a pull reported it.'
+  always: true
 - columns: [chart_name, measure_name]
   text: "RevenueCat chart guide: conversion to paying customers is chart conversion_to_paying (measures 'Paying Customers (7 days)' and 'Conversion Rate (7 days)'); actives_new counts new paid subscriptions, including resubscriptions and product changes, not customers, so actives_new divided by customers_new is not a conversion rate. measure_description carries RevenueCat's own definition of each measure."
 - columns: [chart_name, measure_name]
@@ -55,8 +57,10 @@ pitfalls:
     users_7d, total_rev_7d, retention_7d, roas_7d: N days after install, cohort_strategy RELATIVE), segment_name the
     JSON of channel, campaign and country. A cohort keeps growing for N days; the last 37 days are pulled again. Retention
     and ROAS are Tenjin''s ratios, never added or averaged.'
-- A version with NULL valid_from never was in core.
-- The rows with valid_to = infinity are exactly core.vendor_charts.
+- text: A version with NULL valid_from never was in core.
+  columns: [valid_from]
+- text: The rows with valid_to = infinity are exactly core.vendor_charts.
+  columns: [valid_to]
 columns:
 - name: provider
   description: 'Connector id of the provider: revenuecat, adapty, superwall or tenjin.'

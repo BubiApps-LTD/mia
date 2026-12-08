@@ -13,11 +13,16 @@ join_recipes:
   - "core.ad_perf_campaign_country_daily.platform = core.ad_campaigns.platform AND core.ad_perf_campaign_country_daily.campaign_id = core.ad_campaigns.campaign_id"
   - "core.ad_sets.platform = core.ad_campaigns.platform AND core.ad_sets.campaign_id = core.ad_campaigns.campaign_id"
 pitfalls:
-  - A campaign that promotes no app (web traffic) has no promoted_app_ref and no project; it is unassigned.
-  - promoted_app_ref differs per network for the same app (Adam ID, store ID, store URL, TikTok app id).
-  - A Meta campaign without its own budget (budget_level adset) has its budgets on its ad sets (core.ad_sets); a Meta campaign without promoted_object has its promoted app on its ad sets.
-  - A TikTok campaign without its own budget (budget_level adset) has its budgets on its ad groups (core.ad_sets); TikTok reports the promoted app_id on the ad groups, so promoted_app_ref is NULL when they promote different apps.
-  - smart_promotion_type and advantage_state are Meta's labels as reported; Meta stopped API updates of legacy Advantage+ app campaigns in v26.0, whatever the label.
+  - text: A campaign that promotes no app (web traffic) has no promoted_app_ref and no project; it is unassigned.
+    columns: [promoted_app_ref, project_id]
+  - text: promoted_app_ref differs per network for the same app (Adam ID, store ID, store URL, TikTok app id).
+    columns: [promoted_app_ref]
+  - text: A Meta campaign without its own budget (budget_level adset) has its budgets on its ad sets (core.ad_sets); a Meta campaign without promoted_object has its promoted app on its ad sets.
+    columns: [budget_level, daily_budget, lifetime_budget, promoted_app_ref]
+  - text: A TikTok campaign without its own budget (budget_level adset) has its budgets on its ad groups (core.ad_sets); TikTok reports the promoted app_id on the ad groups, so promoted_app_ref is NULL when they promote different apps.
+    columns: [budget_level, daily_budget, lifetime_budget, promoted_app_ref]
+  - text: smart_promotion_type and advantage_state are Meta's labels as reported; Meta stopped API updates of legacy Advantage+ app campaigns in v26.0, whatever the label.
+    columns: [smart_promotion_type, advantage_state]
 columns:
   - {name: platform, description: "Connector id of the ad network, e.g. meta_ads."}
   - {name: account_id, description: Ad account id as the network reports it.}

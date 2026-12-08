@@ -11,11 +11,16 @@ join_recipes:
   - "<raw, core or hist table>.pull_id = meta.pulls.pull_id"
   - "meta.pulls.same_as = meta.pulls.pull_id (the pull holding the rows of an unchanged pull)"
 pitfalls:
-  - "An unchanged pull has no rows of its own in raw; its rows are those of the pull named in same_as."
-  - A pull with complete = false was truncated and never reaches core or hist.
-  - "Project scope shows the account-wide pulls of a store account shared with other projects (their counts, times and windows), but per-app pulls only of the project's own apps (store_app_ref)."
-  - "A GA4 agent_reports pull has account_id '<property>:<report_def_id>'; it belongs to its property."
-  - "window_end is the requested window, not the data: a Play monthly file pulled mid-month asks for the whole month, and an empty pull asks for days it got no row for. The newest day of data a pull wrote is data_end."
+  - text: "An unchanged pull has no rows of its own in raw; its rows are those of the pull named in same_as."
+    columns: [same_as]
+  - text: A pull with complete = false was truncated and never reaches core or hist.
+    columns: [complete]
+  - text: "Project scope shows the account-wide pulls of a store account shared with other projects (their counts, times and windows), but per-app pulls only of the project's own apps (store_app_ref)."
+    always: true
+  - text: "A GA4 agent_reports pull has account_id '<property>:<report_def_id>'; it belongs to its property."
+    columns: [account_id]
+  - text: "window_end is the requested window, not the data: a Play monthly file pulled mid-month asks for the whole month, and an empty pull asks for days it got no row for. The newest day of data a pull wrote is data_end."
+    columns: [window_end, data_end]
 columns:
   - {name: pull_id, type: VARCHAR, description: "Id of the pull; the pull_id column of raw rows refers to it."}
   - {name: source, type: VARCHAR, description: Source the pull came from.}

@@ -6,8 +6,10 @@ grain: one row per pull and event
 keys: [account_id, pull_id, event_id]
 sources: [revenuecat/events]
 pitfalls:
-  - "Demo data only; a real RevenueCat connection never writes it."
-  - "price is signed: a refund is negative. Use core.revenue_events, which keeps one row per event id."
+  - text: "Demo data only; a real RevenueCat connection never writes it."
+    always: true
+  - text: "price is signed: a refund is negative. Use core.revenue_events, which keeps one row per event id."
+    columns: [price]
 restatement_window: "append: every pull is kept; core.revenue_events keeps the first row per event id"
 columns:
   - {name: source_date, description: "The UTC day of occurred_at."}

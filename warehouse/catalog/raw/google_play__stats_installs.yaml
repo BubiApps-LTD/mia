@@ -14,13 +14,16 @@ keys:
 sources:
 - google_play/stats_installs
 pitfalls:
-- 'Every fields_json value is text as the source wrote it: read a key with json_extract_string(fields_json, ''<json_path>'')
-  and cast it with the type and format json_fields gives; catalog_describe with a project also lists keys seen in
-  the newest pull that are not documented (documented: false).'
-- 'Each breakdown (dimension) file restates the same installs split differently: sum one dimension at a time (overview
-  for app totals), never across dimensions.'
-- source_date is the line's own Date for daily files and the file month's first day for monthly files without a
-  day column (sales, earnings, reviews); read the line's own date key for those.
+- text: 'Every fields_json value is text as the source wrote it: read a key with json_extract_string(fields_json, ''<json_path>'')
+    and cast it with the type and format json_fields gives; catalog_describe with a project also lists keys seen in
+    the newest pull that are not documented (documented: false).'
+  columns: [fields_json]
+- text: 'Each breakdown (dimension) file restates the same installs split differently: sum one dimension at a time (overview
+    for app totals), never across dimensions.'
+  always: true
+- text: source_date is the line's own Date for daily files and the file month's first day for monthly files without a
+    day column (sales, earnings, reviews); read the line's own date key for those.
+  columns: [source_date]
 json_fields:
 - key: Date
   type: DATE

@@ -13,10 +13,14 @@ join_recipes:
   - "meta.capabilities.connection_id = core.connections.connection_id"
   - "meta.capabilities.project_id = core.projects.project_id"
 pitfalls:
-  - A project with no connection of a source has no row for it; a missing question type means no connected source declares it, not that it is available.
-  - "Rows of one question type from different sources can disagree (GA4 standard mode unavailable, BigQuery bridge available): each row speaks for its own source."
-  - connection_status shows whether the connection currently works; a capability of a broken connection still needs the connection fixed before new data arrives.
-  - "basis configuration rows follow how the connection is set up (for example a RevenueCat export bucket): the status and reason change when the owner changes the connection's credential fields, and the reason says what is missing."
+  - text: A project with no connection of a source has no row for it; a missing question type means no connected source declares it, not that it is available.
+    always: true
+  - text: "Rows of one question type from different sources can disagree (GA4 standard mode unavailable, BigQuery bridge available): each row speaks for its own source."
+    always: true
+  - text: connection_status shows whether the connection currently works; a capability of a broken connection still needs the connection fixed before new data arrives.
+    columns: [connection_status]
+  - text: "basis configuration rows follow how the connection is set up (for example a RevenueCat export bucket): the status and reason change when the owner changes the connection's credential fields, and the reason says what is missing."
+    columns: [status, reason, basis]
 columns:
   - {name: project_id, type: VARCHAR, description: "The project that uses the connection (owner or bound)."}
   - {name: source, type: VARCHAR, description: "Connector id of the source, e.g. ga4 or admob."}

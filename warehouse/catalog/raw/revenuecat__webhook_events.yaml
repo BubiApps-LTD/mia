@@ -6,10 +6,14 @@ grain: one row per pull and delivered event (a redelivered event repeats)
 keys: [account_id, pull_id, event_id]
 sources: [revenuecat/webhook_events]
 pitfalls:
-  - "Empty unless the RevenueCat webhook points at a public MIA URL."
-  - "RevenueCat delivers each event at least once (up to five attempts): duplicates stay in raw. Keep one row per event_id, or use core.revenue_events."
-  - "Events missed while MIA was unreachable are not re-sent after the last attempt."
-  - "price_usd is RevenueCat's own USD conversion (vendor_computed)."
+  - text: "Empty unless the RevenueCat webhook points at a public MIA URL."
+    always: true
+  - text: "RevenueCat delivers each event at least once (up to five attempts): duplicates stay in raw. Keep one row per event_id, or use core.revenue_events."
+    always: true
+  - text: "Events missed while MIA was unreachable are not re-sent after the last attempt."
+    always: true
+  - text: "price_usd is RevenueCat's own USD conversion (vendor_computed)."
+    columns: [price_usd]
 restatement_window: "append: every delivery is kept; core.revenue_events keeps one row per event id"
 columns:
   - {name: source_date, description: "The UTC day of occurred_at."}

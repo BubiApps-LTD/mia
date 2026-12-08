@@ -22,10 +22,14 @@ join_recipes:
   - "<ad fact>.platform = link.campaign_app.platform AND <ad fact>.campaign_id = link.campaign_app.campaign_id"
   - "link.campaign_app.app_id = core.apps.app_id"
 pitfalls:
-  - A campaign with project_id NULL belongs to no project; status says why (no_app, unmatched, unsupported or conflict).
-  - A manual binding overrides the automatic assignment; a campaign still bound to two projects has status conflict and no project.
-  - The match is exact on the store key the network reports; an app missing from the registry (or registered without its App Store ID) leaves its campaigns unmatched, never matched by name.
-  - A Meta campaign without its own promoted_object takes the store URL of its ad sets only when they all report the same one.
+  - text: A campaign with project_id NULL belongs to no project; status says why (no_app, unmatched, unsupported or conflict).
+    columns: [project_id, status]
+  - text: A manual binding overrides the automatic assignment; a campaign still bound to two projects has status conflict and no project.
+    columns: [status]
+  - text: The match is exact on the store key the network reports; an app missing from the registry (or registered without its App Store ID) leaves its campaigns unmatched, never matched by name.
+    always: true
+  - text: A Meta campaign without its own promoted_object takes the store URL of its ad sets only when they all report the same one.
+    always: true
 columns:
   - {name: platform, type: VARCHAR, description: "Connector id of the ad platform, e.g. meta_ads."}
   - {name: campaign_id, type: VARCHAR, description: Campaign id as the platform reports it.}

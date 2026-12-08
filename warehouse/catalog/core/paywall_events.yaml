@@ -11,11 +11,16 @@ join_recipes:
   - "core.paywall_events.project_id = core.projects.project_id"
   - "core.paywall_events.user_key = core.revenue_events.user_key AND core.paywall_events.provider = core.revenue_events.provider AND core.paywall_events.account_id = core.revenue_events.account_id"
 pitfalls:
-  - A row is one paywall shown, not one user; the same user sees a paywall many times.
-  - Purchases are not in this table; join core.revenue_events of the same provider and user_key.
-  - The paywall revision and A/B test revision change when the paywall is edited; compare revisions, not only names.
-  - "Superwall rows carry the placement only: paywall, experiment, store and country stay in raw.superwall__events (props, extra_columns) because the Superwall guide does not document those fields."
-  - Adapty and Superwall rows of the same app describe the same screens through two SDKs; provider tells them apart.
+  - text: A row is one paywall shown, not one user; the same user sees a paywall many times.
+    always: true
+  - text: Purchases are not in this table; join core.revenue_events of the same provider and user_key.
+    always: true
+  - text: The paywall revision and A/B test revision change when the paywall is edited; compare revisions, not only names.
+    columns: [paywall_name, paywall_revision, experiment_name, experiment_revision]
+  - text: "Superwall rows carry the placement only: paywall, experiment, store and country stay in raw.superwall__events (props, extra_columns) because the Superwall guide does not document those fields."
+    columns: [store, country, paywall_name, experiment_name]
+  - text: Adapty and Superwall rows of the same app describe the same screens through two SDKs; provider tells them apart.
+    always: true
 columns:
   - {name: provider, description: "Connector id of the provider: adapty or superwall."}
   - {name: account_id, description: "The Adapty app id or the Superwall application id."}

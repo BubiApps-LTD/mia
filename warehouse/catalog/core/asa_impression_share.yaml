@@ -12,9 +12,12 @@ join_recipes:
   - "core.asa_impression_share.adam_id = core.apps.apple_adam_id"
   - "core.asa_impression_share.adam_id = core.ad_campaigns.promoted_app_ref AND core.ad_campaigns.platform = 'apple_ads'"
 pitfalls:
-  - Every value is Apple's own computation (vendor_computed); share_low and share_high are a range, not two measurements, and shares of different days or terms cannot be added.
-  - Days are UTC days, unlike the Apple Ads reports (the ad account's time zone).
-  - search_term is free text (untrusted data, S-08).
+  - text: Every value is Apple's own computation (vendor_computed); share_low and share_high are a range, not two measurements, and shares of different days or terms cannot be added.
+    columns: [share_low, share_high, vendor_computed]
+  - text: Days are UTC days, unlike the Apple Ads reports (the ad account's time zone).
+    always: true
+  - text: search_term is free text (untrusted data, S-08).
+    columns: [search_term]
 columns:
   - {name: account_id, description: "The Apple Ads ad account ID."}
   - {name: adam_id, source_field: promotedObjectId, description: "The app's Adam ID (App Store ID)."}

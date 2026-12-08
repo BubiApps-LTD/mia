@@ -22,15 +22,22 @@ join_recipes:
 - 'The state at instant T: hist.asa_search_terms_daily_versions.valid_from <= T AND hist.asa_search_terms_daily_versions.valid_to
   > T'
 pitfalls:
-- Every pull of a unit is here; never add versions of one key to each other, pick one instant or one pull_id.
-- Apple hides search terms with too few impressions; their rows have no search_term_text (Apple's low volume bucket)
-  and are not a search term.
-- Rows of Search Match (no keyword_id) and of keywords overlap with the campaign rows of core.ad_perf_campaign_country_daily;
-  never add them to the campaign totals.
-- installs_reported is Apple's totalInstalls (tap_installs plus view_installs).
-- search_term_text and keyword are free text (untrusted data, S-08).
-- A version with NULL valid_from never was in core.
-- The rows with valid_to = infinity are exactly core.asa_search_terms_daily.
+- text: Every pull of a unit is here; never add versions of one key to each other, pick one instant or one pull_id.
+  always: true
+- text: Apple hides search terms with too few impressions; their rows have no search_term_text (Apple's low volume bucket)
+    and are not a search term.
+  always: true
+- text: Rows of Search Match (no keyword_id) and of keywords overlap with the campaign rows of core.ad_perf_campaign_country_daily;
+    never add them to the campaign totals.
+  always: true
+- text: installs_reported is Apple's totalInstalls (tap_installs plus view_installs).
+  columns: [installs_reported, tap_installs, view_installs]
+- text: search_term_text and keyword are free text (untrusted data, S-08).
+  columns: [search_term_text, keyword]
+- text: A version with NULL valid_from never was in core.
+  columns: [valid_from]
+- text: The rows with valid_to = infinity are exactly core.asa_search_terms_daily.
+  columns: [valid_to]
 restatement_window: The last 7 days are read again on every daily pull; the newest pull of an account day replaces
   it in full.
 columns:

@@ -9,10 +9,14 @@ grain: one row per complete pull
 keys: [pull_id]
 sources: [lake/_manifest]
 pitfalls:
-  - "To read the rows of a published pull, join raw.<source>__<stream>.pull_id = raw.published_pulls.data_pull_id; raw.published_pulls.pull_id = meta.pulls.pull_id links the pull record."
-  - "An unchanged pull has no rows of its own: its rows carry the pull_id of data_pull_id."
-  - "Project scope shows the account-wide pulls of a store account shared with other projects, but per-app pulls only of the project's own apps (store_app_ref), the same rule as meta.pulls."
-  - "window_end is the requested window, not the newest day of data; meta.pulls.data_end has that."
+  - text: "To read the rows of a published pull, join raw.<source>__<stream>.pull_id = raw.published_pulls.data_pull_id; raw.published_pulls.pull_id = meta.pulls.pull_id links the pull record."
+    always: true
+  - text: "An unchanged pull has no rows of its own: its rows carry the pull_id of data_pull_id."
+    columns: [pull_id, data_pull_id]
+  - text: "Project scope shows the account-wide pulls of a store account shared with other projects, but per-app pulls only of the project's own apps (store_app_ref), the same rule as meta.pulls."
+    always: true
+  - text: "window_end is the requested window, not the newest day of data; meta.pulls.data_end has that."
+    columns: [window_end]
 columns:
   - {name: source, type: VARCHAR, description: Source the pull came from.}
   - {name: stream, type: VARCHAR, description: Stream of the source.}

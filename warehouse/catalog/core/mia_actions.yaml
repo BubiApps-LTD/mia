@@ -13,11 +13,16 @@ join_recipes:
   - "core.mia_actions.connection_id = core.connections.connection_id"
   - "core.mia_actions.platform = core.ad_campaigns.platform AND core.mia_actions.campaign_id = core.ad_campaigns.campaign_id"
 pitfalls:
-  - "Only outcomes confirmed by a read-back are here; pending, rejected, stale, failed, unknown and manual steps not verified yet stay in the panel's action log."
-  - "A partially applied action has rows only for the fields its read-back confirmed."
-  - "old_value is the live value read at proposal time and new_value the proposed value, both as text (strings as is, numbers and lists as JSON), in MIA's live field names, which can differ from the snapshot columns and the platform's change history fields."
-  - "A routing field that did not change (e.g. Google's budget resource) is no row."
-  - read_back is MIA's audit note; platform messages in it are redacted.
+  - text: "Only outcomes confirmed by a read-back are here; pending, rejected, stale, failed, unknown and manual steps not verified yet stay in the panel's action log."
+    always: true
+  - text: "A partially applied action has rows only for the fields its read-back confirmed."
+    always: true
+  - text: "old_value is the live value read at proposal time and new_value the proposed value, both as text (strings as is, numbers and lists as JSON), in MIA's live field names, which can differ from the snapshot columns and the platform's change history fields."
+    columns: [field, old_value, new_value]
+  - text: "A routing field that did not change (e.g. Google's budget resource) is no row."
+    always: true
+  - text: read_back is MIA's audit note; platform messages in it are redacted.
+    columns: [read_back]
 columns:
   - {name: action_id, type: VARCHAR, description: "The action's id in the panel's action log."}
   - {name: proposal_id, type: VARCHAR, description: The proposal (agent plan) the action belongs to.}

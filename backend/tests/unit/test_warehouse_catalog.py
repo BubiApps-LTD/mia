@@ -522,3 +522,25 @@ def test_pitfalls_carry_columns_or_always_tags(tmp_path: Path) -> None:
         broken = DAYS_CATALOG.replace("[Days restate for 28 days.]", f"[{bad}]")
         with pytest.raises(CatalogError, match=problem):
             load_catalog(write_catalog(tmp_path / str(abs(hash(bad))), {"core/days.yaml": broken}))
+
+
+def test_every_shipped_pitfall_is_tagged_with_its_columns_or_always() -> None:
+    """P14.22 check: sql_query's text footer quotes only `always` pitfalls and those tagged with a referenced
+    column, so an untagged pitfall would never reach an agent as text. Every pitfall of the shipped catalog,
+    the generated raw and ``__current`` entries included, is tagged, and a column tag names a column the
+    table really has (or a documented ``fields_json`` key)."""
+    from mia.warehouse.raw_catalog import RawDocs, complete_raw_catalog
+
+    catalog = complete_raw_catalog(load_catalog(catalog_dir()), RawDocs.default())
+    layers = {name.partition(".")[0] for name in catalog.datasets}
+    assert {"core", "hist", "link", "meta", "raw"} <= layers
+    untagged, unknown = [], []
+    for name, dataset in catalog.datasets.items():
+        columns = {c.name for c in dataset.columns} | {f"fields_json.{j.key}" for j in dataset.json_fields}
+        for pitfall in dataset.pitfalls:
+            tags = dataset.tags_of(pitfall)
+            if not tags:
+                untagged.append(f"{name}: {pitfall[:60]}")
+            unknown += [f"{name}.{t}" for t in tags if t != "*" and t not in columns]
+    assert untagged == [], f"{len(untagged)} untagged pitfalls, e.g. {untagged[:5]}"
+    assert unknown == []

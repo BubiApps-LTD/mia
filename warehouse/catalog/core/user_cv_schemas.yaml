@@ -11,8 +11,10 @@ join_recipes:
   - "core.user_cv_schemas.app_id = core.apps.app_id"
   - "core.user_cv_schemas.project_id = core.projects.project_id"
 pitfalls:
-  - "meaning and note are the user's own text (untrusted, S-08)."
-  - "A version holds from valid_from until the app's next entered version; use hist.conversion_value_schemas for the ranges."
+  - text: "meaning and note are the user's own text (untrusted, S-08)."
+    columns: [note, meaning]
+  - text: "A version holds from valid_from until the app's next entered version; use hist.conversion_value_schemas for the ranges."
+    columns: [valid_from]
 columns:
   - {name: schema_id, type: VARCHAR, description: "Id of the entered schema version."}
   - {name: project_id, type: VARCHAR, description: The project of the app.}

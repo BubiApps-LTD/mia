@@ -13,11 +13,16 @@ join_recipes:
   - "hist.app_builds.project_id = core.project_repos.project_id AND core.project_repos.role = 'app'"
   - "hist.app_builds.version = core.firebase_events.app_version AND hist.app_builds.project_id = core.firebase_events.project_id (one app: also join both to core.apps)"
 pitfalls:
-  - "App Store Connect rows need a key with the App Manager role; Google Play rows need the service account's View app information permission."
-  - "A version is known from the first snapshot that showed it, so valid_from can be up to a snapshot interval after the real change."
-  - "repo_commit is NULL unless the source names the commit (App Store: the source commit of the Xcode Cloud run that made the build; Play names none, so Play rows keep NULL); MIA never guesses it from versions or dates (V-07)."
-  - "App Store Connect does not state when a version went live: released_at is NULL for App Store builds."
-  - "A Play version code is listed once per track it was released to; version is the Play release name (by default the version name of the release's artifacts), and Play states no release time (released_at NULL)."
+  - text: "App Store Connect rows need a key with the App Manager role; Google Play rows need the service account's View app information permission."
+    always: true
+  - text: "A version is known from the first snapshot that showed it, so valid_from can be up to a snapshot interval after the real change."
+    columns: [valid_from]
+  - text: "repo_commit is NULL unless the source names the commit (App Store: the source commit of the Xcode Cloud run that made the build; Play names none, so Play rows keep NULL); MIA never guesses it from versions or dates (V-07)."
+    columns: [build, repo_commit]
+  - text: "App Store Connect does not state when a version went live: released_at is NULL for App Store builds."
+    columns: [released_at]
+  - text: "A Play version code is listed once per track it was released to; version is the Play release name (by default the version name of the release's artifacts), and Play states no release time (released_at NULL)."
+    columns: [track, version, released_at]
 restatement_window: one snapshot per pull; a new version closes the previous one (valid_to)
 columns:
   - {name: source, description: "The store connector: app_store_connect or google_play."}

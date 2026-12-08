@@ -23,13 +23,19 @@ join_recipes:
 - 'The state at instant T: hist.asa_search_term_popularity_versions.valid_from <= T AND hist.asa_search_term_popularity_versions.valid_to
   > T'
 pitfalls:
-- Every pull of a unit is here; never add versions of one key to each other, pick one instant or one pull_id.
-- Every value is Apple's own computation (vendor_computed); popularity_1_5 and popularity_1_100 are two scales of
-  the same popularity, not two measurements.
-- The rows belong to no campaign; a project sees them only when the ad account serves that project alone.
-- search_term and genre are free text (untrusted data, S-08).
-- A version with NULL valid_from never was in core.
-- The rows with valid_to = infinity are exactly core.asa_search_term_popularity.
+- text: Every pull of a unit is here; never add versions of one key to each other, pick one instant or one pull_id.
+  always: true
+- text: Every value is Apple's own computation (vendor_computed); popularity_1_5 and popularity_1_100 are two scales of
+    the same popularity, not two measurements.
+  columns: [popularity_1_5, popularity_1_100, vendor_computed]
+- text: The rows belong to no campaign; a project sees them only when the ad account serves that project alone.
+  always: true
+- text: search_term and genre are free text (untrusted data, S-08).
+  columns: [genre, search_term]
+- text: A version with NULL valid_from never was in core.
+  columns: [valid_from]
+- text: The rows with valid_to = infinity are exactly core.asa_search_term_popularity.
+  columns: [valid_to]
 restatement_window: The periods starting in the last 7 days are read again on every daily pull; the newest pull
   replaces them in full.
 columns:

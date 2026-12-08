@@ -18,7 +18,8 @@ U-03 says every result served to an agent carries provenance: tables used, last 
 - **Quote untagged pitfalls too:** keeps the noise on tables that are not tagged yet; untagged pitfalls are counted, and tagging a pitfall makes it quoted.
 
 ## Consequences
-- A pitfall nobody tagged is never quoted in the text form; heavy tables (GA4 report rows, store installs, vendor charts, ad tables) are tagged in P14.22 and `catalog:check` validates tags (documented columns, exactly one of `columns` or `always`).
+- A pitfall nobody tagged would never be quoted in the text form, so every pitfall of every layer is tagged (P14.22 check) and `catalog:check` refuses an untagged one as well as bad tags (documented columns, exactly one of `columns` or `always`); a table-wide or unclear pitfall is `always`.
+- The text footer still quotes at most 10 catalog notes; a query joining tables with many `always` notes (e.g. core.transactions with core.fx_rates) folds the rest into `+N more in structuredContent`.
 - An older generation without `pitfall_tags` reads every pitfall as untagged.
 
 ## Enforcement

@@ -9,9 +9,12 @@ sources: [ecb_fx/daily_rates]
 join_recipes:
   - "core.fx_rates.source_date = <fact>.source_date AND core.fx_rates.quote = <fact>.currency (base is always EUR)"
 pitfalls:
-  - Weekends and TARGET holidays have no row; pick the rate of the last earlier business day yourself.
-  - The rate is units of quote for one EUR. A rate between two other currencies is not stored; MIA converts nothing.
-  - ECB covers about 30 currencies; a currency it does not publish has no row.
+  - text: Weekends and TARGET holidays have no row; pick the rate of the last earlier business day yourself.
+    always: true
+  - text: The rate is units of quote for one EUR. A rate between two other currencies is not stored; MIA converts nothing.
+    always: true
+  - text: ECB covers about 30 currencies; a currency it does not publish has no row.
+    always: true
 columns:
   - {name: source_date, description: The business day the ECB fixed the rate for.}
   - {name: source_tz, description: "Time zone of source_date: Europe/Berlin (rates are fixed in Frankfurt around 16:00)."}

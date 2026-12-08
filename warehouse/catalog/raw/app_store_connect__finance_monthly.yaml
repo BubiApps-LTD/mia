@@ -12,11 +12,13 @@ keys:
 sources:
 - app_store_connect/finance_monthly
 pitfalls:
-- 'Every fields_json value is text as the source wrote it: read a key with json_extract_string(fields_json, ''<json_path>'')
-  and cast it with the type and format json_fields gives; catalog_describe with a project also lists keys seen in
-  the newest pull that are not documented (documented: false).'
-- Apple's total rows (Total_Rows, Total_Amount, Total_Units) at the end of the file are not data lines and are not
-  stored.
+- text: 'Every fields_json value is text as the source wrote it: read a key with json_extract_string(fields_json, ''<json_path>'')
+    and cast it with the type and format json_fields gives; catalog_describe with a project also lists keys seen in
+    the newest pull that are not documented (documented: false).'
+  columns: [fields_json]
+- text: Apple's total rows (Total_Rows, Total_Amount, Total_Units) at the end of the file are not data lines and are not
+    stored.
+  always: true
 json_fields:
 - key: Start Date
   type: DATE

@@ -24,14 +24,21 @@ join_recipes:
 - 'The state at instant T: hist.store_vitals_daily_versions.valid_from <= T AND hist.store_vitals_daily_versions.valid_to
   > T'
 pitfalls:
-- Every pull of a unit is here; never add versions of one key to each other, pick one instant or one pull_id.
-- The rates are Google's own computations over Google's user base for the day; they are not additive across days,
-  metric sets or dimension values, and are not ratios of other MIA columns.
-- distinctUsers of different metric sets count different populations; do not add them.
-- Days are America/Los_Angeles days, while the Play report bucket's installs are read as UTC days.
-- Slow start rows carry their start type in dimensions (COLD, WARM, HOT); filter by it before reading a value.
-- A version with NULL valid_from never was in core.
-- The rows with valid_to = infinity are exactly core.store_vitals_daily.
+- text: Every pull of a unit is here; never add versions of one key to each other, pick one instant or one pull_id.
+  always: true
+- text: The rates are Google's own computations over Google's user base for the day; they are not additive across days,
+    metric sets or dimension values, and are not ratios of other MIA columns.
+  columns: [metric, value]
+- text: distinctUsers of different metric sets count different populations; do not add them.
+  columns: [metric, value]
+- text: Days are America/Los_Angeles days, while the Play report bucket's installs are read as UTC days.
+  always: true
+- text: Slow start rows carry their start type in dimensions (COLD, WARM, HOT); filter by it before reading a value.
+  columns: [dimensions, value]
+- text: A version with NULL valid_from never was in core.
+  columns: [valid_from]
+- text: The rows with valid_to = infinity are exactly core.store_vitals_daily.
+  columns: [valid_to]
 restatement_window: The last 7 days are read again daily; the newest pull with rows for an app, metric set and day
   replaces that day.
 columns:

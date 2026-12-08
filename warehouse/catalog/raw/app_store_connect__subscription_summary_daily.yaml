@@ -12,10 +12,12 @@ keys:
 sources:
 - app_store_connect/subscription_summary_daily
 pitfalls:
-- 'Every fields_json value is text as the source wrote it: read a key with json_extract_string(fields_json, ''<json_path>'')
-  and cast it with the type and format json_fields gives; catalog_describe with a project also lists keys seen in
-  the newest pull that are not documented (documented: false).'
-- 'The counts are Apple''s snapshot of the day: never sum them over days.'
+- text: 'Every fields_json value is text as the source wrote it: read a key with json_extract_string(fields_json, ''<json_path>'')
+    and cast it with the type and format json_fields gives; catalog_describe with a project also lists keys seen in
+    the newest pull that are not documented (documented: false).'
+  columns: [fields_json]
+- text: 'The counts are Apple''s snapshot of the day: never sum them over days.'
+  always: true
 json_fields:
 - key: App Name
   type: VARCHAR
