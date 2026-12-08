@@ -31,7 +31,7 @@ from decimal import Decimal
 from typing import Final, Protocol
 from uuid import UUID
 
-from mia.mcp.provenance import Provenance
+from mia.mcp.provenance import SHORT_TABLES, Provenance
 from mia.mcp.sandbox.compiler import Scope
 from mia.mcp.tokens import MiaAccessToken
 from mia.mcp.untrusted import escape, marker_line, page_mark, text_columns
@@ -181,6 +181,38 @@ def _clip(line: str, max_bytes: int) -> str:
     return raw[:keep].decode("utf-8", errors="ignore") + "...\n"
 
 
+TRUNCATED_NOTE: Final = (
+    "caveat footer truncated: {n} of {total} caveats not shown here; the full list is in structuredContent "
+    "(provenance.caveats) and catalog_describe {tables}"
+)
+"""The line that ends a clipped caveat footer (P14.25 check): the agent always learns caveats are missing."""
+
+
+def _fit_footer(footer: str, max_bytes: int, detail: Provenance) -> str:
+    """The caveat footer cut to whole lines within ``max_bytes``, ended by ``TRUNCATED_NOTE``.
+
+    A caveat line is never cut mid-text; the note counts the caveats the kept lines do not quote and names
+    where the full list is (``structuredContent`` always carries every caveat, U-03)."""
+    total = len(detail.caveats)
+    tables = ", ".join(t.table for t in detail.tables[:SHORT_TABLES]) or "<table>"
+    lines = footer.splitlines(keepends=True)
+    kept: list[str] = []
+    used = 0
+    while True:
+        quoted = sum(1 for line in kept if line.startswith("- ") and not line.startswith("- +"))
+        note = TRUNCATED_NOTE.format(n=total - quoted, total=total, tables=tables) + "\n"
+        nxt = lines[len(kept)] if len(kept) < len(lines) else None
+        if nxt is None or used + len(nxt.encode("utf-8")) + len(note.encode("utf-8")) > max_bytes:
+            break
+        kept.append(nxt)
+        used += len(nxt.encode("utf-8"))
+    while kept and kept[-1].rstrip("\n").endswith(":") and not kept[-1].startswith("- "):
+        kept.pop()  # never end on a heading with no caveat under it
+    quoted = sum(1 for line in kept if line.startswith("- ") and not line.startswith("- +"))
+    note = TRUNCATED_NOTE.format(n=total - quoted, total=total, tables=tables) + "\n"
+    return _clip("".join(kept) + note, max_bytes)
+
+
 def render(
     result: Renderable, budget: int | None = None, *, offset: int = 0, query_id: str | None = None
 ) -> Page:
@@ -210,7 +242,8 @@ def render(
     reserve = _TAIL_RESERVE + (_ROW_RESERVE if offset < total else 0)
     fixed = len((head + footer + note).encode("utf-8")) + reserve
     if fixed > limit_bytes:  # an oversized footer gives way; the provenance line never does
-        footer = _clip(footer, max(0, limit_bytes - len((head + note).encode("utf-8")) - reserve))
+        room_left = max(0, limit_bytes - len((head + note).encode("utf-8")) - reserve)
+        footer = _fit_footer(footer, room_left, detail) if detail is not None else _clip(footer, room_left)
     fixed = len((head + footer + note).encode("utf-8")) + _TAIL_RESERVE
     room = limit_bytes - fixed
 

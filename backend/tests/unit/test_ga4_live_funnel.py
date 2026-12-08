@@ -282,15 +282,31 @@ async def test_a_slow_publish_returns_a_handle_within_the_wait_and_the_answer_la
     assert 1 <= len(started) <= 2  # the second pull shared a queued publish or queued its own
 
 
-async def _two_calls_of_one_definition(site: Site, wait: float) -> tuple[list[Any], list[str]]:
-    """Two concurrent runs of TOTALS whose publish starts only once both pulls are in the lake."""
+async def _two_calls_of_one_definition(
+    site: Site, wait: float, monkeypatch: pytest.MonkeyPatch
+) -> tuple[list[Any], list[str]]:
+    """Two concurrent runs of TOTALS whose publish starts only once both pulls are in the lake.
+
+    Each call asks for its publish right after its pull is written, so the second such request is the
+    deterministic signal that both pulls are in the lake (no polling with a fixed sleep)."""
     release = threading.Event()
 
     def held_publish(engine: Engine) -> int:
-        assert release.wait(30)
+        assert release.wait(120)
         return refresh_warehouse(site.folder, engine)
 
     service = site.service(held_publish, wait=wait)
+    both_pulled = asyncio.Event()
+    asked: list[None] = []
+    publish_after_pull = service._publish_after_pull
+
+    def counted() -> "asyncio.Future[object]":
+        asked.append(None)
+        if len(asked) == 2:
+            both_pulled.set()
+        return publish_after_pull()
+
+    monkeypatch.setattr(service, "_publish_after_pull", counted)
 
     async def call() -> Any:
         try:
@@ -299,20 +315,27 @@ async def _two_calls_of_one_definition(site: Site, wait: float) -> tuple[list[An
             return exc
 
     calls = [asyncio.ensure_future(call()), asyncio.ensure_future(call())]
-    for _ in range(300):
-        if len(LakeWriter(site.folder / "lake").pulls("ga4", AGENT_STREAM)) == 2:
-            break
-        await asyncio.sleep(0.05)
+    waiting = asyncio.ensure_future(both_pulled.wait())
+    # a call may return (a pending handle) before the other's pull is written; wait for both pulls, or
+    # for both calls to end without them (then surface their outcomes)
+    while not waiting.done() and not all(c.done() for c in calls):
+        pending = {waiting, *(c for c in calls if not c.done())}
+        await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+    if not both_pulled.is_set():
+        waiting.cancel()
+        raise AssertionError([c.exception() or c.result() for c in calls])
     pulls = sorted(p.pull_id for p in LakeWriter(site.folder / "lake").pulls("ga4", AGENT_STREAM))
     assert len(pulls) == 2
     release.set()
     return list(await asyncio.gather(*calls)), pulls
 
 
-async def test_a_pending_handle_stays_readable_when_a_newer_pull_of_its_definition_lands(site: Site) -> None:
+async def test_a_pending_handle_stays_readable_when_a_newer_pull_of_its_definition_lands(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
     # Review r1 regression: core.ga4_report_rows keeps only the newest pull of a definition and range, so the
     # older handle's read_sql gave zero rows after publication although both pulls were published
-    results, pulls = await _two_calls_of_one_definition(site, wait=0.2)
+    results, pulls = await _two_calls_of_one_definition(site, 0.2, monkeypatch)
     handles = [r.structured()["error"] for r in results]
     assert sorted(h["pull_id"] for h in handles) == pulls
     for _ in range(300):
@@ -325,8 +348,13 @@ async def test_a_pending_handle_stays_readable_when_a_newer_pull_of_its_definiti
         assert len(site.reader.query(CALLER, PROJECT, h["read_sql"]).rows) == h["row_count"]
 
 
-async def test_an_overtaken_call_still_reads_its_own_answer(site: Site) -> None:
-    results, pulls = await _two_calls_of_one_definition(site, wait=60.0)
+async def test_an_overtaken_call_still_reads_its_own_answer(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # the second call's answer needs two warehouse rebuilds in a row (its publish queues behind the first),
+    # which took longer than a 60 s call budget once under full-suite load: the call then rightly returned a
+    # pending handle (P14.24). The call budget is tested elsewhere; here it only must not expire.
+    results, pulls = await _two_calls_of_one_definition(site, 600.0, monkeypatch)
     assert sorted(run.pull_id for _, run in results) == pulls
     first, second = (rows_of(page.structured) for page, _ in results)
     assert first, "the overtaken call read its own pull as empty"

@@ -347,3 +347,92 @@ def test_a_footer_that_nearly_fills_the_page_still_leaves_room_for_a_row(budget:
                 break
             page = cache.next_page(b, page.query_id, budget=budget)
         assert seen == 3, size
+
+
+def test_a_clipped_footer_says_how_many_caveats_it_dropped_and_where_they_are() -> None:
+    """P14.25 check: an oversized footer was cut mid-caveat with a bare ``...``, so the agent could not tell
+    that caveats were missing. It now drops whole caveat lines and says how many it dropped and where the full
+    list is; ``structuredContent`` keeps every caveat in full."""
+    p = build_provenance(["core.t"], LongCaveats(290))
+    full = p.footer()
+    page = render(QueryResult.of(("id", "value"), [("r0", "v")], p), budget=1000)
+    assert full not in page.text  # the footer does not fit a 1,000-token page
+    marker = next(line for line in page.text.splitlines() if "truncated" in line)
+    shown = [line for line in page.text.splitlines() if line.startswith("- ga4: ")]
+    assert all(line in full.splitlines() for line in shown)  # no caveat is cut mid-text
+    assert f"{10 - len(shown)} of 10 caveats" in marker
+    assert "structuredContent" in marker
+    assert "catalog_describe core.t" in marker
+    caveats = page.structured["provenance"]["caveats"]  # type: ignore[index]
+    assert [c["text"] for c in caveats] == [c.text for c in LongCaveats(290).caveats("core.t")]
+
+
+class CatalogCaveats:
+    """The shipped catalog's pitfalls as caveats, tagged as the reader tags them (P14.22)."""
+
+    def __init__(self) -> None:
+        from mia.warehouse import catalog_dir, load_catalog
+
+        self.catalog = load_catalog(catalog_dir())
+
+    def freshness(self, table: str) -> Freshness | None:
+        return Freshness(PULL, 7)
+
+    def caveats(self, table: str) -> list[Caveat]:
+        d = self.catalog.datasets[table]
+        out = []
+        for i, text in enumerate(d.pitfalls, start=1):
+            tags = d.tags_of(text)
+            always = tags == ("*",)
+            out.append(
+                Caveat(
+                    f"catalog {table}",
+                    text,
+                    () if always else tags,
+                    always,
+                    untrusted=False,
+                    id=f"{table}#{i}",
+                )
+            )
+        return out
+
+
+@pytest.mark.parametrize(
+    "tables",
+    [
+        ("core.transactions", "core.fx_rates"),  # RevenueCat revenue converted with ECB rates
+        ("core.ga4_report_rows",),  # GA4 events_daily eventCount / totalUsers
+        ("core.store_installs_daily",),  # Play installs by country
+    ],
+)
+def test_pilot_queries_get_the_whole_footer_at_the_default_budget(tables: tuple[str, ...]) -> None:
+    """P14.25 check: at the default budget the caveat footer of a typical pilot query is never clipped, even
+    when the query references every column (every tagged pitfall is quoted)."""
+    lookup = CatalogCaveats()
+    referenced = {t: [c.name for c in lookup.catalog.datasets[t].columns] for t in tables}
+    p = build_provenance(tables, lookup, referenced=referenced)
+    rows = [(f"2026-11-{d:02d}", "US", d * 10) for d in range(1, 31)]
+    page = render(QueryResult.of(("source_date", "country", "value"), rows, p))
+    assert p.footer()
+    assert page.text.endswith(p.footer())
+    assert "truncated" not in page.text
+    assert page.rows_shown == 30
+
+
+def test_a_huge_footer_on_a_minimum_page_still_pages_forward() -> None:
+    """P14.25 check: a footer far larger than a 1,000-token page still leaves room for a row on every page,
+    so paging by query_id visits every row once and ends."""
+    p = build_provenance(["core.t"], LongCaveats(2000))
+    rows = [(f"r{i}", "v" * 150) for i in range(40)]
+    cache = ResultCache()
+    b = Binding("t1", "p1", "v1")
+    page = cache.first_page(b, QueryResult.of(("id", "value"), rows, p), budget=1)
+    seen: list[str] = []
+    for _ in range(len(rows) + 1):
+        assert tokens(page.text) <= 1000
+        assert page.rows_shown >= 1
+        seen += [r[0] for r in page.structured["rows"]]  # type: ignore[attr-defined]
+        if page.query_id is None:
+            break
+        page = cache.next_page(b, page.query_id, budget=1)
+    assert seen == [r[0] for r in rows]
