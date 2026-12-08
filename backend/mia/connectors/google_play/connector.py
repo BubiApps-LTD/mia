@@ -11,8 +11,10 @@
   family; an object is downloaded again only when its ``generation`` changed and its MD5 differs from the one
   read last (the caller keeps ``BucketResult.objects`` as the cursor). Each download is one pull
   (``source_revision`` = ``<object>@<generation>``, window = the file's month) that replaces the older
-  generation of the same object in full. Installs (country files) → ``core.store_installs_daily``, review
-  files → ``core.store_reviews``; the other families stay in ``raw``.
+  generation of the same object in full. Installs (country files) → ``core.store_installs_daily``, every
+  statistics file (installs, ratings, crashes, store performance) → ``core.play_stats_daily``, ratings →
+  ``core.store_ratings_daily`` (P14.20), review files → ``core.store_reviews``; the other families stay in
+  ``raw``.
 - **Vitals** (Play Developer Reporting API ``v1beta1``, ``vitals.py``): daily crash rate, ANR rate and slow
   start rate per app as Google computes them → ``core.store_vitals_daily`` (vendor_computed).
 - **Voided purchases** (Android Publisher API ``v3``): the last 30 days, pulled daily with a 30-day overlap

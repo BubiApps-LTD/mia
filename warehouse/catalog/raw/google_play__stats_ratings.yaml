@@ -3,7 +3,8 @@
 # and docs/connectors; keys no recorded file shows are listed by catalog_describe with documented: false.
 table: raw.google_play__stats_ratings
 description: Google Play rating statistics files (stats/ratings/) per app, month and breakdown, one line per day
-  with Google's daily and total average ratings as Google computed them. Raw only.
+  with Google's daily and total average ratings as Google computed them. Feeds core.play_stats_daily and
+  core.store_ratings_daily (P14.20).
 grain: one row per data line of one object generation (report file) of one pull
 keys:
 - account_id
@@ -16,9 +17,8 @@ pitfalls:
 - 'Every fields_json value is text as the source wrote it: read a key with json_extract_string(fields_json, ''<json_path>'')
   and cast it with the type and format json_fields gives; catalog_describe with a project also lists keys seen in
   the newest pull that are not documented (documented: false).'
-- 'The rating columns are not documented yet (no recorded file in the repository names them); catalog_describe with
-  a project lists the keys of the newest pull with documented: false. Google''s averages are vendor computed; never
-  average them again.'
+- Google's averages are vendor computed; never average them again. Read them typed from core.store_ratings_daily
+  (newest generation per file) instead of this view.
 - source_date is the line's own Date for daily files and the file month's first day for monthly files without a
   day column (sales, earnings, reviews); read the line's own date key for those.
 json_fields:
@@ -30,3 +30,20 @@ json_fields:
   type: VARCHAR
   description: The app's Android package as the file names it (older files and the crash files write the header
     'Package name').
+- key: Country
+  type: VARCHAR
+  description: The country (ISO 3166-1 alpha-2, ZZ unknown) of a country breakdown line; absent from the other
+    breakdown files.
+- key: Daily Average Rating
+  type: DECIMAL(38,9)
+  format: decimal text, or NA for a day without ratings
+  additivity: not_additive
+  vendor_computed: true
+  description: Google's average of the ratings given that day (core.store_ratings_daily daily_average_rating; the
+    P14 E2E verifier read this file's ratings, docs/product/chat-readiness-tasks.md#p1420).
+- key: Total Average Rating
+  type: DECIMAL(38,9)
+  format: decimal text
+  additivity: not_additive
+  vendor_computed: true
+  description: Google's average of all ratings up to that day (core.store_ratings_daily total_average_rating).

@@ -1,6 +1,6 @@
 # `core` tables and common columns
 
-> Last updated: 2026-12-07 — P14.02 · Source: blueprint §8.4, §8.5 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-12-08 — P14.20; 2026-12-07 — P14.02 · Source: blueprint §8.4, §8.5 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Common columns (in every fact table)
 
@@ -67,6 +67,8 @@ The grain and natural key of each table are defined in the catalog. The list bel
 | `core.store_installs_daily` | app × day × country × dimension (device, version, source; whichever the store provides) | ASC Analytics Downloads, Play `installs`. ASC Analytics since P4.06: first-time downloads and redownloads per line of the newest instance of each app day, with download type, version, device, source and `privacy_note`; updates and restores stay in raw. Play since P4.07: the country lines of the newest generation of each `stats/installs` file |
 | `core.store_sales` | sales row (ASC Sales & Trends / Play sales/earnings) | Units, `proceeds`, `currency`, country, SKU. ASC since P4.05: one row per SALES line of the newest file of each vendor day, Apple's per-unit `developer_proceeds_per_unit` and `customer_price_per_unit` as reported (never multiplied or converted) |
 | `core.store_reviews` | review | Rating, text, country, version, date, reply. ASC since P4.05 (`keyed_upsert` on the review id; text untrusted, nickname hashed for agents); Play since P4.07 (Reviews API + bucket review files, newest review update wins, `reviewer_language`, `updated_at`) |
+| `core.play_stats_daily` | app × day × file family × breakdown × value (× line) | Google Play console statistics (P14.20): every line of the newest generation of the bucket's installs, ratings, crashes and store performance files, Google's cells cast and renamed (uninstalls, active device installs, device installs/upgrades, crash and ANR counts, store listing visitors/acquisitions, search terms, UTM tags); averages, running totals and the conversion rate `vendor_computed`. Breakdowns restate one app day: use `breakdown = 'overview'` for totals, never add breakdowns; ZZ = unknown country |
+| `core.store_ratings_daily` | app × day × rating breakdown × value (× line) | The store's own average ratings (P14.20): Play's Daily and Total Average Rating per rating file line, `DECIMAL(38,9)`, `vendor_computed`, `not_additive`; NA (no rating that day) is NULL. Never averaged again |
 | `core.store_vitals_daily` | app × day × metric | Play Vitals, ASC Crashes (opt-in). Play since P4.07: Reporting API crash, ANR and slow start metric sets per Pacific day, one row per metric and dimension combination, `value` `vendor_computed` |
 
 **Revenue and subscriptions (provider-independent unified schema + provider-specific tables)**

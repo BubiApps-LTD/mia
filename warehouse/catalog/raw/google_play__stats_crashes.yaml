@@ -3,7 +3,7 @@
 # and docs/connectors; keys no recorded file shows are listed by catalog_describe with documented: false.
 table: raw.google_play__stats_crashes
 description: 'Google Play crash statistics files (stats/crashes/) per app, month and breakdown: one line per day
-  with the crash and ANR counts Play Console reports. Raw only.'
+  with the crash and ANR counts Play Console reports. Feeds core.play_stats_daily (P14.20).'
 grain: one row per data line of one object generation (report file) of one pull
 keys:
 - account_id
@@ -41,3 +41,7 @@ json_fields:
   unit: count
   additivity: sum_safe
   description: Application Not Responding events that day as Play Console counts them.
+- key: Country
+  type: VARCHAR
+  description: The country (ISO 3166-1 alpha-2, ZZ unknown) of a country breakdown line; absent from the other
+    breakdown files.

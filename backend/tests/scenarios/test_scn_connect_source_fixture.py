@@ -941,12 +941,14 @@ async def test_scn_connect_source_fixture_google_play(data_dir: Path) -> None:
     from mia.connectors.google_play import GooglePlayConnector
     from mia.connectors.google_play.fake import (
         INSTALLS_COLUMNS,
+        RATINGS_COLUMNS,
         FakeGooglePlayApi,
         csv_text,
         docs_credential,
         docs_key,
         docs_sample,
         installs_line,
+        ratings_line,
         utf16,
     )
     from mia.connectors.google_play.token import TOKEN_URL
@@ -1099,6 +1101,76 @@ async def test_scn_connect_source_fixture_google_play(data_dir: Path) -> None:
             ("2026-01-07", "DE", 4, 4, WEATHER_PKG, "prj-weather"),
             ("2026-01-05", "GB", 3, 3, SKY_PKG, "prj-other"),
         ]
+
+    # P14.20: Google's console statistics and own ratings in core, from the newest generation of each file
+    ratings = f"stats/ratings/ratings_{WEATHER_PKG}_202601_overview.csv"
+    developer.put(ratings, utf16(csv_text(RATINGS_COLUMNS, [
+        ratings_line("2026-01-05", WEATHER_PKG, "4.10", "3.49"),
+    ])))  # fmt: skip
+    first = await connector.pull_bucket_to_lake(client, writer, seen=newer.objects)
+    developer.put(ratings, utf16(csv_text(RATINGS_COLUMNS, [
+        ratings_line("2026-01-05", WEATHER_PKG, "NA", "3.50"),
+        ratings_line("2026-01-06", WEATHER_PKG, "4.25", "3.51"),
+    ])))  # fmt: skip
+    second = await connector.pull_bucket_to_lake(client, writer, seen=first.objects)
+    assert first.downloaded == second.downloaded == (ratings,)
+    with play_build(data_dir) as conn:
+        assert conn.execute(
+            "SELECT CAST(source_date AS VARCHAR), dimension, CAST(daily_average_rating AS VARCHAR), "
+            "CAST(total_average_rating AS VARCHAR), project_id FROM core.store_ratings_daily ORDER BY 1"
+        ).fetchall() == [
+            ("2026-01-05", "overview", None, "3.500000000", "prj-weather"),
+            ("2026-01-06", "overview", "4.250000000", "3.510000000", "prj-weather"),
+        ]
+        stats = conn.execute(
+            "SELECT store_app_ref, family, breakdown, coalesce(breakdown_value, '-'), "
+            "CAST(source_date AS VARCHAR), count(*) FROM core.play_stats_daily GROUP BY ALL ORDER BY ALL"
+        ).fetchall()
+        assert all(row[-1] == 1 for row in stats), stats
+        assert [r[:5] for r in stats] == [
+            (WEATHER_PKG, "crashes", "overview", "-", "2026-01-05"),
+            (WEATHER_PKG, "installs", "country", "DE", "2026-01-07"),
+            (WEATHER_PKG, "installs", "country", "US", "2026-01-05"),
+            (WEATHER_PKG, "installs", "country", "US", "2026-01-06"),
+            (WEATHER_PKG, "installs", "overview", "-", "2026-01-05"),
+            (WEATHER_PKG, "ratings", "overview", "-", "2026-01-05"),
+            (WEATHER_PKG, "ratings", "overview", "-", "2026-01-06"),
+            (WEATHER_PKG, "store_performance", "country", "US", "2026-01-05"),
+            (SKY_PKG, "installs", "country", "GB", "2026-01-05"),
+        ]
+        assert conn.execute(
+            "SELECT daily_user_uninstalls, active_device_installs, daily_crashes, store_listing_visitors "
+            "FROM core.play_stats_daily WHERE store_app_ref = ? AND source_date = DATE '2026-01-05' "
+            "AND breakdown = 'overview' AND family IN ('installs', 'crashes') ORDER BY family",
+            [WEATHER_PKG],
+        ).fetchall() == [(None, None, 4, None), (1, 640, None, None)]
+        assert conn.execute(
+            "SELECT dataset, column_name FROM meta.columns WHERE vendor_computed "
+            "AND column_name = 'total_average_rating' AND dataset LIKE 'core.%' ORDER BY 1"
+        ).fetchall() == [("core.play_stats_daily", "total_average_rating"),
+                         ("core.store_ratings_daily", "total_average_rating")]  # fmt: skip
+        catalog = conn.execute(
+            "SELECT dataset, column_name, pii_class, mcp_exposure FROM meta.columns"
+        ).fetchall()
+        exposure = Exposure.from_catalog(catalog)
+        columns = conn.execute(
+            "SELECT table_schema || '.' || table_name, list(column_name ORDER BY ordinal_position) "
+            "FROM information_schema.columns WHERE table_schema IN ('core', 'link', 'raw', 'meta') "
+            "GROUP BY ALL"
+        ).fetchall()
+        relations = Relations.from_columns(dict(columns), exposure)
+        policy = Policy(hash_key="k" * 32)
+        rated = "SELECT count(*) FROM core.store_ratings_daily"
+        assert conn.execute(compile_query(rated, Scope("prj-other"), relations, policy).sql).fetchall() == [
+            (0,)
+        ]
+        assert conn.execute(compile_query(rated, Scope("prj-weather"), relations, policy).sql).fetchall() == [
+            (2,)
+        ]
+        packages = "SELECT DISTINCT store_app_ref FROM core.play_stats_daily"
+        assert conn.execute(
+            compile_query(packages, Scope("prj-other"), relations, policy).sql
+        ).fetchall() == [(SKY_PKG,)]
 
 
 ADS_FIXTURE = FIXTURES / "connectors" / "google_ads" / "2026-01-05_2026-01-07.json"

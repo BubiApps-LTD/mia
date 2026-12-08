@@ -68,6 +68,9 @@ FACTS = frozenset(
         "store_engagement_daily",
         "store_vitals_daily",
         "store_reviews",
+        # P14.20 Google Play console statistics and the store's own ratings
+        "play_stats_daily",
+        "store_ratings_daily",
         # revenue
         "revenue_events",
         "transactions",

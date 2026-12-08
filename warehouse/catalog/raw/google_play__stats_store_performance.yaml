@@ -4,7 +4,7 @@
 table: raw.google_play__stats_store_performance
 description: 'Google Play store listing performance files (stats/store_performance/, _country and _traffic_source)
   per app: one line per day and country or traffic source with store listing visitors and acquisitions as Google
-  reports them. Raw only.'
+  reports them. Feeds core.play_stats_daily (P14.20).'
 grain: one row per data line of one object generation (report file) of one pull
 keys:
 - account_id

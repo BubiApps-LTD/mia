@@ -62,6 +62,8 @@ INSTALLS_COLUMNS: Final = (
     "Daily Device Upgrades", "Total User Installs", "Daily User Installs", "Daily User Uninstalls",
     "Active Device Installs", "Install events", "Update events", "Uninstall events",
 )  # fmt: skip
+RATINGS_COLUMNS: Final = ("Date", "Package Name", "Daily Average Rating", "Total Average Rating")
+"""The columns of a ``stats/ratings/..._overview.csv`` file (P14.20); 'NA' marks a day without ratings."""
 REVIEW_COLUMNS: Final = (
     "Package Name", "App Version Code", "App Version Name", "Reviewer Language", "Device",
     "Review Submit Date and Time", "Review Submit Millis Since Epoch", "Review Last Update Date and Time",
@@ -111,6 +113,15 @@ def installs_line(day: str, package: str, country: str, users: str, events: str)
         "Daily User Installs": users, "Daily User Uninstalls": "1", "Active Device Installs": "640",
         "Install events": events, "Update events": "4", "Uninstall events": "1",
     }  # fmt: skip
+
+
+def ratings_line(day: str, package: str, daily: str, total: str) -> dict[str, str]:
+    return {
+        "Date": day,
+        "Package Name": package,
+        "Daily Average Rating": daily,
+        "Total Average Rating": total,
+    }
 
 
 def _ms(moment: str) -> str:

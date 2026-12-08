@@ -4,7 +4,7 @@
 table: raw.google_play__stats_installs
 description: 'Google Play install statistics files (stats/installs/installs_<package>_<YYYYMM>_<dimension>.csv):
   per app, month and breakdown one line per day with Google''s device and user install counts. The country files
-  feed core.store_installs_daily.'
+  feed core.store_installs_daily; every file feeds core.play_stats_daily (P14.20).'
 grain: one row per data line of one object generation (report file) of one pull
 keys:
 - account_id

@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: core.store_ratings_daily
+description: >-
+  The store's own average ratings per app and day (P14.20): Google Play's Daily Average Rating and Total
+  Average Rating exactly as the report bucket's rating files state them, per file breakdown. One row per data
+  line of the newest generation of each file. Always vendor_computed: MIA stores Google's averages and
+  computes nothing (U-01).
+grain: one row per store app, source day, rating file breakdown, breakdown value and line
+keys: [source, account_id, store_app_ref, source_date, dimension, dimension_value, line_number]
+sources: [google_play/stats_ratings]
+restatement_window: >-
+  Google rewrites the current and the previous month's files every day; the newest generation of a file
+  replaces all of its lines, even with no line left.
+join_recipes:
+  - "core.store_ratings_daily.project_id = core.projects.project_id"
+  - "core.store_ratings_daily.store_app_ref = core.store_reviews.store_app_ref AND core.store_ratings_daily.source = core.store_reviews.source"
+pitfalls:
+  - "Both ratings are Google's own averages, not ratios of MIA rows: never average them again over days, dimensions or apps. Use dimension = 'overview' for the app's rating; total_average_rating of the newest day is the app's current store rating."
+  - "daily_average_rating is NULL where Google wrote NA (no rating that day)."
+  - "dimension_value is the country (ZZ is Google's unknown country) of a country file; NULL for overview and for breakdowns whose value column is not documented yet (device, carrier, language, os_version, app_version): there rows differ by line_number."
+  - "Days are UTC days as the bucket files are read (P4.14)."
+columns:
+  - {name: source, description: "Connector id of the store: google_play."}
+  - {name: account_id, description: "The Google Play developer account number of the connection."}
+  - {name: store_app_ref, source_field: Package Name, description: "Package name of the app (from the file name)."}
+  - {name: source_date, source_field: Date, description: "The day of the line."}
+  - {name: source_tz, description: "Time zone of source_date: UTC (the bucket files are read as UTC days)."}
+  - {name: dimension, description: "The rating file's breakdown from its name, e.g. overview, country, device, language, app_version."}
+  - {name: dimension_value, source_field: Country, description: "The country (ISO 3166-1 alpha-2, ZZ unknown) of a country file line; NULL otherwise."}
+  - {name: line_number, description: "The line's number in its file (header = 1)."}
+  - {name: daily_average_rating, type: "DECIMAL(38,9)", source_field: Daily Average Rating, additivity: not_additive, vendor_computed: true, description: "Google's average of the ratings given that day; NULL where Google wrote NA."}
+  - {name: total_average_rating, type: "DECIMAL(38,9)", source_field: Total Average Rating, additivity: not_additive, vendor_computed: true, description: "Google's average of all ratings up to that day."}
+  - {name: project_id, description: "The app's project from its store_app binding; NULL when unbound or bound to several projects."}
+  - {name: pulled_at, description: "When MIA pulled the winning generation of the file (UTC)."}
+  - {name: pull_id, description: "The pull of the winning generation of the file."}

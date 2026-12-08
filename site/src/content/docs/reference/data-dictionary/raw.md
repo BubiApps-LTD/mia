@@ -215,7 +215,7 @@ Google Play monthly sales report archives (sales/salesreport_&lt;YYYYMM&gt;.zip,
 
 ## raw.google_play__stats_crashes
 
-Google Play crash statistics files (stats/crashes/) per app, month and breakdown: one line per day with the crash and ANR counts Play Console reports. Raw only.
+Google Play crash statistics files (stats/crashes/) per app, month and breakdown: one line per day with the crash and ANR counts Play Console reports. Feeds core.play_stats_daily (P14.20).
 
 - **Grain:** one row per data line of one object generation (report file) of one pull
 - **Keys:** `account_id`, `pull_id`, `object_name`, `line_number`
@@ -232,7 +232,7 @@ Google Play crash statistics files (stats/crashes/) per app, month and breakdown
 
 ## raw.google_play__stats_installs
 
-Google Play install statistics files (stats/installs/installs_&lt;package&gt;_&lt;YYYYMM&gt;_&lt;dimension&gt;.csv): per app, month and breakdown one line per day with Google's device and user install counts. The country files feed core.store_installs_daily.
+Google Play install statistics files (stats/installs/installs_&lt;package&gt;_&lt;YYYYMM&gt;_&lt;dimension&gt;.csv): per app, month and breakdown one line per day with Google's device and user install counts. The country files feed core.store_installs_daily; every file feeds core.play_stats_daily (P14.20).
 
 - **Grain:** one row per data line of one object generation (report file) of one pull
 - **Keys:** `account_id`, `pull_id`, `object_name`, `line_number`
@@ -250,7 +250,7 @@ Google Play install statistics files (stats/installs/installs_&lt;package&gt;_&l
 
 ## raw.google_play__stats_ratings
 
-Google Play rating statistics files (stats/ratings/) per app, month and breakdown, one line per day with Google's daily and total average ratings as Google computed them. Raw only.
+Google Play rating statistics files (stats/ratings/) per app, month and breakdown, one line per day with Google's daily and total average ratings as Google computed them. Feeds core.play_stats_daily and core.store_ratings_daily (P14.20).
 
 - **Grain:** one row per data line of one object generation (report file) of one pull
 - **Keys:** `account_id`, `pull_id`, `object_name`, `line_number`
@@ -260,7 +260,7 @@ Google Play rating statistics files (stats/ratings/) per app, month and breakdow
 **Pitfalls**
 
 - Every fields_json value is text as the source wrote it: read a key with json_extract_string(fields_json, '&lt;json_path&gt;') and cast it with the type and format json_fields gives; catalog_describe with a project also lists keys seen in the newest pull that are not documented (documented: false).
-- The rating columns are not documented yet (no recorded file in the repository names them); catalog_describe with a project lists the keys of the newest pull with documented: false. Google's averages are vendor computed; never average them again.
+- Google's averages are vendor computed; never average them again. Read them typed from core.store_ratings_daily (newest generation per file) instead of this view.
 - source_date is the line's own Date for daily files and the file month's first day for monthly files without a day column (sales, earnings, reviews); read the line's own date key for those.
 
 | Column | Type | Description | Notes |
@@ -268,7 +268,7 @@ Google Play rating statistics files (stats/ratings/) per app, month and breakdow
 
 ## raw.google_play__stats_store_performance
 
-Google Play store listing performance files (stats/store_performance/, _country and _traffic_source) per app: one line per day and country or traffic source with store listing visitors and acquisitions as Google reports them. Raw only.
+Google Play store listing performance files (stats/store_performance/, _country and _traffic_source) per app: one line per day and country or traffic source with store listing visitors and acquisitions as Google reports them. Feeds core.play_stats_daily (P14.20).
 
 - **Grain:** one row per data line of one object generation (report file) of one pull
 - **Keys:** `account_id`, `pull_id`, `object_name`, `line_number`

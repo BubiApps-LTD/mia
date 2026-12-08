@@ -1,0 +1,84 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: hist.store_ratings_daily_versions
+description: 'Every pull version of core.store_ratings_daily: the rows of every complete pull, the replacement rule not applied,
+  with the interval in which each version was the one core showed.'
+grain: one row per store app, source day, rating file breakdown, breakdown value and line, in every complete pull that held
+  it
+keys:
+- source
+- account_id
+- store_app_ref
+- source_date
+- dimension
+- dimension_value
+- line_number
+- pull_id
+sources:
+- google_play/stats_ratings
+join_recipes:
+- hist.store_ratings_daily_versions.source = core.store_ratings_daily.source AND hist.store_ratings_daily_versions.account_id
+  = core.store_ratings_daily.account_id AND hist.store_ratings_daily_versions.store_app_ref = core.store_ratings_daily.store_app_ref
+  AND hist.store_ratings_daily_versions.source_date = core.store_ratings_daily.source_date AND hist.store_ratings_daily_versions.dimension
+  = core.store_ratings_daily.dimension AND hist.store_ratings_daily_versions.dimension_value = core.store_ratings_daily.dimension_value
+  AND hist.store_ratings_daily_versions.line_number = core.store_ratings_daily.line_number
+- 'The state at instant T: hist.store_ratings_daily_versions.valid_from <= T AND hist.store_ratings_daily_versions.valid_to
+  > T'
+pitfalls:
+- Every pull of a unit is here; never add versions of one key to each other, pick one instant or one pull_id.
+- 'Both ratings are Google''s own averages, not ratios of MIA rows: never average them again over days, dimensions or apps.
+  Use dimension = ''overview'' for the app''s rating; total_average_rating of the newest day is the app''s current store rating.'
+- daily_average_rating is NULL where Google wrote NA (no rating that day).
+- 'dimension_value is the country (ZZ is Google''s unknown country) of a country file; NULL for overview and for breakdowns
+  whose value column is not documented yet (device, carrier, language, os_version, app_version): there rows differ by line_number.'
+- Days are UTC days as the bucket files are read (P4.14).
+- A version with NULL valid_from never was in core.
+- The rows with valid_to = infinity are exactly core.store_ratings_daily.
+restatement_window: Google rewrites the current and the previous month's files every day; the newest generation of a file
+  replaces all of its lines, even with no line left.
+columns:
+- name: source
+  description: 'Connector id of the store: google_play.'
+- name: account_id
+  description: The Google Play developer account number of the connection.
+- name: store_app_ref
+  source_field: Package Name
+  description: Package name of the app (from the file name).
+- name: source_date
+  source_field: Date
+  description: The day of the line.
+- name: source_tz
+  description: 'Time zone of source_date: UTC (the bucket files are read as UTC days).'
+- name: dimension
+  description: The rating file's breakdown from its name, e.g. overview, country, device, language, app_version.
+- name: dimension_value
+  source_field: Country
+  description: The country (ISO 3166-1 alpha-2, ZZ unknown) of a country file line; NULL otherwise.
+- name: line_number
+  description: The line's number in its file (header = 1).
+- name: daily_average_rating
+  type: DECIMAL(38,9)
+  source_field: Daily Average Rating
+  additivity: not_additive
+  vendor_computed: true
+  description: Google's average of the ratings given that day; NULL where Google wrote NA.
+- name: total_average_rating
+  type: DECIMAL(38,9)
+  source_field: Total Average Rating
+  additivity: not_additive
+  vendor_computed: true
+  description: Google's average of all ratings up to that day.
+- name: project_id
+  description: The app's project from its store_app binding; NULL when unbound or bound to several projects.
+- name: pulled_at
+  description: When MIA pulled this version (UTC).
+- name: pull_id
+  description: The pull this version came from (an unchanged re-pull is its own version with the rows of the pull it repeats).
+- name: valid_from
+  description: 'When this version became the one core shows (UTC): the pulled_at at which it won its unit; NULL for a version
+    that never was in core (a stale out-of-order download or a copy core does not keep).'
+- name: valid_to
+  description: 'When core stopped showing it (UTC): the pulled_at of the next winner; infinity while it is in core; NULL for
+    a version that never was in core.'
+- name: retracted_at
+  description: 'For a row whose key is no longer in core: since when it has been absent (UTC), never before its own pull;
+    NULL while the key is in core.'

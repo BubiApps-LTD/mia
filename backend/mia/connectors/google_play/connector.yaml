@@ -76,7 +76,8 @@ streams:
     caveats: >-
       Monthly install statistics files (stats/installs/) per app and breakdown (app version, carrier,
       country, device, language, OS version, overview), one line per day. Daily User Installs are first-
-      time users; Install events include reinstalls. The country files feed core.store_installs_daily.
+      time users; Install events include reinstalls. The country files feed core.store_installs_daily;
+      every file feeds core.play_stats_daily.
       Google rewrites the current and the previous month's files daily; an object is downloaded again only
       when its GCS generation changed and its content (MD5) is new, and the newest generation replaces the
       older one in full (rows it no longer has drop out). Files are UTF-16 CSV mapped by header name; days
@@ -97,7 +98,8 @@ streams:
     retention_window_days: null
     caveats: >-
       Monthly rating statistics files (stats/ratings/) per app and breakdown, one line per day; Google's
-      daily and total average ratings as Google computed them. Raw only. Google rewrites the current and
+      daily and total average ratings as Google computed them; they feed core.store_ratings_daily and
+      core.play_stats_daily (vendor_computed). Google rewrites the current and
       the previous month's files daily; an object is downloaded again only when its GCS generation changed
       and its content (MD5) is new, and the newest generation replaces the older one in full (rows it no
       longer has drop out). Files are UTF-16 CSV mapped by header name; days are taken as UTC days until
@@ -118,7 +120,7 @@ streams:
     retention_window_days: null
     caveats: >-
       Monthly crash statistics files (stats/crashes/) per app and breakdown: daily crash and ANR counts as
-      Play Console counts them. Raw only. Google rewrites the current and the previous month's files
+      Play Console counts them; they feed core.play_stats_daily. Google rewrites the current and the previous month's files
       daily; an object is downloaded again only when its GCS generation changed and its content (MD5) is
       new, and the newest generation replaces the older one in full (rows it no longer has drop out).
       Files are UTF-16 CSV mapped by header name; days are taken as UTC days until the live check confirms
@@ -139,7 +141,7 @@ streams:
     retention_window_days: null
     caveats: >-
       Monthly store listing performance files (stats/store_performance/) per app by country and traffic
-      source: store listing visitors and acquisitions as Google reports them. Raw only. Google rewrites
+      source: store listing visitors and acquisitions as Google reports them; they feed core.play_stats_daily. Google rewrites
       the current and the previous month's files daily; an object is downloaded again only when its GCS
       generation changed and its content (MD5) is new, and the newest generation replaces the older one in
       full (rows it no longer has drop out). Files are UTF-16 CSV mapped by header name; days are taken as

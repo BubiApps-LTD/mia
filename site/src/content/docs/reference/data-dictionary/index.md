@@ -13,8 +13,8 @@ Every fact row also carries provenance columns (`pulled_at`, `pull_id`), and eve
 
 | Layer | Tables | What it holds |
 |---|---|---|
-| [core](/reference/data-dictionary/core/) | 40 | Facts and entities as the sources report them, one shape per kind of data. |
-| [hist](/reference/data-dictionary/hist/) | 31 | Change history: settings, budgets, statuses and schemas over time (valid_from/valid_to). |
+| [core](/reference/data-dictionary/core/) | 42 | Facts and entities as the sources report them, one shape per kind of data. |
+| [hist](/reference/data-dictionary/hist/) | 33 | Change history: settings, budgets, statuses and schemas over time (valid_from/valid_to). |
 | [link](/reference/data-dictionary/link/) | 8 | Links between apps, campaigns, store listings and people, only from source-reported keys. |
 | [meta](/reference/data-dictionary/meta/) | 6 | Catalog, freshness, capabilities and caveats: what MIA knows about its own data. |
 | [raw](/reference/data-dictionary/raw/) | 29 | Pull views: every published pull of one source stream as reported, with provenance. |
