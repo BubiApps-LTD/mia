@@ -96,7 +96,9 @@ def test_an_unscheduled_revenuecat_stream_is_not_ok_and_records_no_pull_done(
     reader = ReadService(lambda: engine, lambda: None, clock=clock)
     reader.configure_sources(lambda: {"revenuecat": connector.spec}, lambda: {"revenuecat": connector})
     streams = {
-        s["stream"]: s for s in reader.sync_status(CALLER, PROJECT)["streams"] if s["source"] == CONNECTION
+        s["stream"]: s
+        for s in reader.sync_status(CALLER, PROJECT)["streams"]
+        if s["connection_id"] == CONNECTION
     }
     for name in QUIET:
         row = streams[name]

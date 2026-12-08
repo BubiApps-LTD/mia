@@ -58,7 +58,9 @@ class Published:
     generation: int | None = None
     published_at: datetime | None = None
     covered: dict[str, str] = field(default_factory=dict)
-    """Per source, the newest day the published warehouse covers; read per connection only (U-09)."""
+    """Per source, the newest day of data the published warehouse holds (``covered_through``, the newest
+    ``meta.pulls.data_end`` of complete pulls, P14.15; never a requested window end); read per connection
+    only (U-09)."""
     accounts: frozenset[tuple[str, str]] = frozenset()
     """Every (source, lake account) with a published pull."""
 

@@ -20,9 +20,12 @@ Layout (docs/architecture/overview.md, docs/data/storage.md)::
   complete pull of the same source, stream, account and window writes no file; the manifest records it as
   ``unchanged`` with ``same_as`` pointing to the pull that holds the data. The content hash is SHA-256 over
   the Arrow schema and the IPC serialization of the batches as delivered. An empty complete pull is an
-  explicit ``empty`` record (V-02). An incomplete pull (truncated pagination) is written and flagged
-  ``complete = false``; it is never an ``unchanged`` baseline and never published (P1.05). A pull whose rows
-  retention or ``compact --versions`` removed is no baseline either (P1.15).
+  explicit ``empty`` record (V-02). Every pull record carries the ``source_date`` range of the rows it
+  delivered (``data_start``/``data_end``, P14.15; none for an empty pull or a stream without ``source_date``):
+  an ``unchanged`` pull delivered the same rows as its ``same_as`` record, so it carries the same range. An
+  incomplete pull (truncated pagination) is written and flagged ``complete = false``; it is never an
+  ``unchanged`` baseline and never published (P1.05). A pull whose rows retention or ``compact --versions``
+  removed is no baseline either (P1.15).
 
 Erased people (P7.09): a delivered row that carries an id of the erasure suppression list
 (``<data dir>/erasure/suppression.json``, ``mia.lake.suppression``) is dropped before it is written, so a
@@ -258,6 +261,7 @@ class LakeWriter:
         parts: dict[str, _Part] = {}
         committed: list[Path] = []
         rows = 0
+        days: list[date] = []  # the oldest and newest source_date delivered (P14.15)
         try:
             for b in batches:
                 if not b.schema.equals(schema):
@@ -265,6 +269,9 @@ class LakeWriter:
                 digest.update(b.serialize().to_pybytes())
                 b = drop_suppressed(b, suppressed)
                 rows += b.num_rows
+                if b.num_rows and DATE_COLUMN in b.schema.names:
+                    bounds = pc.min_max(b.column(DATE_COLUMN))
+                    days += [d for d in (bounds["min"].as_py(), bounds["max"].as_py()) if d is not None]
                 for month, sub in self._by_month(b, pulled_at):
                     part = parts.get(month) or self._open_part(parts, partition, month, name, out_schema)
                     part.writer.write_batch(self._with_provenance(sub, meta, pulled_at, pull_id, out_schema))
@@ -314,6 +321,8 @@ class LakeWriter:
                 same_as=same_as,
                 files=files,
                 store_app_ref=meta.store_app_ref,
+                data_start=min(days) if days else None,
+                data_end=max(days) if days else None,
             )
             self._commit_manifest(partition, name, record)
             return record

@@ -3408,6 +3408,8 @@ export interface components {
         };
         /** StreamFreshness */
         StreamFreshness: {
+            /** Connection Id */
+            connection_id: string | null;
             /** Covered Through */
             covered_through: string | null;
             /** Jobs */
@@ -3430,6 +3432,8 @@ export interface components {
             permanent_gaps: number;
             /** Pulls */
             pulls: number;
+            /** Requested Through */
+            requested_through: string | null;
             /** Source */
             source: string;
             /** Stream */

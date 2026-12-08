@@ -48,19 +48,24 @@ class FakeWorker:
     """A query worker whose generation holds only ``meta.pulls`` (per lake account), for the reader's fixed
     metadata queries; every other query returns nothing."""
 
-    def __init__(self, pulls: list[tuple[str, str, str, int, datetime]] | None = None) -> None:
-        self.pulls = pulls or []  # (source, stream, account_id, pulls, last pulled_at)
+    def __init__(self, pulls: list[tuple[Any, ...]] | None = None) -> None:
+        # (source, stream, account_id, pulls, last pulled_at[, complete]); an incomplete pull is truncated
+        self.pulls = pulls or []
 
     def query(self, sql: str, **_: Any) -> _Result:
         if "duckdb_columns()" in sql:
             return _Result(("s", "t", "c", "d"), (("meta", "pulls", "source", "VARCHAR"),))
         if "FROM meta.pulls" in sql:
-            rows = tuple(
-                (src, stream, account, n, int(at.timestamp() * 1000), int(at.timestamp() * 1000), "ok",
-                 at.date().isoformat(), 0)
-                for src, stream, account, n, at in self.pulls
-            )  # fmt: skip
-            return _Result(("source",), rows)
+            rows = []
+            for src, stream, account, n, at, *rest in self.pulls:
+                complete = rest[0] if rest else True
+                ms = int(at.timestamp() * 1000)
+                day = at.date().isoformat()
+                rows.append(
+                    (src, stream, account, n, ms, ms if complete else None, "ok", day if complete else None,
+                     0 if complete else n, day if complete else None)
+                )  # fmt: skip
+            return _Result(("source",), tuple(rows))
         return _Result((), ())
 
 
@@ -143,7 +148,7 @@ def test_a_requested_job_goes_queued_running_done_and_turns_visible_after_a_publ
     assert (done["status"], done["published_generation"], done["visible"]) == ("done", None, False)
     [stream] = [s for s in reader.sync_status(CALLER_A, "prj-a")["streams"] if s["stream"] == STREAM]
     assert stream["pending_publish"] is True
-    assert stream["last_pulled_at"] == "2026-11-27T10:00:45Z"
+    assert stream["last_job_finished_at"] == "2026-11-27T10:00:45Z"
     assert stream["typical_seconds"] == 40
 
     clock.now += timedelta(seconds=10)
@@ -221,7 +226,7 @@ def test_streams_that_never_sync_say_why(engine: Engine) -> None:
         "conn-meta-a", "ads_daily", min_every=timedelta(hours=1), enabled=False
     )
     streams = {
-        (s["source"], s["stream"]): s
+        (s["connection_id"], s["stream"]): s
         for s in _reader(engine, clock).sync_status(CALLER_A, "prj-a")["streams"]
     }
     held = streams[("conn-meta-a", STREAM)]
@@ -248,5 +253,61 @@ def test_a_project_sees_only_its_own_accounts_pulls(engine: Engine) -> None:
     [b] = [s for s in reader.sync_status(CALLER_B, "prj-b")["streams"] if s["source"] == "meta_ads"]
     assert (b["pulls"], b["last_pull"]) == (40, "2026-11-27T09:00:00Z")
     everything = Caller("tok_all", ("read",), None)
-    [both] = [s for s in reader.sync_status(everything, "portfolio")["streams"] if s["source"] == "meta_ads"]
-    assert (both["pulls"], both["last_pull"]) == (43, "2026-11-27T09:00:00Z")
+    # P14.15: the portfolio lists each connection's own row, never one merged row per connector
+    both = {
+        s["connection_id"]: (s["pulls"], s["last_pull"])
+        for s in reader.sync_status(everything, "portfolio")["streams"]
+        if s["source"] == "meta_ads"
+    }
+    assert both == {"conn-meta-a": (3, "2026-11-27T05:00:00Z"), "conn-meta-b": (40, "2026-11-27T09:00:00Z")}
+
+
+def test_one_row_per_connection_stream(engine: Engine) -> None:
+    """P14.15: one row per (connection, stream): the lake pulls of a connection's own accounts and its jobs
+    meet in the same row, keyed by ``connection_id``, with ``source`` the connector. A stream whose only pull
+    is truncated is not visible; a GA4 agent report of ``<property>:<report>`` belongs to the property's
+    connection (``mia.lake.accounts.account_family``)."""
+    clock = Clock()
+    _publish(engine, clock)
+    ProjectStore(engine).add_connection(
+        "conn-ga4-a", source="ga4", level="project", display_name="GA4", owner_project_id="prj-a"
+    )
+    record_lake_account(engine, "conn-ga4-a", "ga4", "312345678")
+    queue = JobQueue(engine)
+    for stream in (STREAM, "ads_daily"):
+        job_id = queue.enqueue(JobKind.PULL, "conn-meta-a", stream, priority=Priority.MANUAL, now=T0)
+        assert job_id is not None
+        assert queue.claim(job_id, T0)
+        queue.complete(job_id, T0 + timedelta(seconds=30))
+    worker = FakeWorker(
+        [
+            ("meta_ads", STREAM, "act_a", 3, T0 - timedelta(hours=5)),
+            ("meta_ads", "ads_daily", "act_a", 1, T0 - timedelta(hours=4), False),
+            ("meta_ads", STREAM, "act_b", 40, T0 - timedelta(hours=1)),
+            ("ga4", "agent_reports", "312345678:agent_x", 4, T0 - timedelta(hours=2)),
+        ]
+    )
+    reader = _reader(engine, clock, worker)
+    rows = reader.sync_status(CALLER_A, "prj-a")["streams"]
+    keys = [(r["connection_id"], r["stream"]) for r in rows]
+    assert len(keys) == len(set(keys)), keys
+    by_key = {(r["connection_id"], r["stream"]): r for r in rows}
+
+    [pulled] = [r for r in rows if r["stream"] == STREAM]
+    assert (pulled["connection_id"], pulled["source"]) == ("conn-meta-a", "meta_ads")
+    assert pulled["pulls"] == 3
+    assert pulled["covered_through"] is not None
+    assert pulled["health"] == "ok"
+    assert pulled["visible_to_queries"] is True
+    assert not [r for r in rows if r["source"] == "meta_ads" and r["health"] == "never_synced"]
+    assert not [r for r in rows if r["source"] in ("conn-meta-a", "conn-ga4-a")]
+
+    truncated = by_key[("conn-meta-a", "ads_daily")]
+    assert truncated["pulls"] == 1
+    assert truncated["visible_to_queries"] is False
+    assert truncated["last_published_at"] is None
+
+    agent = by_key[("conn-ga4-a", "agent_reports")]
+    assert (agent["source"], agent["pulls"]) == ("ga4", 4)
+    assert agent["visible_to_queries"] is True
+    assert agent["last_published_at"] == "2026-11-27T08:00:00Z"

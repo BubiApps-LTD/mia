@@ -5215,6 +5215,17 @@
       "StreamFreshness": {
         "additionalProperties": false,
         "properties": {
+          "connection_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connection Id"
+          },
           "covered_through": {
             "anyOf": [
               {
@@ -5300,6 +5311,17 @@
             "title": "Pulls",
             "type": "integer"
           },
+          "requested_through": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requested Through"
+          },
           "source": {
             "title": "Source",
             "type": "string"
@@ -5314,6 +5336,7 @@
           }
         },
         "required": [
+          "connection_id",
           "source",
           "stream",
           "pulls",
@@ -5321,6 +5344,7 @@
           "last_complete_pull",
           "last_status",
           "covered_through",
+          "requested_through",
           "truncated_pulls",
           "next_due",
           "jobs",

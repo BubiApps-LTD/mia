@@ -2553,8 +2553,23 @@ None.
         "type": "object"
       },
       "Stream": {
+        "description": "One stream of one connection (P14.15): its lake pulls and, in ``sync_status``, its jobs.",
         "properties": {
+          "connection_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The connection whose lake accounts hold these pulls and whose jobs these are; null for pulls no connection claims (portfolio scope only: a deleted connection's account).",
+            "title": "Connection Id"
+          },
           "source": {
+            "description": "The connector ID (e.g. google_play), never a connection ID.",
             "title": "Source",
             "type": "string"
           },
@@ -2563,6 +2578,7 @@ None.
             "type": "string"
           },
           "pulls": {
+            "description": "Pull records of this stream in the published generation, truncated included.",
             "title": "Pulls",
             "type": "integer"
           },
@@ -2575,6 +2591,7 @@ None.
                 "type": "null"
               }
             ],
+            "description": "The newest pull, complete or truncated, UTC.",
             "title": "Last Pull"
           },
           "last_complete_pull": {
@@ -2586,6 +2603,7 @@ None.
                 "type": "null"
               }
             ],
+            "description": "The newest complete pull, UTC; a truncated pull (complete=false) is never published.",
             "title": "Last Complete Pull"
           },
           "last_status": {
@@ -2608,7 +2626,21 @@ None.
                 "type": "null"
               }
             ],
+            "description": "The newest day (source_date) of data complete pulls actually wrote; null when they wrote no dated row (empty pulls, snapshot streams). Never the requested window end.",
             "title": "Covered Through"
+          },
+          "requested_through": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The newest day complete pulls asked the source for (window end, capped at the day of the pull); later than covered_through when the source had no newer data.",
+            "title": "Requested Through"
           },
           "truncated_pulls": {
             "title": "Truncated Pulls",
@@ -6335,7 +6367,21 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
       },
       "SyncStream": {
         "properties": {
+          "connection_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The connection whose lake accounts hold these pulls and whose jobs these are; null for pulls no connection claims (portfolio scope only: a deleted connection's account).",
+            "title": "Connection Id"
+          },
           "source": {
+            "description": "The connector ID (e.g. google_play), never a connection ID.",
             "title": "Source",
             "type": "string"
           },
@@ -6344,6 +6390,7 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
             "type": "string"
           },
           "pulls": {
+            "description": "Pull records of this stream in the published generation, truncated included.",
             "title": "Pulls",
             "type": "integer"
           },
@@ -6356,6 +6403,7 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
                 "type": "null"
               }
             ],
+            "description": "The newest pull, complete or truncated, UTC.",
             "title": "Last Pull"
           },
           "last_complete_pull": {
@@ -6367,6 +6415,7 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
                 "type": "null"
               }
             ],
+            "description": "The newest complete pull, UTC; a truncated pull (complete=false) is never published.",
             "title": "Last Complete Pull"
           },
           "last_status": {
@@ -6389,7 +6438,21 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
                 "type": "null"
               }
             ],
+            "description": "The newest day (source_date) of data complete pulls actually wrote; null when they wrote no dated row (empty pulls, snapshot streams). Never the requested window end.",
             "title": "Covered Through"
+          },
+          "requested_through": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The newest day complete pulls asked the source for (window end, capped at the day of the pull); later than covered_through when the source had no newer data.",
+            "title": "Requested Through"
           },
           "truncated_pulls": {
             "title": "Truncated Pulls",
@@ -6477,7 +6540,7 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
             "default": null,
             "description": "Set while a permanent error holds the stream (health needs_attention): no scheduled pull and no gap fill until the owner fixes it."
           },
-          "last_pulled_at": {
+          "last_job_finished_at": {
             "anyOf": [
               {
                 "type": "string"
@@ -6487,8 +6550,8 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
               }
             ],
             "default": null,
-            "description": "When the newest finished pull of this stream wrote to MIA's lake, UTC.",
-            "title": "Last Pulled At"
+            "description": "When the newest pull job of this stream finished, UTC, whether or not it wrote a record (see last_complete_pull for the lake).",
+            "title": "Last Job Finished At"
           },
           "last_published_at": {
             "anyOf": [
@@ -6500,7 +6563,7 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
               }
             ],
             "default": null,
-            "description": "The newest pull of this stream in the published warehouse generation (this project's own accounts only), UTC.",
+            "description": "The newest complete pull of this connection's accounts in the published warehouse generation, UTC (the same time as last_complete_pull).",
             "title": "Last Published At"
           },
           "pending_publish": {
@@ -6511,7 +6574,7 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
           },
           "visible_to_queries": {
             "default": false,
-            "description": "The published generation holds data of this stream for this scope.",
+            "description": "The published generation holds a complete pull of this stream for this connection.",
             "title": "Visible To Queries",
             "type": "boolean"
           },

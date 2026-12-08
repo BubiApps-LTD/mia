@@ -15,6 +15,7 @@ pitfalls:
   - A pull with complete = false was truncated and never reaches core or hist.
   - "Project scope shows the account-wide pulls of a store account shared with other projects (their counts, times and windows), but per-app pulls only of the project's own apps (store_app_ref)."
   - "A GA4 agent_reports pull has account_id '<property>:<report_def_id>'; it belongs to its property."
+  - "window_end is the requested window, not the data: a Play monthly file pulled mid-month asks for the whole month, and an empty pull asks for days it got no row for. The newest day of data a pull wrote is data_end."
 columns:
   - {name: pull_id, type: VARCHAR, description: "Id of the pull; the pull_id column of raw rows refers to it."}
   - {name: source, type: VARCHAR, description: Source the pull came from.}
@@ -41,3 +42,15 @@ columns:
       finance, snapshots of every app) and for a per-app API pull recorded before this column existed. In
       project scope a per-app pull shows where its app is bound to the project; any other pull shows where
       its account is one of the project's own connection accounts.
+  - name: data_start
+    type: DATE
+    description: >-
+      The oldest source_date of the rows the pull delivered; NULL for an empty pull and for a stream without
+      source_date (snapshots). An unchanged pull has the range of its same_as pull. Records written before
+      the field existed are filled from the Parquet statistics of their files.
+  - name: data_end
+    type: DATE
+    description: >-
+      The newest source_date of the rows the pull delivered: the newest day of data it actually wrote, never
+      the requested window end. NULL as for data_start. sync_status covered_through is its newest value over
+      complete pulls.

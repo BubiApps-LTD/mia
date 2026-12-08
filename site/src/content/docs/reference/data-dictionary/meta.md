@@ -155,6 +155,7 @@ Every pull the lake recorded, one row per pull manifest entry, including pulls t
 - A pull with complete = false was truncated and never reaches core or hist.
 - Project scope shows the account-wide pulls of a store account shared with other projects (their counts, times and windows), but per-app pulls only of the project's own apps (store_app_ref).
 - A GA4 agent_reports pull has account_id '&lt;property&gt;:&lt;report_def_id&gt;'; it belongs to its property.
+- window_end is the requested window, not the data: a Play monthly file pulled mid-month asks for the whole month, and an empty pull asks for days it got no row for. The newest day of data a pull wrote is data_end.
 
 | Column | Type | Description | Notes |
 |---|---|---|---|
@@ -174,6 +175,8 @@ Every pull the lake recorded, one row per pull manifest entry, including pulls t
 | `same_as` | VARCHAR | For an unchanged pull, the pull that holds the identical rows; else NULL. |  |
 | `file_count` | INTEGER | Parquet files the pull wrote (one per month partition). | unit files; additivity not_additive |
 | `store_app_ref` | VARCHAR | The one store app a per-app pull read (Play package name or Apple app id), e.g. the reviews or vitals of one app or a Play bucket file named after its package; NULL for an account-wide pull (sales, earnings, finance, snapshots of every app) and for a per-app API pull recorded before this column existed. In project scope a per-app pull shows where its app is bound to the project; any other pull shows where its account is one of the project's own connection accounts. |  |
+| `data_start` | DATE | The oldest source_date of the rows the pull delivered; NULL for an empty pull and for a stream without source_date (snapshots). An unchanged pull has the range of its same_as pull. Records written before the field existed are filled from the Parquet statistics of their files. |  |
+| `data_end` | DATE | The newest source_date of the rows the pull delivered: the newest day of data it actually wrote, never the requested window end. NULL as for data_start. sync_status covered_through is its newest value over complete pulls. |  |
 
 ## meta.retention_log
 

@@ -413,7 +413,8 @@ def _own_covered(pulled_through: date | None, published: str | None) -> str | No
 
     The warehouse day is per source (``meta.pulls`` has no connection), so alone it would lend one
     connection's day to another of the same source, even another project's (U-09). The connection's own
-    pulled window says the day is its own; the warehouse day says it is published. A cursor pull without
+    pulled window says the day is its own; the warehouse day (the newest day of data written, never a
+    requested window end, P14.15) says it is published. A cursor pull without
     a window claims no day.
     """
     if pulled_through is None or published is None:

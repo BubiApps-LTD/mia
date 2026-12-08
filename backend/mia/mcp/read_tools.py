@@ -99,13 +99,32 @@ class Connection(BaseModel):
 
 
 class Stream(BaseModel):
-    source: str
+    """One stream of one connection (P14.15): its lake pulls and, in ``sync_status``, its jobs."""
+
+    connection_id: str | None = Field(
+        default=None,
+        description="The connection whose lake accounts hold these pulls and whose jobs these are; null for "
+        "pulls no connection claims (portfolio scope only: a deleted connection's account).",
+    )
+    source: str = Field(description="The connector ID (e.g. google_play), never a connection ID.")
     stream: str
-    pulls: int
-    last_pull: str | None
-    last_complete_pull: str | None
+    pulls: int = Field(
+        description="Pull records of this stream in the published generation, truncated included."
+    )
+    last_pull: str | None = Field(description="The newest pull, complete or truncated, UTC.")
+    last_complete_pull: str | None = Field(
+        description="The newest complete pull, UTC; a truncated pull (complete=false) is never published."
+    )
     last_status: str | None
-    covered_through: str | None
+    covered_through: str | None = Field(
+        description="The newest day (source_date) of data complete pulls actually wrote; null when they "
+        "wrote no dated row (empty pulls, snapshot streams). Never the requested window end."
+    )
+    requested_through: str | None = Field(
+        default=None,
+        description="The newest day complete pulls asked the source for (window end, capped at the day of "
+        "the pull); later than covered_through when the source had no newer data.",
+    )
     truncated_pulls: int
 
 
@@ -138,20 +157,23 @@ class SyncStream(Stream):
         description="Set while a permanent error holds the stream (health needs_attention): no scheduled "
         "pull and no gap fill until the owner fixes it.",
     )
-    last_pulled_at: str | None = Field(
-        default=None, description="When the newest finished pull of this stream wrote to MIA's lake, UTC."
+    last_job_finished_at: str | None = Field(
+        default=None,
+        description="When the newest pull job of this stream finished, UTC, whether or not it wrote a "
+        "record (see last_complete_pull for the lake).",
     )
     last_published_at: str | None = Field(
         default=None,
-        description="The newest pull of this stream in the published warehouse generation (this project's "
-        "own accounts only), UTC.",
+        description="The newest complete pull of this connection's accounts in the published warehouse "
+        "generation, UTC (the same time as last_complete_pull).",
     )
     pending_publish: bool = Field(
         default=False,
         description="A finished pull's data is in the lake but not yet in the published generation.",
     )
     visible_to_queries: bool = Field(
-        default=False, description="The published generation holds data of this stream for this scope."
+        default=False,
+        description="The published generation holds a complete pull of this stream for this connection.",
     )
     will_not_sync: str | None = Field(
         default=None,

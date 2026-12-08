@@ -110,6 +110,7 @@ class FakeData {
       scope,
       streams: [
         {
+          connection_id: "conn-meta",
           source: "meta_ads",
           stream: "campaigns",
           pulls: 3,
@@ -117,6 +118,7 @@ class FakeData {
           last_complete_pull: "2026-10-30T05:05:00Z",
           last_status: "written",
           covered_through: "2026-10-29",
+          requested_through: "2026-10-30",
           truncated_pulls: 0,
           next_due: "2026-10-31T05:00:00Z",
           jobs: {},

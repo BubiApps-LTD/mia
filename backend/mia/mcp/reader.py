@@ -56,6 +56,7 @@ from mia.mcp.sandbox.compiler import (
 from mia.mcp.sandbox.exposure import HIDE, Exposure, Policy
 from mia.mcp.sandbox.precheck import AS_OF_SCHEMA, DIALECT, SCHEMAS, SandboxRejected, precheck
 from mia.mcp.sandbox.runner import QuerySandbox, Worker
+from mia.mcp.status import OwnAccounts, StatusKey, StreamPulls, attribute_pulls, merge_pulls
 from mia.mcp.tokens import MiaAccessToken
 from mia.mcp.untrusted import escape, field_mark, scrub_foreign_parts
 from mia.scheduler.model import RATE_LIMITED
@@ -120,11 +121,17 @@ _PULLS_SQL: Final = (
     "epoch_ms(max(pulled_at)) AS last_pull_ms, "
     "epoch_ms(max(pulled_at) FILTER (WHERE complete)) AS last_complete_ms, "
     "arg_max(status, pulled_at) AS last_status, "
-    "CAST(max(window_end) FILTER (WHERE complete) AS VARCHAR) AS covered_through, "
-    "count(*) FILTER (WHERE NOT complete) AS truncated "
+    "CAST({covered} AS VARCHAR) AS covered_through, "
+    "count(*) FILTER (WHERE NOT complete) AS truncated, "
+    "CAST(max(least(window_end, CAST(pulled_at AS DATE))) FILTER (WHERE complete) AS VARCHAR) "
+    "AS requested_through "
     "FROM meta.pulls GROUP BY source, stream, account_id ORDER BY source, stream, account_id"
 )
-"""Per lake account (P11.47): a project's ``sync_status`` counts only its own connections' accounts (U-09)."""
+"""Per lake account (P11.47): a project's ``sync_status`` counts only its own connections' accounts (U-09).
+``covered_through`` is the newest day complete pulls wrote (``data_end``, P14.15); a generation built before
+``data_end`` existed has only the requested window end."""
+_COVERED: Final = "max(data_end) FILTER (WHERE complete)"
+_COVERED_BEFORE_P1415: Final = "max(window_end) FILTER (WHERE complete)"
 _PULL_KINDS: Final = ("pull", "backfill", "gap_fill")
 """Job kinds that write a connection's data to the lake (``mia.warehouse.publisher.BUSY_KINDS``)."""
 MAX_JOB_IDS: Final = 50
@@ -225,48 +232,6 @@ class Dataset:
             source, _, stream = item.partition("/")
             out.append((source, stream))
         return tuple(out)
-
-
-@dataclass(frozen=True)
-class StreamPulls:
-    source: str
-    stream: str
-    pulls: int
-    last_pull: datetime | None
-    last_complete: datetime | None
-    last_status: str | None
-    covered_through: str | None
-    truncated: int
-    account_id: str | None = None
-    """The lake account of a per-account row (``GenerationMeta.account_pulls``); ``None`` when merged."""
-
-
-def merge_pulls(rows: Iterable[StreamPulls]) -> list[StreamPulls]:
-    """Per-account pull summaries merged per ``(source, stream)`` (the newest pull's status wins)."""
-    groups: dict[tuple[str, str], list[StreamPulls]] = {}
-    for r in rows:
-        groups.setdefault((r.source, r.stream), []).append(r)
-    out: list[StreamPulls] = []
-    for (source, stream), group in sorted(groups.items()):
-        newest = max(
-            group, key=lambda r: (r.last_pull is not None, r.last_pull or datetime.min.replace(tzinfo=UTC))
-        )
-        last = [r.last_pull for r in group if r.last_pull is not None]
-        complete = [r.last_complete for r in group if r.last_complete is not None]
-        covered = [r.covered_through for r in group if r.covered_through is not None]
-        out.append(
-            StreamPulls(
-                source,
-                stream,
-                sum(r.pulls for r in group),
-                max(last) if last else None,
-                max(complete) if complete else None,
-                newest.last_status,
-                max(covered) if covered else None,
-                sum(r.truncated for r in group),
-            )
-        )
-    return out
 
 
 @dataclass(frozen=True)
@@ -509,7 +474,9 @@ class ReadService:
         account_pulls: list[StreamPulls] = []
         accounts: set[tuple[str, str]] = set()
         if "meta.pulls" in columns:
-            for r in self._run(_PULLS_SQL, max_rows=MAX_ROWS)[1]:
+            ranged = any(c == "data_end" for c, _ in columns["meta.pulls"])
+            sql = _PULLS_SQL.format(covered=_COVERED if ranged else _COVERED_BEFORE_P1415)
+            for r in self._run(sql, max_rows=MAX_ROWS)[1]:
                 account = None if r[2] is None else str(r[2])
                 if account is not None:
                     accounts.add((str(r[0]), account))
@@ -517,7 +484,7 @@ class ReadService:
                     StreamPulls(
                         str(r[0]), str(r[1]), int(r[3]), _ms(r[4]), _ms(r[5]),
                         None if r[6] is None else str(r[6]), None if r[7] is None else str(r[7]), int(r[8]),
-                        account,
+                        account, None if len(r) < 10 or r[9] is None else str(r[9]),
                     )
                 )  # fmt: skip
         pulls = merge_pulls(account_pulls)
@@ -616,11 +583,13 @@ class ReadService:
         sources = self._scope_sources(caller, snapshot, None)
         if sources is not None:
             sources |= self._status_sources(snapshot, ())[0]
-        streams = (
-            []
-            if meta is None
-            else [self._stream(p) for p in meta.pulls if sources is None or p.source in sources]
-        )
+        attributed = self._attributed(
+            snapshot, meta, None if caller.projects is None else connection_ids
+        )  # one row per connection and stream (P14.15)
+        streams = [
+            {"connection_id": key[0], **self._stream(attributed[key])}
+            for key in sorted(attributed, key=_status_order)
+        ]
         state = self._state_rows(sources, connection_ids if caller.projects is not None else None)
         warnings = (
             self._warnings(connections, state)
@@ -730,6 +699,7 @@ class ReadService:
         generation = self._generation()
         meta = self.generation_meta() if generation is not None else None
         bindings = [b for b in snapshot.bindings if b.project_id == pid]
+        attributed = self._attributed(snapshot, meta, connection_ids)
         connections = []
         for c in snapshot.connections:
             if c.connection_id not in connection_ids:
@@ -738,10 +708,13 @@ class ReadService:
             item["selectors"] = _count(
                 b.selector_type for b in bindings if b.connection_id == c.connection_id
             )
-            item["last_pull"] = None
-            if meta is not None:
-                times = [p.last_complete for p in meta.pulls if p.source == c.source and p.last_complete]
-                item["last_pull"] = _iso(max(times)) if times else None
+            # the connection's own accounts only (P14.15), never another connection of the same connector
+            times = [
+                p.last_complete
+                for (cid, _, _), p in attributed.items()
+                if cid == c.connection_id and p.last_complete is not None
+            ]
+            item["last_pull"] = _iso(max(times)) if times else None
             connections.append(item)
         state = self._state_rows(sources, connection_ids)
         return {
@@ -1115,17 +1088,6 @@ class ReadService:
             sources |= self._status_sources(snapshot, ())[0]
         generation = self._generation()
         meta = self.generation_meta() if generation is not None else None
-        owned = self._own_accounts(snapshot, connection_ids)
-        if meta is None:
-            pulls: list[StreamPulls] = []
-        elif owned is None:
-            pulls = [p for p in meta.pulls if sources is None or p.source in sources]
-        else:
-            # U-09 (P11.47): only the lake accounts of the project's own connections count, never another
-            # project's separate connection of the same connector
-            pulls = merge_pulls(p for p in meta.account_pulls if owned.holds(p.source, p.account_id))
-        if source is not None:
-            pulls = [p for p in pulls if p.source == source]
         state = self._state_rows(
             sources,
             connection_ids,
@@ -1133,40 +1095,48 @@ class ReadService:
             snapshot=snapshot,
             project_id=project_id,
         )
-        streams: dict[tuple[str, str], dict[str, Any]] = {}
-        for p in pulls:
-            streams[(p.source, p.stream)] = {
+        # P14.15: one row per (connection, stream). The lake pulls of the scope's connections are attributed
+        # to the connection that owns each account (``mia.mcp.status``) and meet its jobs in the same row;
+        # U-09 (P11.47): never another project's connection of the same connector.
+        streams: dict[StatusKey, dict[str, Any]] = {}
+        for (cid, src, stream), p in self._attributed(snapshot, meta, connection_ids).items():
+            streams[(cid, src, stream)] = {
+                "connection_id": cid,
                 **self._stream(p),
                 **_state_defaults(),
-                "last_published_at": _iso(p.last_pull),
-                "visible_to_queries": p.pulls > 0,
+                "last_published_at": _iso(p.last_complete),
+                "visible_to_queries": p.last_complete is not None,
             }
-        progress = self._stream_progress(connection_ids, snapshot, generation, meta)
+        progress = self._stream_progress(connection_ids)
         for (sid, stream), info in state["streams"].items():
-            if source is not None and sid != source and self._source_of(snapshot, sid) != source:
-                continue
-            entry = streams.setdefault((sid, stream), {**_empty_stream(sid, stream), **_state_defaults()})
+            entry = self._status_entry(snapshot, streams, sid, stream)
             entry.update(info)
             entry.update(progress.get((sid, stream), {}))
         for (sid, stream), (reason, unscheduled) in self._will_not_sync(
             snapshot, connection_ids, state["streams"]
         ).items():
-            if source is not None and sid != source and self._source_of(snapshot, sid) != source:
-                continue
-            entry = streams.setdefault((sid, stream), {**_empty_stream(sid, stream), **_state_defaults()})
+            entry = self._status_entry(snapshot, streams, sid, stream)
             entry["will_not_sync"] = reason
             if unscheduled:
                 # P14.14: a stream that cannot have data is never "ok", whatever an earlier no-op run left
                 entry["health"] = NOT_SCHEDULED
-        self._fold_builtin(snapshot, streams, source)
-        rows: list[dict[str, Any]] = [streams[k] for k in sorted(streams)]
+        self._fold_builtin(snapshot, streams)
+        if source is not None:
+            streams = {k: e for k, e in streams.items() if source in (e["source"], e["connection_id"])}
+        rows: list[dict[str, Any]] = [streams[k] for k in sorted(streams, key=_status_order)]
         tracked: list[dict[str, Any]] | None = None
         if job_ids is not None:
             tracked = self._job_states(job_ids, sources, connection_ids, snapshot, project_id, generation)
             # a poll stays small: only the streams of the tracked jobs (their visibility and publish state)
-            keys = {(j["connection_id"], j["stream"]) for j in tracked if j["status"] != "not_found"}
-            keys |= {(j["source"], j["stream"]) for j in tracked if j["status"] != "not_found"}
-            rows = [e for e in rows if (e["source"], e["stream"]) in keys]
+            found = [j for j in tracked if j["status"] != "not_found"]
+            by_connection = {(j["connection_id"], j["stream"]) for j in found}
+            by_connector = {(j["source"], j["stream"]) for j in found}
+            rows = [
+                e
+                for e in rows
+                if (e["connection_id"], e["stream"]) in by_connection
+                or (e["connection_id"] is None and (e["source"], e["stream"]) in by_connector)
+            ]
             for e in rows:  # the whole text stays in a call without job_ids
                 for name in ("last_error", "will_not_sync"):
                     if e.get(name) is not None:
@@ -1217,16 +1187,36 @@ class ReadService:
         own = self._own_accounts(snapshot, self._project_sources(snapshot, {str(scope.project)})[1])
         return None if own is None else LakeAccounts(own.accounts, own.whole_sources)
 
-    def _stream_progress(
-        self,
-        connection_ids: set[str] | None,
-        snapshot: ProjectSnapshot,
-        generation: Generation | None,
-        meta: GenerationMeta | None,
-    ) -> dict[tuple[str, str], dict[str, Any]]:
-        """Per (connection, stream): last lake write, published state and a typical run time."""
+    def _attributed(
+        self, snapshot: ProjectSnapshot, meta: GenerationMeta | None, connection_ids: set[str] | None
+    ) -> dict[StatusKey, StreamPulls]:
+        """The published pull summary per (connection, connector, stream) of ``connection_ids`` (``None`` =
+        every connection plus the pulls none claims; P14.15, ``mia.mcp.status``)."""
+        if meta is None:
+            return {}
         recorded = ConnectionStreamStore(self._engine()).lake_accounts()
-        current = None if generation is None else generation.n
+        return attribute_pulls(snapshot, meta.account_pulls, recorded, connection_ids)
+
+    def _status_entry(
+        self, snapshot: ProjectSnapshot, streams: dict[StatusKey, dict[str, Any]], sid: str, stream: str
+    ) -> dict[str, Any]:
+        """The status row of a jobs/schedule/gaps ``source_id`` and stream: a connection ID, or a connector ID
+        (records written before connections had IDs) that belongs to the connector's only connection, else
+        to no connection."""
+        connector = self._source_of(snapshot, sid)
+        cid: str | None = sid
+        if connector == sid:
+            same = [c.connection_id for c in snapshot.connections if c.source == sid]
+            cid = same[0] if len(same) == 1 else None
+        return streams.setdefault(
+            (cid, connector, stream),
+            {"connection_id": cid, **_empty_stream(connector, stream), **_state_defaults()},
+        )
+
+    def _stream_progress(self, connection_ids: set[str] | None) -> dict[tuple[str, str], dict[str, Any]]:
+        """Per (connection, stream): the newest finished pull job, unpublished data and a typical run time."""
+        current_generation = self._generation()
+        current = None if current_generation is None else current_generation.n
         out: dict[tuple[str, str], dict[str, Any]] = {}
         durations: dict[tuple[str, str], list[float]] = {}
         j = jobs.c
@@ -1240,9 +1230,11 @@ class ReadService:
         with self._engine().connect() as conn:
             rows = conn.execute(stmt).all()
         for r in rows:
-            e = out.setdefault((r.source_id, r.stream), {"last_pulled_at": None, "pending_publish": False})
+            e = out.setdefault(
+                (r.source_id, r.stream), {"last_job_finished_at": None, "pending_publish": False}
+            )
             finished = _when(r.finished_at)
-            e["last_pulled_at"] = _iso(finished)
+            e["last_job_finished_at"] = _iso(finished)
             published = r.published_generation
             if published is None or current is None or int(published) > current:
                 e["pending_publish"] = True
@@ -1252,19 +1244,6 @@ class ReadService:
         for key, seconds in durations.items():
             recent = sorted(seconds[-TYPICAL_JOBS:])
             out[key]["typical_seconds"] = round(recent[len(recent) // 2])
-        for (sid, stream), e in out.items():
-            source = self._source_of(snapshot, sid)
-            own = OwnAccounts.of(snapshot, {sid}, recorded) if source != sid else None
-            last = [
-                p.last_pull
-                for p in (() if meta is None else meta.account_pulls)
-                if p.source == source
-                and p.stream == stream
-                and p.last_pull is not None
-                and (own is None or own.holds(p.source, p.account_id))
-            ]
-            e["last_published_at"] = _iso(max(last)) if last else None
-            e["visible_to_queries"] = bool(last)
         return out
 
     def _will_not_sync(
@@ -1529,6 +1508,7 @@ class ReadService:
             "last_complete_pull": _iso(p.last_complete),
             "last_status": p.last_status,
             "covered_through": p.covered_through,
+            "requested_through": p.requested_through,
             "truncated_pulls": p.truncated,
         }
 
@@ -1557,32 +1537,16 @@ class ReadService:
         return out
 
     @staticmethod
-    def _fold_builtin(
-        snapshot: ProjectSnapshot, streams: dict[tuple[str, str], dict[str, Any]], source: str | None
-    ) -> None:
-        """One row per built-in stream (P14.06), keyed by its connector: listed with its health even before
-        the first pull, with the connection's job state folded into the pulled row."""
+    def _fold_builtin(snapshot: ProjectSnapshot, streams: dict[StatusKey, dict[str, Any]]) -> None:
+        """One row per built-in stream (P14.06), listed with its health even before the first pull."""
         from mia.connectors.ecb_fx.connector import SOURCE as ECB
         from mia.connectors.ecb_fx.connector import STREAM as ECB_STREAM
 
         for c in snapshot.connections:
-            if (
-                not is_builtin(c.connection_id)
-                or c.source != ECB
-                or source not in (None, ECB, c.connection_id)
-            ):
-                continue
-            row = streams.setdefault(
-                (c.source, ECB_STREAM), {**_empty_stream(c.source, ECB_STREAM), **_state_defaults()}
-            )
-            state = streams.pop((c.connection_id, ECB_STREAM), None)
-            if state is not None:
-                row.update(
-                    {
-                        k: v
-                        for k, v in state.items()
-                        if k not in ("source", "stream") and k in _state_defaults()
-                    }
+            if is_builtin(c.connection_id) and c.source == ECB:
+                streams.setdefault(
+                    (c.connection_id, ECB, ECB_STREAM),
+                    {"connection_id": c.connection_id, **_empty_stream(ECB, ECB_STREAM), **_state_defaults()},
                 )
 
     def _builtin_warnings(
@@ -1706,7 +1670,7 @@ def _state_defaults() -> dict[str, Any]:
         "history": {"done": 0, "failed": 0, "pending": 0},
         "error_kind": None,
         "hold": None,
-        "last_pulled_at": None,
+        "last_job_finished_at": None,
         "last_published_at": None,
         "pending_publish": False,
         "visible_to_queries": False,
@@ -1724,42 +1688,15 @@ def _empty_stream(source: str, stream: str) -> dict[str, Any]:
         "last_complete_pull": None,
         "last_status": None,
         "covered_through": None,
+        "requested_through": None,
         "truncated_pulls": 0,
     }
 
 
-@dataclass(frozen=True)
-class OwnAccounts:
-    """The lake accounts a set of connections wrote (``connection_lake_accounts``, P11.47, U-09).
-
-    A connection with no recorded account (pulls before revision 0023) owns every account of its connector
-    only while it is that connector's one connection: no other project can own one of them then."""
-
-    accounts: frozenset[tuple[str, str]]
-    whole_sources: frozenset[str]
-
-    @classmethod
-    def of(
-        cls,
-        snapshot: ProjectSnapshot,
-        connection_ids: Collection[str],
-        recorded: Mapping[str, frozenset[tuple[str, str]]],
-    ) -> "OwnAccounts":
-        accounts: set[tuple[str, str]] = set()
-        whole: set[str] = set()
-        for c in snapshot.connections:
-            if c.connection_id not in connection_ids:
-                continue
-            mine = recorded.get(c.connection_id, frozenset())
-            accounts |= mine
-            if not mine and sum(1 for o in snapshot.connections if o.source == c.source) == 1:
-                whole.add(c.source)
-        return cls(frozenset(accounts), frozenset(whole))
-
-    def holds(self, source: str, account_id: str | None) -> bool:
-        return source in self.whole_sources or (
-            account_id is not None and (source, account_id) in self.accounts
-        )
+def _status_order(key: StatusKey) -> tuple[str, str, str, str]:
+    """Rows by connection (pulls no connection claims last), then connector and stream."""
+    cid, source, stream = key
+    return ("1" if cid is None else "0", cid or "", source, stream)
 
 
 def _count(values: Iterable[str]) -> dict[str, int]:
