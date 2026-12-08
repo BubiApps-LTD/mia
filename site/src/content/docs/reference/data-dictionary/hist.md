@@ -59,6 +59,7 @@ Every pull version of core.ad_apple_attribution_daily: the rows of every complet
 
 - `hist.ad_apple_attribution_daily_versions.source = core.ad_apple_attribution_daily.source AND hist.ad_apple_attribution_daily_versions.account_id = core.ad_apple_attribution_daily.account_id AND hist.ad_apple_attribution_daily_versions.report = core.ad_apple_attribution_daily.report AND hist.ad_apple_attribution_daily_versions.campaign_id = core.ad_apple_attribution_daily.campaign_id AND hist.ad_apple_attribution_daily_versions.campaign_name = core.ad_apple_attribution_daily.campaign_name AND hist.ad_apple_attribution_daily_versions.media_source = core.ad_apple_attribution_daily.media_source AND hist.ad_apple_attribution_daily_versions.source_date = core.ad_apple_attribution_daily.source_date AND hist.ad_apple_attribution_daily_versions.postback_sequence = core.ad_apple_attribution_daily.postback_sequence AND hist.ad_apple_attribution_daily_versions.fine_value = core.ad_apple_attribution_daily.fine_value AND hist.ad_apple_attribution_daily_versions.coarse_value = core.ad_apple_attribution_daily.coarse_value AND hist.ad_apple_attribution_daily_versions.source_identifier = core.ad_apple_attribution_daily.source_identifier AND hist.ad_apple_attribution_daily_versions.sk_ad_network_id = core.ad_apple_attribution_daily.sk_ad_network_id AND hist.ad_apple_attribution_daily_versions.source_app_id = core.ad_apple_attribution_daily.source_app_id AND hist.ad_apple_attribution_daily_versions.winning = core.ad_apple_attribution_daily.winning AND hist.ad_apple_attribution_daily_versions.redownload = core.ad_apple_attribution_daily.redownload AND hist.ad_apple_attribution_daily_versions.fidelity_type = core.ad_apple_attribution_daily.fidelity_type AND hist.ad_apple_attribution_daily_versions.line_ref = core.ad_apple_attribution_daily.line_ref AND hist.ad_apple_attribution_daily_versions.measure = core.ad_apple_attribution_daily.measure`
 - `The state at instant T: hist.ad_apple_attribution_daily_versions.valid_from <= T AND hist.ad_apple_attribution_daily_versions.valid_to > T`
+- `hist.ad_apple_attribution_daily_versions.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -107,7 +108,7 @@ Every pull version of core.ad_apple_attribution_daily: the rows of every complet
 | `value_count` | DECIMAL(38,9) | The count the source reports for this postback group and measure; 1 for an Adjust postback line. | additivity overlaps_with:source |
 | `project_id` |  | The project: ad network campaigns from link.campaign_app, MMP apps from the mmp_app binding; NULL when unassigned. |  |
 | `pulled_at` |  | When MIA pulled this version (UTC). |  |
-| `pull_id` |  | The pull this version came from (an unchanged re-pull is its own version with the rows of the pull it repeats). |  |
+| `pull_id` |  | The pull this version came from (an unchanged re-pull is its own version with the rows of the pull it repeats). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 | `valid_from` |  | When this version became the one core shows (UTC): the pulled_at at which it won its unit; NULL for a version that never was in core (a stale out-of-order download or a copy core does not keep). |  |
 | `valid_to` |  | When core stopped showing it (UTC): the pulled_at of the next winner; infinity while it is in core; NULL for a version that never was in core. |  |
 | `retracted_at` |  | For a row whose key is no longer in core: since when it has been absent (UTC), never before its own pull; NULL while the key is in core. |  |
@@ -126,6 +127,7 @@ Every pull version of core.ad_conversions_daily: the conversion claims of every 
 
 - `hist.ad_conversions_daily_versions.platform = core.ad_conversions_daily.platform AND hist.ad_conversions_daily_versions.campaign_id = core.ad_conversions_daily.campaign_id AND hist.ad_conversions_daily_versions.source_date = core.ad_conversions_daily.source_date AND hist.ad_conversions_daily_versions.measurement_product = core.ad_conversions_daily.measurement_product AND hist.ad_conversions_daily_versions.action_type = core.ad_conversions_daily.action_type`
 - `The state at instant T: hist.ad_conversions_daily_versions.valid_from <= T AND hist.ad_conversions_daily_versions.valid_to > T`
+- `hist.ad_conversions_daily_versions.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -151,7 +153,7 @@ Every pull version of core.ad_conversions_daily: the conversion claims of every 
 | `project_id` |  | The campaign's project from link.campaign_app; NULL when unassigned. |  |
 | `source_revision` |  | The source revision of this pull (the newest row revision of the day when the pull has none). |  |
 | `pulled_at` |  | When MIA pulled this version (UTC). |  |
-| `pull_id` |  | The pull this version came from (an unchanged re-pull is its own version with the rows of the pull it repeats). |  |
+| `pull_id` |  | The pull this version came from (an unchanged re-pull is its own version with the rows of the pull it repeats). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 | `valid_from` |  | When this version became the one core shows (UTC): the pulled_at at which its pull won the account day; NULL for a version that never won (a stale out-of-order download). |  |
 | `valid_to` |  | When the next winning pull replaced it (UTC); infinity while it is in core; NULL for a version that never won. |  |
 | `retracted_at` |  | For a row whose key is no longer in core: since when it has been absent (UTC), never before its own pull; NULL while the key is in core. |  |
@@ -172,6 +174,7 @@ Field change history of ad campaigns, ad sets / ad groups, ads and keywords: the
 - `hist.ad_entity_changes.platform = core.ad_sets.platform AND hist.ad_entity_changes.ad_group_id = core.ad_sets.adset_id`
 - `hist.ad_entity_changes.change_ref = core.mia_actions.action_id AND hist.ad_entity_changes.field = core.mia_actions.field`
 - `hist.ad_entity_changes.evidence = 'change_event' AND hist.ad_entity_changes.change_ref = core.ad_change_events.change_event_id AND hist.ad_entity_changes.field IS NOT DISTINCT FROM core.ad_change_events.field AND hist.ad_entity_changes.platform = core.ad_change_events.platform`
+- `hist.ad_entity_changes.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -210,7 +213,7 @@ Field change history of ad campaigns, ad sets / ad groups, ads and keywords: the
 | `read_back` |  | mia_action rows: MIA's audit note of the read-back that confirmed the change; NULL for the other evidence. |  |
 | `project_id` |  | The campaign's project from link.campaign_app; NULL when unassigned or account-level. |  |
 | `pulled_at` |  | When MIA pulled the row that shows the change (UTC); the read-back time for MIA actions. |  |
-| `pull_id` |  | The pull that shows the change; NULL for MIA actions (they come from the action log, not a pull). |  |
+| `pull_id` |  | The pull that shows the change; NULL for MIA actions (they come from the action log, not a pull). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 
 ## hist.ad_perf_campaign_country_daily_versions
 
@@ -226,6 +229,7 @@ Every pull version of core.ad_perf_campaign_country_daily: the rows of every com
 
 - `hist.ad_perf_campaign_country_daily_versions.platform = core.ad_perf_campaign_country_daily.platform AND hist.ad_perf_campaign_country_daily_versions.campaign_id = core.ad_perf_campaign_country_daily.campaign_id AND hist.ad_perf_campaign_country_daily_versions.source_date = core.ad_perf_campaign_country_daily.source_date AND hist.ad_perf_campaign_country_daily_versions.country IS NOT DISTINCT FROM core.ad_perf_campaign_country_daily.country`
 - `The state at instant T: hist.ad_perf_campaign_country_daily_versions.valid_from <= T AND hist.ad_perf_campaign_country_daily_versions.valid_to > T`
+- `hist.ad_perf_campaign_country_daily_versions.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -250,7 +254,7 @@ Every pull version of core.ad_perf_campaign_country_daily: the rows of every com
 | `project_id` |  | The campaign's project from link.campaign_app; NULL when unassigned. |  |
 | `source_revision` |  | The source revision of this pull (the newest row revision of the day when the pull has none). |  |
 | `pulled_at` |  | When MIA pulled this version (UTC). |  |
-| `pull_id` |  | The pull this version came from (an unchanged re-pull is its own version with the rows of the pull it repeats). |  |
+| `pull_id` |  | The pull this version came from (an unchanged re-pull is its own version with the rows of the pull it repeats). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 | `valid_from` |  | When this version became the one core shows (UTC): the pulled_at at which its pull won the account day; NULL for a version that never won (a stale out-of-order download). |  |
 | `valid_to` |  | When the next winning pull replaced it (UTC); infinity while it is in core; NULL for a version that never won. |  |
 | `retracted_at` |  | For a row whose key is no longer in core: since when it has been absent (UTC), never before its own pull; NULL while the key is in core. |  |
@@ -269,6 +273,7 @@ Every pull version of core.ad_revenue_daily: the rows of every complete pull, th
 
 - `hist.ad_revenue_daily_versions.source = core.ad_revenue_daily.source AND hist.ad_revenue_daily_versions.account_id = core.ad_revenue_daily.account_id AND hist.ad_revenue_daily_versions.report = core.ad_revenue_daily.report AND hist.ad_revenue_daily_versions.source_date = core.ad_revenue_daily.source_date AND hist.ad_revenue_daily_versions.app_id = core.ad_revenue_daily.app_id AND hist.ad_revenue_daily_versions.ad_unit_id = core.ad_revenue_daily.ad_unit_id AND hist.ad_revenue_daily_versions.network_id = core.ad_revenue_daily.network_id AND hist.ad_revenue_daily_versions.country = core.ad_revenue_daily.country AND hist.ad_revenue_daily_versions.ad_format = core.ad_revenue_daily.ad_format AND hist.ad_revenue_daily_versions.platform = core.ad_revenue_daily.platform`
 - `The state at instant T: hist.ad_revenue_daily_versions.valid_from <= T AND hist.ad_revenue_daily_versions.valid_to > T`
+- `hist.ad_revenue_daily_versions.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -312,7 +317,7 @@ Every pull version of core.ad_revenue_daily: the rows of every complete pull, th
 | `ecpm` | DECIMAL(38,9) | AppLovin's own eCPM of the MAX row in USD, as reported; NULL for AdMob. | unit currency; vendor_computed (the source computed it; MIA keeps it raw); additivity not_additive; source field ecpm |
 | `project_id` |  | The ad unit's project from its ad_unit binding (Tenjin: the app's mmp_app binding); NULL when unbound or bound to several projects. |  |
 | `pulled_at` |  | When MIA pulled this version (UTC). |  |
-| `pull_id` |  | The pull this version came from (an unchanged re-pull is its own version with the rows of the pull it repeats). |  |
+| `pull_id` |  | The pull this version came from (an unchanged re-pull is its own version with the rows of the pull it repeats). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 | `valid_from` |  | When this version became the one core shows (UTC): the pulled_at at which it won its unit; NULL for a version that never was in core (a stale out-of-order download or a copy core does not keep). |  |
 | `valid_to` |  | When core stopped showing it (UTC): the pulled_at of the next winner; infinity while it is in core; NULL for a version that never was in core. |  |
 | `retracted_at` |  | For a row whose key is no longer in core: since when it has been absent (UTC), never before its own pull; NULL while the key is in core. |  |
@@ -332,6 +337,7 @@ App build and release history: App Store Connect builds with their version and r
 - `hist.app_builds.source = link.store_app.source AND hist.app_builds.store_app_ref = link.store_app.store_app_ref`
 - `hist.app_builds.project_id = core.project_repos.project_id AND core.project_repos.role = 'app'`
 - `hist.app_builds.version = core.firebase_events.app_version AND hist.app_builds.project_id = core.firebase_events.project_id (one app: also join both to core.apps)`
+- `hist.app_builds.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -360,7 +366,7 @@ App build and release history: App Store Connect builds with their version and r
 | `valid_to` |  | When MIA first saw a different version or none (UTC); infinity while current. |  |
 | `project_id` |  | The app's project from the store_app binding (link.store_app); NULL when unassigned. |  |
 | `pulled_at` |  | The pulled_at of the snapshot that first showed this version (equals valid_from). |  |
-| `pull_id` |  | The snapshot pull that first showed this version. |  |
+| `pull_id` |  | The snapshot pull that first showed this version. If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 
 ## hist.asa_impression_share_versions
 
@@ -376,6 +382,7 @@ Every pull version of core.asa_impression_share: the rows of every complete pull
 
 - `hist.asa_impression_share_versions.account_id = core.asa_impression_share.account_id AND hist.asa_impression_share_versions.adam_id = core.asa_impression_share.adam_id AND hist.asa_impression_share_versions.search_term = core.asa_impression_share.search_term AND hist.asa_impression_share_versions.source_date = core.asa_impression_share.source_date AND hist.asa_impression_share_versions.country_reported = core.asa_impression_share.country_reported`
 - `The state at instant T: hist.asa_impression_share_versions.valid_from <= T AND hist.asa_impression_share_versions.valid_to > T`
+- `hist.asa_impression_share_versions.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -403,7 +410,7 @@ Every pull version of core.asa_impression_share: the rows of every complete pull
 | `vendor_computed` |  | Always true: every value is Apple's own computation (D-10). |  |
 | `project_id` |  | The app's project (app registry or the bound Apple Ads campaigns promoting it); NULL when none or more than one. |  |
 | `pulled_at` |  | When MIA pulled this version (UTC). |  |
-| `pull_id` |  | The pull this version came from (an unchanged re-pull is its own version with the rows of the pull it repeats). |  |
+| `pull_id` |  | The pull this version came from (an unchanged re-pull is its own version with the rows of the pull it repeats). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 | `valid_from` |  | When this version became the one core shows (UTC): the pulled_at at which it won its unit; NULL for a version that never was in core (a stale out-of-order download or a copy core does not keep). |  |
 | `valid_to` |  | When core stopped showing it (UTC): the pulled_at of the next winner; infinity while it is in core; NULL for a version that never was in core. |  |
 | `retracted_at` |  | For a row whose key is no longer in core: since when it has been absent (UTC), never before its own pull; NULL while the key is in core. |  |
@@ -422,6 +429,7 @@ Every pull version of core.asa_search_term_popularity: the rows of every complet
 
 - `hist.asa_search_term_popularity_versions.account_id = core.asa_search_term_popularity.account_id AND hist.asa_search_term_popularity_versions.source_date = core.asa_search_term_popularity.source_date AND hist.asa_search_term_popularity_versions.granularity = core.asa_search_term_popularity.granularity AND hist.asa_search_term_popularity_versions.country_reported = core.asa_search_term_popularity.country_reported AND hist.asa_search_term_popularity_versions.genre = core.asa_search_term_popularity.genre AND hist.asa_search_term_popularity_versions.search_term = core.asa_search_term_popularity.search_term`
 - `The state at instant T: hist.asa_search_term_popularity_versions.valid_from <= T AND hist.asa_search_term_popularity_versions.valid_to > T`
+- `hist.asa_search_term_popularity_versions.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -449,7 +457,7 @@ Every pull version of core.asa_search_term_popularity: the rows of every complet
 | `popularity_1_100` |  | Apple's search popularity on a 1-100 scale. | vendor_computed (the source computed it; MIA keeps it raw); additivity not_additive; source field searchPopularity1to100 |
 | `vendor_computed` |  | Always true: every value is Apple's own computation (D-10). |  |
 | `pulled_at` |  | When MIA pulled this version (UTC). |  |
-| `pull_id` |  | The pull this version came from (an unchanged re-pull is its own version with the rows of the pull it repeats). |  |
+| `pull_id` |  | The pull this version came from (an unchanged re-pull is its own version with the rows of the pull it repeats). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 | `valid_from` |  | When this version became the one core shows (UTC): the pulled_at at which it won its unit; NULL for a version that never was in core (a stale out-of-order download or a copy core does not keep). |  |
 | `valid_to` |  | When core stopped showing it (UTC): the pulled_at of the next winner; infinity while it is in core; NULL for a version that never was in core. |  |
 | `retracted_at` |  | For a row whose key is no longer in core: since when it has been absent (UTC), never before its own pull; NULL while the key is in core. |  |
@@ -468,6 +476,7 @@ Every pull version of core.asa_search_terms_daily: the rows of every complete pu
 
 - `hist.asa_search_terms_daily_versions.account_id = core.asa_search_terms_daily.account_id AND hist.asa_search_terms_daily_versions.adgroup_id = core.asa_search_terms_daily.adgroup_id AND hist.asa_search_terms_daily_versions.keyword_id = core.asa_search_terms_daily.keyword_id AND hist.asa_search_terms_daily_versions.search_term_text = core.asa_search_terms_daily.search_term_text AND hist.asa_search_terms_daily_versions.source_date = core.asa_search_terms_daily.source_date AND hist.asa_search_terms_daily_versions.country_reported = core.asa_search_terms_daily.country_reported`
 - `The state at instant T: hist.asa_search_terms_daily_versions.valid_from <= T AND hist.asa_search_terms_daily_versions.valid_to > T`
+- `hist.asa_search_terms_daily_versions.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -502,7 +511,7 @@ Every pull version of core.asa_search_terms_daily: the rows of every complete pu
 | `view_installs` |  | Installs after a view. | source field viewInstalls |
 | `project_id` |  | The campaign's project from link.campaign_app; NULL when unassigned. |  |
 | `pulled_at` |  | When MIA pulled this version (UTC). |  |
-| `pull_id` |  | The pull this version came from (an unchanged re-pull is its own version with the rows of the pull it repeats). |  |
+| `pull_id` |  | The pull this version came from (an unchanged re-pull is its own version with the rows of the pull it repeats). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 | `valid_from` |  | When this version became the one core shows (UTC): the pulled_at at which it won its unit; NULL for a version that never was in core (a stale out-of-order download or a copy core does not keep). |  |
 | `valid_to` |  | When core stopped showing it (UTC): the pulled_at of the next winner; infinity while it is in core; NULL for a version that never was in core. |  |
 | `retracted_at` |  | For a row whose key is no longer in core: since when it has been absent (UTC), never before its own pull; NULL while the key is in core. |  |
@@ -523,6 +532,7 @@ SKAdNetwork conversion value schemas with their validity range: what a fine or c
 - `hist.conversion_value_schemas.source = 'appsflyer' AND hist.conversion_value_schemas.app_id = core.ad_apple_attribution_daily.app_id AND core.ad_apple_attribution_daily.source = 'appsflyer'`
 - `hist.conversion_value_schemas.source = 'user' AND hist.conversion_value_schemas.app_id = core.apps.app_id`
 - `hist.conversion_value_schemas.fine_value = core.ad_apple_attribution_daily.fine_value AND hist.conversion_value_schemas.postback_window = 1 AND core.ad_apple_attribution_daily.postback_sequence = 0 AND hist.conversion_value_schemas.valid_from <= <the day's start in UTC> AND hist.conversion_value_schemas.valid_to > <the day's start in UTC>`
+- `hist.conversion_value_schemas.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -557,7 +567,7 @@ SKAdNetwork conversion value schemas with their validity range: what a fine or c
 | `source_fields` |  | appsflyer: the line's other CSV columns as a JSON object (header → text); NULL for other sources. |  |
 | `project_id` |  | ga4: the property's project (ga4_property binding); appsflyer: the app's mmp_app binding; user: the project it was entered in; NULL when unassigned. |  |
 | `pulled_at` |  | The pulled_at of the snapshot that first showed this version (equals valid_from); user: when it was entered. |  |
-| `pull_id` |  | The snapshot pull that first showed this version; user: the schema version id. |  |
+| `pull_id` |  | The snapshot pull that first showed this version; user: the schema version id. If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 
 ## hist.custom_product_pages
 
@@ -573,6 +583,7 @@ App Store custom product page history: the custom product pages of the team's ap
 
 - `hist.custom_product_pages.source = link.store_app.source AND hist.custom_product_pages.store_app_ref = link.store_app.store_app_ref`
 - `hist.custom_product_pages.project_id = core.store_installs_daily.project_id AND hist.custom_product_pages.valid_from <= core.store_installs_daily.source_date AND hist.custom_product_pages.valid_to > core.store_installs_daily.source_date (which pages existed on an install day; installs are not split by page)`
+- `hist.custom_product_pages.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -594,7 +605,7 @@ App Store custom product page history: the custom product pages of the team's ap
 | `valid_to` |  | When MIA first saw a different version or none (UTC); infinity while current. |  |
 | `project_id` |  | The app's project from the store_app binding (link.store_app); NULL when unassigned. |  |
 | `pulled_at` |  | The pulled_at of the snapshot that first showed this version (equals valid_from). |  |
-| `pull_id` |  | The snapshot pull that first showed this version. |  |
+| `pull_id` |  | The snapshot pull that first showed this version. If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 
 ## hist.firebase_events_versions
 
@@ -610,6 +621,7 @@ Every pull version of core.firebase_events: the rows of every complete pull, the
 
 - `hist.firebase_events_versions.dataset = core.firebase_events.dataset AND hist.firebase_events_versions.source_date = core.firebase_events.source_date AND hist.firebase_events_versions.event_ts = core.firebase_events.event_ts AND hist.firebase_events_versions.event_name = core.firebase_events.event_name AND hist.firebase_events_versions.user_pseudo_id = core.firebase_events.user_pseudo_id AND hist.firebase_events_versions.stream_id = core.firebase_events.stream_id AND hist.firebase_events_versions.event_bundle_sequence_id = core.firebase_events.event_bundle_sequence_id AND hist.firebase_events_versions.batch_ordering_id = core.firebase_events.batch_ordering_id AND hist.firebase_events_versions.batch_page_id = core.firebase_events.batch_page_id AND hist.firebase_events_versions.batch_event_index = core.firebase_events.batch_event_index`
 - `The state at instant T: hist.firebase_events_versions.valid_from <= T AND hist.firebase_events_versions.valid_to > T`
+- `hist.firebase_events_versions.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -654,7 +666,7 @@ Every pull version of core.firebase_events: the rows of every complete pull, the
 | `batch_event_index` |  | Position of the event in its batch (newer exports). | source field batch_event_index |
 | `project_id` |  | MIA project of the dataset's bq_dataset binding (NULL when the dataset is bound to no or several projects). |  |
 | `pulled_at` |  | When MIA pulled this version (UTC). |  |
-| `pull_id` |  | The pull this version came from (an unchanged re-pull is its own version with the rows of the pull it repeats). |  |
+| `pull_id` |  | The pull this version came from (an unchanged re-pull is its own version with the rows of the pull it repeats). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 | `valid_from` |  | When this version became the one core shows (UTC): the pulled_at at which it won its unit; NULL for a version that never was in core (a stale out-of-order download or a copy core does not keep). |  |
 | `valid_to` |  | When core stopped showing it (UTC): the pulled_at of the next winner; infinity while it is in core; NULL for a version that never was in core. |  |
 | `retracted_at` |  | For a row whose key is no longer in core: since when it has been absent (UTC), never before its own pull; NULL while the key is in core. |  |
@@ -673,6 +685,7 @@ Every pull version of core.ga4_report_rows: the rows of every complete pull, the
 
 - `hist.ga4_report_rows_versions.property_id = core.ga4_report_rows.property_id AND hist.ga4_report_rows_versions.report_def_id = core.ga4_report_rows.report_def_id AND hist.ga4_report_rows_versions.range_start = core.ga4_report_rows.range_start AND hist.ga4_report_rows_versions.range_end = core.ga4_report_rows.range_end AND hist.ga4_report_rows_versions.source_date = core.ga4_report_rows.source_date AND hist.ga4_report_rows_versions.cohort_nth_day = core.ga4_report_rows.cohort_nth_day AND hist.ga4_report_rows_versions.dimensions = core.ga4_report_rows.dimensions AND hist.ga4_report_rows_versions.metric = core.ga4_report_rows.metric`
 - `The state at instant T: hist.ga4_report_rows_versions.valid_from <= T AND hist.ga4_report_rows_versions.valid_to > T`
+- `hist.ga4_report_rows_versions.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -681,6 +694,7 @@ Every pull version of core.ga4_report_rows: the rows of every complete pull, the
 - User counts (activeUsers, newUsers, cohortActiveUsers) are GA4's de-duplicated counts; they are not additive across days, dimension values or reports.
 - A row with thresholded = true may miss users GA4 withheld for privacy; sampled = true means GA4 read only samples_read_count of sampling_space_size events; other_row_loss = true means GA4 folded rows into an (other) row (other_row = true).
 - Days are the GA4 property's time zone (source_tz), not UTC.
+- source_tz is the IANA name the source states; Etc/GMT+N and Etc/GMT-N zones have the inverted POSIX sign (Etc/GMT-3 is UTC+03:00).
 - totalRevenue and totalAdRevenue are in the property's currency (currency); MIA converts nothing.
 - cohort_daily rows: source_date is the cohort's first-session day and cohort_nth_day the day offset (0 = that day); other reports have cohort_nth_day NULL.
 - Dimension values such as campaign names and event names are untrusted free text (S-08).
@@ -696,7 +710,7 @@ Every pull version of core.ga4_report_rows: the rows of every complete pull, the
 | `range_start` |  | First day of the answered date range of an agent report (agent_*); NULL for the default reports. | source field dateRanges.startDate |
 | `range_end` |  | Last day of the answered date range of an agent report (agent_*); NULL for the default reports. | source field dateRanges.endDate |
 | `source_date` |  | The GA4 day of the row in the property's time zone; for cohort_daily the cohort's first-session day; for an agent row without a date dimension the range's last day. | source field date |
-| `source_tz` |  | The property's IANA time zone GA4 reported with the answer. | source field metadata.timeZone |
+| `source_tz` |  | The property's IANA time zone GA4 reported with the answer (metadata.timeZone, verbatim); Etc/GMT-3 is UTC+03:00 (inverted POSIX sign). | source field metadata.timeZone |
 | `cohort_nth_day` |  | Day offset from the cohort's first-session day (0..30); NULL outside cohort_daily. | unit days; source field cohortNthDay |
 | `dimensions` |  | The row's other dimension values as a JSON object keyed by GA4 dimension name, e.g. {"countryId":"TR","platform":"Android"}. | source field dimensionValues |
 | `metric` |  | GA4's metric name, e.g. activeUsers, newUsers, eventCount, totalRevenue or cohortActiveUsers. | source field metricHeaders.name |
@@ -712,7 +726,7 @@ Every pull version of core.ga4_report_rows: the rows of every complete pull, the
 | `vendor_computed` |  | Always true: every value is GA4's own aggregate (D-10). |  |
 | `project_id` |  | The property's project from its ga4_property binding; NULL when unbound or bound to several projects. |  |
 | `pulled_at` |  | When MIA pulled this version (UTC). |  |
-| `pull_id` |  | The pull this version came from (an unchanged re-pull is its own version with the rows of the pull it repeats). |  |
+| `pull_id` |  | The pull this version came from (an unchanged re-pull is its own version with the rows of the pull it repeats). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 | `valid_from` |  | When this version became the one core shows (UTC): the pulled_at at which it won its unit; NULL for a version that never was in core (a stale out-of-order download or a copy core does not keep). |  |
 | `valid_to` |  | When core stopped showing it (UTC): the pulled_at of the next winner; infinity while it is in core; NULL for a version that never was in core. |  |
 | `retracted_at` |  | For a row whose key is no longer in core: since when it has been absent (UTC), never before its own pull; NULL while the key is in core. |  |
@@ -731,6 +745,7 @@ Every pull version of core.google_asset_perf_daily: the rows of every complete p
 
 - `hist.google_asset_perf_daily_versions.account_id = core.google_asset_perf_daily.account_id AND hist.google_asset_perf_daily_versions.ad_group_id = core.google_asset_perf_daily.ad_group_id AND hist.google_asset_perf_daily_versions.asset_id = core.google_asset_perf_daily.asset_id AND hist.google_asset_perf_daily_versions.field_type = core.google_asset_perf_daily.field_type AND hist.google_asset_perf_daily_versions.source_date = core.google_asset_perf_daily.source_date`
 - `The state at instant T: hist.google_asset_perf_daily_versions.valid_from <= T AND hist.google_asset_perf_daily_versions.valid_to > T`
+- `hist.google_asset_perf_daily_versions.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -763,7 +778,7 @@ Every pull version of core.google_asset_perf_daily: the rows of every complete p
 | `vendor_computed` |  | Always true: every value is Google's own attribution to the asset (D-10). |  |
 | `project_id` |  | The campaign's project from link.campaign_app; NULL when unassigned. |  |
 | `pulled_at` |  | When MIA pulled this version (UTC). |  |
-| `pull_id` |  | The pull this version came from (an unchanged re-pull is its own version with the rows of the pull it repeats). |  |
+| `pull_id` |  | The pull this version came from (an unchanged re-pull is its own version with the rows of the pull it repeats). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 | `valid_from` |  | When this version became the one core shows (UTC): the pulled_at at which it won its unit; NULL for a version that never was in core (a stale out-of-order download or a copy core does not keep). |  |
 | `valid_to` |  | When core stopped showing it (UTC): the pulled_at of the next winner; infinity while it is in core; NULL for a version that never was in core. |  |
 | `retracted_at` |  | For a row whose key is no longer in core: since when it has been absent (UTC), never before its own pull; NULL while the key is in core. |  |
@@ -782,6 +797,7 @@ Every pull version of core.mmp_aggregate_daily: the rows of every complete pull,
 
 - `hist.mmp_aggregate_daily_versions.mmp = core.mmp_aggregate_daily.mmp AND hist.mmp_aggregate_daily_versions.app_id = core.mmp_aggregate_daily.app_id AND hist.mmp_aggregate_daily_versions.report = core.mmp_aggregate_daily.report AND hist.mmp_aggregate_daily_versions.source_date = core.mmp_aggregate_daily.source_date AND hist.mmp_aggregate_daily_versions.agency = core.mmp_aggregate_daily.agency AND hist.mmp_aggregate_daily_versions.media_source = core.mmp_aggregate_daily.media_source AND hist.mmp_aggregate_daily_versions.campaign = core.mmp_aggregate_daily.campaign AND hist.mmp_aggregate_daily_versions.country = core.mmp_aggregate_daily.country`
 - `The state at instant T: hist.mmp_aggregate_daily_versions.valid_from <= T AND hist.mmp_aggregate_daily_versions.valid_to > T`
+- `hist.mmp_aggregate_daily_versions.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -821,7 +837,7 @@ Every pull version of core.mmp_aggregate_daily: the rows of every complete pull,
 | `cohort_maturity` |  | Adjust's cohort_maturity parameter the row was asked with: immature (current values); NULL for AppsFlyer. | source field cohort_maturity |
 | `project_id` |  | The app's project from its mmp_app binding under the same source; NULL when unbound or bound to several projects. |  |
 | `pulled_at` |  | When MIA pulled this version (UTC). |  |
-| `pull_id` |  | The pull this version came from (an unchanged re-pull is its own version with the rows of the pull it repeats). |  |
+| `pull_id` |  | The pull this version came from (an unchanged re-pull is its own version with the rows of the pull it repeats). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 | `valid_from` |  | When this version became the one core shows (UTC): the pulled_at at which it won its unit; NULL for a version that never was in core (a stale out-of-order download or a copy core does not keep). |  |
 | `valid_to` |  | When core stopped showing it (UTC): the pulled_at of the next winner; infinity while it is in core; NULL for a version that never was in core. |  |
 | `retracted_at` |  | For a row whose key is no longer in core: since when it has been absent (UTC), never before its own pull; NULL while the key is in core. |  |
@@ -840,6 +856,7 @@ Every pull version of core.mmp_events: the rows of every complete pull, the repl
 
 - `hist.mmp_events_versions.mmp = core.mmp_events.mmp AND hist.mmp_events_versions.app_id = core.mmp_events.app_id AND hist.mmp_events_versions.report = core.mmp_events.report AND hist.mmp_events_versions.source_date = core.mmp_events.source_date AND hist.mmp_events_versions.appsflyer_id = core.mmp_events.appsflyer_id AND hist.mmp_events_versions.adid = core.mmp_events.adid AND hist.mmp_events_versions.event_at = core.mmp_events.event_at AND hist.mmp_events_versions.event_name = core.mmp_events.event_name AND hist.mmp_events_versions.event_value = core.mmp_events.event_value`
 - `The state at instant T: hist.mmp_events_versions.valid_from <= T AND hist.mmp_events_versions.valid_to > T`
+- `hist.mmp_events_versions.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -891,7 +908,7 @@ Every pull version of core.mmp_events: the rows of every complete pull, the repl
 | `android_id` |  | The Android ID, when the app collects it. | source field Android ID; personal data: ad_id; MCP exposure: hash |
 | `project_id` |  | The app's project from its mmp_app binding under the same source; NULL when unbound or bound to several projects. |  |
 | `pulled_at` |  | When MIA pulled this version (UTC). |  |
-| `pull_id` |  | The pull this version came from (an unchanged re-pull is its own version with the rows of the pull it repeats). |  |
+| `pull_id` |  | The pull this version came from (an unchanged re-pull is its own version with the rows of the pull it repeats). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 | `valid_from` |  | When this version became the one core shows (UTC): the pulled_at at which it won its unit; NULL for a version that never was in core (a stale out-of-order download or a copy core does not keep). |  |
 | `valid_to` |  | When core stopped showing it (UTC): the pulled_at of the next winner; infinity while it is in core; NULL for a version that never was in core. |  |
 | `retracted_at` |  | For a row whose key is no longer in core: since when it has been absent (UTC), never before its own pull; NULL while the key is in core. |  |
@@ -910,6 +927,7 @@ Every pull version of core.mmp_installs: the rows of every complete pull, the re
 
 - `hist.mmp_installs_versions.mmp = core.mmp_installs.mmp AND hist.mmp_installs_versions.app_id = core.mmp_installs.app_id AND hist.mmp_installs_versions.report = core.mmp_installs.report AND hist.mmp_installs_versions.source_date = core.mmp_installs.source_date AND hist.mmp_installs_versions.appsflyer_id = core.mmp_installs.appsflyer_id AND hist.mmp_installs_versions.adid = core.mmp_installs.adid AND hist.mmp_installs_versions.installed_at = core.mmp_installs.installed_at AND hist.mmp_installs_versions.conversion_type = core.mmp_installs.conversion_type`
 - `The state at instant T: hist.mmp_installs_versions.valid_from <= T AND hist.mmp_installs_versions.valid_to > T`
+- `hist.mmp_installs_versions.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -966,7 +984,7 @@ Every pull version of core.mmp_installs: the rows of every complete pull, the re
 | `android_id` |  | The Android ID, when the app collects it. | source field Android ID; personal data: ad_id; MCP exposure: hash |
 | `project_id` |  | The app's project from its mmp_app binding under the same source; NULL when unbound or bound to several projects. |  |
 | `pulled_at` |  | When MIA pulled this version (UTC). |  |
-| `pull_id` |  | The pull this version came from (an unchanged re-pull is its own version with the rows of the pull it repeats). |  |
+| `pull_id` |  | The pull this version came from (an unchanged re-pull is its own version with the rows of the pull it repeats). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 | `valid_from` |  | When this version became the one core shows (UTC): the pulled_at at which it won its unit; NULL for a version that never was in core (a stale out-of-order download or a copy core does not keep). |  |
 | `valid_to` |  | When core stopped showing it (UTC): the pulled_at of the next winner; infinity while it is in core; NULL for a version that never was in core. |  |
 | `retracted_at` |  | For a row whose key is no longer in core: since when it has been absent (UTC), never before its own pull; NULL while the key is in core. |  |
@@ -985,6 +1003,7 @@ RevenueCat offering history: offerings with their packages, products, metadata a
 
 - `hist.offerings.account_id = core.products.account_id AND hist.offerings.product_id = core.products.product_id`
 - `hist.offerings.offering_lookup_key = core.subscriptions.presented_offering_id AND hist.offerings.valid_from <= <instant> AND hist.offerings.valid_to > <instant>`
+- `hist.offerings.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -1013,7 +1032,7 @@ RevenueCat offering history: offerings with their packages, products, metadata a
 | `valid_to` |  | When MIA first saw a different version or none (UTC); infinity while current. |  |
 | `project_id` |  | The project from the rc_project binding; NULL when unassigned. |  |
 | `pulled_at` |  | The pulled_at of the snapshot that first showed this version (equals valid_from). |  |
-| `pull_id` |  | The snapshot pull that first showed this version. |  |
+| `pull_id` |  | The snapshot pull that first showed this version. If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 
 ## hist.paywall_config
 
@@ -1029,6 +1048,7 @@ Paywall configuration history of Superwall and Adapty: placements with the paywa
 
 - `hist.paywall_config.provider = core.paywall_events.provider AND hist.paywall_config.account_id = core.paywall_events.account_id AND hist.paywall_config.placement_id = core.paywall_events.placement_id AND hist.paywall_config.valid_from <= core.paywall_events.occurred_at AND hist.paywall_config.valid_to > core.paywall_events.occurred_at`
 - `hist.paywall_config.provider = 'adapty' AND hist.paywall_config.provider = core.paywall_events.provider AND hist.paywall_config.account_id = core.paywall_events.account_id AND hist.paywall_config.paywall_name = core.paywall_events.paywall_name AND hist.paywall_config.valid_from <= core.paywall_events.occurred_at AND hist.paywall_config.valid_to > core.paywall_events.occurred_at`
+- `hist.paywall_config.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -1055,7 +1075,7 @@ Paywall configuration history of Superwall and Adapty: placements with the paywa
 | `valid_to` |  | When MIA first saw a different version or none (UTC); infinity while current. |  |
 | `project_id` |  | The project from the superwall_app or adapty_app binding; NULL when unassigned. |  |
 | `pulled_at` |  | The pulled_at of the snapshot that first showed this version (equals valid_from). |  |
-| `pull_id` |  | The snapshot pull that first showed this version. |  |
+| `pull_id` |  | The snapshot pull that first showed this version. If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 
 ## hist.paywall_events_versions
 
@@ -1070,6 +1090,7 @@ Every pull version of core.paywall_events: the rows of every complete pull, the 
 
 - `hist.paywall_events_versions.provider = core.paywall_events.provider AND hist.paywall_events_versions.account_id = core.paywall_events.account_id AND hist.paywall_events_versions.event_id = core.paywall_events.event_id`
 - `The state at instant T: hist.paywall_events_versions.valid_from <= T AND hist.paywall_events_versions.valid_to > T`
+- `hist.paywall_events_versions.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -1101,7 +1122,7 @@ Every pull version of core.paywall_events: the rows of every complete pull, the 
 | `installed_at` |  | When Adapty first saw the app installed for the profile (UTC). | source field install_date |
 | `project_id` |  | The project from the adapty_app or superwall_app binding. |  |
 | `pulled_at` |  | When MIA pulled this version (UTC). |  |
-| `pull_id` |  | The pull this version came from (an unchanged re-pull is its own version with the rows of the pull it repeats). |  |
+| `pull_id` |  | The pull this version came from (an unchanged re-pull is its own version with the rows of the pull it repeats). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 | `valid_from` |  | When this version became the one core shows (UTC): the pulled_at at which it won its unit; NULL for a version that never was in core (a stale out-of-order download or a copy core does not keep). |  |
 | `valid_to` |  | When core stopped showing it (UTC): the pulled_at of the next winner; infinity while it is in core; NULL for a version that never was in core. |  |
 | `retracted_at` |  | For a row whose key is no longer in core: since when it has been absent (UTC), never before its own pull; NULL while the key is in core. |  |
@@ -1120,6 +1141,7 @@ Every pull version of core.play_stats_daily: the rows of every complete pull, th
 
 - `hist.play_stats_daily_versions.source = core.play_stats_daily.source AND hist.play_stats_daily_versions.account_id = core.play_stats_daily.account_id AND hist.play_stats_daily_versions.store_app_ref = core.play_stats_daily.store_app_ref AND hist.play_stats_daily_versions.source_date = core.play_stats_daily.source_date AND hist.play_stats_daily_versions.family = core.play_stats_daily.family AND hist.play_stats_daily_versions.breakdown = core.play_stats_daily.breakdown AND hist.play_stats_daily_versions.breakdown_value = core.play_stats_daily.breakdown_value AND hist.play_stats_daily_versions.line_number = core.play_stats_daily.line_number`
 - `The state at instant T: hist.play_stats_daily_versions.valid_from <= T AND hist.play_stats_daily_versions.valid_to > T`
+- `hist.play_stats_daily_versions.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -1167,7 +1189,7 @@ Every pull version of core.play_stats_daily: the rows of every complete pull, th
 | `utm_campaign` |  | The UTM campaign of a traffic_source line, when any (untrusted text). | source field UTM campaign |
 | `project_id` |  | The app's project from its store_app binding; NULL when unbound or bound to several projects. |  |
 | `pulled_at` |  | When MIA pulled this version (UTC). |  |
-| `pull_id` |  | The pull this version came from (an unchanged re-pull is its own version with the rows of the pull it repeats). |  |
+| `pull_id` |  | The pull this version came from (an unchanged re-pull is its own version with the rows of the pull it repeats). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 | `valid_from` |  | When this version became the one core shows (UTC): the pulled_at at which it won its unit; NULL for a version that never was in core (a stale out-of-order download or a copy core does not keep). |  |
 | `valid_to` |  | When core stopped showing it (UTC): the pulled_at of the next winner; infinity while it is in core; NULL for a version that never was in core. |  |
 | `retracted_at` |  | For a row whose key is no longer in core: since when it has been absent (UTC), never before its own pull; NULL while the key is in core. |  |
@@ -1186,6 +1208,7 @@ App Store Product Page Optimization experiment history: each experiment of the t
 
 - `hist.product_page_experiments.source = link.store_app.source AND hist.product_page_experiments.store_app_ref = link.store_app.store_app_ref`
 - `hist.product_page_experiments.store_app_ref = core.store_installs_daily.store_app_ref AND hist.product_page_experiments.started_at <= core.store_installs_daily.source_date AND hist.product_page_experiments.ended_at >= core.store_installs_daily.source_date (install days of a finished test; a running test has ended_at NULL; installs are not split by treatment)`
+- `hist.product_page_experiments.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -1215,7 +1238,7 @@ App Store Product Page Optimization experiment history: each experiment of the t
 | `valid_to` |  | When MIA first saw a different version or none (UTC); infinity while current. |  |
 | `project_id` |  | The app's project from the store_app binding (link.store_app); NULL when unassigned. |  |
 | `pulled_at` |  | The pulled_at of the snapshot that first showed this version (equals valid_from). |  |
-| `pull_id` |  | The snapshot pull that first showed this version. |  |
+| `pull_id` |  | The snapshot pull that first showed this version. If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 
 ## hist.product_prices
 
@@ -1231,6 +1254,7 @@ Store price history of in-app purchases and subscriptions: App Store Connect pri
 
 - `hist.product_prices.source = link.store_app.source AND hist.product_prices.store_app_ref = link.store_app.store_app_ref`
 - `hist.product_prices.product_id = core.products.store_product_id AND hist.product_prices.valid_from <= <instant> AND hist.product_prices.valid_to > <instant>`
+- `hist.product_prices.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -1271,7 +1295,7 @@ Store price history of in-app purchases and subscriptions: App Store Connect pri
 | `valid_to` |  | When MIA first saw a different version or none (UTC); infinity while current. |  |
 | `project_id` |  | The app's project from the store_app binding (link.store_app); NULL when unassigned. |  |
 | `pulled_at` |  | The pulled_at of the snapshot that first showed this version (equals valid_from). |  |
-| `pull_id` |  | The snapshot pull that first showed this version. |  |
+| `pull_id` |  | The snapshot pull that first showed this version. If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 
 ## hist.revenue_events_versions
 
@@ -1279,13 +1303,14 @@ Every pull version of core.revenue_events: the rows of every complete pull, the 
 
 - **Grain:** one row per revenue provider event, in every complete pull that held it
 - **Keys:** `provider`, `account_id`, `event_id`, `pull_id`
-- **Sources:** `revenuecat/events`, `revenuecat/transactions`, `revenuecat/webhook_events`, `revenuecat/customer_events`, `adapty/events`
+- **Sources:** `demo/revenuecat/events`, `revenuecat/transactions`, `revenuecat/webhook_events`, `revenuecat/customer_events`, `adapty/events`
 - **Catalog file:** `warehouse/catalog/hist/revenue_events_versions.yaml`
 
 **Join recipes**
 
 - `hist.revenue_events_versions.provider = core.revenue_events.provider AND hist.revenue_events_versions.account_id = core.revenue_events.account_id AND hist.revenue_events_versions.event_id = core.revenue_events.event_id`
 - `The state at instant T: hist.revenue_events_versions.valid_from <= T AND hist.revenue_events_versions.valid_to > T`
+- `hist.revenue_events_versions.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -1329,7 +1354,7 @@ Every pull version of core.revenue_events: the rows of every complete pull, the 
 | `first_seen_at` |  | When the provider first saw the customer (UTC), when reported. |  |
 | `project_id` |  | The project from the rc_project (RevenueCat) or adapty_app (Adapty) binding. |  |
 | `pulled_at` |  | When MIA pulled this version (UTC). |  |
-| `pull_id` |  | The pull this version came from (an unchanged re-pull is its own version with the rows of the pull it repeats). |  |
+| `pull_id` |  | The pull this version came from (an unchanged re-pull is its own version with the rows of the pull it repeats). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 | `valid_from` |  | When this version became the one core shows (UTC): the pulled_at at which it won its unit; NULL for a version that never was in core (a stale out-of-order download or a copy core does not keep). |  |
 | `valid_to` |  | When core stopped showing it (UTC): the pulled_at of the next winner; infinity while it is in core; NULL for a version that never was in core. |  |
 | `retracted_at` |  | For a row whose key is no longer in core: since when it has been absent (UTC), never before its own pull; NULL while the key is in core. |  |
@@ -1348,6 +1373,7 @@ Every pull version of core.store_engagement_daily: the rows of every complete pu
 
 - `hist.store_engagement_daily_versions.source = core.store_engagement_daily.source AND hist.store_engagement_daily_versions.account_id = core.store_engagement_daily.account_id AND hist.store_engagement_daily_versions.store_app_ref = core.store_engagement_daily.store_app_ref AND hist.store_engagement_daily_versions.source_date = core.store_engagement_daily.source_date AND hist.store_engagement_daily_versions.line_number = core.store_engagement_daily.line_number`
 - `The state at instant T: hist.store_engagement_daily_versions.valid_from <= T AND hist.store_engagement_daily_versions.valid_to > T`
+- `hist.store_engagement_daily_versions.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -1381,7 +1407,7 @@ Every pull version of core.store_engagement_daily: the rows of every complete pu
 | `privacy_note` |  | Apple's privacy threshold and noise caveat for the line (V-05). |  |
 | `project_id` |  | The app's project from its store_app binding; NULL when unbound or bound to several projects. |  |
 | `pulled_at` |  | When MIA pulled this version (UTC). |  |
-| `pull_id` |  | The pull this version came from (an unchanged re-pull is its own version with the rows of the pull it repeats). |  |
+| `pull_id` |  | The pull this version came from (an unchanged re-pull is its own version with the rows of the pull it repeats). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 | `valid_from` |  | When this version became the one core shows (UTC): the pulled_at at which it won its unit; NULL for a version that never was in core (a stale out-of-order download or a copy core does not keep). |  |
 | `valid_to` |  | When core stopped showing it (UTC): the pulled_at of the next winner; infinity while it is in core; NULL for a version that never was in core. |  |
 | `retracted_at` |  | For a row whose key is no longer in core: since when it has been absent (UTC), never before its own pull; NULL while the key is in core. |  |
@@ -1392,7 +1418,7 @@ Every pull version of core.store_installs_daily: the rows of every complete pull
 
 - **Grain:** one row per store app, source day, country and the dimensions the store reports, in every complete pull that held it
 - **Keys:** `source`, `account_id`, `store_app_ref`, `source_date`, `country`, `line_number`, `pull_id`
-- **Sources:** `app_store_connect/installs_daily`, `google_play/installs_daily`, `app_store_connect/analytics_downloads_daily`, `google_play/stats_installs`
+- **Sources:** `demo/app_store_connect/installs_daily`, `demo/google_play/installs_daily`, `app_store_connect/analytics_downloads_daily`, `google_play/stats_installs`
 - **Restatement window:** Analytics Reports: an instance with a newer processingDate for the same app and Date replaces that day in full; lines it no longer has drop out. Google Play bucket: the current and the previous month's files are rewritten daily; the newest generation of a file replaces its lines in full.
 - **Catalog file:** `warehouse/catalog/hist/store_installs_daily_versions.yaml`
 
@@ -1400,17 +1426,21 @@ Every pull version of core.store_installs_daily: the rows of every complete pull
 
 - `hist.store_installs_daily_versions.source = core.store_installs_daily.source AND hist.store_installs_daily_versions.account_id = core.store_installs_daily.account_id AND hist.store_installs_daily_versions.store_app_ref = core.store_installs_daily.store_app_ref AND hist.store_installs_daily_versions.source_date = core.store_installs_daily.source_date AND hist.store_installs_daily_versions.country = core.store_installs_daily.country AND hist.store_installs_daily_versions.line_number = core.store_installs_daily.line_number`
 - `The state at instant T: hist.store_installs_daily_versions.valid_from <= T AND hist.store_installs_daily_versions.valid_to > T`
+- `hist.store_installs_daily_versions.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
 - Every pull of a unit is here; never add versions of one key to each other, pick one instant or one pull_id.
-- App Store Connect folds countries below its privacy threshold into country ZZ; per-country rows do not show them.
+- Country ZZ is Google Play's unknown-country code; App Store Analytics Reports lines below Apple's threshold are dropped, not folded into ZZ.
 - first_time_installs excludes reinstalls; redownloads (App Store) and install_events (Google Play, reinstalls included) are different counts and are not added to it.
 - store_app_ref is the Adam ID on the App Store and the package name on Google Play.
 - Analytics Reports lines (line_number set) are split by download type, app version, device, source type and territory; Apple omits lines below its 5-user privacy threshold and adds noise (privacy_note), so a sum over lines is a lower bound.
 - Google Play bucket lines (source google_play, line_number set) are the country breakdown of Play Console's install statistics; the other breakdowns (app version, device, language...) stay in raw.google_play__stats_installs and must not be added to them.
 - Analytics Reports updates and restores are not installs and stay in raw (raw.app_store_connect__analytics_downloads_daily).
 - Neither store reports downloads per custom product page or custom store listing to MIA, and neither has product page experiment results (SP-16).
+- App Store rows: first_time_installs is set only on download_type 'First-time download' lines and redownloads only on 'Redownload' lines, so summing either column needs no extra filter.
+- Rows with line_number NULL come only from the demo feed (sources demo/...); a connected store always sets it.
+- Apple Sales report units are in core.store_sales (Pacific days) and differ from these Analytics Reports counts; do not mix the two.
 - A version with NULL valid_from never was in core.
 - The rows with valid_to = infinity are exactly core.store_installs_daily.
 
@@ -1420,24 +1450,24 @@ Every pull version of core.store_installs_daily: the rows of every complete pull
 | `account_id` |  | Store account the report belongs to (vendor number or developer account). |  |
 | `store_app_ref` |  | The store's app key: Adam ID or package name. |  |
 | `source_date` |  | The day the store reports. |  |
-| `source_tz` |  | Time zone of source_date for Analytics Reports and Google Play bucket lines (UTC as MIA reads the stores' days until the live check, SP-06, P4.14); NULL for day files. |  |
+| `source_tz` |  | Time zone of source_date for Analytics Reports and Google Play bucket lines (UTC as MIA reads the stores' days until the live check, SP-06, P4.14); NULL on demo-feed rows. |  |
 | `country` |  | ISO 3166 alpha-2 country code; ZZ for counts the store does not attribute to a country. |  |
 | `first_time_installs` |  | First-time installs or downloads as the store reports them. | additivity sum_safe |
 | `redownloads` |  | App Store redownloads (reinstalls); NULL on Google Play. | additivity sum_safe |
 | `install_events` |  | Google Play install events, reinstalls included; NULL on the App Store. | additivity overlaps_with:first_time_installs |
-| `download_type` |  | Analytics Reports download type (First-time download or Redownload); NULL for day files. | source field Download Type |
+| `download_type` |  | Analytics Reports download type (First-time download or Redownload); NULL on demo-feed rows. | source field Download Type |
 | `app_version` |  | App version of the line, when reported. | source field App Version |
 | `device` |  | Device type of the line, when reported. | source field Device |
 | `platform_version` |  | OS version of the line, when reported. | source field Platform Version |
 | `source_type` |  | How the user reached the app (App Store search, browse, web referrer...), when reported. | source field Source Type |
 | `source_info` |  | The referring app or site of the line, when reported. | source field Source Info |
 | `page_type` |  | The App Store page type of the download, when reported. | source field Page Type |
-| `line_number` |  | Line number in the Analytics Reports instance (segments in order) or in the Google Play bucket file; NULL for day files. |  |
-| `processing_date` |  | processingDate of the Analytics Reports instance the line comes from (its revision); NULL for day files. | source field processingDate |
-| `privacy_note` |  | Apple's privacy threshold and noise caveat of Analytics Reports lines (V-05); NULL for day files. |  |
+| `line_number` |  | Line number in the Analytics Reports instance (segments in order) or in the Google Play bucket file; NULL on demo-feed rows. |  |
+| `processing_date` |  | processingDate of the Analytics Reports instance the line comes from (its revision); NULL on demo-feed rows. | source field processingDate |
+| `privacy_note` |  | Apple's privacy threshold and noise caveat of Analytics Reports lines (V-05); NULL on demo-feed rows. |  |
 | `project_id` |  | The app's project from its store_app binding; NULL when unbound or bound to several projects. |  |
 | `pulled_at` |  | When MIA pulled this version (UTC). |  |
-| `pull_id` |  | The pull this version came from (an unchanged re-pull is its own version with the rows of the pull it repeats). |  |
+| `pull_id` |  | The pull this version came from (an unchanged re-pull is its own version with the rows of the pull it repeats). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 | `valid_from` |  | When this version became the one core shows (UTC): the pulled_at at which it won its unit; NULL for a version that never was in core (a stale out-of-order download or a copy core does not keep). |  |
 | `valid_to` |  | When core stopped showing it (UTC): the pulled_at of the next winner; infinity while it is in core; NULL for a version that never was in core. |  |
 | `retracted_at` |  | For a row whose key is no longer in core: since when it has been absent (UTC), never before its own pull; NULL while the key is in core. |  |
@@ -1456,6 +1486,7 @@ Every pull version of core.store_ratings_daily: the rows of every complete pull,
 
 - `hist.store_ratings_daily_versions.source = core.store_ratings_daily.source AND hist.store_ratings_daily_versions.account_id = core.store_ratings_daily.account_id AND hist.store_ratings_daily_versions.store_app_ref = core.store_ratings_daily.store_app_ref AND hist.store_ratings_daily_versions.source_date = core.store_ratings_daily.source_date AND hist.store_ratings_daily_versions.dimension = core.store_ratings_daily.dimension AND hist.store_ratings_daily_versions.dimension_value = core.store_ratings_daily.dimension_value AND hist.store_ratings_daily_versions.line_number = core.store_ratings_daily.line_number`
 - `The state at instant T: hist.store_ratings_daily_versions.valid_from <= T AND hist.store_ratings_daily_versions.valid_to > T`
+- `hist.store_ratings_daily_versions.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -1481,7 +1512,7 @@ Every pull version of core.store_ratings_daily: the rows of every complete pull,
 | `total_average_rating` | DECIMAL(38,9) | Google's average of all ratings up to that day. | vendor_computed (the source computed it; MIA keeps it raw); additivity not_additive; source field Total Average Rating |
 | `project_id` |  | The app's project from its store_app binding; NULL when unbound or bound to several projects. |  |
 | `pulled_at` |  | When MIA pulled this version (UTC). |  |
-| `pull_id` |  | The pull this version came from (an unchanged re-pull is its own version with the rows of the pull it repeats). |  |
+| `pull_id` |  | The pull this version came from (an unchanged re-pull is its own version with the rows of the pull it repeats). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 | `valid_from` |  | When this version became the one core shows (UTC): the pulled_at at which it won its unit; NULL for a version that never was in core (a stale out-of-order download or a copy core does not keep). |  |
 | `valid_to` |  | When core stopped showing it (UTC): the pulled_at of the next winner; infinity while it is in core; NULL for a version that never was in core. |  |
 | `retracted_at` |  | For a row whose key is no longer in core: since when it has been absent (UTC), never before its own pull; NULL while the key is in core. |  |
@@ -1500,6 +1531,7 @@ Every pull version of core.store_reviews: the rows of every complete pull, the r
 
 - `hist.store_reviews_versions.source = core.store_reviews.source AND hist.store_reviews_versions.account_id = core.store_reviews.account_id AND hist.store_reviews_versions.review_id = core.store_reviews.review_id`
 - `The state at instant T: hist.store_reviews_versions.valid_from <= T AND hist.store_reviews_versions.valid_to > T`
+- `hist.store_reviews_versions.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -1533,7 +1565,7 @@ Every pull version of core.store_reviews: the rows of every complete pull, the r
 | `reply_state` |  | App Store reply state as reported: PUBLISHED or PENDING_PUBLISH; NULL on Google Play. | source field customerReviewResponses.state |
 | `project_id` |  | The app's project from its store_app binding; NULL when unbound or bound to several projects. |  |
 | `pulled_at` |  | When MIA pulled this version (UTC). |  |
-| `pull_id` |  | The pull this version came from (an unchanged re-pull is its own version with the rows of the pull it repeats). |  |
+| `pull_id` |  | The pull this version came from (an unchanged re-pull is its own version with the rows of the pull it repeats). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 | `valid_from` |  | When this version became the one core shows (UTC): the pulled_at at which it won its unit; NULL for a version that never was in core (a stale out-of-order download or a copy core does not keep). |  |
 | `valid_to` |  | When core stopped showing it (UTC): the pulled_at of the next winner; infinity while it is in core; NULL for a version that never was in core. |  |
 | `retracted_at` |  | For a row whose key is no longer in core: since when it has been absent (UTC), never before its own pull; NULL while the key is in core. |  |
@@ -1552,6 +1584,7 @@ Every pull version of core.store_sales: the rows of every complete pull, the rep
 
 - `hist.store_sales_versions.source = core.store_sales.source AND hist.store_sales_versions.account_id = core.store_sales.account_id AND hist.store_sales_versions.report_type = core.store_sales.report_type AND hist.store_sales_versions.source_date = core.store_sales.source_date AND hist.store_sales_versions.line_number = core.store_sales.line_number`
 - `The state at instant T: hist.store_sales_versions.valid_from <= T AND hist.store_sales_versions.valid_to > T`
+- `hist.store_sales_versions.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -1605,7 +1638,7 @@ Every pull version of core.store_sales: the rows of every complete pull, the rep
 | `order_type` |  | Pre-order or other order type as reported. | source field Order Type |
 | `project_id` |  | The app's project from its store_app binding; NULL when unbound, bound to several projects or the app is unknown. |  |
 | `pulled_at` |  | When MIA pulled this version (UTC). |  |
-| `pull_id` |  | The pull this version came from (an unchanged re-pull is its own version with the rows of the pull it repeats). |  |
+| `pull_id` |  | The pull this version came from (an unchanged re-pull is its own version with the rows of the pull it repeats). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 | `valid_from` |  | When this version became the one core shows (UTC): the pulled_at at which it won its unit; NULL for a version that never was in core (a stale out-of-order download or a copy core does not keep). |  |
 | `valid_to` |  | When core stopped showing it (UTC): the pulled_at of the next winner; infinity while it is in core; NULL for a version that never was in core. |  |
 | `retracted_at` |  | For a row whose key is no longer in core: since when it has been absent (UTC), never before its own pull; NULL while the key is in core. |  |
@@ -1624,6 +1657,7 @@ Every pull version of core.store_vitals_daily: the rows of every complete pull, 
 
 - `hist.store_vitals_daily_versions.source = core.store_vitals_daily.source AND hist.store_vitals_daily_versions.account_id = core.store_vitals_daily.account_id AND hist.store_vitals_daily_versions.store_app_ref = core.store_vitals_daily.store_app_ref AND hist.store_vitals_daily_versions.source_date = core.store_vitals_daily.source_date AND hist.store_vitals_daily_versions.metric_set = core.store_vitals_daily.metric_set AND hist.store_vitals_daily_versions.dimensions = core.store_vitals_daily.dimensions AND hist.store_vitals_daily_versions.metric = core.store_vitals_daily.metric`
 - `The state at instant T: hist.store_vitals_daily_versions.valid_from <= T AND hist.store_vitals_daily_versions.valid_to > T`
+- `hist.store_vitals_daily_versions.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -1650,7 +1684,7 @@ Every pull version of core.store_vitals_daily: the rows of every complete pull, 
 | `vendor_computed` |  | Always true: the value is Google's own computation (D-10). |  |
 | `project_id` |  | The app's project from its store_app binding; NULL when unbound or bound to several projects. |  |
 | `pulled_at` |  | When MIA pulled this version (UTC). |  |
-| `pull_id` |  | The pull this version came from (an unchanged re-pull is its own version with the rows of the pull it repeats). |  |
+| `pull_id` |  | The pull this version came from (an unchanged re-pull is its own version with the rows of the pull it repeats). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 | `valid_from` |  | When this version became the one core shows (UTC): the pulled_at at which it won its unit; NULL for a version that never was in core (a stale out-of-order download or a copy core does not keep). |  |
 | `valid_to` |  | When core stopped showing it (UTC): the pulled_at of the next winner; infinity while it is in core; NULL for a version that never was in core. |  |
 | `retracted_at` |  | For a row whose key is no longer in core: since when it has been absent (UTC), never before its own pull; NULL while the key is in core. |  |
@@ -1668,6 +1702,7 @@ Every pull version of core.transactions: the rows of every complete pull, the re
 
 - `hist.transactions_versions.provider = core.transactions.provider AND hist.transactions_versions.account_id = core.transactions.account_id AND hist.transactions_versions.observation_source = core.transactions.observation_source AND hist.transactions_versions.transaction_id = core.transactions.transaction_id`
 - `The state at instant T: hist.transactions_versions.valid_from <= T AND hist.transactions_versions.valid_to > T`
+- `hist.transactions_versions.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -1739,7 +1774,7 @@ Every pull version of core.transactions: the rows of every complete pull, the re
 | `source_tz` |  | Time zone of source_date: UTC. |  |
 | `project_id` |  | The project from the RevenueCat project's rc_project binding. |  |
 | `pulled_at` |  | When MIA pulled this version (UTC). |  |
-| `pull_id` |  | The pull this version came from (an unchanged re-pull is its own version with the rows of the pull it repeats). |  |
+| `pull_id` |  | The pull this version came from (an unchanged re-pull is its own version with the rows of the pull it repeats). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 | `valid_from` |  | When this version became the one core shows (UTC): the pulled_at at which it won its unit; NULL for a version that never was in core (a stale out-of-order download or a copy core does not keep). |  |
 | `valid_to` |  | When core stopped showing it (UTC): the pulled_at of the next winner; infinity while it is in core; NULL for a version that never was in core. |  |
 | `retracted_at` |  | For a row whose key is no longer in core: since when it has been absent (UTC), never before its own pull; NULL while the key is in core. |  |
@@ -1758,6 +1793,7 @@ Every pull version of core.user_ad_revenue: the rows of every complete pull, the
 
 - `hist.user_ad_revenue_versions.source = core.user_ad_revenue.source AND hist.user_ad_revenue_versions.account_id = core.user_ad_revenue.account_id AND hist.user_ad_revenue_versions.source_date = core.user_ad_revenue.source_date AND hist.user_ad_revenue_versions.app_id = core.user_ad_revenue.app_id AND hist.user_ad_revenue_versions.platform = core.user_ad_revenue.platform AND hist.user_ad_revenue_versions.ad_unit_id = core.user_ad_revenue.ad_unit_id AND hist.user_ad_revenue_versions.placement = core.user_ad_revenue.placement AND hist.user_ad_revenue_versions.advertising_id = core.user_ad_revenue.advertising_id AND hist.user_ad_revenue_versions.idfv = core.user_ad_revenue.idfv AND hist.user_ad_revenue_versions.user_id = core.user_ad_revenue.user_id`
 - `The state at instant T: hist.user_ad_revenue_versions.valid_from <= T AND hist.user_ad_revenue_versions.valid_to > T`
+- `hist.user_ad_revenue_versions.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -1788,7 +1824,7 @@ Every pull version of core.user_ad_revenue: the rows of every complete pull, the
 | `currency` |  | The ISO 4217 currency: USD. |  |
 | `project_id` |  | The ad unit's project from its applovin_max ad_unit binding; NULL when unbound or bound to several projects. |  |
 | `pulled_at` |  | When MIA pulled this version (UTC). |  |
-| `pull_id` |  | The pull this version came from (an unchanged re-pull is its own version with the rows of the pull it repeats). |  |
+| `pull_id` |  | The pull this version came from (an unchanged re-pull is its own version with the rows of the pull it repeats). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 | `valid_from` |  | When this version became the one core shows (UTC): the pulled_at at which it won its unit; NULL for a version that never was in core (a stale out-of-order download or a copy core does not keep). |  |
 | `valid_to` |  | When core stopped showing it (UTC): the pulled_at of the next winner; infinity while it is in core; NULL for a version that never was in core. |  |
 | `retracted_at` |  | For a row whose key is no longer in core: since when it has been absent (UTC), never before its own pull; NULL while the key is in core. |  |
@@ -1806,6 +1842,7 @@ Every pull version of core.vendor_charts: the rows of every complete pull, the r
 
 - `hist.vendor_charts_versions.provider = core.vendor_charts.provider AND hist.vendor_charts_versions.account_id = core.vendor_charts.account_id AND hist.vendor_charts_versions.chart_name = core.vendor_charts.chart_name AND hist.vendor_charts_versions.source_date = core.vendor_charts.source_date AND hist.vendor_charts_versions.measure_name = core.vendor_charts.measure_name AND hist.vendor_charts_versions.segment_dimension IS NOT DISTINCT FROM core.vendor_charts.segment_dimension AND hist.vendor_charts_versions.segment_index IS NOT DISTINCT FROM core.vendor_charts.segment_index`
 - `The state at instant T: hist.vendor_charts_versions.valid_from <= T AND hist.vendor_charts_versions.valid_to > T`
+- `hist.vendor_charts_versions.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -1849,7 +1886,7 @@ Every pull version of core.vendor_charts: the rows of every complete pull, the r
 | `vendor_computed` |  | Always true: the value is the provider's own computation (D-10). |  |
 | `project_id` |  | The project from the rc_project (RevenueCat), adapty_app (Adapty), superwall_app (Superwall) or mmp_app (Tenjin) binding. |  |
 | `pulled_at` |  | When MIA pulled this version (UTC). |  |
-| `pull_id` |  | The pull this version came from (an unchanged re-pull is its own version with the rows of the pull it repeats). |  |
+| `pull_id` |  | The pull this version came from (an unchanged re-pull is its own version with the rows of the pull it repeats). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 | `valid_from` |  | When this version became the one core shows (UTC): the pulled_at at which it won its unit; NULL for a version that never was in core (a stale out-of-order download or a copy core does not keep). |  |
 | `valid_to` |  | When core stopped showing it (UTC): the pulled_at of the next winner; infinity while it is in core; NULL for a version that never was in core. |  |
 | `retracted_at` |  | For a row whose key is no longer in core: since when it has been absent (UTC), never before its own pull; NULL while the key is in core. |  |

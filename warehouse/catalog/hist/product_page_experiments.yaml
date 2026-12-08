@@ -11,6 +11,7 @@ sources: [app_store_connect/product_page_experiments]
 join_recipes:
   - "hist.product_page_experiments.source = link.store_app.source AND hist.product_page_experiments.store_app_ref = link.store_app.store_app_ref"
   - "hist.product_page_experiments.store_app_ref = core.store_installs_daily.store_app_ref AND hist.product_page_experiments.started_at <= core.store_installs_daily.source_date AND hist.product_page_experiments.ended_at >= core.store_installs_daily.source_date (install days of a finished test; a running test has ended_at NULL; installs are not split by treatment)"
+  - "hist.product_page_experiments.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)"
 pitfalls:
   - text: "Apple serves no Product Page Optimization results (impressions, conversion per treatment) in any API or report: meta.capabilities product_page_experiment_results is unavailable. Installs during a test are the app's total, never a treatment's."
     always: true
@@ -43,4 +44,4 @@ columns:
   - {name: valid_to, description: "When MIA first saw a different version or none (UTC); infinity while current."}
   - {name: project_id, description: "The app's project from the store_app binding (link.store_app); NULL when unassigned."}
   - {name: pulled_at, description: "The pulled_at of the snapshot that first showed this version (equals valid_from)."}
-  - {name: pull_id, description: "The snapshot pull that first showed this version."}
+  - {name: pull_id, description: "The snapshot pull that first showed this version. If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as."}

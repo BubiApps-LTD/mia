@@ -11,6 +11,7 @@ sources: [app_store_connect/price_schedules, google_play/base_plan_prices]
 join_recipes:
   - "hist.product_prices.source = link.store_app.source AND hist.product_prices.store_app_ref = link.store_app.store_app_ref"
   - "hist.product_prices.product_id = core.products.store_product_id AND hist.product_prices.valid_from <= <instant> AND hist.product_prices.valid_to > <instant>"
+  - "hist.product_prices.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)"
 pitfalls:
   - text: "App Store Connect rows need a key with the App Manager role; Google Play rows need the service account's View app information permission."
     always: true
@@ -55,4 +56,4 @@ columns:
   - {name: valid_to, description: "When MIA first saw a different version or none (UTC); infinity while current."}
   - {name: project_id, description: "The app's project from the store_app binding (link.store_app); NULL when unassigned."}
   - {name: pulled_at, description: "The pulled_at of the snapshot that first showed this version (equals valid_from)."}
-  - {name: pull_id, description: "The snapshot pull that first showed this version."}
+  - {name: pull_id, description: "The snapshot pull that first showed this version. If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as."}

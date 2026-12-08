@@ -14,6 +14,7 @@ restatement_window: >-
 join_recipes:
   - "core.store_ratings_daily.project_id = core.projects.project_id"
   - "core.store_ratings_daily.store_app_ref = core.store_reviews.store_app_ref AND core.store_ratings_daily.source = core.store_reviews.source"
+  - "core.store_ratings_daily.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)"
 pitfalls:
   - text: "Both ratings are Google's own averages, not ratios of MIA rows: never average them again over days, dimensions or apps. Use dimension = 'overview' for the app's rating; total_average_rating of the newest day is the app's current store rating."
     always: true
@@ -36,4 +37,4 @@ columns:
   - {name: total_average_rating, type: "DECIMAL(38,9)", source_field: Total Average Rating, additivity: not_additive, vendor_computed: true, description: "Google's average of all ratings up to that day."}
   - {name: project_id, description: "The app's project from its store_app binding; NULL when unbound or bound to several projects."}
   - {name: pulled_at, description: "When MIA pulled the winning generation of the file (UTC)."}
-  - {name: pull_id, description: "The pull of the winning generation of the file."}
+  - {name: pull_id, description: "The pull of the winning generation of the file. If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as."}

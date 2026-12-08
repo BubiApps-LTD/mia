@@ -69,6 +69,7 @@ Apple attribution postbacks (SKAdNetwork; AdAttributionKit once a source labels 
 - `core.ad_apple_attribution_daily.source_kind = 'ad_network' AND core.ad_apple_attribution_daily.source = core.ad_campaigns.platform AND core.ad_apple_attribution_daily.campaign_id = core.ad_campaigns.campaign_id`
 - `core.ad_apple_attribution_daily.source_kind = 'mmp' AND core.ad_apple_attribution_daily.app_id = core.project_bindings.selector_value AND core.project_bindings.selector_type = 'mmp_app'`
 - `core.ad_apple_attribution_daily.fine_value = hist.conversion_value_schemas.fine_value AND hist.conversion_value_schemas.postback_window = 1 AND core.ad_apple_attribution_daily.postback_sequence = 0 AND hist.conversion_value_schemas.valid_from <= <the day's start in UTC> AND hist.conversion_value_schemas.valid_to > <the day's start in UTC>`
+- `core.ad_apple_attribution_daily.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -114,7 +115,7 @@ Apple attribution postbacks (SKAdNetwork; AdAttributionKit once a source labels 
 | `value_count` | DECIMAL(38,9) | The count the source reports for this postback group and measure; 1 for an Adjust postback line. | additivity overlaps_with:source |
 | `project_id` |  | The project: ad network campaigns from link.campaign_app, MMP apps from the mmp_app binding; NULL when unassigned. |  |
 | `pulled_at` |  | When MIA pulled the winning rows (UTC). |  |
-| `pull_id` |  | The pull the row came from. |  |
+| `pull_id` |  | The newest complete pull that delivered this row (meta.pulls.pull_id). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 
 ## core.ad_campaigns
 
@@ -130,6 +131,7 @@ Ad campaigns of the ad networks in their newest observed state, with the app key
 - `core.ad_campaigns.platform = link.campaign_app.platform AND core.ad_campaigns.campaign_id = link.campaign_app.campaign_id`
 - `core.ad_perf_campaign_country_daily.platform = core.ad_campaigns.platform AND core.ad_perf_campaign_country_daily.campaign_id = core.ad_campaigns.campaign_id`
 - `core.ad_sets.platform = core.ad_campaigns.platform AND core.ad_sets.campaign_id = core.ad_campaigns.campaign_id`
+- `core.ad_campaigns.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -158,7 +160,7 @@ Ad campaigns of the ad networks in their newest observed state, with the app key
 | `promoted_app_ref` |  | The network's own key for the promoted app; NULL when the campaign promotes no app. |  |
 | `project_id` |  | The campaign's project from link.campaign_app; NULL when unassigned. |  |
 | `pulled_at` |  | When MIA pulled the snapshot (UTC). |  |
-| `pull_id` |  | The pull the snapshot came from. |  |
+| `pull_id` |  | The pull the snapshot came from. If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 
 ## core.ad_change_events
 
@@ -174,6 +176,7 @@ The ad networks' own change history: who changed which campaign, ad group, budge
 
 - `core.ad_change_events.campaign_id = core.ad_campaigns.campaign_id AND core.ad_change_events.platform = core.ad_campaigns.platform`
 - `core.ad_change_events.platform = core.ad_perf_campaign_country_daily.platform AND core.ad_change_events.campaign_id = core.ad_perf_campaign_country_daily.campaign_id`
+- `core.ad_change_events.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -206,7 +209,7 @@ The ad networks' own change history: who changed which campaign, ad group, budge
 | `new_value` |  | The field's value after the change as text (JSON for a non-string value); NULL when it has none. | source field change_event.new_resource |
 | `project_id` |  | The campaign's project from link.campaign_app; NULL when unassigned or account-level. |  |
 | `pulled_at` |  | When MIA pulled the row (UTC). |  |
-| `pull_id` |  | The pull the row came from. |  |
+| `pull_id` |  | The newest complete pull that delivered this row (meta.pulls.pull_id). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 
 ## core.ad_conversions_daily
 
@@ -222,6 +225,7 @@ Daily conversion claims per campaign by measurement product (for example observe
 
 - `core.ad_conversions_daily.platform = 'google_ads' AND core.ad_conversions_daily.account_id = core.conversion_actions.account_id AND core.ad_conversions_daily.action_type = core.conversion_actions.conversion_action_id`
 - `core.ad_conversions_daily.platform = core.ad_campaigns.platform AND core.ad_conversions_daily.campaign_id = core.ad_campaigns.campaign_id`
+- `core.ad_conversions_daily.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -247,7 +251,7 @@ Daily conversion claims per campaign by measurement product (for example observe
 | `project_id` |  | The campaign's project from link.campaign_app; NULL when unassigned. |  |
 | `source_revision` |  | The source revision of the winning pull. |  |
 | `pulled_at` |  | When MIA pulled the row (UTC). |  |
-| `pull_id` |  | The pull the row came from. |  |
+| `pull_id` |  | The newest complete pull that delivered this row (meta.pulls.pull_id). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 
 ## core.ad_perf_campaign_country_daily
 
@@ -264,6 +268,7 @@ Daily campaign delivery per country as each ad network reports it: spend in the 
 - `core.ad_perf_campaign_country_daily.platform = core.ad_campaigns.platform AND core.ad_perf_campaign_country_daily.campaign_id = core.ad_campaigns.campaign_id`
 - `core.ad_perf_campaign_country_daily.platform = link.campaign_app.platform AND core.ad_perf_campaign_country_daily.campaign_id = link.campaign_app.campaign_id`
 - `core.ad_perf_campaign_country_daily.source_date = core.fx_rates.source_date AND core.ad_perf_campaign_country_daily.currency = core.fx_rates.quote`
+- `core.ad_perf_campaign_country_daily.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -290,7 +295,7 @@ Daily campaign delivery per country as each ad network reports it: spend in the 
 | `project_id` |  | The campaign's project from link.campaign_app; NULL when unassigned. |  |
 | `source_revision` |  | The source revision of the winning pull. |  |
 | `pulled_at` |  | When MIA pulled the row (UTC). |  |
-| `pull_id` |  | The pull the row came from. |  |
+| `pull_id` |  | The newest complete pull that delivered this row (meta.pulls.pull_id). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 
 ## core.ad_revenue_daily
 
@@ -307,6 +312,7 @@ Ad revenue (estimated earnings), impressions, clicks and requests as the ad reve
 - `core.ad_revenue_daily.project_id = core.projects.project_id`
 - `core.ad_revenue_daily.ad_unit_id = core.project_bindings.selector_value AND core.project_bindings.selector_type = 'ad_unit'`
 - `core.ad_revenue_daily.source_date = core.fx_rates.source_date AND core.ad_revenue_daily.currency = core.fx_rates.quote`
+- `core.ad_revenue_daily.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -347,7 +353,7 @@ Ad revenue (estimated earnings), impressions, clicks and requests as the ad reve
 | `ecpm` | DECIMAL(38,9) | AppLovin's own eCPM of the MAX row in USD, as reported; NULL for AdMob. | unit currency; vendor_computed (the source computed it; MIA keeps it raw); additivity not_additive; source field ecpm |
 | `project_id` |  | The ad unit's project from its ad_unit binding (Tenjin: the app's mmp_app binding); NULL when unbound or bound to several projects. |  |
 | `pulled_at` |  | When MIA pulled the row (UTC). |  |
-| `pull_id` |  | The pull the row comes from. |  |
+| `pull_id` |  | The newest complete pull that delivered this row (meta.pulls.pull_id). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 
 ## core.ad_sets
 
@@ -362,6 +368,7 @@ Ad sets (Meta Ads, C-09) and ad groups (Apple Ads, C-10; TikTok Ads, C-11) in th
 
 - `core.ad_sets.platform = core.ad_campaigns.platform AND core.ad_sets.campaign_id = core.ad_campaigns.campaign_id`
 - `core.ad_change_events.platform = core.ad_sets.platform AND core.ad_change_events.ad_group_id = core.ad_sets.adset_id`
+- `core.ad_sets.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -399,7 +406,7 @@ Ad sets (Meta Ads, C-09) and ad groups (Apple Ads, C-10; TikTok Ads, C-11) in th
 | `config` |  | Every field the network returned for the ad set or ad group, as JSON. |  |
 | `project_id` |  | The project of the ad set's campaign from link.campaign_app; NULL when unassigned. |  |
 | `pulled_at` |  | When MIA pulled the snapshot (UTC). |  |
-| `pull_id` |  | The pull the snapshot came from. |  |
+| `pull_id` |  | The pull the snapshot came from. If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 
 ## core.apps
 
@@ -446,6 +453,7 @@ Apple Ads impression share (C-10): Apple's own share range, rank and search popu
 
 - `core.asa_impression_share.adam_id = core.apps.apple_adam_id`
 - `core.asa_impression_share.adam_id = core.ad_campaigns.promoted_app_ref AND core.ad_campaigns.platform = 'apple_ads'`
+- `core.asa_impression_share.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -470,7 +478,7 @@ Apple Ads impression share (C-10): Apple's own share range, rank and search popu
 | `vendor_computed` |  | Always true: every value is Apple's own computation (D-10). |  |
 | `project_id` |  | The app's project (app registry or the bound Apple Ads campaigns promoting it); NULL when none or more than one. |  |
 | `pulled_at` |  | When MIA pulled the row (UTC). |  |
-| `pull_id` |  | The pull the row came from. |  |
+| `pull_id` |  | The newest complete pull that delivered this row (meta.pulls.pull_id). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 
 ## core.asa_keywords
 
@@ -485,6 +493,7 @@ Apple Ads targeting keywords (C-10) in their newest observed state: text, match 
 
 - `core.asa_keywords.adgroup_id = core.ad_sets.adset_id AND core.ad_sets.platform = 'apple_ads'`
 - `core.asa_keywords.keyword_id = core.asa_search_terms_daily.keyword_id`
+- `core.asa_keywords.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -507,7 +516,7 @@ Apple Ads targeting keywords (C-10) in their newest observed state: text, match 
 | `modified_at` | TIMESTAMP WITH TIME ZONE | When Apple last modified the keyword (UTC). | source field modificationTime |
 | `project_id` |  | The project of the keyword's campaign from link.campaign_app; NULL when unassigned. |  |
 | `pulled_at` |  | When MIA pulled the snapshot (UTC). |  |
-| `pull_id` |  | The pull the snapshot came from. |  |
+| `pull_id` |  | The pull the snapshot came from. If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 
 ## core.asa_search_term_popularity
 
@@ -523,6 +532,7 @@ Apple Ads search term popularity (C-10): Apple's rank and popularity of App Stor
 
 - `core.asa_search_term_popularity.search_term = core.asa_keywords.text`
 - `core.asa_search_term_popularity.search_term = core.asa_impression_share.search_term AND core.asa_search_term_popularity.country = core.asa_impression_share.country`
+- `core.asa_search_term_popularity.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -547,7 +557,7 @@ Apple Ads search term popularity (C-10): Apple's rank and popularity of App Stor
 | `popularity_1_100` |  | Apple's search popularity on a 1-100 scale. | vendor_computed (the source computed it; MIA keeps it raw); additivity not_additive; source field searchPopularity1to100 |
 | `vendor_computed` |  | Always true: every value is Apple's own computation (D-10). |  |
 | `pulled_at` |  | When MIA pulled the row (UTC). |  |
-| `pull_id` |  | The pull the row came from. |  |
+| `pull_id` |  | The newest complete pull that delivered this row (meta.pulls.pull_id). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 
 ## core.asa_search_terms_daily
 
@@ -563,6 +573,7 @@ Apple Ads search terms (C-10): spend, impressions, taps and installs per ad grou
 
 - `core.asa_search_terms_daily.keyword_id = core.asa_keywords.keyword_id`
 - `core.asa_search_terms_daily.campaign_id = core.ad_campaigns.campaign_id AND core.ad_campaigns.platform = 'apple_ads'`
+- `core.asa_search_terms_daily.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -594,7 +605,7 @@ Apple Ads search terms (C-10): spend, impressions, taps and installs per ad grou
 | `view_installs` |  | Installs after a view. | source field viewInstalls |
 | `project_id` |  | The campaign's project from link.campaign_app; NULL when unassigned. |  |
 | `pulled_at` |  | When MIA pulled the row (UTC). |  |
-| `pull_id` |  | The pull the row came from. |  |
+| `pull_id` |  | The newest complete pull that delivered this row (meta.pulls.pull_id). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 
 ## core.connections
 
@@ -636,6 +647,7 @@ Conversion actions of the ad accounts and their settings as the network reports 
 
 - `core.ad_conversions_daily.platform = core.conversion_actions.platform AND core.ad_conversions_daily.account_id = core.conversion_actions.account_id AND core.ad_conversions_daily.action_type = core.conversion_actions.conversion_action_id`
 - `list_contains(core.conversion_actions.optimized_by_campaign_ids, core.ad_campaigns.campaign_id) AND core.ad_campaigns.platform = core.conversion_actions.platform`
+- `core.conversion_actions.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -664,7 +676,7 @@ Conversion actions of the ad accounts and their settings as the network reports 
 | `optimized_by_campaign_ids` |  | Ids of the App campaigns whose selective optimization names this action, sorted; empty when none. |  |
 | `project_id` |  | The project of the campaigns optimizing for the action when they all share one; NULL otherwise. |  |
 | `pulled_at` |  | When MIA pulled the snapshot (UTC). |  |
-| `pull_id` |  | The pull the snapshot came from. |  |
+| `pull_id` |  | The pull the snapshot came from. If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 
 ## core.customer_attributes
 
@@ -678,6 +690,7 @@ RevenueCat subscriber attributes per customer and key as of the customer's newes
 **Join recipes**
 
 - `core.customer_attributes.user_key = core.customers.user_key AND core.customer_attributes.account_id = core.customers.account_id`
+- `core.customer_attributes.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -697,7 +710,7 @@ RevenueCat subscriber attributes per customer and key as of the customer's newes
 | `updated_at` |  | When the attribute was last set (UTC). | source field customer.attribute.updated_at |
 | `project_id` |  | The project from the RevenueCat project's rc_project binding. |  |
 | `pulled_at` |  | When MIA pulled the read of this customer the row comes from (UTC); a large project's customers are read on different nights. |  |
-| `pull_id` |  | The pull the row comes from. |  |
+| `pull_id` |  | The newest complete pull that delivered this row (meta.pulls.pull_id). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 
 ## core.customers
 
@@ -713,6 +726,7 @@ RevenueCat customers (app user ids) of every connected RevenueCat project as of 
 - `core.customers.user_key = core.subscriptions.user_key AND core.customers.account_id = core.subscriptions.account_id`
 - `core.customers.user_key = core.revenue_events.user_key AND core.customers.account_id = core.revenue_events.account_id`
 - `core.customers.user_key = link.attribution_claims.user_key AND core.customers.account_id = link.attribution_claims.account_id`
+- `core.customers.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -733,7 +747,7 @@ RevenueCat customers (app user ids) of every connected RevenueCat project as of 
 | `last_seen_platform_version` |  | The operating system version the customer was last seen on. | source field customer.last_seen_platform_version |
 | `project_id` |  | The project from the RevenueCat project's rc_project binding. |  |
 | `pulled_at` |  | When MIA pulled the scan the row comes from (UTC). |  |
-| `pull_id` |  | The pull the row comes from. |  |
+| `pull_id` |  | The newest complete pull that delivered this row (meta.pulls.pull_id). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 
 ## core.firebase_events
 
@@ -750,6 +764,7 @@ Firebase / GA4 events of the BigQuery export (C-07 deep mode): every event of th
 - `core.firebase_events.project_id = core.projects.project_id`
 - `core.firebase_events.property_id = core.ga4_report_rows.property_id`
 - `core.firebase_events.app_store_id = core.apps.bundle_id (iOS) or core.apps.package_name (Android)`
+- `core.firebase_events.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -791,7 +806,7 @@ Firebase / GA4 events of the BigQuery export (C-07 deep mode): every event of th
 | `batch_event_index` |  | Position of the event in its batch (newer exports). | source field batch_event_index |
 | `project_id` |  | MIA project of the dataset's bq_dataset binding (NULL when the dataset is bound to no or several projects). |  |
 | `pulled_at` |  | When MIA pulled the table the row comes from (UTC). |  |
-| `pull_id` |  | The pull the row comes from (meta.pulls). |  |
+| `pull_id` |  | The newest complete pull that delivered this row (meta.pulls.pull_id). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 
 ## core.fx_rates
 
@@ -805,6 +820,7 @@ European Central Bank daily euro foreign exchange reference rates as published (
 **Join recipes**
 
 - `core.fx_rates.source_date = <fact>.source_date AND core.fx_rates.quote = <fact>.currency (base is always EUR)`
+- `core.fx_rates.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -820,7 +836,7 @@ European Central Bank daily euro foreign exchange reference rates as published (
 | `quote` |  | ISO 4217 code of the quoted currency. |  |
 | `rate` | DECIMAL(38,9) | Units of quote for one unit of base, exactly as the ECB published it. | vendor_computed (the source computed it; MIA keeps it raw); additivity not_additive |
 | `pulled_at` |  | When MIA pulled the rate (UTC). |  |
-| `pull_id` |  | The pull the rate came from. |  |
+| `pull_id` |  | The newest complete pull that delivered this row (meta.pulls.pull_id). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 
 ## core.ga4_report_rows
 
@@ -836,6 +852,7 @@ Firebase / GA4 Data API report rows (C-06 standard mode): the default report def
 
 - `core.ga4_report_rows.report_def_id = meta.ga4_report_defs.report_def_id`
 - `core.ga4_report_rows.project_id = core.projects.project_id`
+- `core.ga4_report_rows.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -843,6 +860,7 @@ Firebase / GA4 Data API report rows (C-06 standard mode): the default report def
 - User counts (activeUsers, newUsers, cohortActiveUsers) are GA4's de-duplicated counts; they are not additive across days, dimension values or reports.
 - A row with thresholded = true may miss users GA4 withheld for privacy; sampled = true means GA4 read only samples_read_count of sampling_space_size events; other_row_loss = true means GA4 folded rows into an (other) row (other_row = true).
 - Days are the GA4 property's time zone (source_tz), not UTC.
+- source_tz is the IANA name the source states; Etc/GMT+N and Etc/GMT-N zones have the inverted POSIX sign (Etc/GMT-3 is UTC+03:00).
 - totalRevenue and totalAdRevenue are in the property's currency (currency); MIA converts nothing.
 - cohort_daily rows: source_date is the cohort's first-session day and cohort_nth_day the day offset (0 = that day); other reports have cohort_nth_day NULL.
 - Dimension values such as campaign names and event names are untrusted free text (S-08).
@@ -856,7 +874,7 @@ Firebase / GA4 Data API report rows (C-06 standard mode): the default report def
 | `range_start` |  | First day of the answered date range of an agent report (agent_*); NULL for the default reports. | source field dateRanges.startDate |
 | `range_end` |  | Last day of the answered date range of an agent report (agent_*); NULL for the default reports. | source field dateRanges.endDate |
 | `source_date` |  | The GA4 day of the row in the property's time zone; for cohort_daily the cohort's first-session day; for an agent row without a date dimension the range's last day. | source field date |
-| `source_tz` |  | The property's IANA time zone GA4 reported with the answer. | source field metadata.timeZone |
+| `source_tz` |  | The property's IANA time zone GA4 reported with the answer (metadata.timeZone, verbatim); Etc/GMT-3 is UTC+03:00 (inverted POSIX sign). | source field metadata.timeZone |
 | `cohort_nth_day` |  | Day offset from the cohort's first-session day (0..30); NULL outside cohort_daily. | unit days; source field cohortNthDay |
 | `dimensions` |  | The row's other dimension values as a JSON object keyed by GA4 dimension name, e.g. {"countryId":"TR","platform":"Android"}. | source field dimensionValues |
 | `metric` |  | GA4's metric name, e.g. activeUsers, newUsers, eventCount, totalRevenue or cohortActiveUsers. | source field metricHeaders.name |
@@ -872,7 +890,7 @@ Firebase / GA4 Data API report rows (C-06 standard mode): the default report def
 | `vendor_computed` |  | Always true: every value is GA4's own aggregate (D-10). |  |
 | `project_id` |  | The property's project from its ga4_property binding; NULL when unbound or bound to several projects. |  |
 | `pulled_at` |  | When MIA pulled the row (UTC). |  |
-| `pull_id` |  | The pull the row comes from. |  |
+| `pull_id` |  | The newest complete pull that delivered this row (meta.pulls.pull_id). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 
 ## core.google_asset_perf_daily
 
@@ -887,6 +905,7 @@ Google Ads App campaign asset results per ad group, asset, field type and day (a
 **Join recipes**
 
 - `core.google_asset_perf_daily.campaign_id = core.ad_campaigns.campaign_id AND core.ad_campaigns.platform = 'google_ads'`
+- `core.google_asset_perf_daily.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -916,7 +935,7 @@ Google Ads App campaign asset results per ad group, asset, field type and day (a
 | `vendor_computed` |  | Always true: every value is Google's own attribution to the asset (D-10). |  |
 | `project_id` |  | The campaign's project from link.campaign_app; NULL when unassigned. |  |
 | `pulled_at` |  | When MIA pulled the row (UTC). |  |
-| `pull_id` |  | The pull the row came from. |  |
+| `pull_id` |  | The newest complete pull that delivered this row (meta.pulls.pull_id). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 
 ## core.mia_actions
 
@@ -974,6 +993,7 @@ Impressions, clicks, installs, sessions, loyal users, revenue and cost as the MM
 
 - `core.mmp_aggregate_daily.project_id = core.projects.project_id`
 - `core.mmp_aggregate_daily.app_id = core.project_bindings.selector_value AND core.project_bindings.selector_type = 'mmp_app'`
+- `core.mmp_aggregate_daily.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -1010,7 +1030,7 @@ Impressions, clicks, installs, sessions, loyal users, revenue and cost as the MM
 | `cohort_maturity` |  | Adjust's cohort_maturity parameter the row was asked with: immature (current values); NULL for AppsFlyer. | source field cohort_maturity |
 | `project_id` |  | The app's project from its mmp_app binding under the same source; NULL when unbound or bound to several projects. |  |
 | `pulled_at` |  | When MIA pulled the row (UTC). |  |
-| `pull_id` |  | The pull the row comes from. |  |
+| `pull_id` |  | The newest complete pull that delivered this row (meta.pulls.pull_id). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 
 ## core.mmp_events
 
@@ -1027,6 +1047,7 @@ In-app events, uninstalls and ad revenue events as the MMP's raw data reports th
 - `core.mmp_events.adid = core.mmp_installs.adid AND core.mmp_events.app_id = core.mmp_installs.app_id`
 - `core.mmp_events.project_id = core.projects.project_id`
 - `core.mmp_events.appsflyer_id = core.mmp_installs.appsflyer_id AND core.mmp_events.app_id = core.mmp_installs.app_id`
+- `core.mmp_events.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -1075,7 +1096,7 @@ In-app events, uninstalls and ad revenue events as the MMP's raw data reports th
 | `android_id` |  | The Android ID, when the app collects it. | source field Android ID; personal data: ad_id; MCP exposure: hash |
 | `project_id` |  | The app's project from its mmp_app binding under the same source; NULL when unbound or bound to several projects. |  |
 | `pulled_at` |  | When MIA pulled the row (UTC). |  |
-| `pull_id` |  | The pull the row comes from. |  |
+| `pull_id` |  | The newest complete pull that delivered this row (meta.pulls.pull_id). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 
 ## core.mmp_installs
 
@@ -1093,6 +1114,7 @@ Installs as the MMP's raw data reports them, one row per install with the attrib
 - `core.mmp_installs.project_id = core.projects.project_id`
 - `core.mmp_installs.appsflyer_id = core.mmp_events.appsflyer_id AND core.mmp_installs.app_id = core.mmp_events.app_id`
 - `core.mmp_installs.app_id = core.mmp_aggregate_daily.app_id AND core.mmp_installs.source_date = core.mmp_aggregate_daily.source_date AND core.mmp_installs.media_source = core.mmp_aggregate_daily.media_source`
+- `core.mmp_installs.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -1146,7 +1168,7 @@ Installs as the MMP's raw data reports them, one row per install with the attrib
 | `android_id` |  | The Android ID, when the app collects it. | source field Android ID; personal data: ad_id; MCP exposure: hash |
 | `project_id` |  | The app's project from its mmp_app binding under the same source; NULL when unbound or bound to several projects. |  |
 | `pulled_at` |  | When MIA pulled the row (UTC). |  |
-| `pull_id` |  | The pull the row comes from. |  |
+| `pull_id` |  | The newest complete pull that delivered this row (meta.pulls.pull_id). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 
 ## core.paywall_events
 
@@ -1161,6 +1183,7 @@ Paywall events as the revenue provider reports them: the paywall visits of the A
 
 - `core.paywall_events.project_id = core.projects.project_id`
 - `core.paywall_events.user_key = core.revenue_events.user_key AND core.paywall_events.provider = core.revenue_events.provider AND core.paywall_events.account_id = core.revenue_events.account_id`
+- `core.paywall_events.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -1189,7 +1212,7 @@ Paywall events as the revenue provider reports them: the paywall visits of the A
 | `installed_at` |  | When Adapty first saw the app installed for the profile (UTC). | source field install_date |
 | `project_id` |  | The project from the adapty_app or superwall_app binding. |  |
 | `pulled_at` |  | When MIA pulled the visit (UTC). |  |
-| `pull_id` |  | The pull the visit came from. |  |
+| `pull_id` |  | The newest complete pull that delivered this row (meta.pulls.pull_id). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 
 ## core.play_stats_daily
 
@@ -1205,6 +1228,7 @@ Google Play console statistics exactly as the report bucket's statistics files s
 
 - `core.play_stats_daily.project_id = core.projects.project_id`
 - `core.play_stats_daily.store_app_ref = core.store_installs_daily.store_app_ref AND core.play_stats_daily.source = core.store_installs_daily.source AND core.play_stats_daily.source_date = core.store_installs_daily.source_date AND core.play_stats_daily.family = 'installs' AND core.play_stats_daily.breakdown = 'country' AND core.play_stats_daily.breakdown_value = core.store_installs_daily.country`
+- `core.play_stats_daily.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -1249,7 +1273,7 @@ Google Play console statistics exactly as the report bucket's statistics files s
 | `utm_campaign` |  | The UTM campaign of a traffic_source line, when any (untrusted text). | source field UTM campaign |
 | `project_id` |  | The app's project from its store_app binding; NULL when unbound or bound to several projects. |  |
 | `pulled_at` |  | When MIA pulled the winning generation of the file (UTC). |  |
-| `pull_id` |  | The pull of the winning generation of the file. |  |
+| `pull_id` |  | The pull of the winning generation of the file. If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 
 ## core.products
 
@@ -1264,6 +1288,7 @@ Subscription and one-time products as RevenueCat's product catalog lists them, w
 
 - `core.products.product_id = core.subscriptions.product_id AND core.products.account_id = core.subscriptions.account_id`
 - `core.products.store_product_id = core.revenue_events.product_id AND core.products.store = core.revenue_events.store`
+- `core.products.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -1287,7 +1312,7 @@ Subscription and one-time products as RevenueCat's product catalog lists them, w
 | `created_at` |  | When the product was created in RevenueCat (UTC). | source field product.created_at |
 | `project_id` |  | The project from the RevenueCat project's rc_project binding. |  |
 | `pulled_at` |  | When MIA pulled the scan the row comes from (UTC). |  |
-| `pull_id` |  | The pull the row comes from. |  |
+| `pull_id` |  | The newest complete pull that delivered this row (meta.pulls.pull_id). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 
 ## core.project_bindings
 
@@ -1377,7 +1402,7 @@ Immutable subscription lifecycle events as the revenue provider reports them: Re
 
 - **Grain:** one row per revenue provider event
 - **Keys:** `provider`, `account_id`, `event_id`
-- **Sources:** `revenuecat/events`, `revenuecat/transactions`, `revenuecat/webhook_events`, `revenuecat/customer_events`, `adapty/events`
+- **Sources:** `demo/revenuecat/events`, `revenuecat/transactions`, `revenuecat/webhook_events`, `revenuecat/customer_events`, `adapty/events`
 - **Catalog file:** `warehouse/catalog/core/revenue_events.yaml`
 
 **Join recipes**
@@ -1388,6 +1413,7 @@ Immutable subscription lifecycle events as the revenue provider reports them: Re
 - `core.revenue_events.provider = 'revenuecat' AND core.revenue_events.user_key = link.user_identity.value_b AND link.user_identity.id_type_b = 'appsflyer_customer_user_id' AND link.user_identity.id_type_a = 'appsflyer_id' AND link.user_identity.value_a = link.attribution_claims.user_key AND link.user_identity.account_id = link.attribution_claims.account_id AND link.attribution_claims.claim_source = 'appsflyer' (holds only when the app sets the AppsFlyer customer user id to the RevenueCat app user id; the repo shows whether it does)`
 - `core.revenue_events.source_date = core.fx_rates.source_date AND core.revenue_events.currency = core.fx_rates.quote`
 - `core.revenue_events.store = 'app_store' AND core.revenue_events.store_app_ref = core.apps.bundle_id (core.apps.package_name for play_store; store_app_ref is set only when the feed reports it)`
+- `core.revenue_events.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -1428,7 +1454,7 @@ Immutable subscription lifecycle events as the revenue provider reports them: Re
 | `first_seen_at` |  | When the provider first saw the customer (UTC), when reported. |  |
 | `project_id` |  | The project from the rc_project (RevenueCat) or adapty_app (Adapty) binding. |  |
 | `pulled_at` |  | When MIA pulled the event (UTC). |  |
-| `pull_id` |  | The pull the event came from. |  |
+| `pull_id` |  | The newest complete pull that delivered this row (meta.pulls.pull_id). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 
 ## core.store_engagement_daily
 
@@ -1444,6 +1470,7 @@ App Store engagement (impressions, product page views, taps) exactly as Apple's 
 
 - `core.store_engagement_daily.project_id = core.projects.project_id`
 - `core.store_engagement_daily.store_app_ref = core.store_installs_daily.store_app_ref AND core.store_engagement_daily.source = core.store_installs_daily.source AND core.store_engagement_daily.source_date = core.store_installs_daily.source_date`
+- `core.store_engagement_daily.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -1474,7 +1501,7 @@ App Store engagement (impressions, product page views, taps) exactly as Apple's 
 | `privacy_note` |  | Apple's privacy threshold and noise caveat for the line (V-05). |  |
 | `project_id` |  | The app's project from its store_app binding; NULL when unbound or bound to several projects. |  |
 | `pulled_at` |  | When MIA pulled the instance (UTC). |  |
-| `pull_id` |  | The pull the row came from. |  |
+| `pull_id` |  | The newest complete pull that delivered this row (meta.pulls.pull_id). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 
 ## core.store_installs_daily
 
@@ -1482,7 +1509,7 @@ Daily install counts per store app and country as App Store Connect and Google P
 
 - **Grain:** one row per store app, source day, country and the dimensions the store reports
 - **Keys:** `source`, `account_id`, `store_app_ref`, `source_date`, `country`, `line_number`
-- **Sources:** `app_store_connect/installs_daily`, `google_play/installs_daily`, `app_store_connect/analytics_downloads_daily`, `google_play/stats_installs`
+- **Sources:** `demo/app_store_connect/installs_daily`, `demo/google_play/installs_daily`, `app_store_connect/analytics_downloads_daily`, `google_play/stats_installs`
 - **Restatement window:** Analytics Reports: an instance with a newer processingDate for the same app and Date replaces that day in full; lines it no longer has drop out. Google Play bucket: the current and the previous month's files are rewritten daily; the newest generation of a file replaces its lines in full.
 - **Catalog file:** `warehouse/catalog/core/store_installs_daily.yaml`
 
@@ -1490,16 +1517,20 @@ Daily install counts per store app and country as App Store Connect and Google P
 
 - `core.store_installs_daily.project_id = core.projects.project_id`
 - `core.store_installs_daily.source = link.store_app.source AND core.store_installs_daily.store_app_ref = link.store_app.store_app_ref`
+- `core.store_installs_daily.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
-- App Store Connect folds countries below its privacy threshold into country ZZ; per-country rows do not show them.
+- Country ZZ is Google Play's unknown-country code; App Store Analytics Reports lines below Apple's threshold are dropped, not folded into ZZ.
 - first_time_installs excludes reinstalls; redownloads (App Store) and install_events (Google Play, reinstalls included) are different counts and are not added to it.
 - store_app_ref is the Adam ID on the App Store and the package name on Google Play.
 - Analytics Reports lines (line_number set) are split by download type, app version, device, source type and territory; Apple omits lines below its 5-user privacy threshold and adds noise (privacy_note), so a sum over lines is a lower bound.
 - Google Play bucket lines (source google_play, line_number set) are the country breakdown of Play Console's install statistics; the other breakdowns (app version, device, language...) stay in raw.google_play__stats_installs and must not be added to them.
 - Analytics Reports updates and restores are not installs and stay in raw (raw.app_store_connect__analytics_downloads_daily).
 - Neither store reports downloads per custom product page or custom store listing to MIA, and neither has product page experiment results (SP-16).
+- App Store rows: first_time_installs is set only on download_type 'First-time download' lines and redownloads only on 'Redownload' lines, so summing either column needs no extra filter.
+- Rows with line_number NULL come only from the demo feed (sources demo/...); a connected store always sets it.
+- Apple Sales report units are in core.store_sales (Pacific days) and differ from these Analytics Reports counts; do not mix the two.
 
 | Column | Type | Description | Notes |
 |---|---|---|---|
@@ -1507,24 +1538,24 @@ Daily install counts per store app and country as App Store Connect and Google P
 | `account_id` |  | Store account the report belongs to (vendor number or developer account). |  |
 | `store_app_ref` |  | The store's app key: Adam ID or package name. |  |
 | `source_date` |  | The day the store reports. |  |
-| `source_tz` |  | Time zone of source_date for Analytics Reports and Google Play bucket lines (UTC as MIA reads the stores' days until the live check, SP-06, P4.14); NULL for day files. |  |
+| `source_tz` |  | Time zone of source_date for Analytics Reports and Google Play bucket lines (UTC as MIA reads the stores' days until the live check, SP-06, P4.14); NULL on demo-feed rows. |  |
 | `country` |  | ISO 3166 alpha-2 country code; ZZ for counts the store does not attribute to a country. |  |
 | `first_time_installs` |  | First-time installs or downloads as the store reports them. | additivity sum_safe |
 | `redownloads` |  | App Store redownloads (reinstalls); NULL on Google Play. | additivity sum_safe |
 | `install_events` |  | Google Play install events, reinstalls included; NULL on the App Store. | additivity overlaps_with:first_time_installs |
-| `download_type` |  | Analytics Reports download type (First-time download or Redownload); NULL for day files. | source field Download Type |
+| `download_type` |  | Analytics Reports download type (First-time download or Redownload); NULL on demo-feed rows. | source field Download Type |
 | `app_version` |  | App version of the line, when reported. | source field App Version |
 | `device` |  | Device type of the line, when reported. | source field Device |
 | `platform_version` |  | OS version of the line, when reported. | source field Platform Version |
 | `source_type` |  | How the user reached the app (App Store search, browse, web referrer...), when reported. | source field Source Type |
 | `source_info` |  | The referring app or site of the line, when reported. | source field Source Info |
 | `page_type` |  | The App Store page type of the download, when reported. | source field Page Type |
-| `line_number` |  | Line number in the Analytics Reports instance (segments in order) or in the Google Play bucket file; NULL for day files. |  |
-| `processing_date` |  | processingDate of the Analytics Reports instance the line comes from (its revision); NULL for day files. | source field processingDate |
-| `privacy_note` |  | Apple's privacy threshold and noise caveat of Analytics Reports lines (V-05); NULL for day files. |  |
+| `line_number` |  | Line number in the Analytics Reports instance (segments in order) or in the Google Play bucket file; NULL on demo-feed rows. |  |
+| `processing_date` |  | processingDate of the Analytics Reports instance the line comes from (its revision); NULL on demo-feed rows. | source field processingDate |
+| `privacy_note` |  | Apple's privacy threshold and noise caveat of Analytics Reports lines (V-05); NULL on demo-feed rows. |  |
 | `project_id` |  | The app's project from its store_app binding; NULL when unbound or bound to several projects. |  |
 | `pulled_at` |  | When MIA pulled the row (UTC). |  |
-| `pull_id` |  | The pull the row came from. |  |
+| `pull_id` |  | The newest complete pull that delivered this row (meta.pulls.pull_id). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 
 ## core.store_ratings_daily
 
@@ -1540,6 +1571,7 @@ The store's own average ratings per app and day (P14.20): Google Play's Daily Av
 
 - `core.store_ratings_daily.project_id = core.projects.project_id`
 - `core.store_ratings_daily.store_app_ref = core.store_reviews.store_app_ref AND core.store_ratings_daily.source = core.store_reviews.source`
+- `core.store_ratings_daily.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -1562,7 +1594,7 @@ The store's own average ratings per app and day (P14.20): Google Play's Daily Av
 | `total_average_rating` | DECIMAL(38,9) | Google's average of all ratings up to that day. | vendor_computed (the source computed it; MIA keeps it raw); additivity not_additive; source field Total Average Rating |
 | `project_id` |  | The app's project from its store_app binding; NULL when unbound or bound to several projects. |  |
 | `pulled_at` |  | When MIA pulled the winning generation of the file (UTC). |  |
-| `pull_id` |  | The pull of the winning generation of the file. |  |
+| `pull_id` |  | The pull of the winning generation of the file. If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 
 ## core.store_reviews
 
@@ -1577,6 +1609,7 @@ Store reviews as the store reports them, one row per review in its newest observ
 **Join recipes**
 
 - `core.store_reviews.project_id = core.projects.project_id`
+- `core.store_reviews.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -1607,7 +1640,7 @@ Store reviews as the store reports them, one row per review in its newest observ
 | `reply_state` |  | App Store reply state as reported: PUBLISHED or PENDING_PUBLISH; NULL on Google Play. | source field customerReviewResponses.state |
 | `project_id` |  | The app's project from its store_app binding; NULL when unbound or bound to several projects. |  |
 | `pulled_at` |  | When MIA pulled the review (UTC). |  |
-| `pull_id` |  | The pull the review comes from. |  |
+| `pull_id` |  | The newest complete pull that delivered this row (meta.pulls.pull_id). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 
 ## core.store_sales
 
@@ -1623,6 +1656,7 @@ Store sales report lines exactly as the store reports them: App Store Connect SA
 
 - `core.store_sales.project_id = core.projects.project_id`
 - `core.store_sales.store_app_ref = core.store_installs_daily.store_app_ref AND core.store_sales.source = core.store_installs_daily.source`
+- `core.store_sales.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -1673,7 +1707,7 @@ Store sales report lines exactly as the store reports them: App Store Connect SA
 | `order_type` |  | Pre-order or other order type as reported. | source field Order Type |
 | `project_id` |  | The app's project from its store_app binding; NULL when unbound, bound to several projects or the app is unknown. |  |
 | `pulled_at` |  | When MIA pulled the file (UTC). |  |
-| `pull_id` |  | The pull the row comes from. |  |
+| `pull_id` |  | The newest complete pull that delivered this row (meta.pulls.pull_id). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 
 ## core.store_vitals_daily
 
@@ -1689,6 +1723,7 @@ App vitals per store app and day exactly as the store computed them: Google Play
 
 - `core.store_vitals_daily.project_id = core.projects.project_id`
 - `core.store_vitals_daily.store_app_ref = core.store_installs_daily.store_app_ref AND core.store_vitals_daily.source = core.store_installs_daily.source AND core.store_vitals_daily.source_date = core.store_installs_daily.source_date`
+- `core.store_vitals_daily.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -1712,7 +1747,7 @@ App vitals per store app and day exactly as the store computed them: Google Play
 | `vendor_computed` |  | Always true: the value is Google's own computation (D-10). |  |
 | `project_id` |  | The app's project from its store_app binding; NULL when unbound or bound to several projects. |  |
 | `pulled_at` |  | When MIA pulled the row (UTC). |  |
-| `pull_id` |  | The pull the row comes from. |  |
+| `pull_id` |  | The newest complete pull that delivered this row (meta.pulls.pull_id). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 
 ## core.subscriptions
 
@@ -1727,6 +1762,7 @@ Current state of every RevenueCat subscription as of its customer's newest compl
 
 - `core.subscriptions.product_id = core.products.product_id AND core.subscriptions.account_id = core.products.account_id`
 - `core.subscriptions.user_key = core.customers.user_key AND core.subscriptions.account_id = core.customers.account_id`
+- `core.subscriptions.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -1764,7 +1800,7 @@ Current state of every RevenueCat subscription as of its customer's newest compl
 | `total_revenue_currency` |  | ISO 4217 code of the total_revenue_usd_* columns (USD). | source field subscription.total_revenue_in_usd.currency |
 | `project_id` |  | The project from the RevenueCat project's rc_project binding. |  |
 | `pulled_at` |  | When MIA pulled the read of this customer the row comes from (UTC). |  |
-| `pull_id` |  | The pull the row comes from. |  |
+| `pull_id` |  | The newest complete pull that delivered this row (meta.pulls.pull_id). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 
 ## core.transactions
 
@@ -1780,6 +1816,7 @@ Store transactions as RevenueCat reports them, newest observation of each: from 
 - `core.transactions.store_transaction_id = link.transaction_xref.store_transaction_id AND core.transactions.account_id = link.transaction_xref.account_id`
 - `core.transactions.rc_original_app_user_id = core.customers.user_key AND core.transactions.account_id = core.customers.account_id`
 - `core.transactions.rc_last_seen_app_user_id_alias = core.customers.user_key AND core.transactions.account_id = core.customers.account_id (rest rows: the customer whose read holds the transaction)`
+- `core.transactions.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -1848,7 +1885,7 @@ Store transactions as RevenueCat reports them, newest observation of each: from 
 | `source_tz` |  | Time zone of source_date: UTC. |  |
 | `project_id` |  | The project from the RevenueCat project's rc_project binding. |  |
 | `pulled_at` |  | When MIA pulled the observation (UTC). |  |
-| `pull_id` |  | The pull the observation comes from. |  |
+| `pull_id` |  | The newest complete pull that delivered this row (meta.pulls.pull_id). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 
 ## core.user_ad_revenue
 
@@ -1866,6 +1903,7 @@ Ad revenue and impressions per user as the ad revenue sources report them, per U
 - `core.user_ad_revenue.ad_unit_id = core.ad_revenue_daily.ad_unit_id AND core.user_ad_revenue.source_date = core.ad_revenue_daily.source_date AND core.ad_revenue_daily.source = 'applovin_max'`
 - `core.user_ad_revenue.ad_unit_id = core.project_bindings.selector_value AND core.project_bindings.selector_type = 'ad_unit'`
 - `core.user_ad_revenue.source_date = core.fx_rates.source_date AND core.user_ad_revenue.currency = core.fx_rates.quote`
+- `core.user_ad_revenue.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -1893,7 +1931,7 @@ Ad revenue and impressions per user as the ad revenue sources report them, per U
 | `currency` |  | The ISO 4217 currency: USD. |  |
 | `project_id` |  | The ad unit's project from its applovin_max ad_unit binding; NULL when unbound or bound to several projects. |  |
 | `pulled_at` |  | When MIA pulled the row (UTC). |  |
-| `pull_id` |  | The pull the row comes from. |  |
+| `pull_id` |  | The newest complete pull that delivered this row (meta.pulls.pull_id). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 
 ## core.user_cv_schemas
 
@@ -1940,6 +1978,7 @@ RevenueCat Charts (optional C-01 stream), Adapty Analytics Export (optional C-02
 **Join recipes**
 
 - `core.vendor_charts.project_id = core.projects.project_id`
+- `core.vendor_charts.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -1980,4 +2019,4 @@ RevenueCat Charts (optional C-01 stream), Adapty Analytics Export (optional C-02
 | `vendor_computed` |  | Always true: the value is the provider's own computation (D-10). |  |
 | `project_id` |  | The project from the rc_project (RevenueCat), adapty_app (Adapty), superwall_app (Superwall) or mmp_app (Tenjin) binding. |  |
 | `pulled_at` |  | When MIA pulled the chart (UTC). |  |
-| `pull_id` |  | The pull the row comes from. |  |
+| `pull_id` |  | The newest complete pull that delivered this row (meta.pulls.pull_id). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |

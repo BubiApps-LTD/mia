@@ -1,6 +1,6 @@
 # MCP tools
 
-> Last updated: 2026-12-07 — P14.07 (catalog build state); 2026-12-07 — P14.06 (built-in ECB status); 2026-12-04 — P11.73 (source_query_ga4 publish wait); 2026-11-27 — P11.47 · Source: blueprint §11.5 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-12-08 — P14.23 (live_entity_get not built); 2026-12-07 — P14.07 (catalog build state); 2026-12-07 — P14.06 (built-in ECB status); 2026-12-04 — P11.73 (source_query_ga4 publish wait); 2026-11-27 — P11.47 · Source: blueprint §11.5 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 All data tools (except `catalog_*`) take a mandatory `project` field; its value is a project ID or (if permitted) `"portfolio"`. All tools have an `inputSchema` and an `outputSchema`. Structured content (`structuredContent`) and the text form of the same JSON are returned together. Annotations reflect actual behavior. ChatGPT treats a tool without `readOnlyHint` as a write; this hint is mandatory on read tools. Every result carries `provenance` first and `untrusted` second: the columns or fields that hold source or repo text (S-08, [untrusted data](server.md#untrusted-data)).
 
@@ -16,7 +16,7 @@ All data tools (except `catalog_*`) take a mandatory `project` field; its value 
 | `sql_page` | read | readOnly | Next page by `query_id` |
 | `sync_status` | read | readOnly | Per source or stream: last pulls, cursors, errors, gaps, backfill progress, publish state; with `job_ids`, the state and visibility of requested jobs (P11.47) |
 | `entity_history` | read | readOnly | Field change history of an ad entity (`hist.ad_entity_changes`) |
-| `live_entity_get` | read | readOnly, openWorld | Current entity state from the source API: campaign, ad set, ad, keyword. The result is also written to `hist`. |
+| `live_entity_get` | read | readOnly, openWorld | Current entity state from the source API: campaign, ad set, ad, keyword. The result is also written to `hist`. **Not built yet (TODO P9.18);** until then `actions_propose` reads the live state and `actions_get` shows it. |
 | `source_query_ga4` | read | readOnly, openWorld | Runs a GA4 runReport or runFunnelReport definition (quota-budgeted); the result is written to `core.ga4_report_rows`; optionally added to the schedule (built in P5.02, [below](#source_query_ga4-as-built-p502)) |
 | `repo_list` | read | readOnly | Repos connected to the project, last sync, default branch (built in P8.03, [below](#repo-tools-as-built-p803)) |
 | `repo_tree` | read | readOnly | Directory tree (path-filtered, depth-limited) |

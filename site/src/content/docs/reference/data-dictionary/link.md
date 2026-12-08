@@ -34,6 +34,7 @@ The install, reinstall, re-attribution and first-open events the sources report 
 - `link.acquisition_episodes.episode_id = link.attribution_claims.episode_id`
 - `link.acquisition_episodes.user_key = core.mmp_installs.appsflyer_id AND link.acquisition_episodes.account_id = core.mmp_installs.app_id AND link.acquisition_episodes.install_at = core.mmp_installs.installed_at`
 - `link.acquisition_episodes.user_key = link.user_identity.value_a AND link.acquisition_episodes.user_id_type = link.user_identity.id_type_a AND link.acquisition_episodes.account_id = link.user_identity.account_id`
+- `link.acquisition_episodes.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -62,7 +63,7 @@ The install, reinstall, re-attribution and first-open events the sources report 
 | `source_tz` |  | The time zone of source_date. |  |
 | `project_id` |  | The project from the source's own binding (mmp_app or the GA4 dataset binding). |  |
 | `pulled_at` |  | When MIA pulled the report the event comes from (UTC). |  |
-| `pull_id` |  | The pull the event comes from (the raw evidence). |  |
+| `pull_id` |  | The pull the event comes from (the raw evidence). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 
 ## link.attribution_claims
 
@@ -81,6 +82,7 @@ Attribution claims as each source reports them; a user can have several and MIA 
 - `link.attribution_claims.user_key = link.user_identity.value_a AND link.attribution_claims.user_id_type = link.user_identity.id_type_a AND link.attribution_claims.account_id = link.user_identity.account_id`
 - `link.attribution_claims.platform = core.ad_sets.platform AND link.attribution_claims.adset_id = core.ad_sets.adset_id`
 - `link.attribution_claims.platform = 'apple_ads' AND link.attribution_claims.keyword_id = core.asa_keywords.keyword_id AND link.attribution_claims.adset_id = core.asa_keywords.adgroup_id`
+- `link.attribution_claims.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -119,7 +121,7 @@ Attribution claims as each source reports them; a user can have several and MIA 
 | `claimed_at` |  | When the source recorded the claim (UTC): the first attribution attribute (RevenueCat), the attributed install (MMP) or the GA4 event. |  |
 | `project_id` |  | The project from the source's own binding (rc_project, mmp_app, GA4 dataset). |  |
 | `pulled_at` |  | When MIA pulled the data the claim comes from (UTC). |  |
-| `pull_id` |  | The pull the claim comes from (the raw evidence). |  |
+| `pull_id` |  | The pull the claim comes from (the raw evidence). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 
 ## link.campaign_app
 

@@ -9,6 +9,7 @@ sources: [apple_ads/keywords]
 join_recipes:
   - "core.asa_keywords.adgroup_id = core.ad_sets.adset_id AND core.ad_sets.platform = 'apple_ads'"
   - "core.asa_keywords.keyword_id = core.asa_search_terms_daily.keyword_id"
+  - "core.asa_keywords.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)"
 pitfalls:
   - text: A keyword of an ad group with the MAX_CONVERSIONS bid strategy keeps its bid, but Apple ignores keyword bids then (core.ad_sets.bid_strategy).
     columns: [bid]
@@ -30,4 +31,4 @@ columns:
   - {name: modified_at, type: "TIMESTAMP WITH TIME ZONE", source_field: modificationTime, description: "When Apple last modified the keyword (UTC)."}
   - {name: project_id, description: "The project of the keyword's campaign from link.campaign_app; NULL when unassigned."}
   - {name: pulled_at, description: When MIA pulled the snapshot (UTC).}
-  - {name: pull_id, description: The pull the snapshot came from.}
+  - {name: pull_id, description: "The pull the snapshot came from. If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as."}

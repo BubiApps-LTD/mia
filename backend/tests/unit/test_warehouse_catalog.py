@@ -32,6 +32,7 @@ from mia.warehouse import (
 )
 from mia.warehouse import catalog as catalog_module
 from mia.warehouse.builder import WarehouseBuilder
+from mia.warehouse.graph import models_dir
 from tests.unit.test_warehouse_builder import D1, D2, LAKE_MODEL, Clock, pull
 
 REPO = Path(__file__).resolve().parents[3]
@@ -137,25 +138,48 @@ def test_catalog_sources_name_declared_streams() -> None:
     one of MIA's own inputs the reader treats as state (P14.17): a source no connector pulls made provenance
     say 'no pull yet' for a table built on every generation (``connectors/capabilities``)."""
     from mia.connectors.pulls import shipped_connectors
-    from mia.mcp.reader import STATE_SOURCES
+    from mia.mcp.reader import DEMO_PREFIX, STATE_SOURCES
     from mia.warehouse.raw import declared_raw_schemas
 
     declared = {(c.spec.id, s.name) for c in shipped_connectors().values() for s in c.spec.streams}
     demo = {tuple(v.split("__", 1)) for v in declared_raw_schemas()}
+    # P14.23: a demo-only stream is named demo/<source>/<stream>, so no agent reads it as a connected source
     undeclared = sorted(
         f"{d.path}: {item}"
         for d in load_catalog(catalog_dir()).datasets.values()
         for item in d.sources
         if "/" in item
         and not item.startswith(STATE_SOURCES)
-        and tuple(item.split("/", 1)) not in declared | demo
+        and not (
+            item.startswith(DEMO_PREFIX) and tuple(item[len(DEMO_PREFIX) :].split("/", 1)) in demo - declared
+        )
+        and tuple(item.split("/", 1)) not in declared
     )
     assert undeclared == []
     gate = _catalog_check_module()
     assert set(gate.INTERNAL_SOURCES) == {p for p in STATE_SOURCES if p.endswith("/")}
+    assert gate.DEMO_PREFIX == DEMO_PREFIX
     assert {tuple(s.split("/", 1)) for s in gate.DEMO_STREAMS} <= demo - declared
     assert gate.source_problems(str(REPO)) == []
     assert gate.source_problems(str(REPO), extra_sources={"meta.capabilities": ["connectors2/x"]}) != []
+
+
+def test_catalog_sources_are_declared_streams() -> None:
+    """P14.23: the demo feed's streams are no connector's; without the demo/ prefix catalog:check refuses
+    them, and provenance still reads a demo/ entry as that stream's pulls."""
+    from mia.mcp.reader import Dataset
+
+    gate = _catalog_check_module()
+    bare = gate.source_problems(str(REPO), extra_sources={"core.x": ["app_store_connect/installs_daily"]})
+    assert [p for p in bare if "app_store_connect/installs_daily" in p] != []
+    assert (
+        gate.source_problems(str(REPO), extra_sources={"core.x": ["demo/app_store_connect/installs_daily"]})
+        == []
+    )
+    assert gate.source_problems(str(REPO), extra_sources={"core.x": ["demo/app_store_connect/sales"]}) != []
+    sources = ("demo/google_play/installs_daily", "ecb_fx/daily_rates")
+    entry = Dataset("core.x", "core", "", None, (), sources, (), (), None)
+    assert entry.streams == (("google_play", "installs_daily"), ("ecb_fx", "daily_rates"))
 
 
 def test_load_reads_attributes_and_s10_exposure_defaults(tmp_path: Path) -> None:
@@ -544,3 +568,89 @@ def test_every_shipped_pitfall_is_tagged_with_its_columns_or_always() -> None:
             unknown += [f"{name}.{t}" for t in tags if t != "*" and t not in columns]
     assert untagged == [], f"{len(untagged)} untagged pitfalls, e.g. {untagged[:5]}"
     assert unknown == []
+
+
+# --- P14.23: store install pitfalls match the data the connectors build ------------------------------------
+
+
+async def test_store_install_pitfalls_match_the_built_data(data_dir: Path) -> None:
+    """ZZ is Google Play's unknown-country code: App Store Analytics Reports drop lines below Apple's
+    threshold and never fold them into ZZ, so no store_installs_daily pitfall may attribute ZZ to App Store
+    Connect. The App Store rows set first_time_installs only on First-time download lines, the demo-only
+    streams are marked demo/, and vendor_charts tells an agent to select measures by measure_name (P14.23)."""
+    import tests.scenarios.test_scn_connect_source_fixture as scn
+    from mia.connectors.app_store_connect import AppStoreConnectConnector
+    from mia.connectors.app_store_connect import fake as asc_fake
+    from mia.connectors.base import make_client
+    from mia.connectors.google_play import GooglePlayConnector
+    from mia.connectors.google_play import fake as play_fake
+    from mia.state.projects import ProjectSnapshot
+    from tests._versions_oracle import rebuild_checked
+
+    writer = LakeWriter(data_dir / "lake", clock=scn.Clock())
+    key = asc_fake.docs_key()
+    asc_api = asc_fake.FakeAppStoreConnectApi(team=asc_fake.docs_sample(), public_key=key.public_key())
+    asc = AppStoreConnectConnector(asc_fake.docs_credential(key), transport=asc_api, now=lambda: scn.ASC_NOW)
+    await asc.pull_analytics_to_lake(make_client(asc.egress_domains, asc_api), writer, scn.MAGIC_WEATHER)
+    play_key = play_fake.docs_key()
+    developer = play_fake.docs_sample()
+    developer.put(  # Play's country file carries its unknown-country line as ZZ
+        f"stats/installs/installs_{scn.SKY_PKG}_202601_country.csv",
+        play_fake.utf16(play_fake.csv_text(play_fake.INSTALLS_COLUMNS, [
+            play_fake.installs_line("2026-01-05", scn.SKY_PKG, "GB", "3", "3"),
+            play_fake.installs_line("2026-01-05", scn.SKY_PKG, "ZZ", "2", "2"),
+        ])),
+    )  # fmt: skip
+    play_api = play_fake.FakeGooglePlayApi(developer=developer, public_key=play_key.public_key())
+    play = GooglePlayConnector(play_fake.docs_credential(play_key), now=lambda: scn.PLAY_NOW)
+    await play.pull_bucket_to_lake(make_client(play.egress_domains, play_api), writer)
+    snapshot = ProjectSnapshot(
+        projects=scn.RC_SNAPSHOT.projects,
+        connections=scn.ASC_SNAPSHOT.connections + scn.PLAY_SNAPSHOT.connections,
+        bindings=scn.ASC_SNAPSHOT.bindings + scn.PLAY_SNAPSHOT.bindings,
+    )
+    target = data_dir / "mia.duckdb"
+    catalog = load_catalog(catalog_dir())
+    rebuild_checked(data_dir / "lake", target, load_models(models_dir()), catalog, snapshot)
+    with duckdb.connect(str(target), read_only=True) as conn:
+        assert rows(conn, "SELECT source, count(*) FROM core.store_installs_daily GROUP BY 1 ORDER BY 1") == [
+            ("app_store_connect", 5),
+            ("google_play", 5),
+        ]
+        assert rows(conn, "SELECT DISTINCT source FROM core.store_installs_daily WHERE country = 'ZZ'") == [
+            ("google_play",)
+        ]
+        # App Store rows: each count is set only on its own download type's lines
+        assert rows(
+            conn,
+            "SELECT download_type, count(first_time_installs), count(redownloads) "
+            "FROM core.store_installs_daily"
+            " WHERE source = 'app_store_connect' GROUP BY 1 ORDER BY 1",
+        ) == [("First-time download", 4, 0), ("Redownload", 0, 1)]
+    for table in ("core.store_installs_daily", "hist.store_installs_daily_versions"):
+        pitfalls = catalog[table].pitfalls
+        zz = [p for p in pitfalls if "ZZ" in p]
+        assert zz, table
+        assert all("Google Play" in p and "folds" not in p for p in zz), zz
+        assert any("First-time download" in p and "Redownload" in p for p in pitfalls), table
+        assert any("core.store_sales" in p for p in pitfalls), table
+        assert any("line_number" in p and "demo" in p for p in pitfalls), table
+        assert all("day file" not in p for p in pitfalls), table
+        assert all(not s.startswith(("app_store_connect/installs_daily", "google_play/installs_daily"))
+                   for s in catalog[table].sources), table  # fmt: skip
+    for table in ("core.vendor_charts", "hist.vendor_charts_versions"):
+        assert any("measure_name" in p and "measure_index" in p for p in catalog[table].pitfalls), table
+
+
+def test_ga4_source_tz_explains_the_inverted_etc_gmt_sign() -> None:
+    """P14.23: GA4 states the property's zone verbatim (V-03), e.g. Etc/GMT-3, which is UTC+03:00 under the
+    POSIX sign rule; the catalog says so, so an agent never reads it as UTC-3."""
+    from mia.warehouse.raw_catalog import PROVENANCE
+
+    catalog = load_catalog(catalog_dir())
+    for table in ("core.ga4_report_rows", "hist.ga4_report_rows_versions"):
+        assert any("Etc/GMT" in p and "UTC+" in p for p in catalog[table].pitfalls), table
+        (tz,) = [c for c in catalog[table].columns if c.name == "source_tz"]
+        assert "Etc/GMT-3" in tz.description, table
+        assert "UTC+03:00" in tz.description, table
+    assert "UTC+03:00" in PROVENANCE["source_tz"]

@@ -10,6 +10,7 @@ sources: [adapty/paywall_visits, superwall/events]
 join_recipes:
   - "core.paywall_events.project_id = core.projects.project_id"
   - "core.paywall_events.user_key = core.revenue_events.user_key AND core.paywall_events.provider = core.revenue_events.provider AND core.paywall_events.account_id = core.revenue_events.account_id"
+  - "core.paywall_events.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)"
 pitfalls:
   - text: A row is one paywall shown, not one user; the same user sees a paywall many times.
     always: true
@@ -39,4 +40,4 @@ columns:
   - {name: installed_at, source_field: install_date, description: When Adapty first saw the app installed for the profile (UTC).}
   - {name: project_id, description: "The project from the adapty_app or superwall_app binding."}
   - {name: pulled_at, description: When MIA pulled the visit (UTC).}
-  - {name: pull_id, description: The pull the visit came from.}
+  - {name: pull_id, description: "The newest complete pull that delivered this row (meta.pulls.pull_id). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as."}

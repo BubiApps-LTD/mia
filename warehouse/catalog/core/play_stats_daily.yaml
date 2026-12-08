@@ -15,6 +15,7 @@ restatement_window: >-
 join_recipes:
   - "core.play_stats_daily.project_id = core.projects.project_id"
   - "core.play_stats_daily.store_app_ref = core.store_installs_daily.store_app_ref AND core.play_stats_daily.source = core.store_installs_daily.source AND core.play_stats_daily.source_date = core.store_installs_daily.source_date AND core.play_stats_daily.family = 'installs' AND core.play_stats_daily.breakdown = 'country' AND core.play_stats_daily.breakdown_value = core.store_installs_daily.country"
+  - "core.play_stats_daily.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)"
 pitfalls:
   - text: "Each breakdown restates the same app day split differently: never add rows of different breakdowns to each other. Use breakdown = 'overview' for app totals and filter one family and one breakdown before summing."
     always: true
@@ -62,4 +63,4 @@ columns:
   - {name: utm_campaign, source_field: UTM campaign, description: "The UTM campaign of a traffic_source line, when any (untrusted text)."}
   - {name: project_id, description: "The app's project from its store_app binding; NULL when unbound or bound to several projects."}
   - {name: pulled_at, description: "When MIA pulled the winning generation of the file (UTC)."}
-  - {name: pull_id, description: "The pull of the winning generation of the file."}
+  - {name: pull_id, description: "The pull of the winning generation of the file. If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as."}

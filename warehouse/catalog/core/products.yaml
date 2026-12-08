@@ -9,6 +9,7 @@ sources: [revenuecat/products]
 join_recipes:
   - "core.products.product_id = core.subscriptions.product_id AND core.products.account_id = core.subscriptions.account_id"
   - "core.products.store_product_id = core.revenue_events.product_id AND core.products.store = core.revenue_events.store"
+  - "core.products.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)"
 pitfalls:
   - text: RevenueCat does not report prices in its catalog; prices are in the store and transaction tables.
     always: true
@@ -31,4 +32,4 @@ columns:
   - {name: created_at, source_field: product.created_at, description: "When the product was created in RevenueCat (UTC)."}
   - {name: project_id, description: "The project from the RevenueCat project's rc_project binding."}
   - {name: pulled_at, description: "When MIA pulled the scan the row comes from (UTC)."}
-  - {name: pull_id, description: "The pull the row comes from."}
+  - {name: pull_id, description: "The newest complete pull that delivered this row (meta.pulls.pull_id). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as."}

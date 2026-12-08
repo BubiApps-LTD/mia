@@ -13,6 +13,7 @@ join_recipes:
   - "core.transactions.store_transaction_id = link.transaction_xref.store_transaction_id AND core.transactions.account_id = link.transaction_xref.account_id"
   - "core.transactions.rc_original_app_user_id = core.customers.user_key AND core.transactions.account_id = core.customers.account_id"
   - "core.transactions.rc_last_seen_app_user_id_alias = core.customers.user_key AND core.transactions.account_id = core.customers.account_id (rest rows: the customer whose read holds the transaction)"
+  - "core.transactions.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)"
 pitfalls:
   - text: A transaction is a mutable observation; after a refund price and price_usd are 0 and purchase_price keeps the amount paid.
     columns: [price, purchase_price, price_usd, purchase_price_usd]
@@ -87,4 +88,4 @@ columns:
   - {name: source_tz, description: "Time zone of source_date: UTC."}
   - {name: project_id, description: "The project from the RevenueCat project's rc_project binding."}
   - {name: pulled_at, description: "When MIA pulled the observation (UTC)."}
-  - {name: pull_id, description: "The pull the observation comes from."}
+  - {name: pull_id, description: "The newest complete pull that delivered this row (meta.pulls.pull_id). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as."}

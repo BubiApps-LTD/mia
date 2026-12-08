@@ -74,7 +74,10 @@ PROVENANCE: Final[Mapping[str, str]] = {
         " replace_scope or keyed_upsert stream, that of the winning pull."
     ),
     "source_date": "The day the row belongs to, in source_tz (the source's own calendar day).",
-    "source_tz": "The IANA time zone of source_date, as the source reports its days.",
+    "source_tz": (
+        "The IANA time zone of source_date, as the source reports its days; Etc/GMT+N and Etc/GMT-N zones "
+        "have the inverted POSIX sign (Etc/GMT-3 is UTC+03:00)."
+    ),
     "object_name": "The report file (Cloud Storage object name) the line was read from.",
     "report_month": "The report month of the file, YYYY-MM (a cumulative file: the line's own month).",
     "package_name": (

@@ -26,6 +26,7 @@ join_recipes:
   AND hist.mmp_installs_versions.conversion_type = core.mmp_installs.conversion_type
 - 'The state at instant T: hist.mmp_installs_versions.valid_from <= T AND hist.mmp_installs_versions.valid_to >
   T'
+- "hist.mmp_installs_versions.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)"
 pitfalls:
 - text: Every pull of a unit is here; never add versions of one key to each other, pick one instant or one pull_id.
   always: true
@@ -184,8 +185,7 @@ columns:
 - name: pulled_at
   description: When MIA pulled this version (UTC).
 - name: pull_id
-  description: The pull this version came from (an unchanged re-pull is its own version with the rows of the pull
-    it repeats).
+  description: "The pull this version came from (an unchanged re-pull is its own version with the rows of the pull it repeats). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as."
 - name: valid_from
   description: 'When this version became the one core shows (UTC): the pulled_at at which it won its unit; NULL
     for a version that never was in core (a stale out-of-order download or a copy core does not keep).'

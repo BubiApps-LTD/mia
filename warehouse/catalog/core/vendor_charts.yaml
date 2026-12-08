@@ -11,6 +11,7 @@ keys: [provider, account_id, chart_name, source_date, measure_name, segment_dime
 sources: [revenuecat/charts, adapty/analytics, superwall/hourly_summary, tenjin/cohort_daily]
 join_recipes:
   - "core.vendor_charts.project_id = core.projects.project_id"
+  - "core.vendor_charts.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)"
 pitfalls:
   - columns: [value]
     text: The values are the provider's own calculations with its definitions; they do not equal sums over core.transactions or core.revenue_events.
@@ -57,4 +58,4 @@ columns:
   - {name: vendor_computed, description: "Always true: the value is the provider's own computation (D-10)."}
   - {name: project_id, description: "The project from the rc_project (RevenueCat), adapty_app (Adapty), superwall_app (Superwall) or mmp_app (Tenjin) binding."}
   - {name: pulled_at, description: "When MIA pulled the chart (UTC)."}
-  - {name: pull_id, description: "The pull the row comes from."}
+  - {name: pull_id, description: "The newest complete pull that delivered this row (meta.pulls.pull_id). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as."}

@@ -119,6 +119,9 @@ APP_SELECTORS: Final = ("store_app", "mmp_app")
 PUBLIC_SOURCES: Final = frozenset({"ecb_fx"})
 """Public reference sources (the ECB rates of ``core.fx_rates``, a ``GLOBAL_RELATIONS`` table): no account
 and no project data, so every scope sees their freshness (U-03; found by ``eval_agent_pack``, P11.02)."""
+DEMO_PREFIX: Final = "demo/"
+"""``demo/<source>/<stream>``: a stream only the demo feed writes, no connector (P14.23). Provenance still
+reads its pulls, so a demo generation shows them; the prefix tells an agent no connected source fills it."""
 STATE_SOURCES: Final = ("state/", "lake/", "warehouse/", "connectors/", "core.", "link.", "meta.", "hist.")
 """``sources`` entries that name MIA's own inputs rather than a pulled ``<source>/<stream>``
 (``connectors/...``: the shipped connector declarations, read on every build, P14.17). catalog:check
@@ -290,7 +293,7 @@ class Dataset:
         for item in self.sources:
             if item.startswith(STATE_SOURCES) or "/" not in item:
                 continue
-            source, _, stream = item.partition("/")
+            source, _, stream = item.removeprefix(DEMO_PREFIX).partition("/")
             out.append((source, stream))
         return tuple(out)
 

@@ -4,7 +4,7 @@ description: >-
   The demo install's synthetic RevenueCat lifecycle events (purchases, renewals, refunds) with a signed price. No connector writes this stream: it is empty for a real RevenueCat connection.
 grain: one row per pull and event
 keys: [account_id, pull_id, event_id]
-sources: [revenuecat/events]
+sources: [demo/revenuecat/events]
 pitfalls:
   - text: "Demo data only; a real RevenueCat connection never writes it."
     always: true

@@ -20,6 +20,7 @@ join_recipes:
   - "link.attribution_claims.user_key = link.user_identity.value_a AND link.attribution_claims.user_id_type = link.user_identity.id_type_a AND link.attribution_claims.account_id = link.user_identity.account_id"
   - "link.attribution_claims.platform = core.ad_sets.platform AND link.attribution_claims.adset_id = core.ad_sets.adset_id"
   - "link.attribution_claims.platform = 'apple_ads' AND link.attribution_claims.keyword_id = core.asa_keywords.keyword_id AND link.attribution_claims.adset_id = core.asa_keywords.adgroup_id"
+  - "link.attribution_claims.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)"
 pitfalls:
   - text: A claim is what one source says; another source may claim the same user (or episode) for another campaign. Count users or episodes, not claims.
     always: true
@@ -59,4 +60,4 @@ columns:
   - {name: claimed_at, description: "When the source recorded the claim (UTC): the first attribution attribute (RevenueCat), the attributed install (MMP) or the GA4 event."}
   - {name: project_id, description: "The project from the source's own binding (rc_project, mmp_app, GA4 dataset)."}
   - {name: pulled_at, description: "When MIA pulled the data the claim comes from (UTC)."}
-  - {name: pull_id, description: "The pull the claim comes from (the raw evidence)."}
+  - {name: pull_id, description: "The pull the claim comes from (the raw evidence). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as."}

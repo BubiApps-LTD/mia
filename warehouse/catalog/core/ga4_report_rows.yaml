@@ -16,6 +16,7 @@ restatement_window: >-
 join_recipes:
   - "core.ga4_report_rows.report_def_id = meta.ga4_report_defs.report_def_id"
   - "core.ga4_report_rows.project_id = core.projects.project_id"
+  - "core.ga4_report_rows.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)"
 pitfalls:
   - columns: [report_def_id, metric]
     text: Filter by report_def_id first; the same metric (activeUsers, newUsers) appears in several reports with different dimensions and must never be added across reports.
@@ -25,6 +26,8 @@ pitfalls:
     text: "A row with thresholded = true may miss users GA4 withheld for privacy; sampled = true means GA4 read only samples_read_count of sampling_space_size events; other_row_loss = true means GA4 folded rows into an (other) row (other_row = true)."
   - columns: [source_date, source_tz]
     text: Days are the GA4 property's time zone (source_tz), not UTC.
+  - columns: [source_tz]
+    text: "source_tz is the IANA name the source states; Etc/GMT+N and Etc/GMT-N zones have the inverted POSIX sign (Etc/GMT-3 is UTC+03:00)."
   - columns: [currency]
     text: totalRevenue and totalAdRevenue are in the property's currency (currency); MIA converts nothing.
   - columns: [cohort_nth_day]
@@ -41,7 +44,7 @@ columns:
   - {name: range_start, description: "First day of the answered date range of an agent report (agent_*); NULL for the default reports.", source_field: dateRanges.startDate}
   - {name: range_end, description: "Last day of the answered date range of an agent report (agent_*); NULL for the default reports.", source_field: dateRanges.endDate}
   - {name: source_date, source_field: date, description: "The GA4 day of the row in the property's time zone; for cohort_daily the cohort's first-session day; for an agent row without a date dimension the range's last day."}
-  - {name: source_tz, source_field: metadata.timeZone, description: "The property's IANA time zone GA4 reported with the answer."}
+  - {name: source_tz, source_field: metadata.timeZone, description: "The property's IANA time zone GA4 reported with the answer (metadata.timeZone, verbatim); Etc/GMT-3 is UTC+03:00 (inverted POSIX sign)."}
   - {name: cohort_nth_day, source_field: cohortNthDay, description: "Day offset from the cohort's first-session day (0..30); NULL outside cohort_daily.", unit: days}
   - {name: dimensions, source_field: dimensionValues, description: "The row's other dimension values as a JSON object keyed by GA4 dimension name, e.g. {\"countryId\":\"TR\",\"platform\":\"Android\"}."}
   - {name: metric, source_field: metricHeaders.name, description: "GA4's metric name, e.g. activeUsers, newUsers, eventCount, totalRevenue or cohortActiveUsers."}
@@ -57,4 +60,4 @@ columns:
   - {name: vendor_computed, description: "Always true: every value is GA4's own aggregate (D-10)."}
   - {name: project_id, description: "The property's project from its ga4_property binding; NULL when unbound or bound to several projects."}
   - {name: pulled_at, description: "When MIA pulled the row (UTC)."}
-  - {name: pull_id, description: "The pull the row comes from."}
+  - {name: pull_id, description: "The newest complete pull that delivered this row (meta.pulls.pull_id). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as."}

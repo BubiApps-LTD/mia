@@ -9,6 +9,7 @@ sources: [google_ads/conversions_daily, meta_ads/conversions_daily]
 join_recipes:
   - "core.ad_conversions_daily.platform = 'google_ads' AND core.ad_conversions_daily.account_id = core.conversion_actions.account_id AND core.ad_conversions_daily.action_type = core.conversion_actions.conversion_action_id"
   - "core.ad_conversions_daily.platform = core.ad_campaigns.platform AND core.ad_conversions_daily.campaign_id = core.ad_campaigns.campaign_id"
+  - "core.ad_conversions_daily.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)"
 pitfalls:
   - columns: [measurement_product, value_count, value_amount]
     text: Measurement products describe the same conversions in different ways; never add rows of different products.
@@ -35,4 +36,4 @@ columns:
   - {name: project_id, description: "The campaign's project from link.campaign_app; NULL when unassigned."}
   - {name: source_revision, description: The source revision of the winning pull.}
   - {name: pulled_at, description: When MIA pulled the row (UTC).}
-  - {name: pull_id, description: The pull the row came from.}
+  - {name: pull_id, description: "The newest complete pull that delivered this row (meta.pulls.pull_id). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as."}

@@ -12,6 +12,7 @@ restatement_window: >-
 join_recipes:
   - "core.asa_search_term_popularity.search_term = core.asa_keywords.text"
   - "core.asa_search_term_popularity.search_term = core.asa_impression_share.search_term AND core.asa_search_term_popularity.country = core.asa_impression_share.country"
+  - "core.asa_search_term_popularity.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)"
 pitfalls:
   - text: Every value is Apple's own computation (vendor_computed); popularity_1_5 and popularity_1_100 are two scales of the same popularity, not two measurements.
     columns: [popularity_1_5, popularity_1_100, vendor_computed]
@@ -35,4 +36,4 @@ columns:
   - {name: popularity_1_100, source_field: searchPopularity1to100, additivity: not_additive, vendor_computed: true, description: "Apple's search popularity on a 1-100 scale."}
   - {name: vendor_computed, description: "Always true: every value is Apple's own computation (D-10)."}
   - {name: pulled_at, description: When MIA pulled the row (UTC).}
-  - {name: pull_id, description: The pull the row came from.}
+  - {name: pull_id, description: "The newest complete pull that delivered this row (meta.pulls.pull_id). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as."}

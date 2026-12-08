@@ -14,6 +14,7 @@ restatement_window: >-
 join_recipes:
   - "core.store_engagement_daily.project_id = core.projects.project_id"
   - "core.store_engagement_daily.store_app_ref = core.store_installs_daily.store_app_ref AND core.store_engagement_daily.source = core.store_installs_daily.source AND core.store_engagement_daily.source_date = core.store_installs_daily.source_date"
+  - "core.store_engagement_daily.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)"
 pitfalls:
   - text: Apple omits lines below its 5-user privacy threshold and adds noise to the counts (privacy_note); a sum over lines is a lower bound, not Apple's total.
     columns: [counts, unique_counts, privacy_note]
@@ -45,4 +46,4 @@ columns:
   - {name: privacy_note, description: "Apple's privacy threshold and noise caveat for the line (V-05)."}
   - {name: project_id, description: "The app's project from its store_app binding; NULL when unbound or bound to several projects."}
   - {name: pulled_at, description: When MIA pulled the instance (UTC).}
-  - {name: pull_id, description: The pull the row came from.}
+  - {name: pull_id, description: "The newest complete pull that delivered this row (meta.pulls.pull_id). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as."}

@@ -14,6 +14,7 @@ join_recipes:
   - "core.ad_apple_attribution_daily.source_kind = 'ad_network' AND core.ad_apple_attribution_daily.source = core.ad_campaigns.platform AND core.ad_apple_attribution_daily.campaign_id = core.ad_campaigns.campaign_id"
   - "core.ad_apple_attribution_daily.source_kind = 'mmp' AND core.ad_apple_attribution_daily.app_id = core.project_bindings.selector_value AND core.project_bindings.selector_type = 'mmp_app'"
   - "core.ad_apple_attribution_daily.fine_value = hist.conversion_value_schemas.fine_value AND hist.conversion_value_schemas.postback_window = 1 AND core.ad_apple_attribution_daily.postback_sequence = 0 AND hist.conversion_value_schemas.valid_from <= <the day's start in UTC> AND hist.conversion_value_schemas.valid_to > <the day's start in UTC>"
+  - "core.ad_apple_attribution_daily.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)"
 pitfalls:
   - columns: [source, report, value_count]
     text: "Sources overlap: an ad network and an MMP report the same postbacks, and two MMPs of one app claim the same installs. Never add rows of different sources, or of different reports of one source (Tenjin's skan_ad_network, sk_ad_network and skan_apple describe the same postbacks; Adjust's skad rows and upload lines too); compare them side by side."
@@ -68,4 +69,4 @@ columns:
   - {name: value_count, type: "DECIMAL(38,9)", additivity: "overlaps_with:source", description: "The count the source reports for this postback group and measure; 1 for an Adjust postback line."}
   - {name: project_id, description: "The project: ad network campaigns from link.campaign_app, MMP apps from the mmp_app binding; NULL when unassigned."}
   - {name: pulled_at, description: When MIA pulled the winning rows (UTC).}
-  - {name: pull_id, description: The pull the row came from.}
+  - {name: pull_id, description: "The newest complete pull that delivered this row (meta.pulls.pull_id). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as."}

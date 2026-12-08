@@ -8,6 +8,7 @@ keys: [source_date, base, quote]
 sources: [ecb_fx/daily_rates]
 join_recipes:
   - "core.fx_rates.source_date = <fact>.source_date AND core.fx_rates.quote = <fact>.currency (base is always EUR)"
+  - "core.fx_rates.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)"
 pitfalls:
   - text: Weekends and TARGET holidays have no row; pick the rate of the last earlier business day yourself.
     always: true
@@ -22,4 +23,4 @@ columns:
   - {name: quote, description: ISO 4217 code of the quoted currency.}
   - {name: rate, type: "DECIMAL(38,9)", additivity: not_additive, vendor_computed: true, description: "Units of quote for one unit of base, exactly as the ECB published it."}
   - {name: pulled_at, description: When MIA pulled the rate (UTC).}
-  - {name: pull_id, description: The pull the rate came from.}
+  - {name: pull_id, description: "The newest complete pull that delivered this row (meta.pulls.pull_id). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as."}

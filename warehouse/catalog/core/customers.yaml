@@ -11,6 +11,7 @@ join_recipes:
   - "core.customers.user_key = core.subscriptions.user_key AND core.customers.account_id = core.subscriptions.account_id"
   - "core.customers.user_key = core.revenue_events.user_key AND core.customers.account_id = core.revenue_events.account_id"
   - "core.customers.user_key = link.attribution_claims.user_key AND core.customers.account_id = link.attribution_claims.account_id"
+  - "core.customers.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)"
 pitfalls:
   - text: The state is that of the last complete nightly scan; a customer created since then is not here yet.
     always: true
@@ -30,4 +31,4 @@ columns:
   - {name: last_seen_platform_version, source_field: customer.last_seen_platform_version, description: "The operating system version the customer was last seen on."}
   - {name: project_id, description: "The project from the RevenueCat project's rc_project binding."}
   - {name: pulled_at, description: "When MIA pulled the scan the row comes from (UTC)."}
-  - {name: pull_id, description: "The pull the row comes from."}
+  - {name: pull_id, description: "The newest complete pull that delivered this row (meta.pulls.pull_id). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as."}

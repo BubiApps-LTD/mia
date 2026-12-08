@@ -13,8 +13,8 @@ keys:
 - line_number
 - pull_id
 sources:
-- app_store_connect/installs_daily
-- google_play/installs_daily
+- demo/app_store_connect/installs_daily
+- demo/google_play/installs_daily
 - app_store_connect/analytics_downloads_daily
 - google_play/stats_installs
 join_recipes:
@@ -24,11 +24,12 @@ join_recipes:
   = core.store_installs_daily.country AND hist.store_installs_daily_versions.line_number = core.store_installs_daily.line_number
 - 'The state at instant T: hist.store_installs_daily_versions.valid_from <= T AND hist.store_installs_daily_versions.valid_to
   > T'
+- "hist.store_installs_daily_versions.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)"
 pitfalls:
 - text: Every pull of a unit is here; never add versions of one key to each other, pick one instant or one pull_id.
   always: true
 - columns: [country]
-  text: App Store Connect folds countries below its privacy threshold into country ZZ; per-country rows do not show them.
+  text: Country ZZ is Google Play's unknown-country code; App Store Analytics Reports lines below Apple's threshold are dropped, not folded into ZZ.
 - columns: [first_time_installs, redownloads, install_events]
   text: first_time_installs excludes reinstalls; redownloads (App Store) and install_events (Google Play, reinstalls included)
     are different counts and are not added to it.
@@ -47,6 +48,12 @@ pitfalls:
 - columns: [page_type, source_type]
   text: Neither store reports downloads per custom product page or custom store listing to MIA, and neither has product
     page experiment results (SP-16).
+- columns: [first_time_installs, redownloads, download_type]
+  text: "App Store rows: first_time_installs is set only on download_type 'First-time download' lines and redownloads only on 'Redownload' lines, so summing either column needs no extra filter."
+- columns: [line_number]
+  text: "Rows with line_number NULL come only from the demo feed (sources demo/...); a connected store always sets it."
+- columns: [first_time_installs, redownloads]
+  text: "Apple Sales report units are in core.store_sales (Pacific days) and differ from these Analytics Reports counts; do not mix the two."
 - text: A version with NULL valid_from never was in core.
   columns: [valid_from]
 - text: The rows with valid_to = infinity are exactly core.store_installs_daily.
@@ -65,7 +72,7 @@ columns:
   description: The day the store reports.
 - name: source_tz
   description: Time zone of source_date for Analytics Reports and Google Play bucket lines (UTC as MIA reads the
-    stores' days until the live check, SP-06, P4.14); NULL for day files.
+    stores' days until the live check, SP-06, P4.14); NULL on demo-feed rows.
 - name: country
   description: ISO 3166 alpha-2 country code; ZZ for counts the store does not attribute to a country.
 - name: first_time_installs
@@ -79,7 +86,7 @@ columns:
   description: Google Play install events, reinstalls included; NULL on the App Store.
 - name: download_type
   source_field: Download Type
-  description: Analytics Reports download type (First-time download or Redownload); NULL for day files.
+  description: Analytics Reports download type (First-time download or Redownload); NULL on demo-feed rows.
 - name: app_version
   source_field: App Version
   description: App version of the line, when reported.
@@ -100,20 +107,18 @@ columns:
   description: The App Store page type of the download, when reported.
 - name: line_number
   description: Line number in the Analytics Reports instance (segments in order) or in the Google Play bucket file;
-    NULL for day files.
+    NULL on demo-feed rows.
 - name: processing_date
   source_field: processingDate
-  description: processingDate of the Analytics Reports instance the line comes from (its revision); NULL for day
-    files.
+  description: processingDate of the Analytics Reports instance the line comes from (its revision); NULL on demo-feed rows.
 - name: privacy_note
-  description: Apple's privacy threshold and noise caveat of Analytics Reports lines (V-05); NULL for day files.
+  description: Apple's privacy threshold and noise caveat of Analytics Reports lines (V-05); NULL on demo-feed rows.
 - name: project_id
   description: The app's project from its store_app binding; NULL when unbound or bound to several projects.
 - name: pulled_at
   description: When MIA pulled this version (UTC).
 - name: pull_id
-  description: The pull this version came from (an unchanged re-pull is its own version with the rows of the pull
-    it repeats).
+  description: "The pull this version came from (an unchanged re-pull is its own version with the rows of the pull it repeats). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as."
 - name: valid_from
   description: 'When this version became the one core shows (UTC): the pulled_at at which it won its unit; NULL
     for a version that never was in core (a stale out-of-order download or a copy core does not keep).'

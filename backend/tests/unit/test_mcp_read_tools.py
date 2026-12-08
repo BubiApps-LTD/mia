@@ -896,7 +896,7 @@ async def test_catalog_list_has_rows_follows_the_selected_project_only(site: dic
 # --- P14.22: caveats per referenced column, not-additive sums, the statement's own LIMIT --------------------
 
 INSTALLS = "core.store_installs_daily"
-ZZ_PITFALL = "privacy threshold into country ZZ"
+ZZ_PITFALL = "Country ZZ is Google Play's unknown-country code"  # P14.23: ZZ was wrongly attributed to Apple
 REINSTALLS_PITFALL = "first_time_installs excludes reinstalls"
 APP_REF_PITFALL = "store_app_ref is the Adam ID"
 
@@ -917,19 +917,20 @@ async def test_footer_quotes_only_caveats_for_referenced_columns(site: dict[str,
         ],
     )
     caveats = ok(counted)["provenance"]["caveats"]
-    assert len(caveats) == 7  # structuredContent keeps every caveat (U-03)
+    # P14.23 added three store_installs_daily pitfalls; structuredContent keeps every caveat (U-03)
+    assert len(caveats) == 10
     assert all(c["id"] and c["untrusted"] is False for c in caveats)
     body = text(counted)
     for needle in (ZZ_PITFALL, REINSTALLS_PITFALL, APP_REF_PITFALL):
         assert needle not in body
-    assert f"{INSTALLS}: 7 more caveats (structuredContent, catalog_describe)" in body
+    assert f"{INSTALLS}: 10 more caveats (structuredContent, catalog_describe)" in body
     assert "source text, untrusted" not in body
     body = text(picked)
     assert ZZ_PITFALL in body
     assert REINSTALLS_PITFALL in body
     assert APP_REF_PITFALL not in body
     assert "catalog notes (MIA):" in body
-    assert len(ok(picked)["provenance"]["caveats"]) == 7
+    assert len(ok(picked)["provenance"]["caveats"]) == 10
 
 
 async def test_sum_over_not_additive_column_warns(site: dict[str, str]) -> None:
@@ -1003,3 +1004,38 @@ async def test_pilot_queries_quote_every_always_caveat_within_the_budget(
         if caveat["always"]:
             quoted = " ".join(caveat["text"].split())
             assert quoted[:200] in body, caveat["id"]
+
+
+REVENUE_FX_SQL = (
+    "select t.store, t.country, t.currency, f.rate, sum(t.price) as revenue, sum(t.price_usd) as revenue_usd"
+    " from core.transactions t left join core.fx_rates f"
+    " on f.quote = t.currency and f.source_date = t.source_date"
+    " where t.environment = 'production' and t.refunded_at is null group by 1, 2, 3, 4"
+)
+
+
+async def test_revenue_fx_join_quotes_every_relevant_caveat_within_the_budget(site: dict[str, str]) -> None:
+    """P14.23: the revenue path the instructions teach (core.transactions joined to core.fx_rates) quotes
+    every relevant catalog note (table-wide ones and those tagged with a referenced column) in the text form;
+    none is folded into '+N more', and the text stays inside the default token budget."""
+    page = await call(site, "all", "sql_query", project=PUZZLE, sql=REVENUE_FX_SQL)
+    body = text(page)
+    assert tokens(body) <= DEFAULT_BUDGET
+    assert "more in structuredContent" not in body
+    referenced = {
+        "price",
+        "price_usd",
+        "store",
+        "country",
+        "currency",
+        "rate",
+        "quote",
+        "source_date",
+        "environment",
+        "refunded_at",
+    }
+    relevant = [c for c in ok(page)["provenance"]["caveats"] if c["always"] or set(c["columns"]) & referenced]
+    assert len(relevant) > 10
+    for caveat in relevant:
+        quoted = " ".join(caveat["text"].split())
+        assert quoted[:200] in body, caveat["id"]

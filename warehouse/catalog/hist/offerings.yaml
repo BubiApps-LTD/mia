@@ -10,6 +10,7 @@ sources: [revenuecat/offerings]
 join_recipes:
   - "hist.offerings.account_id = core.products.account_id AND hist.offerings.product_id = core.products.product_id"
   - "hist.offerings.offering_lookup_key = core.subscriptions.presented_offering_id AND hist.offerings.valid_from <= <instant> AND hist.offerings.valid_to > <instant>"
+  - "hist.offerings.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)"
 pitfalls:
   - text: "Empty for a project whose v2 key lacks project_configuration:offerings:read or project_configuration:packages:read (the stream is optional)."
     always: true
@@ -41,4 +42,4 @@ columns:
   - {name: valid_to, description: "When MIA first saw a different version or none (UTC); infinity while current."}
   - {name: project_id, description: "The project from the rc_project binding; NULL when unassigned."}
   - {name: pulled_at, description: "The pulled_at of the snapshot that first showed this version (equals valid_from)."}
-  - {name: pull_id, description: "The snapshot pull that first showed this version."}
+  - {name: pull_id, description: "The snapshot pull that first showed this version. If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as."}

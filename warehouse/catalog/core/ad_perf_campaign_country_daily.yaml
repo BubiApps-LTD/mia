@@ -11,6 +11,7 @@ join_recipes:
   - "core.ad_perf_campaign_country_daily.platform = core.ad_campaigns.platform AND core.ad_perf_campaign_country_daily.campaign_id = core.ad_campaigns.campaign_id"
   - "core.ad_perf_campaign_country_daily.platform = link.campaign_app.platform AND core.ad_perf_campaign_country_daily.campaign_id = link.campaign_app.campaign_id"
   - "core.ad_perf_campaign_country_daily.source_date = core.fx_rates.source_date AND core.ad_perf_campaign_country_daily.currency = core.fx_rates.quote"
+  - "core.ad_perf_campaign_country_daily.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)"
 pitfalls:
   - columns: [source_date, source_tz]
     text: source_date is the day in the ad account's time zone (source_tz), which differs between accounts and from store days.
@@ -43,4 +44,4 @@ columns:
   - {name: project_id, description: "The campaign's project from link.campaign_app; NULL when unassigned."}
   - {name: source_revision, description: The source revision of the winning pull.}
   - {name: pulled_at, description: When MIA pulled the row (UTC).}
-  - {name: pull_id, description: The pull the row came from.}
+  - {name: pull_id, description: "The newest complete pull that delivered this row (meta.pulls.pull_id). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as."}

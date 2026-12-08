@@ -10,8 +10,9 @@ is the full form for ``structuredContent`` and always lists every caveat with it
 
 ``Provenance.footer`` is the text form of the caveats (P14.22, ADR-0035). The server is stateless, so it
 cannot remember what a session already saw; instead the footer is targeted and deterministic: when the
-columns a query references are known (``referenced``), it quotes only the caveats marked ``always`` and those
-tagged with a referenced column, then one ``<table>: N more caveats`` line per table for the rest. MIA's own
+columns a query references are known (``referenced``), it quotes all caveats marked ``always`` and all those
+tagged with a referenced column (no count cap, P14.23), then one ``<table>: N more caveats`` line per
+table for the rest. MIA's own
 catalog notes are headed ``catalog notes (MIA)``; only source text is headed ``source text, untrusted``
 (S-08), and both are quoted, never executed.
 """
@@ -28,7 +29,9 @@ SHORT_TABLES: Final = 8
 CAVEAT_CHARS: Final = 300
 """A caveat text longer than this is cut in the text footer (the full text stays in ``structuredContent``)."""
 FOOTER_CAVEATS: Final = 10
-"""Caveats of one kind quoted in the text footer; the rest are counted."""
+"""Caveats of one kind quoted in an untargeted text footer (columns unknown); the rest are counted. A targeted
+footer quotes every relevant caveat: the revenue join core.transactions with core.fx_rates has more than ten,
+and folding any of them hid a warning from the agent (P14.23)."""
 MORE_WHERE: Final = "(structuredContent, catalog_describe)"
 """Where the caveats the text footer does not quote are (P14.22)."""
 
@@ -130,6 +133,7 @@ class Provenance:
     def footer(self) -> str:
         """The caveats as a text footer: MIA's catalog notes, then source text, then the counted rest."""
         mask = self.quoted or (True,) * len(self.caveats)
+        cap = FOOTER_CAVEATS if self.quoted is None else len(self.caveats)
         shown = [c for c, q in zip(self.caveats, mask, strict=True) if q]
         lines: list[str] = []
         for heading, untrusted in (
@@ -139,9 +143,9 @@ class Provenance:
             group = [c for c in shown if c.untrusted is untrusted]
             if group:
                 lines.append(heading)
-                lines += [f"- {escape(c.source)}: {_quote_text(c.text)}" for c in group[:FOOTER_CAVEATS]]
-                if len(group) > FOOTER_CAVEATS:
-                    lines.append(f"- +{len(group) - FOOTER_CAVEATS} more in structuredContent")
+                lines += [f"- {escape(c.source)}: {_quote_text(c.text)}" for c in group[:cap]]
+                if len(group) > cap:
+                    lines.append(f"- +{len(group) - cap} more in structuredContent")
         lines += [
             f"{escape(table)}: {n} more caveat{'' if n == 1 else 's'} {MORE_WHERE}" for table, n in self.more
         ]

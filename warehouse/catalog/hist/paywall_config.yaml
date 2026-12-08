@@ -11,6 +11,7 @@ sources: [superwall/paywall_configs, adapty/paywall_configs]
 join_recipes:
   - "hist.paywall_config.provider = core.paywall_events.provider AND hist.paywall_config.account_id = core.paywall_events.account_id AND hist.paywall_config.placement_id = core.paywall_events.placement_id AND hist.paywall_config.valid_from <= core.paywall_events.occurred_at AND hist.paywall_config.valid_to > core.paywall_events.occurred_at"
   - "hist.paywall_config.provider = 'adapty' AND hist.paywall_config.provider = core.paywall_events.provider AND hist.paywall_config.account_id = core.paywall_events.account_id AND hist.paywall_config.paywall_name = core.paywall_events.paywall_name AND hist.paywall_config.valid_from <= core.paywall_events.occurred_at AND hist.paywall_config.valid_to > core.paywall_events.occurred_at"
+  - "hist.paywall_config.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)"
 pitfalls:
   - text: "Empty for a Superwall application whose key lacks campaigns:read or paywalls:read, and for an Adapty app without the secret key (both streams are optional)."
     always: true
@@ -39,4 +40,4 @@ columns:
   - {name: valid_to, description: "When MIA first saw a different version or none (UTC); infinity while current."}
   - {name: project_id, description: "The project from the superwall_app or adapty_app binding; NULL when unassigned."}
   - {name: pulled_at, description: "The pulled_at of the snapshot that first showed this version (equals valid_from)."}
-  - {name: pull_id, description: "The snapshot pull that first showed this version."}
+  - {name: pull_id, description: "The snapshot pull that first showed this version. If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as."}

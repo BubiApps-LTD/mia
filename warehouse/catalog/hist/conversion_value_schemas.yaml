@@ -14,6 +14,7 @@ join_recipes:
   - "hist.conversion_value_schemas.source = 'appsflyer' AND hist.conversion_value_schemas.app_id = core.ad_apple_attribution_daily.app_id AND core.ad_apple_attribution_daily.source = 'appsflyer'"
   - "hist.conversion_value_schemas.source = 'user' AND hist.conversion_value_schemas.app_id = core.apps.app_id"
   - "hist.conversion_value_schemas.fine_value = core.ad_apple_attribution_daily.fine_value AND hist.conversion_value_schemas.postback_window = 1 AND core.ad_apple_attribution_daily.postback_sequence = 0 AND hist.conversion_value_schemas.valid_from <= <the day's start in UTC> AND hist.conversion_value_schemas.valid_to > <the day's start in UTC>"
+  - "hist.conversion_value_schemas.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)"
 pitfalls:
   - text: "Sources overlap: an app may have a GA4, an AppsFlyer and a user-entered schema; only the one that sets the app's values applies, and the user knows which. Never mix versions of different sources."
     always: true
@@ -52,4 +53,4 @@ columns:
   - {name: source_fields, description: "appsflyer: the line's other CSV columns as a JSON object (header → text); NULL for other sources."}
   - {name: project_id, description: "ga4: the property's project (ga4_property binding); appsflyer: the app's mmp_app binding; user: the project it was entered in; NULL when unassigned."}
   - {name: pulled_at, description: "The pulled_at of the snapshot that first showed this version (equals valid_from); user: when it was entered."}
-  - {name: pull_id, description: "The snapshot pull that first showed this version; user: the schema version id."}
+  - {name: pull_id, description: "The snapshot pull that first showed this version; user: the schema version id. If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as."}

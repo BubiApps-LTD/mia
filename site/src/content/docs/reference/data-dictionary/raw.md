@@ -500,7 +500,7 @@ The demo install's synthetic RevenueCat lifecycle events (purchases, renewals, r
 
 - **Grain:** one row per pull and event
 - **Keys:** `account_id`, `pull_id`, `event_id`
-- **Sources:** `revenuecat/events`
+- **Sources:** `demo/revenuecat/events`
 - **Restatement window:** append: every pull is kept; core.revenue_events keeps the first row per event id
 - **Catalog file:** `warehouse/catalog/raw/revenuecat__events.yaml`
 

@@ -8,7 +8,7 @@ description: >-
   lifecycle feed.
 grain: one row per revenue provider event
 keys: [provider, account_id, event_id]
-sources: [revenuecat/events, revenuecat/transactions, revenuecat/webhook_events, revenuecat/customer_events, adapty/events]
+sources: [demo/revenuecat/events, revenuecat/transactions, revenuecat/webhook_events, revenuecat/customer_events, adapty/events]
 join_recipes:
   - "core.revenue_events.project_id = core.projects.project_id"
   - "core.revenue_events.transaction_id = core.transactions.store_transaction_id AND core.revenue_events.account_id = core.transactions.account_id"
@@ -16,6 +16,7 @@ join_recipes:
   - "core.revenue_events.provider = 'revenuecat' AND core.revenue_events.user_key = link.user_identity.value_b AND link.user_identity.id_type_b = 'appsflyer_customer_user_id' AND link.user_identity.id_type_a = 'appsflyer_id' AND link.user_identity.value_a = link.attribution_claims.user_key AND link.user_identity.account_id = link.attribution_claims.account_id AND link.attribution_claims.claim_source = 'appsflyer' (holds only when the app sets the AppsFlyer customer user id to the RevenueCat app user id; the repo shows whether it does)"
   - "core.revenue_events.source_date = core.fx_rates.source_date AND core.revenue_events.currency = core.fx_rates.quote"
   - "core.revenue_events.store = 'app_store' AND core.revenue_events.store_app_ref = core.apps.bundle_id (core.apps.package_name for play_store; store_app_ref is set only when the feed reports it)"
+  - "core.revenue_events.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)"
 pitfalls:
   - text: "Read amount_semantics before adding amounts: signed_price refunds are negative, refunded_purchase_price refunds are positive amounts to subtract, as_reported amounts carry the sign the provider exported."
     columns: [price, price_usd, amount_semantics]
@@ -61,4 +62,4 @@ columns:
   - {name: first_seen_at, description: "When the provider first saw the customer (UTC), when reported."}
   - {name: project_id, description: "The project from the rc_project (RevenueCat) or adapty_app (Adapty) binding."}
   - {name: pulled_at, description: When MIA pulled the event (UTC).}
-  - {name: pull_id, description: The pull the event came from.}
+  - {name: pull_id, description: "The newest complete pull that delivered this row (meta.pulls.pull_id). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as."}

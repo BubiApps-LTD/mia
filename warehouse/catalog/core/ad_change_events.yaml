@@ -13,6 +13,7 @@ restatement_window: >-
 join_recipes:
   - "core.ad_change_events.campaign_id = core.ad_campaigns.campaign_id AND core.ad_change_events.platform = core.ad_campaigns.platform"
   - "core.ad_change_events.platform = core.ad_perf_campaign_country_daily.platform AND core.ad_change_events.campaign_id = core.ad_perf_campaign_country_daily.campaign_id"
+  - "core.ad_change_events.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)"
 pitfalls:
   - text: Google keeps change_event for 30 days and leaves out Google Ads Editor changes; a day MIA could not pull before then is a permanent gap (the sync_status gaps).
     always: true
@@ -48,4 +49,4 @@ columns:
   - {name: new_value, source_field: change_event.new_resource, description: "The field's value after the change as text (JSON for a non-string value); NULL when it has none."}
   - {name: project_id, description: "The campaign's project from link.campaign_app; NULL when unassigned or account-level."}
   - {name: pulled_at, description: When MIA pulled the row (UTC).}
-  - {name: pull_id, description: The pull the row came from.}
+  - {name: pull_id, description: "The newest complete pull that delivered this row (meta.pulls.pull_id). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as."}

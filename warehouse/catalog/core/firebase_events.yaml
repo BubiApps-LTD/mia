@@ -15,6 +15,7 @@ join_recipes:
   - "core.firebase_events.project_id = core.projects.project_id"
   - "core.firebase_events.property_id = core.ga4_report_rows.property_id"
   - "core.firebase_events.app_store_id = core.apps.bundle_id (iOS) or core.apps.package_name (Android)"
+  - "core.firebase_events.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)"
 pitfalls:
   - text: "source_date is the export table's day in the GA4 property's reporting time zone (source_tz); event_ts is UTC. Filter days by source_date to match GA4."
     always: true
@@ -62,4 +63,4 @@ columns:
   - {name: batch_event_index, source_field: batch_event_index, description: "Position of the event in its batch (newer exports)."}
   - {name: project_id, description: "MIA project of the dataset's bq_dataset binding (NULL when the dataset is bound to no or several projects)."}
   - {name: pulled_at, description: "When MIA pulled the table the row comes from (UTC)."}
-  - {name: pull_id, description: "The pull the row comes from (meta.pulls)."}
+  - {name: pull_id, description: "The newest complete pull that delivered this row (meta.pulls.pull_id). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as."}

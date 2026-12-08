@@ -1,6 +1,6 @@
 # `core` tables and common columns
 
-> Last updated: 2026-12-08 — P14.20; 2026-12-07 — P14.02 · Source: blueprint §8.4, §8.5 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-12-08 — P14.23 (pull_id lineage); 2026-12-08 — P14.20; 2026-12-07 — P14.02 · Source: blueprint §8.4, §8.5 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Common columns (in every fact table)
 
@@ -14,7 +14,7 @@
 | `source_date` | DATE | The day the source reports (in the source's time zone) |
 | `source_tz` | VARCHAR | IANA time zone |
 | `pulled_at` | TIMESTAMPTZ | Pull time |
-| `pull_id` | UUID | Reference to `meta.pulls` |
+| `pull_id` | UUID | The newest complete pull that delivered the row (`meta.pulls.pull_id`). If that pull is unchanged (`meta.pulls.status = 'unchanged'`), its raw rows carry `meta.pulls.same_as`: join raw with `raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)` (V-08, P14.23). |
 | `vendor_computed` | BOOLEAN | Whether the value is the source's own computation (D-10) |
 
 ## `core` tables

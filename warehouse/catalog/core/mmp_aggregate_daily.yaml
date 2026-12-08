@@ -18,6 +18,7 @@ restatement_window: >-
 join_recipes:
   - "core.mmp_aggregate_daily.project_id = core.projects.project_id"
   - "core.mmp_aggregate_daily.app_id = core.project_bindings.selector_value AND core.project_bindings.selector_type = 'mmp_app'"
+  - "core.mmp_aggregate_daily.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)"
 pitfalls:
   - text: "report geo_by_date_report and partners_by_date_report hold the same installs, the second summed over countries: filter one report, never add them."
     always: true
@@ -59,4 +60,4 @@ columns:
   - {name: cohort_maturity, source_field: cohort_maturity, description: "Adjust's cohort_maturity parameter the row was asked with: immature (current values); NULL for AppsFlyer."}
   - {name: project_id, description: "The app's project from its mmp_app binding under the same source; NULL when unbound or bound to several projects."}
   - {name: pulled_at, description: "When MIA pulled the row (UTC)."}
-  - {name: pull_id, description: "The pull the row comes from."}
+  - {name: pull_id, description: "The newest complete pull that delivered this row (meta.pulls.pull_id). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as."}

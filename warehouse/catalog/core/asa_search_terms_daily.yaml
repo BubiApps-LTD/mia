@@ -11,6 +11,7 @@ restatement_window: >-
 join_recipes:
   - "core.asa_search_terms_daily.keyword_id = core.asa_keywords.keyword_id"
   - "core.asa_search_terms_daily.campaign_id = core.ad_campaigns.campaign_id AND core.ad_campaigns.platform = 'apple_ads'"
+  - "core.asa_search_terms_daily.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)"
 pitfalls:
   - text: Apple hides search terms with too few impressions; their rows have no search_term_text (Apple's low volume bucket) and are not a search term.
     always: true
@@ -42,4 +43,4 @@ columns:
   - {name: view_installs, source_field: viewInstalls, description: "Installs after a view."}
   - {name: project_id, description: "The campaign's project from link.campaign_app; NULL when unassigned."}
   - {name: pulled_at, description: When MIA pulled the row (UTC).}
-  - {name: pull_id, description: The pull the row came from.}
+  - {name: pull_id, description: "The newest complete pull that delivered this row (meta.pulls.pull_id). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as."}

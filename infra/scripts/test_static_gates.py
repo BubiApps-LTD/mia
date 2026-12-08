@@ -110,6 +110,45 @@ def test_catalog(root):
     assert hits == ['warehouse/sql/link/claims.sql: table link.claims is not documented in warehouse/catalog'], hits
 
 
+
+PULLS_CATALOG = """table: meta.pulls
+description: Pulls.
+grain: one row per pull
+keys: [pull_id]
+columns:
+  - {name: pull_id, description: The pull.}
+  - {name: status, description: "written, unchanged or empty."}
+  - {name: same_as, description: The pull holding the rows of an unchanged pull.}
+"""
+PULLED_CATALOG = """table: core.reviews
+description: Reviews.
+grain: one row per review
+keys: [review_id]
+columns:
+  - {name: review_id, description: The review.}
+  - {name: pull_id, description: %s}
+"""
+
+
+def test_catalog_check_requires_pull_id_lineage(root):
+    """P14.23: core pull_id names the winning (often unchanged) pull, whose raw rows sit under meta.pulls.same_as;
+    every core, hist and link catalog with a pull_id column states that and carries the shared raw recipe."""
+    write(root, 'warehouse/catalog/meta/pulls.yaml', PULLS_CATALOG)
+    cat = 'warehouse/catalog/core/reviews.yaml'
+    write(root, cat, PULLED_CATALOG % 'The pull the row comes from.')
+    hits = catalog_check.check(root)
+    assert any('pull_id' in h and 'same_as' in h for h in hits), hits
+    assert any('join recipe' in h and 'meta.pulls' in h for h in hits), hits
+    good = PULLED_CATALOG % json.dumps(catalog_check.PULL_ID_DESCRIPTION) + 'join_recipes: [%s]\n' % ', '.join(
+        json.dumps(r.replace('<table>', 'core.reviews')) for r in catalog_check.PULL_ID_RECIPES)
+    write(root, cat, good)
+    assert catalog_check.check(root) == [], catalog_check.check(root)
+    # a table-specific first sentence may stay, as long as the lineage sentence follows
+    write(root, cat, good.replace(json.dumps(catalog_check.PULL_ID_DESCRIPTION),
+                                  json.dumps('The snapshot pull that first showed this version. '
+                                             + catalog_check.PULL_ID_LINEAGE)))
+    assert catalog_check.check(root) == [], catalog_check.check(root)
+
 INSTRUCTIONS_OK = """# MIA
 
 ## What MIA is and is not
@@ -294,7 +333,8 @@ def test_deps_versions(root):
 
 
 def main():
-    for test in (test_catalog, test_instructions, test_deprecations, test_deps_licenses, test_deps_locks,
+    for test in (test_catalog, test_catalog_check_requires_pull_id_lineage, test_instructions, test_deprecations,
+                 test_deps_licenses, test_deps_locks,
                  test_deps_versions):
         with tempfile.TemporaryDirectory() as root:
             test(root)

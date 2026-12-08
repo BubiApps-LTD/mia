@@ -17,6 +17,7 @@ join_recipes:
   - "core.mmp_events.adid = core.mmp_installs.adid AND core.mmp_events.app_id = core.mmp_installs.app_id"
   - "core.mmp_events.project_id = core.projects.project_id"
   - "core.mmp_events.appsflyer_id = core.mmp_installs.appsflyer_id AND core.mmp_events.app_id = core.mmp_installs.app_id"
+  - "core.mmp_events.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)"
 pitfalls:
   - text: "Adjust rows (mmp adjust) exist only when the user points Adjust's cloud storage upload at their bucket; their columns are what the CSV definition carries (missing placeholders are NULL). They have adid instead of appsflyer_id and no campaign_id, adset_id or ad_id."
     always: true
@@ -67,4 +68,4 @@ columns:
   - {name: android_id, source_field: Android ID, description: "The Android ID, when the app collects it.", pii_class: ad_id}
   - {name: project_id, description: "The app's project from its mmp_app binding under the same source; NULL when unbound or bound to several projects."}
   - {name: pulled_at, description: "When MIA pulled the row (UTC)."}
-  - {name: pull_id, description: "The pull the row comes from."}
+  - {name: pull_id, description: "The newest complete pull that delivered this row (meta.pulls.pull_id). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as."}

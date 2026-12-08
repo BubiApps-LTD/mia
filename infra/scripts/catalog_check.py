@@ -26,15 +26,19 @@ A raw file (`catalog/raw/<source>__<stream>.yaml`, P14.19) may omit `columns` (t
 the `catalog/raw/_columns/` glossary) and may list `json_fields` (`key`, `description` required, plus
 `type`, `format`, `unit`, `additivity`, `vendor_computed`, `example`); `_`-prefixed folders are not tables.
 Every `sources` entry `<source>/<stream>` (P14.17) is a stream a shipped connector declares
-(`backend/mia/connectors/<source>/connector.yaml`), a stream only the demo writes (`DEMO_STREAMS`) or one of
+(`backend/mia/connectors/<source>/connector.yaml`), `demo/` + a stream only the demo writes (`DEMO_STREAMS`,
+P14.23: the prefix tells an agent that no connector fills it; the bare name is refused) or one of
 MIA's own inputs (`INTERNAL_SOURCES`, the `/` prefixes of the reader's `STATE_SOURCES`): provenance reads
 any other entry as a pulled stream that never has a pull and says 'no pull yet'. Entries without `/` name
 tables (`core.apps`).
+Every core, hist or link catalog with a `pull_id` column (P14.23, V-08) ends that column's description with
+`PULL_ID_LINEAGE` and lists `PULL_ID_RECIPE` for its table: the pull_id names the winning pull, and when that
+pull is unchanged its raw rows carry meta.pulls.same_as.
 Every join recipe (P7.07, U-01, V-07) names keys only:
   - every `<layer>.<table>[.<column>]` it names (layer core, hist, link or meta) is a documented table and
     column, and it names its own table;
   - it compares keys with `=` (validity intervals may use `<=`, `<`, `>`; `IS NOT DISTINCT FROM`; the
-    only function is `list_contains`); no arithmetic, no other function call, no pattern or fuzzy match
+    only functions are `list_contains` and `coalesce`); no arithmetic, no other function call, no pattern or fuzzy match
     (`LIKE`, `ILIKE`, `SIMILAR`, `GLOB`, `~`, regexp). `<placeholder>` and quoted literals are not checked.
 
 Usage: catalog_check.py [--root .]   Exit: 0 clean · 1 violation
@@ -61,6 +65,15 @@ COLUMN_KEYS = {'name', 'description', 'type', 'unit', 'example', 'vendor_compute
 # compares them).
 INTERNAL_SOURCES = ('state/', 'lake/', 'warehouse/', 'connectors/')
 DEMO_STREAMS = ('app_store_connect/installs_daily', 'google_play/installs_daily', 'revenuecat/events')
+DEMO_PREFIX = 'demo/'
+# P14.23 (V-08): a core/hist/link pull_id names the winning pull, often an unchanged one whose raw rows sit under
+# meta.pulls.same_as; every catalog with a pull_id column says so and carries the shared raw recipe.
+PULL_ID_LINEAGE = "If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as."
+PULL_ID_DESCRIPTION = 'The newest complete pull that delivered this row (meta.pulls.pull_id). ' + PULL_ID_LINEAGE
+PULL_ID_RECIPE = ('<table>.pull_id = meta.pulls.pull_id; '
+                  'raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)')
+PULL_ID_RECIPES = (PULL_ID_RECIPE,)
+LINEAGE_LAYERS = ('core.', 'hist.', 'link.')
 CONNECTORS_DIR = os.path.join('backend', 'mia', 'connectors')
 _TARGET = re.compile(r'[a-z_][a-z0-9_]*(\.[a-z_][a-z0-9_]*){0,2}')
 _RECIPE_PLACEHOLDER = re.compile(r'<[A-Za-z][^<>=]*>')
@@ -68,7 +81,7 @@ _RECIPE_LITERAL = re.compile(r"'(?:[^']|'')*'")
 _RECIPE_REF = re.compile(r'(?<![\w.])(core|hist|link|meta)\.([a-z_][a-z0-9_]*)(?:\.([a-z_][a-z0-9_]*))?')
 _RECIPE_ARITHMETIC = re.compile(r'[+*/%]|\|\||(?<=\s)-(?=\s)')
 _RECIPE_CALL = re.compile(r'([A-Za-z_][A-Za-z0-9_]*)\(')
-_RECIPE_FUNCTIONS = {'list_contains'}
+_RECIPE_FUNCTIONS = {'list_contains', 'coalesce'}
 _RECIPE_FUZZY = re.compile(r'\b(like|ilike|similar|glob|regexp\w*|levenshtein|jaro\w*|soundex)\b|~', re.I)
 _HEADER = re.compile(r'^\s*--\s*(grain|keys)\s*:\s*(.*?)\s*$', re.I)
 _SCAN = re.compile(r"""
@@ -201,6 +214,22 @@ def pitfall_problems(table, pitfalls, documented):
     return out
 
 
+def lineage_problems(table, cols, recipes):
+    """A core/hist/link pull_id column (P14.23): its description ends with PULL_ID_LINEAGE and the table carries
+    PULL_ID_RECIPE, so an agent can reach the raw rows of an unchanged winning pull."""
+    spec = dict(cols).get('pull_id')
+    if spec is None or not table.startswith(LINEAGE_LAYERS):
+        return []
+    out = []
+    if not ' '.join(str(spec.get('description') or '').split()).endswith(PULL_ID_LINEAGE):
+        out.append(f'column {table}.pull_id must end with the lineage sentence "{PULL_ID_LINEAGE}" '
+                   '(an unchanged pull has its raw rows under meta.pulls.same_as)')
+    want = PULL_ID_RECIPE.replace('<table>', table)
+    if want not in (recipes if isinstance(recipes, list) else []):
+        out.append(f'join recipe from {table}.pull_id to raw through meta.pulls is missing: "{want}"')
+    return out
+
+
 def column_attribute_problems(spec):
     """Unknown keys and values outside the closed sets of one column's documentation properties."""
     out = [f'unknown key `{k}`' for k in sorted(set(spec) - COLUMN_KEYS)]
@@ -243,9 +272,9 @@ def recipe_problems(table, recipe, documented):
 
 
 def declared_streams(root):
-    """`<source>/<stream>` of every stream a shipped `connector.yaml` declares, plus `DEMO_STREAMS`."""
+    """`<source>/<stream>` of every stream a shipped `connector.yaml` declares, plus `demo/` + `DEMO_STREAMS`."""
     import yaml
-    out = set(DEMO_STREAMS)
+    out = {DEMO_PREFIX + s for s in DEMO_STREAMS}
     base = os.path.join(root, CONNECTORS_DIR)
     for name in sorted(os.listdir(base)) if os.path.isdir(base) else ():
         path = os.path.join(base, name, 'connector.yaml')
@@ -354,6 +383,7 @@ def check(root):
             if cols and k.lower() not in names:
                 problems.append(f'{rel}: key `{k}` is not a documented column of {table}')
         problems += [f'{rel}: {p}' for p in pitfall_problems(table, data.get('pitfalls'), set(names))]
+        problems += [f'{rel}: {p}' for p in lineage_problems(table, cols, data.get('join_recipes'))]
 
     problems += source_problems(root, catalog)
     documented = {t: {n.lower() for n, _ in catalog_columns(d)} for t, (_r, d) in catalog.items()}

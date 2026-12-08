@@ -11,6 +11,7 @@ restatement_window: >-
 join_recipes:
   - "core.asa_impression_share.adam_id = core.apps.apple_adam_id"
   - "core.asa_impression_share.adam_id = core.ad_campaigns.promoted_app_ref AND core.ad_campaigns.platform = 'apple_ads'"
+  - "core.asa_impression_share.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)"
 pitfalls:
   - text: Every value is Apple's own computation (vendor_computed); share_low and share_high are a range, not two measurements, and shares of different days or terms cannot be added.
     columns: [share_low, share_high, vendor_computed]
@@ -34,4 +35,4 @@ columns:
   - {name: vendor_computed, description: "Always true: every value is Apple's own computation (D-10)."}
   - {name: project_id, description: "The app's project (app registry or the bound Apple Ads campaigns promoting it); NULL when none or more than one."}
   - {name: pulled_at, description: When MIA pulled the row (UTC).}
-  - {name: pull_id, description: The pull the row came from.}
+  - {name: pull_id, description: "The newest complete pull that delivered this row (meta.pulls.pull_id). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as."}

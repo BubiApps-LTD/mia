@@ -9,6 +9,7 @@ sources: [revenuecat/subscriptions]
 join_recipes:
   - "core.subscriptions.product_id = core.products.product_id AND core.subscriptions.account_id = core.products.account_id"
   - "core.subscriptions.user_key = core.customers.user_key AND core.subscriptions.account_id = core.customers.account_id"
+  - "core.subscriptions.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)"
 pitfalls:
   - text: The state is that of the customer's last complete read, not of right now. Each night reads every subscriber (a customer whose last read had a subscription or purchase) plus new and recently seen customers, so a subscription's state is at most a day old; a project under a 6-hour scan estimate also reads every other customer each night. Above that estimate customers who have never paid are re-read only by a rolling slice, within 14 days or more (the card names the bound), so pulled_at differs per customer. When subscribers alone exceed a night's read limit the card warns and some are read less often.
     always: true
@@ -46,4 +47,4 @@ columns:
   - {name: total_revenue_currency, source_field: subscription.total_revenue_in_usd.currency, description: "ISO 4217 code of the total_revenue_usd_* columns (USD)."}
   - {name: project_id, description: "The project from the RevenueCat project's rc_project binding."}
   - {name: pulled_at, description: "When MIA pulled the read of this customer the row comes from (UTC)."}
-  - {name: pull_id, description: "The pull the row comes from."}
+  - {name: pull_id, description: "The newest complete pull that delivered this row (meta.pulls.pull_id). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as."}

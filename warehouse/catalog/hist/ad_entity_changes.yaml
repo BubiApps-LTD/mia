@@ -13,6 +13,7 @@ join_recipes:
   - "hist.ad_entity_changes.platform = core.ad_sets.platform AND hist.ad_entity_changes.ad_group_id = core.ad_sets.adset_id"
   - "hist.ad_entity_changes.change_ref = core.mia_actions.action_id AND hist.ad_entity_changes.field = core.mia_actions.field"
   - "hist.ad_entity_changes.evidence = 'change_event' AND hist.ad_entity_changes.change_ref = core.ad_change_events.change_event_id AND hist.ad_entity_changes.field IS NOT DISTINCT FROM core.ad_change_events.field AND hist.ad_entity_changes.platform = core.ad_change_events.platform"
+  - "hist.ad_entity_changes.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)"
 pitfalls:
   - text: "A snapshot_diff row is an interval, not a time: the change happened after changed_after and at or before observed_at (a day apart for daily snapshots). effective_at and the actor are unknown; never present observed_at as the change time."
     columns: [effective_at, changed_after, observed_at, actor]
@@ -58,4 +59,4 @@ columns:
   - {name: read_back, description: "mia_action rows: MIA's audit note of the read-back that confirmed the change; NULL for the other evidence."}
   - {name: project_id, description: "The campaign's project from link.campaign_app; NULL when unassigned or account-level."}
   - {name: pulled_at, description: "When MIA pulled the row that shows the change (UTC); the read-back time for MIA actions."}
-  - {name: pull_id, description: "The pull that shows the change; NULL for MIA actions (they come from the action log, not a pull)."}
+  - {name: pull_id, description: "The pull that shows the change; NULL for MIA actions (they come from the action log, not a pull). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as."}

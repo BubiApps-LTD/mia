@@ -1172,6 +1172,40 @@ async def test_scn_connect_source_fixture_google_play(data_dir: Path) -> None:
             compile_query(packages, Scope("prj-other"), relations, policy).sql
         ).fetchall() == [(SKY_PKG,)]
 
+    # P14.23 (V-08): an identical re-read of the reviews is an unchanged pull with no rows of its own; core
+    # names that winning pull, and the documented recipe reaches every Google Play row's raw lines through
+    # same_as
+    repeat = await connector.pull_reviews_to_lake(client, writer, WEATHER_PKG)
+    assert (repeat.status, repeat.same_as is not None) == ("unchanged", True)
+    with play_build(data_dir) as conn:
+        named = conn.execute(
+            "SELECT count(*) FROM core.store_reviews WHERE source = 'google_play' AND pull_id = ?",
+            [repeat.pull_id],
+        ).fetchall()
+        assert named[0][0] > 0
+        unresolved = conn.execute(
+            "SELECT count(*) FROM core.store_reviews r JOIN meta.pulls m ON m.pull_id = r.pull_id "
+            "WHERE r.source = 'google_play' AND NOT EXISTS ("
+            "SELECT 1 FROM raw.google_play__reviews a WHERE a.pull_id = coalesce(m.same_as, m.pull_id) "
+            "UNION ALL "
+            "SELECT 1 FROM raw.google_play__bucket_reviews b "
+            "WHERE b.pull_id = coalesce(m.same_as, m.pull_id))"
+        ).fetchall()
+        joined = conn.execute(
+            "SELECT count(*) FROM core.store_reviews r JOIN meta.pulls m ON m.pull_id = r.pull_id "
+            "WHERE r.source = 'google_play'"
+        ).fetchall()
+        total = conn.execute(
+            "SELECT count(*) FROM core.store_reviews WHERE source = 'google_play'"
+        ).fetchall()
+        assert (unresolved, joined) == ([(0,)], total)
+        described = conn.execute(
+            "SELECT description FROM meta.columns "
+            "WHERE dataset = 'core.store_reviews' AND column_name = 'pull_id'"
+        ).fetchall()
+        assert len(described) == 1
+        assert "same_as" in described[0][0]
+
 
 ADS_FIXTURE = FIXTURES / "connectors" / "google_ads" / "2026-01-05_2026-01-07.json"
 ADS_GOLDEN = FIXTURES / "golden" / "google_ads" / "raw_campaign_country_daily.json"

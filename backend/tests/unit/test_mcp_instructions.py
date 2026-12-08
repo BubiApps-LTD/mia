@@ -9,6 +9,7 @@
 """
 
 import importlib.util
+import re
 import sys
 from collections.abc import Iterator
 from pathlib import Path
@@ -18,7 +19,9 @@ import httpx
 import pytest
 
 from mia.app import create_app
+from mia.mcp.sandbox.compiler import Filter, rule_for
 from mia.mcp.server import MCP_PATH, build_server, load_instructions
+from mia.warehouse.catalog import catalog_dir, load_catalog
 from tests.unit.test_mcp_mount import AUTH, INIT, MCP_HEADERS, OneToken, _serve
 
 REPO = Path(__file__).resolve().parents[3]
@@ -85,3 +88,64 @@ def test_server_discover_returns_the_instructions(base_url: str) -> None:
     )
     assert r.status_code == 200, r.text
     assert r.json()["result"]["instructions"] == TEXT
+
+
+# --- P14.23: the instructions and prompts name only what exists -------------------------------------------
+
+PROMPTS = sorted((Path(__file__).resolve().parents[2] / "mia/mcp/prompts").glob("*.md"))
+TOOL_SHAPE = re.compile(r"^(?:projects?|catalog|sql|sync|repo|actions|entity|live|source_query)_[a-z0-9_]+$")
+PARAMETER = re.compile(r"^([a-z_]+):\s*\"[^\"]*\"$")
+RELATION = re.compile(r"(?<![\w.])(core|hist|link|meta|raw)\.([a-z_][a-z0-9_]*)(?:\.([a-z_][a-z0-9_]*))?")
+
+
+def _texts() -> dict[str, str]:
+    return {"instructions.md": TEXT} | {p.name: p.read_text(encoding="utf-8") for p in PROMPTS}
+
+
+async def _tools(data_dir: Path) -> dict[str, set[str]]:
+    server = create_app(data_dir=data_dir, token_verifier=OneToken()).state.mcp_server
+    return {t.name: set((t.input_schema or {}).get("properties", {})) for t in await server.list_tools()}
+
+
+async def test_instructions_name_only_real_tools_and_relations(data_dir: Path) -> None:
+    """Every backticked tool name and parameter in the instructions and prompts is a registered tool or one of
+    its inputs, and every named ``<layer>.<table>[.<column>]`` is a catalog dataset (and column) that a
+    project scope can read: an agent told to call ``live_entity_get``, to read ``meta.caveats`` or to pass
+    ``scope: "portfolio"`` fails on its first step."""
+    tools = await _tools(data_dir)
+    parameters = set().union(*tools.values())
+    catalog = load_catalog(catalog_dir())
+    problems: list[str] = []
+    for name, text in _texts().items():
+        for code in re.findall(r"`([^`]+)`", text):
+            if TOOL_SHAPE.match(code) and code not in tools:
+                problems.append(f"{name}: tool `{code}` is not registered")
+            param = PARAMETER.match(code)
+            if param and param.group(1) not in parameters:
+                problems.append(f"{name}: parameter `{code}` is no tool input")
+        for layer, table, column in RELATION.findall(text):
+            relation = f"{layer}.{table}"
+            dataset = catalog.datasets.get(relation)
+            if dataset is None:
+                problems.append(f"{name}: `{relation}` is no catalog dataset")
+                continue
+            columns = [c.name for c in dataset.columns]
+            if column and column not in columns:
+                problems.append(f"{name}: `{relation}.{column}` is no column")
+            if rule_for(relation, columns).filter is Filter.PORTFOLIO_ONLY:
+                problems.append(f"{name}: `{relation}` is portfolio-only")
+    assert problems == [], "\n".join(problems)
+
+
+def _section(heading: str) -> str:
+    return TEXT.split(f"## {heading}\n", 1)[1].split("\n## ", 1)[0]
+
+
+def test_instructions_route_revenue_to_revenuecat() -> None:
+    """The owner's revenue decision: an app's revenue comes from RevenueCat (plus AdMob or AppLovin MAX ad
+    revenue), not from the store finance reports, and conversion goes through core.fx_rates in SQL."""
+    money = _section("Time and money")
+    for name in ("core.transactions", "core.revenue_events", "core.ad_revenue_daily", "core.fx_rates"):
+        assert name in money, name
+    assert "RevenueCat" in money
+    assert "reconciliation" in money

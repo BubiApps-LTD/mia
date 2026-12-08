@@ -1,6 +1,6 @@
 # ADR-0042: The text footer quotes only the caveats of the columns a query references
 
-> Last updated: 2026-12-08 — P14.22 · Status: Accepted · Refines the text-form wording of U-03 ([invariants](../invariants.md)); the P14 default in [chat-readiness-tasks](../../product/chat-readiness-tasks.md#defaults-taken-where-docs-and-adrs-were-silent)
+> Last updated: 2026-12-08 — P14.23 (no count cap on a targeted footer); 2026-12-08 — P14.22 · Status: Accepted · Refines the text-form wording of U-03 ([invariants](../invariants.md)); the P14 default in [chat-readiness-tasks](../../product/chat-readiness-tasks.md#defaults-taken-where-docs-and-adrs-were-silent)
 
 ## Context
 U-03 says every result served to an agent carries provenance: tables used, last pull time, restatement window and source caveats. `sql_query` quoted every pitfall of every touched table in the text footer (9 to 12 caveats, about 1-3k characters on the GA4, store install and vendor chart tables) on every call. The one caveat that mattered for a query (GA4 user counts are not additive) was lost among them, and MIA's own catalog notes were headed "source text, untrusted". The server runs `stateless_http`, so a once-per-session footer is impossible.
@@ -19,7 +19,7 @@ U-03 says every result served to an agent carries provenance: tables used, last 
 
 ## Consequences
 - A pitfall nobody tagged would never be quoted in the text form, so every pitfall of every layer is tagged (P14.22 check) and `catalog:check` refuses an untagged one as well as bad tags (documented columns, exactly one of `columns` or `always`); a table-wide or unclear pitfall is `always`.
-- The text footer still quotes at most 10 catalog notes; a query joining tables with many `always` notes (e.g. core.transactions with core.fx_rates) folds the rest into `+N more in structuredContent`.
+- A targeted text footer quotes every relevant note with no count cap (P14.23): the revenue join core.transactions with core.fx_rates has more than ten, and folding two of them hid a warning; it stays inside the mcp:budget token limit. Only an untargeted footer (columns unknown) still quotes at most 10 notes per kind and folds the rest into `+N more in structuredContent`.
 - An older generation without `pitfall_tags` reads every pitfall as untagged.
 
 ## Enforcement

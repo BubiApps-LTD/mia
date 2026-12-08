@@ -11,6 +11,7 @@ restatement_window: >-
   The last 3 days are read again on every pull; the newest pull of an account day replaces it in full.
 join_recipes:
   - "core.google_asset_perf_daily.campaign_id = core.ad_campaigns.campaign_id AND core.ad_campaigns.platform = 'google_ads'"
+  - "core.google_asset_perf_daily.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)"
 pitfalls:
   - text: An asset's results are its share of the ad's results; rows of different assets of the same ad group overlap and cannot be added up to the ad group or campaign.
     always: true
@@ -39,4 +40,4 @@ columns:
   - {name: vendor_computed, description: "Always true: every value is Google's own attribution to the asset (D-10)."}
   - {name: project_id, description: "The campaign's project from link.campaign_app; NULL when unassigned."}
   - {name: pulled_at, description: When MIA pulled the row (UTC).}
-  - {name: pull_id, description: The pull the row came from.}
+  - {name: pull_id, description: "The newest complete pull that delivered this row (meta.pulls.pull_id). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as."}

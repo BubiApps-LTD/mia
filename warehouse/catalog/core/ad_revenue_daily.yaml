@@ -18,6 +18,7 @@ join_recipes:
   - "core.ad_revenue_daily.project_id = core.projects.project_id"
   - "core.ad_revenue_daily.ad_unit_id = core.project_bindings.selector_value AND core.project_bindings.selector_type = 'ad_unit'"
   - "core.ad_revenue_daily.source_date = core.fx_rates.source_date AND core.ad_revenue_daily.currency = core.fx_rates.quote"
+  - "core.ad_revenue_daily.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)"
 pitfalls:
   - columns: [source, report, revenue]
     text: "Filter by source and report first: report max (AppLovin MAX, every network of the MAX mediation) can hold the same revenue as an AdMob report (e.g. network ADMOB_BIDDING); rows of different sources overlap and must never be added."
@@ -65,4 +66,4 @@ columns:
   - {name: ecpm, type: "DECIMAL(38,9)", additivity: not_additive, vendor_computed: true, source_field: ecpm, description: "AppLovin's own eCPM of the MAX row in USD, as reported; NULL for AdMob.", unit: currency}
   - {name: project_id, description: "The ad unit's project from its ad_unit binding (Tenjin: the app's mmp_app binding); NULL when unbound or bound to several projects."}
   - {name: pulled_at, description: "When MIA pulled the row (UTC)."}
-  - {name: pull_id, description: "The pull the row comes from."}
+  - {name: pull_id, description: "The newest complete pull that delivered this row (meta.pulls.pull_id). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as."}

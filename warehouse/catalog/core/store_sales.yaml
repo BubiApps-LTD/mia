@@ -11,6 +11,7 @@ restatement_window: Files are immutable; the last 3 days are re-read only to cat
 join_recipes:
   - "core.store_sales.project_id = core.projects.project_id"
   - "core.store_sales.store_app_ref = core.store_installs_daily.store_app_ref AND core.store_sales.source = core.store_installs_daily.source"
+  - "core.store_sales.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)"
 pitfalls:
   - text: developer_proceeds_per_unit and customer_price_per_unit are per unit; a line's amount is the unit count times the per-unit figure, in the line's own currency. MIA does not multiply or convert them.
     columns: [developer_proceeds_per_unit, customer_price_per_unit, units, proceeds_currency, customer_currency]
@@ -63,4 +64,4 @@ columns:
   - {name: order_type, source_field: Order Type, description: "Pre-order or other order type as reported."}
   - {name: project_id, description: "The app's project from its store_app binding; NULL when unbound, bound to several projects or the app is unknown."}
   - {name: pulled_at, description: "When MIA pulled the file (UTC)."}
-  - {name: pull_id, description: "The pull the row comes from."}
+  - {name: pull_id, description: "The newest complete pull that delivered this row (meta.pulls.pull_id). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as."}
