@@ -296,8 +296,8 @@ connection_streams = Table(
 )
 
 # --- source_query_ga4 (revision 0011, P5.02) -----------------------------------------------------------
-# Agent-defined GA4 reports a project saved (optionally on the daily schedule) and the GA4 quota tokens the
-# tool spent per property, from each answer's ``propertyQuota`` (its own budget per Pacific day and hour).
+# Agent-defined GA4 reports a project ran or saved (optionally on the daily schedule) and the GA4 quota tokens
+# the tool spent per property, from each answer's ``propertyQuota`` (its own budget per Pacific day and hour).
 
 ga4_saved_reports = Table(
     "ga4_saved_reports",
@@ -314,6 +314,8 @@ ga4_saved_reports = Table(
     Column("updated_at", Text, nullable=False),  # ISO 8601 UTC
     CheckConstraint("kind IN ('report', 'funnel')", name="ck_ga4_saved_reports_kind"),
     CheckConstraint("scheduled IN (0, 1)", name="ck_ga4_saved_reports_scheduled_bool"),
+    # revision 0031 (P14.24): 1 = saved by the project, 0 = only run (every run is recorded)
+    Column("saved", Integer, nullable=False, server_default=text("1")),
 )
 
 ga4_tool_usage = Table(

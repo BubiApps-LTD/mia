@@ -1,6 +1,6 @@
 # `core` tables and common columns
 
-> Last updated: 2026-12-08 — P14.23 (pull_id lineage); 2026-12-08 — P14.20; 2026-12-07 — P14.02 · Source: blueprint §8.4, §8.5 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-12-08 — P14.24 (core.ga4_agent_report_defs); 2026-12-08 — P14.23 (pull_id lineage); 2026-12-08 — P14.20; 2026-12-07 — P14.02 · Source: blueprint §8.4, §8.5 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Common columns (in every fact table)
 
@@ -25,7 +25,7 @@ The grain and natural key of each table are defined in the catalog. The list bel
 
 **Entities and mapping**
 
-`core.projects`, `core.connections`, `core.project_bindings`, `core.apps` (P2.04), `core.project_repos` (P8.01) and `core.user_cv_schemas` (P6.11: the conversion value schemas entered in the panel, one row per entry with `schema_id`, `app_id`, `valid_from`, `note`, `entry_index`, `postback_window`, `fine_value`, `coarse_value`, `meaning`) are written from `state.sqlite` on every warehouse run (`mia.warehouse.projects`, P1.08); so is `core.mia_actions` (P9.16, `mia.warehouse.actions` from `mia.state.action_log.applied_changes`: one row per field an applied MIA action changed and its read-back confirmed, with `action_id`, `proposal_id`, `project_id`, `connection_id`, `platform`, `entity_type`, `entity_id`, `campaign_id`, `action_type`, `status`, `field`, `old_value`, `new_value`, `sent_at`, `applied_at`, `read_back`; no approval, signature, digest, session, token, rationale or evidence; empty without applied actions); `core.project_bindings` also carries the connection's `source`. A campaign binding exists at most once per connection; fact models take `project_id` from `link.campaign_app`, which also assigns campaigns automatically through the app registry (P7.01, [link layer](link-layer.md)).
+`core.projects`, `core.connections`, `core.project_bindings`, `core.apps` (P2.04), `core.project_repos` (P8.01) and `core.user_cv_schemas` (P6.11: the conversion value schemas entered in the panel, one row per entry with `schema_id`, `app_id`, `valid_from`, `note`, `entry_index`, `postback_window`, `fine_value`, `coarse_value`, `meaning`) are written from `state.sqlite` on every warehouse run (`mia.warehouse.projects`, P1.08); so is `core.ga4_agent_report_defs` (P14.24, `mia.warehouse.reportdefs`: every `source_query_ga4` definition a project ran or saved, with `saved`, `scheduled`, `dimensions`, `metrics`, `dimension_filter`/`steps` and `ranges` from `meta.pulls`); so is `core.mia_actions` (P9.16, `mia.warehouse.actions` from `mia.state.action_log.applied_changes`: one row per field an applied MIA action changed and its read-back confirmed, with `action_id`, `proposal_id`, `project_id`, `connection_id`, `platform`, `entity_type`, `entity_id`, `campaign_id`, `action_type`, `status`, `field`, `old_value`, `new_value`, `sent_at`, `applied_at`, `read_back`; no approval, signature, digest, session, token, rationale or evidence; empty without applied actions); `core.project_bindings` also carries the connection's `source`. A campaign binding exists at most once per connection; fact models take `project_id` from `link.campaign_app`, which also assigns campaigns automatically through the app registry (P7.01, [link layer](link-layer.md)).
 
 | Table | Grain | Important columns |
 |---|---|---|
@@ -90,7 +90,7 @@ The grain and natural key of each table are defined in the catalog. The list bel
 
 | Table | Grain | Note |
 |---|---|---|
-| `core.ga4_report_rows` | report definition × row × metric | `report_def_id`, `range_start`/`range_end` (agent reports), `dimensions` (JSON object), `metric`, `value`, `thresholded`, `sampled`, `other_row_loss`; default definitions in `meta.ga4_report_defs`, agent ones saved per project in `state.sqlite` |
+| `core.ga4_report_rows` | report definition × row × metric | `report_def_id`, `range_start`/`range_end` (agent reports), `dimensions` (JSON object), `metric`, `value`, `thresholded`, `sampled`, `other_row_loss`; default definitions in `meta.ga4_report_defs`, agent ones (run or saved) per project in `core.ga4_agent_report_defs` |
 | `core.firebase_events` | event (deep mode) | `event_ts` (UTC), `source_date`/`source_tz` (the property's day), `event_name`, `user_pseudo_id`, `user_id`, `platform`, `app_store_id`, `app_version`, `country`, `traffic_source_*`, `params` (MAP), `user_props` (MAP); the lake partitions by dataset and month (P5.03) |
 
 **Ad revenue**

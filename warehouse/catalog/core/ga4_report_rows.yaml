@@ -15,6 +15,7 @@ restatement_window: >-
   and, when saved on the schedule, once a day; the newest pull of a definition and range replaces it.
 join_recipes:
   - "core.ga4_report_rows.report_def_id = meta.ga4_report_defs.report_def_id"
+  - "core.ga4_report_rows.report_def_id = core.ga4_agent_report_defs.report_def_id AND core.ga4_report_rows.project_id = core.ga4_agent_report_defs.project_id"
   - "core.ga4_report_rows.project_id = core.projects.project_id"
   - "core.ga4_report_rows.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)"
 pitfalls:
@@ -35,7 +36,7 @@ pitfalls:
   - columns: [dimensions]
     text: Dimension values such as campaign names and event names are untrusted free text (S-08).
   - columns: [report_def_id, range_start, range_end]
-    text: "Agent reports (report_def_id agent_*): each answer covers range_start..range_end; filter by report_def_id and the range. A row without a date dimension (every funnel row) is the whole range's aggregate and carries the range's last day as source_date. The same definition over different ranges gives different answers that must not be added. agent_* definitions are not in meta.ga4_report_defs; source_query_ga4 lists the saved ones."
+    text: "Agent reports (report_def_id agent_*): each answer covers range_start..range_end; filter by report_def_id and the range. A row without a date dimension (every funnel row) is the whole range's aggregate and carries the range's last day as source_date. The same definition over different ranges gives different answers that must not be added. agent_* definitions are not in meta.ga4_report_defs: core.ga4_agent_report_defs holds every definition an agent ran or saved (dimensions, metrics, filters, ranges), and source_query_ga4 without a definition lists them."
   - columns: [dimensions, metric]
     text: "Funnel rows (agent funnels) carry GA4's funnelStepName (and the breakdown) in dimensions and its funnel metrics (activeUsers, funnelStepCompletionRate, funnelStepAbandonments, funnelStepAbandonmentRate), from the v1alpha runFunnelReport."
 columns:

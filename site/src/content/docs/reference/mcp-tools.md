@@ -5047,7 +5047,7 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
 
 ## source_query_ga4
 
-**GA4 report or funnel.** Run your own GA4 Data API report (runReport) or funnel (runFunnelReport, v1alpha) for one project's GA4 property, within the tool's GA4 quota budget. The answer is written to core.ga4_report_rows (report_def_id agent_*) and returned as a page with provenance and a query_id for sql_page. save keeps the definition; schedule also pulls it daily; saved_report_id reruns a saved one; with neither definition nor saved_report_id the saved definitions are listed and GA4 is not called.
+**GA4 report or funnel.** Run your own GA4 Data API report (runReport) or funnel (runFunnelReport, v1alpha) for one project's GA4 property, within the tool's GA4 quota budget. The answer is written to core.ga4_report_rows (report_def_id agent_*) and returned as a page with provenance and a query_id for sql_page. save keeps the definition; schedule also pulls it daily; saved_report_id reruns a saved one; with neither definition nor saved_report_id every definition the project ran or saved is listed (core.ga4_agent_report_defs) and GA4 is not called. A call answers within 40 s; an error with code publish_pending means the answer is stored: read it later with its read_sql in sql_query, do not run it again.
 
 Annotations: read-only yes, destructive no, idempotent no, open world yes.
 
@@ -5118,7 +5118,7 @@ Annotations: read-only yes, destructive no, idempotent no, open world yes.
             "type": "array"
           },
           "metrics": {
-            "description": "GA4 metric API names (report: 1 to 10).",
+            "description": "report: 1 to 10 GA4 metric API names; funnel: leave empty, GA4 returns activeUsers, funnelStepCompletionRate, funnelStepAbandonments, funnelStepAbandonmentRate.",
             "items": {
               "type": "string"
             },
@@ -5175,7 +5175,7 @@ Annotations: read-only yes, destructive no, idempotent no, open world yes.
               }
             ],
             "default": null,
-            "description": "GA4 FilterExpression JSON.",
+            "description": "Report only: GA4 FilterExpression JSON; a funnel filters in each step's filter.",
             "title": "Dimension Filter"
           },
           "steps": {
@@ -5432,7 +5432,7 @@ Annotations: read-only yes, destructive no, idempotent no, open world yes.
         "type": "object"
       }
     },
-    "description": "A result page of ``core.ga4_report_rows`` (or the saved definitions) plus what the run did.",
+    "description": "A result page of ``core.ga4_report_rows`` (or the project's definitions) plus what the run did.",
     "properties": {
       "provenance": {
         "additionalProperties": true,

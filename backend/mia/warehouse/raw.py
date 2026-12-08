@@ -66,7 +66,7 @@ from mia.warehouse.graph import ModelGraph
 from mia.warehouse.lakemeta import default_pull_apps, publish_lake_meta, pull_app_ref, without_deleted
 from mia.warehouse.projects import publish_projects
 from mia.warehouse.raw_current import current_sql, current_view
-from mia.warehouse.reportdefs import publish_report_defs
+from mia.warehouse.reportdefs import publish_agent_report_defs, publish_report_defs
 from mia.warehouse.worker import BuildLimits, default_build_limits
 
 if TYPE_CHECKING:  # connectors load lazily
@@ -374,6 +374,7 @@ def rebuild_warehouse(
             publish_report_defs(conn)
             if projects is not None:
                 publish_projects(conn, projects)
+            publish_agent_report_defs(conn, projects)  # P14.24: after meta.pulls, which gives the ranges
             publish_capabilities(conn, projects)
             publish_actions(conn, actions)
             report = WarehouseBuilder(graph).build(conn)

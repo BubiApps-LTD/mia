@@ -15,9 +15,14 @@ source (``readOnlyHint``, ``openWorldHint``): it changes nothing at Google.
    rebuilt and published, and the result page is read back from ``core.ga4_report_rows`` through the query
    worker and compiler like ``sql_query``: provenance first, the MCP token budget (8k default, 20k max)
    and ``query_id`` paging (U-03), the exposure policy (S-10).
-4. **Saved definitions:** ``save`` keeps the definition for the project (``ga4_saved_reports``), ``schedule``
-   also puts it on the daily ``agent_reports`` pull; ``saved_report_id`` runs a saved one again. Without a
-   definition or a saved id the tool lists the project's saved definitions and sends nothing to GA4.
+4. **Definitions:** every definition the tool runs is recorded for the project (``ga4_saved_reports``, with
+   ``saved`` = false unless saved, P14.24); ``save`` keeps it, ``schedule`` also puts it on the daily
+   ``agent_reports`` pull; ``saved_report_id`` runs a saved one again. Without a definition or a saved id the
+   tool lists every definition of the project (``core.ga4_agent_report_defs``: saved/scheduled, kind,
+   dimensions, metrics, filters and the ranges with pulls) and sends nothing to GA4.
+5. **Call budget (P14.24):** a call answers within ``CALL_BUDGET`` from its start, below the 60 s default
+   request timeout of MCP clients: the GA4 request gets the remaining time, then the publish wait the rest;
+   past it the call returns a ``publish_pending`` handle.
 
 Refusals reach the agent as tool errors with a safe message. When the publish after the pull fails (P11.32),
 the result is a structured "pulled, not yet published" error with the classified reason only.
@@ -28,8 +33,8 @@ import json
 import logging
 import threading
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from dataclasses import dataclass, replace
+from datetime import UTC, date, datetime, timedelta
 from functools import partial
 from pathlib import Path
 from typing import Annotated, Any, Final
@@ -45,6 +50,8 @@ from sqlalchemy import Engine
 from mia.connectors.base import AuthError, ConnectorError, PermissionMissing, RateLimited
 from mia.connectors.ga4 import Ga4Connector
 from mia.connectors.ga4.custom import (
+    AGENT_STREAM,
+    FUNNEL_METRICS,
     TOOL_RESERVE,
     AgentReport,
     DefinitionError,
@@ -54,6 +61,7 @@ from mia.connectors.ga4.custom import (
     parse_definition,
 )
 from mia.connectors.ga4.reports import QuotaGuard, until_next_day, until_next_hour
+from mia.lake.manifest import PullRecord
 from mia.lake.writer import LakeWriter
 from mia.mcp.budget import Page
 from mia.mcp.read_tools import Budget, Project, ResultPage
@@ -64,6 +72,7 @@ from mia.state.ga4 import Ga4ToolLedger, SavedReportStore
 from mia.state.projects import ProjectStore
 from mia.warehouse import publish_state
 from mia.warehouse.publish_state import PublishBackoff, PublishDeferredError
+from mia.warehouse.reportdefs import GA4_AGENT_REPORT_DEFS, definition_parts
 
 log = logging.getLogger(__name__)
 
@@ -86,12 +95,21 @@ _RESULT_SQL: Final = (
     f"SELECT {', '.join(RESULT_COLUMNS)} FROM {PULL_TABLE} "  # noqa: S608 - fixed names, values bound as params
     "WHERE report_def_id = $1 AND pull_id = $2 ORDER BY source_date, dimensions, metric"
 )
-SAVED_COLUMNS: Final = ("report_def_id", "property_id", "kind", "title", "scheduled", "definition_json")
+DEFS_TABLE: Final = GA4_AGENT_REPORT_DEFS
+"""The relation whose provenance the listing carries: the definitions MIA copies from ``state.sqlite``."""
+LISTED_COLUMNS: Final = (
+    "report_def_id", "property_id", "kind", "title", "saved", "scheduled", "dimensions", "metrics", "filters",
+    "date_range", "ranges",
+)  # fmt: skip
+_AGENT_IDS_SQL: Final = (
+    "SELECT DISTINCT report_def_id FROM core.ga4_report_rows WHERE starts_with(report_def_id, 'agent_')"
+)
 
-PUBLISH_WAIT: Final = timedelta(seconds=60)
-"""How long a call waits for the warehouse publish after its pull (P11.73). A full rebuild of a large data
-folder takes minutes (pilot: 4 to 7), longer than an MCP client waits for a tool answer; past this wait the
-call returns a ``publish_pending`` handle and the publish goes on."""
+CALL_BUDGET: Final = timedelta(seconds=40)
+"""How long one call may take from its start (P14.24): below the 60 s default request timeout of MCP clients
+(the TypeScript SDK's ``DEFAULT_REQUEST_TIMEOUT_MSEC``). The GA4 request gets the time left; the warehouse
+publish after the pull (minutes on a large data folder, pilot: 4 to 7) gets what remains, and past it the call
+returns a ``publish_pending`` handle while the publish goes on (P11.73)."""
 
 Credential = Callable[[str], Mapping[str, str]]
 ConnectorFactory = Callable[[Mapping[str, str]], Ga4Connector]
@@ -208,7 +226,7 @@ class Ga4QueryService:
         connector: ConnectorFactory = _ga4,
         budget: ToolBudget | None = None,
         clock: Callable[[], datetime] | None = None,
-        publish_wait: timedelta = PUBLISH_WAIT,
+        call_budget: timedelta = CALL_BUDGET,
     ) -> None:
         self._state = state
         self._reader = reader
@@ -221,7 +239,7 @@ class Ga4QueryService:
         self.quota = QuotaGuard(reserve=TOOL_RESERVE)
         """The property quotas GA4 last reported to the tool, held at the tool's reserve."""
         self._lock = asyncio.Lock()
-        self.publish_wait = publish_wait
+        self.call_budget = call_budget
         self._publishing: asyncio.Future[object] | None = None
         """The newest publish a call started."""
         self._queued = False
@@ -340,13 +358,59 @@ class Ga4QueryService:
             raise ReadError(f"definition: {exc}") from exc
 
     def saved_reports(self, caller: Caller, project: str, budget: int | None = None) -> Page:
-        """The project's saved definitions as a result page; nothing is sent to GA4."""
+        """Every definition the project ran or saved as a result page (P14.24); nothing is sent to GA4.
+
+        The ranges are the definition's complete pulls in the lake (also the scheduled ones, before any
+        publish). A warning counts the ``agent_*`` ids of the project's ``core.ga4_report_rows`` that have no
+        stored definition (pulled before every run was recorded)."""
         project_id = self._reader.project_scope(caller, project)
-        rows = [
-            (r.report_def_id, r.property_id, r.kind, r.title, r.scheduled, r.definition_json)
-            for r in SavedReportStore(self._engine()).of_project(project_id)
-        ]
-        return self._reader.rows_page(caller, project_id, TABLE, SAVED_COLUMNS, rows, budget)
+        lake = LakeWriter(self._lake)
+        rows = []
+        stored = SavedReportStore(self._engine()).of_project(project_id)
+        for r in stored:
+            parts = definition_parts(r.definition_json)
+            pulls = lake.pulls("ga4", AGENT_STREAM, agent_account(r.property_id, r.report_def_id))
+            ranges = sorted(
+                {
+                    f"{p.window_start.isoformat()}..{p.window_end.isoformat()}"
+                    for p in pulls
+                    if p.complete and p.window_start is not None and p.window_end is not None
+                }
+            )
+            rows.append(
+                (
+                    r.report_def_id,
+                    r.property_id,
+                    r.kind,
+                    r.title,
+                    r.saved,
+                    r.scheduled,
+                    parts["dimensions"],
+                    parts["metrics"],
+                    parts["dimension_filter"] if r.kind == "report" else parts["steps"],
+                    parts["date_range"],
+                    ranges,
+                )
+            )
+        page = self._reader.rows_page(caller, project_id, DEFS_TABLE, LISTED_COLUMNS, rows, budget)
+        missing = self._undefined_agent_reports(caller, project_id, {r.report_def_id for r in stored})
+        if not missing:
+            return page
+        note = (
+            f"{missing} agent_* report_def_id(s) in core.ga4_report_rows of this project have no stored "
+            "definition (pulled before source_query_ga4 recorded every run); their dimensions, metrics and "
+            "filters are not known to MIA, so read their rows by report_def_id and range only"
+        )
+        structured = dict(page.structured)
+        structured["warnings"] = [*list(structured.get("warnings") or []), note]  # type: ignore[call-overload]
+        return replace(page, text=f"{page.text}\nwarning: {note}", structured=structured)
+
+    def _undefined_agent_reports(self, caller: Caller, project_id: str, known: set[str]) -> int:
+        try:
+            found = self._reader.query(caller, project_id, _AGENT_IDS_SQL)
+        except ReadError:
+            return 0  # no published generation yet: nothing to count
+        return len({str(r[0]) for r in found.rows} - known)
 
     async def run(
         self,
@@ -360,6 +424,7 @@ class Ga4QueryService:
         schedule: bool | None = None,
         budget: int | None = None,
     ) -> tuple[Page, Ga4Run | None]:
+        began = asyncio.get_running_loop().time()
         if definition is None and saved_report_id is None:
             if save or schedule is not None:
                 raise ReadError("save and schedule need a definition or a saved_report_id")
@@ -372,51 +437,56 @@ class Ga4QueryService:
         start, end = report.date_range(today)
         if end >= today or end < start:
             raise ReadError("the saved definition's fixed range is not a past range")
+        loop = asyncio.get_running_loop()
+        deadline = began + self.call_budget.total_seconds()
         try:
             connector = self._connector(self._credential(connection_id))
         except LookupError as exc:
             raise ReadError("no credential is saved for the GA4 connection; the owner saves one") from exc
-        async with self._lock:  # one GA4 request at a time: the ledger is checked against settled spending
-            try:
-                record = await connector.pull_agent_report_to_lake(
-                    connector.client(),
-                    LakeWriter(self._lake),
-                    prop,
-                    report,
-                    today,
-                    quota=self.quota,
-                    before=partial(self._check_budget, prop),
-                    after=partial(self._record, prop),
-                )
-            except DefinitionError as exc:
-                raise ReadError(str(exc)) from exc
-            except RateLimited as exc:
-                raise ReadError(f"GA4 quota protection: {exc}") from exc
-            except PermissionMissing as exc:
-                raise ReadError(f"GA4 refused the property: {exc}") from exc
-            except AuthError as exc:
-                raise ReadError(f"GA4 rejected the credential: {exc}") from exc
-            except ConnectorError as exc:
-                raise ReadError(f"GA4 request failed ({type(exc).__name__}): {exc}") from exc
-            store = SavedReportStore(self._engine(), clock=self._clock)
-            saved = save or schedule is not None or saved_report_id is not None
-            scheduled = was_scheduled if schedule is None else schedule
-            if saved:
-                store.save(
-                    project_id,
-                    prop,
-                    report.report_def_id,
-                    kind=report.kind,
-                    title=report.title,
-                    definition_json=report.to_json(),
-                    scheduled=scheduled,
-                    created_by=caller.token_id,
-                )
-        # the publish runs outside the lock: a second call never waits for this call's rebuild (P11.73)
+        record: PullRecord | None = None
+        try:
+            # one GA4 request at a time (the ledger is checked against settled spending); the wait for the
+            # lock and the request share the call's budget, and an expiry stores nothing (P14.24)
+            async with asyncio.timeout_at(deadline), self._lock:
+                record = await self._pull(connector, prop, report, today)
+        except TimeoutError:
+            if record is None:  # an expiry after the lake write (no await left) still keeps the pull
+                raise ReadError(
+                    f"GA4 did not answer within {int(self.call_budget.total_seconds())} s (this call's "
+                    "budget, below the usual MCP client timeout); nothing was stored. Try again, or ask a "
+                    "shorter range or fewer dimensions"
+                ) from None
+        store = SavedReportStore(self._engine(), clock=self._clock)
+        saved = save or schedule is not None or saved_report_id is not None
+        scheduled = was_scheduled if schedule is None else schedule
+        if saved:
+            store.save(
+                project_id,
+                prop,
+                report.report_def_id,
+                kind=report.kind,
+                title=report.title,
+                definition_json=report.to_json(),
+                scheduled=scheduled,
+                created_by=caller.token_id,
+            )
+        else:  # every run is recorded, so its definition stays listable (P14.24)
+            store.record_run(
+                project_id,
+                prop,
+                report.report_def_id,
+                kind=report.kind,
+                title=report.title,
+                definition_json=report.to_json(),
+                created_by=caller.token_id,
+            )
+        # the publish runs outside the lock: a second call never waits for this call's rebuild (P11.73), and
+        # it gets only what is left of the call's budget
         publishing = self._publish_after_pull()
-        done, _ = await asyncio.wait({publishing}, timeout=self.publish_wait.total_seconds())
+        left = max(0.0, deadline - loop.time())
+        done, _ = await asyncio.wait({publishing}, timeout=left)
         if not done:
-            raise PublishPendingError(report, record.pull_id, record.rows, self.publish_wait)
+            raise PublishPendingError(report, record.pull_id, record.rows, self.call_budget)
         try:
             publishing.result()
         except PublishDeferredError as exc:
@@ -429,13 +499,53 @@ class Ga4QueryService:
             log.warning("warehouse publish failed after source_query_ga4 (the pull itself succeeded)")
             reason = publish_state.classify(exc)
             raise PulledNotPublishedError(report, record.pull_id, reason, None) from None
+        return await self._answer(
+            caller, project_id, report, prop, record.pull_id, (start, end), saved and scheduled, saved, budget
+        )
+
+    async def _pull(self, connector: Ga4Connector, prop: str, report: AgentReport, today: date) -> PullRecord:
+        try:
+            return await connector.pull_agent_report_to_lake(
+                connector.client(),
+                LakeWriter(self._lake),
+                prop,
+                report,
+                today,
+                quota=self.quota,
+                before=partial(self._check_budget, prop),
+                after=partial(self._record, prop),
+            )
+        except DefinitionError as exc:
+            raise ReadError(str(exc)) from exc
+        except RateLimited as exc:
+            raise ReadError(f"GA4 quota protection: {exc}") from exc
+        except PermissionMissing as exc:
+            raise ReadError(f"GA4 refused the property: {exc}") from exc
+        except AuthError as exc:
+            raise ReadError(f"GA4 rejected the credential: {exc}") from exc
+        except ConnectorError as exc:
+            raise ReadError(f"GA4 request failed ({type(exc).__name__}): {exc}") from exc
+
+    async def _answer(
+        self,
+        caller: Caller,
+        project_id: str,
+        report: AgentReport,
+        prop: str,
+        pull_id: str,
+        answered: tuple[date, date],
+        scheduled: bool,
+        saved: bool,
+        budget: int | None,
+    ) -> tuple[Page, Ga4Run]:
+        start, end = answered
         page = await anyio.to_thread.run_sync(
             partial(
                 self._reader.sql_query,
                 caller,
                 project_id,
                 _RESULT_SQL,
-                params=[report.report_def_id, record.pull_id],
+                params=[report.report_def_id, pull_id],
                 budget=budget,
             )
         )
@@ -447,9 +557,9 @@ class Ga4QueryService:
             property_id=prop,
             range_start=start.isoformat(),
             range_end=end.isoformat(),
-            pull_id=record.pull_id,
+            pull_id=pull_id,
             saved=saved,
-            scheduled=saved and scheduled,
+            scheduled=scheduled,
             tokens_spent_today=spent.today,
             tokens_budget_today=self.budget.tokens_per_day,
             tokens_spent_this_hour=spent.this_hour,
@@ -546,7 +656,7 @@ class Ga4RunInfo(BaseModel):
 
 
 class Ga4Page(ResultPage):
-    """A result page of ``core.ga4_report_rows`` (or the saved definitions) plus what the run did."""
+    """A result page of ``core.ga4_report_rows`` (or the project's definitions) plus what the run did."""
 
     report: Ga4RunInfo | None = Field(
         default=None, description="The run: definition id, range, pull, saved/scheduled, quota spent."
@@ -566,11 +676,18 @@ class Definition(BaseModel):
         description="GA4 dimension API names (report: up to 9, 'date' for one row a day; funnel: at most "
         "one breakdown dimension).",
     )
-    metrics: list[str] = Field(default_factory=list, description="GA4 metric API names (report: 1 to 10).")
+    metrics: list[str] = Field(
+        default_factory=list,
+        description="report: 1 to 10 GA4 metric API names; funnel: leave empty, GA4 returns "
+        f"{', '.join(FUNNEL_METRICS)}.",
+    )
     start_date: str | None = Field(default=None, description="First day, YYYY-MM-DD (with end_date).")
     end_date: str | None = Field(default=None, description="Last day, YYYY-MM-DD, before today.")
     last_days: int | None = Field(default=None, description="Instead of dates: the N days ending yesterday.")
-    dimension_filter: dict[str, Any] | None = Field(default=None, description="GA4 FilterExpression JSON.")
+    dimension_filter: dict[str, Any] | None = Field(
+        default=None,
+        description="Report only: GA4 FilterExpression JSON; a funnel filters in each step's filter.",
+    )
     steps: list[FunnelStepIn] | None = Field(default=None, description="Funnel steps (2 to 10), in order.")
     open_funnel: bool | None = Field(default=None, description="Funnel: users may enter at any step.")
     limit: int | None = Field(
@@ -622,8 +739,11 @@ def register_ga4_tool(server: MCPServer, service: Ga4QueryService) -> None:
             "project's GA4 property, within the tool's GA4 quota budget. The answer is written to "
             "core.ga4_report_rows (report_def_id agent_*) and returned as a page with provenance and a "
             "query_id for sql_page. save keeps the definition; schedule also pulls it daily; "
-            "saved_report_id reruns a saved one; with neither definition nor saved_report_id the saved "
-            "definitions are listed and GA4 is not called."
+            "saved_report_id reruns a saved one; with neither definition nor saved_report_id every "
+            "definition the project ran or saved is listed (core.ga4_agent_report_defs) and GA4 is not "
+            f"called. A call answers within {int(CALL_BUDGET.total_seconds())} s; an error with code "
+            "publish_pending means the answer is "
+            "stored: read it later with its read_sql in sql_query, do not run it again."
         ),
         annotations=SOURCE_HINTS,
         structured_output=True,

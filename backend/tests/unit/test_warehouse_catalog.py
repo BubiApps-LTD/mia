@@ -406,9 +406,15 @@ def test_rebuild_flows_lake_to_core_to_catalog(tmp_path: Path) -> None:
     lake, target, sql = tmp_path / "lake", tmp_path / "mia.duckdb", tmp_path / "sql"
     (sql / "core").mkdir(parents=True)
     (sql / "core" / "days.sql").write_text(LAKE_MODEL)
-    # core.mia_actions is published on every rebuild (P9.16), so the catalog documents it too
+    # core.mia_actions (P9.16) and core.ga4_agent_report_defs (P14.24) are published on every rebuild, so
+    # the catalog documents them too
     mia_actions = (catalog_dir() / "core" / "mia_actions.yaml").read_text(encoding="utf-8")
-    files = {"core/days.yaml": DAYS_CATALOG, "core/mia_actions.yaml": mia_actions}
+    agent_defs = (catalog_dir() / "core" / "ga4_agent_report_defs.yaml").read_text(encoding="utf-8")
+    files = {
+        "core/days.yaml": DAYS_CATALOG,
+        "core/mia_actions.yaml": mia_actions,
+        "core/ga4_agent_report_defs.yaml": agent_defs,
+    }
     catalog = load_catalog(with_meta(tmp_path / "catalog", files))
     writer = LakeWriter(lake, clock=Clock())
     pull(writer, [(D1, "c1", "10"), (D2, "c1", "20")], "r1")
@@ -418,6 +424,7 @@ def test_rebuild_flows_lake_to_core_to_catalog(tmp_path: Path) -> None:
         assert rows(conn, "SELECT count(*) FROM core.days") == [(2,)]
         assert rows(conn, "SELECT dataset FROM meta.datasets WHERE layer <> 'raw' ORDER BY dataset") == [
             ("core.days",),
+            ("core.ga4_agent_report_defs",),
             ("core.mia_actions",),
             ("meta.capabilities",),
             ("meta.columns",),

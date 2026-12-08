@@ -52,6 +52,7 @@ from mia.state.schema import (
     connections,
     cv_schemas,
     deleted_lake_accounts,
+    ga4_saved_reports,
     project_bindings,
     project_repos,
     projects,
@@ -195,6 +196,23 @@ class CvSchema:
 
 
 @dataclass(frozen=True)
+class Ga4Definition:
+    """An agent GA4 definition a project ran or saved with ``source_query_ga4`` (``ga4_saved_reports``,
+    P14.24); the writer copies it into ``core.ga4_agent_report_defs``."""
+
+    project_id: str
+    property_id: str
+    report_def_id: str
+    kind: str
+    title: str
+    definition_json: str
+    saved: bool
+    scheduled: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+@dataclass(frozen=True)
 class DeletedAccount:
     """A lake account of a deleted project's own connection (KARAR review r1, KR9): the warehouse leaves its
     pulls made up to ``deleted_at`` out of ``raw``; the raw files stay (U-04)."""
@@ -213,6 +231,8 @@ class ProjectSnapshot:
     repos: tuple[ProjectRepo, ...] = ()
     cv_schemas: tuple[CvSchema, ...] = ()
     deleted_accounts: tuple[DeletedAccount, ...] = ()
+    ga4_definitions: tuple[Ga4Definition, ...] = ()
+    """Every agent GA4 definition a project ran or saved (P14.24), by project, property and id."""
     credential_fields: tuple[tuple[str, tuple[str, ...]], ...] = ()
     """(connection id, filled credential field names) of the connections whose names are recorded (P11.52):
     names only, never a value (U-08). ``meta.capabilities`` reads them for configuration entries (P14.14)."""
@@ -853,6 +873,10 @@ class ProjectStore:
             deleted_rows = conn.execute(
                 select(deleted_lake_accounts).order_by(d.source, d.account_id, d.deleted_at)
             ).all()
+            g = ga4_saved_reports.c
+            definition_rows = conn.execute(
+                select(ga4_saved_reports).order_by(g.project_id, g.property_id, g.report_def_id)
+            ).all()
             field_rows = conn.execute(
                 select(settings.c.key, settings.c.value)
                 .where(settings.c.key.startswith(CREDENTIAL_FIELDS_KEY, autoescape=True))
@@ -934,6 +958,21 @@ class ProjectStore:
             deleted_accounts=tuple(
                 DeletedAccount(r.source, r.account_id, datetime.fromisoformat(r.deleted_at))
                 for r in deleted_rows
+            ),
+            ga4_definitions=tuple(
+                Ga4Definition(
+                    project_id=r.project_id,
+                    property_id=r.property_id,
+                    report_def_id=r.report_def_id,
+                    kind=r.kind,
+                    title=r.title,
+                    definition_json=r.definition_json,
+                    saved=bool(r.saved),
+                    scheduled=bool(r.scheduled),
+                    created_at=datetime.fromisoformat(r.created_at),
+                    updated_at=datetime.fromisoformat(r.updated_at),
+                )
+                for r in definition_rows
             ),
             credential_fields=tuple(
                 (str(r.key).removeprefix(CREDENTIAL_FIELDS_KEY), tuple(sorted(str(n) for n in names)))

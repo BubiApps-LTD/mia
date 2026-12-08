@@ -29,14 +29,15 @@ from sqlalchemy import Engine
 from mia.connectors.base import BadResponse, make_client
 from mia.connectors.base.recorder import ReplayTransport, load_fixture
 from mia.connectors.ga4 import Ga4Connector
-from mia.connectors.ga4.custom import AGENT_STREAM, funnel_answer_rows, parse_definition
+from mia.connectors.ga4.custom import AGENT_STREAM, DefinitionError, funnel_answer_rows, parse_definition
 from mia.connectors.ga4.fake import DOCS_PROPERTY, FakeGa4Api, docs_credential, docs_key, docs_sample
 from mia.connectors.ga4.reports import QuotaGuard
 from mia.lake.writer import LakeWriter
 from mia.mcp.ga4_tool import TOOL, Ga4QueryService, PublishPendingError, refresh_warehouse
-from mia.mcp.reader import Caller, ReadService, generation_path
+from mia.mcp.reader import Caller, ReadError, ReadService, generation_path
 from mia.mcp.server import build_server
 from mia.state import open_state, state_path
+from mia.state.ga4 import Ga4ToolLedger
 from mia.state.projects import ProjectStore
 from mia.supervisor import QueryWorkerSupervisor
 
@@ -175,17 +176,18 @@ class Site:
         self.folder, self.engine, self.api, self.reader = folder, engine, api, reader
 
     def service(
-        self, publish: Callable[[Engine], object] | None = None, wait: float = 60.0
+        self, publish: Callable[[Engine], object] | None = None, wait: float = 60.0, transport: Any = None
     ) -> Ga4QueryService:
+        api = transport or self.api
         return Ga4QueryService(
             lambda: self.engine,
             self.reader,
             self.folder / "lake",
             lambda connection_id: docs_credential(KEY),
             publish or (lambda engine: refresh_warehouse(self.folder, engine)),
-            connector=lambda credential: Ga4Connector(credential, transport=self.api, now=lambda: NOW),
+            connector=lambda credential: Ga4Connector(credential, transport=api, now=lambda: NOW),
             clock=lambda: NOW,
-            publish_wait=timedelta(seconds=wait),
+            call_budget=timedelta(seconds=wait),
         )
 
 
@@ -329,3 +331,69 @@ async def test_an_overtaken_call_still_reads_its_own_answer(site: Site) -> None:
     first, second = (rows_of(page.structured) for page, _ in results)
     assert first, "the overtaken call read its own pull as empty"
     assert first == second  # the same definition over the same GA4 answer
+
+
+# --- P14.24: the funnel contract in the schema and the call budget ------------------------------------------
+
+
+async def test_funnel_contract_is_in_the_tool_schema(site: Site) -> None:
+    server = build_server(None, site.reader, None, site.service())
+    [tool] = [t for t in await server.list_tools() if t.name == TOOL]
+    schema = tool.model_dump(mode="json", by_alias=True)["inputSchema"]
+    definition = schema["$defs"]["Definition"]["properties"]
+    metrics = definition["metrics"]["description"]
+    assert "funnel" in metrics
+    for name in METRICS:
+        assert name in metrics
+    assert "funnel" in definition["dimension_filter"]["description"]
+    with pytest.raises(DefinitionError) as refused:
+        parse_definition({**LIVE_FUNNEL, "metrics": ["activeUsers"]}, today=NOW.date())
+    for name in METRICS:
+        assert name in str(refused.value)
+    assert "step" in str(refused.value)
+    with pytest.raises(DefinitionError, match="dimension_filter"):
+        parse_definition({**LIVE_FUNNEL, "dimension_filter": {"filter": {}}}, today=NOW.date())
+
+
+class SlowGa4:
+    """The fake GA4 that answers a Data API request only after ``delay`` seconds."""
+
+    def __init__(self, api: FakeGa4Api, delay: float) -> None:
+        self.api, self.delay = api, delay
+
+    async def __call__(self, request: Any) -> Any:
+        if "analyticsdata" in str(request.url):
+            await asyncio.sleep(self.delay)
+        return await self.api(request)
+
+
+async def test_the_call_returns_within_its_budget_including_the_pull(site: Site) -> None:
+    # P14.24 regression: the publish wait started only after the pull, so a call took pull + wait and a
+    # client with the 60 s default timeout gave up before it got the handle
+    release = threading.Event()
+
+    def never_publishes(engine: Engine) -> int:
+        release.wait(30)
+        return 0
+
+    service = site.service(never_publishes, wait=1.0, transport=SlowGa4(site.api, 0.6))
+    loop = asyncio.get_running_loop()
+    began = loop.time()
+    try:
+        with pytest.raises(PublishPendingError):
+            await service.run(CALLER, PROJECT, definition=TOTALS)
+        elapsed = loop.time() - began
+    finally:
+        release.set()
+    assert elapsed < 1.2
+
+
+async def test_a_ga4_request_past_the_budget_is_refused_and_records_nothing(site: Site) -> None:
+    service = site.service(wait=0.3, transport=SlowGa4(site.api, 2.0))
+    loop = asyncio.get_running_loop()
+    began = loop.time()
+    with pytest.raises(ReadError, match="GA4 did not answer within"):
+        await service.run(CALLER, PROJECT, definition=TOTALS)
+    assert loop.time() - began < 1.0
+    assert len(LakeWriter(site.folder / "lake").pulls("ga4", AGENT_STREAM)) == 0
+    assert Ga4ToolLedger(site.engine).spent(DOCS_PROPERTY, NOW).today == 0
