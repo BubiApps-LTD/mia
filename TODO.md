@@ -290,7 +290,7 @@ infra/scripts/gate verify:smoke
 - [x] ⛓P14.11,P14.13 **P14.14 — RevenueCat status, capabilities and field semantics are truthful.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1414).
 - [x] **P14.15 — sync_status returns one truthful row per stream.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1415). Kritik yol.
 - [x] ⛓P14.15 **P14.16 — Overviews agree with sync_status; holds, gaps and history errors are visible.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1416). Kritik yol.
-- [ ] ⛓P14.03 **P14.17 — Provenance never says 'no pull yet' for a populated relation.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1417). Kritik yol.
+- [x] ⛓P14.03 **P14.17 — Provenance never says 'no pull yet' for a populated relation.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1417). Kritik yol.
 - [ ] ⛓P14.02 **P14.18 — Current raw layer: one row per source key after the replacement rule.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1418). Kritik yol.
 - [ ] ⛓P14.18,P14.09 **P14.19 — Every raw view is documented.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1419). Kritik yol.
 - [ ] ⛓P14.18 **P14.20 — Google Play console statistics and ratings in core.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1420). Kritik yol.

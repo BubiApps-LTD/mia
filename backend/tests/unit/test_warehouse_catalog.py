@@ -12,6 +12,7 @@ end through ``rebuild_warehouse`` and ``mia rebuild-warehouse``, and the result 
 import importlib.util
 import sys
 from pathlib import Path
+from typing import Any
 
 import duckdb
 import pytest
@@ -116,6 +117,45 @@ def test_value_sets_match_catalog_check() -> None:
     assert gate.MCP_EXPOSURES == catalog_module.MCP_EXPOSURES
     assert gate.TABLE_KEYS == catalog_module.TABLE_KEYS
     assert gate.COLUMN_KEYS == catalog_module.COLUMN_KEYS
+
+
+def _catalog_check_module() -> Any:
+    spec = importlib.util.spec_from_file_location("catalog_check", REPO / "infra/scripts/catalog_check.py")
+    assert spec is not None
+    assert spec.loader is not None
+    sys.path.insert(0, str(REPO / "infra/scripts"))
+    try:
+        gate = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gate)
+    finally:
+        sys.path.remove(str(REPO / "infra/scripts"))
+    return gate
+
+
+def test_catalog_sources_name_declared_streams() -> None:
+    """Every ``<source>/<stream>`` catalog source is a stream a shipped connector (or the demo) declares, or
+    one of MIA's own inputs the reader treats as state (P14.17): a source no connector pulls made provenance
+    say 'no pull yet' for a table built on every generation (``connectors/capabilities``)."""
+    from mia.connectors.pulls import shipped_connectors
+    from mia.mcp.reader import STATE_SOURCES
+    from mia.warehouse.raw import declared_raw_schemas
+
+    declared = {(c.spec.id, s.name) for c in shipped_connectors().values() for s in c.spec.streams}
+    demo = {tuple(v.split("__", 1)) for v in declared_raw_schemas()}
+    undeclared = sorted(
+        f"{d.path}: {item}"
+        for d in load_catalog(catalog_dir()).datasets.values()
+        for item in d.sources
+        if "/" in item
+        and not item.startswith(STATE_SOURCES)
+        and tuple(item.split("/", 1)) not in declared | demo
+    )
+    assert undeclared == []
+    gate = _catalog_check_module()
+    assert set(gate.INTERNAL_SOURCES) == {p for p in STATE_SOURCES if p.endswith("/")}
+    assert {tuple(s.split("/", 1)) for s in gate.DEMO_STREAMS} <= demo - declared
+    assert gate.source_problems(str(REPO)) == []
+    assert gate.source_problems(str(REPO), extra_sources={"meta.capabilities": ["connectors2/x"]}) != []
 
 
 def test_load_reads_attributes_and_s10_exposure_defaults(tmp_path: Path) -> None:

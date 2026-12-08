@@ -27,12 +27,29 @@ FOOTER_CAVEATS: Final = 10
 """Caveats quoted in the text footer; the rest are counted."""
 
 
+PULLED: Final = "pulled"
+"""The table has a complete pull (or is built by MIA on every generation): ``last_pull`` is set."""
+NEVER_PULLED: Final = "never_pulled"
+"""No source of the table in the scope has published a complete pull yet."""
+NOT_BOUND: Final = "not_bound"
+"""The generation has pulls of the table's sources, but none of those sources is bound to the project of
+the scope (P14.17): not 'never synced', so it is never rendered as 'no pull yet'."""
+
+
 @dataclass(frozen=True)
 class Freshness:
     """``meta.streams`` freshness of one table: last successful pull and restatement window."""
 
-    last_pull: datetime | None  # UTC; None = never pulled
+    last_pull: datetime | None  # UTC; None = no pull in the scope (see ``state``)
     restatement_days: int | None = None
+    bound: bool = True
+    """False when none of the table's pulled sources is bound to the scope's project (P14.17)."""
+
+    @property
+    def state(self) -> str:
+        if not self.bound:
+            return NOT_BOUND
+        return NEVER_PULLED if self.last_pull is None else PULLED
 
 
 @dataclass(frozen=True)
@@ -54,6 +71,8 @@ class TableProvenance:
     table: str
     last_pull: datetime | None
     restatement_days: int | None
+    state: str = NEVER_PULLED
+    """``pulled``, ``never_pulled`` or ``not_bound`` (``Freshness.state``)."""
 
 
 def _utc(moment: datetime) -> str:
@@ -73,6 +92,9 @@ class Provenance:
         """``provenance: core.x (pulled 2026-10-30T06:00Z, restated 7 d), ...; 1 caveat`` (bounded length)."""
         parts: list[str] = []
         for t in self.tables[:SHORT_TABLES]:
+            if t.state == NOT_BOUND:
+                parts.append(f"{t.table} (no source bound to this project)")
+                continue
             if t.last_pull is None:
                 parts.append(f"{t.table} (no pull yet)")
                 continue
@@ -109,6 +131,7 @@ class Provenance:
                     "table": t.table,
                     "last_pull": None if t.last_pull is None else t.last_pull.astimezone(UTC).isoformat(),
                     "restatement_days": t.restatement_days,
+                    "state": t.state,
                 }
                 for t in self.tables
             ],
@@ -131,6 +154,7 @@ def build_provenance(
                 table,
                 None if fresh is None else fresh.last_pull,
                 None if fresh is None else fresh.restatement_days,
+                NEVER_PULLED if fresh is None else fresh.state,
             )
         )
         for c in lookup.caveats(table):

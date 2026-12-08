@@ -90,6 +90,10 @@ def test_catalog(root):
     fails(cat, CATALOG + 'join_recipes: ["core.ad_spend.campaign_id LIKE link.x.y"]\n', 'undocumented table link.x')
     ok = CATALOG.replace(spend, spend[:-2] + ', additivity: "overlaps_with:core.transactions", pii_class: none,'
                          ' mcp_exposure: show, vendor_computed: false}\n')
+    # P14.17: a `<source>/<stream>` source is a declared connector stream, a demo stream or an internal input
+    write(root, 'backend/mia/connectors/meta_ads/connector.yaml', 'id: meta_ads\nstreams:\n  - name: insights\n')
+    fails(cat, CATALOG + 'sources: [meta_ads/insightz]\n', 'source `meta_ads/insightz` of core.ad_spend is no stream')
+    fails(cat, CATALOG + 'sources: [connectorz/capabilities]\n', 'source `connectorz/capabilities`')
     write(root, cat, ok + 'sources: [meta_ads/insights]\npitfalls: [Spend restates for 28 days]\n'
           + recipe.format('source_date'))
     assert catalog_check.check(root) == [], catalog_check.check(root)

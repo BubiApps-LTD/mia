@@ -22,6 +22,11 @@ Every model in a documented layer (core, hist, link, meta) has a catalog file, a
     (`mia.warehouse.catalog`, P1.07) applies the same rules and loads the files into `meta.datasets` and
     `meta.columns`; at build time it also refuses a built table or column the catalog does not document.
 A catalog file without a model (a table the builder writes from Python) is checked on its own.
+Every `sources` entry `<source>/<stream>` (P14.17) is a stream a shipped connector declares
+(`backend/mia/connectors/<source>/connector.yaml`), a stream only the demo writes (`DEMO_STREAMS`) or one of
+MIA's own inputs (`INTERNAL_SOURCES`, the `/` prefixes of the reader's `STATE_SOURCES`): provenance reads
+any other entry as a pulled stream that never has a pull and says 'no pull yet'. Entries without `/` name
+tables (`core.apps`).
 Every join recipe (P7.07, U-01, V-07) names keys only:
   - every `<layer>.<table>[.<column>]` it names (layer core, hist, link or meta) is a documented table and
     column, and it names its own table;
@@ -48,6 +53,11 @@ TABLE_KEYS = {'table', 'description', 'grain', 'keys', 'key', 'columns', 'source
               'restatement_window'}
 COLUMN_KEYS = {'name', 'description', 'type', 'unit', 'example', 'vendor_computed', 'source_field', 'additivity',
                'pii_class', 'mcp_exposure'}
+# Keep in step with backend/mia/mcp/reader.py STATE_SOURCES and the demo's raw streams (a backend test
+# compares them).
+INTERNAL_SOURCES = ('state/', 'lake/', 'warehouse/', 'connectors/')
+DEMO_STREAMS = ('app_store_connect/installs_daily', 'google_play/installs_daily', 'revenuecat/events')
+CONNECTORS_DIR = os.path.join('backend', 'mia', 'connectors')
 _TARGET = re.compile(r'[a-z_][a-z0-9_]*(\.[a-z_][a-z0-9_]*){0,2}')
 _RECIPE_PLACEHOLDER = re.compile(r'<[A-Za-z][^<>=]*>')
 _RECIPE_LITERAL = re.compile(r"'(?:[^']|'')*'")
@@ -190,6 +200,50 @@ def recipe_problems(table, recipe, documented):
     return out
 
 
+def declared_streams(root):
+    """`<source>/<stream>` of every stream a shipped `connector.yaml` declares, plus `DEMO_STREAMS`."""
+    import yaml
+    out = set(DEMO_STREAMS)
+    base = os.path.join(root, CONNECTORS_DIR)
+    for name in sorted(os.listdir(base)) if os.path.isdir(base) else ():
+        path = os.path.join(base, name, 'connector.yaml')
+        if not os.path.isfile(path):
+            continue
+        with open(path, encoding='utf-8') as f:
+            spec = yaml.safe_load(f) or {}
+        for stream in spec.get('streams') or []:
+            if isinstance(stream, dict) and stream.get('name'):
+                out.add(f'{spec.get("id", name)}/{stream["name"]}')
+    return out
+
+
+def source_problems(root, catalog=None, extra_sources=None):
+    """`sources` entries that name no declared stream and no internal input (P14.17)."""
+    import yaml
+    if catalog is None:
+        catalog = {}
+        for rel in _walk(root, CATALOG_DIR, ('.yaml', '.yml')):
+            with open(os.path.join(root, rel), encoding='utf-8') as f:
+                data = yaml.safe_load(f) or {}
+            if isinstance(data, dict):
+                catalog[catalog_table(rel, data)] = (rel, data)
+    declared = declared_streams(root)
+    problems = []
+    entries = [(rel, table, data.get('sources')) for table, (rel, data) in sorted(catalog.items())]
+    entries += [('(extra)', t, v) for t, v in sorted((extra_sources or {}).items())]
+    for rel, table, sources in entries:
+        if sources is None:
+            continue
+        if not isinstance(sources, list) or not all(isinstance(x, str) for x in sources):
+            problems.append(f'{rel}: sources of {table} must be a list of strings')
+            continue
+        for item in sources:
+            if '/' not in item or item.startswith(INTERNAL_SOURCES) or item in declared:
+                continue
+            problems.append(f'{rel}: source `{item}` of {table} is no stream a connector declares')
+    return problems
+
+
 def check(root):
     import yaml
     problems = []
@@ -233,6 +287,7 @@ def check(root):
             if cols and k.lower() not in names:
                 problems.append(f'{rel}: key `{k}` is not a documented column of {table}')
 
+    problems += source_problems(root, catalog)
     documented = {t: {n.lower() for n, _ in catalog_columns(d)} for t, (_r, d) in catalog.items()}
     for table, (rel, data) in sorted(catalog.items()):
         recipes = data.get('join_recipes') or []

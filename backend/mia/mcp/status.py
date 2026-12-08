@@ -97,6 +97,8 @@ class OwnAccounts:
 
     accounts: frozenset[tuple[str, str]]
     whole_sources: frozenset[str]
+    sources: frozenset[str] = frozenset()
+    """The connectors of the connections (also one that has recorded no account yet, P14.17)."""
 
     @classmethod
     def of(
@@ -107,14 +109,25 @@ class OwnAccounts:
     ) -> "OwnAccounts":
         accounts: set[tuple[str, str]] = set()
         whole: set[str] = set()
+        sources: set[str] = set()
         for c in snapshot.connections:
             if c.connection_id not in connection_ids:
                 continue
+            sources.add(c.source)
             mine = recorded.get(c.connection_id, frozenset())
             accounts |= mine
             if not mine and sum(1 for o in snapshot.connections if o.source == c.source) == 1:
                 whole.add(c.source)
-        return cls(frozenset(accounts), frozenset(whole))
+        return cls(frozenset(accounts), frozenset(whole), frozenset(sources))
+
+    def covers(self, source: str) -> bool:
+        """Whether any owned account (or the whole connector) is of ``source``: the scope's project has a
+        connection of it, so a missing pull means 'not pulled yet', not 'not bound' (P14.17)."""
+        return (
+            source in self.sources
+            or source in self.whole_sources
+            or any(s == source for s, _ in self.accounts)
+        )
 
     def holds(self, source: str, account_id: str | None) -> bool:
         if source in self.whole_sources:

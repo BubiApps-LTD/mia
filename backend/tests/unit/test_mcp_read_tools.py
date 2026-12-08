@@ -702,3 +702,30 @@ def test_overview_reports_held_streams(tmp_path: Path) -> None:
         assert "conn-play-a/vitals_daily: held (permission)" in check_sources(engine).detail
     finally:
         engine.dispose()
+
+
+async def _generation_time(site: dict[str, str]) -> datetime:
+    overview = ok(await call(site, "all", "mia_overview"))
+    return datetime.fromisoformat(overview["generation"]["published_at"])
+
+
+@pytest.mark.parametrize("table", ["meta.capabilities", "meta.ga4_report_defs", "raw.published_pulls"])
+async def test_meta_tables_built_by_mia_show_the_generation_time(site: dict[str, str], table: str) -> None:
+    """Tables MIA builds itself on every generation (from connector declarations or its pull records) are
+    as fresh as the generation, never 'no pull yet' (P14.17)."""
+    published = await _generation_time(site)
+    for who in ("all", "puzzle"):
+        sql = f"SELECT count(*) AS n FROM {table}"  # noqa: S608 - a fixed table name
+        page = ok(await call(site, who, "sql_query", project=PUZZLE, sql=sql))
+        assert "no pull yet" not in page["provenance"]["summary"]
+        (entry,) = page["provenance"]["tables"]
+        assert entry["state"] == "pulled"
+        assert datetime.fromisoformat(entry["last_pull"]).replace(microsecond=0) == published
+        assert published.strftime("%Y-%m-%dT%H:%MZ") in page["provenance"]["summary"]
+
+
+async def test_raw_published_pulls_is_documented(site: dict[str, str]) -> None:
+    described = ok(await call(site, "puzzle", "catalog_describe", table="raw.published_pulls"))
+    assert described["description"]
+    assert described["grain"]
+    assert "data_pull_id" in {c["name"] for c in described["columns"]}

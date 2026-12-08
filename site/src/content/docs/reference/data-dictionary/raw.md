@@ -11,6 +11,7 @@ Pull views: every published pull of one source stream as reported, with provenan
 
 | Table | Grain |
 |---|---|
+| [raw.published_pulls](#rawpublished_pulls) | one row per complete pull |
 | [raw.revenuecat__charts](#rawrevenuecat__charts) | one row per pull, chart, cohort day, measure and segment |
 | [raw.revenuecat__customer_attributes](#rawrevenuecat__customer_attributes) | one row per pull, customer and attribute name; one marker row per pull and customer read without an attribute |
 | [raw.revenuecat__customer_events](#rawrevenuecat__customer_events) | one row per pull, customer and event; one marker row per pull and customer read without an event |
@@ -23,6 +24,35 @@ Pull views: every published pull of one source stream as reported, with provenan
 | [raw.revenuecat__subscriptions](#rawrevenuecat__subscriptions) | one row per pull, customer and subscription; one marker row per pull and customer read without a subscription |
 | [raw.revenuecat__transactions](#rawrevenuecat__transactions) | one row per pull and store transaction revision |
 | [raw.revenuecat__webhook_events](#rawrevenuecat__webhook_events) | one row per pull and delivered event (a redelivered event repeats) |
+
+## raw.published_pulls
+
+Every complete (published) pull whose rows the raw views read, written by MIA on every warehouse build from the lake records. It is the complete-pull subset of meta.pulls plus data_pull_id, the pull that holds its rows: the pull itself, or for an unchanged pull the earlier pull with the identical content. Truncated pulls never appear.
+
+- **Grain:** one row per complete pull
+- **Keys:** `pull_id`
+- **Sources:** `lake/_manifest`
+- **Catalog file:** `warehouse/catalog/raw/published_pulls.yaml`
+
+**Pitfalls**
+
+- To read the rows of a published pull, join raw.&lt;source&gt;__&lt;stream&gt;.pull_id = raw.published_pulls.data_pull_id; raw.published_pulls.pull_id = meta.pulls.pull_id links the pull record.
+- An unchanged pull has no rows of its own: its rows carry the pull_id of data_pull_id.
+- Project scope shows the account-wide pulls of a store account shared with other projects, but per-app pulls only of the project's own apps (store_app_ref), the same rule as meta.pulls.
+- window_end is the requested window, not the newest day of data; meta.pulls.data_end has that.
+
+| Column | Type | Description | Notes |
+|---|---|---|---|
+| `source` | VARCHAR | Source the pull came from. |  |
+| `stream` | VARCHAR | Stream of the source. |  |
+| `account_id` | VARCHAR | Account of the source the pull read. |  |
+| `pull_id` | VARCHAR | Id of the pull (meta.pulls.pull_id). |  |
+| `data_pull_id` | VARCHAR | The pull holding this pull's rows: the pull itself, or for an unchanged pull the pull named in meta.pulls.same_as. Raw rows carry this id in pull_id. |  |
+| `pulled_at` | TIMESTAMP WITH TIME ZONE | When the pull was made (UTC). |  |
+| `source_revision` | VARCHAR | The source's revision of the pull, when the source reports one. |  |
+| `window_start` | DATE | First day of the requested window; NULL for snapshots. |  |
+| `window_end` | DATE | Last day of the requested window; NULL for snapshots. |  |
+| `store_app_ref` | VARCHAR | The one store app a per-app pull read (Play package name or Apple app id); NULL for an account-wide pull. |  |
 
 ## raw.revenuecat__charts
 

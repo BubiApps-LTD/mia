@@ -101,8 +101,10 @@ APP_SELECTORS: Final = ("store_app", "mmp_app")
 PUBLIC_SOURCES: Final = frozenset({"ecb_fx"})
 """Public reference sources (the ECB rates of ``core.fx_rates``, a ``GLOBAL_RELATIONS`` table): no account
 and no project data, so every scope sees their freshness (U-03; found by ``eval_agent_pack``, P11.02)."""
-STATE_SOURCES: Final = ("state/", "lake/", "warehouse/", "core.", "link.", "meta.", "hist.")
-"""``sources`` entries that name MIA's own inputs rather than a pulled ``<source>/<stream>``."""
+STATE_SOURCES: Final = ("state/", "lake/", "warehouse/", "connectors/", "core.", "link.", "meta.", "hist.")
+"""``sources`` entries that name MIA's own inputs rather than a pulled ``<source>/<stream>``
+(``connectors/...``: the shipped connector declarations, read on every build, P14.17). catalog:check
+refuses any other ``<source>/<stream>`` entry that no connector or the demo declares."""
 ENTITY_HISTORY: Final = "hist.ad_entity_changes"
 _DAYS: Final = re.compile(r"(\d+)\s*day", re.IGNORECASE)
 _WORD: Final = re.compile(r"[a-z0-9]+")
@@ -307,22 +309,42 @@ class FreshnessLookup:
 
     ``own`` is the scope's ``OwnAccounts`` (``None`` = every account: portfolio or a token for all projects).
     Freshness is merged over the scope's own accounts only, never another project's connection of the same
-    connector; public reference data (ECB rates) is visible in every scope."""
+    connector; public reference data (ECB rates) is visible in every scope. A table whose sources the
+    generation has pulls of, but none of them is bound to the scope's project, is ``not_bound`` rather than
+    'no pull yet' (P14.17)."""
 
     def __init__(self, meta: GenerationMeta, own: OwnAccounts | None) -> None:
         self._meta = meta
+        self._own = own
         self._last: dict[tuple[str, str], datetime] = {}
+        self._pulled: set[tuple[str, str]] = set()
+        """Streams with a complete pull in the generation, in any scope."""
         rows = meta.account_pulls or meta.pulls
         for p in rows:
-            visible = own is None or p.source in PUBLIC_SOURCES or own.holds(p.source, p.account_id)
-            if p.last_complete is None or not visible:
+            if p.last_complete is None:
                 continue
             key = (p.source, p.stream)
+            self._pulled.add(key)
+            visible = own is None or p.source in PUBLIC_SOURCES or own.holds(p.source, p.account_id)
+            if not visible:
+                continue
             if key not in self._last or p.last_complete > self._last[key]:
                 self._last[key] = p.last_complete
 
+    def _bound(self, source: str) -> bool:
+        """Whether the scope may hold pulls of ``source``: portfolio, public data or its connections."""
+        return self._own is None or source in PUBLIC_SOURCES or self._own.covers(source)
+
     def _dataset(self, table: str) -> Dataset | None:
         return self._meta.datasets.get(table)
+
+    def _streams_freshness(self, streams: Sequence[tuple[str, str]], restatement: int | None) -> Freshness:
+        times = [self._last[s] for s in streams if s in self._last]
+        if times:
+            return Freshness(max(times), restatement)
+        unbound = not any(self._bound(source) for source, _ in streams)
+        pulled = any(s in self._pulled for s in streams)
+        return Freshness(None, restatement, bound=not (unbound and pulled))
 
     def freshness(self, table: str) -> Freshness | None:
         dataset = self._dataset(table)
@@ -330,13 +352,12 @@ class FreshnessLookup:
             schema, _, name = table.partition(".")
             if schema == "raw" and "__" in name:
                 source, _, stream = name.partition("__")
-                return Freshness(self._last.get((source, stream)))
+                return self._streams_freshness(((source, stream),), None)
             return None
         streams = dataset.streams
         if not streams:  # built from MIA's own state or catalog: as fresh as the generation
             return Freshness(self._meta.published_at, dataset.restatement_days)
-        times = [self._last[s] for s in streams if s in self._last]
-        return Freshness(max(times) if times else None, dataset.restatement_days)
+        return self._streams_freshness(streams, dataset.restatement_days)
 
     def caveats(self, table: str) -> Sequence[Caveat]:
         dataset = self._dataset(table)
