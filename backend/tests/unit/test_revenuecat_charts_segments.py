@@ -207,3 +207,32 @@ def test_the_defaults_segment_the_revenue_and_subscriber_charts() -> None:
     for table in ("core.vendor_charts", "hist.vendor_charts_versions"):
         assert "segment_dimension" in catalog[table].keys, table
         assert "segment_dimension" in models[table].keys, table
+
+
+def test_the_catalog_join_recipe_matches_total_and_segment_rows(pulled: tuple[Any, Path]) -> None:
+    """P14.14: the hist ↔ core recipe compares the nullable segment keys with IS NOT DISTINCT FROM, so a
+    chart total (segment_dimension and segment_index NULL) finds its core row as a segment row does."""
+    _, data_dir = pulled
+    created = datetime(2026, 1, 1, tzinfo=UTC)
+    snapshot = ProjectSnapshot(
+        projects=(Project(PROJECT, "Pilot", (), None, None, created),),
+        connections=(Connection("conn-rc", "revenuecat", "project", PROJECT, "RevenueCat", "active", None),),
+        bindings=(Binding(PROJECT, "conn-rc", "revenuecat", "rc_project", RC_PROJECT, "manual"),),
+    )
+    target = data_dir / "mia.duckdb"
+    catalog = load_catalog(catalog_dir())
+    rebuild_checked(data_dir / "lake", target, load_models(models_dir()), catalog, snapshot)
+    [recipe] = [
+        r for r in catalog["hist.vendor_charts_versions"].join_recipes if "core.vendor_charts.provider" in r
+    ]
+    conn = duckdb.connect(str(target), read_only=True)
+    joined = f"hist.vendor_charts_versions JOIN core.vendor_charts ON {recipe}"
+    sql = (
+        "SELECT count(*), count(*) FILTER (WHERE hist.vendor_charts_versions.segment_index IS NULL) "
+        "FROM " + joined + " WHERE hist.vendor_charts_versions.valid_to = 'infinity'"
+    )
+    matched = conn.execute(sql).fetchone()
+    totals = conn.execute("SELECT count(*) FROM core.vendor_charts WHERE segment_index IS NULL").fetchone()
+    assert totals is not None
+    assert totals[0] > 0
+    assert matched == (10, totals[0])

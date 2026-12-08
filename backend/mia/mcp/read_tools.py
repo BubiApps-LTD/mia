@@ -120,9 +120,10 @@ class SyncStream(Stream):
     jobs: dict[str, int]
     last_error: str | None
     gaps: dict[str, int]
-    health: Literal["ok", "failed", "needs_attention", "retrying", "never_synced"] = Field(
+    health: Literal["ok", "failed", "needs_attention", "retrying", "never_synced", "not_scheduled"] = Field(
         description="From the newest finished scheduled or manual pull only; backfill and gap fill never "
-        "set or clear it."
+        "set or clear it. not_scheduled: the connector cannot pull this stream for the connection as it "
+        "is configured (reason in will_not_sync)."
     )
     history: dict[str, int] = Field(
         description="Backfill and gap-fill parts: done, failed and pending (queued or running)."

@@ -258,8 +258,8 @@ def test_the_transactions_stream_says_where_rest_transactions_come_from() -> Non
     connection = ConnectionFacts("conn-rc", credential_fields=frozenset({"secret_key"}))
     reason = RevenueCatConnector().plannable("transactions", connection)
     assert reason == (
-        "transactions come from the nightly REST read; an export bucket adds renewal_number, refunded_at, "
-        "offer and tax columns"
+        "no export bucket: subscription renewals come from the REST subscription transactions read (App "
+        "Store and Play Store only); an export bucket adds renewal_number, refunded_at, offer and tax columns"
     )
     for stream in ("subscription_transactions", "customer_events"):
         assert RevenueCatConnector().plannable(stream, connection) == "written by the nightly customers scan"

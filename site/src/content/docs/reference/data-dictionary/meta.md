@@ -37,6 +37,7 @@ What each connected source can answer for a project: one row per project, connec
 - A project with no connection of a source has no row for it; a missing question type means no connected source declares it, not that it is available.
 - Rows of one question type from different sources can disagree (GA4 standard mode unavailable, BigQuery bridge available): each row speaks for its own source.
 - connection_status shows whether the connection currently works; a capability of a broken connection still needs the connection fixed before new data arrives.
+- basis configuration rows follow how the connection is set up (for example a RevenueCat export bucket): the status and reason change when the owner changes the connection's credential fields, and the reason says what is missing.
 
 | Column | Type | Description | Notes |
 |---|---|---|---|
@@ -51,7 +52,7 @@ What each connected source can answer for a project: one row per project, connec
 | `measurement` | VARCHAR | How the source measures it when that matters (e.g. an MMP program); NULL otherwise. |  |
 | `reason` | VARCHAR | Why the status holds and what can fill a gap, in English. |  |
 | `evidence` | VARCHAR | Link to the source's documentation that backs the entry. |  |
-| `basis` | VARCHAR | connection (declared for every connection of the source) or plan_detection (holds for the plan detected on this connection). |  |
+| `basis` | VARCHAR | connection (declared for every connection of the source), plan_detection (holds for the plan detected on this connection) or configuration (follows the connection's saved settings, e.g. whether an export bucket is set; the same answer as the panel and sync_status will_not_sync). |  |
 | `plan` | VARCHAR | The detected plan the entry depends on; NULL for a connection entry. |  |
 
 ## meta.columns

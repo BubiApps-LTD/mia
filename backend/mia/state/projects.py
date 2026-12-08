@@ -55,9 +55,12 @@ from mia.state.schema import (
     project_bindings,
     project_repos,
     projects,
+    settings,
 )
 from mia.vault import SealedRecord
 
+CREDENTIAL_FIELDS_KEY: Final = "connections.credential_fields."
+"""``settings`` key prefix (``+ connection id``): a connection's filled credential field names (P11.52)."""
 LEVELS: Final = ("account", "project")
 SELECTOR_TYPES: Final = (
     "store_app",
@@ -210,9 +213,17 @@ class ProjectSnapshot:
     repos: tuple[ProjectRepo, ...] = ()
     cv_schemas: tuple[CvSchema, ...] = ()
     deleted_accounts: tuple[DeletedAccount, ...] = ()
+    credential_fields: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    """(connection id, filled credential field names) of the connections whose names are recorded (P11.52):
+    names only, never a value (U-08). ``meta.capabilities`` reads them for configuration entries (P14.14)."""
 
     def project(self, project_id: str) -> Project | None:
         return next((p for p in self.projects if p.project_id == project_id), None)
+
+    def fields_of(self, connection_id: str) -> frozenset[str] | None:
+        """The connection's recorded credential field names; ``None`` when not recorded yet."""
+        names = next((n for cid, n in self.credential_fields if cid == connection_id), None)
+        return None if names is None else frozenset(names)
 
 
 def _iso(moment: datetime) -> str:
@@ -842,6 +853,11 @@ class ProjectStore:
             deleted_rows = conn.execute(
                 select(deleted_lake_accounts).order_by(d.source, d.account_id, d.deleted_at)
             ).all()
+            field_rows = conn.execute(
+                select(settings.c.key, settings.c.value)
+                .where(settings.c.key.startswith(CREDENTIAL_FIELDS_KEY, autoescape=True))
+                .order_by(settings.c.key)
+            ).all()
         return ProjectSnapshot(
             projects=tuple(
                 Project(
@@ -918,6 +934,11 @@ class ProjectStore:
             deleted_accounts=tuple(
                 DeletedAccount(r.source, r.account_id, datetime.fromisoformat(r.deleted_at))
                 for r in deleted_rows
+            ),
+            credential_fields=tuple(
+                (str(r.key).removeprefix(CREDENTIAL_FIELDS_KEY), tuple(sorted(str(n) for n in names)))
+                for r in field_rows
+                if isinstance(names := json.loads(r.value), list)
             ),
         )
 

@@ -124,7 +124,7 @@ from mia.scheduler.model import (
     utc_now,
 )
 from mia.scheduler.queue import JobQueue, day_range
-from mia.scheduler.runner import Handler, StopJob
+from mia.scheduler.runner import DropJob, Handler, StopJob
 from mia.state.connections import (
     ConnectionStreamStore,
     credential_record_id,
@@ -413,6 +413,18 @@ class ConnectionPulls:
             self._queue.stop_stream(facts.connection_id, stream)
             self._unplannable.add(key)
         return False
+
+    def _unplannable_now(self, connector: Any, job: Job) -> str | None:
+        """The connector's reason ``job``'s stream cannot have data now (P14.14), dropping the stream's
+        queued jobs and schedule row once; ``None`` when it is plannable."""
+        bound = frozenset(
+            b.selector_type for b in self._projects.snapshot().bindings if b.connection_id == job.source_id
+        )
+        facts = ConnectionFacts(job.source_id, saved_credential_fields(self._engine, job.source_id), bound)
+        reason = not_plannable(connector, job.stream, facts)
+        if reason is not None:
+            self._plannable(connector, job.stream, facts)
+        return reason
 
     def _wait_for_binding(self, connection_id: str) -> None:
         """Drop the queued jobs and the stream schedule of a connection with nothing bound, once per run.
@@ -723,6 +735,11 @@ class ConnectionPulls:
                 raise StopJob("no credential is saved for this connection") from None
             # P11.52: the filled field names (never a value), so the planner needs no credential read
             await anyio.to_thread.run_sync(record_credential_fields, self._engine, job.source_id, values)
+        reason = await anyio.to_thread.run_sync(self._unplannable_now, shipped, job)
+        if reason is not None:
+            # P14.14: planned while the credential's field names were unknown; it cannot pull anything, so
+            # the job is dropped (no ``done`` row) and the stream's queue and schedule go with it
+            raise DropJob(f"not scheduled: {reason}")
         window = self._window(job, declared)
         if window is None:
             log.info(

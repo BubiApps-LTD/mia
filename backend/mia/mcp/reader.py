@@ -73,6 +73,8 @@ from mia.warehouse.publish_state import read_publish_state
 READ_SCOPE: Final = "read"
 PORTFOLIO: Final = "portfolio"
 AUTH_ERROR: Final = "auth_error"  # a connection whose credential the source rejected (J-09)
+NOT_SCHEDULED: Final = "not_scheduled"
+"""``sync_status`` health of a stream its connector cannot schedule for the connection (P14.14)."""
 DEFAULT_MAX_ROWS: Final = 10_000
 MAX_ROWS: Final = 100_000
 SAMPLE_ROWS: Final = 3
@@ -1146,11 +1148,16 @@ class ReadService:
             entry = streams.setdefault((sid, stream), {**_empty_stream(sid, stream), **_state_defaults()})
             entry.update(info)
             entry.update(progress.get((sid, stream), {}))
-        for (sid, stream), reason in self._will_not_sync(snapshot, connection_ids, state["streams"]).items():
+        for (sid, stream), (reason, unscheduled) in self._will_not_sync(
+            snapshot, connection_ids, state["streams"]
+        ).items():
             if source is not None and sid != source and self._source_of(snapshot, sid) != source:
                 continue
             entry = streams.setdefault((sid, stream), {**_empty_stream(sid, stream), **_state_defaults()})
             entry["will_not_sync"] = reason
+            if unscheduled:
+                # P14.14: a stream that cannot have data is never "ok", whatever an earlier no-op run left
+                entry["health"] = NOT_SCHEDULED
         self._fold_builtin(snapshot, streams, source)
         rows: list[dict[str, Any]] = [streams[k] for k in sorted(streams)]
         tracked: list[dict[str, Any]] | None = None
@@ -1265,16 +1272,17 @@ class ReadService:
         snapshot: ProjectSnapshot,
         connection_ids: set[str] | None,
         state_streams: Mapping[tuple[str, str], Mapping[str, Any]],
-    ) -> dict[tuple[str, str], str]:
+    ) -> dict[tuple[str, str], tuple[str, bool]]:
         """Streams the scheduler never pulls, with why: a hold (P11.39), a binding wait (P11.51), a stream
-        that cannot have data (P11.52) or a data feed switched off."""
+        that cannot have data (P11.52) or a data feed switched off; the flag marks the P11.52 kind (its
+        health is ``not_scheduled``, P14.14)."""
         from mia.scheduler.manual import binding_refusal, unscheduled_streams, waiting_part
 
         engine = self._engine()
         specs = self._specs() if self._specs is not None else {}
         connectors = self._connectors() if self._connectors is not None else {}
         store = ConnectionStreamStore(engine)
-        out: dict[tuple[str, str], str] = {}
+        out: dict[tuple[str, str], tuple[str, bool]] = {}
         for c in snapshot.connections:
             if connection_ids is not None and c.connection_id not in connection_ids:
                 continue
@@ -1291,6 +1299,7 @@ class ReadService:
             unscheduled = unscheduled_streams(engine, connector, spec, c.connection_id)
             for stream in names:
                 hold = state_streams.get((c.connection_id, stream), {}).get("hold")
+                never = False
                 if hold is not None:
                     reason = f"held ({hold['kind']}): {hold['reason']}"
                 elif not settings.get(stream, _ENABLED).enabled:
@@ -1298,10 +1307,10 @@ class ReadService:
                 elif part is not None:
                     reason = binding_refusal(part)
                 elif stream in unscheduled:
-                    reason = f"not scheduled: {escape(unscheduled[stream])}"
+                    reason, never = f"not scheduled: {escape(unscheduled[stream])}", True
                 else:
                     continue
-                out[(c.connection_id, stream)] = reason
+                out[(c.connection_id, stream)] = (reason, never)
         return out
 
     def _job_states(

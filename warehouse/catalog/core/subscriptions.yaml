@@ -13,6 +13,7 @@ pitfalls:
   - The state is that of the customer's last complete read, not of right now. Each night reads every subscriber (a customer whose last read had a subscription or purchase) plus new and recently seen customers, so a subscription's state is at most a day old; a project under a 6-hour scan estimate also reads every other customer each night. Above that estimate customers who have never paid are re-read only by a rolling slice, within 14 days or more (the card names the bound), so pulled_at differs per customer. When subscribers alone exceed a night's read limit the card warns and some are read less often.
   - total_revenue_usd_* are RevenueCat's own lifetime figures in USD, not store amounts; they overlap with core.revenue_events and core.transactions and are not summed with them.
   - Sandbox subscriptions are included; environment tells them apart.
+  - "Filter store <> 'test_store' for real subscriptions: test_store is the RevenueCat Test Store (development purchases, no store and no money)."
 columns:
   - {name: provider, description: "Connector id of the revenue provider: revenuecat."}
   - {name: account_id, description: "The RevenueCat project id."}
@@ -20,7 +21,7 @@ columns:
   - {name: user_key, pii_class: pseudonymous_id, description: "The RevenueCat customer id the scan found the subscription under."}
   - {name: original_user_key, pii_class: pseudonymous_id, source_field: subscription.original_customer_id, description: "The customer id that originally made the purchase."}
   - {name: product_id, source_field: subscription.product_id, description: "RevenueCat's product id (core.products.product_id)."}
-  - {name: store, source_field: subscription.store, description: "The store, as reported (app_store, play_store, stripe, ...)."}
+  - {name: store, source_field: subscription.store, description: "The store, as reported (app_store, play_store, stripe, test_store for the RevenueCat Test Store, ...)."}
   - {name: store_subscription_id, pii_class: pseudonymous_id, source_field: subscription.store_subscription_identifier, description: "The store's id of the subscription (e.g. the original transaction id)."}
   - {name: environment, source_field: subscription.environment, description: "production or sandbox."}
   - {name: status, source_field: subscription.status, description: "RevenueCat's status: trialing, active, expired, in_grace_period, in_billing_retry, paused, incomplete or unknown."}

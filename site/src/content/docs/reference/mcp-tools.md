@@ -6432,13 +6432,14 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
             "type": "object"
           },
           "health": {
-            "description": "From the newest finished scheduled or manual pull only; backfill and gap fill never set or clear it.",
+            "description": "From the newest finished scheduled or manual pull only; backfill and gap fill never set or clear it. not_scheduled: the connector cannot pull this stream for the connection as it is configured (reason in will_not_sync).",
             "enum": [
               "ok",
               "failed",
               "needs_attention",
               "retrying",
-              "never_synced"
+              "never_synced",
+              "not_scheduled"
             ],
             "title": "Health",
             "type": "string"

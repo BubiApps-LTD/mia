@@ -991,6 +991,7 @@ RevenueCat offering history: offerings with their packages, products, metadata a
 - RevenueCat's API v2 documents no targeting rules on an offering: targeting_json is NULL unless the answer carries them.
 - A version is known from the first snapshot that showed it, so valid_from can be up to a snapshot interval after the real change.
 - metadata_json and targeting_json are RevenueCat's JSON as returned; names and metadata are user text (untrusted).
+- An offering can package test_store products (RevenueCat Test Store: development purchases, no store and no money) next to the store products; join core.products and filter store &lt;&gt; 'test_store' for the products real customers can buy.
 
 | Column | Type | Description | Notes |
 |---|---|---|---|
@@ -1691,7 +1692,7 @@ Every pull version of core.vendor_charts: the rows of every complete pull, the r
 
 **Join recipes**
 
-- `hist.vendor_charts_versions.provider = core.vendor_charts.provider AND hist.vendor_charts_versions.account_id = core.vendor_charts.account_id AND hist.vendor_charts_versions.chart_name = core.vendor_charts.chart_name AND hist.vendor_charts_versions.source_date = core.vendor_charts.source_date AND hist.vendor_charts_versions.measure_name = core.vendor_charts.measure_name AND hist.vendor_charts_versions.segment_dimension IS NOT DISTINCT FROM core.vendor_charts.segment_dimension AND hist.vendor_charts_versions.segment_index = core.vendor_charts.segment_index`
+- `hist.vendor_charts_versions.provider = core.vendor_charts.provider AND hist.vendor_charts_versions.account_id = core.vendor_charts.account_id AND hist.vendor_charts_versions.chart_name = core.vendor_charts.chart_name AND hist.vendor_charts_versions.source_date = core.vendor_charts.source_date AND hist.vendor_charts_versions.measure_name = core.vendor_charts.measure_name AND hist.vendor_charts_versions.segment_dimension IS NOT DISTINCT FROM core.vendor_charts.segment_dimension AND hist.vendor_charts_versions.segment_index IS NOT DISTINCT FROM core.vendor_charts.segment_index`
 - `The state at instant T: hist.vendor_charts_versions.valid_from <= T AND hist.vendor_charts_versions.valid_to > T`
 
 **Pitfalls**
@@ -1703,6 +1704,8 @@ Every pull version of core.vendor_charts: the rows of every complete pull, the r
 - Rows of different measures or segments of one chart are not added together.
 - RevenueCat charts are pulled once as the chart total (segment_dimension NULL) and, for revenue, actives, mrr, actives_new, trials_new, customers_new, conversion_to_paying and churn, once more per segment dimension RevenueCat offers (store, platform, country, product). Filter segment_dimension IS NULL for the chart total; rows of one segment_dimension partition the chart only where RevenueCat says so; is_other rows hold the folded remainder and is_total rows RevenueCat's own total; never add rows of different segment_dimension.
 - Select a measure by measure_name, never by measure_index: RevenueCat added and removed measures (2026-10-28 voluntary/involuntary churn split; Ad Impressions dropped from revenue), so a position named different measures over time, and a measure exists only on the days a pull reported it.
+- RevenueCat chart guide: conversion to paying customers is chart conversion_to_paying (measures 'Paying Customers (7 days)' and 'Conversion Rate (7 days)'); actives_new counts new paid subscriptions, including resubscriptions and product changes, not customers, so actives_new divided by customers_new is not a conversion rate. measure_description carries RevenueCat's own definition of each measure.
+- RevenueCat charts that repeat a series: churn and actives_movement report the same churned-actives series ('Churned Actives'), so read one and never add them; 'New Customers' appears in both customers_new and conversion_to_paying. Pick the chart that answers the question and never sum the same measure across charts.
 - Superwall rows have resolution hour: cohort_at is the hour, segment_name the JSON of the row's dimension columns (e.g. the event name); a uniq value of one hour is not additive across hours.
 - Tenjin rows (chart spend_cohort): source_date is the install day, measure_name Tenjin's cohort metric (e.g. users_7d, total_rev_7d, retention_7d, roas_7d: N days after install, cohort_strategy RELATIVE), segment_name the JSON of channel, campaign and country. A cohort keeps growing for N days; the last 37 days are pulled again. Retention and ROAS are Tenjin's ratios, never added or averaged.
 - A version with NULL valid_from never was in core.

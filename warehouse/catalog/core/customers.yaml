@@ -14,11 +14,12 @@ join_recipes:
 pitfalls:
   - The state is that of the last complete nightly scan; a customer created since then is not here yet.
   - An anonymous RevenueCat id ($RCAnonymousID:...) and the identified id of the same person can both appear; aliases are not merged here.
+  - "first_seen_at can be an App Store install date from the receipt: Apple sandbox and TestFlight receipts carry the placeholder 2013-08-01 07:00 UTC, so such customers are test devices (their purchases have core.subscriptions.environment = sandbox). MIA keeps the value as reported."
 columns:
   - {name: provider, description: "Connector id of the revenue provider: revenuecat."}
   - {name: account_id, description: "The RevenueCat project id."}
   - {name: user_key, pii_class: pseudonymous_id, source_field: customer.id, description: "The RevenueCat customer id (the app user id)."}
-  - {name: first_seen_at, source_field: customer.first_seen_at, description: "When RevenueCat first saw the customer (UTC)."}
+  - {name: first_seen_at, source_field: customer.first_seen_at, description: "RevenueCat's earliest date for the customer (UTC): when the SDK first saw them, their first purchase, the App Store install date from the receipt, or when the record was created."}
   - {name: last_seen_at, source_field: customer.last_seen_at, description: "When RevenueCat last saw the customer (UTC)."}
   - {name: last_seen_app_version, source_field: customer.last_seen_app_version, description: "The app version the customer last used, as reported."}
   - {name: last_seen_country, source_field: customer.last_seen_country, description: "ISO 3166 alpha-2 country the customer was last seen in, as reported."}

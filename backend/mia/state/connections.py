@@ -65,7 +65,7 @@ from mia.scheduler.model import (
     to_text,
 )
 from mia.state.holds import StreamHoldStore
-from mia.state.projects import ProjectModelError, ProjectNotFoundError
+from mia.state.projects import CREDENTIAL_FIELDS_KEY, ProjectModelError, ProjectNotFoundError
 from mia.state.records import SqliteRecordStore, credential_record_id
 from mia.state.schema import (
     connection_lake_accounts,
@@ -115,10 +115,6 @@ FAILING: Final[frozenset[str]] = frozenset({"failed", "retrying"})
 def write_credential_record_id(connection_id: str) -> str:
     """The vault record of the connection's write-scoped credential (D-13); absent until "Enable writes"."""
     return f"connection_write.{connection_id}"
-
-
-CREDENTIAL_FIELDS_KEY: Final = "connections.credential_fields."
-"""``settings`` key prefix (``+ connection id``): a connection's filled credential field names (P11.52)."""
 
 
 def record_credential_fields(engine: Engine, connection_id: str, values: Mapping[str, object]) -> None:

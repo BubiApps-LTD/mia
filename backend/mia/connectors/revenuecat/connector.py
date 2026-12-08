@@ -171,6 +171,13 @@ SIZE_PROBE_PAGES: Final = 10
 EXPORT_STREAM: Final = "transactions"
 CHARTS_STREAM: Final = "charts"
 PERMISSION_EXPORT: Final = "export bucket: list and read objects"
+NO_EXPORT_REASON: Final = (
+    "no export bucket: subscription renewals come from the REST subscription transactions read "
+    "(App Store and Play Store only); an export bucket adds renewal_number, refunded_at, offer and tax "
+    "columns"
+)
+"""Why ``transactions`` is not scheduled without an export bucket (P14.14): panel, sync_status and
+capabilities."""
 PROJECT_SELECTOR: Final = "rc_project"
 """The binding that names the RevenueCat project a scheduled pull reads (P11.14)."""
 PAGE_LIMIT: Final = 100
@@ -652,10 +659,79 @@ class ChartsResult:
 # --- connector ---------------------------------------------------------------------------------------------
 
 
+_DOCS: Final = "https://www.revenuecat.com/docs"
+CAPABILITIES: Final[Sequence[Mapping[str, str]]] = (
+    {
+        "question_type": "subscription_state",
+        "status": "available",
+        "reason": (
+            "core.subscriptions holds every subscription RevenueCat reports per customer (status, store, "
+            "product, period, auto-renewal, environment) as of the nightly customers scan: up to about one "
+            "day old, and a bounded scan reads known subscribers first and the rest on later nights "
+            "(sync_status shows the last scan)."
+        ),
+        "evidence": f"{_DOCS}/api-v2",
+    },
+    {
+        "question_type": "vendor_charts_revenue_churn_trials",
+        "status": "available",
+        "reason": (
+            "core.vendor_charts holds RevenueCat's own Charts series (revenue, MRR, actives, churn, trials, "
+            "conversion) per day as RevenueCat computes them (vendor_computed; MIA computes nothing)."
+        ),
+        "evidence": f"{_DOCS}/dashboard-and-metrics/charts",
+    },
+    {
+        "question_type": "per_segment_charts",
+        "status": "available",
+        "reason": (
+            "The revenue, actives, MRR, new actives, new trials, new customers, conversion to paying and "
+            "churn charts are also pulled per store, country, product and platform segment where RevenueCat "
+            "offers them (core.vendor_charts.segment_dimension)."
+        ),
+        "evidence": f"{_DOCS}/dashboard-and-metrics/charts",
+    },
+    {
+        "question_type": "transaction_level_revenue",
+        "status": "available",
+        "requires": EXPORT_STREAM,
+        "unmet_status": "restricted",
+        "reason": (
+            "core.transactions holds every transaction of the Scheduled Data Exports bucket, for every "
+            "store, with the export's own price, proceeds and tax columns."
+        ),
+        "evidence": f"{_DOCS}/integrations/scheduled-data-exports",
+    },
+    {
+        "question_type": "transaction_export_details",
+        "status": "available",
+        "requires": EXPORT_STREAM,
+        "reason": (
+            "renewal_number, refunded_at, offer and tax columns per transaction come from the Scheduled Data "
+            "Exports bucket (core.transactions, observation_source export)."
+        ),
+        "evidence": f"{_DOCS}/integrations/scheduled-data-exports",
+    },
+    {
+        "question_type": "subscription_lifecycle_events",
+        "status": "available",
+        "reason": (
+            "core.revenue_events holds each customer's RevenueCat event history from the nightly REST read "
+            "(observation_source rest; RevenueCat's own event type kept in raw_event_type), up to about one "
+            "day old; this MIA mounts no RevenueCat webhook route, so no event arrives in real time."
+        ),
+        "evidence": f"{_DOCS}/api-v2",
+    },
+)
+"""What RevenueCat answers on this install (``meta.capabilities``, P14.14); the transaction entries follow the
+connection's export configuration (basis ``configuration``)."""
+
+
 class RevenueCatConnector:
     """The C-01 REST connector: ``scan`` reads a project, ``pull_to_lake`` writes it as seven pulls."""
 
     id: str = SOURCE
+    CAPABILITIES: Sequence[Mapping[str, str]] = CAPABILITIES
     API_VERSION: str = API_VERSION
     RAW_SCHEMAS: Mapping[str, pa.Schema] = RAW_SCHEMAS
     full_snapshot: bool = True
@@ -1264,10 +1340,7 @@ class RevenueCatConnector:
                 return "no webhook authorization value is saved and webhook events are never pulled"
             return "webhook events arrive only by webhook and this MIA has no RevenueCat webhook route"
         if stream == EXPORT_STREAM and connection.has("export_provider") is False:
-            return (
-                "transactions come from the nightly REST read; an export bucket adds renewal_number, "
-                "refunded_at, offer and tax columns"
-            )
+            return NO_EXPORT_REASON
         return None
 
     def lake_accounts(self, scope: PullScope) -> tuple[str, ...]:

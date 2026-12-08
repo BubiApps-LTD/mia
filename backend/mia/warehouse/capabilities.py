@@ -18,6 +18,12 @@ declared entry (``CAPABILITIES`` on the connector class) placed on the projects 
   (``account_id``, ``checked_stream``, ``access``, ``checked_at``; AppsFlyer since P6.05, ADR-0030). The
   newest row of each account and stream gives the label ``<stream>`` (``access`` ``available``) or
   ``<stream>:denied``; the account reaches its connections through the bindings whose value it is.
+- **Configuration (P14.14):** an entry with a ``requires`` key (a stream of its connector) depends on how
+  the connection is configured. The connector's own ``plannable`` hook decides from the connection's saved
+  credential field names only (``ProjectSnapshot.credential_fields``; never a value, U-08), so the panel,
+  ``sync_status.will_not_sync`` and this table give one answer. A plannable stream keeps the entry's status
+  and reason; otherwise the row has ``unmet_status`` (default ``unavailable``) and the hook's reason. Both
+  rows have ``basis`` ``configuration``. Unknown field names (saved before P11.52) keep the entry's status.
 - **Project scope:** every row carries ``project_id``, so the sandbox filters it by project (U-09).
 
 Written from Python on every warehouse build, also with no project, so a rebuild yields the same rows (T-04).
@@ -31,6 +37,7 @@ from typing import Final
 
 import duckdb
 
+from mia.connectors.base.plannable import ConnectionFacts, not_plannable
 from mia.state.projects import PLATFORMS, ProjectSnapshot
 from mia.warehouse.builder import ALL, Partitions
 
@@ -39,12 +46,24 @@ STATUSES: Final = ("available", "restricted", "observed", "vendor_modeled", "una
 """The answer of an entry, as the blueprint names them (§8.8)."""
 BASIS_CONNECTION: Final = "connection"
 BASIS_PLAN: Final = "plan_detection"
+BASIS_CONFIGURATION: Final = "configuration"
 PLAN_ACCESS_STREAM: Final = "plan_access"
 ACCESS_AVAILABLE: Final = "available"
 
 _QUESTION: Final = re.compile(r"[a-z][a-z0-9_]{0,63}")
 _KEYS: Final = frozenset(
-    {"question_type", "status", "reason", "evidence", "platform", "effective_date", "measurement", "plan"}
+    {
+        "question_type",
+        "status",
+        "reason",
+        "evidence",
+        "platform",
+        "effective_date",
+        "measurement",
+        "plan",
+        "requires",
+        "unmet_status",
+    }
 )
 _REQUIRED: Final = frozenset({"question_type", "status", "reason", "evidence"})
 _DDL: Final = """CREATE OR REPLACE TABLE meta.capabilities (
@@ -71,6 +90,10 @@ class Capability:
     effective_date: date | None = None
     measurement: str | None = None
     plan: str | None = None
+    requires: str | None = None
+    """A stream of the connector that must be plannable for the connection (basis ``configuration``)."""
+    unmet_status: str = "unavailable"
+    """The row's status when ``requires`` is not plannable."""
 
 
 def parse_entry(source: str, entry: Mapping[str, str]) -> Capability:
@@ -91,6 +114,16 @@ def parse_entry(source: str, entry: Mapping[str, str]) -> Capability:
     platform = entry.get("platform")
     if platform is not None and platform not in PLATFORMS:
         raise CapabilityError(f"{where}: platform must be one of {', '.join(PLATFORMS)}")
+    requires = entry.get("requires")
+    if requires is not None and not _QUESTION.fullmatch(requires):
+        raise CapabilityError(f"{where}: requires must name a stream of the connector")
+    unmet = entry.get("unmet_status", "unavailable")
+    if "unmet_status" in entry and requires is None:
+        raise CapabilityError(f"{where}: unmet_status needs requires")
+    if unmet not in STATUSES:
+        raise CapabilityError(f"{where}: unmet_status must be one of {', '.join(STATUSES)}")
+    if requires is not None and "plan" in entry:
+        raise CapabilityError(f"{where}: an entry depends on a plan or on the configuration, not both")
     effective: date | None = None
     if "effective_date" in entry:
         try:
@@ -107,6 +140,8 @@ def parse_entry(source: str, entry: Mapping[str, str]) -> Capability:
         effective_date=effective,
         measurement=entry.get("measurement"),
         plan=entry.get("plan"),
+        requires=requires,
+        unmet_status=unmet,
     )
 
 
@@ -138,9 +173,20 @@ def capability_rows(
     snapshot: ProjectSnapshot,
     declared: Mapping[str, Sequence[Capability]],
     plans: Mapping[str, Iterable[str]] | None = None,
+    connectors: Mapping[str, object] | None = None,
 ) -> list[Row]:
-    """The rows of ``meta.capabilities`` for ``snapshot``, sorted (deterministic, T-04)."""
+    """The rows of ``meta.capabilities`` for ``snapshot``, sorted (deterministic, T-04).
+
+    ``connectors`` (source id → connector) answer the ``requires`` entries; by default the shipped ones."""
     detected = {cid: frozenset(labels) for cid, labels in (plans or {}).items()}
+    if connectors is None and any(c.requires for caps in declared.values() for c in caps):
+        from mia.connectors.registry import CONNECTORS  # the connectors load lazily
+
+        shipped = [factory() for factory in CONNECTORS]
+        connectors = {str(getattr(c, "id")): c for c in shipped}  # noqa: B009 - every connector has an id
+    bound_kinds: dict[str, set[str]] = {}
+    for b in snapshot.bindings:
+        bound_kinds.setdefault(b.connection_id, set()).add(b.selector_type)
     connections = {c.connection_id: c for c in snapshot.connections}
     used: dict[str, set[str]] = {p.project_id: set() for p in snapshot.projects}
     for c in snapshot.connections:
@@ -163,6 +209,16 @@ def capability_rows(
                 platforms = [
                     p for p in cap.platforms if p in app_platforms.get(project_id, set(cap.platforms))
                 ]
+                status, reason = cap.status, cap.reason
+                basis = BASIS_PLAN if cap.plan is not None else BASIS_CONNECTION
+                if cap.requires is not None:
+                    basis = BASIS_CONFIGURATION
+                    facts = ConnectionFacts(
+                        cid, snapshot.fields_of(cid), frozenset(bound_kinds.get(cid, set()))
+                    )
+                    unmet = not_plannable((connectors or {}).get(connection.source), cap.requires, facts)
+                    if unmet is not None:
+                        status, reason = cap.unmet_status, unmet
                 for platform in platforms:
                     rows.add(
                         (
@@ -172,12 +228,12 @@ def capability_rows(
                             connection.status,
                             platform,
                             cap.question_type,
-                            cap.status,
+                            status,
                             cap.effective_date,
                             cap.measurement,
-                            cap.reason,
+                            reason,
                             cap.evidence,
-                            BASIS_PLAN if cap.plan is not None else BASIS_CONNECTION,
+                            basis,
                             cap.plan,
                         )
                     )

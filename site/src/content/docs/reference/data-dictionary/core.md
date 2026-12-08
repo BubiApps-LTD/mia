@@ -716,13 +716,14 @@ RevenueCat customers (app user ids) of every connected RevenueCat project as of 
 
 - The state is that of the last complete nightly scan; a customer created since then is not here yet.
 - An anonymous RevenueCat id ($RCAnonymousID:...) and the identified id of the same person can both appear; aliases are not merged here.
+- first_seen_at can be an App Store install date from the receipt: Apple sandbox and TestFlight receipts carry the placeholder 2013-08-01 07:00 UTC, so such customers are test devices (their purchases have core.subscriptions.environment = sandbox). MIA keeps the value as reported.
 
 | Column | Type | Description | Notes |
 |---|---|---|---|
 | `provider` |  | Connector id of the revenue provider: revenuecat. |  |
 | `account_id` |  | The RevenueCat project id. |  |
 | `user_key` |  | The RevenueCat customer id (the app user id). | source field customer.id; personal data: pseudonymous_id |
-| `first_seen_at` |  | When RevenueCat first saw the customer (UTC). | source field customer.first_seen_at |
+| `first_seen_at` |  | RevenueCat's earliest date for the customer (UTC): when the SDK first saw them, their first purchase, the App Store install date from the receipt, or when the record was created. | source field customer.first_seen_at |
 | `last_seen_at` |  | When RevenueCat last saw the customer (UTC). | source field customer.last_seen_at |
 | `last_seen_app_version` |  | The app version the customer last used, as reported. | source field customer.last_seen_app_version |
 | `last_seen_country` |  | ISO 3166 alpha-2 country the customer was last seen in, as reported. | source field customer.last_seen_country |
@@ -1205,7 +1206,8 @@ Subscription and one-time products as RevenueCat's product catalog lists them, w
 **Pitfalls**
 
 - RevenueCat does not report prices in its catalog; prices are in the store and transaction tables.
-- period, trial_period and grace_period are ISO 8601 durations (P1M, P1W) as reported; NULL for one-time products.
+- period, trial_period and grace_period are ISO 8601 durations (P1M, P1W) as RevenueCat reports them. grace_period is NULL for App Store products (Apple sets the billing grace period per app in App Store Connect, not per product); period is NULL when RevenueCat has no store duration for the product (not synced from the store) and for one-time products; trial_period is NULL when no free trial is configured or reported. Store-side trial and introductory offers are in hist.product_prices and the store connectors.
+- Filter store &lt;&gt; 'test_store' for real products: test_store is the RevenueCat Test Store (development purchases, no store and no money), and an offering can package test_store products next to the store products.
 
 | Column | Type | Description | Notes |
 |---|---|---|---|
@@ -1213,7 +1215,7 @@ Subscription and one-time products as RevenueCat's product catalog lists them, w
 | `account_id` |  | The RevenueCat project id. |  |
 | `product_id` |  | RevenueCat's product id. | source field product.id |
 | `store_product_id` |  | The store's product id (SKU, Play product:base plan). | source field product.store_identifier |
-| `store` |  | The type of the product's RevenueCat app: app_store, play_store, stripe, amazon, ... | source field app.type |
+| `store` |  | The type of the product's RevenueCat app: app_store, play_store, stripe, amazon, test_store (RevenueCat Test Store: development purchases, no store and no money), ... | source field app.type |
 | `rc_app_id` |  | RevenueCat's id of the app the product belongs to. | source field product.app_id |
 | `type` |  | subscription, one_time, consumable, non_consumable or non_renewing_subscription, as reported. | source field product.type |
 | `period` |  | Subscription period as an ISO 8601 duration. | source field product.subscription.duration |
@@ -1631,6 +1633,7 @@ Current state of every RevenueCat subscription as of its customer's newest compl
 - The state is that of the customer's last complete read, not of right now. Each night reads every subscriber (a customer whose last read had a subscription or purchase) plus new and recently seen customers, so a subscription's state is at most a day old; a project under a 6-hour scan estimate also reads every other customer each night. Above that estimate customers who have never paid are re-read only by a rolling slice, within 14 days or more (the card names the bound), so pulled_at differs per customer. When subscribers alone exceed a night's read limit the card warns and some are read less often.
 - total_revenue_usd_* are RevenueCat's own lifetime figures in USD, not store amounts; they overlap with core.revenue_events and core.transactions and are not summed with them.
 - Sandbox subscriptions are included; environment tells them apart.
+- Filter store &lt;&gt; 'test_store' for real subscriptions: test_store is the RevenueCat Test Store (development purchases, no store and no money).
 
 | Column | Type | Description | Notes |
 |---|---|---|---|
@@ -1640,7 +1643,7 @@ Current state of every RevenueCat subscription as of its customer's newest compl
 | `user_key` |  | The RevenueCat customer id the scan found the subscription under. | personal data: pseudonymous_id |
 | `original_user_key` |  | The customer id that originally made the purchase. | source field subscription.original_customer_id; personal data: pseudonymous_id |
 | `product_id` |  | RevenueCat's product id (core.products.product_id). | source field subscription.product_id |
-| `store` |  | The store, as reported (app_store, play_store, stripe, ...). | source field subscription.store |
+| `store` |  | The store, as reported (app_store, play_store, stripe, test_store for the RevenueCat Test Store, ...). | source field subscription.store |
 | `store_subscription_id` |  | The store's id of the subscription (e.g. the original transaction id). | source field subscription.store_subscription_identifier; personal data: pseudonymous_id |
 | `environment` |  | production or sandbox. | source field subscription.environment |
 | `status` |  | RevenueCat's status: trialing, active, expired, in_grace_period, in_billing_retry, paused, incomplete or unknown. | source field subscription.status |
@@ -1846,6 +1849,8 @@ RevenueCat Charts (optional C-01 stream), Adapty Analytics Export (optional C-02
 - Rows of different measures or segments of one chart are not added together.
 - RevenueCat charts are pulled once as the chart total (segment_dimension NULL) and, for revenue, actives, mrr, actives_new, trials_new, customers_new, conversion_to_paying and churn, once more per segment dimension RevenueCat offers (store, platform, country, product). Filter segment_dimension IS NULL for the chart total; rows of one segment_dimension partition the chart only where RevenueCat says so; is_other rows hold the folded remainder and is_total rows RevenueCat's own total; never add rows of different segment_dimension.
 - Select a measure by measure_name, never by measure_index: RevenueCat added and removed measures (2026-10-28 voluntary/involuntary churn split; Ad Impressions dropped from revenue), so a position named different measures over time, and a measure exists only on the days a pull reported it. When RevenueCat changes a chart's measures, MIA reads the whole history again so every day follows the new layout; until that re-read finishes, older days keep the old positions.
+- RevenueCat chart guide: conversion to paying customers is chart conversion_to_paying (measures 'Paying Customers (7 days)' and 'Conversion Rate (7 days)'); actives_new counts new paid subscriptions, including resubscriptions and product changes, not customers, so actives_new divided by customers_new is not a conversion rate. measure_description carries RevenueCat's own definition of each measure.
+- RevenueCat charts that repeat a series: churn and actives_movement report the same churned-actives series ('Churned Actives'), so read one and never add them; 'New Customers' appears in both customers_new and conversion_to_paying. Pick the chart that answers the question and never sum the same measure across charts.
 - Superwall rows have resolution hour: cohort_at is the hour, segment_name the JSON of the row's dimension columns (e.g. the event name); a uniq value of one hour is not additive across hours.
 - Tenjin rows (chart spend_cohort): source_date is the install day, measure_name Tenjin's cohort metric (e.g. users_7d, total_rev_7d, retention_7d, roas_7d: N days after install, cohort_strategy RELATIVE), segment_name the JSON of channel, campaign and country. A cohort keeps growing for N days; the last 37 days are pulled again. Retention and ROAS are Tenjin's ratios, never added or averaged.
 

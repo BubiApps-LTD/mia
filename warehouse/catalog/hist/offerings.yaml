@@ -16,6 +16,7 @@ pitfalls:
   - "RevenueCat's API v2 documents no targeting rules on an offering: targeting_json is NULL unless the answer carries them."
   - "A version is known from the first snapshot that showed it, so valid_from can be up to a snapshot interval after the real change."
   - "metadata_json and targeting_json are RevenueCat's JSON as returned; names and metadata are user text (untrusted)."
+  - "An offering can package test_store products (RevenueCat Test Store: development purchases, no store and no money) next to the store products; join core.products and filter store <> 'test_store' for the products real customers can buy."
 restatement_window: one snapshot per pull; a new version closes the previous one (valid_to)
 columns:
   - {name: provider, description: "revenuecat."}

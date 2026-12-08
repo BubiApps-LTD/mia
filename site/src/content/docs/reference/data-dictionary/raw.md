@@ -149,11 +149,12 @@ Every RevenueCat customer of the project as the nightly scan listed them (C-01 R
 - Raw keeps every nightly snapshot: one customer appears once per pull. The replacement rule is replace_scope [account]: the newest published pull of the project is the current list. Use core.customers for the current list.
 - details_read marks the customers whose subscriptions, purchases and attributes were read in full that night; a bounded scan of a large project reads only some customers each night.
 - An anonymous RevenueCat id ($RCAnonymousID:...) and the identified id of the same person can both appear; aliases are not merged here.
+- first_seen_at can be an App Store install date from the receipt: Apple sandbox and TestFlight receipts carry the placeholder 2013-08-01 07:00 UTC, so such customers are test devices (their purchases have raw.revenuecat__subscriptions.environment = sandbox). MIA keeps the value as reported.
 
 | Column | Type | Description | Notes |
 |---|---|---|---|
 | `customer_id` |  | The RevenueCat customer id (the app user id). | source field customer.id; personal data: pseudonymous_id |
-| `first_seen_at` |  | When RevenueCat first saw the customer (UTC). | source field customer.first_seen_at |
+| `first_seen_at` |  | RevenueCat's earliest date for the customer (UTC): when the SDK first saw them, their first purchase, the App Store install date from the receipt, or when the record was created. | source field customer.first_seen_at |
 | `last_seen_at` |  | When RevenueCat last saw the customer (UTC). | source field customer.last_seen_at |
 | `last_seen_app_version` |  | The app version the customer last used, as reported. | source field customer.last_seen_app_version |
 | `last_seen_country` |  | ISO 3166 alpha-2 country the customer was last seen in, as reported. | source field customer.last_seen_country |

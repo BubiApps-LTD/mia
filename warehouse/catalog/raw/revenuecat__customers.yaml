@@ -9,10 +9,11 @@ pitfalls:
   - "Raw keeps every nightly snapshot: one customer appears once per pull. The replacement rule is replace_scope [account]: the newest published pull of the project is the current list. Use core.customers for the current list."
   - "details_read marks the customers whose subscriptions, purchases and attributes were read in full that night; a bounded scan of a large project reads only some customers each night."
   - "An anonymous RevenueCat id ($RCAnonymousID:...) and the identified id of the same person can both appear; aliases are not merged here."
+  - "first_seen_at can be an App Store install date from the receipt: Apple sandbox and TestFlight receipts carry the placeholder 2013-08-01 07:00 UTC, so such customers are test devices (their purchases have raw.revenuecat__subscriptions.environment = sandbox). MIA keeps the value as reported."
 restatement_window: "every pull is a full snapshot of the customer list; the newest pull of the project replaces the older ones (replace_scope [account])"
 columns:
   - {name: customer_id, pii_class: "pseudonymous_id", source_field: "customer.id", description: "The RevenueCat customer id (the app user id)."}
-  - {name: first_seen_at, source_field: "customer.first_seen_at", description: "When RevenueCat first saw the customer (UTC)."}
+  - {name: first_seen_at, source_field: "customer.first_seen_at", description: "RevenueCat's earliest date for the customer (UTC): when the SDK first saw them, their first purchase, the App Store install date from the receipt, or when the record was created."}
   - {name: last_seen_at, source_field: "customer.last_seen_at", description: "When RevenueCat last saw the customer (UTC)."}
   - {name: last_seen_app_version, source_field: "customer.last_seen_app_version", description: "The app version the customer last used, as reported."}
   - {name: last_seen_country, source_field: "customer.last_seen_country", description: "ISO 3166 alpha-2 country the customer was last seen in, as reported."}
