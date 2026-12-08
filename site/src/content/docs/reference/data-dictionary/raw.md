@@ -11,6 +11,22 @@ Pull views: every published pull of one source stream as reported, with provenan
 
 | Table | Grain |
 |---|---|
+| [raw.app_store_connect__analytics_downloads_daily](#rawapp_store_connect__analytics_downloads_daily) | one row per data line of one report instance of one pull |
+| [raw.app_store_connect__analytics_engagement_daily](#rawapp_store_connect__analytics_engagement_daily) | one row per data line of one report instance of one pull |
+| [raw.app_store_connect__finance_monthly](#rawapp_store_connect__finance_monthly) | one row per data line of one report file of one pull |
+| [raw.app_store_connect__sales_summary_daily](#rawapp_store_connect__sales_summary_daily) | one row per data line of one report file of one pull |
+| [raw.app_store_connect__subscriber_detailed_daily](#rawapp_store_connect__subscriber_detailed_daily) | one row per data line of one report file of one pull |
+| [raw.app_store_connect__subscription_event_daily](#rawapp_store_connect__subscription_event_daily) | one row per data line of one report file of one pull |
+| [raw.app_store_connect__subscription_summary_daily](#rawapp_store_connect__subscription_summary_daily) | one row per data line of one report file of one pull |
+| [raw.google_play__bucket_reviews](#rawgoogle_play__bucket_reviews) | one row per data line of one object generation (report file) of one pull |
+| [raw.google_play__earnings_reports](#rawgoogle_play__earnings_reports) | one row per data line of one object generation (report file) of one pull |
+| [raw.google_play__sales_reports](#rawgoogle_play__sales_reports) | one row per data line of one object generation (report file) of one pull |
+| [raw.google_play__stats_crashes](#rawgoogle_play__stats_crashes) | one row per data line of one object generation (report file) of one pull |
+| [raw.google_play__stats_installs](#rawgoogle_play__stats_installs) | one row per data line of one object generation (report file) of one pull |
+| [raw.google_play__stats_ratings](#rawgoogle_play__stats_ratings) | one row per data line of one object generation (report file) of one pull |
+| [raw.google_play__stats_store_performance](#rawgoogle_play__stats_store_performance) | one row per data line of one object generation (report file) of one pull |
+| [raw.google_play__subscription_cancellations](#rawgoogle_play__subscription_cancellations) | one row per data line of one object generation (report file) of one pull |
+| [raw.google_play__subscriptions_financial](#rawgoogle_play__subscriptions_financial) | one row per data line of one object generation (report file) of one pull |
 | [raw.published_pulls](#rawpublished_pulls) | one row per complete pull |
 | [raw.revenuecat__charts](#rawrevenuecat__charts) | one row per pull, chart, cohort day, measure and segment |
 | [raw.revenuecat__customer_attributes](#rawrevenuecat__customer_attributes) | one row per pull, customer and attribute name; one marker row per pull and customer read without an attribute |
@@ -24,6 +40,282 @@ Pull views: every published pull of one source stream as reported, with provenan
 | [raw.revenuecat__subscriptions](#rawrevenuecat__subscriptions) | one row per pull, customer and subscription; one marker row per pull and customer read without a subscription |
 | [raw.revenuecat__transactions](#rawrevenuecat__transactions) | one row per pull and store transaction revision |
 | [raw.revenuecat__webhook_events](#rawrevenuecat__webhook_events) | one row per pull and delivered event (a redelivered event repeats) |
+
+## raw.app_store_connect__analytics_downloads_daily
+
+App Store Connect Analytics Report 'App Downloads Standard' (COMMERCE), daily instances per app: one line per day, download type, version, device, platform version, source, page type, pre-order and territory with Apple's download count.
+
+- **Grain:** one row per data line of one report instance of one pull
+- **Keys:** `account_id`, `pull_id`, `app_id`, `line_number`
+- **Sources:** `app_store_connect/analytics_downloads_daily`
+- **Catalog file:** `warehouse/catalog/raw/app_store_connect__analytics_downloads_daily.yaml`
+
+**Pitfalls**
+
+- Every fields_json value is text as the source wrote it: read a key with json_extract_string(fields_json, '&lt;json_path&gt;') and cast it with the type and format json_fields gives; catalog_describe with a project also lists keys seen in the newest pull that are not documented (documented: false).
+- Apple omits rows below 5 users and adds noise to the counts (privacy_note): sums over these rows are lower bounds.
+
+| Column | Type | Description | Notes |
+|---|---|---|---|
+
+## raw.app_store_connect__analytics_engagement_daily
+
+App Store Connect Analytics Report 'App Store Discovery and Engagement Standard', daily instances per app: one line per day, event, page type, source, engagement type, device, platform version and territory with Apple's counts.
+
+- **Grain:** one row per data line of one report instance of one pull
+- **Keys:** `account_id`, `pull_id`, `app_id`, `line_number`
+- **Sources:** `app_store_connect/analytics_engagement_daily`
+- **Catalog file:** `warehouse/catalog/raw/app_store_connect__analytics_engagement_daily.yaml`
+
+**Pitfalls**
+
+- Every fields_json value is text as the source wrote it: read a key with json_extract_string(fields_json, '&lt;json_path&gt;') and cast it with the type and format json_fields gives; catalog_describe with a project also lists keys seen in the newest pull that are not documented (documented: false).
+- Apple omits rows below 5 users and adds noise to the counts (privacy_note): sums over these rows are lower bounds.
+- Unique Counts are distinct counts: never sum them across lines.
+
+| Column | Type | Description | Notes |
+|---|---|---|---|
+
+## raw.app_store_connect__finance_monthly
+
+App Store Connect Finance (FINANCIAL) monthly report files per region and fiscal period: one line per product, country and price as Apple paid it, as Apple wrote it. Raw only.
+
+- **Grain:** one row per data line of one report file of one pull
+- **Keys:** `account_id`, `pull_id`, `line_number`
+- **Sources:** `app_store_connect/finance_monthly`
+- **Catalog file:** `warehouse/catalog/raw/app_store_connect__finance_monthly.yaml`
+
+**Pitfalls**
+
+- Every fields_json value is text as the source wrote it: read a key with json_extract_string(fields_json, '&lt;json_path&gt;') and cast it with the type and format json_fields gives; catalog_describe with a project also lists keys seen in the newest pull that are not documented (documented: false).
+- Apple's total rows (Total_Rows, Total_Amount, Total_Units) at the end of the file are not data lines and are not stored.
+
+| Column | Type | Description | Notes |
+|---|---|---|---|
+
+## raw.app_store_connect__sales_summary_daily
+
+App Store Connect Sales and Trends SALES/SUMMARY daily report files of the vendor: one line per product, country, price and transaction kind as Apple wrote it. Feeds core.store_sales.
+
+- **Grain:** one row per data line of one report file of one pull
+- **Keys:** `account_id`, `pull_id`, `line_number`
+- **Sources:** `app_store_connect/sales_summary_daily`
+- **Catalog file:** `warehouse/catalog/raw/app_store_connect__sales_summary_daily.yaml`
+
+**Pitfalls**
+
+- Every fields_json value is text as the source wrote it: read a key with json_extract_string(fields_json, '&lt;json_path&gt;') and cast it with the type and format json_fields gives; catalog_describe with a project also lists keys seen in the newest pull that are not documented (documented: false).
+- Developer Proceeds and Customer Price are per unit while Units counts the line's units (core.store_sales keeps them as separate columns).
+
+| Column | Type | Description | Notes |
+|---|---|---|---|
+
+## raw.app_store_connect__subscriber_detailed_daily
+
+App Store Connect SUBSCRIBER/DETAILED daily report files: one line per subscriber transaction of the day as Apple wrote it (Subscriber ID is Apple's anonymous id). Raw only.
+
+- **Grain:** one row per data line of one report file of one pull
+- **Keys:** `account_id`, `pull_id`, `line_number`
+- **Sources:** `app_store_connect/subscriber_detailed_daily`
+- **Catalog file:** `warehouse/catalog/raw/app_store_connect__subscriber_detailed_daily.yaml`
+
+**Pitfalls**
+
+- Every fields_json value is text as the source wrote it: read a key with json_extract_string(fields_json, '&lt;json_path&gt;') and cast it with the type and format json_fields gives; catalog_describe with a project also lists keys seen in the newest pull that are not documented (documented: false).
+
+| Column | Type | Description | Notes |
+|---|---|---|---|
+
+## raw.app_store_connect__subscription_event_daily
+
+App Store Connect SUBSCRIPTION_EVENT/SUMMARY daily report files: per event day, event kind, app, subscription and country the number of subscription events as Apple wrote them. Raw only.
+
+- **Grain:** one row per data line of one report file of one pull
+- **Keys:** `account_id`, `pull_id`, `line_number`
+- **Sources:** `app_store_connect/subscription_event_daily`
+- **Catalog file:** `warehouse/catalog/raw/app_store_connect__subscription_event_daily.yaml`
+
+**Pitfalls**
+
+- Every fields_json value is text as the source wrote it: read a key with json_extract_string(fields_json, '&lt;json_path&gt;') and cast it with the type and format json_fields gives; catalog_describe with a project also lists keys seen in the newest pull that are not documented (documented: false).
+
+| Column | Type | Description | Notes |
+|---|---|---|---|
+
+## raw.app_store_connect__subscription_summary_daily
+
+App Store Connect SUBSCRIPTION/SUMMARY daily report files: per app, subscription, price and country Apple's active subscription counts of the day as Apple wrote them. Raw only.
+
+- **Grain:** one row per data line of one report file of one pull
+- **Keys:** `account_id`, `pull_id`, `line_number`
+- **Sources:** `app_store_connect/subscription_summary_daily`
+- **Catalog file:** `warehouse/catalog/raw/app_store_connect__subscription_summary_daily.yaml`
+
+**Pitfalls**
+
+- Every fields_json value is text as the source wrote it: read a key with json_extract_string(fields_json, '&lt;json_path&gt;') and cast it with the type and format json_fields gives; catalog_describe with a project also lists keys seen in the newest pull that are not documented (documented: false).
+- The counts are Apple's snapshot of the day: never sum them over days.
+
+| Column | Type | Description | Notes |
+|---|---|---|---|
+
+## raw.google_play__bucket_reviews
+
+Google Play review files (reviews/reviews_&lt;package&gt;_&lt;YYYYMM&gt;.csv) per app and month: every review with its star rating, text, app version, device and developer reply. Review text is untrusted free text. Feeds core.store_reviews.
+
+- **Grain:** one row per data line of one object generation (report file) of one pull
+- **Keys:** `account_id`, `pull_id`, `object_name`, `line_number`
+- **Sources:** `google_play/bucket_reviews`
+- **Catalog file:** `warehouse/catalog/raw/google_play__bucket_reviews.yaml`
+
+**Pitfalls**
+
+- Every fields_json value is text as the source wrote it: read a key with json_extract_string(fields_json, '&lt;json_path&gt;') and cast it with the type and format json_fields gives; catalog_describe with a project also lists keys seen in the newest pull that are not documented (documented: false).
+- A rating-only line has no Review Link (no review id) and stays in raw; core.store_reviews holds the lines with one.
+- source_date is the line's own Date for daily files and the file month's first day for monthly files without a day column (sales, earnings, reviews); read the line's own date key for those.
+
+| Column | Type | Description | Notes |
+|---|---|---|---|
+
+## raw.google_play__earnings_reports
+
+Google Play monthly earnings report archives (earnings/earnings_&lt;YYYYMM&gt;_*.zip, one CSV) of the developer account: one line per transaction (charge, fee, tax, refund). Needs the View financial data permission. Raw only.
+
+- **Grain:** one row per data line of one object generation (report file) of one pull
+- **Keys:** `account_id`, `pull_id`, `object_name`, `line_number`
+- **Sources:** `google_play/earnings_reports`
+- **Catalog file:** `warehouse/catalog/raw/google_play__earnings_reports.yaml`
+
+**Pitfalls**
+
+- Every fields_json value is text as the source wrote it: read a key with json_extract_string(fields_json, '&lt;json_path&gt;') and cast it with the type and format json_fields gives; catalog_describe with a project also lists keys seen in the newest pull that are not documented (documented: false).
+- source_date is the file month's first day, not the transaction's day: use Transaction Date ('Nov 3, 2026').
+- A fee line names no package: package_name is NULL and it reaches portfolio scope only.
+
+| Column | Type | Description | Notes |
+|---|---|---|---|
+
+## raw.google_play__sales_reports
+
+Google Play monthly sales report archives (sales/salesreport_&lt;YYYYMM&gt;.zip, one CSV) of the developer account: one line per order event. Needs the View financial data permission. Raw only.
+
+- **Grain:** one row per data line of one object generation (report file) of one pull
+- **Keys:** `account_id`, `pull_id`, `object_name`, `line_number`
+- **Sources:** `google_play/sales_reports`
+- **Catalog file:** `warehouse/catalog/raw/google_play__sales_reports.yaml`
+
+**Pitfalls**
+
+- Every fields_json value is text as the source wrote it: read a key with json_extract_string(fields_json, '&lt;json_path&gt;') and cast it with the type and format json_fields gives; catalog_describe with a project also lists keys seen in the newest pull that are not documented (documented: false).
+- source_date is the file month's first day, not the order's day: use Order Charged Date.
+- Amounts are in each line's Currency of Sale: never sum across currencies.
+
+| Column | Type | Description | Notes |
+|---|---|---|---|
+
+## raw.google_play__stats_crashes
+
+Google Play crash statistics files (stats/crashes/) per app, month and breakdown: one line per day with the crash and ANR counts Play Console reports. Raw only.
+
+- **Grain:** one row per data line of one object generation (report file) of one pull
+- **Keys:** `account_id`, `pull_id`, `object_name`, `line_number`
+- **Sources:** `google_play/stats_crashes`
+- **Catalog file:** `warehouse/catalog/raw/google_play__stats_crashes.yaml`
+
+**Pitfalls**
+
+- Every fields_json value is text as the source wrote it: read a key with json_extract_string(fields_json, '&lt;json_path&gt;') and cast it with the type and format json_fields gives; catalog_describe with a project also lists keys seen in the newest pull that are not documented (documented: false).
+- Each breakdown file restates the same counts: sum one dimension at a time.
+
+| Column | Type | Description | Notes |
+|---|---|---|---|
+
+## raw.google_play__stats_installs
+
+Google Play install statistics files (stats/installs/installs_&lt;package&gt;_&lt;YYYYMM&gt;_&lt;dimension&gt;.csv): per app, month and breakdown one line per day with Google's device and user install counts. The country files feed core.store_installs_daily.
+
+- **Grain:** one row per data line of one object generation (report file) of one pull
+- **Keys:** `account_id`, `pull_id`, `object_name`, `line_number`
+- **Sources:** `google_play/stats_installs`
+- **Catalog file:** `warehouse/catalog/raw/google_play__stats_installs.yaml`
+
+**Pitfalls**
+
+- Every fields_json value is text as the source wrote it: read a key with json_extract_string(fields_json, '&lt;json_path&gt;') and cast it with the type and format json_fields gives; catalog_describe with a project also lists keys seen in the newest pull that are not documented (documented: false).
+- Each breakdown (dimension) file restates the same installs split differently: sum one dimension at a time (overview for app totals), never across dimensions.
+- source_date is the line's own Date for daily files and the file month's first day for monthly files without a day column (sales, earnings, reviews); read the line's own date key for those.
+
+| Column | Type | Description | Notes |
+|---|---|---|---|
+
+## raw.google_play__stats_ratings
+
+Google Play rating statistics files (stats/ratings/) per app, month and breakdown, one line per day with Google's daily and total average ratings as Google computed them. Raw only.
+
+- **Grain:** one row per data line of one object generation (report file) of one pull
+- **Keys:** `account_id`, `pull_id`, `object_name`, `line_number`
+- **Sources:** `google_play/stats_ratings`
+- **Catalog file:** `warehouse/catalog/raw/google_play__stats_ratings.yaml`
+
+**Pitfalls**
+
+- Every fields_json value is text as the source wrote it: read a key with json_extract_string(fields_json, '&lt;json_path&gt;') and cast it with the type and format json_fields gives; catalog_describe with a project also lists keys seen in the newest pull that are not documented (documented: false).
+- The rating columns are not documented yet (no recorded file in the repository names them); catalog_describe with a project lists the keys of the newest pull with documented: false. Google's averages are vendor computed; never average them again.
+- source_date is the line's own Date for daily files and the file month's first day for monthly files without a day column (sales, earnings, reviews); read the line's own date key for those.
+
+| Column | Type | Description | Notes |
+|---|---|---|---|
+
+## raw.google_play__stats_store_performance
+
+Google Play store listing performance files (stats/store_performance/, _country and _traffic_source) per app: one line per day and country or traffic source with store listing visitors and acquisitions as Google reports them. Raw only.
+
+- **Grain:** one row per data line of one object generation (report file) of one pull
+- **Keys:** `account_id`, `pull_id`, `object_name`, `line_number`
+- **Sources:** `google_play/stats_store_performance`
+- **Catalog file:** `warehouse/catalog/raw/google_play__stats_store_performance.yaml`
+
+**Pitfalls**
+
+- Every fields_json value is text as the source wrote it: read a key with json_extract_string(fields_json, '&lt;json_path&gt;') and cast it with the type and format json_fields gives; catalog_describe with a project also lists keys seen in the newest pull that are not documented (documented: false).
+- The _country and _traffic_source files restate the same visitors: sum within one kind of file only.
+
+| Column | Type | Description | Notes |
+|---|---|---|---|
+
+## raw.google_play__subscription_cancellations
+
+Google Play cancellation survey files (subscriptions/cancellations/freeform_&lt;package&gt;.csv): one cumulative file per app, one line per cancellation survey answer so far.
+
+- **Grain:** one row per data line of one object generation (report file) of one pull
+- **Keys:** `account_id`, `pull_id`, `object_name`, `line_number`
+- **Sources:** `google_play/subscription_cancellations`
+- **Catalog file:** `warehouse/catalog/raw/google_play__subscription_cancellations.yaml`
+
+**Pitfalls**
+
+- Every fields_json value is text as the source wrote it: read a key with json_extract_string(fields_json, '&lt;json_path&gt;') and cast it with the type and format json_fields gives; catalog_describe with a project also lists keys seen in the newest pull that are not documented (documented: false).
+- The file is cumulative: each pull holds every answer so far; read the __current view.
+
+| Column | Type | Description | Notes |
+|---|---|---|---|
+
+## raw.google_play__subscriptions_financial
+
+Google Play subscription statistics files (financial-stats/subscriptions/subscriptions_&lt;package&gt;_&lt;product&gt;_&lt;YYYYMM&gt;_country.csv): per app, product and month one line per day and country with Google's subscription counts.
+
+- **Grain:** one row per data line of one object generation (report file) of one pull
+- **Keys:** `account_id`, `pull_id`, `object_name`, `line_number`
+- **Sources:** `google_play/subscriptions_financial`
+- **Catalog file:** `warehouse/catalog/raw/google_play__subscriptions_financial.yaml`
+
+**Pitfalls**
+
+- Every fields_json value is text as the source wrote it: read a key with json_extract_string(fields_json, '&lt;json_path&gt;') and cast it with the type and format json_fields gives; catalog_describe with a project also lists keys seen in the newest pull that are not documented (documented: false).
+- Only the keys a recorded file in the repository shows are documented; catalog_describe with a project lists the other keys of the newest pull with documented: false.
+
+| Column | Type | Description | Notes |
+|---|---|---|---|
 
 ## raw.published_pulls
 

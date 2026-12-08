@@ -79,6 +79,7 @@ from mia.state.projects import ProjectSnapshot, ProjectStore
 from mia.state.schema import gaps, jobs
 from mia.state.settings import mcp_hash_key
 from mia.supervisor import QueryError
+from mia.warehouse.catalog import JSON_COLUMN, JsonField
 from mia.warehouse.publish_state import read_publish_state
 from mia.warehouse.raw_current import (
     current_view,
@@ -131,8 +132,11 @@ _DATASETS_SQL: Final = (
 """``not_built_reason`` exists from P14.07 on; an older generation's catalog is read without it."""
 _CATALOG_COLUMNS_SQL: Final = (
     "SELECT dataset, column_name, data_type, description, unit, example, vendor_computed, source_field, "
-    "additivity, pii_class, mcp_exposure FROM meta.columns ORDER BY dataset, ordinal"
+    "additivity, pii_class, mcp_exposure{json} FROM meta.columns ORDER BY dataset, ordinal"
 )
+"""``json_path``/``value_format`` exist from P14.19 on (the documented ``fields_json`` keys of raw views)."""
+JSON_KEY_ROWS: Final = 500
+"""Newest rows (by ``pulled_at``) ``catalog_describe`` reads for undocumented ``fields_json`` keys."""
 _PULLS_SQL: Final = (
     "SELECT source, stream, CAST(account_id AS VARCHAR) AS account_id, count(*) AS pulls, "
     "epoch_ms(max(pulled_at)) AS last_pull_ms, "
@@ -160,6 +164,11 @@ POLL_OPEN_GAPS: Final = 3
 jobs fit the token budget; a call without ``job_ids`` keeps the whole text."""
 TYPICAL_JOBS: Final = 10
 """Recent finished pulls of a stream whose median run time is its ``typical_seconds`` hint (P11.47)."""
+
+
+def json_path(key: str) -> str:
+    """The ``json_extract`` path of a ``fields_json`` key (``$."<key>"``)."""
+    return JsonField(key=key, description="", type="VARCHAR").json_path
 
 
 class ReadError(Exception):
@@ -269,6 +278,8 @@ class GenerationMeta:
     available" reads it per connection, P11.50); never served to an agent."""
     account_pulls: tuple[StreamPulls, ...] = ()
     """``pulls`` per lake account (P11.47): a project scope merges only its own accounts' rows (U-09)."""
+    json_fields: Mapping[str, tuple[dict[str, Any], ...]] = field(default_factory=dict)
+    """relation → its documented ``fields_json`` keys (``meta.columns`` rows with a ``json_path``, P14.19)."""
 
 
 NOT_BUILT: Final = "not built in this generation"
@@ -367,7 +378,11 @@ class FreshnessLookup:
     def caveats(self, table: str) -> Sequence[Caveat]:
         dataset = self._dataset(table)
         if dataset is not None:
-            return tuple(Caveat(f"catalog {table}", p) for p in dataset.pitfalls)
+            caveats = tuple(Caveat(f"catalog {table}", p) for p in dataset.pitfalls)
+            if raw_stream(table) is not None and dataset.description:
+                # a raw view's description is its stream's declared caveats (P14.19)
+                caveats = (Caveat(f"source {table}", dataset.description), *caveats)
+            return caveats
         pitfall = superseded_pitfall(table)
         if pitfall is None or current_view(table) not in self._meta.columns:
             return ()
@@ -499,11 +514,15 @@ class ReadService:
                     None if not has_reason or r[9] is None else str(r[9]),
                 )  # fmt: skip
         catalog_columns: dict[str, list[dict[str, Any]]] = {}
+        json_fields: dict[str, list[dict[str, Any]]] = {}
         if "meta.columns" in columns:
-            names, crow = self._run(_CATALOG_COLUMNS_SQL, max_rows=MAX_ROWS)
+            has_json = any(c == "json_path" for c, _ in columns["meta.columns"])
+            sql = _CATALOG_COLUMNS_SQL.format(json=", json_path, value_format" if has_json else "")
+            names, crow = self._run(sql, max_rows=MAX_ROWS)
             for r in crow:
                 entry = dict(zip(names[1:], r[1:], strict=True))
-                catalog_columns.setdefault(str(r[0]), []).append(entry)
+                target = json_fields if entry.get("json_path") else catalog_columns
+                target.setdefault(str(r[0]), []).append(entry)
         exposure = Exposure.from_catalog(
             (dataset, str(c["column_name"]), c.get("pii_class"), c.get("mcp_exposure"))
             for dataset, entries in catalog_columns.items()
@@ -548,6 +567,7 @@ class ReadService:
             tuple(pulls),
             frozenset(accounts),
             tuple(account_pulls),
+            {k: tuple(v) for k, v in json_fields.items()},
         )
 
     # --- scope -------------------------------------------------------------------------------------------
@@ -881,7 +901,26 @@ class ReadService:
                 }
             )
         fresh = lookup.freshness(name)
+        json_fields = [
+            {
+                "key": f["source_field"],
+                "json_path": f["json_path"],
+                "type": f.get("data_type"),
+                "format": f.get("value_format"),
+                "unit": f.get("unit"),
+                "additivity": f.get("additivity"),
+                "vendor_computed": f.get("vendor_computed"),
+                "description": f.get("description"),
+                "example": f.get("example"),
+                "documented": True,
+            }
+            for f in meta.json_fields.get(name, ())
+        ]
         samples: dict[str, Any] | None = None
+        if scope is not None and name in meta.columns and JSON_COLUMN in built:
+            json_fields += self._undocumented_json_keys(
+                scope, name, {f["key"] for f in json_fields}, meta, snapshot, caller
+            )
         if scope is not None and name in meta.columns:
             # hashed columns are hashed by the compiler; hidden ones are not in the relation (S-10)
             shown = [c for c in built if meta.relations.exposure.of(name, c) != HIDE]
@@ -913,9 +952,41 @@ class ReadService:
             "in_generation": name in meta.columns,
             "not_built_reason": _not_built(meta, name),
             "columns": columns,
+            "json_fields": json_fields,
             "sample": samples,
             "sample_note": None if scope is not None else "pass project to see sample rows of that project",
         }
+
+    def _undocumented_json_keys(
+        self, scope: Scope, name: str, documented: set[str], meta: GenerationMeta, snapshot: ProjectSnapshot,
+        caller: Caller,
+    ) -> list[dict[str, Any]]:  # fmt: skip
+        """The ``fields_json`` keys of the scope's newest rows of ``name`` (by ``pulled_at``) the catalog does
+        not document (P14.19): an agent sees a key Google or Apple added without running ``json_keys``."""
+        sql = (
+            f"SELECT DISTINCT unnest(json_keys({JSON_COLUMN})) AS k FROM ("  # noqa: S608 - fixed names
+            f"SELECT {JSON_COLUMN} FROM {name} ORDER BY pulled_at DESC LIMIT {JSON_KEY_ROWS}) ORDER BY k"
+        )
+        try:
+            result = self._query(scope, sql, meta, snapshot, caller)
+        except ReadError:
+            return []  # documentation is still served when the scope cannot read the view
+        return [
+            {
+                "key": str(r[0]),
+                "json_path": json_path(str(r[0])),
+                "type": "VARCHAR",
+                "format": None,
+                "unit": None,
+                "additivity": None,
+                "vendor_computed": None,
+                "description": "Not in the catalog: a key of the newest pulls; its value is text.",
+                "example": None,
+                "documented": False,
+            }
+            for r in result.rows
+            if r[0] is not None and str(r[0]) not in documented
+        ]
 
     def caveats(self, caller: Caller) -> dict[str, Any]:
         """Every documented caveat of the generation's catalog, per table (``mia://caveats``)."""

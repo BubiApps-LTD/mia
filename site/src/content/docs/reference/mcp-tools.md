@@ -1623,6 +1623,7 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
 | `in_generation` | boolean |  |
 | `not_built_reason` | string | Why the table cannot be queried in this generation; null when it can. |
 | `columns` | array of Column |  |
+| `json_fields` | array of JsonKey | A raw view's fields_json keys: documented ones, and with project the undocumented keys of the newest pulls. |
 | `sample` | Sample |  |
 | `sample_note` | string |  |
 
@@ -1781,6 +1782,117 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
         "title": "Column",
         "type": "object"
       },
+      "JsonKey": {
+        "properties": {
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "json_path": {
+            "description": "The json_extract path of the key, e.g. $.\"Daily User Installs\".",
+            "title": "Json Path",
+            "type": "string"
+          },
+          "type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The type the text value casts to.",
+            "title": "Type"
+          },
+          "format": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How the source writes the value as text (date order, separators).",
+            "title": "Format"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          },
+          "additivity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Additivity"
+          },
+          "vendor_computed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vendor Computed"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "example": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Example"
+          },
+          "documented": {
+            "description": "false for a key the scope's newest pull holds that the catalog does not document.",
+            "title": "Documented",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "key",
+          "json_path",
+          "type",
+          "format",
+          "unit",
+          "additivity",
+          "vendor_computed",
+          "description",
+          "example",
+          "documented"
+        ],
+        "title": "JsonKey",
+        "type": "object"
+      },
       "Sample": {
         "properties": {
           "columns": {
@@ -1936,6 +2048,14 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
           "$ref": "#/$defs/Column"
         },
         "title": "Columns",
+        "type": "array"
+      },
+      "json_fields": {
+        "description": "A raw view's fields_json keys: documented ones, and with project the undocumented keys of the newest pulls.",
+        "items": {
+          "$ref": "#/$defs/JsonKey"
+        },
+        "title": "Json Fields",
         "type": "array"
       },
       "sample": {

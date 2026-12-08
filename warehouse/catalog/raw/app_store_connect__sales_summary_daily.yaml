@@ -1,0 +1,116 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# P14.19: the fields_json keys come from the connector code, its fake API and tests, the warehouse models
+# and docs/connectors; keys no recorded file shows are listed by catalog_describe with documented: false.
+table: raw.app_store_connect__sales_summary_daily
+description: 'App Store Connect Sales and Trends SALES/SUMMARY daily report files of the vendor: one line per product,
+  country, price and transaction kind as Apple wrote it. Feeds core.store_sales.'
+grain: one row per data line of one report file of one pull
+keys:
+- account_id
+- pull_id
+- line_number
+sources:
+- app_store_connect/sales_summary_daily
+pitfalls:
+- 'Every fields_json value is text as the source wrote it: read a key with json_extract_string(fields_json, ''<json_path>'')
+  and cast it with the type and format json_fields gives; catalog_describe with a project also lists keys seen in
+  the newest pull that are not documented (documented: false).'
+- Developer Proceeds and Customer Price are per unit while Units counts the line's units (core.store_sales keeps
+  them as separate columns).
+json_fields:
+- key: Provider
+  type: VARCHAR
+  description: APPLE.
+- key: Provider Country
+  type: VARCHAR
+  description: The provider's country.
+- key: SKU
+  type: VARCHAR
+  description: The product's SKU.
+- key: Developer
+  type: VARCHAR
+  description: The developer name.
+- key: Title
+  type: VARCHAR
+  description: The product's title.
+- key: Version
+  type: VARCHAR
+  description: The app version, when reported.
+- key: Product Type Identifier
+  type: VARCHAR
+  description: Apple's product type code (e.g. 1F app download, IA1 in-app purchase, IAY auto-renewable subscription).
+- key: Units
+  type: BIGINT
+  format: integer text, no separators
+  unit: count
+  additivity: sum_safe
+  description: Units (negative for returns).
+- key: Developer Proceeds
+  type: DECIMAL(38,9)
+  format: decimal text with '.' as the decimal point, '-' for negative amounts
+  unit: Currency of Proceeds
+  additivity: not_additive
+  vendor_computed: true
+  description: Proceeds per unit in Currency of Proceeds.
+- key: Begin Date
+  type: DATE
+  format: MM/DD/YYYY (US order); cast with strptime(value, '%m/%d/%Y')
+  description: The first day of the report period.
+- key: End Date
+  type: DATE
+  format: MM/DD/YYYY (US order); cast with strptime(value, '%m/%d/%Y')
+  description: The last day of the report period.
+- key: Customer Currency
+  type: VARCHAR
+  description: The currency of Customer Price.
+- key: Country Code
+  type: VARCHAR
+  description: The storefront country (ISO 3166-1 alpha-2).
+- key: Currency of Proceeds
+  type: VARCHAR
+  description: The currency of Developer Proceeds.
+- key: Apple Identifier
+  type: VARCHAR
+  description: The product's Apple ID.
+- key: Customer Price
+  type: DECIMAL(38,9)
+  format: decimal text with '.' as the decimal point, '-' for negative amounts
+  unit: Customer Currency
+  additivity: not_additive
+  description: Price per unit paid by the customer in Customer Currency.
+- key: Promo Code
+  type: VARCHAR
+  description: The promo code, when used.
+- key: Parent Identifier
+  type: VARCHAR
+  description: The SKU of the parent app of an in-app purchase.
+- key: Subscription
+  type: VARCHAR
+  description: New or Renewal for a subscription line.
+- key: Period
+  type: VARCHAR
+  description: The subscription period of a subscription line.
+- key: Category
+  type: VARCHAR
+  description: The app's App Store category.
+- key: CMB
+  type: VARCHAR
+  description: Contingent pricing flag.
+- key: Device
+  type: VARCHAR
+  description: The device type (e.g. iPhone).
+- key: Supported Platforms
+  type: VARCHAR
+  description: The platforms the product supports.
+- key: Proceeds Reason
+  type: VARCHAR
+  description: Rate after one year for a subscription line, when applicable.
+- key: Preserved Pricing
+  type: VARCHAR
+  description: Whether the subscriber keeps an earlier price.
+- key: Client
+  type: VARCHAR
+  description: The client app, when reported.
+- key: Order Type
+  type: VARCHAR
+  description: Pre-order or other order type, when reported.

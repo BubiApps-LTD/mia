@@ -1,0 +1,99 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# P14.19: the fields_json keys come from the connector code, its fake API and tests, the warehouse models
+# and docs/connectors; keys no recorded file shows are listed by catalog_describe with documented: false.
+table: raw.google_play__stats_installs
+description: 'Google Play install statistics files (stats/installs/installs_<package>_<YYYYMM>_<dimension>.csv):
+  per app, month and breakdown one line per day with Google''s device and user install counts. The country files
+  feed core.store_installs_daily.'
+grain: one row per data line of one object generation (report file) of one pull
+keys:
+- account_id
+- pull_id
+- object_name
+- line_number
+sources:
+- google_play/stats_installs
+pitfalls:
+- 'Every fields_json value is text as the source wrote it: read a key with json_extract_string(fields_json, ''<json_path>'')
+  and cast it with the type and format json_fields gives; catalog_describe with a project also lists keys seen in
+  the newest pull that are not documented (documented: false).'
+- 'Each breakdown (dimension) file restates the same installs split differently: sum one dimension at a time (overview
+  for app totals), never across dimensions.'
+- source_date is the line's own Date for daily files and the file month's first day for monthly files without a
+  day column (sales, earnings, reviews); read the line's own date key for those.
+json_fields:
+- key: Date
+  type: DATE
+  format: YYYY-MM-DD
+  description: The day of the line (the file's days are taken as UTC days, P4.14).
+- key: Package Name
+  type: VARCHAR
+  description: The app's Android package as the file names it (older files and the crash files write the header
+    'Package name').
+- key: Country
+  type: VARCHAR
+  description: The country (ISO 3166-1 alpha-2) of a country breakdown line; absent from the other breakdown files.
+- key: Daily Device Installs
+  type: BIGINT
+  format: integer text, no separators
+  unit: count
+  additivity: sum_safe
+  description: Devices on which the app was installed that day, as Google counts them.
+- key: Daily Device Uninstalls
+  type: BIGINT
+  format: integer text, no separators
+  unit: count
+  additivity: sum_safe
+  description: Devices from which the app was uninstalled that day.
+- key: Daily Device Upgrades
+  type: BIGINT
+  format: integer text, no separators
+  unit: count
+  additivity: sum_safe
+  description: Devices on which the app was updated that day.
+- key: Total User Installs
+  type: BIGINT
+  format: integer text, no separators
+  unit: count
+  additivity: not_additive
+  vendor_computed: true
+  description: Users who have installed the app and still have it, a running total as Google computes it; not additive
+    over days.
+- key: Daily User Installs
+  type: BIGINT
+  format: integer text, no separators
+  unit: count
+  additivity: sum_safe
+  description: First-time users who installed the app that day (core.store_installs_daily first_time_installs).
+- key: Daily User Uninstalls
+  type: BIGINT
+  format: integer text, no separators
+  unit: count
+  additivity: sum_safe
+  description: Users who uninstalled the app from all their devices that day.
+- key: Active Device Installs
+  type: BIGINT
+  format: integer text, no separators
+  unit: count
+  additivity: not_additive
+  vendor_computed: true
+  description: Devices with the app installed and active, a running total as Google computes it; not additive over
+    days.
+- key: Install events
+  type: BIGINT
+  format: integer text, no separators
+  unit: count
+  additivity: sum_safe
+  description: Install events that day, reinstalls included (core.store_installs_daily install_events).
+- key: Update events
+  type: BIGINT
+  format: integer text, no separators
+  unit: count
+  additivity: sum_safe
+  description: Update events that day.
+- key: Uninstall events
+  type: BIGINT
+  format: integer text, no separators
+  unit: count
+  additivity: sum_safe
+  description: Uninstall events that day.

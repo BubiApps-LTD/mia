@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# P14.19: the fields_json keys come from the connector code, its fake API and tests, the warehouse models
+# and docs/connectors; keys no recorded file shows are listed by catalog_describe with documented: false.
+table: raw.google_play__stats_crashes
+description: 'Google Play crash statistics files (stats/crashes/) per app, month and breakdown: one line per day
+  with the crash and ANR counts Play Console reports. Raw only.'
+grain: one row per data line of one object generation (report file) of one pull
+keys:
+- account_id
+- pull_id
+- object_name
+- line_number
+sources:
+- google_play/stats_crashes
+pitfalls:
+- 'Every fields_json value is text as the source wrote it: read a key with json_extract_string(fields_json, ''<json_path>'')
+  and cast it with the type and format json_fields gives; catalog_describe with a project also lists keys seen in
+  the newest pull that are not documented (documented: false).'
+- 'Each breakdown file restates the same counts: sum one dimension at a time.'
+json_fields:
+- key: Date
+  type: DATE
+  format: YYYY-MM-DD
+  description: The day of the line (the file's days are taken as UTC days, P4.14).
+- key: Package Name
+  type: VARCHAR
+  description: The app's Android package as the file names it (older files and the crash files write the header
+    'Package name').
+- key: Package name
+  type: VARCHAR
+  description: The app's Android package (the header spelling of some files, e.g. crash and store performance files).
+- key: Daily Crashes
+  type: BIGINT
+  format: integer text, no separators
+  unit: count
+  additivity: sum_safe
+  description: Crashes that day as Play Console counts them.
+- key: Daily ANRs
+  type: BIGINT
+  format: integer text, no separators
+  unit: count
+  additivity: sum_safe
+  description: Application Not Responding events that day as Play Console counts them.

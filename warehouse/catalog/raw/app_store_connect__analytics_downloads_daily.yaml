@@ -1,0 +1,61 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# P14.19: the fields_json keys come from the connector code, its fake API and tests, the warehouse models
+# and docs/connectors; keys no recorded file shows are listed by catalog_describe with documented: false.
+table: raw.app_store_connect__analytics_downloads_daily
+description: 'App Store Connect Analytics Report ''App Downloads Standard'' (COMMERCE), daily instances per app:
+  one line per day, download type, version, device, platform version, source, page type, pre-order and territory
+  with Apple''s download count.'
+grain: one row per data line of one report instance of one pull
+keys:
+- account_id
+- pull_id
+- app_id
+- line_number
+sources:
+- app_store_connect/analytics_downloads_daily
+pitfalls:
+- 'Every fields_json value is text as the source wrote it: read a key with json_extract_string(fields_json, ''<json_path>'')
+  and cast it with the type and format json_fields gives; catalog_describe with a project also lists keys seen in
+  the newest pull that are not documented (documented: false).'
+- 'Apple omits rows below 5 users and adds noise to the counts (privacy_note): sums over these rows are lower bounds.'
+json_fields:
+- key: Date
+  type: DATE
+  format: YYYY-MM-DD
+  description: The line's day (taken as a UTC day); the row's source_date.
+- key: App Name
+  type: VARCHAR
+  description: The app's name.
+- key: App Apple Identifier
+  type: VARCHAR
+  description: The app's Apple ID.
+- key: Download Type
+  type: VARCHAR
+  description: First-time download, Redownload, Manual update, Auto-update, ..., as Apple names it.
+- key: App Version
+  type: VARCHAR
+  description: The app version.
+- key: Device
+  type: VARCHAR
+  description: The device type.
+- key: Platform Version
+  type: VARCHAR
+  description: The OS version.
+- key: Source Type
+  type: VARCHAR
+  description: Where the user found the app (e.g. App Store search, Web referrer).
+- key: Page Type
+  type: VARCHAR
+  description: The product page type (e.g. Product page, Custom product page).
+- key: Pre-Order
+  type: VARCHAR
+  description: Whether the download was a pre-order.
+- key: Territory
+  type: VARCHAR
+  description: The storefront territory (ISO 3166-1 alpha-2).
+- key: Counts
+  type: BIGINT
+  format: integer text, no separators
+  unit: count
+  additivity: sum_safe
+  description: Downloads of the line, with Apple's noise.

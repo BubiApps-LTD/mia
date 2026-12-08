@@ -98,6 +98,8 @@ def test_generated_pages_are_marked_and_cover_their_sources():
     for layer in layers:
         text = read(f'{DOCS}/reference/data-dictionary/{layer}.md')
         for f in os.listdir(os.path.join(REPO, 'warehouse/catalog', layer)):
+            if f.startswith('_'):
+                continue  # raw/_columns: the column glossary (P14.19), not a table
             assert f'## {layer}.{f.rsplit(".", 1)[0]}' in text, f'{layer}/{f} missing from the data dictionary'
 
 

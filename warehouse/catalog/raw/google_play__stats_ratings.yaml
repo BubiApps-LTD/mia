@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# P14.19: the fields_json keys come from the connector code, its fake API and tests, the warehouse models
+# and docs/connectors; keys no recorded file shows are listed by catalog_describe with documented: false.
+table: raw.google_play__stats_ratings
+description: Google Play rating statistics files (stats/ratings/) per app, month and breakdown, one line per day
+  with Google's daily and total average ratings as Google computed them. Raw only.
+grain: one row per data line of one object generation (report file) of one pull
+keys:
+- account_id
+- pull_id
+- object_name
+- line_number
+sources:
+- google_play/stats_ratings
+pitfalls:
+- 'Every fields_json value is text as the source wrote it: read a key with json_extract_string(fields_json, ''<json_path>'')
+  and cast it with the type and format json_fields gives; catalog_describe with a project also lists keys seen in
+  the newest pull that are not documented (documented: false).'
+- 'The rating columns are not documented yet (no recorded file in the repository names them); catalog_describe with
+  a project lists the keys of the newest pull with documented: false. Google''s averages are vendor computed; never
+  average them again.'
+- source_date is the line's own Date for daily files and the file month's first day for monthly files without a
+  day column (sales, earnings, reviews); read the line's own date key for those.
+json_fields:
+- key: Date
+  type: DATE
+  format: YYYY-MM-DD
+  description: The day of the line (the file's days are taken as UTC days, P4.14).
+- key: Package Name
+  type: VARCHAR
+  description: The app's Android package as the file names it (older files and the crash files write the header
+    'Package name').

@@ -382,6 +382,23 @@ class Column(BaseModel):
     example: str | None
 
 
+class JsonKey(BaseModel):
+    key: str
+    json_path: str = Field(description='The json_extract path of the key, e.g. $."Daily User Installs".')
+    type: str | None = Field(description="The type the text value casts to.")
+    format: str | None = Field(
+        description="How the source writes the value as text (date order, separators)."
+    )
+    unit: str | None
+    additivity: str | None
+    vendor_computed: bool | None
+    description: str | None
+    example: str | None
+    documented: bool = Field(
+        description="false for a key the scope's newest pull holds that the catalog does not document."
+    )
+
+
 class Sample(BaseModel):
     columns: list[str]
     rows: list[list[Any]]
@@ -402,6 +419,11 @@ class CatalogDescribe(_Out):
         default=None, description="Why the table cannot be queried in this generation; null when it can."
     )
     columns: list[Column]
+    json_fields: list[JsonKey] = Field(
+        default_factory=list,
+        description="A raw view's fields_json keys: documented ones, and with project the undocumented keys "
+        "of the newest pulls.",
+    )
     sample: Sample | None
     sample_note: str | None
 

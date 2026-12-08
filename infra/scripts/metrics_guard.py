@@ -99,7 +99,8 @@ def _rel(root, path):
 
 def _walk(root, sub, exts):
     out = []
-    for d, _dirs, files in os.walk(os.path.join(root, sub)):
+    for d, dirs, files in os.walk(os.path.join(root, sub)):
+        dirs[:] = [x for x in dirs if not x.startswith('_')]  # `_` folders hold no table files (raw/_columns)
         out += [_rel(root, os.path.join(d, f)) for f in files if f.endswith(exts)]
     return sorted(out)
 

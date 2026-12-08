@@ -1,0 +1,57 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# P14.19: the fields_json keys come from the connector code, its fake API and tests, the warehouse models
+# and docs/connectors; keys no recorded file shows are listed by catalog_describe with documented: false.
+table: raw.google_play__sales_reports
+description: 'Google Play monthly sales report archives (sales/salesreport_<YYYYMM>.zip, one CSV) of the developer
+  account: one line per order event. Needs the View financial data permission. Raw only.'
+grain: one row per data line of one object generation (report file) of one pull
+keys:
+- account_id
+- pull_id
+- object_name
+- line_number
+sources:
+- google_play/sales_reports
+pitfalls:
+- 'Every fields_json value is text as the source wrote it: read a key with json_extract_string(fields_json, ''<json_path>'')
+  and cast it with the type and format json_fields gives; catalog_describe with a project also lists keys seen in
+  the newest pull that are not documented (documented: false).'
+- 'source_date is the file month''s first day, not the order''s day: use Order Charged Date.'
+- 'Amounts are in each line''s Currency of Sale: never sum across currencies.'
+json_fields:
+- key: Order Number
+  type: VARCHAR
+  description: The Google Play order number (GPA....).
+- key: Order Charged Date
+  type: DATE
+  format: YYYY-MM-DD
+  description: The day the order was charged, as the file writes it.
+- key: Financial Status
+  type: VARCHAR
+  description: The order's financial status (e.g. Charged, Refund).
+- key: Package ID
+  type: VARCHAR
+  description: The app's package (the header since Google's 2025-11 rename).
+- key: Product ID
+  type: VARCHAR
+  description: The app's package in files before Google's 2025-11 rename.
+- key: Currency of Sale
+  type: VARCHAR
+  description: The buyer's currency (ISO 4217) of Item Price and Charged Amount.
+- key: Item Price
+  type: DECIMAL(38,9)
+  format: 'decimal text with ''.'' as the decimal point and ''-'' for negative amounts; Google may write '','' thousands
+    separators: remove them before casting'
+  unit: Currency of Sale
+  additivity: not_additive
+  description: The item price in Currency of Sale.
+- key: Charged Amount
+  type: DECIMAL(38,9)
+  format: 'decimal text with ''.'' as the decimal point and ''-'' for negative amounts; Google may write '','' thousands
+    separators: remove them before casting'
+  unit: Currency of Sale
+  additivity: sum_safe
+  description: The amount charged to the buyer in Currency of Sale.
+- key: Country of Buyer
+  type: VARCHAR
+  description: The buyer's country (ISO 3166-1 alpha-2).

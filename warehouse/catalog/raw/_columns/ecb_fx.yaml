@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Raw column glossary of the built-in ECB reference rates (docs/connectors/ecb-fx.md).
+columns:
+  base: {description: "The base currency of the rate: EUR."}
+  quote: {description: "The quote currency (ISO 4217)."}
+  rate: {description: "The ECB euro foreign exchange reference rate: units of quote per 1 base, as published.", unit: quote per base, vendor_computed: true, additivity: not_additive}
+  account_id: {description: "The lake account of the built-in public source (no customer account)."}

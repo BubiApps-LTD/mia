@@ -221,7 +221,8 @@ def test_every_recipe_compiles_in_project_scope(tmp_path: Path) -> None:
                 "FROM duckdb_columns() WHERE schema_name = 'raw' GROUP BY ALL"
             ).fetchall()
         )
-    tables = {**raw_views, **{n: [c.name for c in d.columns] for n, d in catalog.datasets.items()}}
+    # the built raw views win: a raw catalog file may omit columns (P14.19, the glossary fills them at build)
+    tables = {**{n: [c.name for c in d.columns] for n, d in catalog.datasets.items()}, **raw_views}
     relations = Relations.from_columns(tables)
     problems = []
     for dataset in catalog.datasets.values():

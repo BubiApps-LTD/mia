@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Raw column glossary of the AdMob streams (docs/connectors/admob.md): network and mediation daily reports.
+columns:
+  ad_format: {description: "The ad format (BANNER, INTERSTITIAL, REWARDED, ...), as AdMob reports it."}
+  ad_requests: {description: "Ad requests as AdMob counts them.", additivity: sum_safe}
+  ad_source_id: {description: "AdMob's id of the ad source (network) that served."}
+  ad_source_name: {description: "The ad source name, as AdMob reports it."}
+  ad_unit_id: {description: "The AdMob ad unit id (ca-app-pub-...)."}
+  ad_unit_name: {description: "The ad unit name (user text)."}
+  app_id: {description: "The AdMob app id (ca-app-pub-...~...)."}
+  app_name: {description: "The app name, as AdMob reports it."}
+  clicks: {description: "Ad clicks as AdMob counts them.", additivity: sum_safe}
+  country: {description: "The country (ISO 3166-1 alpha-2), as AdMob reports it."}
+  currency: {description: "The publisher account currency of estimated_earnings."}
+  estimated_earnings: {description: "Estimated earnings in currency, as AdMob estimates them (revised later).", unit: currency, vendor_computed: true, additivity: sum_safe}
+  impressions: {description: "Ad impressions as AdMob counts them.", additivity: sum_safe}
+  matched_requests: {description: "Ad requests AdMob matched with an ad.", additivity: sum_safe}
+  platform: {description: "The app platform (Android, iOS), as AdMob reports it."}
+  warnings: {description: "The report's warnings as AdMob returned them, JSON text; NULL when none."}

@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Raw column glossary of the Meta Ads streams (docs/connectors/meta-ads.md): Marketing API entity snapshots,
+# insights, conversions, SKAN and the account activity log.
+columns:
+  action_type: {description: "Meta's action type of the row (e.g. mobile_app_install, app_custom_event.fb_mobile_purchase)."}
+  activity_id: {description: "MIA's key of the activity row, from Meta's own fields."}
+  actor_id: {description: "The id of the person or app that made the change."}
+  actor_name: {description: "The name of the person who made the change.", pii_class: direct}
+  ad_name: {description: "The ad name (user text)."}
+  adset_name: {description: "The ad set name (user text)."}
+  advantage_audience: {description: "1 when Advantage+ audience is on for the ad set, as Meta reports it."}
+  advantage_state: {description: "The campaign's Advantage+ state, as Meta reports it."}
+  application_id: {description: "The promoted app's Meta application id."}
+  application_name: {description: "The application that made the change, as Meta reports it."}
+  attribution_spec_json: {description: "The ad set's attribution windows, JSON as Meta returned them."}
+  bid_amount: {description: "The ad set's bid amount in currency.", unit: currency, additivity: not_additive}
+  bid_constraints_json: {description: "The ad set's bid constraints (e.g. ROAS floor), JSON as Meta returned them."}
+  bid_strategy: {description: "The bid strategy (e.g. LOWEST_COST_WITHOUT_CAP, COST_CAP)."}
+  billing_event: {description: "The ad set's billing event (e.g. IMPRESSIONS)."}
+  buying_type: {description: "The campaign's buying type (AUCTION, RESERVED)."}
+  countries_json: {description: "The ad set's targeted countries (ISO codes), JSON array."}
+  created_time: {description: "When the object was created (UTC)."}
+  creative_id: {description: "The ad's creative id."}
+  effective_at: {description: "When the change happened (UTC), from event_time."}
+  effective_status: {description: "The object's effective status (ACTIVE, PAUSED, CAMPAIGN_PAUSED, ...)."}
+  event_time: {description: "The activity's event_time exactly as Meta returned it (text)."}
+  event_type: {description: "Meta's activity event type (e.g. update_ad_set_budget)."}
+  extra_data: {description: "The activity's extra_data as Meta returned it (JSON text, untrusted)."}
+  learning_stage: {description: "The ad set's learning stage info, as Meta reports it."}
+  measurement_product: {description: "The Meta measurement the row's values come from (e.g. actions, skan)."}
+  new_value: {description: "The changed value after the change, as Meta reports it (text)."}
+  object_id: {description: "The id of the changed object."}
+  object_type: {description: "The kind of the changed object (CAMPAIGN, AD_SET, AD, ...)."}
+  objective: {description: "The campaign objective (e.g. OUTCOME_APP_PROMOTION)."}
+  old_value: {description: "The changed value before the change, as Meta reports it (text)."}
+  optimization_event: {description: "The app event the ad set optimizes for, when any."}
+  optimization_goal: {description: "The ad set's optimization goal (e.g. APP_INSTALLS, VALUE)."}
+  skan_campaign_id: {description: "The SKAN campaign id (0 to 99) Meta assigned."}
+  skan_conversion_id: {description: "The SKAN conversion value of the row."}
+  smart_promotion_type: {description: "The campaign's smart promotion type (e.g. SMART_APP_PROMOTION for Advantage+ app campaigns)."}
+  spend: {description: "Spend in currency as Meta reports it.", unit: currency, additivity: sum_safe}
+  targeting_json: {description: "The ad set's targeting as Meta returned it, JSON text."}
+  translated_event_type: {description: "Meta's human-readable event type."}
+  updated_time: {description: "When the object was last updated (UTC)."}
+  value_amount: {description: "The action value (action_values) in currency, as Meta attributes it.", unit: currency, vendor_computed: true, additivity: sum_safe}
+  value_count: {description: "The action count, as Meta attributes it.", vendor_computed: true, additivity: sum_safe}

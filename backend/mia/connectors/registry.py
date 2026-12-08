@@ -123,6 +123,27 @@ def raw_replacements(connectors: Sequence[ConnectorFactory] = CONNECTORS) -> dic
     return out
 
 
+def raw_stream_docs(
+    connectors: Sequence[ConnectorFactory] = CONNECTORS,
+) -> dict[str, tuple[str, ReplacementSpec, int]]:
+    """``<source>__<stream>`` → the stream's ``caveats``, replacement rule and ``restatement_days``
+    (``connector.yaml``): the raw catalog documents its views from them (``mia.warehouse.raw_catalog``,
+    P14.19)."""
+    out: dict[str, tuple[str, ReplacementSpec, int]] = {}
+    for factory in connectors:
+        connector = factory()
+        spec: ConnectorSpec | None = getattr(connector, "spec", None)
+        if spec is None:
+            continue
+        for stream in spec.streams:
+            out[f"{connector.id}__{stream.name}"] = (
+                stream.caveats,
+                stream.replacement,
+                stream.restatement_days,
+            )
+    return out
+
+
 PullAppRef = Callable[[str, str | None], str | None]
 """``(stream, source_revision)`` → the one store app a pull read, for records written without it."""
 

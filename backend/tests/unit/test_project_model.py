@@ -348,7 +348,10 @@ def test_cli_rebuild_warehouse_publishes_the_project_model(
         ]
         datasets = {r[0] for r in conn.execute("SELECT dataset FROM meta.datasets").fetchall()}
     assert {"core.projects", "core.connections", "core.project_bindings", "link.campaign_app"} <= datasets
-    assert datasets == set(load_catalog(catalog_dir()).datasets)
+    files = set(load_catalog(catalog_dir()).datasets)
+    # every raw view of the generation is documented too (P14.19), beyond the shipped catalog files
+    assert {d for d in datasets if not d.startswith("raw.")} == {f for f in files if not f.startswith("raw.")}
+    assert files <= datasets
 
 
 def test_aliases_are_stored_as_a_json_list(tmp_path: Path) -> None:

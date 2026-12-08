@@ -1,0 +1,87 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# P14.19: the fields_json keys come from the connector code, its fake API and tests, the warehouse models
+# and docs/connectors; keys no recorded file shows are listed by catalog_describe with documented: false.
+table: raw.app_store_connect__subscriber_detailed_daily
+description: 'App Store Connect SUBSCRIBER/DETAILED daily report files: one line per subscriber transaction of the
+  day as Apple wrote it (Subscriber ID is Apple''s anonymous id). Raw only.'
+grain: one row per data line of one report file of one pull
+keys:
+- account_id
+- pull_id
+- line_number
+sources:
+- app_store_connect/subscriber_detailed_daily
+pitfalls:
+- 'Every fields_json value is text as the source wrote it: read a key with json_extract_string(fields_json, ''<json_path>'')
+  and cast it with the type and format json_fields gives; catalog_describe with a project also lists keys seen in
+  the newest pull that are not documented (documented: false).'
+json_fields:
+- key: Event Date
+  type: DATE
+  format: YYYY-MM-DD
+  description: The day of the transaction.
+- key: App Name
+  type: VARCHAR
+  description: The app's name.
+- key: App Apple ID
+  type: VARCHAR
+  description: The app's Apple ID (numeric).
+- key: Subscription Name
+  type: VARCHAR
+  description: The subscription's reference name.
+- key: Subscription Apple ID
+  type: VARCHAR
+  description: The subscription's Apple ID.
+- key: Subscription Group ID
+  type: VARCHAR
+  description: The subscription group's id.
+- key: Standard Subscription Duration
+  type: VARCHAR
+  description: The subscription period, as Apple writes it (e.g. 1 Month).
+- key: Customer Price
+  type: DECIMAL(38,9)
+  format: decimal text with '.' as the decimal point, '-' for negative amounts
+  unit: Customer Currency
+  additivity: not_additive
+  description: The price paid in Customer Currency.
+- key: Customer Currency
+  type: VARCHAR
+  description: The currency of Customer Price.
+- key: Developer Proceeds
+  type: DECIMAL(38,9)
+  format: decimal text with '.' as the decimal point, '-' for negative amounts
+  unit: Proceeds Currency
+  additivity: not_additive
+  vendor_computed: true
+  description: The proceeds in Proceeds Currency.
+- key: Proceeds Currency
+  type: VARCHAR
+  description: The currency of Developer Proceeds.
+- key: Proceeds Reason
+  type: VARCHAR
+  description: Rate after one year, when applicable.
+- key: Client
+  type: VARCHAR
+  description: The client app, when reported.
+- key: Country
+  type: VARCHAR
+  description: The storefront country.
+- key: Subscriber ID
+  type: VARCHAR
+  description: Apple's anonymous subscriber id (pseudonymous).
+- key: Subscriber ID Reset
+  type: VARCHAR
+  description: Whether Apple reset the subscriber id.
+- key: Refund
+  type: VARCHAR
+  description: Yes for a refund line.
+- key: Purchase Date
+  type: DATE
+  format: YYYY-MM-DD
+  description: The day of the purchase.
+- key: Units
+  type: BIGINT
+  format: integer text, no separators
+  unit: count
+  additivity: sum_safe
+  description: Units (negative for a refund).

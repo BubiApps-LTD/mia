@@ -1,0 +1,72 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# P14.19: the fields_json keys come from the connector code, its fake API and tests, the warehouse models
+# and docs/connectors; keys no recorded file shows are listed by catalog_describe with documented: false.
+table: raw.app_store_connect__subscription_event_daily
+description: 'App Store Connect SUBSCRIPTION_EVENT/SUMMARY daily report files: per event day, event kind, app, subscription
+  and country the number of subscription events as Apple wrote them. Raw only.'
+grain: one row per data line of one report file of one pull
+keys:
+- account_id
+- pull_id
+- line_number
+sources:
+- app_store_connect/subscription_event_daily
+pitfalls:
+- 'Every fields_json value is text as the source wrote it: read a key with json_extract_string(fields_json, ''<json_path>'')
+  and cast it with the type and format json_fields gives; catalog_describe with a project also lists keys seen in
+  the newest pull that are not documented (documented: false).'
+json_fields:
+- key: Event Date
+  type: DATE
+  format: YYYY-MM-DD
+  description: The day of the events.
+- key: Event
+  type: VARCHAR
+  description: The event kind (e.g. Subscribe, Renew, Cancel, Refund).
+- key: App Name
+  type: VARCHAR
+  description: The app's name.
+- key: App Apple ID
+  type: VARCHAR
+  description: The app's Apple ID (numeric).
+- key: Subscription Name
+  type: VARCHAR
+  description: The subscription's reference name.
+- key: Subscription Apple ID
+  type: VARCHAR
+  description: The subscription's Apple ID.
+- key: Subscription Group ID
+  type: VARCHAR
+  description: The subscription group's id.
+- key: Standard Subscription Duration
+  type: VARCHAR
+  description: The subscription period, as Apple writes it (e.g. 1 Month).
+- key: Subscription Offer Type
+  type: VARCHAR
+  description: The offer type (e.g. Free Trial), when any.
+- key: Consecutive Paid Periods
+  type: BIGINT
+  format: integer text, no separators
+  description: The subscriber's consecutive paid periods.
+- key: Original Start Date
+  type: DATE
+  format: YYYY-MM-DD
+  description: The day the subscription first started.
+- key: Device
+  type: VARCHAR
+  description: The device type.
+- key: Client
+  type: VARCHAR
+  description: The client app, when reported.
+- key: State
+  type: VARCHAR
+  description: The state or region, when reported.
+- key: Country
+  type: VARCHAR
+  description: The storefront country (ISO 3166-1 alpha-2).
+- key: Quantity
+  type: BIGINT
+  format: integer text, no separators
+  unit: count
+  additivity: sum_safe
+  description: The number of events of the line.

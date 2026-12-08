@@ -1,0 +1,109 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# P14.19: the fields_json keys come from the connector code, its fake API and tests, the warehouse models
+# and docs/connectors; keys no recorded file shows are listed by catalog_describe with documented: false.
+table: raw.app_store_connect__subscription_summary_daily
+description: 'App Store Connect SUBSCRIPTION/SUMMARY daily report files: per app, subscription, price and country
+  Apple''s active subscription counts of the day as Apple wrote them. Raw only.'
+grain: one row per data line of one report file of one pull
+keys:
+- account_id
+- pull_id
+- line_number
+sources:
+- app_store_connect/subscription_summary_daily
+pitfalls:
+- 'Every fields_json value is text as the source wrote it: read a key with json_extract_string(fields_json, ''<json_path>'')
+  and cast it with the type and format json_fields gives; catalog_describe with a project also lists keys seen in
+  the newest pull that are not documented (documented: false).'
+- 'The counts are Apple''s snapshot of the day: never sum them over days.'
+json_fields:
+- key: App Name
+  type: VARCHAR
+  description: The app's name.
+- key: App Apple ID
+  type: VARCHAR
+  description: The app's Apple ID (numeric).
+- key: Subscription Name
+  type: VARCHAR
+  description: The subscription's reference name.
+- key: Subscription Apple ID
+  type: VARCHAR
+  description: The subscription's Apple ID.
+- key: Subscription Group ID
+  type: VARCHAR
+  description: The subscription group's id.
+- key: Standard Subscription Duration
+  type: VARCHAR
+  description: The subscription period, as Apple writes it (e.g. 1 Month).
+- key: Customer Price
+  type: DECIMAL(38,9)
+  format: decimal text with '.' as the decimal point, '-' for negative amounts
+  unit: Customer Currency
+  additivity: not_additive
+  description: The price per period in Customer Currency.
+- key: Customer Currency
+  type: VARCHAR
+  description: The currency of Customer Price.
+- key: Developer Proceeds
+  type: DECIMAL(38,9)
+  format: decimal text with '.' as the decimal point, '-' for negative amounts
+  unit: Proceeds Currency
+  additivity: not_additive
+  vendor_computed: true
+  description: Proceeds per period in Proceeds Currency.
+- key: Proceeds Currency
+  type: VARCHAR
+  description: The currency of Developer Proceeds.
+- key: Preserved Pricing
+  type: VARCHAR
+  description: Whether subscribers keep an earlier price.
+- key: Proceeds Reason
+  type: VARCHAR
+  description: Rate after one year, when applicable.
+- key: Client
+  type: VARCHAR
+  description: The client app, when reported.
+- key: Device
+  type: VARCHAR
+  description: The device type.
+- key: State
+  type: VARCHAR
+  description: The state or region, when reported.
+- key: Country
+  type: VARCHAR
+  description: The storefront country (ISO 3166-1 alpha-2).
+- key: Active Standard Price Subscriptions
+  type: BIGINT
+  format: integer text, no separators
+  unit: count
+  additivity: not_additive
+  vendor_computed: true
+  description: Active paid subscriptions at standard price on the day (a stock, not additive over days).
+- key: Active Free Trial Introductory Offer Subscriptions
+  type: BIGINT
+  format: integer text, no separators
+  unit: count
+  additivity: not_additive
+  vendor_computed: true
+  description: Active subscriptions in a free trial on the day (a stock).
+- key: Billing Retry
+  type: BIGINT
+  format: integer text, no separators
+  unit: count
+  additivity: not_additive
+  vendor_computed: true
+  description: Subscriptions in billing retry on the day (a stock).
+- key: Grace Period
+  type: BIGINT
+  format: integer text, no separators
+  unit: count
+  additivity: not_additive
+  vendor_computed: true
+  description: Subscriptions in a billing grace period on the day (a stock).
+- key: Subscribers
+  type: BIGINT
+  format: integer text, no separators
+  unit: count
+  additivity: not_additive
+  vendor_computed: true
+  description: Subscribers on the day (a stock).

@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Raw column glossary of the GA4 BigQuery export bridge (docs/connectors/bigquery-bridge.md): the events_*
+# tables of the Firebase/GA4 BigQuery export, columns and nested records as Google exports them.
+columns:
+  app_info: {description: "The app record (id, version, install_store, firebase_app_id, install_source), as exported."}
+  batch_event_index: {description: "The event's order within its batch, as exported."}
+  batch_ordering_id: {description: "The batch's sequence number, as exported."}
+  batch_page_id: {description: "The batch page's sequence number, as exported."}
+  collected_traffic_source: {description: "The traffic source parameters collected with the event (manual campaign fields, gclid, dclid, srsltid), as exported."}
+  device: {description: "The device record (category, brand, model, OS, language, advertising_id, vendor_id, limited ad tracking, ...), as exported; holds device identifiers.", pii_class: ad_id, mcp_exposure: show}
+  event_bundle_sequence_id: {description: "The sequence id of the bundle the event was uploaded in."}
+  event_date: {description: "The event's day in the property's time zone, YYYYMMDD text as exported."}
+  event_name: {description: "The GA4 event name (untrusted text)."}
+  event_params: {description: "The event parameters, a list of key and typed value records as exported (untrusted text; may hold personal data).", pii_class: direct, mcp_exposure: show}
+  event_previous_timestamp: {description: "When the client previously logged this event, microseconds since the epoch (UTC)."}
+  event_server_timestamp_offset: {description: "The offset between collection time and upload time, microseconds."}
+  event_timestamp: {description: "When the client logged the event, microseconds since the epoch (UTC)."}
+  event_value_in_usd: {description: "The event's value parameter in USD as Google converted it.", unit: USD, vendor_computed: true, additivity: sum_safe}
+  geo: {description: "The geography record (city, country, continent, region, sub_continent, metro) Google derived from the IP."}
+  is_active_user: {description: "Whether GA4 counted the user as active on the event's day, as exported.", vendor_computed: true}
+  platform: {description: "The data stream platform (IOS, ANDROID, WEB)."}
+  privacy_info: {description: "The consent record (analytics_storage, ads_storage, uses_transient_token), as exported."}
+  publisher: {description: "The ad revenue record of an ad_impression event (ad_revenue_in_usd, ad_format, ad_source_name, ad_unit_id)."}
+  stream_id: {description: "The GA4 data stream id."}
+  traffic_source: {description: "The user's first-touch traffic source record (name, medium, source), as exported."}
+  user_first_touch_timestamp: {description: "When the user first opened the app, microseconds since the epoch (UTC)."}
+  user_id: {description: "The app's own user id when the app set one; NULL otherwise.", pii_class: pseudonymous_id}
+  user_ltv: {description: "The user's lifetime value record (revenue, currency) as Google computed it.", vendor_computed: true}
+  user_properties: {description: "The user properties, a list of key and typed value records as exported (untrusted text; may hold personal data).", pii_class: direct, mcp_exposure: show}
+  user_pseudo_id: {description: "GA4's pseudonymous app instance id.", pii_class: pseudonymous_id}

@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Raw column glossary of the AppLovin MAX streams (docs/connectors/applovin-max.md): the revenue report and
+# the user-level ad revenue report.
+columns:
+  ad_format: {description: "The ad format (BANNER, INTER, REWARD, ...), as MAX reports it."}
+  ad_unit_id: {description: "The MAX ad unit id; the project binding key."}
+  ad_unit_name: {description: "The ad unit name (user text)."}
+  application: {description: "The app name, as MAX reports it."}
+  country: {description: "The country (ISO 3166-1 alpha-2, lower case as MAX reports it)."}
+  currency: {description: "The currency of the revenue columns (USD in MAX reports)."}
+  ecpm: {description: "eCPM in currency as MAX computes it.", unit: currency, vendor_computed: true, additivity: not_additive}
+  estimated_revenue: {description: "Estimated revenue in currency as MAX reports it.", unit: currency, vendor_computed: true, additivity: sum_safe}
+  impressions: {description: "Impressions as MAX counts them.", additivity: sum_safe}
+  network: {description: "The ad network that served, as MAX reports it."}
+  placement: {description: "The placement the app set for the ad, when any (untrusted text)."}
+  platform: {description: "The app platform (android, ios, fireos), as MAX reports it."}
+  revenue: {description: "The user's ad revenue in currency as MAX estimates it.", unit: currency, vendor_computed: true, additivity: sum_safe}
+  user_id: {description: "The app's own user id set in the MAX SDK; NULL when the app sets none.", pii_class: pseudonymous_id}
+  idfa: {description: "The device advertising id MAX reports: IDFA on iOS, GAID on Android.", pii_class: ad_id}

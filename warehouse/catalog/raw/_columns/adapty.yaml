@@ -1,0 +1,72 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Raw column glossary of the Adapty streams (docs/connectors/adapty.md): the S3 event export, the paywall
+# visit export, the analytics charts and the paywall configuration snapshot.
+columns:
+  ab_test_id: {description: "Adapty's A/B test id of the event, as exported."}
+  ab_test_name: {description: "The A/B test name, as exported (user text)."}
+  ab_test_parent_name: {description: "The parent A/B test name, as exported (user text)."}
+  ab_test_revision: {description: "The A/B test revision, as exported."}
+  ab_test_variant_id: {description: "The A/B test variant id, as exported."}
+  ab_test_variant_name: {description: "The A/B test variant name, as exported (user text)."}
+  android_app_set_id: {description: "The Android App Set ID, as exported.", pii_class: ad_id}
+  attributes: {description: "The profile's custom attributes as exported, JSON text (untrusted; may hold personal data).", pii_class: direct, mcp_exposure: show}
+  attribution_ad_group: {description: "The attribution ad group the attribution integration reported to Adapty."}
+  attribution_ad_set: {description: "The attribution ad set the attribution integration reported to Adapty."}
+  attribution_campaign: {description: "The attribution campaign the attribution integration reported to Adapty."}
+  attribution_channel: {description: "The attribution channel the attribution integration reported to Adapty."}
+  attribution_creative: {description: "The attribution creative the attribution integration reported to Adapty."}
+  attribution_network_user_id: {description: "The attribution network's user id, as exported.", pii_class: pseudonymous_id}
+  attribution_source: {description: "The attribution integration (e.g. appsflyer, adjust), as exported."}
+  attribution_status: {description: "organic, non_organic or unknown, as exported."}
+  base_plan_id: {description: "The Google Play base plan id of the product, when exported."}
+  cancellation_reason: {description: "Why the subscription was cancelled, as exported (e.g. voluntarily_cancelled, billing_error)."}
+  chart_id: {description: "The Adapty analytics chart the point belongs to (e.g. revenue, mrr)."}
+  config_json: {description: "The paywall's remote config and settings as Adapty returned them, JSON text (untrusted)."}
+  default_aggregation: {description: "How Adapty says the chart's values aggregate, as reported."}
+  developer_id: {description: "The placement id the app set for the paywall, as exported."}
+  device: {description: "The device model, as exported."}
+  event_datetime: {description: "When the event happened (UTC), as exported."}
+  event_key: {description: "MIA's key of the event row: Adapty's profile_event_id, else the transaction id with the event type (event_key_basis names which)."}
+  event_key_basis: {description: "Which source fields event_key was taken from."}
+  event_type: {description: "Adapty's event type, e.g. subscription_started, subscription_renewed, trial_started."}
+  experiment_id: {description: "The A/B test (experiment) the paywall is part of, when any."}
+  export_file: {description: "The export file (S3 object key) the row was read from."}
+  flow_id: {description: "The onboarding or paywall flow id, as exported."}
+  flow_name: {description: "The flow name, as exported (user text)."}
+  flow_variation_id: {description: "The flow variation id, as exported."}
+  install_date: {description: "When the profile installed the app (UTC), as exported."}
+  integration_ids: {description: "The profile's integration identifiers as exported, JSON text.", pii_class: pseudonymous_id, mcp_exposure: show}
+  item_index: {description: "The point's position in the chart's series, as returned."}
+  item_json: {description: "The chart point as Adapty returned it, JSON text; holds the value when it is not a number."}
+  metric_index: {description: "The measure's position in the chart, as returned."}
+  metric_key: {description: "Adapty's key of the chart measure."}
+  metric_name: {description: "Adapty's display name of the chart measure."}
+  net_revenue_local: {description: "Net revenue in the store currency (currency), as Adapty computed it.", unit: currency, vendor_computed: true, additivity: sum_safe}
+  net_revenue_usd: {description: "Net revenue in USD, as Adapty computed it.", unit: USD, vendor_computed: true, additivity: sum_safe}
+  original_transaction_id: {description: "The store transaction id that started the subscription.", pii_class: pseudonymous_id}
+  paywall_id: {description: "Adapty's paywall id."}
+  paywall_name: {description: "The paywall name (user text)."}
+  paywall_revision: {description: "The paywall revision number."}
+  paywall_showed_at: {description: "When the paywall was shown (UTC)."}
+  period: {description: "The chart period the point covers, as Adapty names it."}
+  placement_id: {description: "The placement the paywall is shown in."}
+  proceeds_local: {description: "Proceeds after the store's commission in the store currency, as Adapty computed them.", unit: currency, vendor_computed: true, additivity: sum_safe}
+  proceeds_usd: {description: "Proceeds after the store's commission in USD, as Adapty computed them.", unit: USD, vendor_computed: true, additivity: sum_safe}
+  product_ids_json: {description: "The store product ids the paywall offers, JSON array."}
+  profile_country: {description: "The profile's country as Adapty derived it."}
+  profile_event_id: {description: "Adapty's id of the event.", pii_class: pseudonymous_id}
+  profile_id: {description: "Adapty's profile id.", pii_class: pseudonymous_id}
+  revenue_local: {description: "Revenue (price paid) in the store currency, as exported.", unit: currency, additivity: sum_safe}
+  revenue_usd: {description: "Revenue in USD as Adapty converted it.", unit: USD, vendor_computed: true, additivity: sum_safe}
+  segment: {description: "The segment value the chart point is broken down by, when any."}
+  store_country: {description: "The store country of the purchase, as exported."}
+  subscription_expires_at: {description: "When the subscription period expires (UTC), as exported."}
+  tax_amount_local: {description: "Tax in the store currency, as Adapty computed it.", unit: currency, vendor_computed: true, additivity: sum_safe}
+  tax_amount_usd: {description: "Tax in USD, as Adapty computed it.", unit: USD, vendor_computed: true, additivity: sum_safe}
+  transaction_id: {description: "The store transaction id of the event.", pii_class: pseudonymous_id}
+  unit: {description: "The unit Adapty gives the chart values (e.g. currency, count)."}
+  value: {description: "The chart point's value as Adapty computed it; NULL when it is not a number (see item_json).", vendor_computed: true, additivity: not_additive}
+  variant_id: {description: "The A/B test variant of the paywall, when any."}
+  variation_id: {description: "The paywall variation id, as exported."}
+  visit_key: {description: "MIA's key of a paywall visit row, from the export's own fields."}
+  currency: {description: "The store currency of the *_local amounts, as exported."}

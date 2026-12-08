@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Raw column glossary of the Adjust streams (docs/connectors/adjust.md): Report Service API daily and SKAN
+# reports, raw activity CSV exports, and MIA's plan access and history checks.
+columns:
+  activity_kind: {description: "Adjust's activity kind of the raw row (install, event, session, reattribution, ad_revenue, ...)."}
+  ad_revenue_network: {description: "The ad network of an ad revenue activity, as Adjust reports it."}
+  ad_revenue_placement: {description: "The ad placement of an ad revenue activity (untrusted text)."}
+  ad_revenue_unit: {description: "The ad unit of an ad revenue activity."}
+  adgroup_name: {description: "The attributed ad group name ({adgroup_name})."}
+  adid: {description: "Adjust's own device id ({adid}).", pii_class: pseudonymous_id}
+  all_revenue: {description: "All revenue (in-app plus ad revenue) in currency as Adjust reports it.", unit: currency, vendor_computed: true, additivity: sum_safe}
+  app_token: {description: "The Adjust app token the row belongs to."}
+  attribution_source: {description: "dynamic or first, the Report Service attribution source the report used."}
+  attribution_types: {description: "The attribution types the report included (e.g. click, impression)."}
+  campaign: {description: "The campaign name as the Report Service returns it (user text)."}
+  campaign_name: {description: "The attributed campaign name ({campaign_name})."}
+  click_time: {description: "When the attributed click happened (UTC)."}
+  cohort_maturity: {description: "immature or mature, as Adjust labels the report's cohort data."}
+  cost: {description: "Ad spend in currency as Adjust reports it (network cost data).", unit: currency, additivity: sum_safe}
+  country: {description: "The device country as Adjust reports it ({country}, lower-case ISO code)."}
+  country_code: {description: "The country code dimension of the report as Adjust returns it."}
+  created_at: {description: "When the activity happened (UTC, {created_at})."}
+  creative_name: {description: "The attributed creative name ({creative_name})."}
+  event_name: {description: "The app event name of an event activity (untrusted text)."}
+  event_token: {description: "Adjust's event token of an event activity."}
+  fb_account_id: {description: "The Meta ad account id of a Meta-attributed activity."}
+  fb_ad_objective_name: {description: "The Meta campaign objective of a Meta-attributed activity."}
+  fb_adgroup_id: {description: "The Meta ad set id of a Meta-attributed activity."}
+  fb_adgroup_name: {description: "The Meta ad set name of a Meta-attributed activity."}
+  fb_campaign_id: {description: "The Meta campaign id of a Meta-attributed activity."}
+  fb_campaign_name: {description: "The Meta campaign name of a Meta-attributed activity."}
+  fire_adid: {description: "The Amazon Fire advertising id.", pii_class: ad_id}
+  gps_adid: {description: "The Google Play Services advertising id (GAID).", pii_class: ad_id}
+  impression_time: {description: "When the attributed impression happened (UTC)."}
+  installed_at: {description: "When the device installed the app (UTC)."}
+  installs: {description: "Installs as Adjust attributes them.", additivity: sum_safe}
+  is_organic: {description: "1 when Adjust attributed the activity as organic, as exported."}
+  is_reattributed: {description: "1 when the activity belongs to a reattribution, as exported."}
+  measure: {description: "The SKAN measure the row's value is."}
+  network: {description: "The attributed network as the Report Service returns it."}
+  network_name: {description: "The attributed network name ({network_name})."}
+  os_name: {description: "The device operating system ({os_name})."}
+  partner_name: {description: "The attributed partner name."}
+  reporting_currency: {description: "The currency of reporting_revenue."}
+  reporting_revenue: {description: "The activity's revenue converted by Adjust into the reporting currency.", unit: reporting_currency, vendor_computed: true, additivity: sum_safe}
+  revenue_float: {description: "The activity's revenue as the app sent it, in currency.", unit: currency, additivity: sum_safe}
+  source_file: {description: "The raw export file the row was read from."}
+  store: {description: "The app store of the device ({store})."}
+  tracker: {description: "The Adjust tracker token the activity is attributed to."}
+  tracker_name: {description: "The Adjust tracker name the activity is attributed to (user text)."}
+  value: {description: "The SKAN report value of measure, as Adjust reports it.", additivity: not_additive}
+  currency: {description: "The currency of the row's amounts, as Adjust reports it."}

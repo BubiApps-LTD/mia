@@ -1,0 +1,69 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# P14.19: the fields_json keys come from the connector code, its fake API and tests, the warehouse models
+# and docs/connectors; keys no recorded file shows are listed by catalog_describe with documented: false.
+table: raw.google_play__stats_store_performance
+description: 'Google Play store listing performance files (stats/store_performance/, _country and _traffic_source)
+  per app: one line per day and country or traffic source with store listing visitors and acquisitions as Google
+  reports them. Raw only.'
+grain: one row per data line of one object generation (report file) of one pull
+keys:
+- account_id
+- pull_id
+- object_name
+- line_number
+sources:
+- google_play/stats_store_performance
+pitfalls:
+- 'Every fields_json value is text as the source wrote it: read a key with json_extract_string(fields_json, ''<json_path>'')
+  and cast it with the type and format json_fields gives; catalog_describe with a project also lists keys seen in
+  the newest pull that are not documented (documented: false).'
+- 'The _country and _traffic_source files restate the same visitors: sum within one kind of file only.'
+json_fields:
+- key: Date
+  type: DATE
+  format: YYYY-MM-DD
+  description: The day of the line (the file's days are taken as UTC days, P4.14).
+- key: Package Name
+  type: VARCHAR
+  description: The app's Android package as the file names it (older files and the crash files write the header
+    'Package name').
+- key: Package name
+  type: VARCHAR
+  description: The app's Android package (the header spelling of some files, e.g. crash and store performance files).
+- key: Country/Region
+  type: VARCHAR
+  description: The country or region of a _country file line, as the file writes it (header 'Country / region' in
+    some files).
+- key: Country / region
+  type: VARCHAR
+  description: The country or region of a _country file line (the header spelling of the real files, docs/connectors/google-play.md).
+- key: Traffic source
+  type: VARCHAR
+  description: The traffic source of a _traffic_source file line, as Google names it.
+- key: Search term
+  type: VARCHAR
+  description: The search term of a _traffic_source line, when Google reports one (untrusted text).
+- key: UTM source
+  type: VARCHAR
+  description: The UTM source of a _traffic_source line, when any (untrusted text).
+- key: UTM campaign
+  type: VARCHAR
+  description: The UTM campaign of a _traffic_source line, when any (untrusted text).
+- key: Store listing acquisitions
+  type: BIGINT
+  format: integer text, no separators
+  unit: count
+  additivity: sum_safe
+  description: Store listing visitors who installed the app, as Google counts them.
+- key: Store listing visitors
+  type: BIGINT
+  format: integer text, no separators
+  unit: count
+  additivity: sum_safe
+  description: Unique users who visited the store listing, as Google counts them.
+- key: Store listing conversion rate
+  type: DECIMAL(38,9)
+  format: decimal or percent text as Google writes it
+  additivity: not_additive
+  vendor_computed: true
+  description: Google's conversion rate of visitors to acquisitions, as Google computed it.

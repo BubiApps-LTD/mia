@@ -26,3 +26,13 @@ columns:
       NULL when the column is not a quantity.
   - {name: pii_class, type: VARCHAR, description: "Personal data class: none, pseudonymous_id, ad_id or direct (S-10)."}
   - {name: mcp_exposure, type: VARCHAR, description: "How MCP serves the column: show, hash (consistent) or hide (S-10)."}
+  - name: json_path
+    type: VARCHAR
+    description: >-
+      For a documented key of a raw view's fields_json (column_name fields_json.<key>, source_field the key): the
+      json_extract path to read it with, e.g. $."Daily User Installs". NULL for a real column (P14.19).
+  - name: value_format
+    type: VARCHAR
+    description: >-
+      For a fields_json key: how the source writes the value as text (e.g. YYYY-MM-DD, MMM d, yyyy, comma thousands
+      separators); data_type is the type it casts to. NULL for a real column.

@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Raw column glossary of the Tenjin streams (docs/connectors/tenjin.md): spend, ad revenue, cohort and SKAN
+# reports and MIA's plan access and history checks.
+columns:
+  ad_network_id: {description: "Tenjin's ad network id."}
+  ad_network_name: {description: "The ad network name, as Tenjin reports it."}
+  ad_revenue: {description: "Ad revenue in currency as Tenjin reports it.", unit: currency, vendor_computed: true, additivity: sum_safe}
+  app_id: {description: "Tenjin's app id."}
+  campaign_id: {description: "Tenjin's campaign id."}
+  cohort_strategy: {description: "RELATIVE: the cohort strategy MIA asked for, so the answer never follows a user setting."}
+  conversion_value: {description: "The SKAN conversion value of the row."}
+  fidelity_type: {description: "The SKAN fidelity type (1 StoreKit-rendered, 0 view-through)."}
+  installs: {description: "Installs as the network reports them to Tenjin.", additivity: sum_safe}
+  metric: {description: "The cohort metric the row's value is, by Tenjin's name."}
+  metric_index: {description: "The cohort day or position of the metric, as Tenjin returns it."}
+  sk_ad_network_id: {description: "The SKAdNetwork id of the network."}
+  sk_campaign_id: {description: "The SKAN campaign id (0 to 99)."}
+  sk_source_app_id: {description: "The SKAN source app id (the app the ad was shown in)."}
+  spend: {description: "Spend in currency as Tenjin reports it.", unit: currency, additivity: sum_safe}
+  tracked_clicks: {description: "Clicks Tenjin tracked itself.", additivity: sum_safe}
+  tracked_impressions: {description: "Impressions Tenjin tracked itself.", additivity: sum_safe}
+  tracked_installs: {description: "Installs Tenjin attributed itself.", additivity: sum_safe}
+  unit: {description: "The unit of the cohort value (e.g. currency, count)."}
+  value: {description: "The reported value of the row's measure or metric, as Tenjin reports it.", additivity: not_additive}
+  vendor_computed: {description: "true when Tenjin computed the cohort value (e.g. ROAS, ARPU) rather than counting it."}

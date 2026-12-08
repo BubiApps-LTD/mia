@@ -270,7 +270,7 @@ def test_publish_writes_meta_datasets_and_columns(tmp_path: Path) -> None:
         "SELECT dataset, layer, keys, sources, join_recipes, pitfalls, restatement_window,"
         " catalog_file FROM meta.datasets"
         " WHERE dataset NOT IN ('meta.pulls', 'meta.retention_log', 'meta.ga4_report_defs',"
-        " 'meta.capabilities')"
+        " 'meta.capabilities') AND layer <> 'raw'"
         " ORDER BY dataset",
     ) == [
         (
@@ -311,8 +311,12 @@ def test_publish_writes_meta_datasets_and_columns(tmp_path: Path) -> None:
         " AND column_name IN ('ordinal', 'vendor_computed') ORDER BY ordinal",
     ) == [("ordinal", "INTEGER"), ("vendor_computed", "BOOLEAN")]
     total = sum(len(d.columns) for d in catalog.datasets.values())
-    assert rows(conn, "SELECT count(*) FROM meta.columns") == [(total,)]
-    assert undocumented(conn, catalog) == []
+    assert rows(conn, "SELECT count(*) FROM meta.columns WHERE dataset NOT LIKE 'raw.%'") == [(total,)]
+    # P14.19: the raw view is documented too; a stream no connector declares says so
+    [(description,)] = rows(conn, "SELECT description FROM meta.datasets WHERE dataset = 'raw.ads__days'")
+    assert "no shipped connector declares" in str(description)
+    # the file catalog alone does not cover raw views; publish_catalog completes it from the declarations
+    assert undocumented(conn, catalog) == ["table raw.ads__days is not documented in warehouse/catalog"]
 
 
 def test_publish_is_deterministic(tmp_path: Path) -> None:
@@ -388,7 +392,7 @@ def test_rebuild_flows_lake_to_core_to_catalog(tmp_path: Path) -> None:
     rebuild_warehouse(lake, target, load_models(sql), catalog)
     with duckdb.connect(str(target), read_only=True) as conn:
         assert rows(conn, "SELECT count(*) FROM core.days") == [(2,)]
-        assert rows(conn, "SELECT dataset FROM meta.datasets ORDER BY dataset") == [
+        assert rows(conn, "SELECT dataset FROM meta.datasets WHERE layer <> 'raw' ORDER BY dataset") == [
             ("core.days",),
             ("core.mia_actions",),
             ("meta.capabilities",),
@@ -399,6 +403,9 @@ def test_rebuild_flows_lake_to_core_to_catalog(tmp_path: Path) -> None:
             ("meta.retention_log",),
         ]
         assert rows(conn, "SELECT status, row_count, file_count FROM meta.pulls") == [("written", 2, 1)]
+        # P14.19: every raw view of the warehouse is documented, the shipped raw files included
+        raw = {r[0] for r in rows(conn, "SELECT dataset FROM meta.datasets WHERE layer = 'raw'")}
+        assert {"raw.ads__days", "raw.published_pulls", "raw.google_play__stats_installs"} <= raw
         first = rows(conn, "SELECT * FROM meta.columns ORDER BY ALL")
 
     rebuild_warehouse(lake, target, load_models(sql), catalog)  # rebuild from raw: same catalog tables
@@ -424,8 +431,13 @@ def test_cli_rebuild_warehouse_publishes_the_catalog(
     assert cli.main(["rebuild-warehouse", "--data-dir", str(data_dir)]) == 0
     capsys.readouterr()
     with duckdb.connect(str(data_dir / "mia.duckdb"), read_only=True) as conn:
-        datasets = {r[0] for r in rows(conn, "SELECT dataset FROM meta.datasets")}
-        assert datasets == set(load_catalog(catalog_dir()).datasets)
+        datasets = {str(r[0]) for r in rows(conn, "SELECT dataset FROM meta.datasets")}
+        files = set(load_catalog(catalog_dir()).datasets)
+        # P14.19: the raw views beyond the catalog files are documented from the connector declarations
+        assert {d for d in datasets if not d.startswith("raw.")} == {
+            d for d in files if not d.startswith("raw.")
+        }
+        assert files <= datasets
         assert rows(
             conn, "SELECT count(*) FROM meta.columns WHERE mcp_exposure NOT IN ('show', 'hash', 'hide')"
         ) == [(0,)]
@@ -466,3 +478,23 @@ def test_empty_install_builds_every_cataloged_model(tmp_path: Path) -> None:
         }
         assert documented - built == set()  # in_generation is true for every cataloged table
         assert conn.execute("SELECT count(*) FROM core.fx_rates").fetchone() == (0,)
+
+
+def test_publish_refuses_an_undocumented_raw_column() -> None:
+    """P14.19: a declared raw view is held to the catalog like a model table, so a column the catalog lacks
+    (here a surprise column next to the Play bucket columns) fails publish_catalog."""
+    from mia.warehouse.catalog import Catalog
+
+    catalog = load_catalog(catalog_dir())
+    raw_only = Catalog({k: v for k, v in catalog.datasets.items() if k.startswith("raw.")})
+    with duckdb.connect() as conn:
+        conn.execute("CREATE SCHEMA raw")
+        conn.execute(
+            "CREATE VIEW raw.google_play__stats_installs AS SELECT 'stats/installs/x.csv' AS object_name,"
+            " 2 AS line_number, '{}' AS fields_json, 1 AS surprise"
+        )
+        with pytest.raises(CatalogError) as refused:
+            publish_catalog(conn, raw_only)
+    problems = " ".join(refused.value.problems)
+    assert "raw.google_play__stats_installs.surprise is not documented" in problems
+    assert "raw.google_play__stats_installs.object_name" not in problems

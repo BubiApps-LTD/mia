@@ -22,6 +22,9 @@ Every model in a documented layer (core, hist, link, meta) has a catalog file, a
     (`mia.warehouse.catalog`, P1.07) applies the same rules and loads the files into `meta.datasets` and
     `meta.columns`; at build time it also refuses a built table or column the catalog does not document.
 A catalog file without a model (a table the builder writes from Python) is checked on its own.
+A raw file (`catalog/raw/<source>__<stream>.yaml`, P14.19) may omit `columns` (the backend fills them from
+the `catalog/raw/_columns/` glossary) and may list `json_fields` (`key`, `description` required, plus
+`type`, `format`, `unit`, `additivity`, `vendor_computed`, `example`); `_`-prefixed folders are not tables.
 Every `sources` entry `<source>/<stream>` (P14.17) is a stream a shipped connector declares
 (`backend/mia/connectors/<source>/connector.yaml`), a stream only the demo writes (`DEMO_STREAMS`) or one of
 MIA's own inputs (`INTERNAL_SOURCES`, the `/` prefixes of the reader's `STATE_SOURCES`): provenance reads
@@ -50,7 +53,8 @@ OVERLAPS_PREFIX = 'overlaps_with:'
 PII_CLASSES = ('none', 'pseudonymous_id', 'ad_id', 'direct')
 MCP_EXPOSURES = ('show', 'hash', 'hide')
 TABLE_KEYS = {'table', 'description', 'grain', 'keys', 'key', 'columns', 'sources', 'join_recipes', 'pitfalls',
-              'restatement_window'}
+              'restatement_window', 'json_fields'}
+JSON_FIELD_KEYS = {'key', 'type', 'format', 'unit', 'additivity', 'vendor_computed', 'description', 'example'}
 COLUMN_KEYS = {'name', 'description', 'type', 'unit', 'example', 'vendor_computed', 'source_field', 'additivity',
                'pii_class', 'mcp_exposure'}
 # Keep in step with backend/mia/mcp/reader.py STATE_SOURCES and the demo's raw streams (a backend test
@@ -244,6 +248,29 @@ def source_problems(root, catalog=None, extra_sources=None):
     return problems
 
 
+def json_field_problems(rel, table, fields):
+    """`json_fields` (P14.19): only on a raw view; each entry has key, type and description, known keys only."""
+    if fields is None:
+        return []
+    if not table.startswith('raw.') or not isinstance(fields, list):
+        return [f'{rel}: `json_fields` is a list and only a raw view has it']
+    problems, seen = [], set()
+    for entry in fields:
+        if not isinstance(entry, dict):
+            problems.append(f'{rel}: a json_fields entry must be a mapping')
+            continue
+        key = str(entry.get('key') or '').strip()
+        for name in ('key', 'type', 'description'):
+            if not str(entry.get(name) or '').strip():
+                problems.append(f'{rel}: json field {table}[{key or "?"}] has no `{name}`')
+        for unknown in sorted(set(entry) - JSON_FIELD_KEYS):
+            problems.append(f'{rel}: json field {table}[{key}]: unknown key `{unknown}`')
+        if key in seen:
+            problems.append(f'{rel}: json field {key} is documented twice')
+        seen.add(key)
+    return problems
+
+
 def check(root):
     import yaml
     problems = []
@@ -272,8 +299,10 @@ def check(root):
         if not keys:
             problems.append(f'{rel}: {table} has no `keys`')
         cols = catalog_columns(data)
-        if not cols:
+        raw = table.startswith('raw.')
+        if not cols and not (raw and data.get('columns') is None):
             problems.append(f'{rel}: {table} documents no `columns`')
+        problems += json_field_problems(rel, table, data.get('json_fields'))
         names = [n.lower() for n, _ in cols]
         for dup in sorted({n for n in names if names.count(n) > 1}):
             problems.append(f'{rel}: column {dup} is documented twice')

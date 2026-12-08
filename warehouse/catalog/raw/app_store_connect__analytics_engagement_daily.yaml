@@ -1,0 +1,66 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# P14.19: the fields_json keys come from the connector code, its fake API and tests, the warehouse models
+# and docs/connectors; keys no recorded file shows are listed by catalog_describe with documented: false.
+table: raw.app_store_connect__analytics_engagement_daily
+description: 'App Store Connect Analytics Report ''App Store Discovery and Engagement Standard'', daily instances
+  per app: one line per day, event, page type, source, engagement type, device, platform version and territory with
+  Apple''s counts.'
+grain: one row per data line of one report instance of one pull
+keys:
+- account_id
+- pull_id
+- app_id
+- line_number
+sources:
+- app_store_connect/analytics_engagement_daily
+pitfalls:
+- 'Every fields_json value is text as the source wrote it: read a key with json_extract_string(fields_json, ''<json_path>'')
+  and cast it with the type and format json_fields gives; catalog_describe with a project also lists keys seen in
+  the newest pull that are not documented (documented: false).'
+- 'Apple omits rows below 5 users and adds noise to the counts (privacy_note): sums over these rows are lower bounds.'
+- 'Unique Counts are distinct counts: never sum them across lines.'
+json_fields:
+- key: Date
+  type: DATE
+  format: YYYY-MM-DD
+  description: The line's day (taken as a UTC day); the row's source_date.
+- key: App Name
+  type: VARCHAR
+  description: The app's name.
+- key: App Apple Identifier
+  type: VARCHAR
+  description: The app's Apple ID.
+- key: Event
+  type: VARCHAR
+  description: The engagement event (Impression, Page view, Tap, ...).
+- key: Page Type
+  type: VARCHAR
+  description: The page type.
+- key: Source Type
+  type: VARCHAR
+  description: The source of the visit.
+- key: Engagement Type
+  type: VARCHAR
+  description: The engagement type, as Apple names it.
+- key: Device
+  type: VARCHAR
+  description: The device type.
+- key: Platform Version
+  type: VARCHAR
+  description: The OS version.
+- key: Territory
+  type: VARCHAR
+  description: The storefront territory (ISO 3166-1 alpha-2).
+- key: Counts
+  type: BIGINT
+  format: integer text, no separators
+  unit: count
+  additivity: sum_safe
+  description: Events of the line, with Apple's noise.
+- key: Unique Counts
+  type: BIGINT
+  format: integer text, no separators
+  unit: count
+  additivity: not_additive
+  vendor_computed: true
+  description: Unique devices of the line as Apple counts them; empty when not reported; not additive.

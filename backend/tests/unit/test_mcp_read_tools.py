@@ -729,3 +729,33 @@ async def test_raw_published_pulls_is_documented(site: dict[str, str]) -> None:
     assert described["description"]
     assert described["grain"]
     assert "data_pull_id" in {c["name"] for c in described["columns"]}
+
+
+# --- P14.19: every raw view is documented -----------------------------------------------------------------
+
+
+async def test_every_raw_view_is_documented(site: dict[str, str]) -> None:
+    """Every raw pull view and its __current view has a catalog entry: description, grain, replacement rule
+    (restatement_window), a description for every column and the documented fields_json keys with their
+    type and format; no 'undocumented' fallback reaches an agent."""
+    listed = ok(await call(site, "all", "catalog_list", layer="raw"))["tables"]
+    views = {t["table"]: t for t in listed if t["table"] != "raw.published_pulls"}
+    assert "raw.google_play__stats_installs" in views
+    assert "raw.google_play__stats_installs__current" in views
+    for name, entry in views.items():
+        assert "undocumented" not in entry["description"].lower(), name
+        assert entry["grain"], name
+        assert entry["restatement_window"], name
+
+    for table in ("raw.google_play__stats_installs", "raw.google_play__stats_installs__current"):
+        described = ok(await call(site, "all", "catalog_describe", table=table))
+        assert described["description"]
+        undescribed = [c["name"] for c in described["columns"] if not c["description"]]
+        assert undescribed == [], table
+        fields = {f["key"]: f for f in described["json_fields"]}
+        uninstalls = fields["Daily User Uninstalls"]
+        assert uninstalls["type"] == "BIGINT"
+        assert uninstalls["json_path"] == '$."Daily User Uninstalls"'
+        assert uninstalls["documented"] is True
+        assert uninstalls["description"]
+        assert fields["Date"]["format"]
