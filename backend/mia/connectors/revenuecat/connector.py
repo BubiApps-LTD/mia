@@ -109,9 +109,12 @@ from mia.connectors.revenuecat.charts import (
     CHARTS_RATE_LIMIT,
     CHARTS_SCHEMA,
     PERMISSION_CHARTS,
+    SEGMENT_DIMENSIONS,
+    SEGMENTED_CHARTS,
     layout_changes,
     measure_layout,
     parse_chart,
+    parse_chart_options,
     sort_rows,
     stored_layout,
 )
@@ -642,6 +645,8 @@ class ChartsResult:
     """Charts the project does not offer (HTTP 404)."""
     layout_changed: tuple[str, ...] = ()
     """Charts whose measure positions name other measures than in the newest earlier pull (P14.12)."""
+    segments_skipped: tuple[str, ...] = ()
+    """``chart:dimension`` of each offered segmentation RevenueCat refused (HTTP 400; P14.13)."""
 
 
 # --- connector ---------------------------------------------------------------------------------------------
@@ -1104,16 +1109,34 @@ class RevenueCatConnector:
     # --- charts (P4.04, optional) ----------------------------------------------------------------------
 
     async def chart(
-        self, client: HttpClient, project_id: str, name: str, start: date, end: date, key: str | None = None
+        self,
+        client: HttpClient,
+        project_id: str,
+        name: str,
+        start: date,
+        end: date,
+        key: str | None = None,
+        segment: str | None = None,
     ) -> list[Row]:
-        """The daily values of one chart for ``start``..``end``."""
+        """The daily values of one chart for ``start``..``end``; with ``segment`` the chart split by that
+        segment id (P14.13), all segments (no ``limit_num_segments``, so RevenueCat folds nothing)."""
         key = key or self._key()
         path = f"/projects/{quote(project_id, safe='')}/charts/{quote(name, safe='')}"
         params = {"resolution": "day", "start_date": start.isoformat(), "end_date": end.isoformat()}
+        if segment is not None:
+            params["segment"] = segment
         headers = {"Authorization": f"Bearer {key}", "Accept": "application/json"}
         async with self._needs(PERMISSION_CHARTS):
             body = await client.get(f"{BASE_URL}{path}", params=params, headers=headers)
-        return parse_chart(name, body, start, end)
+        return parse_chart(name, body, start, end, segment)
+
+    async def chart_segments(self, client: HttpClient, project_id: str, name: str, key: str) -> list[str]:
+        """The segment ids ``/charts/{name}/options`` offers for the chart (P14.13)."""
+        path = f"/projects/{quote(project_id, safe='')}/charts/{quote(name, safe='')}/options"
+        headers = {"Authorization": f"Bearer {key}", "Accept": "application/json"}
+        async with self._needs(PERMISSION_CHARTS):
+            body = await client.get(f"{BASE_URL}{path}", headers=headers)
+        return parse_chart_options(name, body)
 
     async def pull_charts_to_lake(
         self,
@@ -1128,10 +1151,15 @@ class RevenueCatConnector:
 
         P14.12: RevenueCat's measures have no id, only a display name, and their order in the answer changes
         (2026-10-28 churn split). The pull compares each chart's layout with the newest earlier pull holding
-        that chart; ``layout_changed`` names the charts whose positions now name other measures."""
+        that chart; ``layout_changed`` names the charts whose positions now name other measures.
+
+        P14.13: a chart of ``SEGMENTED_CHARTS`` is read again once per ``SEGMENT_DIMENSIONS`` id its
+        ``/options`` offers; a segmentation RevenueCat refuses (400) is skipped and named, never failing the
+        pull. Every segmentation lands in the same pull, so ``replace_scope [account, source_date]`` holds."""
         key = self._key()
         rows: list[Row] = []
         skipped: list[str] = []
+        segments_skipped: list[str] = []
         for name in charts:
             try:
                 async with self._optional_stream():
@@ -1140,6 +1168,25 @@ class RevenueCatConnector:
                 if exc.status != 404:
                     raise
                 skipped.append(name)
+                continue
+            if name not in SEGMENTED_CHARTS:
+                continue
+            try:
+                async with self._optional_stream():
+                    offered = await self.chart_segments(client, project_id, name, key)
+            except RequestRejected as exc:
+                if exc.status not in (400, 404):
+                    raise
+                segments_skipped.append(f"{name}:options")
+                continue
+            for dimension in (d for d in SEGMENT_DIMENSIONS if d in offered):
+                try:
+                    async with self._optional_stream():
+                        rows += await self.chart(client, project_id, name, start, end, key, dimension)
+                except RequestRejected as exc:
+                    if exc.status not in (400, 404):
+                        raise
+                    segments_skipped.append(f"{name}:{dimension}")
         meta = PullMeta(
             source=SOURCE,
             stream=CHARTS_STREAM,
@@ -1152,7 +1199,8 @@ class RevenueCatConnector:
         before = stored_layout(writer.lake, SOURCE, CHARTS_STREAM, project_id)
         changed = tuple(layout_changes(before, measure_layout(ordered)))
         batches = [pa.RecordBatch.from_pylist(ordered, schema=CHARTS_SCHEMA)] if ordered else []
-        return ChartsResult(writer.write_pull(meta, CHARTS_SCHEMA, batches), tuple(skipped), changed)
+        record = writer.write_pull(meta, CHARTS_SCHEMA, batches)
+        return ChartsResult(record, tuple(skipped), changed, tuple(segments_skipped))
 
     # --- offerings (P7.13) -----------------------------------------------------------------------------
 

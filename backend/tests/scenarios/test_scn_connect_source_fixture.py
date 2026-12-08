@@ -478,7 +478,7 @@ async def test_scn_connect_source_fixture_revenuecat_export_webhook_charts(data_
     charts = await connector.pull_charts_to_lake(
         client, writer, RC_PROJECT, date(2026, 1, 8), date(2026, 1, 10)
     )
-    assert charts.record.rows == 10
+    assert charts.record.rows == 12  # actives total + iOS/Android asked by platform (P14.13)
 
     with export_build(data_dir) as conn:
         # the export replaces the scan's purchases; the refund of the later file is the newest revision
@@ -542,7 +542,7 @@ async def test_scn_connect_source_fixture_revenuecat_export_webhook_charts(data_
             "SELECT chart_name, count(*), bool_and(vendor_computed), min(source_date), max(source_date) "
             "FROM core.vendor_charts GROUP BY chart_name ORDER BY chart_name"
         ).fetchall() == [
-            ("actives", 4, True, date(2026, 1, 8), date(2026, 1, 9)),
+            ("actives", 6, True, date(2026, 1, 8), date(2026, 1, 9)),  # total + iOS/Android (P14.13)
             ("revenue", 6, True, date(2026, 1, 8), date(2026, 1, 10)),
         ]
         documented = conn.execute(

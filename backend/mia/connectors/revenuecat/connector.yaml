@@ -276,7 +276,9 @@ streams:
     retention_window_days: null
     caveats: >-
       Optional. RevenueCat's own chart values (vendor_computed): RevenueCat recomputes recent days, so the
-      last 30 days are pulled again. Charts & Metrics allow 25 requests a minute.
+      last 30 days are pulled again. Charts & Metrics allow 25 requests a minute. Revenue, actives, MRR, new
+      actives, new trials, new customers, conversion and churn are also pulled split by store, platform, country
+      and product where RevenueCat offers that split (segment_dimension; NULL is the chart total).
   - name: offerings
     cursor: full_snapshot
     max_window_days: 1

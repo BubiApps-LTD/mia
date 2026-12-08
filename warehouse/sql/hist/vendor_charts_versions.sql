@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
 -- grain: one row per provider chart, day, measure and segment, in every complete pull that held it
--- keys: provider, account_id, chart_name, source_date, measure_name, segment_index, pull_id
+-- keys: provider, account_id, chart_name, source_date, measure_name, segment_dimension, segment_index, pull_id
 -- Every pull version of core.vendor_charts (P7.15, V-02): the rows of every complete pull, the replacement
 -- rule not applied. The model is core.vendor_charts with each winner selection replayed in pulled_at order
 -- under the core precedence: valid_from is the pulled_at at which a version became the one core shows,
@@ -58,7 +58,8 @@ reported AS (
     SELECT
         'revenuecat' AS provider, account_id, pull_id, chart_name, chart_display_name, resolution,
         source_date, source_tz, cohort_at, measure_index, measure_name, measure_unit, measure_description,
-        segment_index, segment_name, value, incomplete, currency, last_computed_at
+        segment_dimension, segment_index, segment_name, segment_is_other, segment_is_total, value, incomplete,
+        currency, last_computed_at
     FROM raw.revenuecat__charts
     UNION ALL BY NAME
     SELECT 'adapty' AS provider, * FROM adapty_reported
@@ -126,8 +127,11 @@ versioned AS (
         r.measure_name AS measure_name,
         r.measure_unit AS measure_unit,
         r.measure_description AS measure_description,
+        r.segment_dimension AS segment_dimension,
         r.segment_index AS segment_index,
         r.segment_name AS segment_name,
+        r.segment_is_other AS segment_is_other,
+        r.segment_is_total AS segment_is_total,
         CAST(r.value AS DECIMAL(38, 9)) AS value,
         r.incomplete AS incomplete,
         r.currency AS currency,
@@ -149,11 +153,13 @@ keyed AS (
     SELECT
         v.*,
         coalesce(bool_or(v.valid_to = CAST('infinity' AS TIMESTAMPTZ)) OVER (PARTITION BY 
-            v.provider, v.account_id, v.chart_name, v.source_date, v.measure_name, v.segment_index
+            v.provider, v.account_id, v.chart_name, v.source_date, v.measure_name, v.segment_dimension,
+            v.segment_index
         ), false)
             AS key_current,
         max(v.valid_to) OVER (PARTITION BY 
-            v.provider, v.account_id, v.chart_name, v.source_date, v.measure_name, v.segment_index
+            v.provider, v.account_id, v.chart_name, v.source_date, v.measure_name, v.segment_dimension,
+            v.segment_index
         ) AS key_left_core_at
     FROM versioned AS v
 ),
@@ -168,8 +174,8 @@ retracted AS (
             PARTITION BY
             k.provider, k.account_id, k.chart_name, k.chart_display_name, k.resolution, k.source_date,
             k.source_tz, k.cohort_at, k.measure_index, k.measure_name, k.measure_unit, k.measure_description,
-            k.segment_index, k.segment_name, k.value, k.incomplete, k.currency, k.last_computed_at,
-            k.vendor_computed, k.project_id
+            k.segment_dimension, k.segment_index, k.segment_name, k.segment_is_other, k.segment_is_total,
+            k.value, k.incomplete, k.currency, k.last_computed_at, k.vendor_computed, k.project_id
         ) END AS retracted_at
     FROM keyed AS k
 )
@@ -186,8 +192,11 @@ SELECT
     r.measure_name AS measure_name,
     r.measure_unit AS measure_unit,
     r.measure_description AS measure_description,
+    r.segment_dimension AS segment_dimension,
     r.segment_index AS segment_index,
     r.segment_name AS segment_name,
+    r.segment_is_other AS segment_is_other,
+    r.segment_is_total AS segment_is_total,
     r.value AS value,
     r.incomplete AS incomplete,
     r.currency AS currency,

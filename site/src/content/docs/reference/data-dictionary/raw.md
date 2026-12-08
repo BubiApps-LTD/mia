@@ -29,7 +29,7 @@ Pull views: every published pull of one source stream as reported, with provenan
 RevenueCat Charts values (optional, vendor_computed): one row per chart, day, measure and segment as RevenueCat's charts API answered for the pull's window.
 
 - **Grain:** one row per pull, chart, cohort day, measure and segment
-- **Keys:** `account_id`, `pull_id`, `chart_name`, `cohort_at`, `measure_index`, `segment_index`
+- **Keys:** `account_id`, `pull_id`, `chart_name`, `cohort_at`, `measure_index`, `segment_dimension`, `segment_index`
 - **Sources:** `revenuecat/charts`
 - **Restatement window:** replace_scope [account, source_date]: the newest pull that covers a day replaces that day's older rows; the last 30 days are pulled again
 - **Catalog file:** `warehouse/catalog/raw/revenuecat__charts.yaml`
@@ -40,6 +40,7 @@ RevenueCat Charts values (optional, vendor_computed): one row per chart, day, me
 - The values are RevenueCat's own calculations with its definitions; they do not equal sums over core.transactions or core.revenue_events.
 - incomplete marks a day RevenueCat has not finished; recent days change and are pulled again.
 - measure_index is the measure's position in that pull's answer, not an identity; select a measure by measure_name. Rows of different measures or segments of one chart are not added together.
+- RevenueCat charts are pulled once as the chart total (segment_dimension NULL) and, for revenue, actives, mrr, actives_new, trials_new, customers_new, conversion_to_paying and churn, once more per segment dimension RevenueCat offers (store, platform, country, product). Filter segment_dimension IS NULL for the chart total; rows of one segment_dimension partition the chart only where RevenueCat says so; is_other rows hold the folded remainder and is_total rows RevenueCat's own total; never add rows of different segment_dimension.
 
 | Column | Type | Description | Notes |
 |---|---|---|---|
@@ -53,8 +54,11 @@ RevenueCat Charts values (optional, vendor_computed): one row per chart, day, me
 | `measure_name` |  | RevenueCat's display name of the measure. |  |
 | `measure_description` |  | RevenueCat's own definition of the measure (measures.description), as reported; untrusted text. |  |
 | `measure_unit` |  | The measure's unit as reported (e.g. $, #, %). |  |
+| `segment_dimension` |  | The segment id the pull asked RevenueCat for (store, platform, country or product); NULL for the unsegmented chart total. |  |
 | `segment_index` |  | The segment's position in the answer; NULL for the chart total. |  |
 | `segment_name` |  | RevenueCat's display name of the segment; NULL for the chart total. |  |
+| `segment_is_other` |  | Whether RevenueCat marks the segment as the folded remainder ('Other'); NULL when not reported. |  |
+| `segment_is_total` |  | Whether RevenueCat marks the segment as the total of the chart; NULL when not reported. |  |
 | `value` | DECIMAL(38,9) | RevenueCat's value of the measure for the day and segment, as reported. | vendor_computed (the source computed it; MIA keeps it raw); additivity not_additive |
 | `incomplete` |  | Whether RevenueCat marks the period as not final yet. |  |
 | `currency` |  | ISO 4217 code of a money measure; NULL for counts and ratios. |  |

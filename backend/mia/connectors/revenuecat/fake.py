@@ -24,9 +24,11 @@ without a bearer key and HTTP 403 ``authorization_error`` for a permission the k
   sample has two App Store renewals in USD, one Play purchase in TRY and three events, one of which the
   webhook sample delivers too.
 - Charts (P4.04): ``GET /v2/projects/{id}/charts/{name}`` answers the project's ``charts`` (a 404 for any
-  other chart). ``FakeExportBucket`` is an S3/GCS (ListObjectsV2, SigV4 header) or Azure (List Blobs, SAS)
-  bucket of export files; ``docs_export_files()`` are the Transactions files of the docs sample and
-  ``docs_webhook_bodies()`` its webhook deliveries. ``FakeHosts`` routes one transport to several fakes.
+  other chart) without segments; ``segment=<id>`` answers ``chart_segments`` or 400 ``parameter_error``, and
+  ``/charts/{name}/options`` lists the offered segment ids (P14.13). ``FakeExportBucket`` is an S3/GCS
+  (ListObjectsV2, SigV4 header) or Azure (List Blobs, SAS) bucket of export files; ``docs_export_files()``
+  are the Transactions files of the docs sample and ``docs_webhook_bodies()`` its webhook deliveries.
+  ``FakeHosts`` routes one transport to several fakes.
 """
 
 import copy
@@ -61,6 +63,12 @@ class FakeProject:
     apps: list[dict[str, Any]] = field(default_factory=list)
     products: list[dict[str, Any]] = field(default_factory=list)
     charts: dict[str, dict[str, Any]] = field(default_factory=dict)
+    """Per chart: the unsegmented answer (no ``segment`` parameter), which carries no segments."""
+    chart_segments: dict[str, dict[str, dict[str, Any]]] = field(default_factory=dict)
+    """Per chart and segment id: the answer to ``segment=<id>`` (P14.13)."""
+    chart_options: dict[str, list[str]] = field(default_factory=dict)
+    """Per chart: the segment ids ``/options`` offers; defaults to the ids of ``chart_segments``. An offered
+    id without an answer is refused with 400 ``parameter_error``, as RevenueCat refuses one it cannot use."""
     offerings: list[dict[str, Any]] = field(default_factory=list)
     """Offerings with a nested ``packages`` list, each package with a nested ``products`` list (ids)."""
 
@@ -265,6 +273,7 @@ def docs_sample() -> list[FakeProject]:
         "rc-user-003": [],
     }  # fmt: skip
     p.charts = docs_charts()
+    p.chart_segments = docs_chart_segments()
     p.offerings = docs_offerings(p.id)
     return [p]
 
@@ -322,13 +331,28 @@ def docs_charts() -> dict[str, dict[str, Any]]:
         "object": "chart_data", "category": "subscription_state", "display_name": "Active Subscriptions",
         "resolution": "day", "yaxis_currency": None, "last_computed_at": _ms("2026-01-10", 23),
         "measures": [{"display_name": "Actives", "unit": "#", "decimals": 0}],
-        "segments": [{"display_name": "iOS"}, {"display_name": "Android"}],
         "values": [
-            {"cohort": _cohort(d), "measure": 0, "segment": seg, "value": n, "incomplete": False}
-            for d in days[:3] for seg, n in ((0, 1), (1, 0 if d > "2026-01-04" else 1))
+            {"cohort": _cohort(d), "measure": 0, "value": 1, "incomplete": False} for d in days[:3]
         ],
     }  # fmt: skip
     return {"revenue": revenue, "actives": actives}
+
+
+def docs_chart_segments() -> dict[str, dict[str, dict[str, Any]]]:
+    """The segmented answers of the docs charts (P14.13): actives by platform (synthetic values)."""
+    days = ("2026-01-07", "2026-01-08", "2026-01-09")
+    platform = {
+        "object": "chart_data", "category": "subscription_state", "display_name": "Active Subscriptions",
+        "resolution": "day", "yaxis_currency": None, "last_computed_at": _ms("2026-01-10", 23),
+        "measures": [{"display_name": "Actives", "unit": "#", "decimals": 0}],
+        "segments": [{"display_name": "iOS", "is_total": False, "is_other": False},
+                     {"display_name": "Android", "is_total": False, "is_other": False}],
+        "values": [
+            {"cohort": _cohort(d), "measure": 0, "segment": seg, "value": n, "incomplete": False}
+            for d in days for seg, n in ((0, 1), (1, 0))
+        ],
+    }  # fmt: skip
+    return {"actives": {"platform": platform}}
 
 
 EXPORT_COLUMNS: Final = (
@@ -601,6 +625,34 @@ class FakeRevenueCatApi:
     def _project(self, project_id: str) -> FakeProject | None:
         return next((p for p in self.projects if p.id == project_id), None)
 
+    def _chart(
+        self, project: FakeProject, name: str, options: bool, query: Mapping[str, list[str]]
+    ) -> Response:
+        """A chart answer, its ``/options`` or a refusal (P4.04, P14.13): the unsegmented answer carries no
+        segments; ``segment=<id>`` answers that segmentation or 400 ``parameter_error``."""
+        if _PERMISSIONS["charts"] in self.forbidden:
+            return _error(403, "authorization_error", f"The API key lacks {_PERMISSIONS['charts']}.")
+        chart = project.charts.get(name)
+        if chart is None:
+            return _error(404, "resource_missing", "Chart not found.")
+        by_segment = project.chart_segments.get(name, {})
+        if options:
+            offered = project.chart_options.get(name, list(by_segment))
+            body: dict[str, Any] = {
+                "object": "chart_options",
+                "resolutions": [{"id": "day", "display_name": "Day"}],
+                "segments": [{"id": s, "display_name": s.title()} for s in offered],
+                "filters": [],
+            }
+            return Response(200, json.dumps(body).encode(), JSON)
+        segment = query.get("segment", [None])[0]
+        if segment is None:
+            return Response(200, json.dumps(chart).encode(), JSON)
+        answer = by_segment.get(segment)
+        if answer is None:
+            return _error(400, "parameter_error", f"Segment {segment} is not available for chart {name}.")
+        return Response(200, json.dumps(answer).encode(), JSON)
+
     async def __call__(self, request: Request) -> Response:
         url = request.url
         self.seen.append(url)
@@ -667,13 +719,8 @@ class FakeRevenueCatApi:
                     }
                     for ident in package["products"]
                 ]
-            elif len(rest) == 3 and rest[1] == "charts":
-                if _PERMISSIONS["charts"] in self.forbidden:
-                    return _error(403, "authorization_error", f"The API key lacks {_PERMISSIONS['charts']}.")
-                chart = project.charts.get(rest[2])
-                if chart is None:
-                    return _error(404, "resource_missing", "Chart not found.")
-                return Response(200, json.dumps(chart).encode(), JSON)
+            elif rest[1:2] == ["charts"] and (len(rest) == 3 or (len(rest) == 4 and rest[3] == "options")):
+                return self._chart(project, rest[2], len(rest) == 4, parse_qs(parts.query))
         if items is None:
             return _error(404, "resource_missing", "Not found.")
         permission = _PERMISSIONS[kind]
