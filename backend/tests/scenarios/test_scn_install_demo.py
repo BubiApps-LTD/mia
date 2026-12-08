@@ -129,7 +129,7 @@ async def test_clean_install_demo_mode_answers_every_read_tool_within_five_minut
         resolved = ok(await client.call_tool("project_resolve", {"text": "puzzle pals"}))
         assert resolved["candidates"][0]["project_id"] == PUZZLE
         ok(await client.call_tool("project_overview", {"project": PUZZLE}))
-        tables = ok(await client.call_tool("catalog_list", {}))
+        tables = ok(await client.call_tool("catalog_list", {"layer": "core", "search": "ad_perf"}))
         assert AD_TABLE in json.dumps(tables)
         described = ok(await client.call_tool("catalog_describe", {"table": AD_TABLE, "project": PUZZLE}))
         assert described["sample"]["rows"]

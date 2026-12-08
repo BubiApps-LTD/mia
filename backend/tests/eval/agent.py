@@ -197,7 +197,11 @@ class FixedAgent:
     async def tables(self) -> set[str]:
         if self.catalog is None:
             listed = await self._call("catalog_list", {})
-            self.catalog = {t["table"] for t in listed["tables"]}
+            tables = {t["table"] for t in listed["tables"]}
+            while listed["next_cursor"] is not None:  # the listing pages within the budget (P14.21)
+                listed = await self._call("catalog_list", {"cursor": listed["next_cursor"]})
+                tables |= {t["table"] for t in listed["tables"]}
+            self.catalog = tables
         return self.catalog
 
     async def row_counts(self, project: str, names: set[str], answer: Answer) -> dict[str, int]:

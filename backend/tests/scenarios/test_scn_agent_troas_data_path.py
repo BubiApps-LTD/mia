@@ -123,8 +123,12 @@ async def _walk(base: str, token: str) -> dict[str, Any]:
     async with http, Client(streamable_http_client(f"{base}{MCP_PATH}", http_client=http)) as client:
         out["resolve"] = await client.call_tool("project_resolve", {"text": QUESTION_TEXT})
         project = ok(out["resolve"])["project_id"]
-        out["catalog"] = await client.call_tool("catalog_list", {})
-        listed = [t["table"] for t in ok(out["catalog"])["tables"]]
+        pages = [await client.call_tool("catalog_list", {})]
+        while ok(pages[-1])["next_cursor"] is not None:  # the listing pages within the budget (P14.21)
+            pages.append(await client.call_tool("catalog_list", {"cursor": ok(pages[-1])["next_cursor"]}))
+        out["catalog"] = pages[0]
+        out["catalog_tables"] = [t for page in pages for t in ok(page)["tables"]]
+        listed = [t["table"] for t in out["catalog_tables"]]
         out["needed"] = sorted(
             {t for pattern in q01_patterns() for t in listed if fnmatch.fnmatchcase(t, pattern)}
         )
@@ -223,7 +227,7 @@ def test_catalog_finds_every_table_q01_names(run: Run) -> None:
     for pattern in patterns:  # every named table or glob has at least one catalog table
         assert any(fnmatch.fnmatchcase(t, pattern) for t in needed), pattern
     assert {PERF, REVENUE, CLAIMS, FX, "core.ad_revenue_daily"} <= set(needed)
-    listed = {t["table"]: t for t in ok(run.results["catalog"])["tables"]}
+    listed = {t["table"]: t for t in run.results["catalog_tables"]}
     assert all(listed[t]["in_generation"] for t in needed)
     assert all(listed[t]["last_pull"] for t in PULLED)
     assert ok(run.results["catalog"])["provenance"]

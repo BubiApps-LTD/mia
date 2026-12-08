@@ -74,6 +74,9 @@ from typing import Final
 
 import sqlglot
 from sqlglot import exp
+from sqlglot.errors import SqlglotError
+from sqlglot.optimizer.scope import Scope as SqlScope
+from sqlglot.optimizer.scope import traverse_scope
 
 from mia.lake.accounts import PART_SEPARATOR
 from mia.mcp.sandbox.exposure import HASH, HIDE, SHOW, Exposure, Policy
@@ -310,6 +313,22 @@ class Compiled:
     relations: tuple[str, ...]  # logical relations touched, sorted
     hashed: bool = False  # a hash projection is in ``sql`` (the text holds the installation key)
     as_of: datetime | None = None  # the instant ``core`` was read at (UTC)
+    aliases: tuple[tuple[str, str], ...] = ()
+    """(alias of a rewritten subquery, logical relation): a DuckDB binder error names the alias as a 'Values
+    list', which ``binder_message`` maps back to the relation (P14.21)."""
+
+    def binder_message(self, message: str) -> str:
+        """``message`` with each ``Values list "<alias>"`` of a rewritten relation named by its relation."""
+        names = dict(self.aliases)
+
+        def name(match: re.Match[str]) -> str:
+            relation = names.get(match.group(1).lower())
+            return f"{relation} (as {match.group(1)})" if relation else match.group(0)
+
+        return _VALUES_LIST.sub(name, message)
+
+
+_VALUES_LIST: Final = re.compile(r'Values list "([^"]+)"')
 
 
 _AS_OF_FORMAT: Final = "as_of must be an ISO 8601 date or date-time, e.g. 2026-01-15T00:00Z"
@@ -370,12 +389,17 @@ def compile_query(
     if isinstance(tree, exp.Table):  # DESCRIBE/SUMMARIZE <table>: statistics of the filtered rows only
         tree = exp.select("*").from_(tree)
     _check_functions(tree)
-    touched, hashed = _rewrite_relations(tree, scope, relations, policy or Policy(), instant, lake_accounts)
+    _check_columns(tree, relations)
+    touched, hashed, aliases = _rewrite_relations(
+        tree, scope, relations, policy or Policy(), instant, lake_accounts
+    )
     if hashed and checked.kind == "EXPLAIN":
         raise SandboxRejected("exposure", "EXPLAIN is not available for queries over hashed columns (S-10)")
     body = tree.sql(dialect=DIALECT, comments=False)
     sql_text = f"{head} {body}" if head else body
-    return Compiled(checked.kind, sql_text, scope, tuple(sorted(touched)), hashed, instant)
+    return Compiled(
+        checked.kind, sql_text, scope, tuple(sorted(touched)), hashed, instant, tuple(sorted(aliases.items()))
+    )
 
 
 # --- statement head --------------------------------------------------------------------------------------
@@ -405,6 +429,103 @@ def _check_functions(tree: exp.Expr) -> None:
             name = _function_name(node)
             if name is not None and name not in ALLOWED_FUNCTIONS:
                 raise SandboxRejected("function", f"function {name} is not allowed")
+
+
+# --- columns ---------------------------------------------------------------------------------------------
+
+_PSEUDO_COLUMNS: Final = frozenset({"rowid"})
+
+
+def _visible_columns(relation: str, relations: Relations) -> list[str]:
+    """The columns of ``relation`` an agent can see (``hide`` columns are left out, S-10)."""
+    return [c for c in relations.columns.get(relation, ()) if relations.exposure.of(relation, c) != HIDE]
+
+
+def unknown_column(relation: str, column: str, relations: Relations) -> SandboxRejected:
+    """The refusal of a column ``relation`` does not have, in MIA's words (P14.21): the table's columns, the
+    closest names and where their meanings are."""
+    visible = _visible_columns(relation, relations)
+    wanted = column.lower()
+    closest = [c for c in visible if len(c) >= 3 and (c.lower() in wanted or wanted in c.lower())]
+    for c in difflib.get_close_matches(column, visible, n=CLOSEST, cutoff=0.5):
+        if c not in closest:
+            closest.append(c)
+    hint = f"; closest: {', '.join(closest[:CLOSEST])}" if closest else ""
+    return SandboxRejected(
+        "column",
+        f"{relation} has no column {column}; columns: {', '.join(visible)}{hint}; "
+        f"see catalog_describe {relation}",
+    )
+
+
+def _logical(source: object, relations: Relations) -> str | None:
+    """The logical relation a scope source is, when it is a ``<schema>.<table>`` of the generation."""
+    if not isinstance(source, exp.Table) or isinstance(source.this, exp.Func):
+        return None
+    db = source.args.get("db")
+    alias = source.args.get("alias")
+    renamed = isinstance(alias, exp.TableAlias) and bool(alias.columns)  # AS p(a, b) renames the columns
+    if db is None or source.args.get("catalog") is not None or source.args.get("pivots") or renamed:
+        return None
+    relation = f"{str(db.name).lower()}.{str(source.name).lower()}"
+    return relation if relation in relations.columns else None
+
+
+def _lambda_parameter(column: exp.Column) -> bool:
+    node = column.find_ancestor(exp.Lambda)
+    while node is not None:
+        if column.name.lower() in {str(p.name).lower() for p in node.expressions}:
+            return True
+        node = node.find_ancestor(exp.Lambda)
+    return False
+
+
+def _owner(column: exp.Column, scope: SqlScope, relations: Relations) -> str | None:
+    """The logical relation ``column`` must belong to in ``scope``; ``None`` when that is not certain (a CTE,
+    subquery or unnest output, a select alias, a struct field, a possibly correlated outer column)."""
+    if column.find_ancestor(exp.Select) is not scope.expression or _lambda_parameter(column):
+        return None
+    db = column.args.get("db")
+    if db is not None:  # <schema>.<table>.<column> of an unaliased relation; else a struct field
+        if column.args.get("catalog") is not None:
+            return None
+        relation = f"{str(db.name).lower()}.{column.table.lower()}"
+        source = scope.sources.get(column.table.lower())
+        return relation if _logical(source, relations) == relation else None
+    if column.table:
+        return _logical(scope.sources.get(column.table.lower()), relations)
+    if scope.is_subquery or len(scope.sources) != 1:
+        return None
+    name = column.name.lower()
+    select = scope.expression
+    aliases = {str(s.alias).lower() for s in select.selects if isinstance(s, exp.Alias)}
+    if name in aliases or name in scope.sources or name in _PSEUDO_COLUMNS:
+        return None
+    return _logical(next(iter(scope.sources.values())), relations)
+
+
+def _check_columns(tree: exp.Expr, relations: Relations) -> None:
+    """Refuse a column reference that certainly belongs to one logical relation that lacks it (P14.21).
+
+    Only references whose relation is certain are checked: qualified by a relation's alias or name, or
+    unqualified in a query over one relation (not a select alias, not inside a possibly correlated
+    subquery). CTE, subquery and unnest outputs are left to DuckDB."""
+    try:
+        scopes = traverse_scope(tree)
+    except (SqlglotError, ValueError, KeyError):
+        return
+    for scope in scopes:
+        if not isinstance(scope.expression, exp.Select):
+            continue
+        for column in scope.columns:
+            if not isinstance(column, exp.Column) or isinstance(column.this, exp.Star):
+                continue
+            relation = _owner(column, scope, relations)
+            if relation is None:
+                continue
+            known = {c.lower() for c in _visible_columns(relation, relations)}
+            if column.name.lower() not in known:
+                raise unknown_column(relation, column.name, relations)
 
 
 # --- relations -------------------------------------------------------------------------------------------
@@ -662,9 +783,10 @@ def _rewrite_relations(
     policy: Policy,
     as_of: datetime | None = None,
     lake_accounts: LakeAccounts | None = None,
-) -> tuple[set[str], bool]:
+) -> tuple[set[str], bool, dict[str, str]]:
     touched: set[str] = set()
     hashed = False
+    aliases: dict[str, str] = {}
     replacements: list[tuple[exp.Table, exp.Expr]] = []
     renamed: set[tuple[str, str]] = set()
     for table in list(tree.find_all(exp.Table)):
@@ -716,6 +838,7 @@ def _rewrite_relations(
         if alias is None:
             alias = exp.TableAlias(this=exp.to_identifier(name))
             renamed.add((schema, name))
+        aliases[str(alias.name).lower()] = relation
         subquery = exp.Subquery(this=inner, alias=alias.copy())
         for key in _TABLE_MOVE:
             if table.args.get(key):
@@ -729,4 +852,4 @@ def _rewrite_relations(
             if db is not None and (str(db.name).lower(), str(column.table).lower()) in renamed:
                 column.set("db", None)
                 column.set("catalog", None)
-    return touched, hashed
+    return touched, hashed, aliases

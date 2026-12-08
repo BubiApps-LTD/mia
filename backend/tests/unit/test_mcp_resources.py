@@ -80,6 +80,8 @@ async def test_catalog_resource_is_markdown_with_provenance_first(site: dict[str
     assert "- `core.ad_perf_campaign_country_daily`: " in text
     assert "Last pull: 20" in text
     assert "Restatement window: " in text
+    campaigns = next(line for line in text.splitlines() if line.startswith("- `core.ad_campaigns`: "))
+    assert " Columns: platform, account_id, campaign_id, name, " in campaigns  # P14.21
 
 
 async def test_caveats_resource_lists_catalog_pitfalls(site: dict[str, str]) -> None:

@@ -296,7 +296,7 @@ async def test_public_reference_data_shows_its_freshness_in_every_project_scope(
         (fx,) = page["provenance"]["tables"]
         assert fx["table"] == "core.fx_rates"
         assert fx["last_pull"] is not None
-    tables = ok(await call(site, "puzzle", "catalog_list"))["tables"]
+    tables, _, _ = await _listing(site, "puzzle")  # paged since P14.21
     assert next(t for t in tables if t["table"] == "core.fx_rates")["last_pull"] is not None
 
 
@@ -738,7 +738,7 @@ async def test_every_raw_view_is_documented(site: dict[str, str]) -> None:
     """Every raw pull view and its __current view has a catalog entry: description, grain, replacement rule
     (restatement_window), a description for every column and the documented fields_json keys with their
     type and format; no 'undocumented' fallback reaches an agent."""
-    listed = ok(await call(site, "all", "catalog_list", layer="raw"))["tables"]
+    listed, _, _ = await _listing(site, "all", layer="raw")  # paged since P14.21
     views = {t["table"]: t for t in listed if t["table"] != "raw.published_pulls"}
     assert "raw.google_play__stats_installs" in views
     assert "raw.google_play__stats_installs__current" in views
@@ -759,3 +759,79 @@ async def test_every_raw_view_is_documented(site: dict[str, str]) -> None:
         assert uninstalls["documented"] is True
         assert uninstalls["description"]
         assert fields["Date"]["format"]
+
+
+# --- P14.21: catalog_list names columns within the budget ---------------------------------------------------
+
+
+async def _listing(
+    site: dict[str, str], who: str, **args: Any
+) -> tuple[list[dict[str, Any]], list[str], int]:
+    """Every page of a catalog_list call (following ``next_cursor``): the tables, the page texts and the
+    ``hidden`` count of the first page."""
+    tables: list[dict[str, Any]] = []
+    texts: list[str] = []
+    hidden = 0
+    cursor: str | None = None
+    for _ in range(50):
+        result = await call(site, who, "catalog_list", **args, **({"cursor": cursor} if cursor else {}))
+        page = ok(result)
+        if not texts:
+            hidden = page["hidden"]
+        texts.append(text(result))
+        tables += page["tables"]
+        cursor = page["next_cursor"]
+        if cursor is None:
+            return tables, texts, hidden
+    raise AssertionError("catalog_list did not end its pages")
+
+
+async def test_catalog_list_names_columns_within_budget(site: dict[str, str]) -> None:
+    """An agent sees the column names before writing SQL (P14.21): every catalog_list entry carries the
+    table's columns in catalog_describe's order (hidden columns left out, S-10), the unfiltered listing's
+    text fits the default token budget and pages with a cursor, and with a project the tables that have no
+    rows in that project are left out and counted in ``hidden``."""
+    from mia.mcp.budget import DEFAULT_BUDGET, tokens
+
+    core, _, _ = await _listing(site, "all", layer="core")
+    assert core
+    built = [t for t in core if t["in_generation"]]
+    described = await _with(site, "all", [("catalog_describe", {"table": t["table"]}) for t in built])
+    for entry, result in zip(built, described, strict=True):
+        expected = [c["name"] for c in ok(result)["columns"] if c["mcp_exposure"] != "hide"]
+        assert entry["columns"] == expected, entry["table"]
+    campaigns = next(t for t in core if t["table"] == "core.ad_campaigns")
+    assert "name" in campaigns["columns"]
+    assert "campaign_name" not in campaigns["columns"]
+
+    first = await call(site, "all", "catalog_list")
+    first_text = text(first)
+    assert tokens(first_text) <= DEFAULT_BUDGET, tokens(first_text)
+    assert first_text.startswith("provenance: ")
+    assert "core.ad_campaigns" in first_text or ok(first)["next_cursor"] is not None
+    everything, texts, _ = await _listing(site, "all")
+    assert all(tokens(t) <= DEFAULT_BUDGET for t in texts)
+    names = [t["table"] for t in everything]
+    assert len(names) == len(set(names))
+    assert {t["table"] for t in core} <= set(names)
+    assert "core.ad_campaigns |" in "".join(texts)
+
+    scoped, _, hidden = await _listing(site, "all", project=PUZZLE)
+    full, _, none_hidden = await _listing(site, "all", project=PUZZLE, include_empty=True)
+    assert none_hidden == 0
+    empty = [t["table"] for t in full if t["has_rows"] is False]
+    assert empty, "the demo has tables with no PUZZLE rows"
+    assert hidden == len(empty)
+    assert not {t["table"] for t in scoped} & set(empty)
+    assert all(t["has_rows"] is not False for t in scoped)
+    built_empty = next(t for t in full if t["has_rows"] is False and t["in_generation"])
+    count = ok(
+        await call(
+            site,
+            "all",
+            "sql_query",
+            project=PUZZLE,
+            sql=f"SELECT count(*) AS n FROM {built_empty['table']}",  # noqa: S608
+        )
+    )
+    assert count["rows"] == [[0]]

@@ -25,6 +25,7 @@ SQL an agent sends is the only analysis.
 """
 
 import difflib
+import hashlib
 import json
 import re
 import threading
@@ -42,7 +43,16 @@ from sqlglot import exp
 from mia import __version__
 from mia.actions.store import pending_counts
 from mia.build import build_id
-from mia.mcp.budget import Binding, Page, QueryIdDenied, QueryResult, ResultCache, binding_for
+from mia.mcp.budget import (
+    BYTES_PER_TOKEN,
+    Binding,
+    Page,
+    QueryIdDenied,
+    QueryResult,
+    ResultCache,
+    binding_for,
+    resolve_budget,
+)
 from mia.mcp.provenance import Caveat, Freshness, build_provenance
 from mia.mcp.sandbox.compiler import (
     LakeAccounts,
@@ -136,6 +146,14 @@ _CATALOG_COLUMNS_SQL: Final = (
 )
 """``json_path``/``value_format`` exist from P14.19 on (the documented ``fields_json`` keys of raw views)."""
 JSON_KEY_ROWS: Final = 500
+ROWS_CHUNK: Final = 40
+"""Relations one ``has_rows`` probe query asks about (``catalog_list`` with ``project``, P14.21)."""
+CATALOG_CURSOR: Final = re.compile(r"\Ac(\d{1,6})\.([0-9a-f]{12})\Z")
+CATALOG_HEAD: Final = "table | grain | columns"
+CATALOG_HINT: Final = (
+    "narrow with project, layer or search; column meanings, units, keys, pitfalls: catalog_describe <table>"
+)
+_CATALOG_RESERVE: Final = 600  # bytes for the summary, hint and cursor lines of a catalog_list page
 """Newest rows (by ``pulled_at``) ``catalog_describe`` reads for undocumented ``fields_json`` keys."""
 _PULLS_SQL: Final = (
     "SELECT source, stream, CAST(account_id AS VARCHAR) AS account_id, count(*) AS pulls, "
@@ -446,6 +464,8 @@ class ReadService:
         self._clock = clock or (lambda: datetime.now(UTC))
         self._version = version
         self._meta = _MetaCache()
+        self._rows: dict[tuple[object, ...], dict[str, bool | None]] = {}
+        self._rows_lock = threading.Lock()
         self._hash_key: str | None = None
         self._specs: Callable[[], Mapping[str, Any]] | None = None
         self._connectors: Callable[[], Mapping[str, object]] | None = None
@@ -835,14 +855,23 @@ class ReadService:
         return meta
 
     def catalog_list(
-        self, caller: Caller, layer: str | None = None, search: str | None = None
+        self,
+        caller: Caller,
+        layer: str | None = None,
+        search: str | None = None,
+        project: str | None = None,
+        include_empty: bool = False,
     ) -> dict[str, Any]:
+        """Every table the caller may read with its columns (P14.21); with ``project``, each table's
+        ``has_rows`` in that scope, and the tables without rows left out (counted in ``hidden``) unless
+        ``include_empty``."""
         caller.require_read()
         meta = self._require_meta()
         snapshot = self._snapshot()
-        lookup = FreshnessLookup(meta, self._scope_own(caller, snapshot, None))
+        scope = self._scope(caller, project, snapshot) if project is not None else None
+        lookup = FreshnessLookup(meta, self._scope_own(caller, snapshot, scope))
         policy = self._policy(caller)
-        tables = []
+        tables: list[dict[str, Any]] = []
         for name in sorted(set(meta.datasets) | {r for r in meta.columns if r.startswith("raw.")}):
             if not policy.readable(name, meta.relations.exposure):
                 continue
@@ -864,9 +893,140 @@ class ReadService:
                     "restatement_window": d.restatement_window if d else None,
                     "in_generation": name in meta.columns,
                     "not_built_reason": _not_built(meta, name),
+                    "columns": _catalog_columns(meta, name),
+                    "has_rows": None,
                 }
             )
-        return {"provenance": self._generation_provenance(meta), "tables": tables}
+        hidden = 0
+        if scope is not None:
+            rows = self._has_rows(caller, scope, meta, snapshot, [t["table"] for t in tables])
+            for t in tables:
+                t["has_rows"] = rows.get(t["table"])
+            if not include_empty:
+                kept = [t for t in tables if t["has_rows"] is not False]
+                hidden = len(tables) - len(kept)
+                tables = kept
+        return {
+            "provenance": self._generation_provenance(meta),
+            "scope": project,
+            "hidden": hidden,
+            "tables": tables,
+        }
+
+    def catalog_page(
+        self,
+        caller: Caller,
+        layer: str | None = None,
+        search: str | None = None,
+        project: str | None = None,
+        include_empty: bool = False,
+        cursor: str | None = None,
+        budget: int | None = None,
+    ) -> tuple[str, dict[str, Any]]:
+        """One page of ``catalog_list`` within the token budget (P14.21): the text form is one compact line
+        per table (``table | grain | columns``) and the structured form holds the same tables; more tables
+        page with ``next_cursor``. Returns (text, structured)."""
+        try:
+            limit = resolve_budget(budget) * BYTES_PER_TOKEN
+        except ValueError as exc:
+            raise ReadError(str(exc)) from exc
+        listed = self.catalog_list(caller, layer, search, project, include_empty)
+        meta = self._require_meta()
+        key = hashlib.sha256(
+            json.dumps([layer, search, project, bool(include_empty), meta.n]).encode("utf-8")
+        ).hexdigest()[:12]
+        offset = 0
+        if cursor is not None:
+            found = CATALOG_CURSOR.match(cursor or "")
+            if found is None or found.group(2) != key or int(found.group(1)) > len(listed["tables"]):
+                raise ReadError(
+                    "unknown or stale cursor; call catalog_list again with the same filters and no cursor"
+                )
+            offset = int(found.group(1))
+        tables: list[dict[str, Any]] = listed["tables"]
+        total = len(tables)
+        head = listed["provenance"] + "\n"
+        room = limit - len(head.encode("utf-8")) - _CATALOG_RESERVE - len(CATALOG_HEAD) - 1
+        json_room = limit - _CATALOG_RESERVE - len(listed["provenance"].encode("utf-8"))
+        lines: list[str] = []
+        shown: list[dict[str, Any]] = []
+        for t in tables[offset:]:
+            line = _catalog_line(t)
+            size = len(line.encode("utf-8")) + 1
+            weight = len(json.dumps(t, ensure_ascii=False).encode("utf-8")) + 2
+            if shown and (size > room or weight > json_room):
+                break
+            lines.append(line)
+            shown.append(t)
+            room -= size
+            json_room -= weight
+        end = offset + len(shown)
+        next_cursor = f"c{end}.{key}" if end < total else None
+        summary = f"catalog: tables {offset + 1 if shown else offset}-{end} of {total}"
+        if project is not None:
+            summary += f" in project {project}"
+            if listed["hidden"]:
+                summary += (
+                    f"; {listed['hidden']} table(s) with no rows in this project left out "
+                    "(include_empty: true lists them)"
+                )
+        text = head + summary + "\n" + CATALOG_HINT + "\n" + CATALOG_HEAD + "\n"
+        text += "".join(line + "\n" for line in lines)
+        if next_cursor is not None:
+            text += f"next_cursor: {next_cursor} (call catalog_list with this cursor and the same filters)\n"
+        structured = {
+            "provenance": listed["provenance"],
+            "untrusted": field_mark([]),
+            "scope": project,
+            "tables": shown,
+            "hidden": listed["hidden"],
+            "total_tables": total,
+            "offset": offset,
+            "next_cursor": next_cursor,
+        }
+        return text, structured
+
+    def _has_rows(
+        self, caller: Caller, scope: Scope, meta: GenerationMeta, snapshot: ProjectSnapshot,
+        names: Sequence[str],
+    ) -> dict[str, bool | None]:  # fmt: skip
+        """Whether each relation has a row in ``scope`` (one cheap probe through the compiler, cached per
+        generation, scope, table access and lake accounts); ``None`` when the probe could not answer."""
+        lake = self._lake_accounts(snapshot, scope)
+        key = (
+            meta.n,
+            "portfolio" if scope.portfolio else scope.project,
+            self._policy(caller).digest(),
+            None if lake is None else (tuple(sorted(lake.accounts)), tuple(sorted(lake.whole_sources))),
+        )
+        with self._rows_lock:
+            cached = dict(self._rows.get(key, {}))
+        missing = [n for n in names if n not in cached]
+        built = [n for n in missing if n in meta.columns]
+        for n in missing:
+            if n not in meta.columns:
+                cached[n] = False  # documented but not built: no rows to read
+        for start in range(0, len(built), ROWS_CHUNK):
+            chunk = built[start : start + ROWS_CHUNK]
+            sql = " UNION ALL ".join(
+                f"(SELECT {_literal(n).sql(dialect=DIALECT)} AS t FROM {n} LIMIT 1)"  # noqa: S608 - catalog names
+                for n in chunk
+            )
+            try:
+                found = {str(r[0]) for r in self._query(scope, sql, meta, snapshot, caller).rows}
+                cached.update({n: n in found for n in chunk})
+            except ReadError:
+                for n in chunk:  # one relation the scope cannot read must not hide the others' answer
+                    try:
+                        probe = f"SELECT 1 AS t FROM {n} LIMIT 1"  # noqa: S608 - a catalog name
+                        cached[n] = bool(self._query(scope, probe, meta, snapshot, caller).rows)
+                    except ReadError:
+                        cached[n] = None
+        with self._rows_lock:
+            for old in [k for k in self._rows if k[0] != meta.n]:
+                del self._rows[old]
+            self._rows[key] = cached
+        return {n: cached.get(n) for n in names}
 
     def catalog_describe(self, caller: Caller, table: str, project: str | None = None) -> dict[str, Any]:
         caller.require_read()
@@ -1010,6 +1170,7 @@ class ReadService:
         if worker is None:
             raise ReadError("no warehouse generation has been published yet")
         policy = self._policy(caller)
+        compiled = None
         try:
             compiled = compile_query(
                 sql, scope, meta.relations, policy, as_of, lake_accounts=self._lake_accounts(snapshot, scope)
@@ -1020,7 +1181,10 @@ class ReadService:
         except SandboxRejected as exc:
             raise ReadError(policy.redact(f"query rejected: {exc}")) from exc
         except QueryError as exc:
-            raise ReadError(policy.redact(_query_error(exc))) from exc
+            message = _query_error(exc)
+            if compiled is not None:  # a binder error names the relation, never the rewrite's alias (P14.21)
+                message = compiled.binder_message(message)
+            raise ReadError(policy.redact(message)) from exc
         except ValueError as exc:
             raise ReadError(policy.redact(str(exc))) from exc
         lookup = FreshnessLookup(meta, self._scope_own(caller, snapshot, scope))
@@ -1860,6 +2024,32 @@ def _first(columns: Sequence[str], names: Sequence[str], *, required: bool = Tru
 
 def _entity_column(columns: Sequence[str]) -> str:
     return _first(columns, ("entity_id", "object_id", "campaign_id"))
+
+
+def _catalog_columns(meta: GenerationMeta, name: str) -> list[str]:
+    """The columns of ``name`` in ``catalog_describe``'s order (documented first, then the built ones the
+    catalog does not document), without ``hide`` columns (S-10)."""
+    documented = [str(c["column_name"]) for c in meta.catalog_columns.get(name, ())]
+    built = [c for c, _ in meta.columns.get(name, ())]
+    ordered = [*documented, *(c for c in built if c not in documented)]
+    return [c for c in ordered if meta.relations.exposure.of(name, c) != HIDE]
+
+
+_CONTROL: Final = re.compile(
+    r"[\x00-\x1f\x7f\u0085\u2028\u2029\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]"
+)
+
+
+def _flat(text: object) -> str:
+    """One line of catalog text: no line breaks or control and format characters."""
+    return _CONTROL.sub(" ", str(text)).strip()
+
+
+def _catalog_line(t: Mapping[str, Any]) -> str:
+    """``table | grain | columns`` (P14.21); a table the generation lacks says why instead of columns."""
+    if not t["in_generation"]:
+        return f"{t['table']} | {_flat(t['grain'] or '-')} | not built: {_flat(t['not_built_reason'] or '')}"
+    return f"{t['table']} | {_flat(t['grain'] or '-')} | {', '.join(_flat(c) for c in t['columns'])}"
 
 
 def _query_error(exc: QueryError) -> str:

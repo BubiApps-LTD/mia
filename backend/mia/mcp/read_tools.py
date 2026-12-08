@@ -363,10 +363,30 @@ class CatalogTable(BaseModel):
     not_built_reason: str | None = Field(
         default=None, description="Why the table cannot be queried in this generation; null when it can."
     )
+    columns: list[str] = Field(
+        default_factory=list,
+        description="Column names in order; their meanings, units and pitfalls are in catalog_describe.",
+    )
+    has_rows: bool | None = Field(
+        default=None,
+        description="With project: whether the table has a row in that project; null without project or "
+        "when it could not be told.",
+    )
 
 
 class CatalogList(_Out):
+    scope: str | None = Field(default=None, description="The project asked for; null without project.")
     tables: list[CatalogTable]
+    hidden: int = Field(
+        default=0,
+        description="With project: tables left out because they have no row in that project "
+        "(include_empty: true lists them).",
+    )
+    total_tables: int = Field(default=0, description="Tables of the whole listing, every page.")
+    offset: int = Field(default=0, description="Index of this page's first table in the listing.")
+    next_cursor: str | None = Field(
+        default=None, description="Pass as cursor (same filters) for the next page; null on the last page."
+    )
 
 
 class Column(BaseModel):
@@ -533,8 +553,9 @@ def register_read_tools(server: MCPServer, service: ReadService) -> None:
     @tool(
         "catalog_list",
         "Catalog: tables",
-        "Tables and views of the warehouse: layer, description, grain, sources, freshness. "
-        "Filter by layer or text.",
+        "Tables and views of the warehouse with their column names: layer, description, grain, sources, "
+        "freshness; one compact line per table, paged with next_cursor. With project, tables with no row in "
+        "that project are left out. Filter by layer or text; catalog_describe gives column meanings.",
     )
     async def catalog_list(
         layer: Annotated[
@@ -543,8 +564,26 @@ def register_read_tools(server: MCPServer, service: ReadService) -> None:
         search: Annotated[
             str | None, Field(default=None, description="Text to find in table names and descriptions.")
         ] = None,
-    ) -> CatalogList:
-        return CatalogList.model_validate(await call(service.catalog_list, layer, search))
+        project: Annotated[
+            str | None,
+            Field(
+                default=None,
+                description="Project ID or 'portfolio': set has_rows, leave out tables with no row there.",
+            ),
+        ] = None,
+        include_empty: Annotated[
+            bool, Field(default=False, description="With project: also list the tables with no row there.")
+        ] = False,
+        cursor: Annotated[
+            str | None, Field(default=None, description="next_cursor of the previous page.")
+        ] = None,
+        budget: Budget = None,
+    ) -> Annotated[CallToolResult, CatalogList]:
+        text, structured = await call(
+            service.catalog_page, layer, search, project, include_empty, cursor, budget
+        )
+        data = CatalogList.model_validate(structured).model_dump(mode="json")
+        return CallToolResult(content=[TextContent(type="text", text=text)], structured_content=data)
 
     @tool(
         "catalog_describe",

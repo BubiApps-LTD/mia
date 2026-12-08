@@ -388,6 +388,9 @@ async def test_every_result_starts_with_provenance_and_matches_its_schema(site: 
         if name in PAGE_TOOLS:
             assert text.startswith("provenance: "), name
             assert data["provenance"]["summary"] == text.split("\n", 1)[0], name
+        elif name == "catalog_list":  # compact lines, not the JSON (P14.21)
+            assert text.startswith(data["provenance"] + "\n"), name
+            assert all(t["table"] + " | " in text for t in data["tables"]), name
         else:
             assert text.lstrip("{ \n").startswith('"provenance": "provenance: '), name
             assert json.loads(text) == data, name

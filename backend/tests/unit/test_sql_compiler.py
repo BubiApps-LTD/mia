@@ -704,3 +704,70 @@ def test_documented_but_unbuilt_relation_names_its_reason(relations: Relations) 
     assert str(refused.value).endswith(
         f"core.fx_rates is documented but not built in generation 7: {reason}; see sync_status"
     )
+
+
+# --- P14.21: a wrong column name is refused with the table's columns ----------------------------------------
+
+CAMPAIGN_COLUMNS = ("project_id", "platform", "account_id", "campaign_id", "name", "status")
+
+
+def test_unknown_column_is_refused_with_the_table_columns(
+    conn: duckdb.DuckDBPyConnection, relations: Relations
+) -> None:
+    """A wrong column name is refused in MIA's words (the table, its columns, the closest names and
+    catalog_describe), never a DuckDB binder error about the compiler's rewrite; a select alias in ORDER BY,
+    a CTE's columns, a lambda parameter, a struct field and a correlated outer column still compile."""
+    known = Relations.from_columns({**relations.columns, "core.ad_campaigns": CAMPAIGN_COLUMNS})
+    for sql in (
+        "select c.campaign_name from core.ad_campaigns c",
+        "select campaign_name from core.ad_campaigns",
+        "select core.ad_campaigns.campaign_name from core.ad_campaigns",
+        "select count(*) from core.ad_campaigns c where c.campaign_name = 'x'",
+    ):
+        with pytest.raises(SandboxRejected) as refused:
+            compile_query(sql, P1, known)
+        message = str(refused.value)
+        assert "core.ad_campaigns has no column campaign_name" in message, sql
+        assert "columns: project_id, platform, account_id, campaign_id, name, status" in message, sql
+        assert "closest: " in message, sql
+        assert "catalog_describe core.ad_campaigns" in message, sql
+        assert "Values list" not in message, sql
+
+    for sql in (
+        "select spend * 2 as doubled from core.ad_perf_campaign_country_daily order by doubled",
+        "with t as (select campaign_id as cid, sum(spend) as total from core.ad_perf_campaign_country_daily "
+        "group by 1) select cid, total from t order by total",
+        "select x.cid from (select campaign_id as cid from core.ad_perf_campaign_country_daily) x",
+        "select list_transform([1, 2], v -> v + 1) from core.projects",
+        "select p.name from core.projects p where exists (select 1 "
+        "from core.ad_perf_campaign_country_daily a where a.project_id = p.project_id and name is not null)",
+        "select name, count(*) as n from core.projects group by name having n > 0 order by n",
+    ):
+        compile_query(sql, P1, known)
+    for sql in (
+        "select spend * 2 as doubled from core.ad_perf_campaign_country_daily order by doubled",
+        "with t as (select campaign_id as cid, sum(spend) as total from core.ad_perf_campaign_country_daily "
+        "group by 1) select cid, total from t order by total",
+        "select p.name from core.projects p where exists (select 1 "
+        "from core.ad_perf_campaign_country_daily a where a.project_id = p.project_id and name is not null)",
+    ):
+        run(conn, known, sql)
+
+
+def test_binder_error_names_the_relation_not_the_rewrite(
+    conn: duckdb.DuckDBPyConnection, relations: Relations
+) -> None:
+    """A binder error the column check leaves to DuckDB (an outer column of a correlated subquery) is named
+    by its logical relation, not by the alias of the compiler's filtered subquery (P14.21)."""
+    compiled = compile_query(
+        "select 1 from core.projects p where exists (select 1 from core.ad_perf_campaign_country_daily a "
+        "where p.nope = 1)",
+        P1,
+        relations,
+    )
+    with pytest.raises(duckdb.BinderException) as failed:
+        conn.execute(compiled.sql)
+    assert 'Values list "p"' in str(failed.value)
+    message = compiled.binder_message(str(failed.value))
+    assert "core.projects (as p)" in message
+    assert "Values list" not in message

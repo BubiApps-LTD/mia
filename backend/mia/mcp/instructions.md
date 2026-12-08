@@ -7,7 +7,7 @@ MIA is a data layer. It pulls the user's ad, revenue, store, analytics and code 
 ## How to start
 
 1. Find the project the user means with `project_resolve`. If you are not sure, show the options from `projects_list` and ask the user which one they mean.
-2. Read `project_overview`, then `catalog_list` and `catalog_describe` for the tables you plan to use. A table with `in_generation: false` cannot be queried yet; `not_built_reason` says why, so tell the user instead of working around it.
+2. Read `project_overview`, then `catalog_list` with `project`: it gives each table's column names (use those exact names in SQL) and leaves out tables with no rows in that project; follow `next_cursor` or narrow with `layer` or `search`. Read `catalog_describe` for what the columns of the tables you plan to use mean. A table with `in_generation: false` cannot be queried yet; `not_built_reason` says why, so tell the user instead of working around it.
 3. Query with `sql_query`.
 
 Pass `project` in every call. To compare several projects, request `scope: "portfolio"` and tell the user that you are looking across projects.
