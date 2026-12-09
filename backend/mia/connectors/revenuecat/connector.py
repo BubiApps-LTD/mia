@@ -1230,8 +1230,10 @@ class RevenueCatConnector:
         that chart; ``layout_changed`` names the charts whose positions now name other measures.
 
         P14.13: a chart of ``SEGMENTED_CHARTS`` is read again once per ``SEGMENT_DIMENSIONS`` id its
-        ``/options`` offers; a segmentation RevenueCat refuses (400) is skipped and named, never failing the
-        pull. Every segmentation lands in the same pull, so ``replace_scope [account, source_date]`` holds."""
+        ``/options`` offers; a segmentation RevenueCat refuses (400) is skipped and named in
+        ``segments_skipped``, never failing the pull. Every segmentation lands in the same pull, so
+        ``replace_scope [account, source_date]`` holds. The scheduled pull (``pull_stream_to_lake``) then
+        stops the stream naming the refused segmentations (review r1)."""
         key = self._key()
         rows: list[Row] = []
         skipped: list[str] = []
@@ -1374,6 +1376,7 @@ class RevenueCatConnector:
             return []
         projects = (scope or PullScope()).require(PROJECT_SELECTOR, "RevenueCat project")
         records: list[PullRecord] = []
+        refused: list[str] = []
         for project_id in projects:
             if stream == "customers":
                 records += await self.pull_to_lake(client, writer, project_id)
@@ -1382,6 +1385,12 @@ class RevenueCatConnector:
             elif stream == CHARTS_STREAM:
                 charts = await self.pull_charts_to_lake(self.charts_client(), writer, project_id, start, end)
                 records.append(charts.record)
+                if charts.skipped:
+                    log.info(
+                        "RevenueCat project %s: chart(s) not found (404), left out: %s",
+                        project_id, ", ".join(charts.skipped),
+                    )  # fmt: skip
+                refused += [f"{project_id} {name}" for name in charts.segments_skipped]
                 if charts.layout_changed:
                     # P14.12: older days keep the old positions; every stored day is read again
                     names = ", ".join(charts.layout_changed)
@@ -1391,6 +1400,15 @@ class RevenueCatConnector:
                     )
             else:
                 records.append(await self.pull_offerings_to_lake(client, writer, project_id))
+        if refused:
+            # review r1: every chart total and read segmentation is written; the stream stops visibly (job
+            # history, sync_status) naming what RevenueCat refused, never a silent gap in core.vendor_charts
+            log.warning("RevenueCat refused chart segmentation(s): %s", ", ".join(refused))
+            raise RequestRejected(
+                f"{CHARTS_STREAM}: {len(refused)} segmentation(s) refused by RevenueCat "
+                f"({', '.join(refused)}); the chart totals and the other segmentations were written",
+                400,
+            )
         return records
 
     # --- source card ----------------------------------------------------------------------------------

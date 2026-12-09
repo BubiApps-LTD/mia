@@ -236,3 +236,36 @@ def test_the_catalog_join_recipe_matches_total_and_segment_rows(pulled: tuple[An
     assert totals is not None
     assert totals[0] > 0
     assert matched == (10, totals[0])
+
+
+def test_a_refused_segmentation_stops_the_scheduled_charts_job_by_name(
+    api: FakeRevenueCatApi, data_dir: Path
+) -> None:
+    """P14 review r1: a refused segmentation is never dropped silently. The scheduled charts pull writes the
+    chart total and every segmentation it read, then stops with a request error naming the refused one, so
+    the job history and sync_status show it (the skip mechanism of the per-app streams, P14.28)."""
+    import asyncio
+
+    from mia.connectors.base.errors import RequestRejected
+    from mia.connectors.base.scope import PullScope
+
+    connector = _connector(api)
+    writer = LakeWriter(data_dir / "lake")
+    client = make_client(connector.egress_domains, api)
+    with pytest.raises(RequestRejected) as stopped:
+        asyncio.run(
+            connector.pull_stream_to_lake(
+                client, writer, "charts", DAYS[0], DAYS[-1],
+                scope=PullScope({"rc_project": (RC_PROJECT,)}),
+            )
+        )  # fmt: skip
+    message = str(stopped.value)
+    assert f"{RC_PROJECT} revenue:product" in message
+    assert "segmentation(s) refused" in message
+    assert stopped.value.status == 400
+    written = duckdb.execute(
+        "SELECT count(*) FROM read_parquet(?) WHERE segment_dimension IS NULL OR segment_dimension = 'store'",
+        [str(data_dir / "lake" / "**" / "*.parquet")],
+    ).fetchone()
+    assert written is not None
+    assert written[0] > 0  # the total and the read segmentations stay written

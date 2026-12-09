@@ -5,8 +5,13 @@
 import csv
 import io
 from datetime import date
+from pathlib import Path
+
+import duckdb
+import pyarrow as pa
 
 from mia.connectors.google_play.bucket import (
+    BUCKET_SCHEMA,
     EARNINGS_FILES,
     SALES_FILES,
     STATS_INSTALLS,
@@ -16,6 +21,8 @@ from mia.connectors.google_play.bucket import (
     classify,
     object_rows,
 )
+from mia.lake import LakeWriter, PullMeta
+from mia.warehouse.raw import attach_lake
 
 
 def _csv(header: list[str], lines: list[list[str]]) -> str:
@@ -99,3 +106,31 @@ def test_a_per_app_file_keeps_the_package_of_its_name() -> None:
         obj, _csv(["Date", "Package Name", "Daily Device Installs"], [["2026-11-02", "pkg.z", "3"]])
     )
     assert row["package_name"] == "pkg.a"
+
+
+def test_a_subscriptions_file_with_the_package_name_header_spelling_keeps_its_app(tmp_path: Path) -> None:
+    """P14 review r1: older subscriptions files write 'Package name' (the catalog documents both spellings);
+    the line keeps its app, and the raw view names it as store_item_ref, so project scope shows it."""
+    subs = _object(
+        "financial-stats/subscriptions/subscriptions_pkg.a_prod_x_202610_country.csv", SUBSCRIPTION_STATS
+    )
+    [sub] = object_rows(
+        subs,
+        _csv(
+            ["Date", "Package name", "Product ID", "New Subscriptions"],
+            [["2026-10-17", "pkg.a", "p", "4"]],
+        ),
+    )
+    assert sub["package_name"] == "pkg.a"
+
+    # an older pull without the package_name column value: the raw view reads the 'Package name' key
+    writer = LakeWriter(tmp_path / "lake")
+    meta = PullMeta("google_play", "subscriptions_financial", "5173350473622005701", date(2026, 10, 1),
+                    date(2026, 10, 31), source_revision=f"{subs.name}@{1:020d}")  # fmt: skip
+    row = dict(sub) | {"package_name": None}
+    writer.write_pull(meta, BUCKET_SCHEMA, [pa.RecordBatch.from_pylist([row], schema=BUCKET_SCHEMA)])
+    conn = duckdb.connect()
+    attach_lake(conn, tmp_path / "lake")
+    assert conn.execute("SELECT store_item_ref FROM raw.google_play__subscriptions_financial").fetchall() == [
+        ("pkg.a",)
+    ]

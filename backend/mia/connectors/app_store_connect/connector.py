@@ -603,7 +603,9 @@ class AppStoreConnectConnector:
         the stream is never held for it.
 
         P14.28 check: an app whose price read met a 404 on some introductory offers (``_OffersNotFound``)
-        keeps its other rows and stops the stream like a skipped app (the snapshot is incomplete)."""
+        keeps its other rows and stops the stream like a skipped app (the snapshot is incomplete). Review r1:
+        an unbound app's 404 keeps its rows too and is only left out; failures of unbound apps alone (also
+        with nothing bound) never stop the stream."""
         app_ids = list(apps) if apps is not None else await self._team_app_ids(client, self._tokens_for(None))
         mine = None if bound is None else set(bound)
         out: list[T] = []
@@ -618,13 +620,17 @@ class AppStoreConnectConnector:
                     raise
                 (left_out if mine is not None and app_id not in mine else skipped).append((app_id, exc))
             except _OffersNotFound as exc:
+                # the price rows read before the 404 are kept: dropping them from a complete snapshot would
+                # end and re-open the app's prices in hist (review r1); a bound app also stops the stream
+                out += cast("list[T]", exc.rows)
                 if mine is not None and app_id not in mine:
                     left_out.append((app_id, exc))
                 else:
-                    out += cast("list[T]", exc.rows)
                     skipped.append((app_id, exc))
                     partial += 1
-        if app_ids and len(skipped) - partial + len(left_out) == len(app_ids):
+        if skipped and len(skipped) - partial + len(left_out) == len(app_ids):
+            # every app failed and a bound app is among them; failures of unbound apps alone never hold the
+            # stream, also with nothing bound (P14.04 (b), review r1)
             raise _skipped(stream, skipped + left_out, len(app_ids))
         if left_out:
             log.warning(
@@ -1303,10 +1309,25 @@ class AppStoreConnectConnector:
                 raise skipped
             return records
         records = []
-        for app_id in apps if apps is not None else await self._team_app_ids(client, self._tokens_for(None)):
-            records += (
-                await self.pull_analytics_to_lake(client, writer, app_id, (analytics[stream],))
-            ).records
+        app_ids = apps if apps is not None else await self._team_app_ids(client, self._tokens_for(None))
+        failed: list[tuple[str, PermissionMissing | RequestRejected]] = []
+        for app_id in app_ids:
+            # review r1: one bound app's failure (a stale binding of an app moved off the team, a role it
+            # lacks) never stops the other bound apps' analytics; the stream then stops naming it
+            try:
+                records += (
+                    await self.pull_analytics_to_lake(client, writer, app_id, (analytics[stream],))
+                ).records
+            except (PermissionMissing, RequestRejected) as exc:
+                failed.append((app_id, exc))
+        if failed and len(failed) == len(app_ids):
+            raise failed[0][1]  # nothing readable: the error itself (a key-wide role or credential problem)
+        if failed:
+            first_app, first = failed[0]
+            text = skipped_text(stream, [a for a, _ in failed], len(app_ids), first_app, str(first))
+            if isinstance(first, PermissionMissing):
+                raise PermissionMissing(text, permission=first.permission, optional=True)
+            raise RequestRejected(text, first.status)
         return records
 
     # --- source card ----------------------------------------------------------------------------------

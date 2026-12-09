@@ -228,3 +228,23 @@ async def test_a_404_on_one_subscriptions_offers_keeps_the_rest_and_stops_the_st
         "mw_premium_monthly",
         "mw_premium_yearly",
     }
+
+
+async def test_an_unbound_apps_offers_404_keeps_its_price_rows_in_a_complete_snapshot(
+    tmp_path: Path,
+) -> None:
+    """P14 review r1: an app bound to no project whose introductory offers answer 404 is left out of the
+    stop (P14.04), but its successfully read price rows stay in the complete snapshot, so hist never ends
+    and re-opens its prices (false price history)."""
+    team = team_with_offers()
+    subs = team.subscription_groups[MAGIC_WEATHER][0]["subscriptions"]
+    subs[1]["introductoryOffers"] = None  # 404
+    connector, _, client = setup(team)
+    lake = tmp_path / "lake"
+    record = await connector.pull_price_schedules_to_lake(client, LakeWriter(lake, clock=Clock()), bound=())
+    assert record.complete
+    rows = pq.read_table(lake / record.files[0].path).to_pylist()
+    assert {r["product_id"] for r in rows if r["offer_id"] is None} >= {
+        "mw_premium_monthly",
+        "mw_premium_yearly",
+    }

@@ -196,6 +196,27 @@ async def test_a_measure_layout_change_rereads_the_whole_history_and_core_keys_m
     assert described == [("RevenueCat's definition of Churn Rate",)]
 
 
+async def test_a_layout_change_is_reread_also_when_the_pull_stops_for_a_refused_segmentation(
+    engine: Engine, data_dir: Path
+) -> None:
+    """P14 review r1: a refused segmentation stops the charts job after the pull is written; the re-read the
+    same pull asked for (a measure layout change) is still planned, never lost with the stop."""
+    lake = data_dir / "lake"
+    project = FakeProject(
+        RC_PROJECT, "Pilot", charts={"churn": _churn(OLD)}, chart_options={"churn": ["store"]}
+    )  # store is offered but refused (400): no segmented answer
+    api = FakeRevenueCatApi(projects=[project])
+    pulls = _pulls(engine, lake, api)
+    handle = pulls.handlers()[JobKind.PULL]
+    with pytest.raises(Exception, match=r"churn:store|churn store|segmentation"):
+        await handle(_job(JobKind.PULL, (DAYS[0], DAYS[-1])))
+    assert _charts_backfill(engine) == []
+    project.charts["churn"] = _churn(NEW)
+    with pytest.raises(Exception, match=r"segmentation\(s\) refused by RevenueCat"):
+        await handle(_job(JobKind.PULL, (DAYS[10], DAYS[-1]), job_id=2))
+    assert _charts_backfill(engine), "the layout change must plan a full-depth re-read despite the stop"
+
+
 def test_the_catalog_keys_a_vendor_chart_measure_by_name() -> None:
     # (c) the measure is identified by its name; measure_index is only its position in one answer
     catalog = load_catalog(catalog_dir())

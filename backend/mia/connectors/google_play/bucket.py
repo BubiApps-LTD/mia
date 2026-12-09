@@ -124,7 +124,8 @@ SUBSCRIPTION_STATS: Final = BucketFamily(
     package_fields=("Package Name",),
 )
 """``subscriptions_<package>_<product>_<YYYYMM>_country.csv``: product ids may hold '_', so the name is not
-split; each line names its day ('Date') and app ('Package Name'), the report month is the file's (P14.01)."""
+split; each line names its day ('Date') and app ('Package Name', 'Package name' in older files), the report
+month is the file's (P14.01)."""
 SUBSCRIPTION_CANCELLATIONS: Final = BucketFamily(
     "subscription_cancellations",
     "subscriptions/cancellations/",
@@ -296,8 +297,10 @@ def _check_line(family: BucketFamily, fields: Mapping[str, str], where: str) -> 
 
 
 def _line_package(family: BucketFamily, fields: Mapping[str, str]) -> str | None:
-    """The app an account-wide line names in its own cells, or ``None`` (P14.01)."""
-    return next((v for c in family.package_fields if (v := fields.get(c, "").strip())), None)
+    """The app an account-wide line names in its own cells, or ``None`` (P14.01). Header names match
+    without regard to case: older subscriptions files write 'Package name' (review r1)."""
+    folded = {k.strip().casefold(): v for k, v in fields.items() if isinstance(k, str)}
+    return next((v for c in family.package_fields if (v := (folded.get(c.casefold()) or "").strip())), None)
 
 
 def object_rows(obj: BucketObject, text: str) -> list[dict[str, Any]]:

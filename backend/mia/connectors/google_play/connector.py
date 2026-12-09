@@ -240,7 +240,7 @@ RAW_APP_KEYS: Final[Mapping[str, tuple[str, ...]]] = {
     **{family.stream: ("package_name",) for family in BUCKET_FAMILIES},
     "sales_reports": _LINE_PACKAGE,
     "earnings_reports": _LINE_PACKAGE,
-    "subscriptions_financial": ("package_name", "Package Name"),
+    "subscriptions_financial": ("package_name", "Package Name", "Package name"),
     VITALS_STREAM: ("package_name",),
     VOIDED_STREAM: ("package_name",),
     REVIEWS_STREAM: ("package_name",),
@@ -1073,8 +1073,9 @@ class GooglePlayConnector:
 
         P14.04: with ``bound`` (the scheduler's pulls: the packages bound to a project), an app bound to no
         project whose read fails is left out the same way: the snapshot stays complete and the stream is
-        never held for it. hist reads a snapshot as the whole account, so the snapshot still covers every
-        app; an app bound to no project reaches no project (hist and core take project_id from bindings)."""
+        never held for it, also when no app is bound or none could be read (review r1). hist reads a snapshot
+        as the whole account, so the snapshot still covers every app; an app bound to no project reaches no
+        project (hist and core take project_id from bindings)."""
         tokens = self._tokens_for(None)
         names = await self._packages(client, tokens, packages)
         mine = None if bound is None else set(bound)
@@ -1091,7 +1092,10 @@ class GooglePlayConnector:
                 if not _skippable(exc):
                     raise
                 skipped.append((package, exc))
-        if names and len(skipped) + len(unreachable) == len(names):
+        unbound_only = mine is not None and not skipped and all(p not in mine for p, _ in unreachable)
+        if names and len(skipped) + len(unreachable) == len(names) and not unbound_only:
+            # review r1: failures of apps bound to no project alone never stop the stream, also with nothing
+            # bound (P14.04 (b)); the snapshot of what was read (possibly nothing) is complete
             raise _skipped(stream, skipped + unreachable, len(names))
         _out_of_reach(stream, [(p, unreachable_app(e) or UNBOUND_FAILED) for p, e in unreachable])
         record = self._write_snapshot(writer, stream, schema, sorted(rows, key=key), complete=not skipped)

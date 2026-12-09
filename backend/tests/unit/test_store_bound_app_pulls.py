@@ -24,7 +24,7 @@ from sqlalchemy import Engine
 
 from mia.connectors.app_store_connect import AppStoreConnectConnector
 from mia.connectors.app_store_connect import fake as asc_fake
-from mia.connectors.base import PermissionMissing, make_client
+from mia.connectors.base import PermissionMissing, RequestRejected, make_client
 from mia.connectors.base.scope import PullScope
 from mia.connectors.google_play import GooglePlayConnector
 from mia.connectors.google_play import fake as play_fake
@@ -176,6 +176,64 @@ async def test_asc_snapshot_ignores_an_unbound_apps_failure(tmp_path: Path) -> N
             make_client(connector.egress_domains, api), LakeWriter(tmp_path / "b", clock=lambda: NOW),
             "builds", NOW.date(), NOW.date(), scope=PullScope({"store_app": (APP_A, APP_X)}),
         )  # fmt: skip
+
+
+# --- P14 review r1: nothing bound, a stale bound app ------------------------------------------------------
+
+
+@pytest.mark.parametrize("stream", ["releases", "base_plan_prices"])
+async def test_play_snapshot_with_nothing_bound_is_never_held_by_unbound_failures(
+    tmp_path: Path, stream: str
+) -> None:
+    """P14.04 (b): with no app bound, every app is unbound; their failures leave a complete snapshot and no
+    stop, even when no app of the account could be read."""
+    dev = play_fake.docs_sample()
+    denied = frozenset({"edits", "monetization", "reviews", "voidedpurchases"})
+    api = FakeGooglePlayApi(
+        developer=dev,
+        public_key=PLAY_KEY.public_key(),
+        forbidden_for={a["packageName"]: denied for a in dev.apps},
+    )
+    connector = _play(api)
+    [record] = await connector.pull_stream_to_lake(
+        make_client(connector.egress_domains, api), LakeWriter(tmp_path, clock=lambda: NOW), stream,
+        NOW.date(), NOW.date(), scope=PullScope({}),
+    )  # fmt: skip
+    assert record.complete
+
+
+async def test_asc_snapshot_with_nothing_bound_is_never_held_by_unbound_failures(tmp_path: Path) -> None:
+    team = asc_fake.docs_sample()
+    api = asc_fake.FakeAppStoreConnectApi(
+        team=team,
+        public_key=ASC_KEY.public_key(),
+        forbidden_for={str(a["id"]): frozenset({"builds"}) for a in team.apps},
+    )
+    connector = _asc(api)
+    [record] = await connector.pull_stream_to_lake(
+        make_client(connector.egress_domains, api), LakeWriter(tmp_path, clock=lambda: NOW), "builds",
+        NOW.date(), NOW.date(), scope=PullScope({}),
+    )  # fmt: skip
+    assert record.complete
+
+
+async def test_asc_analytics_reads_every_bound_app_despite_one_stale_binding(tmp_path: Path) -> None:
+    """A bound app whose analytics read fails (moved off the team, role missing) is isolated: the other bound
+    apps' analytics are written, then the stream stops naming the failing app (visible, never silent)."""
+    api = _asc_api()
+    connector = _asc(api)
+    stale = "1000000000"  # sorts before APP_A; a binding of an app no longer on the team
+    api.forbidden_for = {**api.forbidden_for, stale: frozenset({"analyticsReportRequests"})}
+    lake = tmp_path / "lake"
+    with pytest.raises((PermissionMissing, RequestRejected)) as stopped:
+        await connector.pull_stream_to_lake(
+            make_client(connector.egress_domains, api), LakeWriter(lake, clock=lambda: NOW),
+            "analytics_downloads_daily", date(2026, 1, 5), date(2026, 1, 6),
+            scope=PullScope({"store_app": (stale, APP_A)}),
+        )  # fmt: skip
+    assert stale in str(stopped.value)
+    assert "1 of 2 app(s) skipped" in str(stopped.value)
+    assert _asked(api.seen, f"/apps/{APP_A}") == {f"/apps/{APP_A}"}  # the healthy bound app was read
 
 
 # --- the scheduler ---------------------------------------------------------------------------------------

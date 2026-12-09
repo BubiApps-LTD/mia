@@ -776,15 +776,24 @@ class ConnectionPulls:
             await pull(client, writer, job.stream, start, end, **extra)
         except NothingBound as exc:
             raise StopJob(str(exc), kind=CONFIG_UNBOUND) from None
+        except Exception:
+            # review r1: a pull that wrote its data and then stopped visibly (a refused RevenueCat chart
+            # segmentation) keeps the re-read it asked for; the next pull would not see the change again
+            await self._plan_requested(connector, job, spec)
+            raise
         if restating:
             await anyio.to_thread.run_sync(self._restated, job.source_id, job.stream, start, end)
-        requested = tuple(getattr(connector, "restatements", None) or ())
-        if requested:
-            await anyio.to_thread.run_sync(self._plan_restatements, job.source_id, spec, requested)
+        await self._plan_requested(connector, job, spec)
         # the job ends here: the lake write marked the lake dirty and the publisher publishes it (P11.33)
         return writer.written > 0
 
     # --- restatements (P14.12) ---------------------------------------------------------------------------
+
+    async def _plan_requested(self, connector: object, job: Job, spec: ConnectorSpec) -> None:
+        """Plan the re-reads ``connector`` asked for during ``job``'s pull (``restatements``, P14.12)."""
+        requested = tuple(getattr(connector, "restatements", None) or ())
+        if requested:
+            await anyio.to_thread.run_sync(self._plan_restatements, job.source_id, spec, requested)
 
     def _restate_days(self, connection_id: str) -> dict[str, dict[str, Any]]:
         stored = get_setting(self._engine, RESTATE_KEY + connection_id)
