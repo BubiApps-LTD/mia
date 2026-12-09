@@ -8,7 +8,8 @@
   nothing. A call without ``scope`` (dev record, live check) still reads every app.
 - The snapshot streams stay account-wide (hist reads a snapshot as the whole account), but an app bound to no
   project that fails is left out like an app out of reach: the snapshot is complete and nothing is held. A
-  bound app's failure keeps stopping the stream (P11.40, P11.60).
+  bound app's failure keeps stopping the snapshot stream (P11.40, P11.60); a bound app's analytics failure is
+  named in a warning and never stops the other bound apps' analytics (review r2).
 - With nothing bound, the scheduler does not plan the per-app streams; binding a second app queues the
   history of the day-window per-app stream (Play vitals) again.
 """
@@ -24,7 +25,7 @@ from sqlalchemy import Engine
 
 from mia.connectors.app_store_connect import AppStoreConnectConnector
 from mia.connectors.app_store_connect import fake as asc_fake
-from mia.connectors.base import PermissionMissing, RequestRejected, make_client
+from mia.connectors.base import PermissionMissing, make_client
 from mia.connectors.base.scope import PullScope
 from mia.connectors.google_play import GooglePlayConnector
 from mia.connectors.google_play import fake as play_fake
@@ -217,22 +218,25 @@ async def test_asc_snapshot_with_nothing_bound_is_never_held_by_unbound_failures
     assert record.complete
 
 
-async def test_asc_analytics_reads_every_bound_app_despite_one_stale_binding(tmp_path: Path) -> None:
+async def test_asc_analytics_reads_every_bound_app_despite_one_stale_binding(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     """A bound app whose analytics read fails (moved off the team, role missing) is isolated: the other bound
-    apps' analytics are written, then the stream stops naming the failing app (visible, never silent)."""
+    apps' analytics are written and the failing app is named in a structured warning. The pull does not stop
+    (review r2: a stop held the stream, so the healthy apps went stale from the next night on)."""
     api = _asc_api()
     connector = _asc(api)
     stale = "1000000000"  # sorts before APP_A; a binding of an app no longer on the team
     api.forbidden_for = {**api.forbidden_for, stale: frozenset({"analyticsReportRequests"})}
     lake = tmp_path / "lake"
-    with pytest.raises((PermissionMissing, RequestRejected)) as stopped:
-        await connector.pull_stream_to_lake(
-            make_client(connector.egress_domains, api), LakeWriter(lake, clock=lambda: NOW),
-            "analytics_downloads_daily", date(2026, 1, 5), date(2026, 1, 6),
-            scope=PullScope({"store_app": (stale, APP_A)}),
-        )  # fmt: skip
-    assert stale in str(stopped.value)
-    assert "1 of 2 app(s) skipped" in str(stopped.value)
+    await connector.pull_stream_to_lake(
+        make_client(connector.egress_domains, api), LakeWriter(lake, clock=lambda: NOW),
+        "analytics_downloads_daily", date(2026, 1, 5), date(2026, 1, 6),
+        scope=PullScope({"store_app": (stale, APP_A)}),
+    )  # fmt: skip
+    [warned] = [r for r in caplog.records if getattr(r, "skipped_apps", None)]
+    assert warned.__dict__["skipped_apps"] == (stale,)
+    assert "1 of 2 app(s) skipped" in warned.getMessage()
     assert _asked(api.seen, f"/apps/{APP_A}") == {f"/apps/{APP_A}"}  # the healthy bound app was read
 
 

@@ -1312,8 +1312,8 @@ class AppStoreConnectConnector:
         app_ids = apps if apps is not None else await self._team_app_ids(client, self._tokens_for(None))
         failed: list[tuple[str, PermissionMissing | RequestRejected]] = []
         for app_id in app_ids:
-            # review r1: one bound app's failure (a stale binding of an app moved off the team, a role it
-            # lacks) never stops the other bound apps' analytics; the stream then stops naming it
+            # review r1/r2: one bound app's failure (a stale binding of an app moved off the team, a role it
+            # lacks) never stops the other bound apps' analytics
             try:
                 records += (
                     await self.pull_analytics_to_lake(client, writer, app_id, (analytics[stream],))
@@ -1323,11 +1323,15 @@ class AppStoreConnectConnector:
         if failed and len(failed) == len(app_ids):
             raise failed[0][1]  # nothing readable: the error itself (a key-wide role or credential problem)
         if failed:
+            # review r2: such a failure is permanent, so a stop would hold the stream (P11.39) and leave the
+            # readable apps' analytics stale from the next night on. The job ends normally; the unreadable
+            # apps are named in one structured warning (app ids and the reason only, S-01).
             first_app, first = failed[0]
-            text = skipped_text(stream, [a for a, _ in failed], len(app_ids), first_app, str(first))
-            if isinstance(first, PermissionMissing):
-                raise PermissionMissing(text, permission=first.permission, optional=True)
-            raise RequestRejected(text, first.status)
+            unread = tuple(a for a, _ in failed)
+            log.warning(
+                "%s", skipped_text(stream, unread, len(app_ids), first_app, str(first)),
+                extra={"stream": stream, "skipped_apps": unread},
+            )  # fmt: skip
         return records
 
     # --- source card ----------------------------------------------------------------------------------
