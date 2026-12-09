@@ -13,7 +13,8 @@ The app is the writer process: its scheduler runs the saved connections' pulls n
   built-in ECB rates, ``mia.state.builtin``, P14.06) is planned and pulled without one, except in demo
   mode (the demo lake holds synthetic rates under the same account).
 - **Handler.** One handler per job kind (``pull``, ``backfill``, ``gap_fill``), wrapped in
-  ``credential_guard`` so a rejected credential sets ``auth_error`` and holds the connection. A job names
+  ``credential_guard`` so a repeatedly rejected credential (three 401s from distinct jobs within an hour,
+  one ``AuthStrikes`` per writer, P15.02) sets ``auth_error`` and holds the connection. A job names
   the connection (``Job.source_id``); the handler decrypts its credential here, in the writer (never shown,
   U-08), builds the connector with it and writes the stream's pull to the lake through the connector's
   ``pull_stream_to_lake``. A pull that wrote at least one lake record marks the lake dirty
@@ -104,7 +105,7 @@ from sqlalchemy import Engine
 from mia import build
 from mia.connectors.base.errors import CONFIG_UNBOUND, HOLDING_KINDS, UNKNOWN_STREAM, ConnectorError
 from mia.connectors.base.http import Transport, make_client
-from mia.connectors.base.jobs import credential_guard, credential_hold
+from mia.connectors.base.jobs import AuthStrikes, credential_guard, credential_hold
 from mia.connectors.base.plannable import ConnectionFacts, not_plannable
 from mia.connectors.base.scope import NothingBound, PullScope, Restatement
 from mia.connectors.base.spec import CONNECTOR_DISPATCH, AuthType, ConnectorSpec, Cursor, StreamSpec
@@ -293,6 +294,7 @@ class ConnectionPulls:
         self._unplannable: set[tuple[str, str]] = set()  # streams that cannot have data, dropped (P11.52)
         self._holds = StreamHoldStore(engine)
         self._held: set[tuple[str, str]] = set()  # streams held at the last plan (P11.39)
+        self._auth_strikes = AuthStrikes(clock)  # 401s per connection, before auth_error (P15.02)
 
     # --- planning ---------------------------------------------------------------------------------------
 
@@ -627,7 +629,7 @@ class ConnectionPulls:
         return credential_hold(self._projects)
 
     def handlers(self) -> dict[JobKind, Handler]:
-        guarded = credential_guard(self.handle, self._projects)
+        guarded = credential_guard(self.handle, self._projects, self._auth_strikes)
         return dict.fromkeys(PULL_KINDS, guarded)
 
     # --- gap scan coverage ------------------------------------------------------------------------------

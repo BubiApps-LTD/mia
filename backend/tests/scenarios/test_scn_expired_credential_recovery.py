@@ -6,8 +6,9 @@ A Meta Ads connection (C-09) is created from its source card, bound to a project
 scheduler through ``credential_guard`` against the fake Graph API. Then Meta stops accepting the system user
 token (error 190):
 
-1. the next pull fails at once (no retry), the connection's status becomes ``auth_error`` and the source card
-   turns red;
+1. the next pull is rejected: a single 401 only retries the job ten minutes later (P15.02, ADR-0047); the
+   third rejection within the hour fails it (no attempt used up), the connection's status becomes
+   ``auth_error`` and the source card turns red;
 2. the connection is held: on the following days no pull of it is queued and the source gets no request;
 3. ``mia_overview`` warns that the credential was rejected and the data ends at the last pull, and
    ``sync_status`` names the stream's error, the scope's failed job and its stale ``next_due``;
@@ -29,7 +30,7 @@ from fastapi.testclient import TestClient
 from mia.app import create_app
 from mia.connectors.base import make_client, pull_window
 from mia.connectors.base.http import Request, Response
-from mia.connectors.base.jobs import AUTH_ERROR, credential_guard, credential_hold
+from mia.connectors.base.jobs import AUTH_ERROR, AuthStrikes, credential_guard, credential_hold
 from mia.connectors.meta_ads import MetaAdsConnector
 from mia.connectors.meta_ads.fake import FakeMetaApi, docs_credential, docs_sample
 from mia.connectors.meta_ads.insights import CAMPAIGN_COUNTRY_DAILY
@@ -171,7 +172,7 @@ async def test_scn_expired_credential_recovery(panel: TestClient, api: FakeMetaA
         if window is not None:
             await connector.pull_window_to_lake(client, writer, CAMPAIGN_COUNTRY_DAILY, *window)
 
-    handler = credential_guard(pull, store)
+    handler = credential_guard(pull, store, AuthStrikes(clock))
     plan = StreamPlan(
         connection_id,
         STREAM,
@@ -201,9 +202,15 @@ async def test_scn_expired_credential_recovery(panel: TestClient, api: FakeMetaA
     assert _covered_every_day(coverage, connection_id, date(2026, 1, 7)) == []
     assert not queue.jobs(status=JobStatus.FAILED)
 
-    # Meta stops accepting the token (error 190): the next pull fails at once and the card turns red
+    # Meta stops accepting the token (error 190): the first two rejections only retry the pull ten minutes
+    # later (P15.02); the third within the hour fails it and the card turns red
     api.token = NEW_TOKEN
-    clock.now = T0 + timedelta(days=1)
+    for minutes in (0, 10):
+        clock.now = T0 + timedelta(days=1, minutes=minutes)
+        await scheduler.run_once()
+        assert store.connection_status(connection_id) == "active"
+        assert not queue.jobs(status=JobStatus.FAILED)
+    clock.now = T0 + timedelta(days=1, minutes=20)
     await scheduler.run_once()
     [failed] = queue.jobs(status=JobStatus.FAILED)
     assert (failed.kind, failed.attempts) == (JobKind.PULL, 1)  # a credential error is not retried

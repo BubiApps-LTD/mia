@@ -581,8 +581,9 @@ class Statuses:
 
 
 async def test_credential_guard_holds_a_connection_whose_credential_is_rejected() -> None:
-    """J-09: an ``AuthError`` (or missing permission) marks ``auth_error`` and stops the job; the hold
-    predicate follows the status; other errors only become their scheduler signal."""
+    """J-09: a repeated ``AuthError`` (P15.02: the third strike from distinct jobs; a missing required
+    permission at once) marks ``auth_error`` and stops the job; the hold predicate follows the status;
+    other errors only become their scheduler signal."""
     from mia.connectors.base import ConnectorError
     from mia.connectors.base.jobs import AUTH_ERROR, credential_guard, credential_hold
     from mia.scheduler import Job, JobKind, JobStatus
@@ -613,13 +614,127 @@ async def test_credential_guard_holds_a_connection_whose_credential_is_rejected(
     for denied in rejected:
         statuses.status["conn-a"] = "active"
         raised.append(denied)
-        with pytest.raises(StopJob, match=r"AuthError|PermissionMissing"):
-            await guard(job)
+        if isinstance(denied, PermissionMissing):
+            with pytest.raises(StopJob, match="PermissionMissing"):
+                await guard(job)
+        else:  # P15.02 (owner decision 2026-12-09): two strikes retry, the third from distinct jobs holds
+            for job_id in (2, 3):
+                other = Job(job_id, JobKind.PULL, "conn-a", "s", None, None, 10, 1, JobStatus.RUNNING)
+                with pytest.raises(RetryLater):
+                    await guard(other)
+                assert not held("conn-a")
+            with pytest.raises(StopJob, match="AuthError"):
+                await guard(job)
         assert statuses.status["conn-a"] == AUTH_ERROR
         assert held("conn-a")
     statuses.status["conn-a"] = "untested"  # a new credential was saved
     assert not held("conn-a")
     assert not held("conn-unknown")
+
+
+async def test_credential_guard_needs_repeated_401s_before_auth_error() -> None:
+    """P15.02 (ADR-0047): one 401 retries its job in 10 minutes without touching the status; a successful
+    job clears the strikes; only 3 strikes from at least 2 distinct jobs within 60 minutes set auth_error.
+    A retried job keeps its ID: its strike counts again once it is ``AUTH_STRIKE_RETRY`` older, so a
+    connection with one due job still reaches auth_error; a required-permission 403 still holds at once."""
+    from mia.connectors.base.jobs import (
+        AUTH_ERROR,
+        AUTH_STRIKE_RETRY,
+        AUTH_STRIKE_WINDOW,
+        AuthStrikes,
+        credential_guard,
+        credential_hold,
+    )
+    from mia.scheduler import Job, JobKind, JobStatus
+
+    statuses = Statuses()
+    held = credential_hold(statuses)
+    now = [datetime(2026, 12, 9, 0, 24, tzinfo=UTC)]
+    strikes = AuthStrikes(clock=lambda: now[0])
+    raised: list[Exception | None] = []
+
+    async def pull(_: Job) -> None:
+        if raised[-1] is not None:
+            raise raised[-1]
+
+    guard = credential_guard(pull, statuses, strikes)
+    reviews = Job(1, JobKind.PULL, "conn-a", "customer_reviews", None, None, 10, 1, JobStatus.RUNNING)
+    apps = Job(2, JobKind.PULL, "conn-a", "apps", None, None, 10, 1, JobStatus.RUNNING)
+    events = Job(3, JobKind.PULL, "conn-a", "subscription_event_daily", None, None, 10, 1, JobStatus.RUNNING)
+    assert AUTH_STRIKE_RETRY.total_seconds() == 600
+    assert AUTH_STRIKE_WINDOW.total_seconds() == 3600
+
+    # one stray 401: the job retries later on its own, the connection stays active and unheld
+    raised.append(AuthError("HTTP 401 from api.appstoreconnect.apple.com"))
+    with pytest.raises(RetryLater) as first:
+        await guard(reviews)
+    assert first.value.penalize_source is False
+    assert first.value.delay == AUTH_STRIKE_RETRY
+    assert "credential rejected once" in str(first.value)
+    assert statuses.status["conn-a"] == "active"
+    assert not held("conn-a")
+    assert strikes.count("conn-a") == 1
+
+    # a successful job of the connection clears the strike
+    raised.append(None)
+    now[0] += timedelta(minutes=1)
+    await guard(apps)
+    assert strikes.count("conn-a") == 0
+
+    # 401s 61 minutes apart never reach the threshold
+    raised.append(AuthError("HTTP 401"))
+    for job in (reviews, apps, events):
+        now[0] += timedelta(minutes=61)
+        with pytest.raises(RetryLater):
+            await guard(job)
+        assert strikes.count("conn-a") == 1
+    assert statuses.status["conn-a"] == "active"
+
+    # three 401s from three distinct jobs within 60 minutes: the third holds the connection
+    now[0] += timedelta(minutes=61)
+    with pytest.raises(RetryLater):
+        await guard(reviews)
+    now[0] += timedelta(minutes=5)
+    with pytest.raises(RetryLater):
+        await guard(apps)
+    assert statuses.status["conn-a"] == "active"
+    now[0] += timedelta(minutes=5)
+    with pytest.raises(StopJob, match="AuthError"):
+        await guard(events)
+    assert statuses.status["conn-a"] == AUTH_ERROR
+    assert held("conn-a")
+    assert strikes.count("conn-a") == 0  # a later recovery starts from no strike
+
+    # the same job hit again at once is not a distinct job: three quick 401s of one job stay below
+    statuses.status["conn-a"] = "active"
+    now[0] += timedelta(hours=2)
+    for _ in range(3):
+        with pytest.raises(RetryLater):
+            await guard(reviews)
+        now[0] += timedelta(minutes=1)
+    assert statuses.status["conn-a"] == "active"
+
+    # ... but the one due job retried every AUTH_STRIKE_RETRY counts as distinct and reaches auth_error
+    raised.append(None)
+    await guard(apps)
+    raised.append(AuthError("HTTP 401"))
+    with pytest.raises(RetryLater):
+        await guard(reviews)
+    now[0] += AUTH_STRIKE_RETRY
+    with pytest.raises(RetryLater):
+        await guard(reviews)
+    now[0] += AUTH_STRIKE_RETRY
+    with pytest.raises(StopJob, match="AuthError"):
+        await guard(reviews)
+    assert statuses.status["conn-a"] == AUTH_ERROR
+
+    # a required-permission 403 still puts the connection on auth_error at once
+    statuses.status["conn-a"] = "active"
+    raised.append(PermissionMissing("403", "ads_read"))
+    with pytest.raises(StopJob, match="PermissionMissing"):
+        await guard(apps)
+    assert statuses.status["conn-a"] == AUTH_ERROR
+    assert held("conn-a")
 
 
 async def test_credential_guard_does_not_hold_a_connection_for_an_optional_stream() -> None:

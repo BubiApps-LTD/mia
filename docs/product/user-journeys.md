@@ -1,6 +1,6 @@
 # User journeys (end-to-end acceptance flows)
 
-> Last updated: 2026-10-30 — P0.01 · Source: blueprint §4 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-12-09 — P15.02 · Source: blueprint §4 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 Each journey is a scenario test ([§19.2](../development/gates.md)). The "Acceptance" column is verified by machine or by a human during the pilot.
 
@@ -14,7 +14,7 @@ Each journey is a scenario test ([§19.2](../development/gates.md)). The "Accept
 | J-06 | **Funnel break** | **Standard mode:** The agent requests the GA4 funnel report (`source_query_ga4`; aggregated, no user ID) and compares it **at the aggregate level** with RevenueCat's aggregated purchase steps; user-level joining is not possible (`meta.capabilities` says so). **Deep mode:** the event table and RevenueCat events can be joined by user ID → finds the breaking step → reads the code of the relevant screen in the repo (`repo_search`/`repo_read`) → suggests a change | The agent can answer with a code file and line reference |
 | J-07 | **Country and keyword opportunity** | The agent queries store, revenue and ad data by country, and Apple Ads search term and impression share data → evaluates it itself → optionally creates a `targeting_countries`/`keywords_add` proposal | The required data exists with a country breakdown; the proposal goes through the J-05 flow |
 | J-08 | **Attribution gap** | The agent itself computes the share of unmatched users in the link tables → inspects the repo (e.g. Meta Install Referrer is not read) → searches the current official documentation → gives the user fix instructions | On the MIA side: link tables and source fields are complete; `instructions` describes this behavior |
-| J-09 | **Credential expired** | Pull error → the source card turns red in the panel → `mia_overview` and `sync_status` report the stale data and the reason → the user renews → the missed window is pulled again automatically | No gap remains (restatement window + gap scan) |
+| J-09 | **Credential expired** | Repeated credential rejections (3 × 401 from distinct jobs within an hour; a missing required permission at once; a single stray 401 only retries the job, P15.02) → the source card turns red in the panel → `mia_overview` and `sync_status` report the stale data and the reason → the user renews → the missed window is pulled again automatically | No gap remains (restatement window + gap scan) |
 | J-10 | **Backup, restore and upgrade** | `mia backup` → `mia restore` on a new machine → new version image → automatic backup + migration at startup | Zero raw data loss; if the migration fails, it is possible to roll back to the previous version |
 | J-11 | **Querying past state ("as of")** | The agent asks "what was that day's spend according to the pull from 15 days ago" or "when did the budget change" → `hist` tables or `sql_query(as_of=…)` | Versions and SCD2 records are complete |
 | J-12 | **Project isolation** | While working in project A, the agent tries to query project B's data or to make a proposal on B's campaign | The query returns only A's data; the proposal is rejected; portfolio scope cannot be requested with a project-scoped token |

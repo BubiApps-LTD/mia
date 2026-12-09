@@ -1,6 +1,6 @@
 # Connector framework
 
-> Last updated: 2026-12-09 — P15.01 · Source: blueprint §9.1, §9.2, §9.3, §9.4 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-12-09 — P15.02 · Source: blueprint §9.1, §9.2, §9.3, §9.4 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Contract
 
@@ -86,7 +86,7 @@ Implementation: `backend/mia/scheduler/` (P1.10; ADR-0004). The queue is the `jo
 |---|---|
 | Rate limit (429, `RESOURCE_EXHAUSTED`, Meta BUC, TikTok 40100) | Wait according to the source's header (`Retry-After`, `RateLimit-Reset`, `X-FB-Ads-Insights-Throttle`); adapt the bucket policy |
 | Transient error (5xx, timeout) | Exponential backoff + jitter, at most 5 attempts |
-| Credential error (401/403, revoked token) | Stop the stream; set the source status to `auth_error`; the panel and `mia_overview` report it (J-09; see [expired credential](#expired-credential-j-09)) |
+| Credential error (401/403, revoked token) | A 401 is a strike: the job retries in 10 minutes (no attempt used, status untouched) until 3 strikes from at least 2 distinct jobs within 60 minutes; then, and at once for a required-permission 403, stop the stream and set the source status to `auth_error`; the panel and `mia_overview` report it (J-09, P15.02, ADR-0047; see [expired credential](#expired-credential-j-09)) |
 | Missing permission | `test_connection` message + the name of the missing permission |
 | Schema change (unexpected column) | Raw data is still written (flexible types); the normalized model ignores the unknown column; `meta.pulls.warnings` |
 | Report not ready yet (ASC 404, MAX before 08:00 UTC) | "Not yet published" status; retry at the next publication time |
@@ -99,7 +99,7 @@ Implementation: `backend/mia/scheduler/` (P1.10; ADR-0004). The queue is the `jo
 
 Implementation: `mia.connectors.base.jobs` (P4.13). A connection's pull handler is wrapped in `credential_guard(handler, ProjectStore)`; the scheduler gets `held=credential_hold(ProjectStore)` and the gap scan `mia.lake.coverage.LakeCoverage` (a day is covered when a complete pull's window contains it, an empty pull included; per connection the source and, optionally, every account it pulls).
 
-1. A pull ends in `AuthError` (401, revoked or expired token, missing permission): the job fails at once (`StopJob`, no retry) and the connection's status becomes `auth_error`. The source card turns red; `mia_overview` and `project_overview` warn that the credential was rejected and the data ends at the last successful pull; `sync_status` shows the stream's error, failed job and overdue `next_due`.
+1. A pull ends in `AuthError` (401, revoked or expired token): it is a strike in `AuthStrikes` (the writer's memory, one per `ConnectionPulls`, on the scheduler's clock; a restart resets it; P15.02, [ADR-0047](../architecture/adr/0047-transient-auth-failures-and-auth-recovery.md)). Below `AUTH_STRIKES` (3) strikes from at least two distinct jobs within `AUTH_STRIKE_WINDOW` (60 minutes) the job gets `RetryLater(AUTH_STRIKE_RETRY = 10 minutes, penalize_source=False)`: no attempt is used, only that job waits and the status is untouched. A retried job keeps its ID, so its strike counts as another distinct job once it is at least `AUTH_STRIKE_RETRY` after that job's last counted strike (a connection with one due job reaches the threshold after about 20 minutes instead of retrying forever). A successful job of the connection clears its strikes. At the threshold, and at once for a missing required permission (`PermissionMissing` not marked optional, a 403), the job fails (`StopJob`, no retry) and the connection's status becomes `auth_error`. The source card turns red; `mia_overview` and `project_overview` warn that the credential was rejected and the data ends at the last successful pull; `sync_status` shows the stream's error, failed job and overdue `next_due`.
 2. While the status is `auth_error` the connection is **held**: none of its streams is queued, its queued jobs (backfill, gap fills) wait, the daily gap scan leaves it out and `next_due` does not move. The source gets no request with the rejected credential.
 3. Saving a new credential sets the status `untested` (the hold ends); a passed connection test sets `active`.
    A stale hold left by an older version is re-tested on start (P11.66, `mia.connectors.stale_auth`): for each `auth_error` connection with a saved credential, its newest failed pull, backfill or gap fill that stopped on a credential error (`error_kind` `permission`/`auth`, or an older version's `stopped: PermissionMissing:`/`stopped: AuthError:` text without `error_kind`) decides. When it is a 403 on a stream the connector lists in `optional_permission_streams`, the writer runs the connection test with the saved credential and sets `active` if it passes, in one statement that also requires the status to be still `auth_error` and the saved credential to be the one tested (P11 review r1: a key replaced and rejected in the panel during the test stays `auth_error`); a rejected key (401), a 403 on a required stream, a connector without the hook or a failing test leave `auth_error` for the panel's Test connection.
