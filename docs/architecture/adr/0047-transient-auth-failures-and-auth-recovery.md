@@ -1,6 +1,6 @@
 # ADR-0047: One stray 401 never stops a connection: re-sign and retry once, repeated failures across jobs before `auth_error`, and a periodic test that recovers it
 
-> Last updated: 2026-12-09 — P16 plan (review r1) · Status: Proposed (P15.01–P15.03 implement the recommended thresholds as the default; flips to Accepted when P15.01 lands) · Touches the connector framework (T-02, T-07), J-09 and the agent-visible sync state (U-03); keeps S-01, U-08 and S-05 ([framework](../../connectors/framework.md), [user journeys](../../product/user-journeys.md))
+> Last updated: 2026-12-09 — P15.01 · Status: Accepted (P15.01 landed the request-level re-sign; P15.02–P15.03 implement the recommended thresholds as the default) · Touches the connector framework (T-02, T-07), J-09 and the agent-visible sync state (U-03); keeps S-01, U-08 and S-05 ([framework](../../connectors/framework.md), [user journeys](../../product/user-journeys.md))
 
 ## Context
 On the pilot, at 2026-12-09 00:24Z a scheduled App Store Connect `customer_reviews` pull got one HTTP 401 about five seconds after the job started. The key was valid (a later request and the panel's Test passed). The connection went to `auth_error` and every App Store Connect stream stopped for about twelve hours, until the owner pressed Test.
@@ -18,7 +18,7 @@ Root causes (verified in code):
 - **(D) Status quo.** Pros: a revoked key stops pulls at once. Rejected: the pilot defect.
 
 ## Decision
-**Proposed:** (A).
+**Accepted:** (A).
 - **Request level (connectors/base, T-07 kept):** `HttpClient.request/get(..., reauthorize=None)`; on a 401, once per request, it calls `reauthorize()`, merges the returned headers and resends through the same `_send` (egress allowlist U-05, pacing, rate-limit bucket). A second 401 raises `AuthError`; a 403 is never resent. App Store Connect passes `reauthorize=lambda: {"Authorization": tokens.renew()}` at every call site; `token.py` signs with `iat = now - 60 s` and `exp = now + 15 min` (16 minutes total, below Apple's 20-minute ceiling). One scrubbed warning per re-sign, no token text (S-01). Other JWT or OAuth connectors adopt `reauthorize` with a refresh where their API allows it.
 - **Connection level:** `AuthStrikes` in the writer process (T-01; a restart resets it and the start re-test covers that). A 401 `AuthError` adds a strike; a successful job of the connection clears them; `auth_error` is set only at 3 strikes from at least 2 distinct jobs within 60 minutes. Below that the job gets `RetryLater(10 min, penalize_source=False)` and the status is untouched. A required-permission 403 (`PermissionMissing`, not optional) keeps today's immediate hold.
 - **Recovery:** `recheck_auth_errors_loop` next to the scheduler, polling every 5 minutes, tests each `auth_error` connection with a saved credential whose last stop is a 401 or an optional-stream 403, with per-connection backoff 15 minutes doubling to a 6-hour cap (reset on success or when the credential record changes), the same `test_connection` call and 60 s timeout as the panel, and the existing `_activate_if_unchanged` compare-and-set (`stale_auth.py:131-145`) so a credential replaced meanwhile is never activated. The gap scan refills the missed window (J-09). A required-permission 403 stays on the human's Test.

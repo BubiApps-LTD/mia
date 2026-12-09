@@ -53,8 +53,9 @@ from mia.connectors.app_store_connect.fake import (
     download_line,
     tsv,
 )
+from mia.connectors.app_store_connect.fake import _error as fake_error
 from mia.connectors.app_store_connect.reports import decode_body, parse_tsv, report_rows
-from mia.connectors.app_store_connect.token import TOKEN_LIFETIME, TokenSource, load_key
+from mia.connectors.app_store_connect.token import IAT_LEEWAY, TOKEN_LIFETIME, TokenSource, load_key
 from mia.connectors.base import (
     AuthError,
     BadResponse,
@@ -66,6 +67,7 @@ from mia.connectors.base import (
     RateLimited,
     make_client,
 )
+from mia.connectors.base.http import Request, Response
 from mia.connectors.base.recorder import ReplayTransport, fixture_leaks, load_fixture, record
 from mia.connectors.base.spec import AuthType, Cursor, ReplacementMode
 from mia.connectors.registry import connector_by_id
@@ -176,13 +178,17 @@ def test_token_is_es256_short_lived_and_renewed_before_expiry() -> None:
     assert claims["aud"] == "appstoreconnect-v1"
     assert claims["iss"] == "57246542-96fe-1a63-e053-0824d011072a"
     lifetime = int(str(claims["exp"])) - int(str(claims["iat"]))
-    assert lifetime == TOKEN_LIFETIME.total_seconds() < 20 * 60
+    # P15.01 (ADR-0047): iat is signed IAT_LEEWAY back, exp TOKEN_LIFETIME ahead; the span stays below 20 min
+    assert int(str(claims["iat"])) == int((NOW - IAT_LEEWAY).timestamp())
+    assert int(str(claims["exp"])) == int((NOW + TOKEN_LIFETIME).timestamp())
+    assert lifetime == (TOKEN_LIFETIME + IAT_LEEWAY).total_seconds() < 20 * 60
     clock[0] = NOW + timedelta(minutes=10)
     assert tokens.bearer() == first  # cached while comfortably valid
     clock[0] = NOW + TOKEN_LIFETIME - timedelta(seconds=30)
     renewed = tokens.bearer()
     assert renewed != first
-    assert _verify(renewed.removeprefix("Bearer "), key)[1]["iat"] == int(clock[0].timestamp())
+    assert _verify(renewed.removeprefix("Bearer "), key)[1]["iat"] == int((clock[0] - IAT_LEEWAY).timestamp())
+    assert tokens.renew() != renewed  # a rejected token is replaced at once, however fresh
 
 
 @pytest.mark.parametrize(
@@ -579,6 +585,60 @@ async def test_reviews_are_read_newest_first_down_to_the_last_seen_one(tmp_path:
     assert (first.record.rows, first.newest_id) == (3, every[0]["review_id"])
     nothing = await connector.pull_reviews_to_lake(client, writer, "1584931234", first.newest_id)
     assert (nothing.record.status, nothing.newest_id) == ("empty", first.newest_id)
+
+
+class _Rejecting:
+    """Answers the first ``times`` ``/customerReviews`` requests with ``status`` (the fake's own error body
+    for a 401) and passes every other request to the fake API; records each review request's Authorization."""
+
+    def __init__(self, api: FakeAppStoreConnectApi, status: int = 401, times: int = 1) -> None:
+        self.api, self.status, self.left = api, status, times
+        self.authorizations: list[str] = []
+
+    async def __call__(self, request: Request) -> Response:
+        if urlsplit(request.url).path.endswith("/customerReviews"):
+            self.authorizations.append(request.headers.get("Authorization", ""))
+            if self.left > 0:
+                self.left -= 1
+                if self.status == 401:
+                    return fake_error(401, "NOT_AUTHORIZED", "Provide a properly configured bearer token.")
+                return fake_error(self.status, "FORBIDDEN_ERROR", "This request is forbidden.")
+        return await self.api(request)
+
+
+async def _reviews_through(wrapper: _Rejecting, key: ec.EllipticCurvePrivateKey) -> list[dict[str, Any]]:
+    connector = AppStoreConnectConnector(docs_credential(key), transport=wrapper, now=lambda: NOW)
+    client = make_client(connector.egress_domains, wrapper)
+    return await connector.reviews(client, connector._tokens_for(None), "1584931234")
+
+
+async def test_a_stray_401_is_retried_once_with_a_newly_signed_token() -> None:
+    """P15.01 (ADR-0047): one 401 is answered by a new token and one resend; a second 401 still raises
+    ``AuthError`` after exactly two requests, and a 403 is never resent."""
+    key = docs_key()
+    expected = await _reviews_through(_Rejecting(FakeAppStoreConnectApi(team=docs_sample()), times=0), key)
+    assert expected  # the docs sample has reviews
+
+    api = FakeAppStoreConnectApi(team=docs_sample(), public_key=key.public_key())
+    wrapper = _Rejecting(api)
+    assert await _reviews_through(wrapper, key) == expected
+    assert len(wrapper.authorizations) == 2
+    assert wrapper.authorizations[0] != wrapper.authorizations[1]
+    assert len(api.tokens_seen) == 1  # the wrapper answered the first request
+    claims = api.tokens_seen[0]["claims"]
+    assert claims["exp"] - claims["iat"] <= 1200
+    assert claims["iat"] == int(NOW.timestamp()) - 60
+    _verify(wrapper.authorizations[1].removeprefix("Bearer "), key)
+
+    twice = _Rejecting(FakeAppStoreConnectApi(team=docs_sample(), public_key=key.public_key()), times=2)
+    with pytest.raises(AuthError):
+        await _reviews_through(twice, key)
+    assert len(twice.authorizations) == 2  # no loop
+
+    forbidden = _Rejecting(FakeAppStoreConnectApi(team=docs_sample(), public_key=key.public_key()), 403)
+    with pytest.raises(PermissionMissing):
+        await _reviews_through(forbidden, key)
+    assert len(forbidden.authorizations) == 1
 
 
 async def test_discover_offers_every_app_as_a_store_app_binding() -> None:
