@@ -511,14 +511,48 @@ def _lambda_parameter(column: exp.Column) -> bool:
 
 
 def _source_names(source: object, relations: Relations) -> set[str] | None:
-    """The column names a scope source offers to correlated references; None when they are not known."""
+    """The column names a scope source offers to correlated references; None when they are not known.
+
+    A logical relation offers only its visible columns: a hidden one (S-10) is no name an inner scope can
+    bind to, so a reference to it is refused like any unknown name (P14 review r2). A derived table's ``*``
+    (or ``t.*``) is its sources' names (review r2)."""
     relation = _logical(source, relations)
     if relation is not None:
-        return {c.lower() for c in relations.columns.get(relation, ())}
+        return {c.lower() for c in _visible_columns(relation, relations)}
+    if isinstance(source, SqlScope) and isinstance(source.expression, exp.Select):
+        return _select_names(source, relations)
     if isinstance(source, SqlScope) and isinstance(source.expression, exp.Query):
         names = {str(n).lower() for n in source.expression.named_selects}
         return None if "*" in names or not names else names
     return None
+
+
+def _select_names(scope: SqlScope, relations: Relations) -> set[str] | None:
+    """The output names of a derived SELECT, its ``*`` and ``t.*`` expanded from its sources; None when one
+    of them is not known. A superset (``* EXCLUDE``, ``USING``) only leaves more names to DuckDB."""
+    select = scope.expression
+    if not isinstance(select, exp.Select):
+        return None
+    names: set[str] = set()
+    for projection in select.selects:
+        star = isinstance(projection, exp.Star) or (
+            isinstance(projection, exp.Column) and isinstance(projection.this, exp.Star)
+        )
+        if not star:
+            name = str(projection.alias_or_name).lower()
+            if not name:
+                return None
+            names.add(name)
+            continue
+        table = projection.table.lower() if isinstance(projection, exp.Column) else ""
+        if table and table not in scope.sources:
+            return None
+        for source in [scope.sources[table]] if table else list(scope.sources.values()):
+            offered = _source_names(source, relations)
+            if offered is None:
+                return None
+            names |= offered
+    return names or None
 
 
 def _outer_names(scope: SqlScope, relations: Relations) -> set[str] | None:

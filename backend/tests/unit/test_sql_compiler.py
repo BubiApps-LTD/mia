@@ -831,6 +831,9 @@ INSERT INTO raw.play__current VALUES ('google_play', 'act-shared', 'US', '{"Dail
         "from core.ad_perf_campaign_country_daily",
         "select * from core.ad_perf_campaign_country_daily t, (select status || spend as v "
         "from link.campaign_app l where l.campaign_id = t.campaign_id) x",
+        # P14 review r2: a SELECT * derived table offers its source's columns to a sibling's outer reference
+        "select * from (select * from core.ad_perf_campaign_country_daily) a, (select status || spend as v "
+        "from link.campaign_app) x",
     ],
 )
 def test_valid_queries_pass_the_column_check(sql: str) -> None:
@@ -858,6 +861,11 @@ def test_valid_queries_pass_the_column_check(sql: str) -> None:
         "select * from (select nope from link.campaign_app) x",
         "with x as (select spend from link.campaign_app) "
         "select * from core.ad_perf_campaign_country_daily, x",
+        # P14 review r2: a SELECT * sibling derived table no longer disables the check
+        "select * from (select * from core.ad_perf_campaign_country_daily) a, "
+        "(select nope from link.campaign_app) b",
+        "select * from (select a.* from core.ad_perf_campaign_country_daily a) a, "
+        "(select nope from link.campaign_app) b",
     ],
 )
 def test_an_unknown_column_in_a_nested_scope_is_still_refused(sql: str, relations: Relations) -> None:
