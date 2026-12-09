@@ -33,9 +33,9 @@ there is recorded in ``segment_tokens``) and the MD5 ``checksum`` of the gzip fi
   ``/v1/apps/{id}/subscriptionGroups``,
   ``/v1/subscriptionGroups/{id}/subscriptions``, ``/v1/subscriptions/{id}/prices`` (price points and
   territories as ``included``), ``/v1/subscriptions/{id}/introductoryOffers`` (P14.28; territories and price
-  points as ``included``; the docs sample has none unless a test adds them), ``/v1/builds?filter[app]=``
-  (pre-release and app store versions as ``included``), ``/v1/apps/{id}/ciProduct`` (404 without Xcode
-  Cloud) and ``/v1/ciProducts/{id}/buildRuns``.
+  points as ``included``; the docs sample has none unless a test adds them; ``None`` answers 404),
+  ``/v1/builds?filter[app]=`` (pre-release and app store versions as ``included``),
+  ``/v1/apps/{id}/ciProduct`` (404 without Xcode Cloud) and ``/v1/ciProducts/{id}/buildRuns``.
   In ``docs_sample()`` MagicWeather has a non-consumable (one manual, two automatic prices) and a monthly
   subscription (three prices, one of them scheduled for later) and three builds, two of them made by Xcode
   Cloud; PocketSky has one build and no product.
@@ -681,9 +681,9 @@ class FakeAppStoreConnectApi:
         if len(parts) == 5 and parts[2] == "subscriptions" and parts[4] == "introductoryOffers":
             sub = next((x for a in team.subscription_groups.values() for g in a for x in g["subscriptions"]
                         if x["id"] == parts[3]), None)  # fmt: skip
-            if sub is None:
-                return missing
-            return self._intro_offers(path, q, sub.get("introductoryOffers", []))
+            if sub is None or ("introductoryOffers" in sub and sub["introductoryOffers"] is None):
+                return missing  # a test sets introductoryOffers to None for a 404 on this call alone
+            return self._intro_offers(path, q, sub.get("introductoryOffers") or [])
         if path == "/v1/builds":
             if "filter[app]" not in q:
                 return _error(400, "PARAMETER_ERROR.REQUIRED", "filter[app] is required.")

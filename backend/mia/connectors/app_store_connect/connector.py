@@ -49,7 +49,7 @@ from contextlib import aclosing, asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, cast
 from urllib.parse import quote, urljoin
 from zoneinfo import ZoneInfo
 
@@ -399,12 +399,27 @@ def _json_object(body: object, where: str) -> Mapping[str, Any]:
     return decoded
 
 
-def _skipped(stream: str, skipped: Sequence[tuple[str, PermissionMissing]], total: int) -> PermissionMissing:
+class _OffersNotFound(RequestRejected):
+    """Apple answered 404 for some of an app's subscriptions' introductory offers (P14.28 check): ``rows``
+    keeps everything else the app's price read found. The snapshot is written ``complete = false`` (it misses
+    offers, so it is never published, V-02) and the stream stops with this request error, never silently."""
+
+    def __init__(self, count: int, rows: list[Row]) -> None:
+        super().__init__(f"the introductory offers of {count} subscription(s) were not found (HTTP 404)", 404)
+        self.rows = rows
+
+
+def _skipped(
+    stream: str, skipped: Sequence[tuple[str, PermissionMissing | _OffersNotFound]], total: int
+) -> PermissionMissing | RequestRejected:
     """The error a per-app stream stops with after reading every app it could: the skipped apps and the
     first reason, optional, so the stream's hold names the role the owner can grant (P11.39) and the
-    connection is never put on ``auth_error`` (P11.60)."""
+    connection is never put on ``auth_error`` (P11.60). A first reason that is a 404 on introductory offers
+    stays a request error (``RequestRejected``) in the same skip text."""
     app_id, first = skipped[0]
     text = skipped_text(stream, [a for a, _ in skipped], total, app_id, str(first))
+    if isinstance(first, _OffersNotFound):
+        return RequestRejected(text, first.status)
     return PermissionMissing(text, permission=first.permission, optional=True)
 
 
@@ -575,7 +590,7 @@ class AppStoreConnectConnector:
         *,
         apps: Sequence[str] | None = None,
         bound: Sequence[str] | None = None,
-    ) -> tuple[list[T], PermissionMissing | None]:
+    ) -> tuple[list[T], PermissionMissing | RequestRejected | None]:
         """``read`` of every app of the team, or of ``apps`` (P11.60: per-app isolation, as Google Play since
         P11.40).
 
@@ -585,12 +600,16 @@ class AppStoreConnectConnector:
 
         P14.04: with ``bound`` (a snapshot of the scheduler's pull: the apps bound to a project), an app bound
         to no project whose read fails is left out and named once in the log; the snapshot stays complete and
-        the stream is never held for it."""
+        the stream is never held for it.
+
+        P14.28 check: an app whose price read met a 404 on some introductory offers (``_OffersNotFound``)
+        keeps its other rows and stops the stream like a skipped app (the snapshot is incomplete)."""
         app_ids = list(apps) if apps is not None else await self._team_app_ids(client, self._tokens_for(None))
         mine = None if bound is None else set(bound)
         out: list[T] = []
-        skipped: list[tuple[str, PermissionMissing]] = []
-        left_out: list[tuple[str, PermissionMissing]] = []
+        skipped: list[tuple[str, PermissionMissing | _OffersNotFound]] = []
+        left_out: list[tuple[str, PermissionMissing | _OffersNotFound]] = []
+        partial = 0
         for app_id in app_ids:
             try:
                 out += await read(app_id)
@@ -598,7 +617,14 @@ class AppStoreConnectConnector:
                 if not exc.optional:
                     raise
                 (left_out if mine is not None and app_id not in mine else skipped).append((app_id, exc))
-        if app_ids and len(skipped) + len(left_out) == len(app_ids):
+            except _OffersNotFound as exc:
+                if mine is not None and app_id not in mine:
+                    left_out.append((app_id, exc))
+                else:
+                    out += cast("list[T]", exc.rows)
+                    skipped.append((app_id, exc))
+                    partial += 1
+        if app_ids and len(skipped) - partial + len(left_out) == len(app_ids):
             raise _skipped(stream, skipped + left_out, len(app_ids))
         if left_out:
             log.warning(
@@ -1040,11 +1066,22 @@ class AppStoreConnectConnector:
             "fields[subscriptionPricePoints]": "customerPrice,proceeds",
             "fields[territories]": "currency",
         }
+        not_found = 0
         for sub_id, product in sorted(set(subscriptions)):
             # introductory offers (P14.28): free trials, pay-as-you-go and pay-up-front, one call a day each
             path = f"/subscriptions/{quote(sub_id, safe='')}/introductoryOffers"
-            async for page in self._pages(client, tokens, path, offer_params, ROLE_APP_MANAGER):
-                rows += intro_offer_rows(page, app_id=app_id, product_id=product)
+            offers: list[Row] = []
+            try:
+                async for page in self._pages(client, tokens, path, offer_params, ROLE_APP_MANAGER):
+                    offers += intro_offer_rows(page, app_id=app_id, product_id=product)
+            except RequestRejected as exc:
+                if exc.status != 404:
+                    raise
+                not_found += 1  # the other subscriptions are still read; the stream stops after the app
+                continue
+            rows += offers
+        if not_found:
+            raise _OffersNotFound(not_found, rows)
         return rows
 
     async def _xcode_cloud_commits(
@@ -1184,7 +1221,7 @@ class AppStoreConnectConnector:
         stream: str,
         schema: pa.Schema,
         rows: list[Row],
-        skipped: PermissionMissing | None = None,
+        skipped: PermissionMissing | RequestRejected | None = None,
     ) -> PullRecord:
         """One full snapshot of the team. A snapshot that skipped an app (``skipped``, P11.60) is written
         ``complete = false``: kept in the lake but never published, because the app's absence would read as

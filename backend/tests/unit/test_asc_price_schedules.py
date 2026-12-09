@@ -19,6 +19,8 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import duckdb
+import pyarrow.parquet as pq
+import pytest
 
 from mia.connectors.app_store_connect import AppStoreConnectConnector
 from mia.connectors.app_store_connect.config import AUTO_RENEWABLE, intro_offer_rows
@@ -32,7 +34,9 @@ from mia.connectors.app_store_connect.fake import (
     intro_offer,
     price,
 )
-from mia.connectors.base import make_client
+from mia.connectors.base import RequestRejected, make_client
+from mia.connectors.base.errors import REQUEST_REJECTED, error_kind
+from mia.lake.manifest import LakeIndex
 from mia.lake.writer import LakeWriter
 from mia.state.projects import Binding, Connection, Project, ProjectSnapshot
 from mia.warehouse.catalog import catalog_dir, load_catalog
@@ -177,3 +181,50 @@ def test_promotional_offers_are_declared_unavailable() -> None:
     assert all(word in promo["reason"] for word in ("promotional offers", "offer codes", "win-back"))
     pitfalls = " ".join(load_catalog(catalog_dir())["hist.product_prices"].pitfalls)
     assert "introductory offers only" in pitfalls
+
+
+async def test_every_page_of_introductory_offers_is_read(tmp_path: Path) -> None:
+    """Check fix: the offers follow ``links.next`` (201 offers, a page holds 200)."""
+    team = team_with_offers()
+    sub = team.subscription_groups[MAGIC_WEATHER][0]["subscriptions"][1]
+    sub["introductoryOffers"] = [
+        intro_offer(f"io-{n:03d}", f"T{n:02d}", "FREE_TRIAL", "ONE_WEEK", 1, currency="USD")
+        for n in range(201)
+    ]
+    connector, api, client = setup(team)
+    await connector.pull_price_schedules_to_lake(client, LakeWriter(tmp_path / "lake", clock=Clock()))
+    calls = [u for u in api.seen if urlsplit(u).path == "/v1/subscriptions/sub-1/introductoryOffers"]
+    assert len(calls) == 2
+    assert "cursor=200" in calls[1]
+    with build(tmp_path) as conn:
+        assert conn.execute(
+            "SELECT count(DISTINCT offer_id), count(DISTINCT country) FROM hist.product_prices "
+            "WHERE product_id = 'mw_premium_yearly' AND offer_id IS NOT NULL"
+        ).fetchone() == (201, 201)
+
+
+async def test_a_404_on_one_subscriptions_offers_keeps_the_rest_and_stops_the_stream(tmp_path: Path) -> None:
+    """Check fix: a 404 on one subscription's introductoryOffers no longer drops the whole snapshot. The other
+    subscriptions' prices and offers are written (``complete = false``: a snapshot missing offers is never
+    published, V-02) and the stream stops with a request error that names the app in the shared skip text."""
+    team = team_with_offers()
+    subs = team.subscription_groups[MAGIC_WEATHER][0]["subscriptions"]
+    subs[0]["introductoryOffers"] = [intro_offer("io-monthly", "USA", "FREE_TRIAL", "THREE_DAYS", 1,
+                                                 currency="USD")]  # fmt: skip
+    subs[1]["introductoryOffers"] = None  # 404
+    connector, _, client = setup(team)
+    lake = tmp_path / "lake"
+    with pytest.raises(RequestRejected) as caught:
+        await connector.pull_price_schedules_to_lake(client, LakeWriter(lake, clock=Clock()))
+    assert error_kind(caught.value) == REQUEST_REJECTED
+    assert caught.value.status == 404
+    assert f"1 of 2 app(s) skipped ({MAGIC_WEATHER})" in str(caught.value)
+    assert "introductory offers" in str(caught.value)
+    [record] = [r for r in LakeIndex.read(lake).pulls if r.stream == "price_schedules"]
+    assert not record.complete
+    rows = pq.read_table(lake / record.files[0].path).to_pylist()
+    assert {r["offer_id"] for r in rows if r["offer_id"]} == {"io-monthly"}
+    assert {r["product_id"] for r in rows if r["offer_id"] is None} >= {
+        "mw_premium_monthly",
+        "mw_premium_yearly",
+    }
