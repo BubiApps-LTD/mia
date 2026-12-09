@@ -152,7 +152,9 @@ def test_public_url_is_https_only_and_feeds_the_mcp_allowlist(client: TestClient
 
 def test_backups_keep_count_and_the_local_backup_list(client: TestClient, data_dir: Path) -> None:
     folder = data_dir / "backups"
-    folder.mkdir()
+    # P14.29: the service start creates the data folder layout, so the backups folder is already there.
+    assert folder.is_dir()
+    assert [p.name for p in folder.iterdir()] == []
     (folder / "mia-2026-10-29.tar").write_bytes(b"x" * 10)
     (folder / "mia-2026-10-30.tar").write_bytes(b"y" * 20)
     os.utime(folder / "mia-2026-10-29.tar", (1_793_000_000, 1_793_000_000))
