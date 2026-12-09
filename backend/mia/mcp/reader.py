@@ -1553,8 +1553,11 @@ class ReadService:
                 entry["health"] = NOT_SCHEDULED
         self._fold_builtin(snapshot, streams)
         self._connection_states(snapshot, streams)
+        filter_warnings: list[str] = []
         if source is not None:
             streams = {k: e for k, e in streams.items() if source in (e["source"], e["connection_id"])}
+            if not streams:
+                filter_warnings = self._source_filter_warning(snapshot, connection_ids, project_id, source)
         rows: list[dict[str, Any]] = [streams[k] for k in sorted(streams, key=_status_order)]
         tracked: list[dict[str, Any]] | None = None
         if job_ids is not None:
@@ -1618,8 +1621,33 @@ class ReadService:
                 self._binding_waits(snapshot, connection_ids, state),
             )
             + self._builtin_warnings(snapshot, meta, self._clock())
-            + self._publish_warnings(generation),
+            + self._publish_warnings(generation)
+            + filter_warnings,
         }
+
+    @staticmethod
+    def _source_filter_warning(
+        snapshot: ProjectSnapshot, connection_ids: set[str] | None, project_id: str | None, source: str
+    ) -> list[str]:
+        """P15.08: a ``source`` filter that matches no connection of the scope says so and names the scope's
+        own connectors, so 'not bound', a typo and 'never synced' differ. It never says whether another
+        project or an unbound connection of that connector exists (U-09: no foreign ID, status or time)."""
+        in_scope = [
+            c for c in snapshot.connections if connection_ids is None or c.connection_id in connection_ids
+        ]
+        if any(source in (c.source, c.connection_id) for c in in_scope):
+            return []
+        connectors = ", ".join(sorted({c.source for c in in_scope})) or "none"
+        if project_id is None:
+            return [
+                f"no connection of '{source}' exists; the connectors in this scope are: {connectors}; "
+                "a connector appears here once one of its connections is added"
+            ]
+        return [
+            f"no connection of '{source}' is used by project {project_id}; this project's connectors are: "
+            f"{connectors}; a connection must be bound to the project (panel or project_overview) before its "
+            "streams appear here"
+        ]
 
     # --- sync_status: requested jobs and stream progress (P11.47) ------------------------------------------
 

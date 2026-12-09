@@ -400,3 +400,30 @@ def test_gap_fill_failure_is_visible(engine: Engine) -> None:
     cleared = row()
     assert cleared["history_last_error"] is None
     assert cleared["history_error_kind"] is None
+
+
+def test_a_source_filter_with_no_connection_in_scope_says_why(engine: Engine) -> None:
+    """P15.08: a ``source`` that matches no connection of the scope keeps ``streams == []`` and says why in
+    one warning naming the scope's own connectors, never a foreign or unbound connection (U-09)."""
+    ProjectStore(engine).add_connection("conn-gads", source="google_ads", level="account", display_name="GA")
+    record_lake_account(engine, "conn-gads", "google_ads", "cust_1")
+    reader = _reader(engine, Clock())
+    for source in ("google_ads", "meta_adz"):
+        result = reader.sync_status(CALLER_A, "prj-a", source=source)
+        assert result["streams"] == []
+        [warning] = [w for w in result["warnings"] if "no connection of" in w]
+        assert f"no connection of '{source}' is used by project prj-a" in warning
+        assert "meta_ads" in warning
+        text = repr(result)
+        assert "conn-gads" not in text
+        assert "conn-meta-b" not in text
+    # a filter that matches a connection of the project gives no such warning
+    matched = reader.sync_status(CALLER_A, "prj-a", source="meta_ads")
+    assert not [w for w in matched["warnings"] if "no connection of" in w]
+    # portfolio scope with an unknown connector: the same warning without the project part
+    everything = Caller("tok_all", ("read",), None)
+    portfolio = reader.sync_status(everything, "portfolio", source="meta_adz")
+    assert portfolio["streams"] == []
+    [warning] = [w for w in portfolio["warnings"] if "no connection of" in w]
+    assert "no connection of 'meta_adz'" in warning
+    assert "project" not in warning.split(";")[0]
