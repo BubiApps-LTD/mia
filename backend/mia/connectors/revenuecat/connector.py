@@ -665,6 +665,7 @@ CAPABILITIES: Final[Sequence[Mapping[str, str]]] = (
     {
         "question_type": "subscription_state",
         "status": "available",
+        "fed_by": "subscriptions",
         "reason": (
             "core.subscriptions holds every subscription RevenueCat reports per customer (status, store, "
             "product, period, auto-renewal, environment) as of the nightly customers scan: up to about one "
@@ -716,6 +717,7 @@ CAPABILITIES: Final[Sequence[Mapping[str, str]]] = (
     {
         "question_type": "subscription_lifecycle_events",
         "status": "available",
+        "fed_by": "customer_events",
         "reason": (
             "core.revenue_events holds each customer's RevenueCat event history from the nightly REST read "
             "(observation_source rest; RevenueCat's own event type kept in raw_event_type), up to about one "
@@ -725,7 +727,8 @@ CAPABILITIES: Final[Sequence[Mapping[str, str]]] = (
     },
 )
 """What RevenueCat answers on this install (``meta.capabilities``, P14.14); the transaction entries follow the
-connection's export configuration (basis ``configuration``)."""
+connection's export configuration (basis ``configuration``); the subscription and lifecycle entries wait for
+a complete pull of the stream that fills their table (``fed_by``, basis ``pull_state``, P15.10)."""
 
 
 class RevenueCatConnector:

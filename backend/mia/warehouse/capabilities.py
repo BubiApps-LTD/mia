@@ -24,6 +24,13 @@ declared entry (``CAPABILITIES`` on the connector class) placed on the projects 
   ``sync_status.will_not_sync`` and this table give one answer. A plannable stream keeps the entry's status
   and reason; otherwise the row has ``unmet_status`` (default ``unavailable``) and the hook's reason. Both
   rows have ``basis`` ``configuration``. Unknown field names (saved before P11.52) keep the entry's status.
+- **Pull state (P15.10):** an entry with a ``fed_by`` key (a stream of its connector) answers from a table
+  that stream fills. Until ``meta.pulls`` holds a complete pull of that stream for one of the connection's
+  own lake accounts (a binding's selector value, or a part of it; another project's account never counts,
+  U-09) the row is ``unavailable`` with a 'not pulled yet' reason pointing to ``sync_status``; after it the
+  entry's status applies. Both rows have ``basis`` ``pull_state``. A complete pull with zero rows counts as
+  fed (the read ran; the table is truthfully empty). An unmet ``requires`` comes first (basis
+  ``configuration``): such a stream is never pulled. Only pull metadata is read, never a value (U-01).
 - **Project scope:** every row carries ``project_id``, so the sandbox filters it by project (U-09).
 
 Written from Python on every warehouse build, also with no project, so a rebuild yields the same rows (T-04).
@@ -38,6 +45,7 @@ from typing import Final
 import duckdb
 
 from mia.connectors.base.plannable import ConnectionFacts, not_plannable
+from mia.lake.accounts import account_family
 from mia.state.projects import PLATFORMS, ProjectSnapshot
 from mia.warehouse.builder import ALL, Partitions
 
@@ -47,10 +55,12 @@ STATUSES: Final = ("available", "restricted", "observed", "vendor_modeled", "una
 BASIS_CONNECTION: Final = "connection"
 BASIS_PLAN: Final = "plan_detection"
 BASIS_CONFIGURATION: Final = "configuration"
+BASIS_PULL_STATE: Final = "pull_state"
 PLAN_ACCESS_STREAM: Final = "plan_access"
 ACCESS_AVAILABLE: Final = "available"
 
 _QUESTION: Final = re.compile(r"[a-z][a-z0-9_]{0,63}")
+_TABLE: Final = re.compile(r"\bcore\.[a-z][a-z0-9_]*")
 _KEYS: Final = frozenset(
     {
         "question_type",
@@ -63,6 +73,7 @@ _KEYS: Final = frozenset(
         "plan",
         "requires",
         "unmet_status",
+        "fed_by",
     }
 )
 _REQUIRED: Final = frozenset({"question_type", "status", "reason", "evidence"})
@@ -94,6 +105,10 @@ class Capability:
     """A stream of the connector that must be plannable for the connection (basis ``configuration``)."""
     unmet_status: str = "unavailable"
     """The row's status when ``requires`` is not plannable."""
+    fed_by: str | None = None
+    """The stream that fills the answering table: unavailable until it has a complete pull."""
+    table: str | None = None
+    """The answering table named first in ``reason`` (``core.<name>``), for the 'not pulled yet' reason."""
 
 
 def parse_entry(source: str, entry: Mapping[str, str]) -> Capability:
@@ -124,6 +139,11 @@ def parse_entry(source: str, entry: Mapping[str, str]) -> Capability:
         raise CapabilityError(f"{where}: unmet_status must be one of {', '.join(STATUSES)}")
     if requires is not None and "plan" in entry:
         raise CapabilityError(f"{where}: an entry depends on a plan or on the configuration, not both")
+    fed_by = entry.get("fed_by")
+    if fed_by is not None and not _QUESTION.fullmatch(fed_by):
+        raise CapabilityError(f"{where}: fed_by must name a stream of the connector")
+    if fed_by is not None and "plan" in entry:
+        raise CapabilityError(f"{where}: an entry fed_by a stream cannot also depend on a plan")
     effective: date | None = None
     if "effective_date" in entry:
         try:
@@ -142,6 +162,8 @@ def parse_entry(source: str, entry: Mapping[str, str]) -> Capability:
         plan=entry.get("plan"),
         requires=requires,
         unmet_status=unmet,
+        fed_by=fed_by,
+        table=(m.group(0) if (m := _TABLE.search(entry["reason"])) else None),
     )
 
 
@@ -174,10 +196,14 @@ def capability_rows(
     declared: Mapping[str, Sequence[Capability]],
     plans: Mapping[str, Iterable[str]] | None = None,
     connectors: Mapping[str, object] | None = None,
+    fed: Mapping[str, Iterable[str]] | None = None,
 ) -> list[Row]:
     """The rows of ``meta.capabilities`` for ``snapshot``, sorted (deterministic, T-04).
 
-    ``connectors`` (source id → connector) answer the ``requires`` entries; by default the shipped ones."""
+    ``connectors`` (source id → connector) answer the ``requires`` entries; by default the shipped ones.
+    ``fed`` (connection id → streams with a complete pull, ``fed_streams``) answers the ``fed_by`` entries;
+    a connection missing from it has no such pull yet."""
+    filled = {cid: frozenset(streams) for cid, streams in (fed or {}).items()}
     detected = {cid: frozenset(labels) for cid, labels in (plans or {}).items()}
     if connectors is None and any(c.requires for caps in declared.values() for c in caps):
         from mia.connectors.registry import CONNECTORS  # the connectors load lazily
@@ -211,6 +237,7 @@ def capability_rows(
                 ]
                 status, reason = cap.status, cap.reason
                 basis = BASIS_PLAN if cap.plan is not None else BASIS_CONNECTION
+                unmet: str | None = None
                 if cap.requires is not None:
                     basis = BASIS_CONFIGURATION
                     facts = ConnectionFacts(
@@ -219,6 +246,10 @@ def capability_rows(
                     unmet = not_plannable((connectors or {}).get(connection.source), cap.requires, facts)
                     if unmet is not None:
                         status, reason = cap.unmet_status, unmet
+                if cap.fed_by is not None and unmet is None:  # an unmet requires is never pulled
+                    basis = BASIS_PULL_STATE
+                    if cap.fed_by not in filled.get(cid, frozenset()):
+                        status, reason = "unavailable", _not_pulled(connection.source, cap)
                 for platform in platforms:
                     rows.add(
                         (
@@ -238,6 +269,38 @@ def capability_rows(
                         )
                     )
     return sorted(rows, key=lambda r: tuple("" if v is None else str(v) for v in r))
+
+
+def _not_pulled(source: str, cap: Capability) -> str:
+    table = cap.table or "its table"
+    return (
+        f"no complete pull of {source}/{cap.fed_by} yet, so {table} is empty: it fills on the stream's next "
+        "successful run (see sync_status)"
+    )
+
+
+def fed_streams(conn: duckdb.DuckDBPyConnection, snapshot: ProjectSnapshot) -> dict[str, frozenset[str]]:
+    """Connection id → the streams with at least one complete ``meta.pulls`` row of its own lake accounts.
+
+    An account is the connection's when a binding of it names the account (or the account is a part of
+    that one, ``account_family``); another connection's account, even of the same source, never counts
+    (U-09). Without ``meta.pulls`` (a build that has none) nothing is fed."""
+    present = conn.execute(
+        "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'meta' AND table_name = 'pulls'"
+    ).fetchone()
+    if not present or not present[0]:
+        return {}
+    owners: dict[tuple[str, str], set[str]] = {}
+    for b in snapshot.bindings:
+        owners.setdefault((b.source, b.selector_value), set()).add(b.connection_id)
+    out: dict[str, set[str]] = {}
+    for source, stream, account in conn.execute(
+        "SELECT DISTINCT source, stream, account_id FROM meta.pulls WHERE complete ORDER BY ALL"
+    ).fetchall():
+        for family in account_family(str(account)):
+            for cid in owners.get((str(source), family), ()):
+                out.setdefault(cid, set()).add(str(stream))
+    return {cid: frozenset(streams) for cid, streams in out.items()}
 
 
 def detected_plans(conn: duckdb.DuckDBPyConnection, snapshot: ProjectSnapshot) -> dict[str, set[str]]:
@@ -278,7 +341,12 @@ def publish_capabilities(
     snapshot = snapshot or ProjectSnapshot()
     if plans is None:
         plans = detected_plans(conn, snapshot)
-    rows = capability_rows(snapshot, declared_capabilities() if declared is None else declared, plans)
+    rows = capability_rows(
+        snapshot,
+        declared_capabilities() if declared is None else declared,
+        plans,
+        fed=fed_streams(conn, snapshot),
+    )
     conn.execute("BEGIN TRANSACTION")
     try:
         conn.execute("CREATE SCHEMA IF NOT EXISTS meta")
