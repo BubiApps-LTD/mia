@@ -1,0 +1,25 @@
+# ADR-0052: Agent memory writes are direct and labelled; confirmed text changes only by review
+
+> Last updated: 2026-12-09 — P18 plan · Status: Proposed (owner decision [P18.01](../../product/project-memory-tasks.md#p1801), M40)
+
+## Context
+An agent that learns something must put it where the next conversation finds it. Who decides that a fact is worth keeping, and when it takes effect, decides both usefulness and the risk of memory poisoning: OWASP's Agentic Top 10 (ASI06) and Anthropic's managed-agent memory guidance warn that an injection read in one session can be written to memory and replayed as trusted context later; Cisco reported such a chain against Claude Code auto memory in 2026. ChatGPT and Claude Code save memories directly and let the user review them; Mem0 and Basic Memory capture with no human step; the owner's own brain routes candidates through an inbox that a daily curator routine filters (about half are refused). MIA has no curator routine; the owner is the only reviewer, and the owner asked that agents learn without chores.
+
+## Decision
+Recommended, pending the owner's answer:
+- An agent with the `memory` scope writes **directly** when it creates a note, edits, archives or reverts a note no person has confirmed, or appends to the runlog. Each write is a revision with its author, client, reason and at least one non-note source; agent text no person has confirmed carries `unconfirmed` wherever it is shown; any change can be reverted.
+- A change of any kind (edit, archive, revert) to an **owner-confirmed** note, any change to `decisions` or `conventions`, and every deletion of an archived note, is stored as a **proposal** that agents do not see until the owner approves it in the panel; the tool answers `pending_review`.
+- A per-project setting **Review every agent write** (off by default) turns every agent write into a proposal. The routing is one constant (`REVIEW_POLICY`: `confirmed_only`, `every_write`, `none`), so the build does not wait for this decision.
+- Confirming, approving proposals and the setting are panel-only; an approval asked for inside a chat is never an approval (a delayed-tool-invocation attack can script that question).
+
+## Alternatives
+- **Inbox for every write:** strongest against poisoning, but the memory only fills if the owner keeps emptying a queue; kept as the per-project setting.
+- **Direct for everything with a `changed since confirmed` label:** simplest, but lets one poisoned conversation rewrite what the owner confirmed.
+- **No label:** agents and owner cannot tell a stated fact from an agent's inference.
+
+## Consequences
+- The filter happens before the write: the rules page, the instructions, screening, budgets, the source rule and the duplicate check do the curation a curator would do.
+- The panel needs a review queue (P19.04) even in direct mode, for confirmations, proposals and stale facts.
+
+## Enforcement
+`backend/tests/unit/test_mcp_memory_write.py` (direct, confirmed-note proposal, delete and review mode), `backend/tests/unit/test_panel_memory_api.py` (confirm and approve are panel-only), P16 `mcp:parity` exemptions list.
