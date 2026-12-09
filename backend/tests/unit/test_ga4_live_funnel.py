@@ -431,17 +431,52 @@ class SlowGa4:
         return await self.api(request)
 
 
-async def test_the_call_returns_within_its_budget_including_the_pull(site: Site) -> None:
+class LoopClock:
+    """Moves the running loop's clock forward: a fake step "takes" budget time without a real sleep.
+
+    The call's budget, the pull's ``timeout_at`` and the publish wait all read ``loop.time()``, so a step that
+    advances this clock uses up exactly that much of the budget, whatever the host's load."""
+
+    def __init__(self, loop: asyncio.AbstractEventLoop, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.loop, self.offset = loop, 0.0
+        real = loop.time
+        monkeypatch.setattr(loop, "time", lambda: real() + self.offset)
+
+    def advance(self, seconds: float) -> None:
+        self.offset += seconds
+        self.loop.call_soon_threadsafe(lambda: None)  # wake the loop so a timer now due fires
+
+
+class TimedGa4:
+    """The fake GA4 whose Data API request takes ``seconds`` of the loop clock."""
+
+    def __init__(self, api: FakeGa4Api, clock: LoopClock, seconds: float) -> None:
+        self.api, self.clock, self.seconds = api, clock, seconds
+
+    async def __call__(self, request: Any) -> Any:
+        if "analyticsdata" in str(request.url):
+            self.clock.advance(self.seconds)
+        return await self.api(request)
+
+
+async def test_the_call_returns_within_its_budget_including_the_pull(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
     # P14.24 regression: the publish wait started only after the pull, so a call took pull + wait and a
-    # client with the 60 s default timeout gave up before it got the handle
+    # client with the 60 s default timeout gave up before it got the handle. The GA4 request takes 20 s of a
+    # 30 s budget and the held publish the other 10 s, both on the loop clock: a call that gives the publish
+    # only what is left returns at once, one that waits a full budget after the pull blocks 20 s more.
+    budget, pull, slack = 30.0, 20.0, 10.0
+    loop = asyncio.get_running_loop()
+    clock = LoopClock(loop, monkeypatch)
     release = threading.Event()
 
     def never_publishes(engine: Engine) -> int:
-        release.wait(30)
+        clock.advance(budget - pull)
+        release.wait(60)
         return 0
 
-    service = site.service(never_publishes, wait=1.0, transport=SlowGa4(site.api, 0.6))
-    loop = asyncio.get_running_loop()
+    service = site.service(never_publishes, wait=budget, transport=TimedGa4(site.api, clock, pull))
     began = loop.time()
     try:
         with pytest.raises(PublishPendingError):
@@ -449,7 +484,8 @@ async def test_the_call_returns_within_its_budget_including_the_pull(site: Site)
         elapsed = loop.time() - began
     finally:
         release.set()
-    assert elapsed < 1.2
+    # the budget plus the host's real overhead (slack); a wait past the budget adds the 20 s the pull took
+    assert elapsed < budget + slack
 
 
 async def test_a_ga4_request_past_the_budget_is_refused_and_records_nothing(site: Site) -> None:
