@@ -397,7 +397,52 @@ async function walkReadiness(page: Page, fake: Fake, p: string): Promise<void> {
     await visit(page, `${p}/sources`, `readiness-${readiness}-project-sources`);
     await visit(page, `${p}/overview`, `readiness-${readiness}-project-overview`);
   }
+  // P15.06: one open sync error in the red section, two resolved ones folded below it, then unfolded
+  fake.errors = syncErrors(CLOCK);
+  await visit(page, `/connections/${rc.connection_id}`, "sync-errors-open-and-resolved");
+  await page.getByRole("button", { name: /^Resolved sync errors \(\d+\)$/ }).click();
+  await shoot(page, "sync-errors-resolved-unfolded", "page", {
+    ready: page.getByRole("list", { name: "Resolved sync errors" }),
+  });
+  fake.errors = null;
   fake.readiness = null;
+}
+
+/** P15.06: an open missing-day refill error and two errors a later success or test resolved. */
+function syncErrors(clock: Date) {
+  const at = (minutes: number) => new Date(clock.getTime() - minutes * 60_000).toISOString();
+  return [
+    {
+      stream: "customers",
+      kind: "gap_fill",
+      window_start: "2026-11-01",
+      window_end: "2026-11-01",
+      failed_at: at(30),
+      error: "500 internal error",
+      error_kind: "pull",
+      resolved_at: null,
+    },
+    {
+      stream: "subscriptions",
+      kind: "pull",
+      window_start: null,
+      window_end: null,
+      failed_at: at(180),
+      error: "401 token rejected",
+      error_kind: "auth",
+      resolved_at: at(120),
+    },
+    {
+      stream: "customers",
+      kind: "pull",
+      window_start: null,
+      window_end: null,
+      failed_at: at(300),
+      error: "503 try later",
+      error_kind: "pull",
+      resolved_at: at(240),
+    },
+  ];
 }
 
 async function walkPages(page: Page, fake: Fake): Promise<void> {

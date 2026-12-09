@@ -870,7 +870,78 @@ describe("connections", () => {
       "href",
       "#connection-credential",
     );
-    expect(screen.getByLabelText("Status summary")).toHaveTextContent("1 recent error");
+    // P15.06: the summary counts open errors only (requirement changed from "1 recent error")
+    expect(screen.getByLabelText("Status summary")).toHaveTextContent("1 open error");
+  });
+
+  it("lists open sync errors first and folds resolved ones with a badge and time (P15)", async () => {
+    const server = new FakeConnections();
+    server.credential = { token: "x" };
+    server.status = "active";
+    server.errors = [
+      {
+        stream: "insights_daily",
+        kind: "gap_fill",
+        window_start: "2026-06-09",
+        window_end: "2026-06-09",
+        failed_at: "2026-12-09T00:30:00Z",
+        error: "500 report not ready",
+        error_kind: "pull",
+        resolved_at: null,
+      },
+      {
+        stream: "campaigns",
+        kind: "pull",
+        window_start: null,
+        window_end: null,
+        failed_at: "2026-12-09T00:24:00Z",
+        error: "401 token rejected",
+        error_kind: "auth",
+        resolved_at: "2026-12-09T01:24:00Z",
+      },
+      {
+        stream: "insights_daily",
+        kind: "pull",
+        window_start: null,
+        window_end: null,
+        failed_at: "2026-12-08T22:00:00Z",
+        error: "503 try later",
+        error_kind: "pull",
+        resolved_at: "2026-12-08T23:00:00Z",
+      },
+    ];
+    const view = renderPanel(server, "/connections/conn-ex");
+    await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
+    const open = screen.getByRole("list", { name: "Sync errors" });
+    expect(within(open).getAllByRole("listitem")).toHaveLength(1);
+    expect(open).toHaveTextContent("500 report not ready");
+    expect(open).not.toHaveTextContent("401 token rejected");
+    expect(screen.queryByRole("link", { name: "Replace key" })).toBeNull();
+    expect(screen.getByLabelText("Status summary")).toHaveTextContent("1 open error");
+    const trigger = screen.getByRole("button", { name: "Resolved sync errors (2)" });
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("list", { name: "Resolved sync errors" })).toBeNull();
+    fireEvent.click(trigger);
+    const resolved = await screen.findByRole("list", { name: "Resolved sync errors" });
+    const rows = within(resolved).getAllByRole("listitem");
+    expect(rows).toHaveLength(2);
+    for (const row of rows) {
+      expect(row).toHaveTextContent("Resolved");
+      expect(row.querySelectorAll("time")).toHaveLength(2);
+    }
+    expect(rows[0]).toHaveTextContent("401 token rejected");
+    await expectAccessible();
+    view.unmount();
+
+    // only resolved errors: no red section, the summary says nothing is open
+    server.errors = server.errors.slice(1);
+    renderPanel(server, "/connections/conn-ex");
+    await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
+    expect(screen.queryByRole("list", { name: "Sync errors" })).toBeNull();
+    expect(screen.queryByRole("heading", { level: 2, name: "Sync errors" })).toBeNull();
+    expect(screen.getByLabelText("Status summary")).toHaveTextContent("No open sync errors");
+    expect(screen.getByRole("button", { name: "Resolved sync errors (2)" })).toBeInTheDocument();
+    await expectAccessible();
   });
 
   it("summarizes the key, last and next sync and says when there is no sync error", async () => {

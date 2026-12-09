@@ -71,6 +71,9 @@ describe("screen capture harness", () => {
     // the readiness states under the faked scheduler clock
     expect(spec).toContain('["queued", "running", "available"] as const');
     expect(spec).toContain("await page.clock.setFixedTime(CLOCK);");
+    // P15.06: the sync errors section with an open error and the resolved ones unfolded
+    expect(spec).toContain('"sync-errors-open-and-resolved"');
+    expect(spec).toContain('"sync-errors-resolved-unfolded"');
     // the demo path on its own instance
     expect(spec).toContain('const DEMO_URL = "http://127.0.0.1:4176";');
     expect(spec).toContain('"Try with demo data"');
