@@ -24,6 +24,8 @@ pitfalls:
     always: true
   - text: Events overlap with core.transactions (the export events are built from the same rows); they are not summed together.
     always: true
+  - text: "RevenueCat rows with observation_source rest come from each customer's last complete read. Above a 6-hour estimate the nightly scan is bounded and reads only part of the customers each night, so a large project needs several nights before every customer was read once; until then these rows hold partial revenue. raw.revenuecat__customers shows the coverage: a customer of the newest customers pull with no pull where details_read is true has not been read yet. Say the revenue is partial and never estimate the rest; webhook and export events are not bounded."
+    always: true
   - text: A refund is a separate event, often weeks or months after the purchase.
     always: true
   - text: Amounts are in the purchase currency; currencies differ by country and MIA converts nothing.

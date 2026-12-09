@@ -54,3 +54,15 @@ def test_products_document_test_store(catalog: dict[str, Dataset]) -> None:
     assert "test_store" in _column(catalog, "core.products", "store")
     for table in ("core.products", "hist.offerings", "core.subscriptions"):
         assert any("store <> 'test_store'" in p for p in catalog[table].pitfalls), table
+
+
+@pytest.mark.parametrize("table", ["core.transactions", "core.revenue_events"])
+def test_rest_revenue_names_the_bounded_scan_coverage(catalog: dict[str, Dataset], table: str) -> None:
+    """P14 review r1: until every customer of a bounded REST scan was read once, the REST rows hold only part
+    of the revenue. An always pitfall says so and names where the agent sees the coverage (details_read)."""
+    found = [
+        p for p in catalog[table].pitfalls
+        if "details_read" in p and "raw.revenuecat__customers" in p and "partial" in p
+    ]  # fmt: skip
+    assert found, table
+    assert catalog[table].tags_of(found[0]) == ("*",), "the coverage note is table-wide (always)"

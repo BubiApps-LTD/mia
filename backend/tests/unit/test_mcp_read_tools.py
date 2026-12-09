@@ -52,7 +52,7 @@ from mia.mcp.tools import forbidden_tool_names, tool_names
 from mia.state import open_state, state_path
 from mia.state.generations import PUBLISHED_DIR, GenerationStore, generation_file
 from mia.state.projects import ProjectStore
-from mia.supervisor import QueryError, QueryResult
+from mia.supervisor import QueryError, QueryResult, QueryTimeout
 from mia.warehouse import catalog_dir, load_catalog, load_models, rebuild_warehouse
 from mia.warehouse.graph import models_dir
 
@@ -699,6 +699,53 @@ def test_unbuilt_cataloged_table_is_named_with_its_reason(tmp_path: Path) -> Non
 
         with pytest.raises(ReadError, match="does not exist"):
             reader.sql_query(caller, "prj-solo", "SELECT * FROM core.no_such_table")
+    finally:
+        engine.dispose()
+
+
+class _FailingProbes(_FileWorker):
+    """A worker whose first ``fail`` has_rows probes time out (the query worker under load)."""
+
+    def __init__(self, path: Path, fail: int) -> None:
+        super().__init__(path)
+        self.fail = fail
+
+    def query(self, sql: str, *, max_rows: int = 10_000, **kw: Any) -> QueryResult:
+        if self.fail > 0 and "LIMIT 1" in sql:
+            self.fail -= 1
+            raise QueryTimeout("QueryTimeout", "query worker timed out")
+        return super().query(sql, max_rows=max_rows, **kw)
+
+
+def test_a_failed_has_rows_probe_is_not_cached_for_the_generation(tmp_path: Path) -> None:
+    """P14 review r1: a has_rows probe that fails (a query worker timeout on a loaded host) answers null
+    once; the next catalog_list in the same generation and scope probes again and gets the real answer."""
+    engine = open_state(state_path(tmp_path))
+    try:
+        store = ProjectStore(engine)
+        store.create_project("Solo", project_id="prj-solo")
+        (tmp_path / "lake").mkdir()
+        target = tmp_path / "mia.duckdb"
+        rebuild_warehouse(
+            tmp_path / "lake", target, load_models(models_dir()), load_catalog(catalog_dir()),
+            store.snapshot(), declared={},
+        )  # fmt: skip
+        published = tmp_path / PUBLISHED_DIR / generation_file(1)
+        published.parent.mkdir(exist_ok=True)
+        shutil.copyfile(target, published)
+        GenerationStore(engine).record_and_switch(1, published.stat().st_size)
+        worker = _FailingProbes(published, fail=10_000)
+        reader = ReadService(lambda: engine, lambda: cast("Worker", worker))
+        caller = Caller("tok_solo", ("read",), ("prj-solo",))
+
+        def flag() -> bool | None:
+            listed = reader.catalog_list(caller, project="prj-solo", include_empty=True)["tables"]
+            flags: dict[str, bool | None] = {t["table"]: t["has_rows"] for t in listed}
+            return flags["core.projects"]
+
+        assert flag() is None  # every probe timed out: not known
+        worker.fail = 0
+        assert flag() is True  # probed again, never the cached failure
     finally:
         engine.dispose()
 

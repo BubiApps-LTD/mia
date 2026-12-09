@@ -1103,7 +1103,8 @@ class ReadService:
         names: Sequence[str],
     ) -> dict[str, bool | None]:  # fmt: skip
         """Whether each relation has a row in ``scope`` (one cheap probe through the compiler, cached per
-        generation, scope, table access and lake accounts); ``None`` when the probe could not answer."""
+        generation, scope, table access and lake accounts); ``None`` when the probe could not answer (never
+        cached: asked again next time)."""
         lake = self._lake_accounts(snapshot, scope)
         key = (
             meta.n,
@@ -1137,7 +1138,9 @@ class ReadService:
         with self._rows_lock:
             for old in [k for k in self._rows if k[0] != meta.n]:
                 del self._rows[old]
-            self._rows[key] = cached
+            # review r1: a probe that failed (None, e.g. a query worker timeout) is answered once and asked
+            # again next time, never kept for the generation
+            self._rows[key] = {n: v for n, v in cached.items() if v is not None}
         return {n: cached.get(n) for n in names}
 
     def catalog_describe(self, caller: Caller, table: str, project: str | None = None) -> dict[str, Any]:
