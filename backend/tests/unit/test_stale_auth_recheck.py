@@ -20,7 +20,7 @@ from typing import Any, ClassVar
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine, update
+from sqlalchemy import Engine, select, update
 
 from mia.app import create_app
 from mia.connectors.base.errors import AuthError
@@ -42,7 +42,7 @@ from mia.state import open_state, state_path
 from mia.state.connections import credential_record_id
 from mia.state.projects import ProjectStore
 from mia.state.records import SqliteRecordStore
-from mia.state.schema import jobs
+from mia.state.schema import connections, jobs
 from mia.vault import Secret, Vault, load_master_key
 
 PROJECT = "pilot"
@@ -119,6 +119,14 @@ def _status(engine: Engine) -> str | None:
     return ProjectStore(engine).connection_status(CONNECTION)
 
 
+def _checked_at(engine: Engine) -> str | None:
+    with engine.connect() as conn:
+        value = conn.execute(
+            select(connections.c.credential_checked_at).where(connections.c.connection_id == CONNECTION)
+        ).scalar_one()
+    return None if value is None else str(value)
+
+
 async def test_an_old_optional_403_on_releases_is_cleared_when_the_test_passes(engine: Engine) -> None:
     """The regression: the key's only failure is the optional 403 on track releases (an edit)."""
     _stop(engine, "releases", LEGACY_RELEASES_STOP, None)
@@ -171,6 +179,7 @@ async def test_a_401_stop_of_a_valid_key_is_tested_again(engine: Engine) -> None
     assert await _recheck(engine, api) == [CONNECTION]
     assert _status(engine) == "active"
     assert api.seen
+    assert _checked_at(engine) is not None  # P15.05: the passed re-test resolves the connection's 401
 
 
 @pytest.mark.parametrize(

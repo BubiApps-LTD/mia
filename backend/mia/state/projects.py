@@ -246,6 +246,11 @@ class ProjectSnapshot:
         return None if names is None else frozenset(names)
 
 
+def checked_text(moment: datetime) -> str:
+    """``connections.credential_checked_at`` text (ISO 8601 UTC, seconds; P15.05)."""
+    return _iso(moment)
+
+
 def _iso(moment: datetime) -> str:
     if moment.tzinfo is None:
         raise ProjectModelError("times must be timezone-aware (V-03)")
@@ -643,6 +648,19 @@ class ProjectStore:
                 raise ProjectNotFoundError(f"connection {connection_id} does not exist")
             if credential is not None:
                 save_in(conn, credential)
+
+    def mark_credential_checked(self, connection_id: str, at: datetime | None = None) -> None:
+        """Record that the connection's credential passed a connection test at ``at`` (default: now, P15.05).
+
+        The connection page reads it to mark an earlier ``auth``/``permission`` sync error resolved."""
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                update(connections)
+                .where(connections.c.connection_id == connection_id)
+                .values(credential_checked_at=checked_text(at if at is not None else self._clock()))
+            )
+        if result.rowcount == 0:
+            raise ProjectNotFoundError(f"connection {connection_id} does not exist")
 
     def renew_connection(self, connection_id: str, *, status: str, expires_at: datetime | None) -> None:
         """A replaced credential was tested: record its status and its expiry (``None`` = none reported)."""

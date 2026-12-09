@@ -133,6 +133,8 @@ connections = Table(
     Column("history_depth_days", Integer),
     # P11.49: salted SHA-256 of the credential's identity (mia.state.identity); NULL until a passed test
     Column("identity_hash", Text),
+    # P15.05 (revision 0033): when the credential last passed a connection test (ISO 8601 UTC); NULL = never
+    Column("credential_checked_at", Text),
 )
 
 project_bindings = Table(

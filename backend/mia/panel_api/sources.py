@@ -59,6 +59,7 @@ from mia.panel_api.auth import require_session
 from mia.panel_api.connections import (
     ConnectionDetail,
     connection_detail,
+    panel_now,
     plan_first_sync,
     source_connectors,
     state_engine,
@@ -282,10 +283,14 @@ def _card_error(error: ConnectorError, spec: ConnectorSpec) -> CardError:
     return CardError(kind=readable.kind, reason=REDACTOR.redact(readable.reason), fix_url=readable.fix_url)
 
 
-def _status_after(store: ProjectStore, connection: Connection, error: ConnectorError | None) -> str:
-    """A passed test makes the connection active; a rejected credential marks it ``auth_error``."""
+def _status_after(
+    store: ProjectStore, connection: Connection, error: ConnectorError | None, at: datetime
+) -> str:
+    """A passed test makes the connection active and records when (``credential_checked_at``, P15.05); a
+    rejected credential marks it ``auth_error``."""
     if error is None:
         new = "active"
+        store.mark_credential_checked(connection.connection_id, at)
     elif isinstance(error, AuthError):
         new = "auth_error"
     else:
@@ -522,6 +527,7 @@ async def test_and_save(
             else:
                 store.set_connection_status(connection_id, "active", credential=credential)
                 set_identity_hash(state_engine(request), connection_id, identity)
+            store.mark_credential_checked(connection_id, panel_now(request))  # this test passed (P15.05)
         except ProjectNotFoundError as exc:
             raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from None
         except ProjectModelError as exc:
@@ -552,7 +558,7 @@ async def test_connection(connection_id: ConnectionId, request: Request) -> Conn
     except ConnectorError as exc:
         failure = exc
     else:
-        new_status = _status_after(store, connection, None)
+        new_status = _status_after(store, connection, None, panel_now(request))
         record_credential_fields(store.engine, connection_id, credential)  # names only (P11.52, U-08)
         # P11.49: a connection saved before the guard gets its identity on its next passed test
         set_identity_hash(store.engine, connection_id, _identity(request, connector.spec, credential))
@@ -573,7 +579,7 @@ async def test_connection(connection_id: ConnectionId, request: Request) -> Conn
         ok=False,
         message=None,
         error=_card_error(failure, connector.spec),
-        status=_status_after(store, connection, failure),
+        status=_status_after(store, connection, failure, panel_now(request)),
     )
 
 
@@ -616,7 +622,7 @@ async def discover_connection(connection_id: ConnectionId, request: Request) -> 
         PartNameStore(state_engine(request)).save(
             connection_id, ((p.selector_type, p.selector_value, p.name, p.detail) for p in parts.values())
         )
-        _status_after(store, connection, None)
+        _status_after(store, connection, None, panel_now(request))
         return DiscoveryResult(ok=True, parts=[parts[k] for k in sorted(parts)], error=None)
-    _status_after(store, connection, failure)
+    _status_after(store, connection, failure, panel_now(request))
     return DiscoveryResult(ok=False, parts=[], error=_card_error(failure, connector.spec))

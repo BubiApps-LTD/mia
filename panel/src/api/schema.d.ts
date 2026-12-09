@@ -2516,10 +2516,14 @@ export interface components {
         ErrorInfo: {
             /** Error */
             error: string;
+            /** Error Kind */
+            error_kind: string | null;
             /** Failed At */
             failed_at: string | null;
             /** Kind */
             kind: string;
+            /** Resolved At */
+            resolved_at: string | null;
             /** Stream */
             stream: string;
             /** Window End */

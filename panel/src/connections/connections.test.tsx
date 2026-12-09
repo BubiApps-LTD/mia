@@ -214,6 +214,8 @@ class FakeConnections {
       window_end: "2026-01-30",
       failed_at: "2026-10-31T12:05:00Z",
       error: "401 token rejected",
+      error_kind: null,
+      resolved_at: null,
     },
   ];
 
@@ -2208,6 +2210,8 @@ describe("stable per-stream sync health (P11.54)", () => {
       window_end: `2026-01-${String(i + 1).padStart(2, "0")}`,
       failed_at: "2026-10-31T12:05:00Z",
       error: "400 too old",
+      error_kind: null,
+      resolved_at: null,
     }));
     server.sync = {
       ...server.sync,

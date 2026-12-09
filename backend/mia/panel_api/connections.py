@@ -310,6 +310,12 @@ class ErrorInfo(_Body):
     failed_at: str | None
     error: str
     """The job's error as the scheduler stored it (redacted, S-01)."""
+    error_kind: str | None
+    """The kind of a permanent error (``auth``, ``permission``...; P11.39); ``None`` for other failures."""
+    resolved_at: str | None
+    """When a later successful job of the same stream (whose window covers this one for history parts), or
+    for a credential error any later good job or a passed connection test, resolved it (P15.05); ``None``
+    while the error is open. Open errors are listed first."""
 
 
 class ConnectionDetail(_Body):
@@ -354,6 +360,12 @@ def state_engine(request: Request) -> Engine:
     if not isinstance(engine, Engine):
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "the panel is starting")
     return engine
+
+
+def panel_now(request: Request) -> datetime:
+    """The panel's clock: ``app.state.clock`` when set (tests), else the current UTC time."""
+    clock = getattr(request.app.state, "clock", None)
+    return clock() if callable(clock) else datetime.now(UTC)
 
 
 def vault_of(request: Request) -> Vault:
@@ -660,7 +672,7 @@ def connection_detail(request: Request, connection_id: str) -> ConnectionDetail:
     snapshot = ProjectStore(engine).snapshot()
     c = _connection(snapshot, connection_id)
     spec = connector_specs(request).get(c.source)
-    streams_store = ConnectionStreamStore(engine)
+    streams_store = ConnectionStreamStore(engine, clock=lambda: panel_now(request))
     settings = streams_store.settings(connection_id)
     activity = streams_store.activity(connection_id)
     sync_activity = streams_store.sync_activity().get(connection_id, SyncActivity())
@@ -744,6 +756,8 @@ def connection_detail(request: Request, connection_id: str) -> ConnectionDetail:
                 window_end=e.window_end,
                 failed_at=_iso(e.failed_at),
                 error=e.error,
+                error_kind=e.error_kind,
+                resolved_at=_iso(e.resolved_at),
             )
             for e in activity.errors
         ],

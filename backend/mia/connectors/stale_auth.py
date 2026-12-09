@@ -46,7 +46,7 @@ from mia.connectors.base.jobs import AUTH_ERROR
 from mia.connectors.pulls import PULL_KINDS
 from mia.scheduler.model import JobStatus, utc_now
 from mia.state.connections import credential_record_id
-from mia.state.projects import ProjectStore
+from mia.state.projects import ProjectStore, checked_text
 from mia.state.records import SqliteRecordStore
 from mia.state.schema import connections, jobs, vault_records
 from mia.vault import SealedRecord
@@ -191,7 +191,9 @@ async def recheck_stale_auth_errors(
             )
             continue
         waits.forget(c.connection_id)
-        if _activate_if_unchanged(engine, c.connection_id, sealed):  # a panel action may have run meanwhile
+        if _activate_if_unchanged(
+            engine, c.connection_id, sealed, at
+        ):  # a panel action may have run meanwhile
             cleared.append(c.connection_id)
             log.info(
                 "connection %s is active again: its last stop (%s, %s) passed its connection test",
@@ -223,8 +225,9 @@ async def recheck_auth_errors_loop(
             await asyncio.wait_for(stop.wait(), poll.total_seconds())
 
 
-def _activate_if_unchanged(engine: Engine, connection_id: str, tested: SealedRecord) -> bool:
-    """Set ``active`` only if the status is still ``auth_error`` and the saved credential is ``tested``."""
+def _activate_if_unchanged(engine: Engine, connection_id: str, tested: SealedRecord, at: datetime) -> bool:
+    """Set ``active`` (and ``credential_checked_at = at``, P15.05) only if the status is still ``auth_error``
+    and the saved credential is ``tested``."""
     same_key = exists().where(
         vault_records.c.record_id == tested.record_id,
         vault_records.c.key_id == tested.key_id,
@@ -235,6 +238,6 @@ def _activate_if_unchanged(engine: Engine, connection_id: str, tested: SealedRec
         result = conn.execute(
             update(connections)
             .where(connections.c.connection_id == connection_id, connections.c.status == AUTH_ERROR, same_key)
-            .values(status="active")
+            .values(status="active", credential_checked_at=checked_text(at))
         )
     return result.rowcount > 0

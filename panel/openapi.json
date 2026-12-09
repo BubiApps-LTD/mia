@@ -2468,6 +2468,17 @@
             "title": "Error",
             "type": "string"
           },
+          "error_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Kind"
+          },
           "failed_at": {
             "anyOf": [
               {
@@ -2482,6 +2493,17 @@
           "kind": {
             "title": "Kind",
             "type": "string"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
           },
           "stream": {
             "title": "Stream",
@@ -2516,7 +2538,9 @@
           "window_start",
           "window_end",
           "failed_at",
-          "error"
+          "error",
+          "error_kind",
+          "resolved_at"
         ],
         "title": "ErrorInfo",
         "type": "object"
