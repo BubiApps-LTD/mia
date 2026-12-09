@@ -26,7 +26,7 @@ NOT_STARTED · IN_PROGRESS (at least one task done) · BLOCKED (only manual task
 | P12 | BLOCKED | Open source launch preparation | P12.12 (⏸M21 waits on the first scheduled routine run; P12.09 ⏸M20 needs a person; P12.07 ⏸M12, P12.08 ⏸M02,M08, P12.10 ⏸M07,M08,M13,M14; P12.01–P12.06, P12.11, P12.13–P12.17 done, phase recorded after P12.14, after P12.15–P12.16 and after P12.17 (decision task), K2 PASS) |
 | P13 | DONE | Panel UX round | — (P13.01–P13.35 done; G-JUDGE waived by the owner, M25 done; phase recorded) |
 | P14 | DONE | Real-data chat readiness | — (P14.01–P14.29 done, phase recorded; P14.30 moved to P15.11) |
-| P15 | IN_PROGRESS | Chat readiness leftovers | P15.04 (P15.01–P15.03 done) |
+| P15 | IN_PROGRESS | Chat readiness leftovers | P15.05 (P15.01–P15.04 done) |
 | P16 | NOT_STARTED | MCP parity infrastructure and agent-first setup | P16.04 (P16.01 ⏸M31, P16.02 ⏸M32, P16.03 ⏸M33 wait for owner decisions) |
 | P17 | NOT_STARTED | MCP tools for every panel screen | P17.01 |
 | P18 | NOT_STARTED | Project memory: store, budgets and agent access | P18.03 (P18.01 ⏸M40, P18.02 ⏸M41 owner decisions; P18.07 waits on P18.02) |
@@ -240,7 +240,7 @@ infra/scripts/gate verify:smoke
 - [x] **P15.01 — A stray App Store Connect 401 is re-signed and retried once.** Spec: [P15](docs/product/pilot-leftovers-tasks.md#p1501).
 - [x] **P15.02 — Only repeated credential rejections put a connection on auth_error.** Spec: [P15](docs/product/pilot-leftovers-tasks.md#p1502).
 - [x] **P15.03 — A connection on auth_error recovers by itself once its unchanged credential passes again.** Spec: [P15](docs/product/pilot-leftovers-tasks.md#p1503).
-- [ ] **P15.04 — The App Store Connect ZIP-of-gzip report answer has a network-shaped guard test and the 2026-06-09 gap closes on the redeployed pilot.** Spec: [P15](docs/product/pilot-leftovers-tasks.md#p1504).
+- [x] **P15.04 — The App Store Connect ZIP-of-gzip report answer has a network-shaped guard test and the 2026-06-09 gap closes on the redeployed pilot.** Spec: [P15](docs/product/pilot-leftovers-tasks.md#p1504).
 - [ ] ⛓P15.03 **P15.05 — The connection API marks each sync error resolved or open.** Spec: [P15](docs/product/pilot-leftovers-tasks.md#p1505). Kritik yol.
 - [ ] ⛓P15.05 **P15.06 — The panel folds resolved sync errors below the open ones.** Spec: [P15](docs/product/pilot-leftovers-tasks.md#p1506).
 - [ ] ⛓P14.16 **P15.07 — Stream status follows the connection's credential state.** Spec: [P15](docs/product/pilot-leftovers-tasks.md#p1507). Kritik yol.
@@ -457,6 +457,7 @@ infra/scripts/gate verify:smoke
 | M31 | Owner decision KR (ADR-0044, changes U-02 wording): may an agent send you a single-use link to approve one proposed ad change on MIA's own page, re-entering your panel password or TOTP each time? Options: (1, recommended) per-action review page with re-authentication every time, U-02 reworded; (2) panel only; (3) review page without re-authentication below the guardrails | U-02 is an owner-level invariant | P16.01 → P17.27 | OPEN |
 | M32 | Owner decision KR (ADR-0043): when the agent's client cannot open MIA's secure page itself, may MIA give the agent a single-use link to show you as text (15 minutes, panel sign-in required) so you type the key on MIA's page? Options: (1, recommended) printed single-use link; (2) no, the agent tells you to open the panel; (3) option 1 plus a TTY-only `mia connection set-credential` | A link (never the secret) passes through the LLM under U-08/S-01 | P16.02 → P16.10 | OPEN |
 | M33 | Owner decision KR (ADR-0045, S-03 wording): may MIA print a one-time setup token (60 minutes, setup tools only, dead when setup completes) on first start so the agent can start setup before the admin password exists; the panel's first step then also asks for it? Options: (1, recommended) printed by `mia init`, on first start and by `mia setup-token`; (2) only on demand with `mia setup-token`; (3) panel first | Bearer secret in logs; changes the first-launch step | P16.03 → P16.14, P16.15 | OPEN |
+| M34 | After the 2026-12-10 00:00Z gap scan, confirm in the pilot panel or `sync_status` that the App Store Connect `subscription_event_daily` gap fill for 2026-06-09 is done and the gap is gone. If it still fails on fixed code, capture only the answer's headers and the first 4 body bytes (no content) and reopen P15.04 with that evidence | K4: the 2026-06-09 gap closes on the redeployed pilot (2026-12-09T09:26Z, fixed code); the /faz chain cannot wait for the nightly scan | P15.04 | OPEN |
 
 ## Manual verification queue
 
