@@ -713,3 +713,16 @@ The investigation raised these questions; the phase uses the recommended default
 - **Fix design:** Move the layout creation into one helper, datadir.ensure_layout(folder), that creates every LAYOUT folder with mode 0700 and is idempotent. Call it from init_data_dir and from app.serve() right after prepare_startup (it is the writer process; U-06 is unchanged). Doctor keeps the check, but on a running service a missing folder now means real damage. Change its hint to 'restart the service or run `mia init`'. Change infra/smoke/run.sh to run `mia doctor` before `mia init` once, so smoke proves that a compose start alone gives a clean disk check.
 - **Regression test (red before the fix):** backend/tests/unit/test_app_startup_layout.py::test_service_start_creates_the_data_layout: create_app(data_dir=tmp_empty) started under its lifespan with a test key file; afterwards every name in LAYOUT is a directory with mode 0700, and doctor.check_disk(tmp_empty).status is OK. Red on main: repos, exports and logs are absent, and check_disk returns WARN.
 - **Paths:** `backend/mia/datadir.py`, `backend/mia/app.py`, `backend/mia/doctor.py`, `infra/smoke/run.sh`, `backend/tests/unit/test_app_startup_layout.py`, `docs/operations/upgrade-diagnostics.md`
+
+<a id="p1430"></a>
+## P14.30 — RevenueCat nightly scan progress is visible.
+
+**Goal:** An agent can tell from sync_status and provenance how far the bounded RevenueCat scan has read, not only from a pitfall.
+
+### Known issue from P14 review r1 (fix item 3a): the scan's coverage is not reported as sync state
+
+- **Symptom:** On the pilot (about 196k customers) a full nightly per-customer scan needs about 27 h and is bounded to 6 h a night, so core.transactions and core.revenue_events hold partial REST revenue for about 5 nights. The agent learns this only from an always pitfall on those tables and the instructions' revenue rule; sync_status and the provenance footer do not say how many customers were read or when the last complete scan finished.
+- **What exists:** fe14763 added the always pitfall (partial until every customer was read once, see `details_read` in raw.revenuecat__customers) and the revenue rule in `backend/mia/mcp/instructions.md`.
+- **Fix design:** Report the scan's state from the existing scan cursor/budget state (`backend/mia/connectors/revenuecat/budget.py`, scheduler state) on the RevenueCat stream row of sync_status (for example `scan_progress` = customers read / total and `complete_scan_finished_at`) and in the provenance caveat of the RevenueCat-backed tables. This is sync state, not a business metric (U-01).
+- **Regression test (red before the fix):** a bounded scan stopped half way shows its customers read / total and no complete-scan time in sync_status and in the provenance of core.transactions; after a full pass it shows the finish time.
+- **Paths:** `backend/mia/connectors/revenuecat/`, `backend/mia/mcp/reader.py`, `docs/mcp/tools.md`

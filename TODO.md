@@ -25,6 +25,7 @@ NOT_STARTED · IN_PROGRESS (at least one task done) · BLOCKED (only manual task
 | P11 | IN_PROGRESS | Pilot | P11.04 ⏸M29; P11.05 ⏸M28 (reopened; Q-04, Q-06, Q-08 answered, Q-07 partly; MV-04…MV-11 open), P11.06 ⏸M26, P11.09 ⏸M11; P11.01–P11.03, P11.07, P11.08, P11.10–P11.66, P11.68–P11.73, P11.75–P11.77 done; P11.67, P11.74 skipped (folded); phase recorded (P11.75–P11.77 from review) |
 | P12 | BLOCKED | Open source launch preparation | P12.12 (⏸M21 waits on the first scheduled routine run; P12.09 ⏸M20 needs a person; P12.07 ⏸M12, P12.08 ⏸M02,M08, P12.10 ⏸M07,M08,M13,M14; P12.01–P12.06, P12.11, P12.13–P12.17 done, phase recorded after P12.14, after P12.15–P12.16 and after P12.17 (decision task), K2 PASS) |
 | P13 | DONE | Panel UX round | — (P13.01–P13.35 done; G-JUDGE waived by the owner, M25 done; phase recorded) |
+| P14 | IN_PROGRESS | Real-data chat readiness | P14.30 (known issue from review r1; P14.01–P14.29 done, reviews r0–r1 fixed in r1–r2, phase recorded; K2 final: see RUNLOG) |
 
 ## Next task
 `infra/scripts/gate next` (one task) · `gate next --list` (everything an agent can do) · `gate next --summary` · workflow: `/isler` (chain plan), `/faz zincir`
@@ -270,9 +271,10 @@ infra/scripts/gate verify:smoke
 
 ## P14 — Real-data chat readiness
 
-- **Durum:** TODO
+- **Durum:** IN_PROGRESS
 - **Bağımlılık:** P11
 - **Amaç:** An agent answers the owner's questions about a real app from MIA alone: no guessing, no empty project scope, revenue from RevenueCat, truthful status ([specs](docs/product/chat-readiness-tasks.md)).
+- **Phase record (2026-12-09):** 29/29 tasks done (P14.01–P14.29). Review r0 (3 slices + 2 deep reviews): 2 major + 2 minor confirmed, fixed in 10 `P14 review r1` commits. Review r1: 2 major + 3 minor, fixed in 6 `P14 review r2` commits (incl. the K2 r1 timing test); r1 fix item 3a stays open as known issue P14.30. K2 r0 FAIL, K2 r1 FAIL (1 timing test, fixed); K2 final: see RUNLOG.
 
 ### Tasks
 - [x] **P14.01 — Play account-wide report rows keep their app and day.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1401).
@@ -304,6 +306,7 @@ infra/scripts/gate verify:smoke
 - [x] ⛓P14.02 **P14.27 — Store reviews are complete and dated.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1427). Kritik yol.
 - [x] **P14.28 — App Store introductory offers are pulled.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1428). Kritik yol.
 - [x] **P14.29 — Compose installs create the data folder layout.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1429).
+- [ ] **P14.30 — Bilinen sorun: RevenueCat nightly scan progress is not in sync_status or provenance.** RevenueCat nightly scan progress (customers read / total, last complete scan finished) is not shown in sync_status or provenance; agents see only an always pitfall and the instructions rule (P14 review r1 item 3a). Spec: [P14](docs/product/chat-readiness-tasks.md#p1430). Kritik yol.
 
 ### Kabul kriterleri
 - Every spec regression test was red before its fix and is green; isolation:test covers store_app-bound shared accounts.
