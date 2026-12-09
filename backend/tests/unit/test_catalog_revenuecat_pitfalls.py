@@ -101,5 +101,6 @@ def test_the_read_rule_matches_the_scan_budget() -> None:
     from mia.connectors.revenuecat import budget
 
     rows = "(VALUES (1, true), (2, false), (3, NULL)) t(k, details_read)"
-    kept = duckdb.sql(f"SELECT k FROM {rows} WHERE {budget.READ_CONDITION} ORDER BY k").fetchall()  # noqa: S608
+    with duckdb.connect() as con:
+        kept = con.execute(f"SELECT k FROM {rows} WHERE {budget.READ_CONDITION} ORDER BY k").fetchall()  # noqa: S608
     assert kept == [(1,), (3,)]
