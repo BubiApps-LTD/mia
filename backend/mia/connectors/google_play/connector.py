@@ -501,8 +501,8 @@ class GooglePlayConnector:
         RELEASES_STREAM,
     }
     """P11.66: the streams whose 403 is one of the ``OPTIONAL_PERMISSIONS`` (P11.40). A connection an older
-    version put on ``auth_error`` for a 403 on one of them is tested again on start
-    (``mia.connectors.stale_auth``)."""
+    version put on ``auth_error`` for a 403 on one of them is tested again by the writer
+    (``mia.connectors.stale_auth``, P15.03)."""
 
     def __init__(
         self,

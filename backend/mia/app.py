@@ -13,7 +13,7 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Final
+from typing import Final
 
 import anyio.to_thread
 from fastapi import FastAPI
@@ -33,7 +33,7 @@ from mia.connectors.base.live import LiveEntity
 from mia.connectors.base.spec import ConnectorSpec
 from mia.connectors.pulls import ConnectionPulls, named_lake_accounts, shipped_connectors
 from mia.connectors.registry import connector_by_id
-from mia.connectors.stale_auth import recheck_stale_auth_errors
+from mia.connectors.stale_auth import recheck_auth_errors_loop
 from mia.datadir import ensure_layout, service_lock
 from mia.lake.maintenance import close_windows, maintenance_handler
 from mia.mcp.action_tools import ActionToolService
@@ -258,13 +258,6 @@ def create_app(
                 return []
 
         return plans
-
-    async def recheck_auth_errors(*args: Any) -> None:
-        # A failing re-test (state busy) is logged; the panel's Test connection stays the way out.
-        try:
-            await recheck_stale_auth_errors(*args)
-        except Exception:
-            log.exception("re-testing the connections on a stale auth_error failed")
 
     async def run_scheduler_loop(running: Scheduler, stop: asyncio.Event) -> None:
         while not stop.is_set():
@@ -511,10 +504,12 @@ def create_app(
                 history_paused=pulls.history_paused(),  # P11.55: a paused history import's chunks wait
             )
             loop_task = asyncio.create_task(run_scheduler_loop(repo_scheduler, stop))
-            # P11.66: a connection an older version put on auth_error for a 403 the current code treats as
-            # optional is tested again with its saved credential and pulled again once the test passes
+            # P11.66, P15.03: an auth_error connection whose last stop is a 401 or an optional 403 is tested
+            # again with its saved credential (on start, then with backoff) and pulled again once it passes
             recheck_task = asyncio.create_task(
-                recheck_auth_errors(app.state.state_engine, credential, pull_connectors, pulls.build)
+                recheck_auth_errors_loop(
+                    app.state.state_engine, credential, pull_connectors, pulls.build, stop
+                )
             )
             # P11.33: the pulls only mark the lake dirty; the publisher publishes the coalesced writes when
             # the pull queue is idle, at the latest after the cap, and after a "Sync now" once its pulls end

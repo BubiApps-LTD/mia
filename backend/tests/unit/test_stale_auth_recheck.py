@@ -1,13 +1,16 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""P11.66: an upgrade does not leave a connection on a stale ``auth_error``.
+"""P11.66, P15.03: a connection does not stay on ``auth_error`` once its unchanged credential passes again.
 
 The pilot's Google Play connection was put on ``auth_error`` by an older version's 403 on ``releases``
 (optional since P11.40); the job was stopped before revision 0025, so it has no ``error_kind``. On start the
-writer re-tests such a connection with its saved credential and sets it ``active`` when the test passes. A
-rejected key (401), a 403 on a required stream, or a test that still fails leave the status as it is.
+writer re-tests such a connection with its saved credential and sets it ``active`` when the test passes.
+P15.03: the pilot's App Store Connect connection was put on ``auth_error`` by a stray 401 of a valid key;
+the re-test now runs periodically with per-connection backoff and also covers a 401 stop. A 403 on a
+required stream, or a test that still fails, leave the status as it is.
 """
 
+import asyncio
 import json
 import time
 from collections.abc import Iterator
@@ -20,13 +23,20 @@ from fastapi.testclient import TestClient
 from sqlalchemy import Engine, update
 
 from mia.app import create_app
+from mia.connectors.base.errors import AuthError
 from mia.connectors.base.jobs import credential_hold
 from mia.connectors.google_play import GooglePlayConnector
 from mia.connectors.google_play import fake as play_fake
 from mia.connectors.google_play.connector import PERMISSION_RELEASES
 from mia.connectors.google_play.fake import MAGIC_WEATHER, FakeGooglePlayApi
 from mia.connectors.pulls import ConnectionPulls
-from mia.connectors.stale_auth import last_stopping_job, recheck_stale_auth_errors
+from mia.connectors.stale_auth import (
+    RECHECK_MAX_GAP,
+    RecheckBackoff,
+    last_stopping_job,
+    recheck_auth_errors_loop,
+    recheck_stale_auth_errors,
+)
 from mia.scheduler import JobKind, JobQueue, Priority
 from mia.state import open_state, state_path
 from mia.state.connections import credential_record_id
@@ -134,14 +144,33 @@ async def test_a_current_permission_stop_on_an_optional_stream_is_cleared_too(en
 
 
 async def test_the_newest_stop_decides(engine: Engine) -> None:
-    """An older optional 403 does not clear a newer rejected key (401)."""
+    """An older optional 403 does not clear a newer required 403 (P15.03: a 401 is now re-tested, so the
+    newer stop that must win is a required permission)."""
     _stop(engine, "releases", LEGACY_RELEASES_STOP, None, STOPPED_AT)
     _stop(engine, "vitals_daily", "stopped: AuthError: HTTP 401", None, STOPPED_AT + timedelta(hours=1))
     assert last_stopping_job(engine, CONNECTION) == ("vitals_daily", "auth")
+    _stop(
+        engine,
+        "vitals_daily",
+        "stopped: PermissionMissing: 403",
+        "permission",
+        STOPPED_AT + timedelta(hours=2),
+    )
+    assert last_stopping_job(engine, CONNECTION) == ("vitals_daily", "permission")
     api = _api()
     assert await _recheck(engine, api) == []
     assert _status(engine) == "auth_error"
-    assert api.seen == []  # a rejected key is not sent again
+    assert api.seen == []  # a required 403 waits for the panel's Test
+
+
+async def test_a_401_stop_of_a_valid_key_is_tested_again(engine: Engine) -> None:
+    """P15.03 (requirement changed, owner decision 2026-12-09): a 401 stop is re-tested, even on a
+    connector with optional streams, and a passing key is active again."""
+    _stop(engine, "releases", "stopped: AuthError: HTTP 401", "auth")
+    api = _api()
+    assert await _recheck(engine, api) == [CONNECTION]
+    assert _status(engine) == "active"
+    assert api.seen
 
 
 @pytest.mark.parametrize(
@@ -150,10 +179,9 @@ async def test_the_newest_stop_decides(engine: Engine) -> None:
         ("vitals_daily", "stopped: PermissionMissing: 403 (needs the 'View app information')", None),
         ("vitals_daily", "stopped: PermissionMissing: 403", "permission"),
         ("stats_installs", "stopped: PermissionMissing: 403 on the bucket", "permission"),
-        ("releases", "stopped: AuthError: HTTP 401", "auth"),
     ],
 )
-async def test_a_required_or_rejected_stop_is_not_tested_again(
+async def test_a_required_stop_is_not_tested_again(
     engine: Engine, stream: str, error: str, kind: str | None
 ) -> None:
     _stop(engine, stream, error, kind)
@@ -233,6 +261,157 @@ async def test_a_done_or_transient_job_is_not_a_stop(engine: Engine) -> None:
         STOPPED_AT + timedelta(hours=1),
     )
     assert last_stopping_job(engine, CONNECTION) == ("releases", "permission")
+
+
+# --- P15.03: the periodic re-test of a 401 stop ----------------------------------------------------------
+
+ASC_CONNECTION = "conn-asc"
+T0 = datetime(2026, 12, 9, 0, 30, tzinfo=UTC)
+
+
+class AscStub:
+    """Like App Store Connect (no ``optional_permission_streams``); its test fails ``fails`` times first."""
+
+    def __init__(self, fails: int | None) -> None:
+        self.fails = fails  # None: always fails
+        self.tested: list[datetime] = []
+        self.now = T0
+
+    async def test_connection(self, values: Any) -> None:
+        self.tested.append(self.now)
+        if self.fails is None or len(self.tested) <= self.fails:
+            raise AuthError("HTTP 401 from api.appstoreconnect.apple.com")
+
+
+def _asc(engine: Engine, master_key_file: Path) -> None:
+    store = ProjectStore(engine)
+    store.add_connection(ASC_CONNECTION, source="app_store_connect", level="account", display_name="ASC")
+    store.set_connection_status(ASC_CONNECTION, "auth_error")
+    Vault(load_master_key(master_key_file).key, SqliteRecordStore(engine)).put(
+        credential_record_id(ASC_CONNECTION), Secret('{"key": "A"}')
+    )
+    queue = JobQueue(engine)
+    job_id = queue.enqueue(
+        JobKind.PULL,
+        ASC_CONNECTION,
+        "customer_reviews",
+        priority=Priority.PULL,
+        now=T0 - timedelta(minutes=6),
+    )
+    assert job_id is not None
+    queue.claim(job_id, T0 - timedelta(minutes=6))
+    queue.fail(job_id, T0 - timedelta(minutes=5), "stopped: AuthError: HTTP 401", error_kind="auth")
+
+
+async def _asc_round(engine: Engine, stub: AscStub, backoff: RecheckBackoff, at: datetime) -> list[str]:
+    stub.now = at
+    return await recheck_stale_auth_errors(
+        engine, lambda _: {"key": "A"}, lambda: {"app_store_connect": stub}, lambda _c, _v: stub, backoff, at
+    )
+
+
+def _asc_status(engine: Engine) -> str | None:
+    return ProjectStore(engine).connection_status(ASC_CONNECTION)
+
+
+async def test_an_auth_error_from_a_401_recovers_through_the_periodic_test(
+    engine: Engine, master_key_file: Path
+) -> None:
+    _asc(engine, master_key_file)
+    stub, backoff = AscStub(fails=2), RecheckBackoff()
+
+    assert await _asc_round(engine, stub, backoff, T0) == []  # tested, fails
+    assert _asc_status(engine) == "auth_error"
+    assert await _asc_round(engine, stub, backoff, T0 + timedelta(minutes=10)) == []  # waits 15 minutes
+    assert await _asc_round(engine, stub, backoff, T0 + timedelta(minutes=15)) == []  # fails, waits 30
+    assert await _asc_round(engine, stub, backoff, T0 + timedelta(minutes=40)) == []  # not due yet
+    assert stub.tested == [T0, T0 + timedelta(minutes=15)]
+    assert await _asc_round(engine, stub, backoff, T0 + timedelta(minutes=45)) == [ASC_CONNECTION]
+    assert stub.tested == [T0, T0 + timedelta(minutes=15), T0 + timedelta(minutes=45)]
+    assert _asc_status(engine) == "active"
+    assert not credential_hold(ProjectStore(engine))(ASC_CONNECTION)
+    assert _status(engine) == "auth_error"  # the Play connection has no stop: it is not tested
+
+
+async def test_a_failing_401_retest_backs_off_doubling_to_six_hours(
+    engine: Engine, master_key_file: Path
+) -> None:
+    _asc(engine, master_key_file)
+    stub, backoff = AscStub(fails=None), RecheckBackoff()
+    at = T0
+    end = T0 + timedelta(days=2)
+    while at <= end:  # a round every 5 minutes for two days
+        await _asc_round(engine, stub, backoff, at)
+        at += timedelta(minutes=5)
+    gaps = [b - a for a, b in zip(stub.tested, stub.tested[1:], strict=False)]
+    minutes = [int(g.total_seconds() // 60) for g in gaps]
+    assert minutes[:6] == [15, 30, 60, 120, 240, 360]
+    assert all(g == RECHECK_MAX_GAP for g in gaps[5:])
+    assert _asc_status(engine) == "auth_error"
+
+
+async def test_a_replaced_credential_resets_the_backoff(engine: Engine, master_key_file: Path) -> None:
+    _asc(engine, master_key_file)
+    stub, backoff = AscStub(fails=None), RecheckBackoff()
+    await _asc_round(engine, stub, backoff, T0)
+    await _asc_round(engine, stub, backoff, T0 + timedelta(minutes=15))  # next one waits 30 minutes
+    Vault(load_master_key(master_key_file).key, SqliteRecordStore(engine)).put(
+        credential_record_id(ASC_CONNECTION), Secret('{"key": "B"}')
+    )
+    await _asc_round(engine, stub, backoff, T0 + timedelta(minutes=20))  # the new record is due at once
+    assert stub.tested[-1] == T0 + timedelta(minutes=20)
+
+
+async def test_a_401_retest_never_activates_a_credential_replaced_meanwhile(
+    engine: Engine, master_key_file: Path
+) -> None:
+    _asc(engine, master_key_file)
+    store = ProjectStore(engine)
+
+    class ReplacedDuringTest(AscStub):
+        async def test_connection(self, values: Any) -> None:
+            await super().test_connection(values)  # key A passes...
+            Vault(load_master_key(master_key_file).key, SqliteRecordStore(engine)).put(
+                credential_record_id(ASC_CONNECTION), Secret('{"key": "B"}')
+            )  # ...after the user saved key B, whose panel test failed
+            store.set_connection_status(ASC_CONNECTION, "untested")
+            store.set_connection_status(ASC_CONNECTION, "auth_error")
+
+    assert await _asc_round(engine, ReplacedDuringTest(fails=0), RecheckBackoff(), T0) == []
+    assert _asc_status(engine) == "auth_error"
+
+
+async def test_the_loop_runs_rounds_until_stopped(engine: Engine, master_key_file: Path) -> None:
+    _asc(engine, master_key_file)
+    stop = asyncio.Event()
+
+    class StopsAfterThird(AscStub):
+        async def test_connection(self, values: Any) -> None:
+            if len(self.tested) == 2:
+                stop.set()  # the round still activates; the loop then ends
+            await super().test_connection(values)
+
+    stub = StopsAfterThird(fails=2)
+    clock = iter(T0 + timedelta(minutes=m) for m in range(0, 10_000, 5))
+
+    def now() -> datetime:
+        stub.now = next(clock)
+        return stub.now
+
+    await asyncio.wait_for(
+        recheck_auth_errors_loop(
+            engine,
+            lambda _: {"key": "A"},
+            lambda: {"app_store_connect": stub},
+            lambda _c, _v: stub,
+            stop,
+            clock=now,
+            poll=timedelta(milliseconds=1),
+        ),
+        timeout=30,
+    )
+    assert stub.tested == [T0, T0 + timedelta(minutes=15), T0 + timedelta(minutes=45)]
+    assert _asc_status(engine) == "active"
 
 
 # --- the app re-tests on start ----------------------------------------------------------------------------
