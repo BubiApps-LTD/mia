@@ -6,9 +6,14 @@
 scope a table whose stream sources are pulled in the generation but none of them is bound to the project
 says 'no source bound to this project', not 'no pull yet' (which reads as 'never synced'). Tables MIA
 builds from its own state or catalog (``connectors/...`` sources, ``raw.published_pulls``) are as fresh
-as the generation. A table nobody ever pulled still says 'no pull yet'.
+as the generation. A table nobody ever pulled still says 'no pull yet' in the portfolio.
+
+Review r1 (U-09): in a project scope ``not_bound`` is decided from the project's own connections alone,
+whether or not another project pulled the source; the P14.17 "while the generation has pulls" condition
+leaked that bit and is superseded.
 """
 
+from dataclasses import replace
 from datetime import UTC, datetime
 
 from mia.mcp.provenance import NEVER_PULLED, NOT_BOUND, PULLED, build_provenance
@@ -76,10 +81,31 @@ def test_portfolio_and_bound_scopes_show_the_pull() -> None:
 
 
 def test_a_table_nobody_pulled_still_says_no_pull_yet() -> None:
-    for own in (None, _revenuecat_only()):
-        provenance = build_provenance(["core.store_reviews"], FreshnessLookup(_meta(), own))
-        assert "core.store_reviews (no pull yet)" in provenance.short()
-        assert provenance.structured()["tables"][0]["state"] == NEVER_PULLED  # type: ignore[index]
+    provenance = build_provenance(["core.store_reviews"], FreshnessLookup(_meta(), None))
+    assert "core.store_reviews (no pull yet)" in provenance.short()
+    assert provenance.structured()["tables"][0]["state"] == NEVER_PULLED  # type: ignore[index]
+    # P14 review r1 (U-09): in a project scope without an app_store_connect connection it is not_bound,
+    # whether or not any other project pulled it
+    scoped = build_provenance(["core.store_reviews"], FreshnessLookup(_meta(), _revenuecat_only()))
+    assert "core.store_reviews (no source bound to this project)" in scoped.short()
+    assert scoped.structured()["tables"][0]["state"] == NOT_BOUND  # type: ignore[index]
+
+
+def test_another_projects_pulls_never_change_a_project_scopes_provenance() -> None:
+    """P14 review r1 (U-09 over the P14.17 spec): whether another project of the install pulled a connector is
+    metadata of that project; a project scope's provenance is decided from its own connections only."""
+    with_other = _meta()
+    without_other = replace(
+        with_other,
+        pulls=tuple(p for p in with_other.pulls if p.source != "google_ads"),
+        account_pulls=tuple(p for p in with_other.account_pulls if p.source != "google_ads"),
+    )
+    for table in (AD, "raw.google_ads__campaigns", "core.store_reviews"):
+        a = build_provenance([table], FreshnessLookup(with_other, _revenuecat_only()))
+        b = build_provenance([table], FreshnessLookup(without_other, _revenuecat_only()))
+        assert a.short() == b.short(), table
+        assert a.structured() == b.structured(), table
+        assert a.structured()["tables"][0]["state"] == NOT_BOUND  # type: ignore[index]
 
 
 def test_a_bound_source_that_has_not_pulled_yet_is_never_pulled_not_unbound() -> None:

@@ -2129,6 +2129,7 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
 | `scope` | string | The project asked for; null without project. |
 | `tables` | array of CatalogTable |  |
 | `hidden` | integer | With project: tables left out because they have no row in that project (include_empty: true lists them). |
+| `not_built` | integer | Tables of the listing the generation did not build; they stay listed with not_built_reason, also with project. |
 | `total_tables` | integer | Tables of the whole listing, every page. |
 | `offset` | integer | Index of this page's first table in the listing. |
 | `next_cursor` | string | Pass as cursor (same filters) for the next page; null on the last page. |
@@ -2306,7 +2307,7 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
               }
             ],
             "default": null,
-            "description": "With project: whether the table has a row in that project; null without project or when it could not be told.",
+            "description": "With project: whether the table has a row in that project; null without project, for a table not built in this generation (see not_built_reason) or when it could not be told.",
             "title": "Has Rows"
           }
         },
@@ -2378,6 +2379,12 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
         "default": 0,
         "description": "With project: tables left out because they have no row in that project (include_empty: true lists them).",
         "title": "Hidden",
+        "type": "integer"
+      },
+      "not_built": {
+        "default": 0,
+        "description": "Tables of the listing the generation did not build; they stay listed with not_built_reason, also with project.",
+        "title": "Not Built",
         "type": "integer"
       },
       "total_tables": {

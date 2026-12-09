@@ -612,6 +612,14 @@ async def test_builtin_ecb_status_is_visible_in_every_scope(ecb_site: dict[str, 
     (row,) = [s for s in status["streams"] if (s["source"], s["stream"]) == ("ecb_fx", "daily_rates")]
     assert row["pulls"] > 0
     assert row["covered_through"] is not None
+    # P14 review r1: SQL on the pull metadata agrees with sync_status in project scope (built-in ECB pulls)
+    sql = "select count(*) from meta.pulls where source = 'ecb_fx'"
+    for who, project in (("solo", SOLO), ("all", "portfolio")):
+        counted = ok(await call(ecb_site, who, "sql_query", project=project, sql=sql))
+        assert counted["rows"][0][0] > 0, who
+    published = "select count(*) from raw.published_pulls where source = 'ecb_fx'"
+    counted = ok(await call(ecb_site, "solo", "sql_query", project=SOLO, sql=published))
+    assert counted["rows"][0][0] > 0
 
 
 # --- P14.07: a documented table the generation lacks is named with its reason ------------------------------
@@ -670,6 +678,16 @@ def test_unbuilt_cataloged_table_is_named_with_its_reason(tmp_path: Path) -> Non
         assert listed["core.projects"]["in_generation"] is True
         assert listed["core.projects"]["not_built_reason"] is None
         assert reader.catalog_describe(caller, "core.projects")["not_built_reason"] is None
+        # P14 review r1: the recommended project listing keeps an unbuilt table with its reason, never folded
+        # into the "no rows in this project" count
+        scoped = reader.catalog_list(caller, project="prj-solo")
+        in_project = {t["table"]: t for t in scoped["tables"]}
+        assert in_project["core.fx_rates"]["not_built_reason"] == described["not_built_reason"]
+        assert in_project["core.fx_rates"]["has_rows"] is None
+        assert scoped["not_built"] >= 1
+        page, _ = reader.catalog_page(caller, project="prj-solo", search="fx_rates")
+        assert "core.fx_rates |" in page
+        assert "1 table(s) not built in this generation" in page
 
         with pytest.raises(ReadError) as refused:
             reader.sql_query(caller, "prj-solo", "SELECT * FROM core.fx_rates")

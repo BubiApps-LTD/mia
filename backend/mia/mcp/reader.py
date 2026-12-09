@@ -362,22 +362,19 @@ class FreshnessLookup:
 
     ``own`` is the scope's ``OwnAccounts`` (``None`` = every account: portfolio or a token for all projects).
     Freshness is merged over the scope's own accounts only, never another project's connection of the same
-    connector; public reference data (ECB rates) is visible in every scope. A table whose sources the
-    generation has pulls of, but none of them is bound to the scope's project, is ``not_bound`` rather than
-    'no pull yet' (P14.17)."""
+    connector; public reference data (ECB rates) is visible in every scope. In a project scope a table none
+    of whose sources the project has a connection of is ``not_bound`` rather than 'no pull yet' (P14.17),
+    decided from the scope alone: whether another project pulled the source never shows (review r1, U-09)."""
 
     def __init__(self, meta: GenerationMeta, own: OwnAccounts | None) -> None:
         self._meta = meta
         self._own = own
         self._last: dict[tuple[str, str], datetime] = {}
-        self._pulled: set[tuple[str, str]] = set()
-        """Streams with a complete pull in the generation, in any scope."""
         rows = meta.account_pulls or meta.pulls
         for p in rows:
             if p.last_complete is None:
                 continue
             key = (p.source, p.stream)
-            self._pulled.add(key)
             visible = own is None or p.source in PUBLIC_SOURCES or own.holds(p.source, p.account_id)
             if not visible:
                 continue
@@ -395,9 +392,7 @@ class FreshnessLookup:
         times = [self._last[s] for s in streams if s in self._last]
         if times:
             return Freshness(max(times), restatement)
-        unbound = not any(self._bound(source) for source, _ in streams)
-        pulled = any(s in self._pulled for s in streams)
-        return Freshness(None, restatement, bound=not (unbound and pulled))
+        return Freshness(None, restatement, bound=any(self._bound(source) for source, _ in streams))
 
     def freshness(self, table: str) -> Freshness | None:
         dataset = self._dataset(table)
@@ -973,7 +968,8 @@ class ReadService:
     ) -> dict[str, Any]:
         """Every table the caller may read with its columns (P14.21); with ``project``, each table's
         ``has_rows`` in that scope, and the tables without rows left out (counted in ``hidden``) unless
-        ``include_empty``."""
+        ``include_empty``. A documented table the generation did not build stays listed with its
+        ``not_built_reason`` (``has_rows`` null, counted in ``not_built``; review r1)."""
         caller.require_read()
         meta = self._require_meta()
         snapshot = self._snapshot()
@@ -1010,7 +1006,7 @@ class ReadService:
         if scope is not None:
             rows = self._has_rows(caller, scope, meta, snapshot, [t["table"] for t in tables])
             for t in tables:
-                t["has_rows"] = rows.get(t["table"])
+                t["has_rows"] = rows.get(t["table"]) if t["in_generation"] else None
             if not include_empty:
                 kept = [t for t in tables if t["has_rows"] is not False]
                 hidden = len(tables) - len(kept)
@@ -1019,6 +1015,7 @@ class ReadService:
             "provenance": self._generation_provenance(meta),
             "scope": project,
             "hidden": hidden,
+            "not_built": sum(1 for t in tables if not t["in_generation"]),
             "tables": tables,
         }
 
@@ -1079,6 +1076,11 @@ class ReadService:
                     f"; {listed['hidden']} table(s) with no rows in this project left out "
                     "(include_empty: true lists them)"
                 )
+            if listed["not_built"]:
+                summary += (
+                    f"; {listed['not_built']} table(s) not built in this generation are listed with "
+                    "not_built_reason (tell the user the reason)"
+                )
         text = head + summary + "\n" + CATALOG_HINT + "\n" + CATALOG_HEAD + "\n"
         text += "".join(line + "\n" for line in lines)
         if next_cursor is not None:
@@ -1089,6 +1091,7 @@ class ReadService:
             "scope": project,
             "tables": shown,
             "hidden": listed["hidden"],
+            "not_built": listed["not_built"],
             "total_tables": total,
             "offset": offset,
             "next_cursor": next_cursor,
@@ -1620,10 +1623,11 @@ class ReadService:
 
     def _lake_accounts(self, snapshot: ProjectSnapshot, scope: Scope) -> LakeAccounts | None:
         """The project's own lake accounts for the pull metadata filter of SQL (P14.03): the same
-        ``OwnAccounts`` as ``sync_status``, so SQL on ``meta.pulls`` and the status tools agree."""
+        ``OwnAccounts`` as ``sync_status``, so SQL on ``meta.pulls`` and the status tools agree: the built-in
+        shared reference connections (ECB rates) included, another project's connections never (review r1)."""
         if scope.portfolio:
             return None
-        own = self._own_accounts(snapshot, self._project_sources(snapshot, {str(scope.project)})[1])
+        own = self._own_accounts(snapshot, self._status_sources(snapshot, {str(scope.project)})[1])
         return None if own is None else LakeAccounts(own.accounts, own.whole_sources)
 
     def _attributed(

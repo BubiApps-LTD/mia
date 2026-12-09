@@ -510,9 +510,41 @@ def _lambda_parameter(column: exp.Column) -> bool:
     return False
 
 
+def _source_names(source: object, relations: Relations) -> set[str] | None:
+    """The column names a scope source offers to correlated references; None when they are not known."""
+    relation = _logical(source, relations)
+    if relation is not None:
+        return {c.lower() for c in relations.columns.get(relation, ())}
+    if isinstance(source, SqlScope) and isinstance(source.expression, exp.Query):
+        names = {str(n).lower() for n in source.expression.named_selects}
+        return None if "*" in names or not names else names
+    return None
+
+
+def _outer_names(scope: SqlScope, relations: Relations) -> set[str] | None:
+    """The names an unqualified column of ``scope`` can bind to in an enclosing scope (P14 review r1): the
+    sources of every enclosing scope (a derived table also sees its sibling FROM sources, an implicit
+    LATERAL), except that a CTE does not see the FROM of the query its WITH belongs to. None when some of
+    those names are not known."""
+    out: set[str] = set()
+    child, parent = scope, scope.parent
+    while parent is not None:
+        if not child.is_cte:
+            for source in parent.sources.values():
+                if source is child:
+                    continue
+                names = _source_names(source, relations)
+                if names is None:
+                    return None
+                out |= names
+        child, parent = parent, parent.parent
+    return out
+
+
 def _owner(column: exp.Column, scope: SqlScope, relations: Relations) -> str | None:
     """The logical relation ``column`` must belong to in ``scope``; ``None`` when that is not certain (a CTE,
-    subquery or unnest output, a select alias, a struct field, a possibly correlated outer column)."""
+    subquery or unnest output, a select alias, a struct field, a possibly correlated outer column: a name an
+    enclosing scope has, P14 review r1)."""
     if column.find_ancestor(exp.Select) is not scope.expression or _lambda_parameter(column):
         return None
     db = column.args.get("db")
@@ -531,7 +563,11 @@ def _owner(column: exp.Column, scope: SqlScope, relations: Relations) -> str | N
     aliases = {str(s.alias).lower() for s in select.selects if isinstance(s, exp.Alias)}
     if name in aliases or name in scope.sources or name in _PSEUDO_COLUMNS:
         return None
-    return _logical(next(iter(scope.sources.values())), relations)
+    owner = _logical(next(iter(scope.sources.values())), relations)
+    if owner is None or name in {c.lower() for c in relations.columns.get(owner, ())}:
+        return owner
+    outer = _outer_names(scope, relations)
+    return None if outer is None or name in outer else owner
 
 
 def _check_columns(tree: exp.Expr, relations: Relations) -> None:

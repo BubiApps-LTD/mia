@@ -373,8 +373,8 @@ class CatalogTable(BaseModel):
     )
     has_rows: bool | None = Field(
         default=None,
-        description="With project: whether the table has a row in that project; null without project or "
-        "when it could not be told.",
+        description="With project: whether the table has a row in that project; null without project, "
+        "for a table not built in this generation (see not_built_reason) or when it could not be told.",
     )
 
 
@@ -385,6 +385,11 @@ class CatalogList(_Out):
         default=0,
         description="With project: tables left out because they have no row in that project "
         "(include_empty: true lists them).",
+    )
+    not_built: int = Field(
+        default=0,
+        description="Tables of the listing the generation did not build; they stay listed with "
+        "not_built_reason, also with project.",
     )
     total_tables: int = Field(default=0, description="Tables of the whole listing, every page.")
     offset: int = Field(default=0, description="Index of this page's first table in the listing.")

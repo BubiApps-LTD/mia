@@ -819,6 +819,18 @@ INSERT INTO raw.play__current VALUES ('google_play', 'act-shared', 'US', '{"Dail
         # an unqualified outer column in a LATERAL subquery
         "select a.campaign_id, x.n from core.ad_perf_campaign_country_daily a, lateral (select count(*) as n "
         "from link.campaign_app where status = 'assigned' and campaign_id = a.campaign_id and spend > 0) x",
+        # P14 review r1: an unqualified outer column in a nested scope (UNION branch inside EXISTS or IN,
+        # a CTE or derived table inside a scalar subquery, an implicit LATERAL derived table)
+        "select spend from core.ad_perf_campaign_country_daily where exists (select 1 from link.campaign_app "
+        "where status = 'assigned' and spend > 0 union all select 1 from link.campaign_app where spend < 0)",
+        "select spend from core.ad_perf_campaign_country_daily where campaign_id in (select campaign_id "
+        "from link.campaign_app where spend > 0 union select campaign_id from link.campaign_app)",
+        "select (with x as (select status from link.campaign_app where spend > 0) select max(status) from x) "
+        "from core.ad_perf_campaign_country_daily",
+        "select (select max(s) from (select status as s from link.campaign_app where spend > 0)) "
+        "from core.ad_perf_campaign_country_daily",
+        "select * from core.ad_perf_campaign_country_daily t, (select status || spend as v "
+        "from link.campaign_app l where l.campaign_id = t.campaign_id) x",
     ],
 )
 def test_valid_queries_pass_the_column_check(sql: str) -> None:
@@ -833,6 +845,26 @@ def test_valid_queries_pass_the_column_check(sql: str) -> None:
         ).fetchall()
         known = Relations.from_columns(dict(rows))
         c.execute(compile_query(sql, P1, known).sql).fetchall()
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "select spend from core.ad_perf_campaign_country_daily where exists (select 1 from link.campaign_app "
+        "where nope > 0 union all select 1 from link.campaign_app)",
+        "select (with x as (select status from link.campaign_app where nope > 0) select max(status) from x) "
+        "from core.ad_perf_campaign_country_daily",
+        "with x as (select nope from link.campaign_app) select * from x",
+        "select * from (select nope from link.campaign_app) x",
+        "with x as (select spend from link.campaign_app) "
+        "select * from core.ad_perf_campaign_country_daily, x",
+    ],
+)
+def test_an_unknown_column_in_a_nested_scope_is_still_refused(sql: str, relations: Relations) -> None:
+    """P14 review r1: an outer scope is consulted only for names it has; a name no visible relation has is
+    still refused (a top-level CTE cannot see the main query's FROM)."""
+    with pytest.raises(SandboxRejected, match=r"link\.campaign_app has no column"):
+        compile_query(sql, P1, relations)
 
 
 def test_an_ambiguous_unqualified_column_is_left_to_duckdb(
