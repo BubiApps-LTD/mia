@@ -105,7 +105,8 @@ def _headers(client: TestClient) -> dict[str, str]:
     return {CSRF_HEADER: csrf_token(token)}
 
 
-def _wait(predicate: Any, seconds: float = 60) -> None:
+def _wait(predicate: Any, seconds: float = 300) -> None:
+    """Polls until ``predicate`` holds; the deadline only bounds a hang (a loaded K2 host passed 60 s)."""
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         if predicate():
@@ -146,7 +147,11 @@ def test_a_manual_pull_of_a_fake_connector_runs_and_the_connection_has_data(app_
     queued = app_client.post("/api/connections/conn-ex/sync", headers=_headers(app_client))
     assert queued.status_code == 200
 
-    _wait(lambda: _sync(app_client)["has_data"] and _sync(app_client)["activity"] == "idle")
+    def settled() -> bool:  # one snapshot: data published, nothing queued or running
+        sync = _sync(app_client)
+        return bool(sync["has_data"]) and sync["activity"] == "idle"
+
+    _wait(settled)
     sync = _sync(app_client)
     assert (sync["feeds_done"], sync["feeds_total"], sync["feeds_failed"]) == (2, 2, 0)  # "Data available"
     # the credential was decrypted in the writer and handed to the connector; both feeds were pulled
