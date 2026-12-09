@@ -102,11 +102,15 @@ ok "Playwright: rendered contrast holds at DPR 1, 1.25 and 2 in both themes"
   || { tail -60 "$tmp/navigation.log" | sed 's/^/    /'; fail "Playwright: the app shell navigation or its axe audit failed"; }
 ok "Playwright: app shell navigation works from every page, no critical or serious axe finding"
 
-out=$(dc exec -T mia mia init 2>&1) || fail "docker exec mia mia init: ${out:-failed}"
-ok "docker exec mia mia init"
+# P14.29: a compose install never runs `mia init`, so doctor runs first and the service start alone must
+# leave a clean disk check (every layout folder present); `mia init` then stays idempotent on that folder.
 out=$(dc exec -T mia mia doctor 2>&1) || { printf '%s\n' "$out" | sed 's/^/    /'; fail "docker exec mia mia doctor reported a failed check"; }
 printf '%s\n' "$out" | sed 's/^/    /'
-ok "docker exec mia mia doctor"
+printf '%s\n' "$out" | grep -Eq '^\[ *ok\] disk:' \
+  || fail "mia doctor's disk check is not OK after a compose start alone (layout folders missing?)"
+ok "docker exec mia mia doctor (disk check OK without mia init)"
+out=$(dc exec -T mia mia init 2>&1) || fail "docker exec mia mia init: ${out:-failed}"
+ok "docker exec mia mia init"
 out=$(dc exec -T mia mia demo 2>&1) || fail "docker exec mia mia demo: ${out:-failed}"
 ok "docker exec mia mia demo ($(printf '%s\n' "$out" | grep -m1 '^pulls written'))"
 out=$(dc exec -T mia mia rebuild-warehouse 2>&1) || fail "docker exec mia mia rebuild-warehouse: ${out:-failed}"

@@ -32,7 +32,7 @@ json_fields:
 - key: Package name
   type: VARCHAR
   description: The app's Android package (the header spelling of some files, e.g. crash and store performance files).
-- key: Country/Region
+- key: Country/Region  # gitleaks:allow (a column name, not a credential)
   type: VARCHAR
   description: The country or region of a _country file line, as the file writes it (header 'Country / region' in
     some files).

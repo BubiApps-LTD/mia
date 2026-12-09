@@ -105,7 +105,8 @@ def check_disk(folder: Path) -> Check:
     missing = [name for name in LAYOUT if not (folder / name).is_dir()]
     detail = f"{_size(usage.free)} free of {_size(usage.total)} at {folder}"
     if missing:
-        detail += f"; missing folders: {', '.join(missing)} (run `mia init`)"
+        # P14.29: the service start creates the layout, so on a running service a missing folder is damage
+        detail += f"; missing folders: {', '.join(missing)} (restart the service or run `mia init`)"
     if usage.free < MIN_FREE_BYTES:
         return Check("disk", Status.FAIL, detail + f"; below the {_size(MIN_FREE_BYTES)} minimum")
     return Check("disk", Status.WARN if missing else Status.OK, detail)

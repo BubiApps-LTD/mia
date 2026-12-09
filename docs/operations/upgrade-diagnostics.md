@@ -1,6 +1,6 @@
 # Upgrade and diagnostics
 
-> Last updated: 2026-12-07 — P14.06 · Source: blueprint §16.3, §16.4 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-12-09 — P14.29 · Source: blueprint §16.3, §16.4 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Upgrade
 
@@ -27,7 +27,7 @@ Built so far (P1.14, `backend/mia/doctor.py`): `mia doctor [--json] [--data-dir]
 
 | Check | What it reads | Fails when |
 |---|---|---|
-| disk | free space of the data folder; the layout folders | the folder is missing or less than 1 GiB is free (missing layout folders only warn) |
+| disk | free space of the data folder; the layout folders | the folder is missing or less than 1 GiB is free (missing layout folders only warn: the service start creates them, so on a running service a missing one is damage; hint 'restart the service or run `mia init`') |
 | memory | `/proc/meminfo`, cgroup `memory.max` | never (warns below 512 MiB available) |
 | clock sync | the kernel clock status (`adjtimex`, read-only; no time server is asked, U-05) | never (warns when unsynchronised) |
 | master key | the key file or `MIA_MASTER_KEY`; opens every stored credential | the key is missing or malformed, or a stored credential does not open with it |
@@ -37,4 +37,4 @@ Built so far (P1.14, `backend/mia/doctor.py`): `mia doctor [--json] [--data-dir]
 | ECB exchange rates | the built-in `builtin-ecb-fx` connection (P14.06): demo or not added yet (info), held (hold kind only) or never pulled (warn), else its last finished pull | never |
 | ports | listening sockets from `/proc/net/tcp{,6}` | never (reports where 8790 is bound) |
 
-Every stored credential is opened once so that the redactor knows it, and the whole report passes the redactor before it is printed ([secrets](../security/secrets.md)). `mia init` prepares a data folder idempotently: the layout folders of the [directory layout](../architecture/overview.md#directory-layout-data-volume) (`0700`), the master key on first start and `state.sqlite` at the head revision. `verify:smoke` runs both through `docker exec`.
+Every stored credential is opened once so that the redactor knows it, and the whole report passes the redactor before it is printed ([secrets](../security/secrets.md)). `mia init` prepares a data folder idempotently: the layout folders of the [directory layout](../architecture/overview.md#directory-layout-data-volume) (`0700`), the master key on first start and `state.sqlite` at the head revision. The service start creates the same layout folders (`datadir.ensure_layout`, P14.29), because a compose install never runs `mia init`. `verify:smoke` runs `mia doctor` first, requires an OK disk check from the compose start alone, then runs `mia init` through `docker exec`.

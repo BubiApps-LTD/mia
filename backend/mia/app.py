@@ -34,7 +34,7 @@ from mia.connectors.base.spec import ConnectorSpec
 from mia.connectors.pulls import ConnectionPulls, named_lake_accounts, shipped_connectors
 from mia.connectors.registry import connector_by_id
 from mia.connectors.stale_auth import recheck_stale_auth_errors
-from mia.datadir import service_lock
+from mia.datadir import ensure_layout, service_lock
 from mia.lake.maintenance import close_windows, maintenance_handler
 from mia.mcp.action_tools import ActionToolService
 from mia.mcp.audit import AuditLog
@@ -432,6 +432,9 @@ def create_app(
         # P10.06: version check, pre-upgrade backup, lake format and migrations before the state opens; a
         # failed migration puts state.sqlite back and stops startup with the rollback instructions.
         app.state.upgrade = await anyio.to_thread.run_sync(prepare_startup, folder)
+        # P14.29: a compose install never runs `mia init`; the writer creates the layout folders (0700)
+        # so that `mia doctor` is clean on a fresh install and a missing folder means real damage.
+        await anyio.to_thread.run_sync(ensure_layout, folder)
         # T-05: state.sqlite is created or upgraded to the head revision before serving; a database
         # written by a newer version stops startup (no downgrade).
         app.state.state_engine = open_state(state_path(data_dir))
