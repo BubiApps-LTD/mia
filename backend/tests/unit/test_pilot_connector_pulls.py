@@ -33,7 +33,7 @@ from mia.connectors.pulls import ConnectionPulls
 from mia.connectors.revenuecat import RevenueCatConnector
 from mia.connectors.revenuecat.fake import FakeRevenueCatApi
 from mia.lake.manifest import LakeIndex
-from mia.scheduler import Job, JobKind, JobQueue, JobStatus, Priority, RetryLater, Scheduler, StopJob
+from mia.scheduler import DropJob, Job, JobKind, JobQueue, JobStatus, Priority, RetryLater, Scheduler, StopJob
 from mia.state import open_state, state_path
 from mia.state.connections import credential_record_id
 from mia.state.ga4 import SavedReportStore
@@ -105,14 +105,23 @@ def _job(connection_id: str, stream: str, window: tuple[date, date] | None) -> J
 
 
 async def _pull_every_stream(
-    pulls: ConnectionPulls, shipped: Any, connection_id: str, unpublished: frozenset[str] = frozenset()
+    pulls: ConnectionPulls,
+    shipped: Any,
+    connection_id: str,
+    unpublished: frozenset[str] = frozenset(),
+    unplanned: frozenset[str] = frozenset(),
 ) -> None:
     """Pull each declared stream at ``NOW``; a stream in ``unpublished`` has nothing published yet at ``NOW``
-    (the connector runs on the pulls' clock) and waits for it."""
+    (the connector runs on the pulls' clock) and waits for it. A stream in ``unplanned`` is one the
+    connector's ``plannable`` hook refuses (P11.52): the scheduler never plans it, and a job for it is
+    dropped when it runs (P14.14)."""
     for declared in shipped.spec.streams:
         dated = declared.cursor is Cursor.DATE_WINDOW
         job = _job(connection_id, declared.name, WINDOW if dated else None)
-        if declared.name in unpublished:
+        if declared.name in unplanned:
+            with pytest.raises(DropJob, match="not scheduled: "):
+                await pulls.handlers()[JobKind.PULL](job)
+        elif declared.name in unpublished:
             with pytest.raises(RetryLater, match="not published yet"):
                 await pulls.handlers()[JobKind.PULL](job)
         else:
@@ -138,11 +147,19 @@ async def test_revenuecat_pulls_its_bound_project(
     lake = data_dir / "lake"
     shipped = RevenueCatConnector()
     pulls = _pulls(engine, lake, shipped, RC_CREDENTIAL, FakeRevenueCatApi())
-    await _pull_every_stream(pulls, shipped, "conn-rc")
+    # the scan sub-streams are written by the customers scan; webhook events arrive only by webhook and
+    # transactions read only an export bucket, which this credential has not (P11.52, P14.14)
+    scan_written = frozenset({
+        "subscriptions", "purchases", "customer_attributes", "products",
+        "subscription_transactions", "customer_events",
+    })  # fmt: skip
+    unplanned = scan_written | {"webhook_events", "transactions"}
+    await _pull_every_stream(pulls, shipped, "conn-rc", unplanned=unplanned)
     pulled = _pulled(lake, "revenuecat")
-    # the customers scan wrote all five scan streams once; charts and offerings read the bound project
+    # the customers scan wrote all seven scan streams once; charts and offerings read the bound project
     assert set(pulled) == {
-        "customers", "subscriptions", "purchases", "customer_attributes", "products", "charts", "offerings",
+        "customers", "subscriptions", "purchases", "customer_attributes", "products",
+        "subscription_transactions", "customer_events", "charts", "offerings",
     }  # fmt: skip
     assert set().union(*pulled.values()) == {RC_PROJECT}
     assert sum(1 for r in LakeIndex.read(lake).pulls if r.stream == "subscriptions") == 1
@@ -166,10 +183,11 @@ async def test_a_pull_that_needs_a_bound_part_stops_with_the_reason(
 async def test_app_store_connect_pulls_every_stream_of_the_team(
     engine: Engine, data_dir: Path, master_key_file: Path
 ) -> None:
-    _connect(engine, master_key_file, "conn-asc", "app_store_connect")
+    team = asc_fake.docs_sample()
+    # P14.04: the per-app streams (analytics, reviews) read the apps bound to a project
+    _connect(engine, master_key_file, "conn-asc", "app_store_connect", (("store_app", team.apps[0]["id"]),))
     lake = data_dir / "lake"
     key = asc_fake.docs_key()
-    team = asc_fake.docs_sample()
     for app in team.apps:  # an app without reviews answers an empty list (the fake knows only some)
         team.reviews.setdefault(app["id"], [])
     api = asc_fake.FakeAppStoreConnectApi(team=team, public_key=key.public_key())

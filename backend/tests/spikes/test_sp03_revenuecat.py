@@ -6,7 +6,8 @@
   schema the parser writes, a ``gap`` column is not (so a parser change must update the mapping and the
   ADR), and every ``core.transactions.<col>`` target is a column ``core.transactions`` really has. Since
   P4.20 every official column is kept, and the four useful former gaps reach ``core.transactions``.
-- The scan request model equals the requests ``RevenueCatConnector.scan`` sends to the fake API.
+- The scan request model equals the requests ``RevenueCatConnector.scan`` sends to the fake API, and the
+  budget's ``full_scan_requests`` (four a customer plus one per store subscription since P14.11).
 - The duration estimates behind ADR-0032: at the measured round trip the as-built scan misses the
   "100k customers < 6 h" criterion, and even at the declared pace 1M customers do not fit a night.
 - The probe sends GET requests only and reports no customer id or attribute value.
@@ -14,11 +15,13 @@
 
 import asyncio
 import json
+import math
 from pathlib import Path
 
 import pytest
 
 from mia.connectors.base import Request, Response
+from mia.connectors.revenuecat.budget import full_scan_requests
 from mia.connectors.revenuecat.connector import PAGE_LIMIT
 from mia.connectors.revenuecat.export import TRANSACTIONS_SCHEMA
 from mia.connectors.revenuecat.fake import FakeRevenueCatApi
@@ -82,21 +85,35 @@ def test_request_model_matches_the_connector(customers: int) -> None:
     assert asyncio.run(count_scan_requests(customers)) == scan_requests(customers)
 
 
+@pytest.mark.parametrize(("customers", "subscribers"), [(1, 1), (PAGE_LIMIT, 7), (250, 250)])
+def test_request_model_counts_each_store_subscription(customers: int, subscribers: int) -> None:
+    # P14.11: four requests a customer (subscriptions, purchases, attributes, events) plus one transactions
+    # request per App Store or Play Store subscription; a web-store subscription adds none.
+    sent = asyncio.run(count_scan_requests(customers, store_subscribers=subscribers, web_subscribers=1))
+    assert sent == scan_requests(customers, store_subscriptions=subscribers)
+    assert sent == full_scan_requests(customers, subscribers)
+    assert scan_requests(customers, store_subscriptions=subscribers) == (
+        math.ceil(customers / PAGE_LIMIT) + 4 * customers + subscribers + 2
+    )
+
+
 def test_duration_estimates() -> None:
     rows = {r["customers"]: r for r in estimates(MEASURED_LATENCY)}
-    assert scan_requests(100_000) == 301_002
-    assert rows[10_000]["sequential_hours"] == pytest.approx(2.9, abs=0.1)
-    assert rows[100_000]["sequential_hours"] == pytest.approx(29.1, abs=0.1)
-    assert rows[100_000]["at_rate_limit_hours"] == pytest.approx(10.5, abs=0.1)
-    assert rows[1_000_000]["at_rate_limit_hours"] == pytest.approx(104.5, abs=0.1)
+    # SP-03 measured three requests a customer (100k: 301,002 requests, 29.1 h as built, 10.5 h at the
+    # declared pace); P14.11 added each customer's events, so the as-built model is four.
+    assert scan_requests(100_000) == 401_002
+    assert rows[10_000]["sequential_hours"] == pytest.approx(3.9, abs=0.1)
+    assert rows[100_000]["sequential_hours"] == pytest.approx(38.8, abs=0.1)
+    assert rows[100_000]["at_rate_limit_hours"] == pytest.approx(13.9, abs=0.1)
+    assert rows[1_000_000]["at_rate_limit_hours"] == pytest.approx(139.2, abs=0.1)
     # the criterion fails as built and at the declared pace; the fallback in ADR-0032 applies
     assert scan_seconds(CRITERION_CUSTOMERS, MEASURED_LATENCY) > CRITERION_SECONDS
     assert scan_seconds(CRITERION_CUSTOMERS, 0.0) > CRITERION_SECONDS
     assert scan_seconds(1_000_000, 0.0) > 24 * 3600
     # the pilot project itself does not fit a night even at the declared pace
-    assert scan_requests(PILOT_CUSTOMERS) == 589_005
-    assert scan_seconds(PILOT_CUSTOMERS, MEASURED_LATENCY) / 3600 == pytest.approx(56.9, abs=0.1)
-    assert scan_seconds(PILOT_CUSTOMERS, 0.0) / 3600 == pytest.approx(20.5, abs=0.1)
+    assert scan_requests(PILOT_CUSTOMERS) == 785_962
+    assert scan_seconds(PILOT_CUSTOMERS, MEASURED_LATENCY) / 3600 == pytest.approx(75.9, abs=0.1)
+    assert scan_seconds(PILOT_CUSTOMERS, 0.0) / 3600 == pytest.approx(27.2, abs=0.1)
     # three requests in flight reach the declared pace at the measured round trip
     assert scan_seconds(CRITERION_CUSTOMERS, MEASURED_LATENCY, concurrency=3) == scan_seconds(
         CRITERION_CUSTOMERS, 0.0

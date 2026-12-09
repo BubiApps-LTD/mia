@@ -5,7 +5,9 @@
 -- (app_store_connect/price_schedules, pulled since P7.11, App Manager role) and Google Play base plan, offer
 -- phase and one-time product purchase option regional prices (google_play/base_plan_prices, pulled since
 -- P7.12). A Play offer phase keeps how Google states its price (phase_pricing: price, absolute_discount,
--- relative_discount or free); no price is derived from a discount (U-01).
+-- relative_discount or free); no price is derived from a discount (U-01). App Store Connect introductory
+-- offers (P14.28: free trial, pay-as-you-go, pay-up-front) are one-phase offer rows (offer_phase 0) of
+-- the same snapshot; promotional offers, offer codes and win-back offers are not pulled.
 -- Every published pull is a full snapshot of the account. A price entry (store app, product, base plan,
 -- purchase option, offer, offer phase, country, the store's own start date) has a version per run of
 -- snapshots with the same content:
@@ -22,15 +24,34 @@ WITH pulls AS (
         OR (source = 'google_play' AND stream = 'base_plan_prices')
 ),
 entries AS (
+    -- an App Store introductory offer (offer_id set, P14.28) is a one-phase offer: Apple's duration enum
+    -- is written as the ISO 8601 period it names; an enum value not listed here stays as Apple states it
     SELECT
         source, 'price_schedules' AS stream, account_id, pull_id, app_id AS store_app_ref, product_id,
-        product_kind, CAST(NULL AS VARCHAR) AS base_plan_id, CAST(NULL AS VARCHAR) AS offer_id,
+        product_kind, CAST(NULL AS VARCHAR) AS base_plan_id, offer_id,
         territory AS country, price_point_id, CAST(customer_price AS DECIMAL(38, 9)) AS price,
         CAST(proceeds AS DECIMAL(38, 9)) AS proceeds, currency, start_date AS source_start_date,
         end_date AS source_end_date, manual, CAST(NULL AS VARCHAR) AS state,
-        CAST(NULL AS VARCHAR) AS purchase_option_id, CAST(NULL AS BIGINT) AS offer_phase,
-        CAST(NULL AS VARCHAR) AS phase_duration, CAST(NULL AS BIGINT) AS phase_recurrence_count,
-        CAST(NULL AS VARCHAR) AS phase_pricing, CAST(NULL AS DECIMAL(38, 9)) AS absolute_discount,
+        CAST(NULL AS VARCHAR) AS purchase_option_id,
+        CAST(CASE WHEN offer_id IS NOT NULL THEN 0 END AS BIGINT) AS offer_phase,
+        CASE offer_duration
+            WHEN 'THREE_DAYS' THEN 'P3D'
+            WHEN 'ONE_WEEK' THEN 'P1W'
+            WHEN 'TWO_WEEKS' THEN 'P2W'
+            WHEN 'ONE_MONTH' THEN 'P1M'
+            WHEN 'TWO_MONTHS' THEN 'P2M'
+            WHEN 'THREE_MONTHS' THEN 'P3M'
+            WHEN 'SIX_MONTHS' THEN 'P6M'
+            WHEN 'ONE_YEAR' THEN 'P1Y'
+            ELSE offer_duration
+        END AS phase_duration,
+        CAST(offer_periods AS BIGINT) AS phase_recurrence_count,
+        CASE
+            WHEN offer_id IS NULL THEN NULL
+            WHEN offer_mode = 'FREE_TRIAL' THEN 'free'
+            WHEN offer_mode IN ('PAY_AS_YOU_GO', 'PAY_UP_FRONT') THEN 'price'
+        END AS phase_pricing,
+        CAST(NULL AS DECIMAL(38, 9)) AS absolute_discount,
         CAST(NULL AS DECIMAL(38, 9)) AS relative_discount
     FROM raw.app_store_connect__price_schedules
     UNION ALL BY NAME

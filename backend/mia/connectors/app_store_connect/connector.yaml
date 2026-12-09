@@ -272,7 +272,9 @@ streams:
     caveats: >-
       Every price entry of the team's in-app purchases (manual and automatically equalized prices) and
       auto-renewable subscriptions: territory, price point, customer price and proceeds as Apple states them
-      in the territory's currency, and the entry's own start and end dates. One snapshot a day; Apple keeps
+      in the territory's currency, and the entry's own start and end dates. Each subscription's introductory
+      offers (free trial, pay-as-you-go, pay-up-front) are rows with offer_id set; promotional offers, offer
+      codes and win-back offers are not pulled. One snapshot a day; Apple keeps
       no change history, so hist.product_prices dates a change at the first snapshot that showed it. Needs
       the App Manager role.
   - name: builds

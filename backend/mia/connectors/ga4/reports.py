@@ -75,8 +75,11 @@ EVENTS_DAILY: Final = ReportDef(
     "events_daily",
     "Day x event name x platform x app version",
     ("date", "eventName", "platform", "appVersion"),
-    ("eventCount", "activeUsers"),
+    ("eventCount", "activeUsers", "totalUsers"),
 )
+"""``totalUsers`` (P14.25) counts every user who logged the event; ``activeUsers`` only active users, so an
+event logged without engagement (a purchase sent server-side) has activeUsers 0. Days pulled before P14.25
+have no totalUsers row; MIA estimates none."""
 GEO_DAILY: Final = ReportDef(
     "geo_daily",
     "Day x country x platform",

@@ -1,0 +1,67 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# P14.19: the fields_json keys come from the connector code, its fake API and tests, the warehouse models
+# and docs/connectors; keys no recorded file shows are listed by catalog_describe with documented: false.
+table: raw.google_play__stats_ratings
+description: Google Play rating statistics files (stats/ratings/) per app, month and breakdown, one line per day
+  with Google's daily and total average ratings as Google computed them. Feeds core.play_stats_daily and
+  core.store_ratings_daily (P14.20).
+grain: one row per data line of one object generation (report file) of one pull
+keys:
+- account_id
+- pull_id
+- object_name
+- line_number
+sources:
+- google_play/stats_ratings
+pitfalls:
+- text: 'Every fields_json value is text as the source wrote it: read a key with json_extract_string(fields_json, ''<json_path>'')
+    and cast it with the type and format json_fields gives; catalog_describe with a project also lists keys seen in
+    the newest pull that are not documented (documented: false).'
+  columns: [fields_json]
+- text: Google's averages are vendor computed; never average them again. Read them typed from core.store_ratings_daily
+    (newest generation per file) instead of this view.
+  always: true
+- text: source_date is the line's own Date for daily files and the file month's first day for monthly files without a
+    day column (sales, earnings, reviews); read the line's own date key for those.
+  columns: [source_date]
+json_fields:
+- key: Date
+  type: DATE
+  format: YYYY-MM-DD
+  description: The day of the line (the file's days are taken as UTC days, P4.14).
+- key: Package Name
+  type: VARCHAR
+  description: The app's Android package as the file names it (older files and the crash files write the header
+    'Package name').
+- key: Country
+  type: VARCHAR
+  description: The country (ISO 3166-1 alpha-2, ZZ unknown) of a country breakdown line; absent from the other
+    breakdown files.
+- key: Daily Average Rating
+  type: DECIMAL(38,9)
+  format: decimal text, or NA for a day without ratings
+  additivity: not_additive
+  vendor_computed: true
+  description: Google's average of the ratings given that day (core.store_ratings_daily daily_average_rating; the
+    P14 E2E verifier read this file's ratings, docs/product/chat-readiness-tasks.md#p1420).
+- key: Total Average Rating
+  type: DECIMAL(38,9)
+  format: decimal text
+  additivity: not_additive
+  vendor_computed: true
+  description: Google's average of all ratings up to that day (core.store_ratings_daily total_average_rating).
+- key: Device
+  type: VARCHAR
+  description: The device (Google's device code name) of a device breakdown line; absent from the other breakdown files.
+- key: Carrier
+  type: VARCHAR
+  description: The mobile carrier of a carrier breakdown line, as Google names it; absent from the other breakdown files.
+- key: Language
+  type: VARCHAR
+  description: The device language of a language breakdown line, as Google writes it; absent from the other breakdown files.
+- key: Android OS Version
+  type: VARCHAR
+  description: The Android OS version of an os_version breakdown line, as Google writes it; absent from the other breakdown files.
+- key: App Version Code
+  type: VARCHAR
+  description: The app version code of an app_version breakdown line; absent from the other breakdown files.

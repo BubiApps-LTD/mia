@@ -29,6 +29,7 @@ from typing import Final
 import duckdb
 
 from mia.warehouse.graph import ModelGraph, build_graph, parse_model
+from mia.warehouse.raw_current import raw_stream
 
 
 class _All:
@@ -51,6 +52,29 @@ class RunReport:
     """Partition-local models and the partition values they recomputed."""
     waiting: tuple[str, ...] = ()
     """Models not built because an input does not exist yet."""
+    waiting_for: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    """Each waiting model and the relations outside the graph it waits for, through the waiting models it
+    reads too (P14.07): ``raw.<source>__<stream>`` views without any published pull, or tables MIA writes
+    from Python that this build did not write."""
+
+    def not_built_reasons(self) -> dict[str, str]:
+        """Each waiting model and why, in words (``meta.datasets.not_built_reason``, P14.07)."""
+        return {name: not_built_reason(self.waiting_for.get(name, ())) for name in self.waiting}
+
+
+def _missing_input(relation: str) -> str:
+    stream = raw_stream(relation)
+    if stream is not None:
+        return f"the first pull of {stream[0]}/{stream[1]}"
+    return relation
+
+
+def not_built_reason(missing: Iterable[str]) -> str:
+    """ "waiting for the first pull of ecb_fx/daily_rates" for ``raw.ecb_fx__daily_rates``, and so on."""
+    names = [_missing_input(r) for r in sorted(set(missing))]
+    if not names:
+        return "waiting for an input that does not exist yet"
+    return "waiting for " + ", ".join(names)
 
 
 def quote_identifier(identifier: str) -> str:
@@ -106,10 +130,16 @@ class WarehouseBuilder:
         rebuilt: list[str] = []
         recomputed: dict[str, tuple[Hashable, ...]] = {}
         waiting: list[str] = []
+        waiting_for: dict[str, tuple[str, ...]] = {}
         for name in self.graph.order:
             model = self.graph.models[name]
-            if any(i not in existing for i in model.inputs):
+            absent = sorted(i for i in model.inputs if i not in existing)
+            if absent:
                 waiting.append(name)
+                roots: set[str] = set()
+                for i in absent:
+                    roots.update(waiting_for.get(i, (i,)))
+                waiting_for[name] = tuple(sorted(roots))
                 continue
             if changes is not None and name in existing:
                 touched = [dirty[i] for i in sorted(model.inputs) if i in dirty]
@@ -128,7 +158,7 @@ class WarehouseBuilder:
             existing.add(name)
             rebuilt.append(name)
             dirty[name] = ALL
-        return RunReport(tuple(rebuilt), recomputed, tuple(waiting))
+        return RunReport(tuple(rebuilt), recomputed, tuple(waiting), waiting_for)
 
     def _create(self, conn: duckdb.DuckDBPyConnection, name: str) -> None:
         model = self.graph.models[name]

@@ -1,6 +1,6 @@
 # `core` tables and common columns
 
-> Last updated: 2026-11-02 — P9.16 · Source: blueprint §8.4, §8.5 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-12-08 — P14.24 (core.ga4_agent_report_defs); 2026-12-08 — P14.23 (pull_id lineage); 2026-12-08 — P14.20; 2026-12-07 — P14.02 · Source: blueprint §8.4, §8.5 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Common columns (in every fact table)
 
@@ -14,7 +14,7 @@
 | `source_date` | DATE | The day the source reports (in the source's time zone) |
 | `source_tz` | VARCHAR | IANA time zone |
 | `pulled_at` | TIMESTAMPTZ | Pull time |
-| `pull_id` | UUID | Reference to `meta.pulls` |
+| `pull_id` | UUID | The newest complete pull that delivered the row (`meta.pulls.pull_id`). If that pull is unchanged (`meta.pulls.status = 'unchanged'`), its raw rows carry `meta.pulls.same_as`: join raw with `raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)` (V-08, P14.23). |
 | `vendor_computed` | BOOLEAN | Whether the value is the source's own computation (D-10) |
 
 ## `core` tables
@@ -25,13 +25,13 @@ The grain and natural key of each table are defined in the catalog. The list bel
 
 **Entities and mapping**
 
-`core.projects`, `core.connections`, `core.project_bindings`, `core.apps` (P2.04), `core.project_repos` (P8.01) and `core.user_cv_schemas` (P6.11: the conversion value schemas entered in the panel, one row per entry with `schema_id`, `app_id`, `valid_from`, `note`, `entry_index`, `postback_window`, `fine_value`, `coarse_value`, `meaning`) are written from `state.sqlite` on every warehouse run (`mia.warehouse.projects`, P1.08); so is `core.mia_actions` (P9.16, `mia.warehouse.actions` from `mia.state.action_log.applied_changes`: one row per field an applied MIA action changed and its read-back confirmed, with `action_id`, `proposal_id`, `project_id`, `connection_id`, `platform`, `entity_type`, `entity_id`, `campaign_id`, `action_type`, `status`, `field`, `old_value`, `new_value`, `sent_at`, `applied_at`, `read_back`; no approval, signature, digest, session, token, rationale or evidence; empty without applied actions); `core.project_bindings` also carries the connection's `source`. A campaign binding exists at most once per connection; fact models take `project_id` from `link.campaign_app`, which also assigns campaigns automatically through the app registry (P7.01, [link layer](link-layer.md)).
+`core.projects`, `core.connections`, `core.project_bindings`, `core.apps` (P2.04), `core.project_repos` (P8.01) and `core.user_cv_schemas` (P6.11: the conversion value schemas entered in the panel, one row per entry with `schema_id`, `app_id`, `valid_from`, `note`, `entry_index`, `postback_window`, `fine_value`, `coarse_value`, `meaning`) are written from `state.sqlite` on every warehouse run (`mia.warehouse.projects`, P1.08); so is `core.ga4_agent_report_defs` (P14.24, `mia.warehouse.reportdefs`: every `source_query_ga4` definition a project ran or saved, with `saved`, `scheduled`, `dimensions`, `metrics`, `dimension_filter`/`steps` and `ranges` from `meta.pulls`); so is `core.mia_actions` (P9.16, `mia.warehouse.actions` from `mia.state.action_log.applied_changes`: one row per field an applied MIA action changed and its read-back confirmed, with `action_id`, `proposal_id`, `project_id`, `connection_id`, `platform`, `entity_type`, `entity_id`, `campaign_id`, `action_type`, `status`, `field`, `old_value`, `new_value`, `sent_at`, `applied_at`, `read_back`; no approval, signature, digest, session, token, rationale or evidence; empty without applied actions); `core.project_bindings` also carries the connection's `source`. A campaign binding exists at most once per connection; fact models take `project_id` from `link.campaign_app`, which also assigns campaigns automatically through the app registry (P7.01, [link layer](link-layer.md)).
 
 | Table | Grain | Important columns |
 |---|---|---|
 | `core.projects` | Project | `project_id`, `name`, `aliases` (list), `description`, `reporting_currency_hint`, `created_at` |
 | `core.connections` | Connection (view without secrets) | `connection_id`, `source`, `level` (account/project), `owner_project_id` (if project-level), `display_name`, `status`, `expires_at` |
-| `core.project_bindings` | Project × connection × part | `project_id`, `connection_id`, `source`, `selector_type` (store_app / ad_account / campaign / rc_project / adapty_app / ga4_property / bq_dataset / ad_unit / mmp_app / repo), `selector_value`, `method` (auto/manual) |
+| `core.project_bindings` | Project × connection × part | `project_id`, `connection_id`, `source`, `selector_type` (store_app / ad_account / campaign / rc_project / adapty_app / ga4_property / bq_dataset / ad_unit / mmp_app / repo), `selector_value`, `method` (auto/manual); an account-level store connection is bound per app (`store_app` = Apple ID or package), and its raw rows reach the project row by row through `link.store_item_app` (P14.02, [link layer](link-layer.md)) |
 | `core.apps` | App | `app_id`, `project_id`, `name`, `platform` (ios/android), `bundle_id`/`package_name`, `apple_adam_id`, `play_package`, `revenuecat_app_id`, `adapty_app_id`, `superwall_app_id`, `ga4_property_id`, `ga4_stream_id`, `bq_dataset`, `admob_app_id`, `max_package`, `appsflyer_app_id`, `adjust_app_token`, `tenjin_app_id`, `reporting_tz` (informational). Built since P2.04 from the panel's app registry: `app_id`, `project_id`, `name`, `platform`, `bundle_id`, `package_name`, `apple_adam_id`, `created_at`; the other source IDs arrive with their sources (P7.02) |
 | `core.project_repos` | Project × repo | `project_id`, `repo`, `default_branch`, `paths` (monorepo subpath), `role` (app/backend/shared). Built since P8.01 from the panel's repo binding, plus `connection_id` (the GitHub token it is read through) and `created_at`; `paths` is a `VARCHAR[]` (empty = the whole repository) |
 | `core.ad_accounts` | Ad account | `platform`, `account_id`, `name`, `currency`, `timezone`, `status` |
@@ -66,7 +66,9 @@ The grain and natural key of each table are defined in the catalog. The list bel
 | `core.store_engagement_daily` | app × day × country × source type (`source_type`) | ASC Analytics (impressions, page views, taps), Play `store_performance` (visitors, acquisitions). ASC since P4.06: one row per line of the newest DAILY instance of each app day (Apple's dimensions, `counts`, `unique_counts`, `processing_date`, `privacy_note`) |
 | `core.store_installs_daily` | app × day × country × dimension (device, version, source; whichever the store provides) | ASC Analytics Downloads, Play `installs`. ASC Analytics since P4.06: first-time downloads and redownloads per line of the newest instance of each app day, with download type, version, device, source and `privacy_note`; updates and restores stay in raw. Play since P4.07: the country lines of the newest generation of each `stats/installs` file |
 | `core.store_sales` | sales row (ASC Sales & Trends / Play sales/earnings) | Units, `proceeds`, `currency`, country, SKU. ASC since P4.05: one row per SALES line of the newest file of each vendor day, Apple's per-unit `developer_proceeds_per_unit` and `customer_price_per_unit` as reported (never multiplied or converted) |
-| `core.store_reviews` | review | Rating, text, country, version, date, reply. ASC since P4.05 (`keyed_upsert` on the review id; text untrusted, nickname hashed for agents); Play since P4.07 (Reviews API + bucket review files, newest review update wins, `reviewer_language`, `updated_at`) |
+| `core.store_reviews` | review | Rating, text, country, version, date, reply. ASC since P4.05 (`keyed_upsert` on the review id; text untrusted, nickname hashed for agents); Play since P4.07 (Reviews API + bucket review files, newest review update wins, `reviewer_language`, `updated_at`); since P14.27 rating-only Play lines as `review_kind` `rating_only` (MIA line key) and `source_date`/`source_tz` on every row (App Store: Apple's reported offset; Play: UTC day of the last update) |
+| `core.play_stats_daily` | app × day × file family × breakdown × value (× line) | Google Play console statistics (P14.20): every line of the newest generation of the bucket's installs, ratings, crashes and store performance files, Google's cells cast and renamed (uninstalls, active device installs, device installs/upgrades, crash and ANR counts, store listing visitors/acquisitions, search terms, UTM tags); averages, running totals and the conversion rate `vendor_computed`. Breakdowns restate one app day: use `breakdown = 'overview'` for totals, never add breakdowns; `breakdown_value` names the country, traffic source, device, carrier, language, OS version or app version code; ZZ = unknown country |
+| `core.store_ratings_daily` | app × day × rating breakdown × value (× line) | The store's own average ratings (P14.20): Play's Daily and Total Average Rating per rating file line, `DECIMAL(38,9)`, `vendor_computed`, `not_additive`; NA (no rating that day) is NULL. Never averaged again |
 | `core.store_vitals_daily` | app × day × metric | Play Vitals, ASC Crashes (opt-in). Play since P4.07: Reporting API crash, ANR and slow start metric sets per Pacific day, one row per metric and dimension combination, `value` `vendor_computed` |
 
 **Revenue and subscriptions (provider-independent unified schema + provider-specific tables)**
@@ -88,7 +90,7 @@ The grain and natural key of each table are defined in the catalog. The list bel
 
 | Table | Grain | Note |
 |---|---|---|
-| `core.ga4_report_rows` | report definition × row × metric | `report_def_id`, `range_start`/`range_end` (agent reports), `dimensions` (JSON object), `metric`, `value`, `thresholded`, `sampled`, `other_row_loss`; default definitions in `meta.ga4_report_defs`, agent ones saved per project in `state.sqlite` |
+| `core.ga4_report_rows` | report definition × row × metric | `report_def_id`, `range_start`/`range_end` (agent reports), `dimensions` (JSON object), `metric`, `value`, `thresholded`, `sampled`, `other_row_loss`; default definitions in `meta.ga4_report_defs`, agent ones (run or saved) per project in `core.ga4_agent_report_defs` |
 | `core.firebase_events` | event (deep mode) | `event_ts` (UTC), `source_date`/`source_tz` (the property's day), `event_name`, `user_pseudo_id`, `user_id`, `platform`, `app_store_id`, `app_version`, `country`, `traffic_source_*`, `params` (MAP), `user_props` (MAP); the lake partitions by dataset and month (P5.03) |
 
 **Ad revenue**

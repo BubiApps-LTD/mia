@@ -44,6 +44,8 @@ Connect it on the RevenueCat card of the project's **Sources** tab (or the setup
 | `purchases` | 0 days | 0 days | not limited |
 | `customer_attributes` | 0 days | 0 days | not limited |
 | `products` | 0 days | 0 days | not limited |
+| `subscription_transactions` | 0 days | 0 days | not limited |
+| `customer_events` | 0 days | 0 days | not limited |
 | `transactions` | 0 days | 0 days | not limited |
 | `webhook_events` | 0 days | 0 days | not limited |
 | `charts` | 365 days | 30 days | not limited |

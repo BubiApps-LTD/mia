@@ -235,7 +235,7 @@ def test_shared_play_connection_errors_never_leak_foreign_package(tmp_path: Path
     import json
     from datetime import UTC, datetime
 
-    from mia import __version__
+    from mia.build import build_id
     from mia.connectors.base.spec import load_spec
     from mia.mcp.reader import Caller, ReadService
     from mia.mcp.sync_tool import SyncRequestService
@@ -272,7 +272,7 @@ def test_shared_play_connection_errors_never_leak_foreign_package(tmp_path: Path
             "releases",
             kind="permission",
             reason="HTTP 403 on applications/pkg.b/edits",
-            basis=current_basis(engine, "conn-play", __version__),
+            basis=current_basis(engine, "conn-play", build_id()),
             now=now,
         )
 
@@ -296,6 +296,85 @@ def test_shared_play_connection_errors_never_leak_foreign_package(tmp_path: Path
         reader = ReadService(lambda: engine, lambda: None)
         status = reader.sync_status(caller_a, "prj-a")
         assert "pkg.b" not in json.dumps(status)
+    finally:
+        engine.dispose()
+
+
+def test_unbound_package_on_shared_play_connection_never_reaches_a_project(tmp_path: Path) -> None:
+    """P14.04 (U-09): an app of the shared Play account that no project binds (known from discovery, or never
+    discovered at all) is never named to project A: not in sync_status, not in sync_request."""
+    import json
+    from datetime import UTC, datetime
+
+    from mia.build import build_id
+    from mia.connectors.base.spec import load_spec
+    from mia.mcp.reader import Caller, ReadService
+    from mia.mcp.sync_tool import SyncRequestService
+    from mia.repos import RepoSync
+    from mia.scheduler import JobKind, JobQueue, Priority
+    from mia.state import SqliteRecordStore, open_state
+    from mia.state.connections import credential_record_id
+    from mia.state.holds import StreamHoldStore, current_basis
+    from mia.state.part_names import PartNameStore
+    from mia.state.projects import ProjectStore
+    from mia.vault import MasterKey, Secret, Vault
+
+    now = datetime(2026, 11, 27, 10, 0, tzinfo=UTC)
+    engine = open_state(Path(tmp_path) / "state.sqlite")
+    try:
+        vault = Vault(MasterKey.generate(), SqliteRecordStore(engine))
+        projects = ProjectStore(engine)
+        projects.create_project("Project A", project_id="prj-a")
+        projects.create_project("Project B", project_id="prj-b")
+        projects.add_connection(
+            "conn-play", source="google_play", level="account", display_name="Shared Play"
+        )
+        projects.bind("prj-a", "conn-play", "store_app", "pkg.a")
+        projects.bind("prj-b", "conn-play", "store_app", "pkg.b")
+        PartNameStore(engine).save(
+            "conn-play", [("store_app", "pkg.a", "Alpha", None), ("store_app", "pkg.c", "Coin C", None)]
+        )
+        vault.put(credential_record_id("conn-play"), Secret('{"service_account_json": "{}"}'))
+
+        reason = (
+            "releases: 3 of 4 app(s) skipped (pkg.b, pkg.c, com.never.discovered); "
+            "com.never.discovered: HTTP 403 on applications/com.never.discovered/edits: Coin C"
+        )
+        queue = JobQueue(engine)
+        job_id = queue.enqueue(JobKind.PULL, "conn-play", "releases", priority=Priority.PULL, now=now)
+        assert job_id is not None
+        assert queue.claim(job_id, now)
+        queue.fail(job_id, now, f"stopped: PermissionMissing: {reason}", error_kind="permission")
+        StreamHoldStore(engine).hold(
+            "conn-play",
+            "releases",
+            kind="permission",
+            reason=reason,
+            basis=current_basis(engine, "conn-play", build_id()),
+            now=now,
+        )
+
+        play_spec = load_spec(
+            Path(__file__).resolve().parents[2] / "mia" / "connectors" / "google_play" / "connector.yaml"
+        )
+        repos = RepoSync(lambda: engine, Path(tmp_path) / "repos", lambda _cid: {}, clock=lambda: now)
+        sync_service = SyncRequestService(
+            repos,
+            vault=lambda: vault,
+            specs=lambda: {play_spec.id: play_spec},
+            clock=lambda: now,
+        )
+        caller_a = Caller("tok_a", ("read", "sync"), ("prj-a",))
+        sync_result = json.dumps(
+            sync_service.run(
+                caller_a, "prj-a", repo=None, log_depth=None, source="conn-play", streams=["releases"]
+            )
+        )
+        status = json.dumps(ReadService(lambda: engine, lambda: None).sync_status(caller_a, "prj-a"))
+        for text in (sync_result, status):
+            for foreign in ("pkg.b", "pkg.c", "Coin C", "com.never.discovered"):
+                assert foreign not in text
+        assert "3 other app(s)" in status  # the count stays, the names go
     finally:
         engine.dispose()
 
@@ -354,3 +433,163 @@ def test_sync_status_tracks_only_the_projects_own_jobs_and_accounts(tmp_path: Pa
             assert "secret-b-campaign" not in text
     finally:
         engine.dispose()
+
+
+def test_store_raw_rows_follow_store_app_bindings_in_a_built_warehouse(tmp_path: Path) -> None:
+    """P14.02 (U-09): account-level store connections bound per app (store_app). In project scope every App
+    Store Connect and Google Play raw view returns exactly the bound apps' rows, also for account-wide lines
+    that name their app only in fields_json (old Play headers, ASC 'App Apple ID', an in-app purchase whose
+    'Parent Identifier' is the app's SKU); meta.pulls shows the store pulls of an account bound to the project
+    alone. The portfolio keeps every row."""
+    import json
+    from datetime import date
+    from typing import Any
+
+    import duckdb
+    import pyarrow as pa
+
+    from mia.connectors.app_store_connect.connector import APPS_SCHEMA
+    from mia.connectors.app_store_connect.reports import REPORT_SCHEMA
+    from mia.connectors.google_play.bucket import BUCKET_SCHEMA
+    from mia.connectors.google_play.connector import REVIEWS_SCHEMA
+    from mia.lake import LakeWriter, PullMeta
+    from mia.mcp.sandbox.compiler import LakeAccounts, Relations, Scope, compile_query
+    from mia.state import open_state
+    from mia.state.projects import ProjectStore
+    from mia.warehouse.catalog import catalog_dir, load_catalog
+    from mia.warehouse.graph import load_models, models_dir
+    from mia.warehouse.raw import rebuild_warehouse
+
+    lake = tmp_path / "lake"
+
+    def pull(
+        source: str, stream: str, account: str, schema: pa.Schema, rows: list[dict[str, Any]], **extra: Any
+    ) -> None:
+        filled = [{f.name: r.get(f.name) for f in schema} for r in rows]
+        meta = PullMeta(source=source, stream=stream, account_id=account, api_version="v1", **extra)
+        LakeWriter(lake).write_pull(meta, schema, [pa.RecordBatch.from_pylist(filled, schema=schema)])
+
+    def bucket(package: str | None, fields: dict[str, str], line: int) -> dict[str, Any]:
+        return {
+            "source_date": date(2026, 10, 1), "source_tz": "UTC", "object_name": f"obj-{line}",
+            "report_month": "2026-10", "package_name": package, "dimension": "overview",
+            "line_number": line, "fields_json": json.dumps(fields),
+        }  # fmt: skip
+
+    def report(fields: dict[str, str], line: int, report_type: str) -> dict[str, Any]:
+        return {
+            "source_date": date(2026, 10, 1), "source_tz": "America/Los_Angeles", "report_type": report_type,
+            "report_sub_type": "SUMMARY", "frequency": "DAILY", "report_version": "1_0",
+            "line_number": line, "fields_json": json.dumps(fields),
+        }  # fmt: skip
+
+    pull("google_play", "stats_installs", "dev-1", BUCKET_SCHEMA, [
+        bucket(p, {"Date": "2026-10-01", "Package Name": p, "Daily User Installs": "1"}, i)
+        for i, p in enumerate(("pkg.a", "pkg.b", "pkg.c"), start=2)
+    ])  # fmt: skip
+    pull("google_play", "sales_reports", "dev-1", BUCKET_SCHEMA, [
+        bucket(None, {"Package ID": "pkg.a"}, 2),
+        bucket(None, {"Product ID": "pkg.b"}, 3),  # the header before Google's 2025-11 rename
+        bucket(None, {"Package ID": "pkg.c"}, 4),
+    ])  # fmt: skip
+    # P14.03: per-app pulls of the shared Play account (one recorded with its app, one older bucket file whose
+    # app is derived from the object name) and a third project's own Play account
+    pull("google_play", "reviews", "dev-1", REVIEWS_SCHEMA, [
+        {"review_id": "r-a", "package_name": "pkg.a"},
+    ], store_app_ref="pkg.a")  # fmt: skip
+    pull("google_play", "bucket_reviews", "dev-1", BUCKET_SCHEMA, [
+        bucket("pkg.c", {"Package Name": "pkg.c"}, 2),
+    ], source_revision="reviews/reviews_pkg.c_202610.csv@0000000000000001")  # fmt: skip
+    pull("google_play", "earnings_reports", "dev-2", BUCKET_SCHEMA, [
+        bucket(None, {"Package ID": "pkg.z"}, 2),
+    ])  # fmt: skip
+    pull("app_store_connect", "apps", "vendor-1", APPS_SCHEMA, [
+        {"app_id": "111", "sku": "sku-111", "name": "Alpha"},
+        {"app_id": "999", "sku": "sku-999", "name": "Other"},
+    ])  # fmt: skip
+    pull("app_store_connect", "subscription_event_daily", "vendor-1", REPORT_SCHEMA, [
+        report({"App Apple ID": "111", "Event": "Renew"}, 2, "SUBSCRIPTION_EVENT"),
+        report({"App Apple ID": "999", "Event": "Renew"}, 3, "SUBSCRIPTION_EVENT"),
+    ])  # fmt: skip
+    pull("app_store_connect", "sales_summary_daily", "vendor-1", REPORT_SCHEMA, [
+        report({"Apple Identifier": "111", "SKU": "sku-111", "Units": "1"}, 2, "SALES"),
+        report({"Apple Identifier": "555", "Parent Identifier": "sku-111", "Units": "1"}, 3, "SALES"),
+        report({"Apple Identifier": "999", "SKU": "sku-999", "Units": "1"}, 4, "SALES"),
+    ])  # fmt: skip
+
+    engine = open_state(tmp_path / "state.sqlite")
+    try:
+        projects = ProjectStore(engine)
+        projects.create_project("Project One", project_id="p1")
+        projects.create_project("Project Two", project_id="p2")
+        projects.add_connection("conn-play", source="google_play", level="account", display_name="Play")
+        projects.add_connection("conn-asc", source="app_store_connect", level="account", display_name="ASC")
+        projects.bind("p1", "conn-play", "store_app", "pkg.a")
+        projects.bind("p2", "conn-play", "store_app", "pkg.b")
+        projects.bind("p1", "conn-asc", "store_app", "111")
+        projects.create_project("Project Three", project_id="p3")
+        projects.add_connection("conn-play3", source="google_play", level="account", display_name="Play 3")
+        projects.bind("p3", "conn-play3", "store_app", "pkg.z")
+        snapshot = projects.snapshot()
+    finally:
+        engine.dispose()
+    target = tmp_path / "mia.duckdb"
+    rebuild_warehouse(lake, target, load_models(models_dir()), load_catalog(catalog_dir()), snapshot)
+
+    with duckdb.connect(str(target), read_only=True) as conn:
+        columns = conn.execute(
+            "SELECT schema_name || '.' || table_name, list(column_name ORDER BY column_index) "
+            "FROM duckdb_columns() WHERE schema_name IN ('core', 'hist', 'link', 'raw', 'meta') GROUP BY ALL"
+        ).fetchall()
+        relations = Relations.from_columns(dict(columns))
+        store_views = [
+            r for r in relations.rules if r.startswith(("raw.google_play__", "raw.app_store_connect__"))
+        ]
+        unfiltered = [
+            r
+            for r in store_views
+            if r.split("__")[1] != "installs_daily" and "store_item_ref" not in relations.columns[r]
+        ]
+        assert store_views
+        assert unfiltered == [], unfiltered  # every connector store stream declares its app key
+
+        # the lake accounts each project's connections recorded (connection_lake_accounts), as the reader
+        # passes them (P14.03)
+        own = {
+            "p1": LakeAccounts(frozenset({("google_play", "dev-1"), ("app_store_connect", "vendor-1")})),
+            "p2": LakeAccounts(frozenset({("google_play", "dev-1")})),
+            "p3": LakeAccounts(frozenset({("google_play", "dev-2")})),
+        }
+
+        def run(sql: str, scope: Scope) -> list[tuple[object, ...]]:
+            accounts = None if scope.project is None else own[scope.project]
+            compiled = compile_query(sql, scope, relations, lake_accounts=accounts)
+            return sorted(conn.execute(compiled.sql).fetchall(), key=repr)
+
+        def refs(relation: str, scope: Scope) -> list[object]:
+            return [r[0] for r in run(f"SELECT store_item_ref FROM {relation}", scope)]  # noqa: S608
+
+        p1, p2, portfolio = Scope("p1"), Scope("p2"), Scope(None, portfolio=True)
+        assert refs("raw.google_play__stats_installs", p1) == ["pkg.a"]
+        assert refs("raw.google_play__stats_installs", p2) == ["pkg.b"]
+        assert refs("raw.google_play__sales_reports", p1) == ["pkg.a"]
+        assert refs("raw.google_play__sales_reports", p2) == ["pkg.b"]
+        assert refs("raw.app_store_connect__subscription_event_daily", p1) == ["111"]
+        assert refs("raw.app_store_connect__sales_summary_daily", p1) == ["111", "555"]
+        assert refs("raw.app_store_connect__sales_summary_daily", p2) == []
+        assert refs("raw.app_store_connect__apps", p1) == ["111"]
+        assert len(refs("raw.google_play__sales_reports", portfolio)) == 3
+        assert len(refs("raw.app_store_connect__sales_summary_daily", portfolio)) == 3
+        # meta.pulls and raw.published_pulls (P14.03): the account-wide pulls of the project's store accounts,
+        # also of the Play account shared with p2, and per-app pulls of its own apps only; never another
+        # project's own account
+        for table in ("meta.pulls", "raw.published_pulls"):
+            pulls = run(f"SELECT DISTINCT source, account_id FROM {table}", p1)  # noqa: S608
+            assert pulls == [("app_store_connect", "vendor-1"), ("google_play", "dev-1")], table
+            apps = run(f"SELECT DISTINCT store_app_ref FROM {table} WHERE store_app_ref IS NOT NULL", p1)  # noqa: S608
+            assert apps == [("pkg.a",)], table
+            assert run(f"SELECT DISTINCT store_app_ref FROM {table}", p2) == [(None,)], table  # noqa: S608
+            assert run(f"SELECT DISTINCT account_id FROM {table}", Scope("p3")) == [("dev-2",)], table  # noqa: S608
+            hidden = f"SELECT count(*) FROM {table} WHERE source_revision LIKE '%pkg.c%'"  # noqa: S608
+            assert run(hidden, p1) == run(hidden, p2) == [(0,)], table
+            assert run(hidden, portfolio) == [(1,)], table

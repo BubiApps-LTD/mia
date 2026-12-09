@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Raw column glossary of the Superwall streams (docs/connectors/superwall.md): the query API events and
+# transactions, the hourly summary, paywall configurations and MIA's history start check.
+columns:
+  app_id: {description: "Superwall's application id of the paywall."}
+  app_user_id: {description: "The app's user id (appUserId).", pii_class: pseudonymous_id}
+  application_id: {description: "Superwall's application id."}
+  caveat: {description: "Why the earliest available time is what it is, in MIA's words."}
+  config_json: {description: "The paywall configuration fields MIA keeps, JSON text (untrusted)."}
+  dimensions: {description: "The summary row's dimension values as a JSON object."}
+  earliest_at: {description: "The earliest time the table holds data for (UTC)."}
+  event_key: {description: "MIA's key of the event row, from Superwall's own fields."}
+  experiment_id: {description: "The experiment the paywall is part of, when any."}
+  hour_at: {description: "The hour the summary row covers (UTC)."}
+  integration: {description: "The revenue integration of the transaction (e.g. app_store, play_store, stripe)."}
+  is_sandbox: {description: "true for a sandbox event or transaction."}
+  measure_index: {description: "The measure's position in the summary."}
+  measure_name: {description: "The summary measure name, as Superwall names it."}
+  name: {description: "The event name (e.g. paywall_open, transaction_complete)."}
+  paywall_id: {description: "Superwall's paywall id."}
+  paywall_name: {description: "The paywall name (user text)."}
+  paywall_revision: {description: "The paywall version."}
+  placement_id: {description: "The placement the paywall is shown in."}
+  price: {description: "The transaction price in the store's currency, as reported.", additivity: sum_safe}
+  product_ids_json: {description: "The product identifiers the paywall offers, JSON array."}
+  props: {description: "The event's properties as Superwall returned them, JSON text (untrusted; may hold personal data).", pii_class: direct, mcp_exposure: show}
+  revenue_source: {description: "The transaction's revenue source, as Superwall reports it."}
+  row_key: {description: "MIA's key of the transaction row (a digest of its fields)."}
+  store: {description: "The store of the transaction, as reported."}
+  table_name: {description: "The Superwall table the check looked at."}
+  table_stream: {description: "The stream that reads that table."}
+  ts: {description: "When the event or transaction happened (UTC)."}
+  value: {description: "The summary measure's value, as Superwall computed it; NULL when not a number (see value_text).", vendor_computed: true, additivity: not_additive}
+  value_text: {description: "The summary measure's value as returned, when it is not a number."}
+  variant_id: {description: "The experiment variant of the paywall, when any."}

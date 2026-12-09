@@ -13,6 +13,7 @@ import type { ReactNode } from "react";
 import { expect } from "vitest";
 
 import {
+  type ConnectionSummary,
   type ConnectionTestResult,
   createApiClient,
   type DiscoveredPartInfo,
@@ -47,6 +48,7 @@ export function adsCard(connections: CardConnection[] = []): SourceCard {
     category: "ads",
     connection_level: "account",
     verification: "account",
+    syncs: true,
     auth_type: "api_key",
     notice: "Example Ads accepts company accounts only.",
     setup_minutes: 2,
@@ -122,6 +124,8 @@ export function revenueCard(connections: CardConnection[] = []): SourceCard {
 
 export class FakeSources {
   cards: SourceCard[] = [adsCard()];
+  /** `GET /api/connections`: the connection summaries (P14.06: the built-in ECB connection). */
+  summaries: ConnectionSummary[] = [];
   projectId: string | null = "p-snap";
   projects = [{ project_id: "p-snap", name: "Snap Notes", apps: [] as unknown[] }];
   requests: { route: string; body: unknown }[] = [];
@@ -222,7 +226,7 @@ export class FakeSources {
         expect(url.searchParams.get("project_id")).toBe(this.projectId);
         return json(this.cards);
       case "GET /api/connections":
-        return json([]);
+        return json(this.summaries);
       case "GET /api/projects":
         return json(this.projects);
       case "POST /api/sources/example_ads/connections":

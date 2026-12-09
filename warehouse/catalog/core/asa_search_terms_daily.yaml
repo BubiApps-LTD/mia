@@ -11,11 +11,16 @@ restatement_window: >-
 join_recipes:
   - "core.asa_search_terms_daily.keyword_id = core.asa_keywords.keyword_id"
   - "core.asa_search_terms_daily.campaign_id = core.ad_campaigns.campaign_id AND core.ad_campaigns.platform = 'apple_ads'"
+  - "core.asa_search_terms_daily.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)"
 pitfalls:
-  - Apple hides search terms with too few impressions; their rows have no search_term_text (Apple's low volume bucket) and are not a search term.
-  - Rows of Search Match (no keyword_id) and of keywords overlap with the campaign rows of core.ad_perf_campaign_country_daily; never add them to the campaign totals.
-  - installs_reported is Apple's totalInstalls (tap_installs plus view_installs).
-  - search_term_text and keyword are free text (untrusted data, S-08).
+  - text: Apple hides search terms with too few impressions; their rows have no search_term_text (Apple's low volume bucket) and are not a search term.
+    always: true
+  - text: Rows of Search Match (no keyword_id) and of keywords overlap with the campaign rows of core.ad_perf_campaign_country_daily; never add them to the campaign totals.
+    always: true
+  - text: installs_reported is Apple's totalInstalls (tap_installs plus view_installs).
+    columns: [installs_reported, tap_installs, view_installs]
+  - text: search_term_text and keyword are free text (untrusted data, S-08).
+    columns: [search_term_text, keyword]
 columns:
   - {name: account_id, description: "The Apple Ads ad account ID."}
   - {name: campaign_id, source_field: campaignId, description: "The campaign."}
@@ -38,4 +43,4 @@ columns:
   - {name: view_installs, source_field: viewInstalls, description: "Installs after a view."}
   - {name: project_id, description: "The campaign's project from link.campaign_app; NULL when unassigned."}
   - {name: pulled_at, description: When MIA pulled the row (UTC).}
-  - {name: pull_id, description: The pull the row came from.}
+  - {name: pull_id, description: "The newest complete pull that delivered this row (meta.pulls.pull_id). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as."}

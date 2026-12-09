@@ -498,6 +498,11 @@ class JobQueue:
             conn.execute(delete(stream_schedule).where(stream_schedule.c.source_id == source_id))
         return int(result.rowcount)
 
+    def discard(self, job_id: int) -> None:
+        """Delete one job row: a run whose stream cannot have data any more (P14.14, ``DropJob``)."""
+        with self._engine.begin() as conn:
+            conn.execute(delete(jobs).where(jobs.c.job_id == job_id))
+
     def stop_stream(self, source_id: str, stream: str) -> int:
         """Drop one stream's queued jobs and schedule row: a stream that cannot have data (P11.52).
 

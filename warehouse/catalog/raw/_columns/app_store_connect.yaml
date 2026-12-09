@@ -1,0 +1,71 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Raw column glossary of the App Store Connect streams (docs/connectors/app-store-connect.md): Sales & Trends
+# and Finance report files, Analytics Reports, customer reviews and the configuration snapshots.
+columns:
+  app_id: {description: "The App Store app id (Apple ID, the numeric Adam ID) the row belongs to."}
+  app_ref: {description: "The demo's App Store app reference (Apple ID) of the day row."}
+  body: {description: "The review text (untrusted free text)."}
+  build_number: {description: "The build number (CFBundleVersion)."}
+  bundle_id: {description: "The app's bundle id."}
+  country: {description: "The demo's storefront country (ISO 3166-1 alpha-2) of the day row."}
+  created_at: {description: "When the review was written (UTC)."}
+  currency: {description: "The currency of customer_price and proceeds; NULL for an introductory free trial (no price point)."}
+  customer_price: {description: "The price the customer pays in currency in the territory, as Apple lists the price point.", unit: currency, additivity: not_additive}
+  end_date: {description: "The last day the price applies; NULL when it has no end."}
+  ended_at: {description: "When the product page experiment ended (UTC); NULL while running."}
+  experiment_id: {description: "Apple's product page optimization experiment id."}
+  experiment_name: {description: "The experiment name (user text)."}
+  first_time_downloads: {description: "The demo's first-time downloads of the day.", additivity: sum_safe}
+  fiscal_period: {description: "The Apple fiscal period (YYYY-MM) of a Finance report; NULL for Sales & Trends files."}
+  frequency: {description: "The report frequency Apple served (DAILY, WEEKLY, MONTHLY, YEARLY)."}
+  granularity: {description: "The Analytics Report instance granularity (DAILY)."}
+  instance_id: {description: "Apple's id of the Analytics Report instance the line was read from."}
+  manual: {description: "true when the price was set by hand for the territory, false when Apple equalized it from the base territory."}
+  name: {description: "The name as App Store Connect lists it (user text)."}
+  offer_duration: {description: "price_schedules: Apple's introductory offer duration enum (THREE_DAYS, ONE_WEEK, TWO_WEEKS, ONE_MONTH, TWO_MONTHS, THREE_MONTHS, SIX_MONTHS, ONE_YEAR) as stated; NULL for a price entry."}
+  offer_id: {description: "price_schedules: Apple's id of the subscription introductory offer (P14.28); NULL for a price entry."}
+  offer_mode: {description: "price_schedules: the introductory offer mode as Apple states it (FREE_TRIAL, PAY_AS_YOU_GO, PAY_UP_FRONT); NULL for a price entry."}
+  offer_periods: {description: "price_schedules: the introductory offer's numberOfPeriods as Apple states it; NULL for a price entry.", additivity: not_additive}
+  page_id: {description: "Apple's id of the custom product page."}
+  platform: {description: "The platform (IOS, MAC_OS, TV_OS, VISION_OS), as Apple reports it."}
+  price_point_id: {description: "Apple's id of the price point; NULL for an introductory free trial."}
+  primary_locale: {description: "The app's primary locale."}
+  privacy_note: {description: "Apple's privacy caveat carried on every Analytics Reports row: rows below 5 users are omitted and counts carry noise, so totals over these rows are lower bounds."}
+  proceeds: {description: "The developer proceeds Apple lists for the price point, in currency.", unit: currency, vendor_computed: true, additivity: not_additive}
+  processing_date: {description: "The processingDate of the Analytics Report instance; a newer one replaces the older rows of the same app and day (the stream's revision)."}
+  processing_state: {description: "The build's processing state (PROCESSING, VALID, FAILED, INVALID)."}
+  product_id: {description: "The App Store product id (in-app purchase or subscription id) the price belongs to; the app id for the app's own price."}
+  product_kind: {description: "app, in_app_purchase or subscription: what product_id names."}
+  promoted_at: {description: "When a winning treatment was applied to the original product page (UTC)."}
+  rating: {description: "The star rating 1 to 5.", additivity: not_additive}
+  redownloads: {description: "The demo's redownloads of the day.", additivity: sum_safe}
+  region_code: {description: "The region of a Finance report (e.g. US, EU, WW) or NULL for Sales & Trends files."}
+  release_state: {description: "The App Store state of the version the build belongs to, as Apple reports it."}
+  released_at: {description: "When the version was released on the App Store (UTC); NULL when not released."}
+  repo_commit: {description: "The repository commit the build was made from, when App Store Connect knows it (Xcode Cloud)."}
+  report_id: {description: "Apple's id of the Analytics Report."}
+  report_name: {description: "The Analytics Report name (e.g. App Downloads Standard)."}
+  report_sub_type: {description: "The report sub type Apple served (e.g. SUMMARY, DETAILED)."}
+  report_type: {description: "The report type Apple served (e.g. SALES, SUBSCRIPTION, SUBSCRIPTION_EVENT, SUBSCRIBER, FINANCIAL)."}
+  report_version: {description: "The report version Apple served (e.g. 1_0, 1_3)."}
+  response_body: {description: "The developer's reply text (untrusted free text); NULL without a reply."}
+  response_id: {description: "Apple's id of the developer reply."}
+  response_last_modified_at: {description: "When the developer reply was last changed (UTC)."}
+  response_state: {description: "The reply's state (PUBLISHED, PENDING_PUBLISH)."}
+  review_id: {description: "Apple's customer review id."}
+  customer_reviews.source_date: {description: "The day of createdDate in the offset Apple reported (P14.27); NULL in files written before P14.27 until the monthly full re-read."}
+  customer_reviews.source_tz: {description: "The offset Apple reported in createdDate: UTC, an IANA Etc/GMT zone for a whole-hour offset (inverted POSIX sign, Etc/GMT+8 is UTC-08:00) or +HH:MM otherwise; NULL in files written before P14.27."}
+  reviewer_nickname: {description: "The reviewer's public nickname; hashed for agents by default.", pii_class: direct}
+  sku: {description: "The app's SKU in App Store Connect."}
+  start_date: {description: "The first day the price applies; NULL when it applies from the start."}
+  started_at: {description: "When the experiment started (UTC)."}
+  state: {description: "The experiment's state as Apple reports it (e.g. ACCEPTED, IN_REVIEW, COMPLETED)."}
+  territory: {description: "The App Store territory (ISO 3166-1 alpha-3, e.g. USA), as Apple reports it."}
+  title: {description: "The review title (untrusted free text)."}
+  traffic_proportion: {description: "The percentage of traffic the experiment sends to its treatments.", additivity: not_additive}
+  treatment_id: {description: "Apple's id of the experiment treatment."}
+  treatment_name: {description: "The treatment name (user text)."}
+  uploaded_at: {description: "When the build was uploaded (UTC)."}
+  url: {description: "The custom product page's App Store URL."}
+  version_string: {description: "The app version the build belongs to (CFBundleShortVersionString)."}
+  visible: {description: "true when the custom product page is visible on the App Store."}

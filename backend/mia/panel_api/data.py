@@ -128,13 +128,19 @@ class QueryRows(_Body):
 
 
 class StreamFreshness(_Body):
+    connection_id: str | None
+    """The connection of the row (P14.15: one row per connection and stream); null for pulls none claims."""
     source: str
+    """The connector ID."""
     stream: str
     pulls: int
     last_pull: str | None
     last_complete_pull: str | None
     last_status: str | None
     covered_through: str | None
+    """The newest day of data complete pulls wrote (P14.15), never the requested window end."""
+    requested_through: str | None
+    """The newest day complete pulls asked the source for."""
     truncated_pulls: int
     next_due: str | None
     jobs: dict[str, int]
@@ -253,7 +259,8 @@ def catalog(request: Request) -> DataCatalog:
         generation=generation.n,
         published_at=generation.published_at.strftime("%Y-%m-%dT%H:%M:%SZ"),
         provenance=listed["provenance"],
-        tables=[CatalogTable(**t) for t in listed["tables"]],
+        # the panel's table list keeps its own fields (the MCP list adds not_built_reason, P14.07)
+        tables=[CatalogTable(**{k: t[k] for k in CatalogTable.model_fields}) for t in listed["tables"]],
         projects=projects,
     )
 
@@ -313,6 +320,7 @@ def freshness(request: Request, project: Scope = PORTFOLIO) -> DataFreshness:
         raise _refused(exc) from None
     streams = [
         StreamFreshness(
+            connection_id=s["connection_id"],
             source=s["source"],
             stream=s["stream"],
             pulls=s["pulls"],
@@ -320,6 +328,7 @@ def freshness(request: Request, project: Scope = PORTFOLIO) -> DataFreshness:
             last_complete_pull=s["last_complete_pull"],
             last_status=s["last_status"],
             covered_through=s["covered_through"],
+            requested_through=s["requested_through"],
             truncated_pulls=s["truncated_pulls"],
             next_due=None if s["next_due"] is None else str(s["next_due"]),
             jobs=dict(s["jobs"]),

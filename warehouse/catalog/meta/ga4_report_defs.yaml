@@ -10,7 +10,8 @@ sources: [connectors/ga4]
 join_recipes:
   - "core.ga4_report_rows.report_def_id = meta.ga4_report_defs.report_def_id"
 pitfalls:
-  - The definitions are kept low-dimensional so GA4 thresholds and folds fewer rows into (other); a report with more dimensions is a different definition, not a breakdown of these.
+  - text: The definitions are kept low-dimensional so GA4 thresholds and folds fewer rows into (other); a report with more dimensions is a different definition, not a breakdown of these.
+    columns: [dimensions]
 columns:
   - {name: report_def_id, type: VARCHAR, description: "Id of the definition, e.g. events_daily or cohort_daily."}
   - {name: title, type: VARCHAR, description: "What the report holds in words."}

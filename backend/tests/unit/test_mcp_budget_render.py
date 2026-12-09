@@ -67,8 +67,15 @@ def test_provenance_names_tables_freshness_and_caveats() -> None:
         "core.revenue_events (no pull yet), 1 caveat"
     )
     s = p.structured()
-    assert s["caveats"] == [
-        {"source": "meta_ads", "text": "Spend for the last 3 days can be restated.", "untrusted": True}
+    assert s["caveats"] == [  # every caveat carries an id, its columns and whether it is table-wide (P14.22)
+        {
+            "id": "core.ad_campaigns#1",
+            "source": "meta_ads",
+            "text": "Spend for the last 3 days can be restated.",
+            "untrusted": True,
+            "columns": [],
+            "always": True,
+        }
     ]
     assert "restated" in p.footer()
 
@@ -235,3 +242,208 @@ def test_small_results_are_not_kept_and_source_truncation_is_noted() -> None:
     page = render(cut)
     assert "filter/aggregate in SQL" in page.text
     assert page.structured["complete"] is False
+
+
+# --- P14.22: caveats once per relevant column ---------------------------------------------------------------
+
+
+class Tagged:
+    """A table with an always note, two column-tagged notes, an untagged note and one source caveat."""
+
+    def freshness(self, table: str) -> Freshness | None:
+        return Freshness(PULL, 7)
+
+    def caveats(self, table: str) -> list[Caveat]:
+        def note(i: int, text: str, columns: tuple[str, ...] = (), always: bool = False) -> Caveat:
+            return Caveat(f"catalog {table}", text, columns, always, untrusted=False, id=f"{table}#{i}")
+
+        return [
+            note(1, "Applies to every query.", always=True),
+            note(2, "Installs exclude reinstalls.", ("installs",)),
+            note(3, "Country ZZ is unknown.", ("country",)),
+            note(4, "An untagged note.", ()),
+            Caveat(f"source {table}", "Vendor says rows restate.", id=f"{table}#source"),
+        ]
+
+
+def test_footer_quotes_only_caveats_for_referenced_columns() -> None:
+    p = build_provenance(["core.t"], Tagged(), referenced={"core.t": frozenset({"installs"})})
+    footer = p.footer()
+    assert "catalog notes (MIA):" in footer  # MIA's own notes are not labelled untrusted source text
+    assert "- catalog core.t: Applies to every query." in footer
+    assert "Installs exclude reinstalls." in footer
+    assert "Country ZZ" not in footer
+    assert "untagged" not in footer
+    assert "caveats (source text, untrusted):" in footer  # a source caveat stays untrusted and table-wide
+    assert "Vendor says rows restate." in footer
+    assert "core.t: 2 more caveats (structuredContent, catalog_describe)" in footer
+    s = p.structured()
+    caveats = s["caveats"]
+    assert isinstance(caveats, list)
+    assert [c["id"] for c in caveats] == ["core.t#1", "core.t#2", "core.t#3", "core.t#4", "core.t#source"]
+    assert [c["untrusted"] for c in caveats] == [False, False, False, False, True]
+    assert caveats[1]["columns"] == ["installs"]
+    assert p.short().endswith("5 caveats")  # the count names every caveat
+
+    counted = build_provenance(["core.t"], Tagged(), referenced={"core.t": frozenset()})  # count(*)
+    footer = counted.footer()
+    assert "Installs exclude" not in footer
+    assert "Country ZZ" not in footer
+    assert "core.t: 3 more caveats (structuredContent, catalog_describe)" in footer
+    assert len(counted.structured()["caveats"]) == 5  # type: ignore[arg-type]
+
+    page = render(QueryResult.of(("n",), [(1,)], p))
+    assert "Installs exclude reinstalls." in page.text
+    assert "Country ZZ" not in page.text
+
+
+def test_page_names_warnings_first_and_the_statements_own_limit() -> None:
+    warned = "sum(core.t.value): the catalog marks this column not_additive: User counts are not additive."
+    reached = render(
+        QueryResult.of(("n",), [(1,), (2,), (3,)], provenance(), warnings=(warned,), outer_limit=3)
+    )
+    lines = reached.text.splitlines()
+    assert lines[1] == warned  # right after the provenance (and the untrusted marker), before the CSV header
+    assert lines[2] == '"n"'
+    assert "the statement's own LIMIT 3 was reached; more rows may match" in reached.text
+    assert reached.structured["warnings"] == [warned]
+    assert reached.structured["limit_reached"] == 3
+    assert reached.structured["complete"] is True  # paging meaning only
+    below = render(QueryResult.of(("n",), [(1,), (2,)], provenance(), outer_limit=3))
+    assert below.structured["limit_reached"] is None
+    assert below.structured["warnings"] == []
+    assert "own LIMIT" not in below.text
+
+
+class LongCaveats:
+    """One table with ten caveats of ``size`` characters each (P14.25: long catalog pitfalls)."""
+
+    def __init__(self, size: int) -> None:
+        self.size = size
+
+    def freshness(self, table: str) -> Freshness | None:
+        return Freshness(PULL, 7)
+
+    def caveats(self, table: str) -> list[Caveat]:
+        return [Caveat("ga4", f"{i}" + "c" * self.size) for i in range(10)]
+
+
+@pytest.mark.parametrize("budget", [1000, DEFAULT_BUDGET])
+def test_a_footer_that_nearly_fills_the_page_still_leaves_room_for_a_row(budget: int) -> None:
+    """P14.25: a caveat footer just under the page budget left the column header the rest of the room, so a
+    page showed no row and handed out a query_id whose next page did the same: paging never ended."""
+    for size in range(100, 300, 3):
+        p = build_provenance(["core.t"], LongCaveats(size))
+        rows = [(f"r{i}", "v" * 40) for i in range(3)]
+        cache = ResultCache()
+        b = Binding("t1", "p1", "v1")
+        page = cache.first_page(b, QueryResult.of(("id", "value"), rows, p), budget=budget)
+        seen = 0
+        while True:
+            assert tokens(page.text) <= budget, size
+            assert page.rows_shown >= 1, size
+            seen += page.rows_shown
+            if page.query_id is None:
+                break
+            page = cache.next_page(b, page.query_id, budget=budget)
+        assert seen == 3, size
+
+
+def test_a_clipped_footer_says_how_many_caveats_it_dropped_and_where_they_are() -> None:
+    """P14.25 check: an oversized footer was cut mid-caveat with a bare ``...``, so the agent could not tell
+    that caveats were missing. It now drops whole caveat lines and says how many it dropped and where the full
+    list is; ``structuredContent`` keeps every caveat in full."""
+    p = build_provenance(["core.t"], LongCaveats(290))
+    full = p.footer()
+    page = render(QueryResult.of(("id", "value"), [("r0", "v")], p), budget=1000)
+    assert full not in page.text  # the footer does not fit a 1,000-token page
+    marker = next(line for line in page.text.splitlines() if "truncated" in line)
+    shown = [line for line in page.text.splitlines() if line.startswith("- ga4: ")]
+    assert all(line in full.splitlines() for line in shown)  # no caveat is cut mid-text
+    assert f"{10 - len(shown)} of 10 caveats" in marker
+    assert "structuredContent" in marker
+    assert "catalog_describe core.t" in marker
+    caveats = page.structured["provenance"]["caveats"]  # type: ignore[index]
+    assert [c["text"] for c in caveats] == [c.text for c in LongCaveats(290).caveats("core.t")]
+
+
+class CatalogCaveats:
+    """The shipped catalog's pitfalls as caveats, tagged as the reader tags them (P14.22)."""
+
+    def __init__(self) -> None:
+        from mia.warehouse import catalog_dir, load_catalog
+
+        self.catalog = load_catalog(catalog_dir())
+
+    def freshness(self, table: str) -> Freshness | None:
+        return Freshness(PULL, 7)
+
+    def caveats(self, table: str) -> list[Caveat]:
+        d = self.catalog.datasets[table]
+        out = []
+        for i, text in enumerate(d.pitfalls, start=1):
+            tags = d.tags_of(text)
+            always = tags == ("*",)
+            out.append(
+                Caveat(
+                    f"catalog {table}",
+                    text,
+                    () if always else tags,
+                    always,
+                    untrusted=False,
+                    id=f"{table}#{i}",
+                )
+            )
+        return out
+
+
+@pytest.mark.parametrize(
+    "tables",
+    [
+        ("core.transactions", "core.fx_rates"),  # RevenueCat revenue converted with ECB rates
+        ("core.ga4_report_rows",),  # GA4 events_daily eventCount / totalUsers
+        ("core.store_installs_daily",),  # Play installs by country
+    ],
+)
+def test_pilot_queries_get_the_whole_footer_at_the_default_budget(tables: tuple[str, ...]) -> None:
+    """P14.25 check: at the default budget the caveat footer of a typical pilot query is never clipped, even
+    when the query references every column (every tagged pitfall is quoted)."""
+    lookup = CatalogCaveats()
+    referenced = {t: [c.name for c in lookup.catalog.datasets[t].columns] for t in tables}
+    p = build_provenance(tables, lookup, referenced=referenced)
+    rows = [(f"2026-11-{d:02d}", "US", d * 10) for d in range(1, 31)]
+    page = render(QueryResult.of(("source_date", "country", "value"), rows, p))
+    assert p.footer()
+    assert page.text.endswith(p.footer())
+    assert "truncated" not in page.text
+    assert page.rows_shown == 30
+
+
+@pytest.mark.parametrize("table", ["core.vendor_charts", "hist.vendor_charts_versions"])
+def test_a_chart_total_query_without_segment_dimension_still_quotes_the_segment_pitfall(table: str) -> None:
+    """P14 review r1: RevenueCat charts are stored as the total plus once per segment dimension; a revenue sum
+    that never names segment_dimension must still see "filter segment_dimension IS NULL" in the footer."""
+    lookup = CatalogCaveats()
+    referenced = {table: frozenset({"chart_name", "measure_name", "value", "source_date"})}
+    footer = build_provenance([table], lookup, referenced=referenced).footer()
+    assert "Filter segment_dimension IS NULL for a RevenueCat chart total" in footer
+    assert "never add rows of different segment_dimension" in footer
+
+
+def test_a_huge_footer_on_a_minimum_page_still_pages_forward() -> None:
+    """P14.25 check: a footer far larger than a 1,000-token page still leaves room for a row on every page,
+    so paging by query_id visits every row once and ends."""
+    p = build_provenance(["core.t"], LongCaveats(2000))
+    rows = [(f"r{i}", "v" * 150) for i in range(40)]
+    cache = ResultCache()
+    b = Binding("t1", "p1", "v1")
+    page = cache.first_page(b, QueryResult.of(("id", "value"), rows, p), budget=1)
+    seen: list[str] = []
+    for _ in range(len(rows) + 1):
+        assert tokens(page.text) <= 1000
+        assert page.rows_shown >= 1
+        seen += [r[0] for r in page.structured["rows"]]  # type: ignore[attr-defined]
+        if page.query_id is None:
+            break
+        page = cache.next_page(b, page.query_id, budget=1)
+    assert seen == [r[0] for r in rows]

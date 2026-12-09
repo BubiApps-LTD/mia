@@ -8,7 +8,8 @@ keys:
 - account_id
 - chart_name
 - source_date
-- measure_index
+- measure_name
+- segment_dimension
 - segment_index
 - pull_id
 sources:
@@ -19,26 +20,50 @@ sources:
 join_recipes:
 - hist.vendor_charts_versions.provider = core.vendor_charts.provider AND hist.vendor_charts_versions.account_id
   = core.vendor_charts.account_id AND hist.vendor_charts_versions.chart_name = core.vendor_charts.chart_name AND
-  hist.vendor_charts_versions.source_date = core.vendor_charts.source_date AND hist.vendor_charts_versions.measure_index
-  = core.vendor_charts.measure_index AND hist.vendor_charts_versions.segment_index = core.vendor_charts.segment_index
+  hist.vendor_charts_versions.source_date = core.vendor_charts.source_date AND hist.vendor_charts_versions.measure_name
+  = core.vendor_charts.measure_name AND hist.vendor_charts_versions.segment_dimension IS NOT DISTINCT FROM
+  core.vendor_charts.segment_dimension AND hist.vendor_charts_versions.segment_index IS NOT DISTINCT FROM
+  core.vendor_charts.segment_index
 - 'The state at instant T: hist.vendor_charts_versions.valid_from <= T AND hist.vendor_charts_versions.valid_to
   > T'
+- "hist.vendor_charts_versions.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)"
 pitfalls:
-- Every pull of a unit is here; never add versions of one key to each other, pick one instant or one pull_id.
-- The values are the provider's own calculations with its definitions; they do not equal sums over core.transactions
-  or core.revenue_events.
-- RevenueCat and Adapty charts of the same app measure the same business with different definitions; provider tells
-  them apart.
-- incomplete marks a day RevenueCat has not finished; recent days change and are pulled again.
-- Rows of different measures or segments of one chart are not added together.
-- 'Superwall rows have resolution hour: cohort_at is the hour, segment_name the JSON of the row''s dimension columns
-  (e.g. the event name); a uniq value of one hour is not additive across hours.'
-- 'Tenjin rows (chart spend_cohort): source_date is the install day, measure_name Tenjin''s cohort metric (e.g.
-  users_7d, total_rev_7d, retention_7d, roas_7d: N days after install, cohort_strategy RELATIVE), segment_name the
-  JSON of channel, campaign and country. A cohort keeps growing for N days; the last 37 days are pulled again. Retention
-  and ROAS are Tenjin''s ratios, never added or averaged.'
-- A version with NULL valid_from never was in core.
-- The rows with valid_to = infinity are exactly core.vendor_charts.
+- text: Every pull of a unit is here; never add versions of one key to each other, pick one instant or one pull_id.
+  always: true
+- columns: [value]
+  text: The values are the provider's own calculations with its definitions; they do not equal sums over core.transactions
+    or core.revenue_events.
+- columns: [provider]
+  text: RevenueCat and Adapty charts of the same app measure the same business with different definitions; provider tells
+    them apart.
+- columns: [incomplete, source_date]
+  text: incomplete marks a day RevenueCat has not finished; recent days change and are pulled again.
+- columns: [segment_dimension, segment_name]
+  text: "RevenueCat can refuse some chart and segment combinations (e.g. revenue by product): MIA writes the chart total and every segmentation RevenueCat answers and skips the refused one, so a refused segmentation has no rows. A missing segment_dimension for a chart means no data from RevenueCat, never zero."
+- columns: [measure_name, segment_name, value]
+  text: Rows of different measures or segments of one chart are not added together.
+- always: true
+  text: 'Filter segment_dimension IS NULL for a RevenueCat chart total and never add rows of different segment_dimension: RevenueCat charts are pulled once as the chart total (segment_dimension NULL) and, for revenue, actives, mrr, actives_new, trials_new, customers_new, conversion_to_paying and churn, once more per segment dimension RevenueCat offers (store, platform, country, product). Rows of one segment_dimension partition the chart only where RevenueCat says so; is_other rows hold the folded remainder and is_total rows RevenueCat''s own total.'
+- text: 'Select a measure by measure_name, never by measure_index: RevenueCat added and removed measures (2026-10-28
+    voluntary/involuntary churn split; Ad Impressions dropped from revenue), so a position named different measures
+    over time, and a measure exists only on the days a pull reported it.'
+  always: true
+- columns: [chart_name, measure_name]
+  text: "RevenueCat chart guide: conversion to paying customers is chart conversion_to_paying (measures 'Paying Customers (7 days)' and 'Conversion Rate (7 days)'); actives_new counts new paid subscriptions, including resubscriptions and product changes, not customers, so actives_new divided by customers_new is not a conversion rate. measure_description carries RevenueCat's own definition of each measure."
+- columns: [chart_name, measure_name]
+  text: "RevenueCat charts that repeat a series: churn and actives_movement report the same churned-actives series ('Churned Actives'), so read one and never add them; 'New Customers' appears in both customers_new and conversion_to_paying. Pick the chart that answers the question and never sum the same measure across charts."
+- columns: [resolution, cohort_at, segment_name]
+  text: 'Superwall rows have resolution hour: cohort_at is the hour, segment_name the JSON of the row''s dimension columns
+    (e.g. the event name); a uniq value of one hour is not additive across hours.'
+- columns: [chart_name, measure_name, segment_name]
+  text: 'Tenjin rows (chart spend_cohort): source_date is the install day, measure_name Tenjin''s cohort metric (e.g.
+    users_7d, total_rev_7d, retention_7d, roas_7d: N days after install, cohort_strategy RELATIVE), segment_name the
+    JSON of channel, campaign and country. A cohort keeps growing for N days; the last 37 days are pulled again. Retention
+    and ROAS are Tenjin''s ratios, never added or averaged.'
+- text: A version with NULL valid_from never was in core.
+  columns: [valid_from]
+- text: The rows with valid_to = infinity are exactly core.vendor_charts.
+  columns: [valid_to]
 columns:
 - name: provider
   description: 'Connector id of the provider: revenuecat, adapty, superwall or tenjin.'
@@ -60,14 +85,22 @@ columns:
   description: The cohort start RevenueCat reports, or the Superwall summary hour (UTC); NULL for Adapty.
 - name: measure_index
   source_field: values.measure
-  description: 'Position of the measure in the chart''s measures (Adapty: the metric''s position in the answer;
-    Superwall: the value column''s position in the table).'
+  description: 'Position of the measure in the answer of the pull that wrote this version (Adapty: the metric''s
+    position in the answer; Superwall: the value column''s position in the table). Not an identity: select a
+    measure by measure_name.'
 - name: measure_name
   source_field: measures.display_name
-  description: The measure's name as the provider shows it (Adapty metric_name, Superwall column name).
+  description: The measure's name as the provider shows it (Adapty metric_name, Superwall column name); the
+    measure's identity, since RevenueCat gives measures no id.
+- name: measure_description
+  source_field: measures.description
+  description: RevenueCat's own definition of the measure, as reported (untrusted text); NULL for Adapty, Superwall
+    and Tenjin.
 - name: measure_unit
   source_field: measures.unit
   description: 'The measure''s unit as reported ($, #, % for RevenueCat; e.g. USD for Adapty).'
+- name: segment_dimension
+  description: The segment id the pull asked RevenueCat for (store, platform, country or product); NULL for the unsegmented chart total and for Adapty, Superwall and Tenjin.
 - name: segment_index
   source_field: values.segment
   description: Position of the segment in the chart's segments; NULL when a RevenueCat chart is not segmented; for
@@ -76,6 +109,12 @@ columns:
 - name: segment_name
   source_field: segments.display_name
   description: 'The segment''s name as the provider reports it (Superwall: JSON of the dimension columns).'
+- name: segment_is_other
+  source_field: segments.is_other
+  description: "Whether RevenueCat marks the segment as the folded remainder ('Other'); NULL when not reported."
+- name: segment_is_total
+  source_field: segments.is_total
+  description: Whether RevenueCat marks the segment as the total of the chart; NULL when not reported.
 - name: value
   type: DECIMAL(38,9)
   additivity: not_additive
@@ -99,8 +138,7 @@ columns:
 - name: pulled_at
   description: When MIA pulled this version (UTC).
 - name: pull_id
-  description: The pull this version came from (an unchanged re-pull is its own version with the rows of the pull
-    it repeats).
+  description: "The pull this version came from (an unchanged re-pull is its own version with the rows of the pull it repeats). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as."
 - name: valid_from
   description: 'When this version became the one core shows (UTC): the pulled_at at which it won its unit; NULL
     for a version that never was in core (a stale out-of-order download or a copy core does not keep).'

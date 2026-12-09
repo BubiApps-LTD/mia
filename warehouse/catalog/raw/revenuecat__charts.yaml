@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: raw.revenuecat__charts
+description: >-
+  RevenueCat Charts values (optional, vendor_computed): one row per chart, day, measure and segment as RevenueCat's charts API answered for the pull's window.
+grain: one row per pull, chart, cohort day, measure and segment
+keys: [account_id, pull_id, chart_name, cohort_at, measure_index, segment_dimension, segment_index]
+sources: [revenuecat/charts]
+pitfalls:
+  - text: "Rows of superseded pulls are kept; use raw.revenuecat__charts__current for the rows the stream's replacement rule leaves current."
+    always: true
+  - text: "Raw keeps every pull: a recent day appears once per pull that covered it. Use core.vendor_charts, which keeps the newest pull per day, or rank pulls per source_date."
+    always: true
+  - text: "The values are RevenueCat's own calculations with its definitions; they do not equal sums over core.transactions or core.revenue_events."
+    always: true
+  - text: "incomplete marks a day RevenueCat has not finished; recent days change and are pulled again."
+    columns: [incomplete]
+  - text: "measure_index is the measure's position in that pull's answer, not an identity; select a measure by measure_name. Rows of different measures or segments of one chart are not added together."
+    always: true
+  - text: "RevenueCat can refuse some chart and segment combinations (e.g. revenue by product): MIA writes the chart total and every segmentation RevenueCat answers and skips the refused one, so a refused segmentation has no rows. A missing segment_dimension for a chart means no data from RevenueCat, never zero."
+    always: true
+  - text: "Filter segment_dimension IS NULL for a RevenueCat chart total and never add rows of different segment_dimension: RevenueCat charts are pulled once as the chart total (segment_dimension NULL) and, for revenue, actives, mrr, actives_new, trials_new, customers_new, conversion_to_paying and churn, once more per segment dimension RevenueCat offers (store, platform, country, product). Rows of one segment_dimension partition the chart only where RevenueCat says so; is_other rows hold the folded remainder and is_total rows RevenueCat's own total."
+    always: true
+restatement_window: "replace_scope [account, source_date]: the newest pull that covers a day replaces that day's older rows; the last 30 days are pulled again"
+columns:
+  - {name: source_date, description: "The day the value belongs to (cohort_at's date)."}
+  - {name: source_tz, description: "Time zone of source_date, as RevenueCat reports the chart."}
+  - {name: chart_name, description: "RevenueCat's chart id, e.g. revenue, mrr, actives, churn."}
+  - {name: chart_display_name, description: "RevenueCat's display name of the chart."}
+  - {name: resolution, description: "The chart resolution requested: day."}
+  - {name: cohort_at, description: "The start of the period the value belongs to (UTC)."}
+  - {name: measure_index, description: "The measure's position in the pull's answer; not stable across pulls."}
+  - {name: measure_name, description: "RevenueCat's display name of the measure."}
+  - {name: measure_description, description: "RevenueCat's own definition of the measure (measures.description), as reported; untrusted text."}
+  - {name: measure_unit, description: "The measure's unit as reported (e.g. $, #, %)."}
+  - {name: segment_dimension, description: "The segment id the pull asked RevenueCat for (store, platform, country or product); NULL for the unsegmented chart total."}
+  - {name: segment_index, description: "The segment's position in the answer; NULL for the chart total."}
+  - {name: segment_name, description: "RevenueCat's display name of the segment; NULL for the chart total."}
+  - {name: segment_is_other, description: "Whether RevenueCat marks the segment as the folded remainder ('Other'); NULL when not reported."}
+  - {name: segment_is_total, description: "Whether RevenueCat marks the segment as the total of the chart; NULL when not reported."}
+  - {name: value, type: "DECIMAL(38,9)", additivity: "not_additive", vendor_computed: true, description: "RevenueCat's value of the measure for the day and segment, as reported."}
+  - {name: incomplete, description: "Whether RevenueCat marks the period as not final yet."}
+  - {name: currency, description: "ISO 4217 code of a money measure; NULL for counts and ratios."}
+  - {name: last_computed_at, description: "When RevenueCat last computed the chart (UTC), as reported."}
+  - {name: source, description: "Connector id: revenuecat."}
+  - {name: stream, description: "The stream: charts."}
+  - {name: account_id, description: "The RevenueCat project id the pull read."}
+  - {name: pulled_at, description: "When MIA made the pull the row comes from (UTC)."}
+  - {name: pull_id, description: "The pull the row comes from; raw.published_pulls lists every published pull with its window and revision."}
+  - {name: source_revision, description: "The revision the pull declared; NULL for this stream, which ranks its pulls by pulled_at."}

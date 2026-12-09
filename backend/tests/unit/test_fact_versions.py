@@ -68,6 +68,9 @@ FACTS = frozenset(
         "store_engagement_daily",
         "store_vitals_daily",
         "store_reviews",
+        # P14.20 Google Play console statistics and the store's own ratings
+        "play_stats_daily",
+        "store_ratings_daily",
         # revenue
         "revenue_events",
         "transactions",
@@ -102,6 +105,8 @@ NOT_FACTS = {
     "subscriptions": "RevenueCat REST state snapshot",
     "customer_attributes": "RevenueCat REST state snapshot",
     "products": "RevenueCat REST state snapshot",
+    # P14.06 puts core.fx_rates in every generation; docs/data/hist-layer.md lists it as not versioned
+    "fx_rates": "ECB reference data, the same rows for every project",
 }
 
 

@@ -20,7 +20,7 @@ from typing import Final, Literal
 
 from sqlalchemy import Engine
 
-from mia import __version__
+from mia.build import build_id
 from mia.connectors.base.jobs import AUTH_ERROR
 from mia.connectors.base.plannable import ConnectionFacts, not_plannable
 from mia.connectors.base.spec import AuthType, ConnectorSpec
@@ -124,7 +124,10 @@ def unscheduled_streams(
     (P11.52). Only the saved credential's filled field names are read, never a value (U-08)."""
     if connector is None or spec is None:
         return {}
-    facts = ConnectionFacts(connection_id, saved_credential_fields(engine, connection_id))
+    bound = frozenset(
+        b.selector_type for b in ProjectStore(engine).snapshot().bindings if b.connection_id == connection_id
+    )
+    facts = ConnectionFacts(connection_id, saved_credential_fields(engine, connection_id), bound)
     found: dict[str, str] = {}
     for s in spec.streams:
         reason = not_plannable(connector, s.name, facts)
@@ -223,7 +226,7 @@ def request_pulls(
     c = plan.connection
     holds = StreamHoldStore(engine)
     active_holds = holds.holds(connection_id) if not release_holds else {}
-    basis = current_basis(engine, connection_id, __version__) if active_holds else None
+    basis = current_basis(engine, connection_id, build_id()) if active_holds else None
 
     results: list[StreamRequest] = []
     wanted: list[str] = []

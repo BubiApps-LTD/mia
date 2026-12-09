@@ -29,14 +29,15 @@ from sqlalchemy import Engine
 from mia.connectors.base import BadResponse, make_client
 from mia.connectors.base.recorder import ReplayTransport, load_fixture
 from mia.connectors.ga4 import Ga4Connector
-from mia.connectors.ga4.custom import AGENT_STREAM, funnel_answer_rows, parse_definition
+from mia.connectors.ga4.custom import AGENT_STREAM, DefinitionError, funnel_answer_rows, parse_definition
 from mia.connectors.ga4.fake import DOCS_PROPERTY, FakeGa4Api, docs_credential, docs_key, docs_sample
 from mia.connectors.ga4.reports import QuotaGuard
 from mia.lake.writer import LakeWriter
 from mia.mcp.ga4_tool import TOOL, Ga4QueryService, PublishPendingError, refresh_warehouse
-from mia.mcp.reader import Caller, ReadService, generation_path
+from mia.mcp.reader import Caller, ReadError, ReadService, generation_path
 from mia.mcp.server import build_server
 from mia.state import open_state, state_path
+from mia.state.ga4 import Ga4ToolLedger
 from mia.state.projects import ProjectStore
 from mia.supervisor import QueryWorkerSupervisor
 
@@ -175,17 +176,18 @@ class Site:
         self.folder, self.engine, self.api, self.reader = folder, engine, api, reader
 
     def service(
-        self, publish: Callable[[Engine], object] | None = None, wait: float = 60.0
+        self, publish: Callable[[Engine], object] | None = None, wait: float = 60.0, transport: Any = None
     ) -> Ga4QueryService:
+        api = transport or self.api
         return Ga4QueryService(
             lambda: self.engine,
             self.reader,
             self.folder / "lake",
             lambda connection_id: docs_credential(KEY),
             publish or (lambda engine: refresh_warehouse(self.folder, engine)),
-            connector=lambda credential: Ga4Connector(credential, transport=self.api, now=lambda: NOW),
+            connector=lambda credential: Ga4Connector(credential, transport=api, now=lambda: NOW),
             clock=lambda: NOW,
-            publish_wait=timedelta(seconds=wait),
+            call_budget=timedelta(seconds=wait),
         )
 
 
@@ -231,16 +233,33 @@ async def test_the_q06_funnel_comes_back_as_a_valid_answer(site: Site) -> None:
     assert {r["metric"]: r["value"] for r in total}["activeUsers"] == "40.000000000"
 
 
-async def test_a_slow_publish_returns_a_handle_within_the_wait_and_the_answer_lands(site: Site) -> None:
+PUBLISH_WAIT = 5.0
+"""The call budget of the slow-publish test. It covers both calls' GA4 pulls, which share one lock; a 0.5 s
+budget ran out before the second pull under full-suite load (P14.25 check), so the call refused instead of
+returning a handle. The publish is held on an Event, so the handle comes from the budget, never from
+timing."""
+
+
+@pytest.mark.parametrize("pull_delay", [0.0, 0.3], ids=["fast-pulls", "pulls-under-load"])
+async def test_a_slow_publish_returns_a_handle_within_the_wait_and_the_answer_lands(
+    site: Site, pull_delay: float
+) -> None:
     release = threading.Event()
     started: list[float] = []
+    finished: list[float] = []
+    published = threading.Semaphore(0)  # one permit per finished publish: the test syncs on it, not on time
 
     def slow_publish(engine: Engine) -> int:
         started.append(1)
-        assert release.wait(30)
-        return refresh_warehouse(site.folder, engine)
+        assert release.wait(120)
+        try:
+            n = refresh_warehouse(site.folder, engine)
+            finished.append(1)
+            return n
+        finally:
+            published.release()
 
-    service = site.service(slow_publish, wait=0.5)
+    service = site.service(slow_publish, wait=PUBLISH_WAIT, transport=SlowGa4(site.api, pull_delay))
     server = build_server(None, site.reader, None, service)
     marker = auth_context_var.set(AuthenticatedUser(CALLER.access_token()))
     try:
@@ -253,7 +272,9 @@ async def test_a_slow_publish_returns_a_handle_within_the_wait_and_the_answer_la
         elapsed = loop.time() - began
     finally:
         auth_context_var.reset(marker)
-    assert elapsed < 10  # neither call waited for a publish to finish
+    assert started
+    assert not finished  # both calls returned while every publish was still held
+    assert elapsed < PUBLISH_WAIT + 10  # within the call budget, not after a publish
     handles = []
     for result in (first, second):
         assert result.is_error  # type: ignore[union-attr]
@@ -268,27 +289,54 @@ async def test_a_slow_publish_returns_a_handle_within_the_wait_and_the_answer_la
     pulls = {p.pull_id for p in LakeWriter(site.folder / "lake").pulls("ga4", AGENT_STREAM)}
     assert {h["pull_id"] for h in handles} == pulls
 
-    release.set()
-    for _ in range(200):  # the publishes go on after the calls returned
-        if all(
+    def landed() -> bool:
+        return all(
             len(site.reader.query(CALLER, PROJECT, h["read_sql"]).rows) == h["row_count"] for h in handles
-        ):
+        )
+
+    release.set()
+    for _ in range(2):  # the publishes go on after the calls returned: one shared, or one per pull
+        assert await asyncio.to_thread(published.acquire, True, 300)
+        if landed():
             break
-        await asyncio.sleep(0.1)
     for h in handles:
         assert len(site.reader.query(CALLER, PROJECT, h["read_sql"]).rows) == h["row_count"]
     assert 1 <= len(started) <= 2  # the second pull shared a queued publish or queued its own
 
 
-async def _two_calls_of_one_definition(site: Site, wait: float) -> tuple[list[Any], list[str]]:
-    """Two concurrent runs of TOTALS whose publish starts only once both pulls are in the lake."""
+async def _two_calls_of_one_definition(
+    site: Site,
+    wait: float,
+    monkeypatch: pytest.MonkeyPatch,
+    published: threading.Semaphore | None = None,
+) -> tuple[list[Any], list[str]]:
+    """Two concurrent runs of TOTALS whose publish starts only once both pulls are in the lake.
+
+    Each call asks for its publish right after its pull is written, so the second such request is the
+    deterministic signal that both pulls are in the lake (no polling with a fixed sleep). ``published``,
+    when given, gets one permit per finished publish."""
     release = threading.Event()
 
     def held_publish(engine: Engine) -> int:
-        assert release.wait(30)
-        return refresh_warehouse(site.folder, engine)
+        assert release.wait(120)
+        try:
+            return refresh_warehouse(site.folder, engine)
+        finally:
+            if published is not None:
+                published.release()
 
     service = site.service(held_publish, wait=wait)
+    both_pulled = asyncio.Event()
+    asked: list[None] = []
+    publish_after_pull = service._publish_after_pull
+
+    def counted() -> "asyncio.Future[object]":
+        asked.append(None)
+        if len(asked) == 2:
+            both_pulled.set()
+        return publish_after_pull()
+
+    monkeypatch.setattr(service, "_publish_after_pull", counted)
 
     async def call() -> Any:
         try:
@@ -297,35 +345,155 @@ async def _two_calls_of_one_definition(site: Site, wait: float) -> tuple[list[An
             return exc
 
     calls = [asyncio.ensure_future(call()), asyncio.ensure_future(call())]
-    for _ in range(300):
-        if len(LakeWriter(site.folder / "lake").pulls("ga4", AGENT_STREAM)) == 2:
-            break
-        await asyncio.sleep(0.05)
+    waiting = asyncio.ensure_future(both_pulled.wait())
+    # a call may return (a pending handle) before the other's pull is written; wait for both pulls, or
+    # for both calls to end without them (then surface their outcomes)
+    while not waiting.done() and not all(c.done() for c in calls):
+        pending = {waiting, *(c for c in calls if not c.done())}
+        await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+    if not both_pulled.is_set():
+        waiting.cancel()
+        raise AssertionError([c.exception() or c.result() for c in calls])
     pulls = sorted(p.pull_id for p in LakeWriter(site.folder / "lake").pulls("ga4", AGENT_STREAM))
     assert len(pulls) == 2
     release.set()
     return list(await asyncio.gather(*calls)), pulls
 
 
-async def test_a_pending_handle_stays_readable_when_a_newer_pull_of_its_definition_lands(site: Site) -> None:
+async def test_a_pending_handle_stays_readable_when_a_newer_pull_of_its_definition_lands(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
     # Review r1 regression: core.ga4_report_rows keeps only the newest pull of a definition and range, so the
     # older handle's read_sql gave zero rows after publication although both pulls were published
-    results, pulls = await _two_calls_of_one_definition(site, wait=0.2)
+    published = threading.Semaphore(0)  # one permit per finished publish: the test syncs on it, not on time
+    results, pulls = await _two_calls_of_one_definition(site, 0.2, monkeypatch, published)
     handles = [r.structured()["error"] for r in results]
     assert sorted(h["pull_id"] for h in handles) == pulls
-    for _ in range(300):
-        counts = [len(site.reader.query(CALLER, PROJECT, h["read_sql"]).rows) for h in handles]
-        if counts == [h["row_count"] for h in handles]:
+
+    def landed() -> bool:
+        return all(
+            len(site.reader.query(CALLER, PROJECT, h["read_sql"]).rows) == h["row_count"] for h in handles
+        )
+
+    for _ in range(2):  # the publishes go on after the calls returned: one shared, or one per pull
+        assert await asyncio.to_thread(published.acquire, True, 300)
+        if landed():
             break
-        await asyncio.sleep(0.1)
     for h in handles:
         assert h["row_count"] > 0
         assert len(site.reader.query(CALLER, PROJECT, h["read_sql"]).rows) == h["row_count"]
 
 
-async def test_an_overtaken_call_still_reads_its_own_answer(site: Site) -> None:
-    results, pulls = await _two_calls_of_one_definition(site, wait=60.0)
+async def test_an_overtaken_call_still_reads_its_own_answer(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # the second call's answer needs two warehouse rebuilds in a row (its publish queues behind the first),
+    # which took longer than a 60 s call budget once under full-suite load: the call then rightly returned a
+    # pending handle (P14.24). The call budget is tested elsewhere; here it only must not expire.
+    results, pulls = await _two_calls_of_one_definition(site, 600.0, monkeypatch)
     assert sorted(run.pull_id for _, run in results) == pulls
     first, second = (rows_of(page.structured) for page, _ in results)
     assert first, "the overtaken call read its own pull as empty"
     assert first == second  # the same definition over the same GA4 answer
+
+
+# --- P14.24: the funnel contract in the schema and the call budget ------------------------------------------
+
+
+async def test_funnel_contract_is_in_the_tool_schema(site: Site) -> None:
+    server = build_server(None, site.reader, None, site.service())
+    [tool] = [t for t in await server.list_tools() if t.name == TOOL]
+    schema = tool.model_dump(mode="json", by_alias=True)["inputSchema"]
+    definition = schema["$defs"]["Definition"]["properties"]
+    metrics = definition["metrics"]["description"]
+    assert "funnel" in metrics
+    for name in METRICS:
+        assert name in metrics
+    assert "funnel" in definition["dimension_filter"]["description"]
+    with pytest.raises(DefinitionError) as refused:
+        parse_definition({**LIVE_FUNNEL, "metrics": ["activeUsers"]}, today=NOW.date())
+    for name in METRICS:
+        assert name in str(refused.value)
+    assert "step" in str(refused.value)
+    with pytest.raises(DefinitionError, match="dimension_filter"):
+        parse_definition({**LIVE_FUNNEL, "dimension_filter": {"filter": {}}}, today=NOW.date())
+
+
+class SlowGa4:
+    """The fake GA4 that answers a Data API request only after ``delay`` seconds."""
+
+    def __init__(self, api: FakeGa4Api, delay: float) -> None:
+        self.api, self.delay = api, delay
+
+    async def __call__(self, request: Any) -> Any:
+        if "analyticsdata" in str(request.url):
+            await asyncio.sleep(self.delay)
+        return await self.api(request)
+
+
+class LoopClock:
+    """Moves the running loop's clock forward: a fake step "takes" budget time without a real sleep.
+
+    The call's budget, the pull's ``timeout_at`` and the publish wait all read ``loop.time()``, so a step that
+    advances this clock uses up exactly that much of the budget, whatever the host's load."""
+
+    def __init__(self, loop: asyncio.AbstractEventLoop, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.loop, self.offset = loop, 0.0
+        real = loop.time
+        monkeypatch.setattr(loop, "time", lambda: real() + self.offset)
+
+    def advance(self, seconds: float) -> None:
+        self.offset += seconds
+        self.loop.call_soon_threadsafe(lambda: None)  # wake the loop so a timer now due fires
+
+
+class TimedGa4:
+    """The fake GA4 whose Data API request takes ``seconds`` of the loop clock."""
+
+    def __init__(self, api: FakeGa4Api, clock: LoopClock, seconds: float) -> None:
+        self.api, self.clock, self.seconds = api, clock, seconds
+
+    async def __call__(self, request: Any) -> Any:
+        if "analyticsdata" in str(request.url):
+            self.clock.advance(self.seconds)
+        return await self.api(request)
+
+
+async def test_the_call_returns_within_its_budget_including_the_pull(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # P14.24 regression: the publish wait started only after the pull, so a call took pull + wait and a
+    # client with the 60 s default timeout gave up before it got the handle. The GA4 request takes 20 s of a
+    # 30 s budget and the held publish the other 10 s, both on the loop clock: a call that gives the publish
+    # only what is left returns at once, one that waits a full budget after the pull blocks 20 s more.
+    budget, pull, slack = 30.0, 20.0, 10.0
+    loop = asyncio.get_running_loop()
+    clock = LoopClock(loop, monkeypatch)
+    release = threading.Event()
+
+    def never_publishes(engine: Engine) -> int:
+        clock.advance(budget - pull)
+        release.wait(60)
+        return 0
+
+    service = site.service(never_publishes, wait=budget, transport=TimedGa4(site.api, clock, pull))
+    began = loop.time()
+    try:
+        with pytest.raises(PublishPendingError):
+            await service.run(CALLER, PROJECT, definition=TOTALS)
+        elapsed = loop.time() - began
+    finally:
+        release.set()
+    # the budget plus the host's real overhead (slack); a wait past the budget adds the 20 s the pull took
+    assert elapsed < budget + slack
+
+
+async def test_a_ga4_request_past_the_budget_is_refused_and_records_nothing(site: Site) -> None:
+    service = site.service(wait=0.3, transport=SlowGa4(site.api, 2.0))
+    loop = asyncio.get_running_loop()
+    began = loop.time()
+    with pytest.raises(ReadError, match="GA4 did not answer within"):
+        await service.run(CALLER, PROJECT, definition=TOTALS)
+    assert loop.time() - began < 1.0
+    assert len(LakeWriter(site.folder / "lake").pulls("ga4", AGENT_STREAM)) == 0
+    assert Ga4ToolLedger(site.engine).spent(DOCS_PROPERTY, NOW).today == 0

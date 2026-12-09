@@ -96,7 +96,11 @@ def api() -> FakeMetaApi:
 @pytest.fixture
 def panel(api: FakeMetaApi) -> Iterator[TestClient]:
     app = create_app()
-    app.state.source_connectors = {"meta_ads": MetaAdsConnector(transport=api, sleep=no_wait)}
+    meta = MetaAdsConnector(transport=api, sleep=no_wait)
+    # P14.08: the shipped Meta card saves no key until Meta has a scheduler entry point; this scenario drives
+    # its own pull handler, so its card connector is the one that may be connected
+    meta.schedulable = True
+    app.state.source_connectors = {"meta_ads": meta}
     with TestClient(app) as c:
         assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
         yield c

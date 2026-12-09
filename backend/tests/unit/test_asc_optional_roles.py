@@ -49,6 +49,8 @@ def engine(data_dir: Path, master_key_file: Path) -> Iterator[Engine]:
     store.create_project("Pilot", project_id=PROJECT)
     store.add_connection(CONNECTION, source="app_store_connect", level="account", display_name="ASC")
     store.set_connection_status(CONNECTION, "active")
+    for app_id in (MAGIC_WEATHER, POCKET_SKY):  # P14.04: per-app streams read bound apps only
+        store.bind(PROJECT, CONNECTION, "store_app", app_id)
     Vault(load_master_key(master_key_file).key, SqliteRecordStore(opened)).put(
         credential_record_id(CONNECTION), Secret("{}")
     )
@@ -171,3 +173,48 @@ async def test_every_app_failing_writes_no_snapshot(tmp_path: Path) -> None:
     assert caught.value.permission == ROLE_APP_MANAGER
     assert "2 of 2 app(s) skipped" in str(caught.value)
     assert not LakeIndex.read(tmp_path).pulls
+
+
+async def _scheduled(pulls: ConnectionPulls, job: Job) -> StopJob | None:
+    """One run as the scheduler does it: a stop reaches the ``stopped`` hook (which may hold the stream)."""
+    try:
+        await pulls.handlers()[JobKind.PULL](job)
+    except StopJob as stop:
+        pulls.on_stopped(job, stop.kind or "", str(stop))
+        return stop
+    return None
+
+
+async def test_one_unreadable_bound_app_never_holds_the_other_apps_analytics(
+    engine: Engine, data_dir: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """P14 review r2: a bound app whose analytics are permanently unreadable (moved off the team, a role it
+    lacks) is named, but the stream is not held, so the healthy bound app is read again on the next night."""
+    stream = "analytics_downloads_daily"
+    api = _api(forbidden_for={POCKET_SKY: frozenset({"analyticsReportRequests"})})
+    pulls = _pulls(engine, data_dir / "lake", api)
+    for night in (1, 2):
+        api.seen.clear()
+        assert stream in {p.stream for p in pulls.plans()}, f"night {night}: the stream is planned"
+        caplog.clear()
+        assert await _scheduled(pulls, _job(stream)) is None, f"night {night}: the job ends normally"
+        assert any(f"/apps/{MAGIC_WEATHER}" in url for url in api.seen), f"night {night}: healthy app read"
+        warned = [r for r in caplog.records if getattr(r, "skipped_apps", None)]
+        assert warned, f"night {night}: the unreadable app is named"
+        assert warned[0].__dict__["skipped_apps"] == (POCKET_SKY,)
+        assert f"1 of 2 app(s) skipped ({POCKET_SKY})" in warned[0].getMessage()
+    assert _status(engine) == "active"
+
+
+async def test_every_bound_app_unreadable_still_holds_the_analytics_stream(
+    engine: Engine, data_dir: Path
+) -> None:
+    """With no bound app readable, the error itself stops the stream (a key-wide role or credential
+    problem) and holds it, as before."""
+    stream = "analytics_downloads_daily"
+    api = _api(forbidden=frozenset({"analyticsReportRequests"}))
+    pulls = _pulls(engine, data_dir / "lake", api)
+    stop = await _scheduled(pulls, _job(stream))
+    assert stop is not None
+    assert stop.kind == PERMISSION
+    assert stream not in {p.stream for p in pulls.plans()}

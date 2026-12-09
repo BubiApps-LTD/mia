@@ -37,3 +37,6 @@ f18a864805a79090075d69fc457d8af1f511de5b:backend/tests/fixtures/connectors/googl
 f18a864805a79090075d69fc457d8af1f511de5b:backend/tests/fixtures/connectors/google_play/account/2026-10-31_2026-11-02.json:generic-api-key:1178
 f18a864805a79090075d69fc457d8af1f511de5b:backend/tests/fixtures/connectors/google_play/account/2026-10-31_2026-11-02.json:generic-api-key:1458
 f18a864805a79090075d69fc457d8af1f511de5b:backend/tests/fixtures/connectors/google_play/account/2026-10-31_2026-11-02.json:generic-api-key:1906
+# P14.29: the Play store performance column name 'Country/Region' in the P14.19 raw catalog read as a generic API
+# key; marked gitleaks:allow in the working tree.
+bf59ee8cb92973fb480cb9b963b1da54c4b614a3:warehouse/catalog/raw/google_play__stats_store_performance.yaml:generic-api-key:33

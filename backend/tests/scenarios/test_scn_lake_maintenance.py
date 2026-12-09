@@ -58,6 +58,11 @@ FIELDS: "list[pa.Field[pa.DataType]]" = [
     pa.field("n", pa.int64()),
 ]
 SCHEMA = pa.schema(FIELDS)
+# deep mode events in columns the stream declares: a declared raw view is held to its catalog (P14.19), so a
+# made-up column in a shipped stream's pull fails the warehouse build
+EVENTS = pa.schema(
+    [FIELDS[0], pa.field("event_name", pa.string()), pa.field("event_bundle_sequence_id", pa.int64())]
+)
 
 
 @pytest.fixture
@@ -274,8 +279,10 @@ def test_deep_mode_retention_runs_in_the_job_and_is_logged(data_dir: Path, engin
     days = [date(2020, 1, 1), date(2020, 2, 1), date(2020, 3, 1), today.replace(day=1)]
     for day in days:
         meta = PullMeta(source, stream, "acc", day, day)
-        batch = pa.RecordBatch.from_pylist([{"source_date": day, "key": "k", "n": 1}], schema=SCHEMA)
-        writer.write_pull(meta, SCHEMA, [batch])
+        batch = pa.RecordBatch.from_pylist(
+            [{"source_date": day, "event_name": "first_open", "event_bundle_sequence_id": 1}], schema=EVENTS
+        )
+        writer.write_pull(meta, EVENTS, [batch])
     set_deep_mode_retention_months(engine, 12)
 
     _run_job(lake, engine, lock=REFRESH_LOCK)

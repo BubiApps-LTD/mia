@@ -62,6 +62,14 @@ INSTALLS_COLUMNS: Final = (
     "Daily Device Upgrades", "Total User Installs", "Daily User Installs", "Daily User Uninstalls",
     "Active Device Installs", "Install events", "Update events", "Uninstall events",
 )  # fmt: skip
+RATINGS_COLUMNS: Final = ("Date", "Package Name", "Daily Average Rating", "Total Average Rating")
+"""The columns of a ``stats/ratings/..._overview.csv`` file (P14.20); 'NA' marks a day without ratings."""
+BREAKDOWN_KEYS: Final = {
+    "country": "Country", "device": "Device", "device_name": "Device", "carrier": "Carrier",
+    "language": "Language", "os_version": "Android OS Version", "app_version": "App Version Code",
+}  # fmt: skip
+"""The header of the breakdown value column of a statistics file per file dimension, as the real report files
+write it (store performance files: 'Country / region' and 'Traffic source'); overview files have none."""
 REVIEW_COLUMNS: Final = (
     "Package Name", "App Version Code", "App Version Name", "Reviewer Language", "Device",
     "Review Submit Date and Time", "Review Submit Millis Since Epoch", "Review Last Update Date and Time",
@@ -113,6 +121,20 @@ def installs_line(day: str, package: str, country: str, users: str, events: str)
     }  # fmt: skip
 
 
+def ratings_line(day: str, package: str, daily: str, total: str) -> dict[str, str]:
+    return {
+        "Date": day,
+        "Package Name": package,
+        "Daily Average Rating": daily,
+        "Total Average Rating": total,
+    }
+
+
+def breakdown_line(dimension: str, value: str) -> dict[str, str]:
+    """The breakdown value cell of a statistics file line of ``dimension`` (merged into a line's cells)."""
+    return {BREAKDOWN_KEYS[dimension]: value}
+
+
 def _ms(moment: str) -> str:
     return str(int(datetime.fromisoformat(moment).timestamp() * 1000))
 
@@ -161,6 +183,21 @@ def vitals_row(day: str, metrics: Mapping[str, str], dims: Mapping[str, str] | N
                       "timeZone": {"id": "America/Los_Angeles"}},
         "dimensions": [{"dimension": k, "stringValue": v} for k, v in (dims or {}).items()],
         "metrics": [{"metric": k, "decimalValue": {"value": v}} for k, v in metrics.items()],
+    }  # fmt: skip
+
+
+def rating_line(package: str, stars: int, language: str, device: str, submitted: str,
+                updated: str | None = None) -> dict[str, str]:  # fmt: skip
+    """A rating-only line of a review file: a star rating without title, text or review id (P14.27)."""
+    last = updated or submitted
+    return {
+        "Package Name": package, "App Version Code": "321", "App Version Name": "3.2.1",
+        "Reviewer Language": language, "Device": device,
+        "Review Submit Date and Time": submitted.replace("+00:00", "Z"),
+        "Review Submit Millis Since Epoch": _ms(submitted),
+        "Review Last Update Date and Time": last.replace("+00:00", "Z"),
+        "Review Last Update Millis Since Epoch": _ms(last),
+        "Star Rating": str(stars), "Review Title": "", "Review Text": "", "Review Link": "",
     }  # fmt: skip
 
 
@@ -330,6 +367,12 @@ def docs_sample() -> FakeDeveloper:
              "Review Last Update Date and Time": "2026-01-05T10:00:00Z",
              "Review Last Update Millis Since Epoch": _ms("2026-01-05T10:00:00+00:00"),
              "Star Rating": "5", "Review Title": "", "Review Text": "", "Review Link": ""},
+            # P14.27: rating-only lines (no text, no review id); the last one is edited in February's file,
+            # the two 2026-01-08 lines share submit time, device and language (an exact key collision)
+            rating_line(MAGIC_WEATHER, 4, "tr", "a52q", "2026-01-06T07:15:00+00:00"),
+            rating_line(MAGIC_WEATHER, 5, "en", "oriole", "2026-01-08T12:00:00+00:00"),
+            rating_line(MAGIC_WEATHER, 3, "en", "oriole", "2026-01-08T12:00:00+00:00"),
+            rating_line(MAGIC_WEATHER, 1, "en", "panther", "2026-01-30T22:00:00+00:00"),
         ])),
     )  # fmt: skip
     sales = csv_text(

@@ -156,7 +156,8 @@ def test_sp16_and_sp06_caveats_are_in_the_catalog_and_streams() -> None:
     for table in ("store_engagement_daily", "store_installs_daily"):
         for layer, name in (("core", table), ("hist", f"{table}_versions")):
             doc = yaml.safe_load((REPO / f"warehouse/catalog/{layer}/{name}.yaml").read_text())
-            assert any("SP-16" in p for p in doc["pitfalls"]), name
+            texts = [p if isinstance(p, str) else p["text"] for p in doc["pitfalls"]]  # tagged since P14.22
+            assert any("SP-16" in p for p in texts), name
     engagement = yaml.safe_load((REPO / "warehouse/catalog/core/store_engagement_daily.yaml").read_text())
     assert "about 35 days" not in json.dumps(engagement)
     assert HISTORY_START.isoformat() in engagement["restatement_window"]

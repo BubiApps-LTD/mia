@@ -140,8 +140,9 @@ def _plant(warehouse: str) -> str:
         ).fetchone()
         assert row is not None, "the demo has no campaign for the project"
         con.execute(f"UPDATE {CAMPAIGNS} SET name = ? WHERE campaign_id = ?", [CAMPAIGN, row[0]])  # noqa: S608
-        con.execute(
-            "UPDATE meta.datasets SET pitfalls = list_append(pitfalls, ?) WHERE dataset = ?",
+        con.execute(  # a table-wide note (P14.22): the text footer quotes it for every query of the table
+            "UPDATE meta.datasets SET pitfalls = list_append(pitfalls, ?),"
+            " pitfall_tags = list_append(pitfall_tags, '*') WHERE dataset = ?",
             [CAVEAT, CAMPAIGNS],
         )
         return str(row[0])
@@ -388,6 +389,9 @@ async def test_every_result_starts_with_provenance_and_matches_its_schema(site: 
         if name in PAGE_TOOLS:
             assert text.startswith("provenance: "), name
             assert data["provenance"]["summary"] == text.split("\n", 1)[0], name
+        elif name == "catalog_list":  # compact lines, not the JSON (P14.21)
+            assert text.startswith(data["provenance"] + "\n"), name
+            assert all(t["table"] + " | " in text for t in data["tables"]), name
         else:
             assert text.lstrip("{ \n").startswith('"provenance": "provenance: '), name
             assert json.loads(text) == data, name
@@ -512,8 +516,11 @@ async def test_source_text_in_a_query_result_is_marked_and_cannot_forge_lines(si
     caveat_lines = [ln for ln in lines if CAVEAT.split("\n")[0][:40] in ln]
     assert caveat_lines
     assert all(ln.startswith("- catalog ") for ln in caveat_lines)
-    planted = {"source": f"catalog {CAMPAIGNS}", "text": CAVEAT, "untrusted": True}
-    assert planted in data["provenance"]["caveats"]
+    # a catalog note is MIA's text (P14.22): labelled 'catalog notes (MIA)', still escaped and never executed
+    (planted,) = [c for c in data["provenance"]["caveats"] if c["text"] == CAVEAT]
+    assert planted["source"] == f"catalog {CAMPAIGNS}"
+    assert planted["untrusted"] is False
+    assert planted["always"] is True
 
 
 async def test_every_payload_is_escaped_in_a_page(site: dict[str, str]) -> None:
@@ -542,10 +549,13 @@ async def test_source_text_in_json_tools_is_marked(site: dict[str, str]) -> None
     assert bare["untrusted"]["fields"] == []
 
     sync = _ok(status)
-    assert sync["untrusted"]["fields"] == [  # P11.39, P11.47
+    assert sync["untrusted"]["fields"] == [  # P11.39, P11.47; P14.16: history and gap fill errors
         "streams[].last_error",
         "streams[].hold.reason",
         "streams[].will_not_sync",
+        "streams[].history_last_error",
+        "streams[].open_gaps[].reason",
+        "streams[].open_gaps[].last_fill_error",
         "jobs[].error",
         "jobs[].waiting_for",
     ]
@@ -566,7 +576,9 @@ async def test_source_text_in_json_tools_is_marked(site: dict[str, str]) -> None
         args = {"project": PUZZLE} if name == "project_overview" else {}
         result = (await _calls(site, "puzzle", [(name, args)]))[0]
         _assert_not_forged(_text(result))
-        assert JOB_ERROR not in _text(result)  # warnings name the failed stream, never the source text
+        assert JOB_ERROR not in _text(result)  # warnings name the failed stream, never its pull error text
+        # P14.16: a hold's reason can be quoted in a warning, so the warnings are marked as source text
+        assert _ok(result)["untrusted"]["fields"] == ["warnings[]"]
 
 
 async def test_resources_carry_no_raw_payload(site: dict[str, str]) -> None:

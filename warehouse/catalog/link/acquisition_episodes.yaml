@@ -15,11 +15,16 @@ join_recipes:
   - "link.acquisition_episodes.episode_id = link.attribution_claims.episode_id"
   - "link.acquisition_episodes.user_key = core.mmp_installs.appsflyer_id AND link.acquisition_episodes.account_id = core.mmp_installs.app_id AND link.acquisition_episodes.install_at = core.mmp_installs.installed_at"
   - "link.acquisition_episodes.user_key = link.user_identity.value_a AND link.acquisition_episodes.user_id_type = link.user_identity.id_type_a AND link.acquisition_episodes.account_id = link.user_identity.account_id"
+  - "link.acquisition_episodes.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)"
 pitfalls:
-  - An episode is one source's report; AppsFlyer, Adjust and GA4 can each report the same install of the same device under their own user id. MIA does not merge them.
-  - is_primary_attribution and reengagement_window are AppsFlyer's own fields; Adjust and GA4 rows leave them NULL.
-  - A GA4 user id is reset on reinstall, so a reinstall appears as a new user's first_open.
-  - RevenueCat (revenuecat_attr, asa_adservices) reports no install event, so its claims have no episode.
+  - text: An episode is one source's report; AppsFlyer, Adjust and GA4 can each report the same install of the same device under their own user id. MIA does not merge them.
+    always: true
+  - text: is_primary_attribution and reengagement_window are AppsFlyer's own fields; Adjust and GA4 rows leave them NULL.
+    columns: [is_primary_attribution, reengagement_window]
+  - text: A GA4 user id is reset on reinstall, so a reinstall appears as a new user's first_open.
+    always: true
+  - text: RevenueCat (revenuecat_attr, asa_adservices) reports no install event, so its claims have no episode.
+    always: true
 columns:
   - {name: episode_id, description: "Deterministic id of the episode: a hash of the source, account, user, conversion type and reported times."}
   - {name: episode_source, description: "The source that reports the event: appsflyer, adjust or ga4."}
@@ -39,4 +44,4 @@ columns:
   - {name: source_tz, description: "The time zone of source_date."}
   - {name: project_id, description: "The project from the source's own binding (mmp_app or the GA4 dataset binding)."}
   - {name: pulled_at, description: "When MIA pulled the report the event comes from (UTC)."}
-  - {name: pull_id, description: "The pull the event comes from (the raw evidence)."}
+  - {name: pull_id, description: "The pull the event comes from (the raw evidence). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as."}

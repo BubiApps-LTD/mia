@@ -28,31 +28,44 @@ join_recipes:
   = core.mmp_aggregate_daily.country
 - 'The state at instant T: hist.mmp_aggregate_daily_versions.valid_from <= T AND hist.mmp_aggregate_daily_versions.valid_to
   > T'
+- "hist.mmp_aggregate_daily_versions.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)"
 pitfalls:
-- Every pull of a unit is here; never add versions of one key to each other, pick one instant or one pull_id.
-- 'report geo_by_date_report and partners_by_date_report hold the same installs, the second summed over countries:
-  filter one report, never add them.'
-- The installs are AppsFlyer's attribution; an ad network's own install count for the same campaign differs and
-  overlaps (no arbitration, V-07).
-- total_cost is present only for user acquisition campaigns of partners that send cost to AppsFlyer; NULL or 0 is
-  not free traffic.
-- AppsFlyer's ratios (CTR, conversion rate, ROI, ARPU, average eCPI) and the per-event columns are in raw.appsflyer__agg_*.extra_columns
-  as AppsFlyer reported them; MIA does not compute them.
-- Campaign names are free text from the ad networks (untrusted, S-08); media_source organic rows carry the campaign
-  None.
-- 'Adjust rows (mmp adjust, report parquet_report) have no agency, no loyal_users and only Adjust''s network as
-  media_source; attribution_source (dynamic) and cohort_maturity (immature) say how Adjust was asked. Never add
-  Adjust and AppsFlyer rows of the same app: both claim the same installs.'
-- Adjust's total_cost is its ad spend (cost) and total_revenue its all_revenue (in-app plus ad revenue), both in
-  USD as Adjust converted them.
-- Tenjin rows (mmp tenjin, report spend) carry Tenjin's channel as media_source and Tenjin's tracked impressions,
-  clicks and installs; the ad network's own counts are in raw.tenjin__spend_daily (impressions, clicks, installs).
-  total_cost is spend in USD; total_revenue is NULL because Tenjin's revenue is cohort based (core.vendor_charts,
-  provider tenjin, vendor_computed). Never add Tenjin rows to another MMP's rows of the same app.
-- 'A stream the AppsFlyer package does not include has no rows: check meta.capabilities (basis plan_detection) before
-  reading an empty answer as zero.'
-- A version with NULL valid_from never was in core.
-- The rows with valid_to = infinity are exactly core.mmp_aggregate_daily.
+- text: Every pull of a unit is here; never add versions of one key to each other, pick one instant or one pull_id.
+  always: true
+- text: 'report geo_by_date_report and partners_by_date_report hold the same installs, the second summed over countries:
+    filter one report, never add them.'
+  always: true
+- text: The installs are AppsFlyer's attribution; an ad network's own install count for the same campaign differs and
+    overlaps (no arbitration, V-07).
+  always: true
+- text: total_cost is present only for user acquisition campaigns of partners that send cost to AppsFlyer; NULL or 0 is
+    not free traffic.
+  columns: [total_cost]
+- text: AppsFlyer's ratios (CTR, conversion rate, ROI, ARPU, average eCPI) and the per-event columns are in raw.appsflyer__agg_*.extra_columns
+    as AppsFlyer reported them; MIA does not compute them.
+  always: true
+- text: Campaign names are free text from the ad networks (untrusted, S-08); media_source organic rows carry the campaign
+    None.
+  columns: [media_source, campaign]
+- text: 'Adjust rows (mmp adjust, report parquet_report) have no agency, no loyal_users and only Adjust''s network as
+    media_source; attribution_source (dynamic) and cohort_maturity (immature) say how Adjust was asked. Never add
+    Adjust and AppsFlyer rows of the same app: both claim the same installs.'
+  always: true
+- text: Adjust's total_cost is its ad spend (cost) and total_revenue its all_revenue (in-app plus ad revenue), both in
+    USD as Adjust converted them.
+  columns: [total_revenue, total_cost]
+- text: Tenjin rows (mmp tenjin, report spend) carry Tenjin's channel as media_source and Tenjin's tracked impressions,
+    clicks and installs; the ad network's own counts are in raw.tenjin__spend_daily (impressions, clicks, installs).
+    total_cost is spend in USD; total_revenue is NULL because Tenjin's revenue is cohort based (core.vendor_charts,
+    provider tenjin, vendor_computed). Never add Tenjin rows to another MMP's rows of the same app.
+  always: true
+- text: 'A stream the AppsFlyer package does not include has no rows: check meta.capabilities (basis plan_detection) before
+    reading an empty answer as zero.'
+  always: true
+- text: A version with NULL valid_from never was in core.
+  columns: [valid_from]
+- text: The rows with valid_to = infinity are exactly core.mmp_aggregate_daily.
+  columns: [valid_to]
 restatement_window: 'AppsFlyer and Adjust keep attributing installs to recent days: the last 14 days are read again
   on every pull and the newest pull of an app day replaces it in full. AppsFlyer history reaches back 25 months;
   Adjust publishes none, so raw.adjust__history_start records the earliest day its Report Service answered. Tenjin
@@ -138,8 +151,7 @@ columns:
 - name: pulled_at
   description: When MIA pulled this version (UTC).
 - name: pull_id
-  description: The pull this version came from (an unchanged re-pull is its own version with the rows of the pull
-    it repeats).
+  description: "The pull this version came from (an unchanged re-pull is its own version with the rows of the pull it repeats). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as."
 - name: valid_from
   description: 'When this version became the one core shows (UTC): the pulled_at at which it won its unit; NULL
     for a version that never was in core (a stale out-of-order download or a copy core does not keep).'

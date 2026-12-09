@@ -361,7 +361,7 @@ function FreshnessPanel({ project }: { project: string }) {
                 </TableHeader>
                 <TableBody>
                   {f.streams.map((s) => (
-                    <TableRow key={`${s.source}/${s.stream}`}>
+                    <TableRow key={`${s.connection_id ?? ""}/${s.source}/${s.stream}`}>
                       <TableCell className={`${CELL} font-mono text-xs`}>
                         {s.source}/{s.stream}
                       </TableCell>

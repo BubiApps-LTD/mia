@@ -287,6 +287,32 @@ def test_a_project_level_card_needs_its_owner_and_the_schema_rules(client: TestC
     assert len(next(c for c in snap_cards if c["source"] == "example_revenue")["connections"]) == 1
 
 
+def test_a_card_that_does_not_sync_says_so_and_saves_nothing(data_dir: Path) -> None:
+    """P14.08: a connector marked not schedulable (no scheduler entry point yet) keeps its card, which says
+    "Not syncing in this version"; neither save route stores its key, and the source is never called."""
+    from mia.connectors.base.card import NOT_SYNCING
+
+    raw = _raw()
+    raw.update(id="example_later", display_name="Example Later")
+    later = FakeCardConnector(parse_spec(raw, "later"))
+    later.schedulable = False  # type: ignore[attr-defined]
+    ads = FakeCardConnector(ads_spec())
+    app = create_app()
+    app.state.source_connectors = {"example_later": later, "example_ads": ads}
+    with TestClient(app) as c:
+        assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        cards = {card["source"]: card for card in c.get("/api/sources").json()}
+        assert (cards["example_later"]["syncs"], cards["example_ads"]["syncs"]) == (False, True)
+        body = {"display_name": "Later", "values": {"token": TOKEN}}
+        for route in ("connections", "connect"):
+            refused = _post(c, f"/api/sources/example_later/{route}", body)
+            assert refused.status_code == 409, refused.text
+            assert NOT_SYNCING in refused.json()["detail"]
+        assert ProjectStore(c.app.state.state_engine).snapshot().connections == ()  # type: ignore[attr-defined]
+        assert later.calls == []
+        assert _post(c, "/api/sources/example_ads/connect", body).json()["ok"] is True
+
+
 def test_unknown_or_cardless_sources_are_refused(client: TestClient) -> None:
     body = {"display_name": "x", "values": {"token": TOKEN}}
     assert _post(client, "/api/sources/nope/connections", body).status_code == 404

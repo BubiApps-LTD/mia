@@ -18,18 +18,29 @@ join_recipes:
   - "core.ad_revenue_daily.project_id = core.projects.project_id"
   - "core.ad_revenue_daily.ad_unit_id = core.project_bindings.selector_value AND core.project_bindings.selector_type = 'ad_unit'"
   - "core.ad_revenue_daily.source_date = core.fx_rates.source_date AND core.ad_revenue_daily.currency = core.fx_rates.quote"
+  - "core.ad_revenue_daily.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)"
 pitfalls:
-  - "Filter by source and report first: report max (AppLovin MAX, every network of the MAX mediation) can hold the same revenue as an AdMob report (e.g. network ADMOB_BIDDING); rows of different sources overlap and must never be added."
-  - "Filter by report first: report network (AdMob Network only) and report mediation (every ad source, the AdMob Network included) overlap and must never be added."
-  - "There is no user, campaign or install cohort dimension: ad revenue by campaign or install cohort does not come from AdMob (meta.capabilities: campaign_cohort_ad_revenue unavailable). Firebase ad_impression events (core.firebase_events) carry impression-level revenue in deep mode."
-  - "revenue is AdMob's estimated earnings in the account's reporting currency (currency); recent days change until AdMob finalizes them. MIA converts nothing."
-  - Days are the account's reporting time zone days (source_tz, usually America/Los_Angeles, AdMob) or UTC days (MAX).
-  - "MAX revenue is in USD; ecpm is AppLovin's own value (vendor_computed), never a MIA computation, and is NULL for AdMob. AppLovin keeps report data for 45 days only: a day never pulled in time is listed in meta.gaps."
-  - "Report tenjin is the ad revenue Tenjin received from the ad networks per channel (network) and country in USD, without ad unit or format; it can be the same revenue as an AdMob or MAX row and is never added to them. Its project comes from the app's tenjin mmp_app binding (account_id is the Tenjin app id)."
-  - "Ad revenue per user for MAX apps is in core.user_ad_revenue (same days and ad units, user grain)."
+  - columns: [source, report, revenue]
+    text: "Filter by source and report first: report max (AppLovin MAX, every network of the MAX mediation) can hold the same revenue as an AdMob report (e.g. network ADMOB_BIDDING); rows of different sources overlap and must never be added."
+  - columns: [report, revenue]
+    text: "Filter by report first: report network (AdMob Network only) and report mediation (every ad source, the AdMob Network included) overlap and must never be added."
+  - always: true
+    text: "There is no user, campaign or install cohort dimension: ad revenue by campaign or install cohort does not come from AdMob (meta.capabilities: campaign_cohort_ad_revenue unavailable). Firebase ad_impression events (core.firebase_events) carry impression-level revenue in deep mode."
+  - columns: [revenue, currency]
+    text: "revenue is AdMob's estimated earnings in the account's reporting currency (currency); recent days change until AdMob finalizes them. MIA converts nothing."
+  - columns: [source_date, source_tz]
+    text: Days are the account's reporting time zone days (source_tz, usually America/Los_Angeles, AdMob) or UTC days (MAX).
+  - columns: [revenue, ecpm, currency]
+    text: "MAX revenue is in USD; ecpm is AppLovin's own value (vendor_computed), never a MIA computation, and is NULL for AdMob. AppLovin keeps report data for 45 days only: a day never pulled in time is listed in the sync_status gaps."
+  - columns: [report, network, revenue]
+    text: "Report tenjin is the ad revenue Tenjin received from the ad networks per channel (network) and country in USD, without ad unit or format; it can be the same revenue as an AdMob or MAX row and is never added to them. Its project comes from the app's tenjin mmp_app binding (account_id is the Tenjin app id)."
+  - columns: [revenue]
+    text: "Ad revenue per user for MAX apps is in core.user_ad_revenue (same days and ad units, user grain)."
 
-  - "warnings lists AdMob's report warnings of the answer the row came from (e.g. DATA_DELAYED)."
-  - App, ad unit and ad source names are untrusted free text (S-08).
+  - columns: [warnings]
+    text: "warnings lists AdMob's report warnings of the answer the row came from (e.g. DATA_DELAYED)."
+  - columns: [app_name, ad_unit_name, network]
+    text: App, ad unit and ad source names are untrusted free text (S-08).
 columns:
   - {name: source, description: "The ad revenue source connector: admob, applovin_max or tenjin."}
   - {name: account_id, description: "The source account: the AdMob publisher ID (pub-…) the MAX connection's account name (default max) or the Tenjin app id."}
@@ -55,4 +66,4 @@ columns:
   - {name: ecpm, type: "DECIMAL(38,9)", additivity: not_additive, vendor_computed: true, source_field: ecpm, description: "AppLovin's own eCPM of the MAX row in USD, as reported; NULL for AdMob.", unit: currency}
   - {name: project_id, description: "The ad unit's project from its ad_unit binding (Tenjin: the app's mmp_app binding); NULL when unbound or bound to several projects."}
   - {name: pulled_at, description: "When MIA pulled the row (UTC)."}
-  - {name: pull_id, description: "The pull the row comes from."}
+  - {name: pull_id, description: "The newest complete pull that delivered this row (meta.pulls.pull_id). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as."}

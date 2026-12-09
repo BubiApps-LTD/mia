@@ -10,9 +10,12 @@ sources: [google_ads/conversion_actions, google_ads/campaigns]
 join_recipes:
   - "core.ad_conversions_daily.platform = core.conversion_actions.platform AND core.ad_conversions_daily.account_id = core.conversion_actions.account_id AND core.ad_conversions_daily.action_type = core.conversion_actions.conversion_action_id"
   - "list_contains(core.conversion_actions.optimized_by_campaign_ids, core.ad_campaigns.campaign_id) AND core.ad_campaigns.platform = core.conversion_actions.platform"
+  - "core.conversion_actions.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)"
 pitfalls:
-  - Settings are the current ones; conversions of earlier days were counted under the settings of their time (older snapshots are in raw.google_ads__conversion_actions).
-  - An action used by campaigns of several projects, or by none, has no project_id and appears only in portfolio scope.
+  - text: Settings are the current ones; conversions of earlier days were counted under the settings of their time (older snapshots are in raw.google_ads__conversion_actions).
+    always: true
+  - text: An action used by campaigns of several projects, or by none, has no project_id and appears only in portfolio scope.
+    always: true
 columns:
   - {name: platform, description: "Connector id of the ad network: google_ads."}
   - {name: account_id, description: "The Google Ads customer ID (digits only)."}
@@ -34,4 +37,4 @@ columns:
   - {name: optimized_by_campaign_ids, description: "Ids of the App campaigns whose selective optimization names this action, sorted; empty when none."}
   - {name: project_id, description: "The project of the campaigns optimizing for the action when they all share one; NULL otherwise."}
   - {name: pulled_at, description: When MIA pulled the snapshot (UTC).}
-  - {name: pull_id, description: The pull the snapshot came from.}
+  - {name: pull_id, description: "The pull the snapshot came from. If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as."}

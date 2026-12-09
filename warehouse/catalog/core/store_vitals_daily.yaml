@@ -13,11 +13,16 @@ restatement_window: >-
 join_recipes:
   - "core.store_vitals_daily.project_id = core.projects.project_id"
   - "core.store_vitals_daily.store_app_ref = core.store_installs_daily.store_app_ref AND core.store_vitals_daily.source = core.store_installs_daily.source AND core.store_vitals_daily.source_date = core.store_installs_daily.source_date"
+  - "core.store_vitals_daily.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)"
 pitfalls:
-  - The rates are Google's own computations over Google's user base for the day; they are not additive across days, metric sets or dimension values, and are not ratios of other MIA columns.
-  - distinctUsers of different metric sets count different populations; do not add them.
-  - Days are America/Los_Angeles days, while the Play report bucket's installs are read as UTC days.
-  - Slow start rows carry their start type in dimensions (COLD, WARM, HOT); filter by it before reading a value.
+  - text: The rates are Google's own computations over Google's user base for the day; they are not additive across days, metric sets or dimension values, and are not ratios of other MIA columns.
+    columns: [metric, value]
+  - text: distinctUsers of different metric sets count different populations; do not add them.
+    columns: [metric, value]
+  - text: Days are America/Los_Angeles days, while the Play report bucket's installs are read as UTC days.
+    always: true
+  - text: Slow start rows carry their start type in dimensions (COLD, WARM, HOT); filter by it before reading a value.
+    columns: [dimensions, value]
 columns:
   - {name: source, description: "Connector id of the store: google_play."}
   - {name: account_id, description: "The Google Play developer account number of the connection."}
@@ -32,4 +37,4 @@ columns:
   - {name: vendor_computed, description: "Always true: the value is Google's own computation (D-10)."}
   - {name: project_id, description: "The app's project from its store_app binding; NULL when unbound or bound to several projects."}
   - {name: pulled_at, description: "When MIA pulled the row (UTC)."}
-  - {name: pull_id, description: "The pull the row comes from."}
+  - {name: pull_id, description: "The newest complete pull that delivered this row (meta.pulls.pull_id). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as."}

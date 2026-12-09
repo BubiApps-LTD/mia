@@ -10,7 +10,8 @@ join_recipes:
   - "core.project_bindings.connection_id = core.connections.connection_id"
   - "core.project_bindings.project_id = core.projects.project_id"
 pitfalls:
-  - An account-level part such as a shared ad account may be bound to several projects; a campaign is bound to one.
+  - text: An account-level part such as a shared ad account may be bound to several projects; a campaign is bound to one.
+    always: true
 columns:
   - {name: project_id, type: VARCHAR, description: The project the part belongs to.}
   - {name: connection_id, type: VARCHAR, description: The connection the part is reached through.}

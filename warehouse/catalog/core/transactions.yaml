@@ -3,24 +3,45 @@ table: core.transactions
 description: >-
   Store transactions as RevenueCat reports them, newest observation of each: from the Scheduled Data
   Exports Transactions files (keyed_upsert on the store transaction id by updated_at), or, for a project
-  without export files, the non-subscription purchases of each customer's newest complete REST read.
+  without export files, each customer's newest complete REST read: its non-subscription purchases and every
+  transaction (initial purchase and each renewal) of its App Store and Play Store subscriptions, with local
+  and USD amounts, store, country, product and day. This is the RevenueCat revenue per transaction.
 grain: one row per provider transaction (its newest observation)
 keys: [provider, account_id, observation_source, transaction_id]
-sources: [revenuecat/transactions, revenuecat/purchases]
+sources: [revenuecat/transactions, revenuecat/purchases, revenuecat/subscription_transactions]
 join_recipes:
   - "core.transactions.store_transaction_id = link.transaction_xref.store_transaction_id AND core.transactions.account_id = link.transaction_xref.account_id"
   - "core.transactions.rc_original_app_user_id = core.customers.user_key AND core.transactions.account_id = core.customers.account_id"
+  - "core.transactions.rc_last_seen_app_user_id_alias = core.customers.user_key AND core.transactions.account_id = core.customers.account_id (rest rows: the customer whose read holds the transaction)"
+  - "core.transactions.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)"
 pitfalls:
-  - A transaction is a mutable observation; after a refund price and price_usd are 0 and purchase_price keeps the amount paid.
-  - Transactions overlap with core.revenue_events (built from the same rows) and with core.subscriptions totals; they are not summed together.
-  - A project uses either the export (observation_source export) or the REST scan (observation_source rest), never both; REST rows have no local price.
-  - Amounts are in the purchase currency; price_usd is RevenueCat's own conversion. MIA converts nothing.
-  - Sandbox transactions are included; environment tells them apart.
+  - text: A transaction is a mutable observation; after a refund price and price_usd are 0 and purchase_price keeps the amount paid.
+    columns: [price, purchase_price, price_usd, purchase_price_usd]
+  - text: Transactions overlap with core.revenue_events (built from the same rows) and with core.subscriptions totals; they are not summed together.
+    always: true
+  - text: "REST rows (observation_source rest) come from each customer's last complete read. Above a 6-hour estimate the nightly scan is bounded and reads only part of the customers each night, so a large project needs several nights before every customer was read once; until then these rows hold partial revenue. raw.revenuecat__customers shows the coverage: a customers row counts as read where details_read IS DISTINCT FROM false (true, or NULL in a pull from before the flag, which read every customer); a customer of the newest customers pull with no such row has not been read yet. Say the revenue is partial and never estimate the rest; export rows (observation_source export) are not bounded."
+    always: true
+  - text: A project uses either the export (observation_source export) or the REST scan (observation_source rest), never both.
+    always: true
+  - text: "REST rows (observation_source rest) leave renewal_number, is_trial_period, is_trial_conversion, refunded_at, offer, offer_type and the *_percentage columns NULL: only the export reports them. A refunded REST transaction is not marked; core.revenue_events (refund events) or the export tell refunds."
+    columns: [observation_source, offer, offer_type, refunded_at, is_trial_period, is_trial_conversion, renewal_number, takehome_percentage, tax_percentage, commission_percentage]
+  - text: "REST purchases (non-subscription) have no local price (price and currency NULL, price_usd set); REST subscription transactions have both."
+    columns: [currency, price, price_usd]
+  - text: "Subscriptions of web stores (stripe, rc_billing, paddle) have no REST transactions: RevenueCat's transactions endpoint covers App Store and Play Store only. Their revenue is only in core.subscriptions total_revenue_usd_* and the RevenueCat Charts (core.vendor_charts)."
+    always: true
+  - text: "A REST transaction's store, country, environment and product_id are those of its subscription as RevenueCat reports it now, not a value per renewal."
+    columns: [product_id, store, country, environment]
+  - text: Amounts are in the purchase currency; price_usd is RevenueCat's own conversion. MIA converts nothing.
+    columns: [currency, price, price_usd, purchase_price, purchase_price_usd, commission, tax, proceeds, commission_usd, tax_usd, proceeds_usd]
+  - text: Sandbox transactions are included; environment tells them apart.
+    always: true
+  - text: "RevenueCat revenue per store, country, product and day comes from this table filtered environment = 'production' (store, country, product_id, source_date are columns of each row); read price with its currency, or RevenueCat's own USD in price_usd, and never mix currencies."
+    always: true
 columns:
   - {name: provider, description: "Connector id of the revenue provider: revenuecat."}
   - {name: account_id, description: "The RevenueCat project id."}
-  - {name: observation_source, description: "export (Scheduled Data Exports file) or rest (REST scan purchase)."}
-  - {name: transaction_id, pii_class: pseudonymous_id, description: "The key of the observation: the store transaction id (export) or RevenueCat's purchase id (rest)."}
+  - {name: observation_source, description: "export (Scheduled Data Exports file) or rest (nightly REST read: a non-subscription purchase or a subscription transaction)."}
+  - {name: transaction_id, pii_class: pseudonymous_id, description: "The key of the observation: the store transaction id (export and REST subscription transactions) or RevenueCat's purchase id (REST non-subscription purchase)."}
   - {name: store_transaction_id, pii_class: pseudonymous_id, source_field: store_transaction_id, description: "The store's transaction id (App Store transaction id, Play order id); NULL when the source does not report it."}
   - {name: original_store_transaction_id, pii_class: pseudonymous_id, source_field: original_store_transaction_id, description: "The store transaction id that started the subscription."}
   - {name: rc_original_app_user_id, pii_class: pseudonymous_id, source_field: rc_original_app_user_id, description: "RevenueCat's original app user id of the customer."}
@@ -39,7 +60,7 @@ columns:
   - {name: offer_type, source_field: offer_type, description: "The kind of store offer, as reported."}
   - {name: purchased_at, source_field: start_time, description: "When the transaction started (UTC)."}
   - {name: expires_at, source_field: end_time, description: "When the period of the transaction ends (UTC)."}
-  - {name: effective_end_time, source_field: effective_end_time, description: "When the transaction's access ends as RevenueCat reports it, which can differ from expires_at (UTC); NULL for rest and in export files without the column."}
+  - {name: effective_end_time, source_field: effective_end_time, description: "When the transaction's access ends as RevenueCat reports it, which can differ from expires_at (UTC); for rest rows, RevenueCat's effective_expires_at of a subscription transaction (subscription_transactions); NULL for rest non-subscription purchases and in export files without the column."}
   - {name: auto_resume_time, source_field: auto_resume_time, description: "When a paused Google Play subscription resumes, as reported (UTC); NULL when not paused, for rest and in export files without the column."}
   - {name: refunded_at, source_field: refunded_at, description: "When the transaction was refunded (UTC); NULL if not refunded."}
   - {name: unsubscribe_detected_at, source_field: unsubscribe_detected_at, description: "When RevenueCat saw auto-renewal turned off (UTC)."}
@@ -55,6 +76,12 @@ columns:
   - {name: purchase_price, type: "DECIMAL(38,9)", unit: currency, additivity: "overlaps_with:core.revenue_events", source_field: purchase_price_in_purchased_currency, description: "The amount paid in the purchase currency, kept after a refund."}
   - {name: price_usd, type: "DECIMAL(38,9)", unit: currency, additivity: "overlaps_with:core.revenue_events", vendor_computed: true, source_field: price_in_usd, description: "RevenueCat's USD conversion of price (rest: RevenueCat's gross USD revenue of the purchase)."}
   - {name: purchase_price_usd, type: "DECIMAL(38,9)", unit: currency, additivity: "overlaps_with:core.revenue_events", vendor_computed: true, source_field: purchase_price_in_usd, description: "RevenueCat's USD conversion of purchase_price."}
+  - {name: commission, type: "DECIMAL(38,9)", unit: currency, additivity: "overlaps_with:core.revenue_events", vendor_computed: true, source_field: "subscription_transaction.revenue_in_local_currency.commission", description: "The store commission in the purchase currency as RevenueCat reports it; REST subscription transactions only (NULL for export and REST purchases)."}
+  - {name: tax, type: "DECIMAL(38,9)", unit: currency, additivity: "overlaps_with:core.revenue_events", vendor_computed: true, source_field: "subscription_transaction.revenue_in_local_currency.tax", description: "The tax in the purchase currency as RevenueCat reports it; REST subscription transactions only."}
+  - {name: proceeds, type: "DECIMAL(38,9)", unit: currency, additivity: "overlaps_with:core.revenue_events", vendor_computed: true, source_field: "subscription_transaction.revenue_in_local_currency.proceeds", description: "The developer's proceeds in the purchase currency as RevenueCat reports it; REST subscription transactions only."}
+  - {name: commission_usd, type: "DECIMAL(38,9)", unit: currency, additivity: "overlaps_with:core.revenue_events", vendor_computed: true, source_field: "revenue_in_usd.commission", description: "RevenueCat's USD store commission; REST rows only (NULL for export)."}
+  - {name: tax_usd, type: "DECIMAL(38,9)", unit: currency, additivity: "overlaps_with:core.revenue_events", vendor_computed: true, source_field: "revenue_in_usd.tax", description: "RevenueCat's USD tax; REST rows only (NULL for export)."}
+  - {name: proceeds_usd, type: "DECIMAL(38,9)", unit: currency, additivity: "overlaps_with:core.revenue_events", vendor_computed: true, source_field: "revenue_in_usd.proceeds", description: "RevenueCat's USD proceeds; REST rows only (NULL for export)."}
   - {name: takehome_percentage, type: "DECIMAL(38,9)", additivity: not_additive, vendor_computed: true, source_field: takehome_percentage, description: "Share of the price the developer keeps, as RevenueCat reports it (0 to 1)."}
   - {name: tax_percentage, type: "DECIMAL(38,9)", additivity: not_additive, vendor_computed: true, source_field: tax_percentage, description: "Share of the price that is tax, as RevenueCat reports it (0 to 1)."}
   - {name: commission_percentage, type: "DECIMAL(38,9)", additivity: not_additive, vendor_computed: true, source_field: commission_percentage, description: "Share of the price the store keeps, as RevenueCat reports it (0 to 1)."}
@@ -63,4 +90,4 @@ columns:
   - {name: source_tz, description: "Time zone of source_date: UTC."}
   - {name: project_id, description: "The project from the RevenueCat project's rc_project binding."}
   - {name: pulled_at, description: "When MIA pulled the observation (UTC)."}
-  - {name: pull_id, description: "The pull the observation comes from."}
+  - {name: pull_id, description: "The newest complete pull that delivered this row (meta.pulls.pull_id). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as."}

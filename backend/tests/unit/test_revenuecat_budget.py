@@ -142,7 +142,7 @@ def test_the_scan_keeps_three_requests_in_flight_at_the_declared_pace() -> None:
     result = asyncio.run(vt.run(connector.scan_project(paced_client(connector, slow, vt), PROJECT)))
     assert len(result.snapshot["customers"]) == 250
     assert result.read == {f"c{i:05d}" for i in range(250)}
-    assert len(slow.starts) == budget.full_scan_requests(250)  # 3 list pages + 750 + apps + products
+    assert len(slow.starts) == budget.full_scan_requests(250)  # 3 list pages + 1,000 + apps + products
 
     times = [t for t, _url in slow.starts]
     assert slow.max_open == IN_FLIGHT
@@ -153,7 +153,7 @@ def test_the_scan_keeps_three_requests_in_flight_at_the_declared_pace() -> None:
     detail = [
         t
         for t, url in slow.starts
-        if url.split("?")[0].endswith(("/subscriptions", "/purchases", "/attributes"))
+        if url.split("?")[0].endswith(("/subscriptions", "/purchases", "/attributes", "/events"))
     ]
     rate = (len(detail) - 1) / (detail[-1] - detail[0])
     assert rate == pytest.approx(RPS, rel=0.01)
@@ -204,23 +204,26 @@ def test_a_fake_transport_is_not_paced() -> None:
 
 def test_the_plan_bounds_a_scan_whose_estimate_exceeds_six_hours() -> None:
     limit = budget.budget_customers(RPS)
-    assert 57_000 <= limit <= 57_500  # ADR-0032: "about 57k customers"
+    assert (
+        43_000 <= limit <= 43_200
+    )  # ADR-0032 as amended by P14.11: "about 43k customers" at 4 requests each
     assert budget.estimate_seconds(limit, RPS) <= BUDGET_SECONDS < budget.estimate_seconds(limit + 1, RPS)
     small = plan_scan(limit, RPS)
     assert not small.bounded
     assert small.read_limit == limit
     large = plan_scan(100_000, RPS)
     assert large.bounded
-    assert large.estimated_seconds / 3600 == pytest.approx(10.5, abs=0.1)  # SP-03's figure at 8/s
+    # SP-03's 10.5 h at three requests a customer; P14.11 adds the events request
+    assert large.estimated_seconds / 3600 == pytest.approx(13.9, abs=0.1)
     # the reads left in the budget after the list (1,000 pages) and the catalog (2 requests)
-    assert large.read_limit == (BUDGET_SECONDS * 8 - 1_000 - 2) // 3
+    assert large.read_limit == (BUDGET_SECONDS * 8 - 1_000 - 2) // 4
     pilot = plan_scan(196_000, RPS)
     assert pilot.bounded
-    assert pilot.estimated_seconds / 3600 == pytest.approx(20.5, abs=0.1)
+    assert pilot.estimated_seconds / 3600 == pytest.approx(27.2, abs=0.1)
 
     text = large.card_text(RPS)
     assert "100,000 customers" in text
-    assert "about 10.5 hours" in text
+    assert "about 13.9 hours" in text
     assert "Scheduled Data Exports" in text
     assert "webhook" in text
     assert f"{REREAD_DAYS} days" in text
@@ -230,7 +233,7 @@ def test_the_plan_bounds_a_scan_whose_estimate_exceeds_six_hours() -> None:
 def test_the_refresh_bound_follows_the_nightly_read_limit() -> None:
     huge = plan_scan(1_000_000, RPS)
     assert huge.bounded
-    assert huge.read_limit == 54_266  # (6 h x 8/s - 10,000 list pages - 2) // 3
+    assert huge.read_limit == 40_699  # (6 h x 8/s - 10,000 list pages - 2) // 4
     assert REREAD_DAYS * huge.read_limit < 1_000_000  # 14 nights cannot cover the list
     assert huge.refresh_days is not None
     assert huge.refresh_days >= 19
@@ -254,16 +257,16 @@ def test_the_refresh_bound_follows_the_nightly_read_limit() -> None:
 async def test_a_bounded_scan_rereads_every_customer_within_the_refresh_bound_on_a_fake_clock(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The 1M-at-8/s ratio scaled down: at 0.02 requests a second, 2,600 customers leave 134 reads a night."""
+    """The 1M-at-8/s ratio scaled down: at 0.02 requests a second, 2,600 customers leave 101 reads a night."""
     slow = 0.02
     monkeypatch.setattr(rc, "plan_scan", lambda n, rps: plan_scan(n, slow))
     p = project(2_600)
     ids = [str(c["id"]) for c in p.customers]
     plan = plan_scan(len(ids), slow)
-    assert plan.read_limit == 134
+    assert plan.read_limit == 101
     days = plan.refresh_days
     assert days is not None
-    assert days >= 19  # 14 nights x 134 reads cover only 1,876 of the 2,600 customers
+    assert days >= 19  # 14 nights x 101 reads cover only 1,414 of the 2,600 customers
     api = FakeRevenueCatApi([p], page_size=100)
     day = [date(2026, 11, 1)]
     history: dict[str, CustomerRead] = {}
@@ -485,7 +488,9 @@ async def test_a_bounded_scan_keeps_each_customers_newest_complete_read(
     result = await night2.scan_project(
         client(), PROJECT, history=lambda: read_history(tmp_path / "lake", rc.SOURCE, PROJECT)
     )
-    assert result.read == {a, c}  # limit 2: never read first, then the moved ones (a before b)
+    # limit 2: a and b had a subscription at their last read, so they come first (P14.10), ahead of the
+    # never-read c; b's refused read publishes nothing
+    assert result.read == {a}
     api.refuse = (f"/customers/{a}/purchases",)  # now refuse a: its read publishes nothing
     monkeypatch.setattr(rc, "plan_scan", bounded(3))
     night2 = connector()
@@ -761,3 +766,96 @@ def test_a_transferred_subscription_has_one_owner_before_its_old_customer_is_rea
     assert per_customer_core(conn)["subscriptions"] == []
     assert per_customer_core(conn)["transactions"] == []
     conn.close()
+
+
+# --- P14.10: known subscribers first ----------------------------------------------------------------------
+
+
+def test_known_subscribers_are_read_every_bounded_night() -> None:
+    """P14.10: a store renewal, expiry or billing retry does not move ``last_seen_at``, so a subscriber who
+    does not open the app was re-read only when the rolling slice reached them (up to 14 days stale). A
+    customer whose last complete read had a subscription or purchase is read every bounded night."""
+    today = date(2026, 12, 7)
+    seen = datetime(2026, 10, 1, tzinfo=UTC)
+    customers: list[dict[str, Any]] = []
+    history: dict[str, CustomerRead] = {}
+    for i in range(119_000):  # anonymous customers, read 0..13 days ago, unchanged since
+        cid = f"a{i:06d}"
+        customers.append({"customer_id": cid, "last_seen_at": seen})
+        at = datetime.combine(today - timedelta(days=i % REREAD_DAYS), datetime.min.time(), UTC)
+        history[cid] = CustomerRead(seen, at + timedelta(hours=3))
+    subscribers = [f"s{i:04d}" for i in range(1_000)]
+    five_days_ago = datetime.combine(today - timedelta(days=5), datetime.min.time(), UTC) + timedelta(hours=3)
+    for cid in subscribers:
+        customers.append({"customer_id": cid, "last_seen_at": seen})
+        history[cid] = CustomerRead(seen, five_days_ago, has_items=True)
+    picked = select_customers(customers, history, today, 20_000)
+    assert len(picked) <= 20_000
+    assert set(subscribers) <= set(picked)
+    assert picked[: len(subscribers)] == subscribers  # tier 0: ahead of every other tier
+
+
+def test_known_subscribers_are_capped_at_the_limit_and_the_card_warns() -> None:
+    today = date(2026, 12, 7)
+    seen = datetime(2026, 10, 1, tzinfo=UTC)
+    at = datetime(2026, 12, 6, 3, tzinfo=UTC)
+    ids = [f"s{i}" for i in range(5)]
+    history = {cid: CustomerRead(seen, at, has_items=True) for cid in ids}
+    customers = _customers([*ids, "never"], dict.fromkeys([*ids, "never"], seen))
+    assert select_customers(customers, history, today, 3) == ["s0", "s1", "s2"]
+    plan = ScanPlan(200_000, BUDGET_SECONDS * 3, bounded=True, read_limit=3, subscribers=5)
+    assert "5 customers with a subscription or purchase exceed the 3 customers" in plan.card_text(RPS)
+    quiet = ScanPlan(200_000, BUDGET_SECONDS * 3, bounded=True, read_limit=10, subscribers=5)
+    assert "exceed" not in quiet.card_text(RPS)
+    assert "every known subscriber" in quiet.card_text(RPS)
+
+
+def test_read_history_marks_customers_whose_last_complete_read_had_items(tmp_path: Path) -> None:
+    """``has_items`` comes from the per-customer streams' non-marker rows of the customer's newest read."""
+    clock = Clock(datetime(2026, 12, 1, tzinfo=UTC))
+    lake = tmp_path / "lake"
+    writer = LakeWriter(lake, clock=clock)
+    new_scan(
+        writer,
+        ["sub", "buyer", "anon", "lapsed"],
+        {"sub", "buyer", "anon", "lapsed"},
+        {
+            "subscriptions": [_s("sub", "s1", "expired"), _s("lapsed", "s2")],
+            "purchases": [_p("buyer", "p1")],
+            "customer_attributes": [_a("anon", "$campaign")],  # attributes alone are no item
+        },
+    )
+    clock.now = datetime(2026, 12, 2, tzinfo=UTC)  # the next night reads lapsed only: its items are gone
+    new_scan(writer, ["sub", "buyer", "anon", "lapsed"], {"lapsed"}, {})
+    history = read_history(lake, rc.SOURCE, PROJECT)
+    assert {cid: read.has_items for cid, read in history.items()} == {
+        "sub": True,
+        "buyer": True,
+        "anon": False,
+        "lapsed": False,
+    }
+
+
+async def test_a_bounded_scan_reads_the_known_subscribers_from_the_lake(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """End to end: night 1 reads everyone, night 2 (limit 1, nobody moved) reads the subscriber."""
+    p = project(3)
+    a, b, c = (str(x["id"]) for x in p.customers)
+    p.subscriptions = {c: [_sub("sc", "active")]}
+    api = FakeRevenueCatApi([p], page_size=100)
+    clock = Clock(datetime(2026, 12, 1, tzinfo=UTC))
+    writer = LakeWriter(tmp_path / "lake", clock=clock)
+    day = [date(2026, 12, 1)]
+
+    async def night() -> set[str]:
+        clock.now = datetime.combine(day[0], datetime.min.time(), UTC)
+        connector = RevenueCatConnector(CREDENTIAL, transport=api, now=lambda: clock.now)
+        await connector.pull_to_lake(make_client(connector.egress_domains, api), writer, PROJECT)
+        history = read_history(tmp_path / "lake", rc.SOURCE, PROJECT)
+        return {cid for cid, read in history.items() if read.read_at.date() == day[0]}
+
+    assert await night() == {a, b, c}
+    monkeypatch.setattr(rc, "plan_scan", bounded(1))
+    day[0] = date(2026, 12, 2)
+    assert await night() == {c}

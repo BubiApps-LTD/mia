@@ -9,4 +9,4 @@ Method:
 3. Query keywords and search terms with `sql_query` in the source currency. Keep the platform's own match types and statuses as reported.
 4. Look at `entity_history` for the keywords you discuss, so recent edits are visible next to the data.
 5. Compare search terms with the app's store listing and in-app wording when it helps: inspect them with `repo_search` and cite file and line.
-6. Report what you observed with provenance and caveats. If the user wants a change, read the live state with `live_entity_get`, check `actions_capabilities` and use `actions_propose` with the evidence queries; approval happens only in the MIA panel.
+6. Report what you observed with provenance and caveats. If the user wants a change, check `actions_capabilities` and use `actions_propose` with the evidence queries (it reads the live state and returns the before and after values); approval happens only in the MIA panel.

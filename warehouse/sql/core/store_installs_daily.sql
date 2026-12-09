@@ -124,22 +124,6 @@ analytics_lines AS (
         ON a.account_id = w.account_id AND a.pull_id = w.data_pull_id AND a.app_id = w.app_id
         AND a.source_date = w.source_date
 ),
-play_pulls AS (
-    -- every published bucket pull of the installs files; the object is the part of the revision before "@"
-    SELECT
-        account_id, pull_id, data_pull_id, pulled_at, source_revision,
-        regexp_extract(source_revision, '^(.*)@[0-9]+$', 1) AS object_name
-    FROM raw.published_pulls
-    WHERE source = 'google_play' AND stream = 'stats_installs'
-),
-play_winners AS (
-    -- per object the newest generation, then the newest pull
-    SELECT *
-    FROM play_pulls
-    QUALIFY row_number() OVER (
-        PARTITION BY account_id, object_name ORDER BY source_revision DESC, pulled_at DESC, pull_id DESC
-    ) = 1
-),
 play_lines AS (
     SELECT
         b.account_id,
@@ -150,11 +134,11 @@ play_lines AS (
         nullif(json_extract_string(b.fields_json, '$."Country"'), '') AS country,
         CAST(nullif(json_extract_string(b.fields_json, '$."Daily User Installs"'), '') AS BIGINT) AS daily_user_installs,
         CAST(nullif(json_extract_string(b.fields_json, '$."Install events"'), '') AS BIGINT) AS install_events,
-        w.pulled_at,
-        w.pull_id
-    FROM play_winners AS w
-    JOIN raw.google_play__stats_installs AS b
-        ON b.account_id = w.account_id AND b.pull_id = w.data_pull_id AND b.object_name = w.object_name
+        b.pulled_at,
+        b.pull_id
+    -- per object the newest generation's lines (the stream's declared replacement rule, applied by the
+    -- shared builder of the __current views; pull_id and pulled_at name the winning pull)
+    FROM raw.google_play__stats_installs__current AS b
     WHERE b.dimension = 'country'
 ),
 installs AS (

@@ -314,18 +314,24 @@ async def test_charts_are_written_as_reported_and_missing_charts_are_skipped(tmp
         client(world()), writer, PROJECT, date(2026, 1, 8), date(2026, 1, 10)
     )
     assert result.record.stream == "charts"
-    assert result.record.rows == 6 + 4  # revenue: 3 days x 2 measures; actives: 2 days x 2 segments
+    # revenue: 3 days x 2 measures; actives: 2 days total + 2 days x 2 platform segments (asked, P14.13)
+    assert result.record.rows == 6 + 2 + 4
     assert set(result.skipped) == set(CHARTS) - {"revenue", "actives"}
     assert (result.record.window_start, result.record.window_end) == (date(2026, 1, 8), date(2026, 1, 10))
 
 
 def test_chart_values_keep_measure_segment_and_incomplete() -> None:
-    from mia.connectors.revenuecat.fake import docs_charts
+    from mia.connectors.revenuecat.fake import docs_chart_segments, docs_charts
 
-    rows = parse_chart("actives", docs_charts()["actives"], date(2026, 1, 9), date(2026, 1, 9))
-    assert [(r["segment_name"], r["value"], r["measure_name"]) for r in rows] == [
-        ("iOS", Decimal("1.000000000"), "Actives"),
-        ("Android", Decimal("0E-9"), "Actives"),
+    by_platform = docs_chart_segments()["actives"]["platform"]
+    rows = parse_chart("actives", by_platform, date(2026, 1, 9), date(2026, 1, 9), "platform")
+    assert [(r["segment_dimension"], r["segment_name"], r["value"], r["measure_name"]) for r in rows] == [
+        ("platform", "iOS", Decimal("1.000000000"), "Actives"),
+        ("platform", "Android", Decimal("0E-9"), "Actives"),
+    ]
+    total = parse_chart("actives", docs_charts()["actives"], date(2026, 1, 9), date(2026, 1, 9))
+    assert [(r["segment_dimension"], r["segment_index"], r["value"]) for r in total] == [
+        (None, None, Decimal("1.000000000"))
     ]
     revenue = parse_chart("revenue", docs_charts()["revenue"], date(2026, 1, 10), date(2026, 1, 10))
     assert {(r["measure_name"], r["incomplete"], r["currency"]) for r in revenue} == {

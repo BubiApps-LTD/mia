@@ -13,31 +13,39 @@ Transactions files of the user's bucket that were not read yet, one ``transactio
 **REST path:**
 
 RevenueCat's REST API v2 has no ``updated_since`` filter on the customer list, so the status path reads the
-whole customer list every night, and per customer its subscriptions, purchases and attributes (three
-requests a customer), plus the product catalog and the apps it belongs to. Three requests stay in flight,
-started no closer than the declared pace allows (``budget.Pacer``: 8 a second, never more, a retry paced like
-a first attempt). One scan becomes five pulls of the project (the RevenueCat project id is the stream's
-account):
+whole customer list every night, and per customer its subscriptions, purchases, attributes and events (four
+requests a customer) plus the transactions of each App Store or Play Store subscription (one more request
+each, P14.11), plus the product catalog and the apps it belongs to. Three requests stay in flight, started no
+closer than the declared pace allows (``budget.Pacer``: 8 a second, never more, a retry paced like a first
+attempt). One scan becomes seven pulls of the project (the RevenueCat project id is the stream's account):
 
 - ``customers`` → ``core.customers``; ``subscriptions`` → ``core.subscriptions``;
   ``customer_attributes`` → ``core.customer_attributes`` and ``link.attribution_claims``;
-  ``products`` → ``core.products``; ``purchases`` → ``core.transactions`` while the project has no export.
+  ``products`` → ``core.products``; ``purchases`` (non-subscription) and ``subscription_transactions``
+  (every renewal of an App Store or Play Store subscription, with local and USD revenue as RevenueCat
+  reports it) → ``core.transactions`` while the project has no export; ``customer_events`` (RevenueCat's
+  per-customer event history, the pull equivalent of the webhook feed) → ``core.revenue_events``. A
+  subscription of another store (Stripe, RevenueCat Billing, Paddle) has no transactions endpoint: its revenue
+  stays in ``total_revenue_in_usd`` and the Charts. The event ``body`` is kept as JSON text (untrusted,
+  S-08) until a recorded probe confirms its key set.
 - **Budget (P4.21, ADR-0032):** when a full scan's estimate at the declared pace exceeds 6 hours, the scan
   is bounded: the list is still read in full, but the per-customer reads go only to the customers
   ``budget.select_customers`` picks (overdue for the plan's ``refresh_days`` bound, P4.24: at least 14
   nights, more when the nightly read limit cannot cover the list in 14; never read, ``last_seen_at`` moved,
-  tonight's rolling share of the oldest of the rest), capped at the requests the budget leaves.
+  tonight's rolling share of the oldest of the rest), capped at the requests the budget leaves. Known
+  subscribers (the last complete read had a subscription or purchase) come first and are read every night
+  (P14.10); when they alone exceed the limit the plan says so and the scan logs a warning.
   ``customers.details_read`` marks the customers read in full tonight; the next night's selection reads
   that history from the lake.
-- **Replacement:** ``customers`` and ``products`` are ``replace_scope`` by account: the newest complete
-  scan is the list. ``subscriptions``, ``purchases`` and ``customer_attributes`` are ``replace_scope`` by
-  account x customer: per customer the newest pull that read it in full is the state. A customer read in
-  full without any item gets one marker row (every column but ``customer_id`` empty) so that its read still
-  replaces older rows; the models drop the markers, and a customer that a later customer list no longer
-  has (deleted in RevenueCat) leaves ``core``. A per-customer read that fails (a refused or failing
-  request) publishes nothing for that customer, which keeps its previous read and is read again the next
-  night (V-02). A scan whose list, apps or products fail writes nothing; an unchanged pull writes no file
-  (V-08).
+- **Replacement:** ``customers`` and ``products`` are ``replace_scope`` by account: the newest complete scan
+  is the list. ``subscriptions``, ``purchases``, ``customer_attributes``, ``subscription_transactions`` and
+  ``customer_events`` are ``replace_scope`` by account x customer: per customer the newest pull that read it
+  in full is the state. A customer read in full without any item gets one marker row (every column but
+  ``customer_id`` empty) so that its read still replaces older rows; the models drop the markers, and a
+  customer that a later customer list no longer has (deleted in RevenueCat) leaves ``core``. A per-customer
+  read that fails (a refused or failing request) publishes nothing for that customer, which keeps its previous
+  read and is read again the next night (V-02). A scan whose list, apps or products fail writes nothing; an
+  unchanged pull writes no file (V-08).
 - **T-08:** the pinned version ``v2`` is the first path segment of every request.
 - **Permissions:** a 403 is re-raised as ``PermissionMissing`` naming the RevenueCat permission the call
   needs; ``test_connection`` makes one small call per permission.
@@ -51,10 +59,12 @@ account):
 """
 
 import asyncio
+import json
+import logging
 import os
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Collection, Mapping, Sequence
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -77,11 +87,12 @@ from mia.connectors.base import (
     make_client,
 )
 from mia.connectors.base.card import ConnectionCheck, DiscoveredPart
-from mia.connectors.base.scope import PullScope
+from mia.connectors.base.scope import PullScope, Restatement
 from mia.connectors.base.spec import RateLimitSpec
 from mia.connectors.revenuecat.budget import (
     IN_FLIGHT,
     REREAD_DAYS,
+    TRANSACTION_STORES,
     CustomerRead,
     Pacer,
     ScanPlan,
@@ -91,14 +102,21 @@ from mia.connectors.revenuecat.budget import (
     plan_scan,
     read_history,
     select_customers,
+    subscribers_warning,
 )
 from mia.connectors.revenuecat.charts import (
     CHARTS,
     CHARTS_RATE_LIMIT,
     CHARTS_SCHEMA,
     PERMISSION_CHARTS,
+    SEGMENT_DIMENSIONS,
+    SEGMENTED_CHARTS,
+    layout_changes,
+    measure_layout,
     parse_chart,
+    parse_chart_options,
     sort_rows,
+    stored_layout,
 )
 from mia.connectors.revenuecat.export import (
     TRANSACTIONS_SCHEMA,
@@ -121,6 +139,8 @@ from mia.connectors.revenuecat.webhook import WEBHOOK_SCHEMA, WebhookInbox
 from mia.lake.manifest import PullRecord
 from mia.lake.writer import LakeWriter, PullMeta
 
+log = logging.getLogger(__name__)
+
 API_VERSION: Final = "v2"
 """RevenueCat REST API version (T-08, docs/deprecations.yaml)."""
 
@@ -128,15 +148,36 @@ HOST: Final = "api.revenuecat.com"
 ORIGIN: Final = f"https://{HOST}"
 BASE_URL: Final = f"{ORIGIN}/{API_VERSION}"
 SOURCE: Final = "revenuecat"
-STREAMS: Final = ("customers", "subscriptions", "purchases", "customer_attributes", "products")
+STREAMS: Final = (
+    "customers",
+    "subscriptions",
+    "purchases",
+    "customer_attributes",
+    "products",
+    "subscription_transactions",
+    "customer_events",
+)
 """The streams of the nightly REST scan."""
-PER_CUSTOMER_STREAMS: Final = ("subscriptions", "purchases", "customer_attributes")
-"""The streams read per customer: ``replace_scope`` by account x customer (P4.21)."""
+PER_CUSTOMER_STREAMS: Final = (
+    "subscriptions",
+    "purchases",
+    "customer_attributes",
+    "subscription_transactions",
+    "customer_events",
+)
+"""The streams read per customer: ``replace_scope`` by account x customer (P4.21, P14.11)."""
 SIZE_PROBE_PAGES: Final = 10
 """Customer list pages the connection test reads to estimate the scan (1,000 customers, a few seconds)."""
 EXPORT_STREAM: Final = "transactions"
 CHARTS_STREAM: Final = "charts"
 PERMISSION_EXPORT: Final = "export bucket: list and read objects"
+NO_EXPORT_REASON: Final = (
+    "no export bucket: subscription renewals come from the REST subscription transactions read "
+    "(App Store and Play Store only); an export bucket adds renewal_number, refunded_at, offer and tax "
+    "columns"
+)
+"""Why ``transactions`` is not scheduled without an export bucket (P14.14): panel, sync_status and
+capabilities."""
 PROJECT_SELECTOR: Final = "rc_project"
 """The binding that names the RevenueCat project a scheduled pull reads (P11.14)."""
 PAGE_LIMIT: Final = 100
@@ -256,6 +297,36 @@ SCHEMAS: Final[Mapping[str, pa.Schema]] = {
             ("updated_at", TS, True),
         ]
     ),
+    "subscription_transactions": _schema(
+        [
+            ("subscription_id", pa.string(), True),  # empty: a marker row
+            ("customer_id", pa.string(), False),
+            ("transaction_id", pa.string(), True),
+            ("purchased_at", TS, True),
+            ("expires_at", TS, True),
+            ("effective_expires_at", TS, True),
+            ("product_store_identifier", pa.string(), True),
+            ("local_currency", pa.string(), True),
+            *((f"local_{p}", MONEY, True) for p in _USD_PARTS),
+            *((f"usd_{p}", MONEY, True) for p in _USD_PARTS),
+            # the parent subscription's fields (the transaction object does not repeat them)
+            ("product_id", pa.string(), True),
+            ("store", pa.string(), True),
+            ("environment", pa.string(), True),
+            ("country", pa.string(), True),
+        ]
+    ),
+    "customer_events": _schema(
+        [
+            ("event_id", pa.string(), True),  # empty: a marker row
+            ("customer_id", pa.string(), False),
+            ("app_id", pa.string(), True),
+            ("type", pa.string(), True),
+            ("occurred_at", TS, True),
+            ("created_at", TS, True),
+            ("body_json", pa.string(), True),
+        ]
+    ),
     "products": _schema(
         [
             ("product_id", pa.string(), False),
@@ -286,6 +357,9 @@ _KEYS: Final[Mapping[str, tuple[str, ...]]] = {
     "purchases": ("purchase_id",),
     "customer_attributes": ("customer_id", "name"),
     "products": ("product_id",),
+    # one row per store transaction / event id in a pull, under the first customer (sorted) that holds it
+    "subscription_transactions": ("transaction_id",),
+    "customer_events": ("event_id",),
 }
 
 Row = dict[str, Any]
@@ -429,6 +503,62 @@ def parse_purchase(item: object, customer_id: str) -> Row:
     }
 
 
+def _money(obj: Mapping[str, Any], key: str, prefix: str, where: str) -> Row:
+    """The amounts of ``obj[key]`` as ``<prefix>_<part>`` (gross, commission, tax, proceeds) plus currency."""
+    money = obj.get(key)
+    if money is None:
+        return {**{f"{prefix}_{p}": None for p in _USD_PARTS}, f"{prefix}_currency": None}
+    if not isinstance(money, Mapping):
+        raise BadResponse(f"{where}: {key} is not an object")
+    row: Row = {f"{prefix}_{p}": _decimal(money.get(p), f"{where}: {key}.{p}") for p in _USD_PARTS}
+    row[f"{prefix}_currency"] = _text(money, "currency", f"{where}: {key}")
+    return row
+
+
+def parse_subscription_transaction(item: object, subscription: Mapping[str, Any]) -> Row:
+    """One renewal of an App Store or Play Store subscription (``GET .../subscriptions/{id}/transactions``,
+    P14.11). The id is the store's transaction id; amounts are as reported, the USD ones RevenueCat's own."""
+    where = "subscription transaction"
+    obj = _object(item, "subscription_transaction", where)
+    local = _money(obj, "revenue_in_local_currency", "local", where)
+    usd = _money(obj, "revenue_in_usd", "usd", where)
+    usd.pop("usd_currency")
+    return {
+        "subscription_id": subscription["subscription_id"],
+        "customer_id": subscription["customer_id"],
+        "transaction_id": _text(obj, "id", where, required=True),
+        "purchased_at": _ms(obj, "purchased_at", where),
+        "expires_at": _ms(obj, "expiration_date", where),
+        "effective_expires_at": _ms(obj, "effective_expiration_date", where),
+        "product_store_identifier": _text(obj, "product_store_identifier", where),
+        **local,
+        **usd,
+        "product_id": subscription.get("product_id"),
+        "store": subscription.get("store"),
+        "environment": subscription.get("environment"),
+        "country": subscription.get("country"),
+    }
+
+
+def parse_customer_event(item: object, customer_id: str) -> Row:
+    """One event of a customer's history (``GET .../customers/{id}/events``, P14.11). The body's key set
+    varies by type and is not confirmed by a recorded probe yet, so it is kept whole as JSON text (S-08)."""
+    where = "customer event"
+    obj = _object(item, "customer.event", where)
+    body = obj.get("body")
+    if body is not None and not isinstance(body, Mapping):
+        raise BadResponse(f"{where}: body is not an object")
+    return {
+        "event_id": _text(obj, "id", where, required=True),
+        "customer_id": customer_id,
+        "app_id": _text(obj, "app_id", where),
+        "type": _text(obj, "type", where),
+        "occurred_at": _ms(obj, "occurred_at", where),
+        "created_at": _ms(obj, "created_at", where),
+        "body_json": json.dumps(body, sort_keys=True, separators=(",", ":")) if body is not None else None,
+    }
+
+
 def parse_attribute(item: object, customer_id: str) -> Row:
     obj = _object(item, "customer.attribute", "attribute")
     where = "attribute"
@@ -520,15 +650,88 @@ class ChartsResult:
     record: PullRecord
     skipped: tuple[str, ...]
     """Charts the project does not offer (HTTP 404)."""
+    layout_changed: tuple[str, ...] = ()
+    """Charts whose measure positions name other measures than in the newest earlier pull (P14.12)."""
+    segments_skipped: tuple[str, ...] = ()
+    """``chart:dimension`` of each offered segmentation RevenueCat refused (HTTP 400; P14.13)."""
 
 
 # --- connector ---------------------------------------------------------------------------------------------
 
 
+_DOCS: Final = "https://www.revenuecat.com/docs"
+CAPABILITIES: Final[Sequence[Mapping[str, str]]] = (
+    {
+        "question_type": "subscription_state",
+        "status": "available",
+        "reason": (
+            "core.subscriptions holds every subscription RevenueCat reports per customer (status, store, "
+            "product, period, auto-renewal, environment) as of the nightly customers scan: up to about one "
+            "day old, and a bounded scan reads known subscribers first and the rest on later nights "
+            "(sync_status shows the last scan)."
+        ),
+        "evidence": f"{_DOCS}/api-v2",
+    },
+    {
+        "question_type": "vendor_charts_revenue_churn_trials",
+        "status": "available",
+        "reason": (
+            "core.vendor_charts holds RevenueCat's own Charts series (revenue, MRR, actives, churn, trials, "
+            "conversion) per day as RevenueCat computes them (vendor_computed; MIA computes nothing)."
+        ),
+        "evidence": f"{_DOCS}/dashboard-and-metrics/charts",
+    },
+    {
+        "question_type": "per_segment_charts",
+        "status": "available",
+        "reason": (
+            "The revenue, actives, MRR, new actives, new trials, new customers, conversion to paying and "
+            "churn charts are also pulled per store, country, product and platform segment where RevenueCat "
+            "offers them (core.vendor_charts.segment_dimension)."
+        ),
+        "evidence": f"{_DOCS}/dashboard-and-metrics/charts",
+    },
+    {
+        "question_type": "transaction_level_revenue",
+        "status": "available",
+        "requires": EXPORT_STREAM,
+        "unmet_status": "restricted",
+        "reason": (
+            "core.transactions holds every transaction of the Scheduled Data Exports bucket, for every "
+            "store, with the export's own price, proceeds and tax columns."
+        ),
+        "evidence": f"{_DOCS}/integrations/scheduled-data-exports",
+    },
+    {
+        "question_type": "transaction_export_details",
+        "status": "available",
+        "requires": EXPORT_STREAM,
+        "reason": (
+            "renewal_number, refunded_at, offer and tax columns per transaction come from the Scheduled Data "
+            "Exports bucket (core.transactions, observation_source export)."
+        ),
+        "evidence": f"{_DOCS}/integrations/scheduled-data-exports",
+    },
+    {
+        "question_type": "subscription_lifecycle_events",
+        "status": "available",
+        "reason": (
+            "core.revenue_events holds each customer's RevenueCat event history from the nightly REST read "
+            "(observation_source rest; RevenueCat's own event type kept in raw_event_type), up to about one "
+            "day old; this MIA mounts no RevenueCat webhook route, so no event arrives in real time."
+        ),
+        "evidence": f"{_DOCS}/api-v2",
+    },
+)
+"""What RevenueCat answers on this install (``meta.capabilities``, P14.14); the transaction entries follow the
+connection's export configuration (basis ``configuration``)."""
+
+
 class RevenueCatConnector:
-    """The C-01 REST connector: ``scan`` reads a project, ``pull_to_lake`` writes it as five pulls."""
+    """The C-01 REST connector: ``scan`` reads a project, ``pull_to_lake`` writes it as seven pulls."""
 
     id: str = SOURCE
+    CAPABILITIES: Sequence[Mapping[str, str]] = CAPABILITIES
     API_VERSION: str = API_VERSION
     RAW_SCHEMAS: Mapping[str, pa.Schema] = RAW_SCHEMAS
     full_snapshot: bool = True
@@ -539,6 +742,12 @@ class RevenueCatConnector:
             "store_subscription_identifier",
             "store_purchase_identifier",
             "starting_after",
+            # an event body (P14.11) names the customer like a webhook delivery does
+            "app_user_id",
+            "original_app_user_id",
+            "aliases",
+            "transferred_from",
+            "transferred_to",
         }
     )
     """Keys an account recording pseudonymises besides the recorder's defaults (``customer_id`` among
@@ -569,6 +778,8 @@ class RevenueCatConnector:
         self._sleep = sleep
         self.last_plan: ScanPlan | None = None
         """The plan of the newest ``pull_to_lake`` (its estimate and mode)."""
+        self.restatements: list[Restatement] = []
+        """Streams a pull of this connector asks the scheduler to read again in full (P14.12)."""
 
     @staticmethod
     def contract_api(host: str, status: int = 200, next_host: str | None = None) -> object:
@@ -637,10 +848,11 @@ class RevenueCatConnector:
         *,
         limit: int = PAGE_LIMIT,
         pacer: Pacer | None = None,
+        query: Mapping[str, str] | None = None,
     ) -> AsyncGenerator[list[object]]:
         """Every page of a v2 list endpoint, following ``next_page`` to the end."""
         url: str | None = f"{BASE_URL}{path}"
-        params: Mapping[str, str] | None = {"limit": str(limit)}
+        params: Mapping[str, str] | None = {"limit": str(limit), **(query or {})}
         headers = {"Authorization": f"Bearer {key}", "Accept": "application/json"}
         pace = pacer.wait if pacer is not None else None
         while url is not None:
@@ -661,10 +873,16 @@ class RevenueCatConnector:
                 raise BadResponse(f"answer from {HOST}{path} has a malformed next_page")
 
     async def _all(
-        self, client: HttpClient, key: str, path: str, permission: str, pacer: Pacer | None = None
+        self,
+        client: HttpClient,
+        key: str,
+        path: str,
+        permission: str,
+        pacer: Pacer | None = None,
+        query: Mapping[str, str] | None = None,
     ) -> list[object]:
         found: list[object] = []
-        async for page in self._pages(client, key, path, permission, pacer=pacer):
+        async for page in self._pages(client, key, path, permission, pacer=pacer, query=query):
             found += page
         return found
 
@@ -703,8 +921,10 @@ class RevenueCatConnector:
     ) -> ScanResult:
         """Read the customer list, plan the night (``budget.plan_scan``), then the selected customers.
 
-        Within the budget every customer is read; a bounded scan reads ``select_customers`` over
-        ``history()`` (asked only then). Per-customer reads keep ``IN_FLIGHT`` requests open at the pace.
+        ``history()`` gives the App Store and Play Store subscriptions of the last reads, whose transactions
+        calls the plan counts (P14.11). Within the budget every customer is read; a bounded scan reads
+        ``select_customers`` over the history. Per-customer reads keep ``IN_FLIGHT`` requests open at the
+        pace.
         """
         key = key or self._key()
         pacer = self.pacer(client)
@@ -715,11 +935,19 @@ class RevenueCatConnector:
                 customer = parse_customer(item)
                 listed.setdefault(str(customer["customer_id"]), customer)
         customers = [listed[cid] for cid in sorted(listed)]
-        plan = plan_scan(len(customers), self.rate_limit.requests_per_second)
+        rps = self.rate_limit.requests_per_second
+        known: Mapping[str, CustomerRead] = history() if history is not None else {}
+        # the transactions calls of the App Store and Play Store subscriptions the last reads found (P14.11)
+        store_subscriptions = sum(read.store_subscriptions for read in known.values())
+        plan = plan_scan(len(customers), rps)
+        if store_subscriptions:
+            plan = plan_scan(len(customers), rps, store_subscriptions=store_subscriptions)
         if plan.bounded:
-            known = history() if history is not None else {}
             days = plan.refresh_days or REREAD_DAYS  # no bound: the limit is 0, nothing is selected
             selected = select_customers(customers, known, self._today(), plan.read_limit, days=days)
+            plan = replace(plan, subscribers=sum(1 for read in known.values() if read.has_items))
+            if plan.subscribers_over_limit:
+                log.warning("%s", subscribers_warning(plan.subscribers, plan.read_limit))
         else:
             selected = [str(c["customer_id"]) for c in customers]
 
@@ -751,7 +979,8 @@ class RevenueCatConnector:
     async def _read_customers(
         self, client: HttpClient, key: str, p: str, selected: Sequence[str], pacer: Pacer
     ) -> tuple[dict[str, Snapshot], list[str]]:
-        """The subscriptions, purchases and attributes of every selected customer, ``IN_FLIGHT`` at a time.
+        """The subscriptions, purchases, attributes and events of every selected customer and the transactions
+        of each of its App Store or Play Store subscriptions (P14.11), ``IN_FLIGHT`` customers at a time.
 
         A customer whose read is refused (4xx other than 401/403/429) or keeps failing (5xx, timeouts) is
         left out (V-02: nothing published for it); a missing permission or credential stops the scan, and so
@@ -769,6 +998,19 @@ class RevenueCatConnector:
                     subs = await self._all(client, key, f"{c}/subscriptions", PERMISSION_SUBSCRIPTIONS, pacer)
                     buys = await self._all(client, key, f"{c}/purchases", PERMISSION_PURCHASES, pacer)
                     attrs = await self._all(client, key, f"{c}/attributes", PERMISSION_CUSTOMERS, pacer)
+                    events = await self._all(client, key, f"{c}/events", PERMISSION_CUSTOMERS, pacer)
+                    subscriptions = [parse_subscription(item, cid) for item in subs]
+                    renewals: list[Row] = []
+                    for sub in subscriptions:
+                        if sub["store"] not in TRANSACTION_STORES:
+                            continue  # no transactions endpoint for this store: total_revenue_in_usd holds it
+                        s = f"{p}/subscriptions/{quote(str(sub['subscription_id']), safe='')}/transactions"
+                        renewals += [
+                            parse_subscription_transaction(item, sub)
+                            for item in await self._all(
+                                client, key, s, PERMISSION_SUBSCRIPTIONS, pacer, {"sort": "purchased_at"}
+                            )
+                        ]
                 except PermissionMissing:
                     raise
                 except (RequestRejected, TransientError) as exc:
@@ -776,9 +1018,11 @@ class RevenueCatConnector:
                     last_error[:] = [exc]
                     continue
                 details[cid] = {
-                    "subscriptions": [parse_subscription(item, cid) for item in subs],
+                    "subscriptions": subscriptions,
                     "purchases": [parse_purchase(item, cid) for item in buys],
                     "customer_attributes": [parse_attribute(item, cid) for item in attrs],
+                    "subscription_transactions": renewals,
+                    "customer_events": [parse_customer_event(item, cid) for item in events],
                 }
 
         tasks = [asyncio.ensure_future(worker()) for _ in range(min(IN_FLIGHT, len(selected)))]
@@ -812,7 +1056,8 @@ class RevenueCatConnector:
         """A bounded read of every stream for ``mia dev live-check`` (R-01): never the full customer scan.
 
         Per project: the first page of customers, apps and products (``PROBE_LIMIT`` items each) and the
-        first page of the first customer's subscriptions, purchases and attributes. Every item is parsed, so
+        first page of the first customer's subscriptions, purchases, attributes and events, and of the
+        transactions of its first App Store or Play Store subscription. Every item is parsed, so
         a changed answer shape fails here as it would fail the scan. ``start``/``end`` are ignored.
         """
         key = self._key()
@@ -837,6 +1082,20 @@ class RevenueCatConnector:
                 ):
                     page = await self._first_page(client, key, f"{c}{path}", permission, limit=PROBE_LIMIT)
                     found[stream] = [parse(item, cid) for item in page]
+                page = await self._first_page(
+                    client, key, f"{c}/events", PERMISSION_CUSTOMERS, limit=PROBE_LIMIT
+                )
+                found["customer_events"] = [parse_customer_event(item, cid) for item in page]
+                for sub in found["subscriptions"]:
+                    if sub["store"] in TRANSACTION_STORES:
+                        s = f"{p}/subscriptions/{quote(str(sub['subscription_id']), safe='')}/transactions"
+                        page = await self._first_page(
+                            client, key, s, PERMISSION_SUBSCRIPTIONS, limit=PROBE_LIMIT
+                        )
+                        found["subscription_transactions"] = [
+                            parse_subscription_transaction(item, sub) for item in page
+                        ]
+                        break
             app_types: dict[str, str] = {}
             for item in await self._first_page(client, key, f"{p}/apps", PERMISSION_APPS, limit=PROBE_LIMIT):
                 app = _object(item, "app", "app")
@@ -926,16 +1185,34 @@ class RevenueCatConnector:
     # --- charts (P4.04, optional) ----------------------------------------------------------------------
 
     async def chart(
-        self, client: HttpClient, project_id: str, name: str, start: date, end: date, key: str | None = None
+        self,
+        client: HttpClient,
+        project_id: str,
+        name: str,
+        start: date,
+        end: date,
+        key: str | None = None,
+        segment: str | None = None,
     ) -> list[Row]:
-        """The daily values of one chart for ``start``..``end``."""
+        """The daily values of one chart for ``start``..``end``; with ``segment`` the chart split by that
+        segment id (P14.13), all segments (no ``limit_num_segments``, so RevenueCat folds nothing)."""
         key = key or self._key()
         path = f"/projects/{quote(project_id, safe='')}/charts/{quote(name, safe='')}"
         params = {"resolution": "day", "start_date": start.isoformat(), "end_date": end.isoformat()}
+        if segment is not None:
+            params["segment"] = segment
         headers = {"Authorization": f"Bearer {key}", "Accept": "application/json"}
         async with self._needs(PERMISSION_CHARTS):
             body = await client.get(f"{BASE_URL}{path}", params=params, headers=headers)
-        return parse_chart(name, body, start, end)
+        return parse_chart(name, body, start, end, segment)
+
+    async def chart_segments(self, client: HttpClient, project_id: str, name: str, key: str) -> list[str]:
+        """The segment ids ``/charts/{name}/options`` offers for the chart (P14.13)."""
+        path = f"/projects/{quote(project_id, safe='')}/charts/{quote(name, safe='')}/options"
+        headers = {"Authorization": f"Bearer {key}", "Accept": "application/json"}
+        async with self._needs(PERMISSION_CHARTS):
+            body = await client.get(f"{BASE_URL}{path}", headers=headers)
+        return parse_chart_options(name, body)
 
     async def pull_charts_to_lake(
         self,
@@ -946,10 +1223,21 @@ class RevenueCatConnector:
         end: date,
         charts: Sequence[str] = CHARTS,
     ) -> ChartsResult:
-        """Every chart's values of the window as one ``charts`` pull, written only when all were read."""
+        """Every chart's values of the window as one ``charts`` pull, written only when all were read.
+
+        P14.12: RevenueCat's measures have no id, only a display name, and their order in the answer changes
+        (2026-10-28 churn split). The pull compares each chart's layout with the newest earlier pull holding
+        that chart; ``layout_changed`` names the charts whose positions now name other measures.
+
+        P14.13: a chart of ``SEGMENTED_CHARTS`` is read again once per ``SEGMENT_DIMENSIONS`` id its
+        ``/options`` offers; a segmentation RevenueCat refuses (400) is skipped and named in
+        ``segments_skipped``, never failing the pull. Every segmentation lands in the same pull, so
+        ``replace_scope [account, source_date]`` holds. The scheduled pull (``pull_stream_to_lake``) then
+        logs the refused segmentations by name and ends normally (review r1)."""
         key = self._key()
         rows: list[Row] = []
         skipped: list[str] = []
+        segments_skipped: list[str] = []
         for name in charts:
             try:
                 async with self._optional_stream():
@@ -958,6 +1246,25 @@ class RevenueCatConnector:
                 if exc.status != 404:
                     raise
                 skipped.append(name)
+                continue
+            if name not in SEGMENTED_CHARTS:
+                continue
+            try:
+                async with self._optional_stream():
+                    offered = await self.chart_segments(client, project_id, name, key)
+            except RequestRejected as exc:
+                if exc.status not in (400, 404):
+                    raise
+                segments_skipped.append(f"{name}:options")
+                continue
+            for dimension in (d for d in SEGMENT_DIMENSIONS if d in offered):
+                try:
+                    async with self._optional_stream():
+                        rows += await self.chart(client, project_id, name, start, end, key, dimension)
+                except RequestRejected as exc:
+                    if exc.status not in (400, 404):
+                        raise
+                    segments_skipped.append(f"{name}:{dimension}")
         meta = PullMeta(
             source=SOURCE,
             stream=CHARTS_STREAM,
@@ -967,8 +1274,11 @@ class RevenueCatConnector:
             api_version=API_VERSION,
         )
         ordered = sort_rows(rows)
+        before = stored_layout(writer.lake, SOURCE, CHARTS_STREAM, project_id)
+        changed = tuple(layout_changes(before, measure_layout(ordered)))
         batches = [pa.RecordBatch.from_pylist(ordered, schema=CHARTS_SCHEMA)] if ordered else []
-        return ChartsResult(writer.write_pull(meta, CHARTS_SCHEMA, batches), tuple(skipped))
+        record = writer.write_pull(meta, CHARTS_SCHEMA, batches)
+        return ChartsResult(record, tuple(skipped), changed, tuple(segments_skipped))
 
     # --- offerings (P7.13) -----------------------------------------------------------------------------
 
@@ -1020,7 +1330,7 @@ class RevenueCatConnector:
     def plannable(self, stream: str, connection: ConnectionFacts) -> str | None:
         """Why ``stream`` is not scheduled for ``connection`` (P11.52), or ``None`` when it is.
 
-        The four scan sub-streams are written by the ``customers`` scan and pull nothing themselves;
+        The six scan sub-streams are written by the ``customers`` scan and pull nothing themselves;
         ``webhook_events`` arrive only by webhook and this MIA mounts no webhook route; ``transactions``
         read only the export bucket, so a credential without an export provider pulls nothing. Only the
         filled credential field names are read (U-08); while they are unknown ``transactions`` is planned.
@@ -1032,7 +1342,7 @@ class RevenueCatConnector:
                 return "no webhook authorization value is saved and webhook events are never pulled"
             return "webhook events arrive only by webhook and this MIA has no RevenueCat webhook route"
         if stream == EXPORT_STREAM and connection.has("export_provider") is False:
-            return "no export bucket is configured; the nightly customers scan reads the purchases"
+            return NO_EXPORT_REASON
         return None
 
     def lake_accounts(self, scope: PullScope) -> tuple[str, ...]:
@@ -1051,7 +1361,7 @@ class RevenueCatConnector:
     ) -> list[PullRecord]:
         """The scheduler's pull of one declared stream for every bound RevenueCat project (``rc_project``).
 
-        ``customers`` runs the nightly scan, which writes all five scan streams at once; the other four scan
+        ``customers`` runs the nightly scan, which writes all seven scan streams at once; the other six scan
         streams are written by it and pull nothing themselves (one scan a night, not five).
         ``transactions`` reads the export bucket when the credential configures one (else nothing: the
         nightly scan stands in); ``webhook_events`` arrive by webhook and are never pulled; ``charts`` reads
@@ -1066,6 +1376,7 @@ class RevenueCatConnector:
             return []
         projects = (scope or PullScope()).require(PROJECT_SELECTOR, "RevenueCat project")
         records: list[PullRecord] = []
+        refused: list[str] = []
         for project_id in projects:
             if stream == "customers":
                 records += await self.pull_to_lake(client, writer, project_id)
@@ -1074,8 +1385,31 @@ class RevenueCatConnector:
             elif stream == CHARTS_STREAM:
                 charts = await self.pull_charts_to_lake(self.charts_client(), writer, project_id, start, end)
                 records.append(charts.record)
+                if charts.skipped:
+                    log.info(
+                        "RevenueCat project %s: chart(s) not found (404), left out: %s",
+                        project_id, ", ".join(charts.skipped),
+                    )  # fmt: skip
+                refused += [f"{project_id} {name}" for name in charts.segments_skipped]
+                if charts.layout_changed:
+                    # P14.12: older days keep the old positions; every stored day is read again
+                    names = ", ".join(charts.layout_changed)
+                    log.warning("RevenueCat project %s: the measure layout of %s changed", project_id, names)
+                    self.restatements.append(
+                        Restatement(CHARTS_STREAM, f"RevenueCat changed the measures of chart {names}")
+                    )
             else:
                 records.append(await self.pull_offerings_to_lake(client, writer, project_id))
+        if refused:
+            # review r1 (orchestrator decision): a refusal is permanent, so it never stops the job (a stop
+            # held the stream on every run and left the charts stale). Every chart total and read
+            # segmentation is written; the refused ones are named in a structured warning (ids and chart
+            # names only, S-01) and the catalog says a refused segmentation has no row (no data, not zero).
+            log.warning(
+                "RevenueCat refused %d chart segmentation(s), left out: %s",
+                len(refused), ", ".join(refused),
+                extra={"stream": CHARTS_STREAM, "refused_segmentations": tuple(refused)},
+            )  # fmt: skip
         return records
 
     # --- source card ----------------------------------------------------------------------------------

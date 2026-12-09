@@ -11,7 +11,8 @@ path with a ``table:`` key), the same resolution as ``catalog:check``::
     keys: [campaign_id, source_date]
     sources: [meta_ads/insights]          # optional
     join_recipes: ["..."]                 # optional: which keys join which tables, never a formula
-    pitfalls: ["..."]                     # optional
+    pitfalls:                             # optional: a text, or {text, columns: [...]} / {text, always: true}
+      - "..."
     restatement_window: 28 days           # optional
     columns:
       - name: spend
@@ -22,6 +23,11 @@ path with a ``table:`` key), the same resolution as ``catalog:check``::
         pii_class: none                   # none | pseudonymous_id | ad_id | direct   (default none)
         mcp_exposure: show                # show | hash | hide   (default from pii_class)
 
+A pitfall may name the ``columns`` it concerns or be marked ``always`` (table-wide); ``sql_query``'s text
+footer quotes only those two kinds for the columns a query references and counts the rest (P14.22), while
+``meta.datasets.pitfall_tags`` (parallel to ``pitfalls``: ``*`` = always, ``a,b`` = columns, empty = untagged)
+keeps the tags for every reader.
+
 ``additivity`` is a documentation property and never a calculation (U-01). ``mcp_exposure`` defaults to
 ``hash`` for advertising IDs and direct identifiers and to ``show`` otherwise (S-10); a file may set it
 explicitly. Unknown keys are rejected, so a misspelt ``pii_class`` cannot silently fall back to a default.
@@ -29,21 +35,37 @@ explicitly. Unknown keys are rejected, so a misspelt ``pii_class`` cannot silent
 ``publish_catalog`` writes the two tables in one transaction and then refuses the result when the
 warehouse holds a ``core``/``hist``/``link``/``meta`` table or column the catalog does not document, a
 documented column the table lacks, or a column whose type differs from the declared one: no undocumented
-table or column reaches an agent. The rows are a pure function of the catalog and the warehouse schema,
-so a rebuild from raw produces the same tables (T-04).
+table or column reaches an agent. ``raw.<source>__<stream>`` pull views may be documented too
+(``warehouse/catalog/raw/<source>__<stream>.yaml``, P14.09) and every other one is documented from its
+connector's declaration and the raw column glossary (``mia.warehouse.raw_catalog``, P14.19): every raw view is
+held to its entry the same way, and a raw file may add ``json_fields``, the keys of ``fields_json`` with
+their type and text format, published as ``meta.columns`` rows with a ``json_path``. The rows are a pure
+function of the catalog and the warehouse schema, so a rebuild from raw produces the same tables (T-04).
+
+Every documented table stays in ``meta.datasets`` whether this build created it or not (P14.07): ``built``
+says whether the generation holds it, and ``not_built_reason`` says why not, from the builder's waiting
+models (``RunReport.not_built_reasons``, e.g. "waiting for the first pull of ecb_fx/daily_rates"). The read
+tools and the sandbox compiler name that reason instead of advertising, or calling unknown, a table an agent
+cannot query.
 """
 
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
 
 import duckdb
 import yaml
 
 from mia.warehouse.graph import LAYERS
 
+if TYPE_CHECKING:
+    from mia.warehouse.raw_catalog import RawDocs
+
+RAW: Final = "raw"
+CATALOG_LAYERS: Final = (*LAYERS, RAW)
+"""Layers a catalog file may document: the model layers and ``raw`` (the pull views, P14.09)."""
 ADDITIVITY: Final = ("sum_safe", "not_additive")
 OVERLAPS_PREFIX: Final = "overlaps_with:"
 PII_CLASSES: Final = ("none", "pseudonymous_id", "ad_id", "direct")
@@ -66,8 +88,14 @@ TABLE_KEYS: Final = frozenset(
         "join_recipes",
         "pitfalls",
         "restatement_window",
+        "json_fields",
     }
 )
+"""``json_fields`` is accepted on ``raw`` files only (P14.19)."""
+JSON_FIELD_KEYS: Final = frozenset(
+    {"key", "type", "format", "unit", "additivity", "vendor_computed", "description", "example"}
+)
+"""The keys of one ``json_fields`` entry: a key of a raw view's ``fields_json`` (P14.19)."""
 COLUMN_KEYS: Final = frozenset(
     {
         "name",
@@ -82,6 +110,12 @@ COLUMN_KEYS: Final = frozenset(
         "mcp_exposure",
     }
 )
+JSON_COLUMN: Final = "fields_json"
+"""The raw column holding a source line as JSON; its documented keys are ``meta.columns`` rows (P14.19)."""
+PITFALL_KEYS: Final = frozenset({"text", "columns", "always"})
+"""The keys of a tagged pitfall entry (P14.22)."""
+ALWAYS: Final = "*"
+"""The ``meta.datasets.pitfall_tags`` entry of a table-wide pitfall."""
 DATASETS: Final = "meta.datasets"
 COLUMNS: Final = "meta.columns"
 
@@ -92,11 +126,13 @@ _DDL: Final = (
     """CREATE OR REPLACE TABLE meta.datasets (
     dataset VARCHAR NOT NULL, layer VARCHAR NOT NULL, description VARCHAR NOT NULL, grain VARCHAR NOT NULL,
     keys VARCHAR[] NOT NULL, sources VARCHAR[] NOT NULL, join_recipes VARCHAR[] NOT NULL,
-    pitfalls VARCHAR[] NOT NULL, restatement_window VARCHAR, catalog_file VARCHAR NOT NULL)""",
+    pitfalls VARCHAR[] NOT NULL, restatement_window VARCHAR, catalog_file VARCHAR NOT NULL,
+    built BOOLEAN NOT NULL, not_built_reason VARCHAR, pitfall_tags VARCHAR[] NOT NULL)""",
     """CREATE OR REPLACE TABLE meta.columns (
     dataset VARCHAR NOT NULL, column_name VARCHAR NOT NULL, ordinal INTEGER NOT NULL, data_type VARCHAR,
     description VARCHAR NOT NULL, unit VARCHAR, example VARCHAR, vendor_computed BOOLEAN NOT NULL,
-    source_field VARCHAR, additivity VARCHAR, pii_class VARCHAR NOT NULL, mcp_exposure VARCHAR NOT NULL)""",
+    source_field VARCHAR, additivity VARCHAR, pii_class VARCHAR NOT NULL, mcp_exposure VARCHAR NOT NULL,
+    json_path VARCHAR, value_format VARCHAR)""",
 )
 
 
@@ -123,6 +159,27 @@ class CatalogColumn:
 
 
 @dataclass(frozen=True)
+class JsonField:
+    """One documented key of a raw view's ``fields_json`` (P14.19): its type once cast and its text format."""
+
+    key: str
+    description: str
+    type: str
+    """The DuckDB type the text converts to (``BIGINT``, ``DECIMAL(38,9)``, ``DATE``, ``VARCHAR``...)."""
+    format: str | None = None
+    """How the source writes the text, e.g. ``YYYY-MM-DD``, ``MMM d, yyyy`` or comma thousands separators."""
+    unit: str | None = None
+    additivity: str | None = None
+    vendor_computed: bool = False
+    example: str | None = None
+
+    @property
+    def json_path(self) -> str:
+        """The ``json_extract`` path of the key: ``$."<key>"``."""
+        return '$."' + self.key.replace('"', '\\"') + '"'
+
+
+@dataclass(frozen=True)
 class Dataset:
     name: str
     """Qualified table name, ``<layer>.<table>``."""
@@ -136,6 +193,14 @@ class Dataset:
     restatement_window: str | None = None
     path: str = ""
     """The file it was loaded from, relative to the catalog folder."""
+    json_fields: tuple[JsonField, ...] = ()
+    """The documented ``fields_json`` keys of a raw view (P14.19)."""
+    pitfall_tags: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    """(pitfall text, its tags): ``("*",)`` = always, else the columns it concerns (P14.22). Keyed by text,
+    so a pitfall keeps its tags when an entry is merged or reordered; an absent text is untagged."""
+
+    def tags_of(self, pitfall: str) -> tuple[str, ...]:
+        return next((tags for text, tags in self.pitfall_tags if text == pitfall), ())
 
     @property
     def layer(self) -> str:
@@ -179,11 +244,117 @@ def _strings(value: Any, where: str, problems: list[str], *, comma: bool = False
     return tuple(t for t in (_text(v) for v in value) if t)
 
 
+def _pitfalls(
+    table: str, value: Any, columns: set[str], where: str, problems: list[str]
+) -> tuple[tuple[str, ...], tuple[tuple[str, tuple[str, ...]], ...]]:
+    """The pitfall texts and the tags of the tagged ones (P14.22): an entry is a text, or a mapping with
+    ``text`` and either ``columns`` (documented columns of the table) or ``always: true``."""
+    if value is None:
+        return (), ()
+    if not isinstance(value, list):
+        problems.append(f"{where}: pitfalls must be a list")
+        return (), ()
+    texts: list[str] = []
+    tags: list[tuple[str, tuple[str, ...]]] = []
+    for i, entry in enumerate(value, start=1):
+        at = f"{where}: pitfall {i} of {table}"
+        if isinstance(entry, str | int | float):
+            if _text(entry):
+                texts.append(_text(entry))
+            continue
+        if not isinstance(entry, Mapping):
+            problems.append(f"{at} must be a text or a mapping with text and columns or always")
+            continue
+        for key in sorted(set(entry) - PITFALL_KEYS):
+            problems.append(f"{at}: unknown key `{key}`")
+        text = _text(entry.get("text"))
+        named = entry.get("columns")
+        always = entry.get("always", False)
+        if not text:
+            problems.append(f"{at} has no `text`")
+            continue
+        if not isinstance(always, bool):
+            problems.append(f"{at}: always must be true or false")
+            continue
+        if named is not None and (
+            not isinstance(named, list) or not named or not all(isinstance(c, str) for c in named)
+        ):
+            problems.append(f"{at}: columns must be a non-empty list of column names")
+            continue
+        cols = tuple(str(c).strip().lower() for c in named or ())
+        if always == bool(cols):
+            problems.append(f"{at} needs exactly one of `columns` or `always: true`")
+            continue
+        for col in cols:
+            if columns and col not in columns and not col.startswith(JSON_COLUMN + "."):
+                problems.append(f"{at}: column `{col}` is not a documented column of {table}")
+        texts.append(text)
+        tags.append((text, (ALWAYS,) if always else cols))
+    return tuple(texts), tuple(tags)
+
+
+def pitfall_tag(dataset: "Dataset", pitfall: str) -> str:
+    """The ``meta.datasets.pitfall_tags`` entry of ``pitfall``: ``*``, ``a,b`` or empty."""
+    return ",".join(dataset.tags_of(pitfall))
+
+
 def _table_name(rel: Path, data: Mapping[str, Any]) -> str:
     if isinstance(data.get("table"), str):
         return str(data["table"]).strip().lower()
     parts = list(rel.with_suffix("").parts)
     return ".".join(parts[-2:]).lower()
+
+
+def column_from_mapping(where: str, raw: Any, problems: list[str], *, table: str) -> CatalogColumn | None:
+    """One column entry (a catalog file's or the raw column glossary's), validated like a file's column."""
+    return _column(table, raw, where, problems)
+
+
+def _json_fields(table: str, value: Any, where: str, problems: list[str]) -> tuple[JsonField, ...]:
+    if value is None:
+        return ()
+    if not table.startswith(f"{RAW}.") or not isinstance(value, list):
+        problems.append(f"{where}: `json_fields` is a list and only a raw view has it")
+        return ()
+    out: list[JsonField] = []
+    for entry in value:
+        if not isinstance(entry, Mapping):
+            problems.append(f"{where}: a json_fields entry must be a mapping")
+            continue
+        key = _text(entry.get("key"))
+        at = f"{where}: json field {table}.fields_json[{key or '?'}]"
+        for unknown in sorted(set(entry) - JSON_FIELD_KEYS):
+            problems.append(f"{at}: unknown key `{unknown}`")
+        description, kind = _text(entry.get("description")), _text(entry.get("type"))
+        if not key or not description or not kind:
+            problems.append(f"{at} needs `key`, `type` and `description`")
+            continue
+        vendor_computed = entry.get("vendor_computed", False)
+        if not isinstance(vendor_computed, bool):
+            problems.append(f"{at}: `vendor_computed` must be true or false")
+            vendor_computed = False
+        additivity = _optional(entry.get("additivity"))
+        if additivity is not None and additivity not in ADDITIVITY:
+            target = additivity.removeprefix(OVERLAPS_PREFIX)
+            if not additivity.startswith(OVERLAPS_PREFIX) or not _TARGET.fullmatch(target):
+                problems.append(f"{at}: additivity `{additivity}` is not one of {', '.join(ADDITIVITY)}")
+        example = entry.get("example")
+        out.append(
+            JsonField(
+                key=key,
+                description=description,
+                type=kind.upper(),
+                format=_optional(entry.get("format")),
+                unit=_optional(entry.get("unit")),
+                additivity=additivity,
+                vendor_computed=vendor_computed,
+                example=None if example is None else str(example),
+            )
+        )
+    keys = [f.key for f in out]
+    for dup in sorted({k for k in keys if keys.count(k) > 1}):
+        problems.append(f"{where}: json field {dup} is documented twice")
+    return tuple(out)
 
 
 def _column(table: str, raw: Any, where: str, problems: list[str]) -> CatalogColumn | None:
@@ -242,8 +413,10 @@ def parse_dataset(rel: Path, data: Any) -> Dataset:
     problems: list[str] = []
     name = _table_name(rel, data)
     layer, _, table = name.partition(".")
-    if layer not in LAYERS or not _IDENT.fullmatch(table):
-        problems.append(f"{where}: table `{name}` is not <layer>.<table> with layer in {', '.join(LAYERS)}")
+    if layer not in CATALOG_LAYERS or not _IDENT.fullmatch(table):
+        problems.append(
+            f"{where}: table `{name}` is not <layer>.<table> with layer in {', '.join(CATALOG_LAYERS)}"
+        )
     for key in sorted(set(data) - TABLE_KEYS):
         problems.append(f"{where}: unknown key `{key}`")
     description, grain = _text(data.get("description")), _text(data.get("grain"))
@@ -258,7 +431,9 @@ def parse_dataset(rel: Path, data: Any) -> Dataset:
     raw_columns = data.get("columns")
     if isinstance(raw_columns, Mapping):
         raw_columns = [{"name": k, **(v if isinstance(v, Mapping) else {})} for k, v in raw_columns.items()]
-    if not isinstance(raw_columns, list) or not raw_columns:
+    if raw_columns is None and layer == RAW:
+        raw_columns = []  # a raw view's columns may come from the glossary (mia.warehouse.raw_catalog)
+    elif not isinstance(raw_columns, list) or not raw_columns:
         problems.append(f"{where}: {name} documents no `columns`")
         raw_columns = []
     columns = [c for c in (_column(name, r, where, problems) for r in raw_columns) if c is not None]
@@ -270,7 +445,8 @@ def parse_dataset(rel: Path, data: Any) -> Dataset:
             problems.append(f"{where}: key `{key}` is not a documented column of {name}")
     sources = _strings(data.get("sources"), f"{where}: sources", problems)
     join_recipes = _strings(data.get("join_recipes"), f"{where}: join_recipes", problems)
-    pitfalls = _strings(data.get("pitfalls"), f"{where}: pitfalls", problems)
+    pitfalls, pitfall_tags = _pitfalls(name, data.get("pitfalls"), set(names), where, problems)
+    json_fields = _json_fields(name, data.get("json_fields"), where, problems)
     if problems:
         raise CatalogError(problems)
     return Dataset(
@@ -284,14 +460,27 @@ def parse_dataset(rel: Path, data: Any) -> Dataset:
         pitfalls=pitfalls,
         restatement_window=_optional(data.get("restatement_window")),
         path=where,
+        json_fields=json_fields,
+        pitfall_tags=pitfall_tags,
     )
 
 
 def load_catalog(root: Path) -> Catalog:
-    """Every ``*.yaml``/``*.yml`` under ``root``; a missing folder is an empty catalog."""
+    """Every ``*.yaml``/``*.yml`` under ``root``; a missing folder is an empty catalog.
+
+    Folders whose name starts with ``_`` hold no table files (``raw/_columns``, the raw column glossary)."""
     problems: list[str] = []
     datasets: dict[str, Dataset] = {}
-    files = sorted(p for p in root.rglob("*") if p.suffix in (".yaml", ".yml")) if root.is_dir() else []
+    files = (
+        sorted(
+            p
+            for p in root.rglob("*")
+            if p.suffix in (".yaml", ".yml")
+            and not any(part.startswith("_") for part in p.relative_to(root).parent.parts)
+        )
+        if root.is_dir()
+        else []
+    )
     for path in files:
         rel = path.relative_to(root)
         try:
@@ -318,12 +507,12 @@ def load_catalog(root: Path) -> Catalog:
 
 
 def _schema(conn: duckdb.DuckDBPyConnection) -> dict[str, dict[str, str]]:
-    """``<layer>.<table>`` → {column: DuckDB type} for every documented-layer table and view."""
+    """``<layer>.<table>`` → {column: DuckDB type} for every table and view of a catalog layer."""
     rows = conn.execute(
         "SELECT schema_name, table_name, column_name, data_type FROM duckdb_columns()"
         " WHERE database_name = current_database() AND schema_name IN (SELECT unnest($1))"
         " ORDER BY schema_name, table_name, column_index",
-        [list(LAYERS)],
+        [list(CATALOG_LAYERS)],
     ).fetchall()
     out: dict[str, dict[str, str]] = {}
     for schema, table, column, data_type in rows:
@@ -336,7 +525,11 @@ def _norm_type(text: str) -> str:
 
 
 def undocumented(conn: duckdb.DuckDBPyConnection, catalog: Catalog) -> list[str]:
-    """Every way the warehouse and the catalog disagree; empty when every table and column is documented."""
+    """Every way the warehouse and the catalog disagree; empty when every table and column is documented.
+
+    ``raw`` views are held to their entries like model tables (P14.19): ``publish_catalog`` first completes
+    the catalog with every declared stream's entry (``mia.warehouse.raw_catalog``), so a declared raw view
+    never serves an undocumented column."""
     problems: list[str] = []
     for table, columns in sorted(_schema(conn).items()):
         dataset = catalog.datasets.get(table)
@@ -357,8 +550,26 @@ def undocumented(conn: duckdb.DuckDBPyConnection, catalog: Catalog) -> list[str]
     return problems
 
 
-def publish_catalog(conn: duckdb.DuckDBPyConnection, catalog: Catalog) -> None:
-    """(Re)write ``meta.datasets`` and ``meta.columns``; refuses an undocumented table or column."""
+NOT_BUILT: Final = "not built by this warehouse build"
+"""The reason of a documented table the build neither created nor reported waiting."""
+
+
+def publish_catalog(
+    conn: duckdb.DuckDBPyConnection,
+    catalog: Catalog,
+    not_built: Mapping[str, str] | None = None,
+    raw_docs: "RawDocs | None" = None,
+) -> None:
+    """(Re)write ``meta.datasets`` and ``meta.columns``; refuses an undocumented table or column.
+
+    ``not_built`` maps the tables the build left out to the reason (``RunReport.not_built_reasons``). The
+    catalog is first completed with the entry of every raw view (``complete_raw_catalog`` over ``raw_docs``,
+    default: the shipped connectors' declarations, P14.19); a raw view's ``json_fields`` become rows of
+    ``meta.columns`` named ``fields_json.<key>`` with their ``json_path`` and ``value_format``."""
+    from mia.warehouse.raw_catalog import complete_raw_catalog  # imports this module
+
+    reasons = dict(not_built or {})
+    catalog = complete_raw_catalog(catalog, raw_docs, _schema(conn))
     conn.execute("BEGIN TRANSACTION")
     try:
         conn.execute("CREATE SCHEMA IF NOT EXISTS meta")
@@ -369,7 +580,7 @@ def publish_catalog(conn: duckdb.DuckDBPyConnection, catalog: Catalog) -> None:
             raise CatalogError(problems)
         types = _schema(conn)
         conn.executemany(
-            "INSERT INTO meta.datasets VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO meta.datasets VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [
                 (
                     d.name,
@@ -382,12 +593,15 @@ def publish_catalog(conn: duckdb.DuckDBPyConnection, catalog: Catalog) -> None:
                     list(d.pitfalls),
                     d.restatement_window,
                     d.path,
+                    d.name in types,
+                    None if d.name in types else reasons.get(d.name, NOT_BUILT),
+                    [pitfall_tag(d, p) for p in d.pitfalls],
                 )
                 for d in catalog.datasets.values()
             ],
         )
         conn.executemany(
-            "INSERT INTO meta.columns VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO meta.columns VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [
                 (
                     d.name,
@@ -402,9 +616,31 @@ def publish_catalog(conn: duckdb.DuckDBPyConnection, catalog: Catalog) -> None:
                     c.additivity,
                     c.pii_class,
                     c.mcp_exposure,
+                    None,
+                    None,
                 )
                 for d in catalog.datasets.values()
                 for i, c in enumerate(d.columns, start=1)
+            ]
+            + [
+                (
+                    d.name,
+                    f"{JSON_COLUMN}.{f.key}",
+                    len(d.columns) + i,
+                    f.type,
+                    f.description,
+                    f.unit,
+                    f.example,
+                    f.vendor_computed,
+                    f.key,
+                    f.additivity,
+                    "none",
+                    "show",
+                    f.json_path,
+                    f.format,
+                )
+                for d in catalog.datasets.values()
+                for i, f in enumerate(d.json_fields, start=1)
             ],
         )
     except BaseException:

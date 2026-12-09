@@ -22,6 +22,7 @@ from mia.mcp.sandbox import SandboxRejected
 from mia.mcp.sandbox.compiler import (
     ALLOWED_FUNCTIONS,
     Filter,
+    LakeAccounts,
     Relations,
     Scope,
     ScopeDenied,
@@ -131,7 +132,7 @@ def test_rules_follow_the_columns(relations: Relations) -> None:
         "raw.revenuecat__events": Filter.ACCOUNT,
         "raw.loose_stream": Filter.PORTFOLIO_ONLY,
         "meta.datasets": Filter.GLOBAL,
-        "meta.pulls": Filter.ACCOUNT,
+        "meta.pulls": Filter.PULL,
     }
     assert {k: v.filter for k, v in relations.rules.items()} == expected
     assert rule_for("core.ad_accounts", ["platform", "account_id"]).source_column == "platform"
@@ -172,7 +173,8 @@ def test_ecb_reference_rates_are_global() -> None:
         ("SELECT campaign_id, spend FROM raw.meta_ads__campaign_country_daily", [("c-alpha", 10)]),
         ("SELECT count(*) FROM raw.meta_ads__account_daily", [(0,)]),
         ("SELECT account_id, event_type FROM raw.revenuecat__events", [("rc-alpha", "renewal")]),
-        ("SELECT pull_id FROM meta.pulls", [("u2",)]),
+        # P14.03 default: the pull metadata of an account the project binds shows, also when shared
+        ("SELECT pull_id FROM meta.pulls ORDER BY 1", [("u1",), ("u2",)]),
         ("SELECT dataset FROM meta.datasets", [("core.projects",)]),
         ("FROM core.projects SELECT name", [("Alpha app",)]),
         # unaliased, aliased, column-aliased and fully qualified column references
@@ -396,3 +398,493 @@ def test_ordinary_analytics_run(conn: duckdb.DuckDBPyConnection, relations: Rela
 def test_allowlist_excludes_dangerous_names() -> None:
     for name in ("query", "query_table", "read_csv", "glob", "getenv", "current_setting", "duckdb_tables"):
         assert name not in ALLOWED_FUNCTIONS
+
+
+# --- store_app-bound account-level store connections (P14.02) ------------------------------------------
+
+STORE_SETUP = """
+CREATE SCHEMA core; CREATE SCHEMA link; CREATE SCHEMA raw; CREATE SCHEMA meta;
+CREATE TABLE core.project_bindings (project_id VARCHAR, connection_id VARCHAR, source VARCHAR,
+    selector_type VARCHAR, selector_value VARCHAR, method VARCHAR);
+INSERT INTO core.project_bindings VALUES
+    ('p1', 'k-play', 'google_play', 'store_app', 'pkg.a', 'manual'),
+    ('p2', 'k-play', 'google_play', 'store_app', 'pkg.b', 'manual'),
+    ('p1', 'k-asc', 'app_store_connect', 'store_app', '111', 'manual');
+CREATE TABLE link.store_app (source VARCHAR, store_app_ref VARCHAR, account_id VARCHAR, project_id VARCHAR,
+    status VARCHAR);
+INSERT INTO link.store_app VALUES
+    ('google_play', 'pkg.a', 'dev-1', 'p1', 'confirmed'),
+    ('google_play', 'pkg.b', 'dev-1', 'p2', 'confirmed'),
+    ('google_play', 'pkg.c', 'dev-1', NULL, 'unmatched'),
+    ('app_store_connect', '111', 'vendor-1', 'p1', 'confirmed'),
+    ('app_store_connect', '999', 'vendor-1', NULL, 'unmatched');
+CREATE TABLE link.store_item_app (source VARCHAR, account_id VARCHAR, item_ref VARCHAR, store_app_ref VARCHAR,
+    project_id VARCHAR);
+INSERT INTO link.store_item_app VALUES
+    ('google_play', 'dev-1', 'pkg.a', 'pkg.a', 'p1'),
+    ('google_play', 'dev-1', 'pkg.b', 'pkg.b', 'p2'),
+    ('google_play', 'dev-1', 'pkg.c', 'pkg.c', NULL),
+    ('app_store_connect', 'vendor-1', '111', '111', 'p1'),
+    ('app_store_connect', 'vendor-1', '555', '111', 'p1'),
+    ('app_store_connect', 'vendor-1', '999', '999', NULL);
+CREATE TABLE raw.google_play__stats_installs (source VARCHAR, account_id VARCHAR, package_name VARCHAR,
+    fields_json VARCHAR, store_item_ref VARCHAR);
+INSERT INTO raw.google_play__stats_installs VALUES
+    ('google_play', 'dev-1', 'pkg.a', '{}', 'pkg.a'),
+    ('google_play', 'dev-1', 'pkg.b', '{}', 'pkg.b'),
+    ('google_play', 'dev-1', 'pkg.c', '{}', 'pkg.c');
+CREATE TABLE raw.google_play__sales_reports (source VARCHAR, account_id VARCHAR, package_name VARCHAR,
+    fields_json VARCHAR, store_item_ref VARCHAR);
+INSERT INTO raw.google_play__sales_reports VALUES
+    ('google_play', 'dev-1', NULL, '{"Package ID":"pkg.a"}', 'pkg.a'),
+    ('google_play', 'dev-1', NULL, '{"Product ID":"pkg.b"}', 'pkg.b'),
+    ('google_play', 'dev-1', NULL, '{"Package ID":"pkg.c"}', 'pkg.c'),
+    ('google_play', 'dev-1', NULL, '{"Description":"fee"}', NULL);
+CREATE TABLE raw.app_store_connect__subscription_event_daily (source VARCHAR, account_id VARCHAR,
+    fields_json VARCHAR, store_item_ref VARCHAR);
+INSERT INTO raw.app_store_connect__subscription_event_daily VALUES
+    ('app_store_connect', 'vendor-1', '{"App Apple ID":"111"}', '111'),
+    ('app_store_connect', 'vendor-1', '{"App Apple ID":"999"}', '999');
+CREATE TABLE raw.app_store_connect__sales_summary_daily (source VARCHAR, account_id VARCHAR,
+    fields_json VARCHAR, store_item_ref VARCHAR);
+INSERT INTO raw.app_store_connect__sales_summary_daily VALUES
+    ('app_store_connect', 'vendor-1', '{"Apple Identifier":"111"}', '111'),
+    ('app_store_connect', 'vendor-1', '{"Apple Identifier":"555","Parent Identifier":"sku-111"}', '555'),
+    ('app_store_connect', 'vendor-1', '{"Apple Identifier":"999"}', '999');
+CREATE TABLE meta.pulls (pull_id VARCHAR, source VARCHAR, stream VARCHAR, account_id VARCHAR);
+INSERT INTO meta.pulls VALUES
+    ('u-play', 'google_play', 'stats_installs', 'dev-1'),
+    ('u-asc', 'app_store_connect', 'sales_summary_daily', 'vendor-1');
+"""
+STORE_RELATIONS = (
+    "raw.google_play__stats_installs",
+    "raw.google_play__sales_reports",
+    "raw.app_store_connect__subscription_event_daily",
+    "raw.app_store_connect__sales_summary_daily",
+)
+
+
+@pytest.fixture(scope="module")
+def store_conn() -> Iterator[duckdb.DuckDBPyConnection]:
+    c = duckdb.connect()
+    c.execute(STORE_SETUP)
+    yield c
+    c.close()
+
+
+@pytest.fixture(scope="module")
+def store_relations(store_conn: duckdb.DuckDBPyConnection) -> Relations:
+    rows = store_conn.execute(
+        "SELECT table_schema || '.' || table_name, list(column_name ORDER BY ordinal_position) "
+        "FROM information_schema.columns WHERE table_schema IN ('core', 'link', 'raw', 'meta') GROUP BY ALL"
+    ).fetchall()
+    return Relations.from_columns(dict(rows))
+
+
+def test_store_app_raw_rows_follow_store_app_bindings(
+    store_conn: duckdb.DuckDBPyConnection, store_relations: Relations
+) -> None:
+    """P14.02 (U-09): account-level store pulls bound per app keep exactly the bound apps' rows."""
+    for relation in STORE_RELATIONS:
+        assert store_relations.rules[relation].filter is Filter.STORE_APP, relation
+
+    def refs(relation: str, scope: Scope) -> list[object]:
+        sql = f"SELECT store_item_ref FROM {relation}"  # noqa: S608 - known names
+        return sorted((r[0] for r in run(store_conn, store_relations, sql, scope)), key=str)
+
+    p2 = Scope("p2")
+    assert refs("raw.google_play__stats_installs", P1) == ["pkg.a"]
+    assert refs("raw.google_play__stats_installs", p2) == ["pkg.b"]
+    assert refs("raw.google_play__sales_reports", P1) == ["pkg.a"]
+    assert refs("raw.google_play__sales_reports", p2) == ["pkg.b"]
+    assert refs("raw.app_store_connect__subscription_event_daily", P1) == ["111"]
+    assert refs("raw.app_store_connect__sales_summary_daily", P1) == ["111", "555"]
+    assert refs("raw.app_store_connect__sales_summary_daily", p2) == []
+    # the portfolio keeps every row, also the lines with no app key
+    assert len(refs("raw.google_play__sales_reports", PORTFOLIO)) == 4
+    assert len(refs("raw.app_store_connect__sales_summary_daily", PORTFOLIO)) == 3
+    # meta.pulls (P14.03): the account-wide pulls of every store account with an app of the project show,
+    # also of the Play account shared with p2
+    pulls = run(store_conn, store_relations, "SELECT pull_id FROM meta.pulls ORDER BY 1")
+    assert pulls == [("u-asc",), ("u-play",)]
+    assert run(store_conn, store_relations, "SELECT pull_id FROM meta.pulls", p2) == [("u-play",)]
+
+
+# --- pull metadata and GA4 part accounts in project scope (P14.03) -------------------------------------
+
+PULL_SETUP = """
+CREATE SCHEMA core; CREATE SCHEMA link; CREATE SCHEMA raw; CREATE SCHEMA meta;
+CREATE TABLE core.project_bindings (project_id VARCHAR, connection_id VARCHAR, source VARCHAR,
+    selector_type VARCHAR, selector_value VARCHAR, method VARCHAR);
+INSERT INTO core.project_bindings VALUES
+    ('p1', 'k-play', 'google_play', 'store_app', 'pkg.a', 'manual'),
+    ('p2', 'k-play', 'google_play', 'store_app', 'pkg.b', 'manual'),
+    ('p3', 'k-play3', 'google_play', 'store_app', 'pkg.z', 'manual'),
+    ('p1', 'k-ga4', 'ga4', 'ga4_property', 'prop-1', 'manual'),
+    ('p2', 'k-ga4b', 'ga4', 'ga4_property', 'prop-2', 'manual');
+CREATE TABLE link.store_app (source VARCHAR, store_app_ref VARCHAR, account_id VARCHAR, project_id VARCHAR,
+    status VARCHAR);
+INSERT INTO link.store_app VALUES
+    ('google_play', 'pkg.a', 'dev-1', 'p1', 'confirmed'),
+    ('google_play', 'pkg.b', 'dev-1', 'p2', 'confirmed'),
+    ('google_play', 'pkg.c', 'dev-1', NULL, 'unmatched'),
+    ('google_play', 'pkg.z', 'dev-2', 'p3', 'confirmed');
+CREATE TABLE meta.pulls (pull_id VARCHAR, source VARCHAR, stream VARCHAR, account_id VARCHAR,
+    source_revision VARCHAR, store_app_ref VARCHAR);
+INSERT INTO meta.pulls VALUES
+    ('g-a', 'google_play', 'bucket_reviews', 'dev-1', 'reviews/reviews_pkg.a_202601.csv@1', 'pkg.a'),
+    ('g-b', 'google_play', 'bucket_reviews', 'dev-1', 'reviews/reviews_pkg.b_202601.csv@1', 'pkg.b'),
+    ('g-c', 'google_play', 'bucket_reviews', 'dev-1', 'reviews/reviews_pkg.c_202601.csv@1', 'pkg.c'),
+    ('g-sales', 'google_play', 'sales_reports', 'dev-1', 'sales/salesreport_202601.zip@1', NULL),
+    ('g-z', 'google_play', 'sales_reports', 'dev-2', 'sales/salesreport_202601.zip@2', NULL),
+    ('ga-1', 'ga4', 'events_daily', 'prop-1', NULL, NULL),
+    ('ga-1x', 'ga4', 'agent_reports', 'prop-1:agent_x', NULL, NULL),
+    ('ga-2y', 'ga4', 'agent_reports', 'prop-2:agent_y', NULL, NULL);
+CREATE TABLE raw.published_pulls (source VARCHAR, stream VARCHAR, account_id VARCHAR, pull_id VARCHAR,
+    data_pull_id VARCHAR, store_app_ref VARCHAR);
+INSERT INTO raw.published_pulls
+    SELECT source, stream, account_id, pull_id, pull_id, store_app_ref FROM meta.pulls;
+CREATE TABLE meta.retention_log (retention_id VARCHAR, reason VARCHAR, source VARCHAR, stream VARCHAR,
+    account_id VARCHAR);
+INSERT INTO meta.retention_log VALUES
+    ('r-1', 'retention', 'google_play', 'sales_reports', 'dev-1'),
+    ('r-2', 'retention', 'google_play', 'sales_reports', 'dev-2'),
+    ('r-3', 'erasure', NULL, NULL, NULL);
+CREATE TABLE raw.ga4__agent_reports (source VARCHAR, account_id VARCHAR, property_id VARCHAR);
+INSERT INTO raw.ga4__agent_reports VALUES
+    ('ga4', 'prop-1:agent_x', 'prop-1'), ('ga4', 'prop-2:agent_y', 'prop-2');
+"""
+
+
+@pytest.fixture(scope="module")
+def pull_conn() -> Iterator[duckdb.DuckDBPyConnection]:
+    c = duckdb.connect()
+    c.execute(PULL_SETUP)
+    yield c
+    c.close()
+
+
+@pytest.fixture(scope="module")
+def pull_relations(pull_conn: duckdb.DuckDBPyConnection) -> Relations:
+    rows = pull_conn.execute(
+        "SELECT table_schema || '.' || table_name, list(column_name ORDER BY ordinal_position) "
+        "FROM information_schema.columns WHERE table_schema IN ('core', 'link', 'raw', 'meta') GROUP BY ALL"
+    ).fetchall()
+    return Relations.from_columns(dict(rows))
+
+
+def _ids(
+    conn: duckdb.DuckDBPyConnection,
+    relations: Relations,
+    sql: str,
+    scope: Scope,
+    lake_accounts: LakeAccounts | None = None,
+) -> list[object]:
+    compiled = compile_query(sql, scope, relations, lake_accounts=lake_accounts)
+    return sorted(r[0] for r in conn.execute(compiled.sql).fetchall())
+
+
+P1_LAKE = LakeAccounts(frozenset({("google_play", "dev-1"), ("ga4", "prop-1")}))
+
+
+@pytest.mark.parametrize("lake_accounts", [P1_LAKE, None], ids=["state", "bindings"])
+def test_meta_pulls_project_scope_uses_lake_accounts(
+    pull_conn: duckdb.DuckDBPyConnection, pull_relations: Relations, lake_accounts: LakeAccounts | None
+) -> None:
+    """P14.03 (U-09): project scope shows the pulls of the project's own lake accounts (the OwnAccounts rule
+    of sync_status): its apps' per-app pulls and the account-wide pulls of a shared store account, never an
+    unbound or another project's app pull, nor another connection's account; GA4 part accounts
+    '<property>:<report_def_id>' follow their property."""
+    for relation in ("meta.pulls", "raw.published_pulls", "meta.retention_log"):
+        assert pull_relations.rules[relation].filter is Filter.PULL, relation
+    for relation in ("meta.pulls", "raw.published_pulls"):
+        sql = f"SELECT pull_id FROM {relation}"  # noqa: S608 - known names
+        assert _ids(pull_conn, pull_relations, sql, P1, lake_accounts) == ["g-a", "g-sales", "ga-1", "ga-1x"]
+    assert _ids(
+        pull_conn, pull_relations, "SELECT count(*) FROM meta.pulls WHERE source = 'google_play'", P1,
+        lake_accounts,
+    ) == [2]  # fmt: skip
+    retention = "SELECT retention_id FROM meta.retention_log"
+    assert _ids(pull_conn, pull_relations, retention, P1, lake_accounts) == ["r-1"]
+    # the portfolio keeps every pull
+    assert len(_ids(pull_conn, pull_relations, "SELECT pull_id FROM meta.pulls", PORTFOLIO)) == 8
+
+
+def test_meta_pulls_other_projects_see_their_own_pulls(
+    pull_conn: duckdb.DuckDBPyConnection, pull_relations: Relations
+) -> None:
+    """P14.03: the second project of the shared account sees its app and the account-wide pull; a project with
+    its own connection (another lake account) sees only that account's pulls."""
+    sql = "SELECT pull_id FROM meta.pulls"
+    assert _ids(pull_conn, pull_relations, sql, Scope("p2")) == ["g-b", "g-sales", "ga-2y"]
+    assert _ids(pull_conn, pull_relations, sql, Scope("p3")) == ["g-z"]
+    own = LakeAccounts(frozenset({("google_play", "dev-2")}))
+    assert _ids(pull_conn, pull_relations, sql, Scope("p3"), own) == ["g-z"]
+    # a connection with no recorded account owns its whole connector while it is the only one (OwnAccounts)
+    whole = LakeAccounts(frozenset(), frozenset({"ga4"}))
+    assert _ids(pull_conn, pull_relations, sql, Scope("p3"), whole) == ["ga-1", "ga-1x", "ga-2y"]
+
+
+def test_ga4_agent_reports_follow_their_property_in_project_scope(
+    pull_conn: duckdb.DuckDBPyConnection, pull_relations: Relations
+) -> None:
+    """P14.03: raw.ga4__agent_reports rows of part account 'prop-1:agent_x' belong to the property bound to p1
+    (the ACCOUNT filter compares the root of the account family)."""
+    assert pull_relations.rules["raw.ga4__agent_reports"].filter is Filter.ACCOUNT
+    sql = "SELECT account_id FROM raw.ga4__agent_reports"
+    assert _ids(pull_conn, pull_relations, sql, P1) == ["prop-1:agent_x"]
+    assert _ids(pull_conn, pull_relations, sql, Scope("p2")) == ["prop-2:agent_y"]
+    assert _ids(pull_conn, pull_relations, sql, Scope("p3")) == []
+
+
+# --- P14.07: the catalog never advertises a relation an agent cannot query ---------------------------------
+
+GA4_REPORT_DEFS_COLUMNS = (
+    "report_def_id", "title", "origin", "stream", "dimensions", "metrics", "cohort", "definition_json",
+)  # fmt: skip
+
+
+def test_ga4_report_defs_is_readable_in_project_scope() -> None:
+    assert rule_for("meta.ga4_report_defs", GA4_REPORT_DEFS_COLUMNS).filter is Filter.GLOBAL
+    relations = Relations.from_columns({"meta.ga4_report_defs": GA4_REPORT_DEFS_COLUMNS})
+    compiled = compile_query("SELECT report_def_id FROM meta.ga4_report_defs", P1, relations)
+    assert compiled.relations == ("meta.ga4_report_defs",)
+    assert "WHERE" not in compiled.sql.upper()
+
+
+def test_ga4_report_defs_holds_only_shipped_defaults() -> None:
+    """The global rule holds only while the table carries no agent (per-project) definitions."""
+    from mia.warehouse.reportdefs import publish_report_defs
+
+    with duckdb.connect() as c:
+        publish_report_defs(c)
+        origins = c.execute("SELECT DISTINCT origin FROM meta.ga4_report_defs").fetchall()
+        columns = [r[0] for r in c.execute("DESCRIBE meta.ga4_report_defs").fetchall()]
+    assert origins == [("default",)]
+    assert "project_id" not in columns
+
+
+def test_unknown_relation_refusal_points_to_the_catalog(relations: Relations) -> None:
+    tables = {**relations.columns, "core.store_reviews": ("project_id", "review_id")}
+    known = Relations.from_columns(tables)
+    with pytest.raises(SandboxRejected) as system:
+        compile_query("select * from information_schema.columns", P1, known)
+    assert "meta.columns" in str(system.value)
+    assert "catalog_list" in str(system.value)
+    with pytest.raises(SandboxRejected) as typo:
+        compile_query("select * from core.store_review", P1, known)
+    assert "does not exist" in str(typo.value)
+    assert "closest: core.store_reviews" in str(typo.value)
+    with pytest.raises(SandboxRejected) as gaps:
+        compile_query("select * from meta.gaps", P1, known)
+    assert "meta.gaps does not exist" in str(gaps.value)
+    assert "catalog_list" in str(gaps.value)
+
+
+def test_unknown_relation_hints_only_at_relations_the_token_may_read(relations: Relations) -> None:
+    from mia.mcp.sandbox.exposure import Policy
+
+    tables = {**relations.columns, "core.store_reviews": ("project_id", "review_id")}
+    known = Relations.from_columns(tables)
+    policy = Policy("k", frozenset({"core.projects", "core.store_review"}))
+    with pytest.raises(SandboxRejected) as refused:
+        compile_query("select * from core.store_review", P1, known, policy)
+    assert "core.store_reviews" not in str(refused.value)
+
+
+def test_documented_but_unbuilt_relation_names_its_reason(relations: Relations) -> None:
+    reason = "waiting for the first pull of ecb_fx/daily_rates"
+    unbuilt = Relations.from_columns(
+        relations.columns, unbuilt={"core.fx_rates": reason, "core.projects": "ignored: it is built"},
+        generation=7,
+    )  # fmt: skip
+    assert "core.projects" not in unbuilt.unbuilt
+    with pytest.raises(SandboxRejected) as refused:
+        compile_query("SELECT * FROM core.fx_rates", P1, unbuilt)
+    assert str(refused.value).endswith(
+        f"core.fx_rates is documented but not built in generation 7: {reason}; see sync_status"
+    )
+
+
+# --- P14.21: a wrong column name is refused with the table's columns ----------------------------------------
+
+CAMPAIGN_COLUMNS = ("project_id", "platform", "account_id", "campaign_id", "name", "status")
+
+
+def test_unknown_column_is_refused_with_the_table_columns(
+    conn: duckdb.DuckDBPyConnection, relations: Relations
+) -> None:
+    """A wrong column name is refused in MIA's words (the table, its columns, the closest names and
+    catalog_describe), never a DuckDB binder error about the compiler's rewrite; a select alias in ORDER BY,
+    a CTE's columns, a lambda parameter, a struct field and a correlated outer column still compile."""
+    known = Relations.from_columns({**relations.columns, "core.ad_campaigns": CAMPAIGN_COLUMNS})
+    for sql in (
+        "select c.campaign_name from core.ad_campaigns c",
+        "select campaign_name from core.ad_campaigns",
+        "select core.ad_campaigns.campaign_name from core.ad_campaigns",
+        "select count(*) from core.ad_campaigns c where c.campaign_name = 'x'",
+    ):
+        with pytest.raises(SandboxRejected) as refused:
+            compile_query(sql, P1, known)
+        message = str(refused.value)
+        assert "core.ad_campaigns has no column campaign_name" in message, sql
+        assert "columns: project_id, platform, account_id, campaign_id, name, status" in message, sql
+        assert "closest: " in message, sql
+        assert "catalog_describe core.ad_campaigns" in message, sql
+        assert "Values list" not in message, sql
+
+    for sql in (
+        "select spend * 2 as doubled from core.ad_perf_campaign_country_daily order by doubled",
+        "with t as (select campaign_id as cid, sum(spend) as total from core.ad_perf_campaign_country_daily "
+        "group by 1) select cid, total from t order by total",
+        "select x.cid from (select campaign_id as cid from core.ad_perf_campaign_country_daily) x",
+        "select list_transform([1, 2], v -> v + 1) from core.projects",
+        "select p.name from core.projects p where exists (select 1 "
+        "from core.ad_perf_campaign_country_daily a where a.project_id = p.project_id and name is not null)",
+        "select name, count(*) as n from core.projects group by name having n > 0 order by n",
+    ):
+        compile_query(sql, P1, known)
+    for sql in (
+        "select spend * 2 as doubled from core.ad_perf_campaign_country_daily order by doubled",
+        "with t as (select campaign_id as cid, sum(spend) as total from core.ad_perf_campaign_country_daily "
+        "group by 1) select cid, total from t order by total",
+        "select p.name from core.projects p where exists (select 1 "
+        "from core.ad_perf_campaign_country_daily a where a.project_id = p.project_id and name is not null)",
+    ):
+        run(conn, known, sql)
+
+
+def test_binder_error_names_the_relation_not_the_rewrite(
+    conn: duckdb.DuckDBPyConnection, relations: Relations
+) -> None:
+    """A binder error the column check leaves to DuckDB (an outer column of a correlated subquery) is named
+    by its logical relation, not by the alias of the compiler's filtered subquery (P14.21)."""
+    compiled = compile_query(
+        "select 1 from core.projects p where exists (select 1 from core.ad_perf_campaign_country_daily a "
+        "where p.nope = 1)",
+        P1,
+        relations,
+    )
+    with pytest.raises(duckdb.BinderException) as failed:
+        conn.execute(compiled.sql)
+    assert 'Values list "p"' in str(failed.value)
+    message = compiled.binder_message(str(failed.value))
+    assert "core.projects (as p)" in message
+    assert "Values list" not in message
+
+
+RAW_SETUP = """
+CREATE TABLE raw.play__current (source VARCHAR, account_id VARCHAR, "Country" VARCHAR, fields_json JSON);
+INSERT INTO raw.play__current VALUES ('google_play', 'act-shared', 'US', '{"Daily User Installs": "3"}');
+"""
+"""A raw __current view with a capitalised column and fields_json keys (P14.19)."""
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        # case and quoted identifiers: DuckDB matches names case-insensitively
+        "select COUNTRY, Spend from core.ad_perf_campaign_country_daily",
+        'select "Country", "SPEND" from core.ad_perf_campaign_country_daily',
+        'select "Country", country from raw.play__current',
+        # USING and NATURAL joins: the joined column belongs to both relations
+        "select campaign_id, sum(a.spend) from core.ad_perf_campaign_country_daily a "
+        "join link.campaign_app l using (platform, campaign_id) group by campaign_id",
+        "select a.campaign_id, status from core.ad_perf_campaign_country_daily a "
+        "natural join link.campaign_app l",
+        # fields_json keys of a raw __current view
+        "select fields_json->>'Daily User Installs' as installs from raw.play__current",
+        "select r.fields_json->>'$.\"Daily User Installs\"' from raw.play__current r",
+        "select json_extract_string(fields_json, '$.\"Daily User Installs\"') from raw.play__current",
+        # star modifiers and ALL
+        "select * exclude (spend) from core.ad_perf_campaign_country_daily",
+        "select a.* exclude (spend) from core.ad_perf_campaign_country_daily a",
+        "select * replace (spend * 2 as spend) from core.ad_perf_campaign_country_daily",
+        "select country, sum(spend) from core.ad_perf_campaign_country_daily group by all order by all",
+        # PIVOT and UNPIVOT as a relation
+        "select * from core.ad_perf_campaign_country_daily pivot (sum(spend) for country in ('US', 'DE'))",
+        "select * from (pivot core.ad_perf_campaign_country_daily on country using sum(spend) "
+        "group by campaign_id)",
+        "select k, v from (unpivot (select campaign_id, spend from core.ad_perf_campaign_country_daily) "
+        "on spend into name k value v)",
+        # window functions, QUALIFY and select aliases
+        "select campaign_id, row_number() over (partition by campaign_id order by spend desc) as rn "
+        "from core.ad_perf_campaign_country_daily qualify rn = 1",
+        "select campaign_id from core.ad_perf_campaign_country_daily "
+        "qualify row_number() over (partition by campaign_id order by spend) = 1",
+        "select sum(spend) over w from core.ad_perf_campaign_country_daily "
+        "window w as (partition by country)",
+        "select spend * 2 as d, d + 1 as e from core.ad_perf_campaign_country_daily",
+        'select spend as "My Total" from core.ad_perf_campaign_country_daily order by "My Total"',
+        # an unqualified outer column in a LATERAL subquery
+        "select a.campaign_id, x.n from core.ad_perf_campaign_country_daily a, lateral (select count(*) as n "
+        "from link.campaign_app where status = 'assigned' and campaign_id = a.campaign_id and spend > 0) x",
+        # P14 review r1: an unqualified outer column in a nested scope (UNION branch inside EXISTS or IN,
+        # a CTE or derived table inside a scalar subquery, an implicit LATERAL derived table)
+        "select spend from core.ad_perf_campaign_country_daily where exists (select 1 from link.campaign_app "
+        "where status = 'assigned' and spend > 0 union all select 1 from link.campaign_app where spend < 0)",
+        "select spend from core.ad_perf_campaign_country_daily where campaign_id in (select campaign_id "
+        "from link.campaign_app where spend > 0 union select campaign_id from link.campaign_app)",
+        "select (with x as (select status from link.campaign_app where spend > 0) select max(status) from x) "
+        "from core.ad_perf_campaign_country_daily",
+        "select (select max(s) from (select status as s from link.campaign_app where spend > 0)) "
+        "from core.ad_perf_campaign_country_daily",
+        "select * from core.ad_perf_campaign_country_daily t, (select status || spend as v "
+        "from link.campaign_app l where l.campaign_id = t.campaign_id) x",
+        # P14 review r2: a SELECT * derived table offers its source's columns to a sibling's outer reference
+        "select * from (select * from core.ad_perf_campaign_country_daily) a, (select status || spend as v "
+        "from link.campaign_app) x",
+    ],
+)
+def test_valid_queries_pass_the_column_check(sql: str) -> None:
+    """P14.21 check: the unknown-column refusal has no false positive; each query compiles and runs."""
+    with duckdb.connect() as c:
+        c.execute(SETUP)
+        c.execute(RAW_SETUP)
+        rows = c.execute(
+            "SELECT table_schema || '.' || table_name, list(column_name ORDER BY ordinal_position) "
+            "FROM information_schema.columns WHERE table_schema IN ('core', 'link', 'raw', 'meta') "
+            "GROUP BY ALL"
+        ).fetchall()
+        known = Relations.from_columns(dict(rows))
+        c.execute(compile_query(sql, P1, known).sql).fetchall()
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "select spend from core.ad_perf_campaign_country_daily where exists (select 1 from link.campaign_app "
+        "where nope > 0 union all select 1 from link.campaign_app)",
+        "select (with x as (select status from link.campaign_app where nope > 0) select max(status) from x) "
+        "from core.ad_perf_campaign_country_daily",
+        "with x as (select nope from link.campaign_app) select * from x",
+        "select * from (select nope from link.campaign_app) x",
+        "with x as (select spend from link.campaign_app) "
+        "select * from core.ad_perf_campaign_country_daily, x",
+        # P14 review r2: a SELECT * sibling derived table no longer disables the check
+        "select * from (select * from core.ad_perf_campaign_country_daily) a, "
+        "(select nope from link.campaign_app) b",
+        "select * from (select a.* from core.ad_perf_campaign_country_daily a) a, "
+        "(select nope from link.campaign_app) b",
+    ],
+)
+def test_an_unknown_column_in_a_nested_scope_is_still_refused(sql: str, relations: Relations) -> None:
+    """P14 review r1: an outer scope is consulted only for names it has; a name no visible relation has is
+    still refused (a top-level CTE cannot see the main query's FROM)."""
+    with pytest.raises(SandboxRejected, match=r"link\.campaign_app has no column"):
+        compile_query(sql, P1, relations)
+
+
+def test_an_ambiguous_unqualified_column_is_left_to_duckdb(
+    conn: duckdb.DuckDBPyConnection, relations: Relations
+) -> None:
+    """A column two joined relations both have is not refused by the column check; DuckDB names the
+    ambiguity (P14.21 check)."""
+    compiled = compile_query(
+        "select project_id from core.ad_perf_campaign_country_daily a "
+        "join link.campaign_app l on a.campaign_id = l.campaign_id",
+        P1,
+        relations,
+    )
+    with pytest.raises(duckdb.BinderException, match="Ambiguous reference to column name"):
+        conn.execute(compiled.sql)

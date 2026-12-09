@@ -16,6 +16,11 @@ exactly the days of its window) and the lake accounts its pulls write (``lake_ac
 scan reads only this connection's days (U-09). A connector whose pulls read bound parts names their
 ``selector_type`` (``bound_selector``): its history backfill waits until a part is bound and runs again for
 every part bound later, reading only the parts that miss the chunk's days.
+
+A pull may ask for a **restatement** (P14.12): after it, the connector's ``restatements`` list names a stream
+whose stored days must all be read again (RevenueCat changed the measure layout of a chart). The scheduler
+then queues the stream's whole history depth again; those chunks read every bound part even where the lake
+already holds the days.
 """
 
 from collections.abc import Callable, Mapping, Sequence
@@ -23,11 +28,20 @@ from dataclasses import dataclass, field
 
 from mia.connectors.base.errors import ConnectorError
 
-__all__ = ["NOTHING_BOUND_TEXT", "NothingBound", "PullScope"]
+__all__ = ["NOTHING_BOUND_TEXT", "NothingBound", "PullScope", "Restatement"]
 
 NOTHING_BOUND_TEXT = "of this connection is bound to a project yet"
 """The words every ``NothingBound`` reason holds: a failed job whose stored error has them stopped only
 because nothing was bound, so it is not counted as a failed feed (P11.51)."""
+
+
+@dataclass(frozen=True, slots=True)
+class Restatement:
+    """A pull's request to read the whole stored history of ``stream`` again; ``reason`` names why (shown in
+    the job history and the log)."""
+
+    stream: str
+    reason: str
 
 
 def _no_reports(_property_id: str) -> Sequence[str]:

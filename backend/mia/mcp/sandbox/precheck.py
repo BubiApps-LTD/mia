@@ -51,9 +51,11 @@ FORBIDDEN_STATEMENTS: Final = (
 )  # fmt: skip
 
 SCHEMAS: Final = frozenset({"raw", "core", "hist", "link", "meta"})
+"""The schemas of a published generation (docs/mcp/sandbox.md)."""
+SYSTEM_SCHEMAS: Final = frozenset({"information_schema", "pg_catalog", "main", "system", "temp"})
+"""DuckDB's own schemas: refused like any other, with a pointer to the catalog (P14.07)."""
 AS_OF_SCHEMA: Final = "core_as_of"
 """The ``as_of`` table macros (``mia.warehouse.asof``, P7.06): never in agent text, only in compiled text."""
-"""The schemas of a published generation (docs/mcp/sandbox.md)."""
 
 TABLE_FUNCTIONS: Final = frozenset({"unnest", "generate_series", "range"})
 
@@ -290,6 +292,12 @@ def _check_relation(table: exp.Table, ctes: set[str], as_of_macros: bool = False
         schemas = ", ".join(sorted(SCHEMAS))
         raise SandboxRejected("relation", f"use a schema-qualified name for {name} ({schemas})")
     schema = str(db.this) if isinstance(db, exp.Identifier) else ""
+    if schema.lower() in SYSTEM_SCHEMAS:
+        raise SandboxRejected(
+            "relation",
+            f"{schema.lower()}.{name.lower()} is not readable from the sandbox; table and column names are "
+            "in meta.datasets and meta.columns (readable in every scope) or catalog_list/catalog_describe",
+        )
     if not _IDENT.match(schema) or schema.lower() not in SCHEMAS:
         raise SandboxRejected("relation", f"schema {schema or db.sql()} is not available")
 

@@ -1,23 +1,25 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 table: link.transaction_xref
 description: >-
-  The copies of each store transaction in the RevenueCat feeds (export row, REST purchase, webhook
-  events), linked only through the store transaction id the sources report. Superwall, Adapty and the
+  The copies of each store transaction in the RevenueCat feeds (export row, REST purchase, REST
+  subscription transaction, webhook events), linked only through the store transaction id the sources report. Superwall, Adapty and the
   store reports join with their connectors.
 grain: one row per copy of a store transaction in a source feed
 keys: [provider, account_id, copy_source, copy_id]
-sources: [revenuecat/transactions, revenuecat/purchases, revenuecat/webhook_events]
+sources: [revenuecat/transactions, revenuecat/purchases, revenuecat/subscription_transactions, revenuecat/webhook_events]
 join_recipes:
   - "link.transaction_xref.store_transaction_id = core.transactions.store_transaction_id AND link.transaction_xref.account_id = core.transactions.account_id"
   - "link.transaction_xref.copy_id = core.revenue_events.event_id AND link.transaction_xref.account_id = core.revenue_events.account_id"
 pitfalls:
-  - Pick one basis per question; summing amounts over copies of the same store transaction double counts.
-  - unresolved copies have no store transaction id and cannot be linked; no fuzzy matching is done.
+  - text: Pick one basis per question; summing amounts over copies of the same store transaction double counts.
+    always: true
+  - text: unresolved copies have no store transaction id and cannot be linked; no fuzzy matching is done.
+    columns: [resolution, store_transaction_id]
 columns:
   - {name: provider, description: "Connector id of the revenue provider: revenuecat."}
   - {name: account_id, description: "The RevenueCat project id."}
-  - {name: copy_source, description: "The feed of the copy: revenuecat_export, revenuecat_rest_purchase or revenuecat_webhook."}
-  - {name: copy_id, pii_class: pseudonymous_id, description: "The copy's id in its feed: the store transaction id (export), RevenueCat's purchase id (rest) or the webhook event id."}
+  - {name: copy_source, description: "The feed of the copy: revenuecat_export, revenuecat_rest_purchase, revenuecat_rest_subscription_transaction or revenuecat_webhook."}
+  - {name: copy_id, pii_class: pseudonymous_id, description: "The copy's id in its feed: the store transaction id (export, REST subscription transaction), RevenueCat's purchase id (REST purchase) or the webhook event id."}
   - {name: store_transaction_id, pii_class: pseudonymous_id, description: "The store's transaction id as the feed reports it; NULL when it reports none."}
   - {name: store, description: "The store, as reported (lower case)."}
   - {name: resolution, description: "matched (the same store transaction is in another feed), single (in this feed only) or unresolved (no store transaction id)."}

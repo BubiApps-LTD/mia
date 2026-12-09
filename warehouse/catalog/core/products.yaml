@@ -9,15 +9,20 @@ sources: [revenuecat/products]
 join_recipes:
   - "core.products.product_id = core.subscriptions.product_id AND core.products.account_id = core.subscriptions.account_id"
   - "core.products.store_product_id = core.revenue_events.product_id AND core.products.store = core.revenue_events.store"
+  - "core.products.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)"
 pitfalls:
-  - RevenueCat does not report prices in its catalog; prices are in the store and transaction tables.
-  - period, trial_period and grace_period are ISO 8601 durations (P1M, P1W) as reported; NULL for one-time products.
+  - text: RevenueCat does not report prices in its catalog; prices are in the store and transaction tables.
+    always: true
+  - text: "period, trial_period and grace_period are ISO 8601 durations (P1M, P1W) as RevenueCat reports them. grace_period is NULL for App Store products (Apple sets the billing grace period per app in App Store Connect, not per product); period is NULL when RevenueCat has no store duration for the product (not synced from the store) and for one-time products; trial_period is NULL when no free trial is configured or reported. Store-side trial and introductory offers are in hist.product_prices and the store connectors."
+    columns: [period, trial_period, grace_period]
+  - text: "Filter store <> 'test_store' for real products: test_store is the RevenueCat Test Store (development purchases, no store and no money), and an offering can package test_store products next to the store products."
+    always: true
 columns:
   - {name: provider, description: "Connector id of the catalog's provider: revenuecat."}
   - {name: account_id, description: "The RevenueCat project id."}
   - {name: product_id, source_field: product.id, description: "RevenueCat's product id."}
   - {name: store_product_id, source_field: product.store_identifier, description: "The store's product id (SKU, Play product:base plan)."}
-  - {name: store, source_field: app.type, description: "The type of the product's RevenueCat app: app_store, play_store, stripe, amazon, ..."}
+  - {name: store, source_field: app.type, description: "The type of the product's RevenueCat app: app_store, play_store, stripe, amazon, test_store (RevenueCat Test Store: development purchases, no store and no money), ..."}
   - {name: rc_app_id, source_field: product.app_id, description: "RevenueCat's id of the app the product belongs to."}
   - {name: type, source_field: product.type, description: "subscription, one_time, consumable, non_consumable or non_renewing_subscription, as reported."}
   - {name: period, source_field: product.subscription.duration, description: "Subscription period as an ISO 8601 duration."}
@@ -27,4 +32,4 @@ columns:
   - {name: created_at, source_field: product.created_at, description: "When the product was created in RevenueCat (UTC)."}
   - {name: project_id, description: "The project from the RevenueCat project's rc_project binding."}
   - {name: pulled_at, description: "When MIA pulled the scan the row comes from (UTC)."}
-  - {name: pull_id, description: "The pull the row comes from."}
+  - {name: pull_id, description: "The newest complete pull that delivered this row (meta.pulls.pull_id). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as."}

@@ -200,16 +200,18 @@ def test_interval_macro_query_time_under_twice_core(demo: tuple[Writer, duckdb.D
     ts = as_of_points(con)["minus_15d"]
 
     def total(design: str, at: datetime | None) -> float:
-        samples = []
-        for _ in range(9):
-            t0 = time.perf_counter()
-            for sql in QUERIES.values():
-                run_query(con, design, at, sql, **fmt)
-            samples.append(time.perf_counter() - t0)
-        return statistics.median(samples)
+        t0 = time.perf_counter()
+        for sql in QUERIES.values():
+            run_query(con, design, at, sql, **fmt)
+        return time.perf_counter() - t0
 
     total("core", None)  # warm-up
-    assert total("macro", ts) < 2 * total("core", None)
+    # interleaved samples: a burst of host load hits both designs alike instead of one block of nine
+    macro, core = [], []
+    for _ in range(9):
+        macro.append(total("macro", ts))
+        core.append(total("core", None))
+    assert statistics.median(macro) < 2 * statistics.median(core)
 
 
 def test_store_is_built_from_hist_alone(demo: tuple[Writer, duckdb.DuckDBPyConnection]) -> None:

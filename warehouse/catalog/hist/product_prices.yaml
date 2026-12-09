@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 table: hist.product_prices
 description: >-
-  Store price history of in-app purchases and subscriptions: App Store Connect price schedules and Google
-  Play base plan, offer phase and one-time product purchase option regional prices, one version per run of
-  equal snapshots. Both are pulled daily: App Store Connect price schedules need a key with the App Manager
+  Store price history of in-app purchases and subscriptions: App Store Connect price schedules and
+  subscription introductory offers, and Google Play base plan, offer phase and one-time product purchase
+  option regional prices, one version per run of equal snapshots. Both are pulled daily: App Store Connect price schedules need a key with the App Manager
   role, Play prices the service account's View app information permission.
 grain: one row per store product price entry and version as MIA observed it
 keys: [source, account_id, store_app_ref, product_id, base_plan_id, purchase_option_id, offer_id, offer_phase, country, source_start_date, valid_from]
@@ -11,14 +11,26 @@ sources: [app_store_connect/price_schedules, google_play/base_plan_prices]
 join_recipes:
   - "hist.product_prices.source = link.store_app.source AND hist.product_prices.store_app_ref = link.store_app.store_app_ref"
   - "hist.product_prices.product_id = core.products.store_product_id AND hist.product_prices.valid_from <= <instant> AND hist.product_prices.valid_to > <instant>"
+  - "hist.product_prices.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)"
 pitfalls:
-  - "App Store Connect rows need a key with the App Manager role; Google Play rows need the service account's View app information permission."
-  - "A Play offer has one row per phase (offer_phase from 0) and region; phase_pricing says whether Google stated an absolute price, an absolute discount, a relative discount or a free phase. MIA never derives a price from a discount: for discount phases price is NULL."
-  - "Play prices for regions Google adds later (otherRegionsConfig) and one-time product offers are not pulled."
-  - "App Store Connect lists both manually set and automatically equalized prices (manual = false); a product has one entry per territory and scheduled start."
-  - "A version is known from the first snapshot that showed it, so valid_from can be up to a snapshot interval after the real change."
-  - "App Store Connect schedules carry their own start and end dates (source_start_date, source_end_date), which may lie in the future; valid_from/valid_to say when MIA saw the schedule entry, not when the price applies."
-  - "Prices are the store's amounts in the country's currency; MIA converts nothing."
+  - text: "App Store Connect rows need a key with the App Manager role; Google Play rows need the service account's View app information permission."
+    always: true
+  - text: "A Play offer has one row per phase (offer_phase from 0) and region; phase_pricing says whether Google stated an absolute price, an absolute discount, a relative discount or a free phase. MIA never derives a price from a discount: for discount phases price is NULL."
+    columns: [offer_phase, phase_pricing, price, absolute_discount, relative_discount]
+  - text: "Play prices for regions Google adds later (otherRegionsConfig) and one-time product offers are not pulled."
+    always: true
+  - text: "App Store offer rows are introductory offers only; promotional offers, offer codes and win-back offers are not pulled. An App Store subscription without an offer row has no introductory offer in that territory as of the snapshot; history begins at the first pull after P14.28 (no backfill)."
+    always: true
+  - text: "An App Store introductory offer is one row per territory with offer_phase 0: phase_pricing 'free' for a free trial (price, proceeds and currency NULL) and 'price' for pay-as-you-go or pay-up-front (Apple's price point). phase_duration is Apple's duration as an ISO 8601 period (ONE_WEEK is P1W); a duration Apple adds later stays as Apple names it. For pay-as-you-go the price is charged every period, phase_recurrence_count times; for pay-up-front once for the whole duration."
+    columns: [offer_id, offer_phase, phase_duration, phase_recurrence_count, phase_pricing, price]
+  - text: "App Store Connect lists both manually set and automatically equalized prices (manual = false); a product has one entry per territory and scheduled start."
+    always: true
+  - text: "A version is known from the first snapshot that showed it, so valid_from can be up to a snapshot interval after the real change."
+    columns: [valid_from]
+  - text: "App Store Connect schedules carry their own start and end dates (source_start_date, source_end_date), which may lie in the future; valid_from/valid_to say when MIA saw the schedule entry, not when the price applies."
+    columns: [price, source_start_date, source_end_date, valid_from, valid_to]
+  - text: "Prices are the store's amounts in the country's currency; MIA converts nothing."
+    columns: [country, currency, price, proceeds]
 restatement_window: one snapshot per pull; a new version closes the previous one (valid_to)
 columns:
   - {name: source, description: "The store connector: app_store_connect or google_play."}
@@ -28,18 +40,18 @@ columns:
   - {name: product_kind, description: "The product type: App Store in-app purchase type (CONSUMABLE, NON_CONSUMABLE, NON_RENEWING_SUBSCRIPTION) or AUTO_RENEWABLE_SUBSCRIPTION; Play subscription or one_time."}
   - {name: base_plan_id, description: "The Play subscription base plan; NULL for App Store and one-time products."}
   - {name: purchase_option_id, description: "The Play one-time product purchase option; NULL otherwise."}
-  - {name: offer_id, description: "The Play offer the price belongs to; NULL for a base plan price."}
-  - {name: offer_phase, description: "The Play offer phase, 0 for the first; NULL for base plan, one-time and App Store prices."}
-  - {name: phase_duration, description: "The Play offer phase's duration as Google states it (ISO 8601, e.g. P1M)."}
-  - {name: phase_recurrence_count, description: "How many times the Play offer phase's duration repeats, as Google states it."}
-  - {name: phase_pricing, description: "How Google states the Play offer phase's price: price, absolute_discount, relative_discount or free; NULL for other rows."}
+  - {name: offer_id, description: "The Play offer or the App Store introductory offer the row belongs to; NULL for a base plan or regular price."}
+  - {name: offer_phase, description: "The offer phase, 0 for the first (an App Store introductory offer has only phase 0); NULL for base plan, one-time and regular App Store prices."}
+  - {name: phase_duration, description: "The offer phase's duration as ISO 8601 (e.g. P1W, P1M): Google's value, or Apple's introductory offer duration written as the period it names; an Apple value MIA does not know stays as Apple states it."}
+  - {name: phase_recurrence_count, description: "How many times the offer phase's duration repeats, as the store states it (Apple: numberOfPeriods)."}
+  - {name: phase_pricing, description: "How the store states the offer phase's price: price, absolute_discount, relative_discount or free (App Store: free for FREE_TRIAL, price for PAY_AS_YOU_GO and PAY_UP_FRONT, NULL for a mode MIA does not know); NULL for other rows."}
   - {name: country, description: "The territory (App Store, ISO 3166 alpha-3) or region code (Play, alpha-2) as the store reports it."}
-  - {name: price_point_id, description: "App Store Connect price point id; NULL for Play."}
-  - {name: price, unit: currency, additivity: not_additive, description: "The customer price in currency, as the store reports it; NULL for Play offer phases stated as a discount or free."}
+  - {name: price_point_id, description: "App Store Connect price point id; NULL for Play and App Store free trials."}
+  - {name: price, unit: currency, additivity: not_additive, description: "The customer price in currency, as the store reports it; NULL for Play offer phases stated as a discount or free and for App Store free trials."}
   - {name: proceeds, unit: currency, additivity: not_additive, vendor_computed: true, description: "App Store Connect's proceeds of the price point in currency; NULL for Play."}
   - {name: absolute_discount, unit: currency, additivity: not_additive, vendor_computed: true, description: "Play offer phase: the amount Google states is taken off the base plan price in currency; NULL otherwise."}
   - {name: relative_discount, additivity: not_additive, vendor_computed: true, description: "Play offer phase: the fraction (0 to 1) Google states is taken off the base plan price; NULL otherwise."}
-  - {name: currency, description: "ISO 4217 code of price, proceeds and absolute_discount; NULL for relative-discount and free Play offer phases."}
+  - {name: currency, description: "ISO 4217 code of price, proceeds and absolute_discount; NULL for relative-discount and free Play offer phases and App Store free trials."}
   - {name: source_start_date, description: "The day the store schedules the price to start; NULL when the store gives none."}
   - {name: source_end_date, description: "The day the store schedules the price to end; NULL when open-ended or not given."}
   - {name: manual, description: "App Store Connect: whether the price was set manually (not equalized automatically)."}
@@ -48,4 +60,4 @@ columns:
   - {name: valid_to, description: "When MIA first saw a different version or none (UTC); infinity while current."}
   - {name: project_id, description: "The app's project from the store_app binding (link.store_app); NULL when unassigned."}
   - {name: pulled_at, description: "The pulled_at of the snapshot that first showed this version (equals valid_from)."}
-  - {name: pull_id, description: "The snapshot pull that first showed this version."}
+  - {name: pull_id, description: "The snapshot pull that first showed this version. If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as."}

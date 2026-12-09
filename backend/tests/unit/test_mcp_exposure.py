@@ -145,8 +145,20 @@ def test_a_hidden_column_is_not_in_the_relation(db: duckdb.DuckDBPyConnection, r
     assert [r[0] for r in described] == ["project_id", "user_key", "email", "price"]
     _, summary = run(db, relations, "SUMMARIZE core.revenue_events")
     assert "amm_row" not in {r[0] for r in summary}
-    with pytest.raises(duckdb.BinderException):
+    with pytest.raises(SandboxRejected) as refused:  # P14.21: refused as unknown before DuckDB binds it
         run(db, relations, "SELECT amm_row FROM core.revenue_events")
+    assert "core.revenue_events has no column amm_row; columns: project_id, user_key, email, price" in str(
+        refused.value
+    )
+
+
+def test_a_hidden_outer_column_is_no_correlated_name(relations: Relations) -> None:
+    """P14 review r2: a hidden column of an enclosing relation is not a name a nested scope can bind to, so a
+    reference to it is refused as unknown in MIA's words, like a name no relation has (no side channel)."""
+    sql = "SELECT * FROM core.revenue_events r, (SELECT country FROM core.installs WHERE amm_row = 'x') i"
+    with pytest.raises(SandboxRejected) as refused:
+        compile_query(sql, Scope("p1"), relations, Policy.of(KEY, None, True))
+    assert "core.installs has no column amm_row; columns: project_id, user_key, country" in str(refused.value)
 
 
 def test_a_relation_with_every_column_hidden_is_refused(relations: Relations) -> None:

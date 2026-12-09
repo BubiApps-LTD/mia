@@ -46,6 +46,7 @@ LAYERS: Final[Mapping[str, str]] = {
     "hist": "Change history: settings, budgets, statuses and schemas over time (valid_from/valid_to).",
     "link": "Links between apps, campaigns, store listings and people, only from source-reported keys.",
     "meta": "Catalog, freshness, capabilities and caveats: what MIA knows about its own data.",
+    "raw": "Pull views: every published pull of one source stream as reported, with provenance.",
 }
 
 CATEGORIES: Final[Mapping[str, str]] = {

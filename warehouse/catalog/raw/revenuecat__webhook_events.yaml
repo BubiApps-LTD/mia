@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: raw.revenuecat__webhook_events
+description: >-
+  RevenueCat webhook events MIA received (optional, only with a public MIA URL): lifecycle events such as INITIAL_PURCHASE, RENEWAL, CANCELLATION and EXPIRATION with their transaction, product, store and price fields.
+grain: one row per pull and delivered event (a redelivered event repeats)
+keys: [account_id, pull_id, event_id]
+sources: [revenuecat/webhook_events]
+pitfalls:
+  - text: "Empty unless the RevenueCat webhook points at a public MIA URL."
+    always: true
+  - text: "RevenueCat delivers each event at least once (up to five attempts): duplicates stay in raw. Keep one row per event_id, or use core.revenue_events."
+    always: true
+  - text: "Events missed while MIA was unreachable are not re-sent after the last attempt."
+    always: true
+  - text: "price_usd is RevenueCat's own USD conversion (vendor_computed)."
+    columns: [price_usd]
+restatement_window: "append: every delivery is kept; core.revenue_events keeps one row per event id"
+columns:
+  - {name: source_date, description: "The UTC day of occurred_at."}
+  - {name: source_tz, description: "Time zone of source_date: UTC."}
+  - {name: event_id, pii_class: "pseudonymous_id", source_field: "event.event_id", description: "RevenueCat's event id."}
+  - {name: event_type, source_field: "event.type", description: "The event type as reported, e.g. INITIAL_PURCHASE, RENEWAL, CANCELLATION, EXPIRATION, BILLING_ISSUE."}
+  - {name: occurred_at, source_field: "event.event_timestamp_ms", description: "When the event happened (UTC)."}
+  - {name: app_user_id, pii_class: "pseudonymous_id", source_field: "event.app_user_id", description: "The app user id of the event."}
+  - {name: original_app_user_id, pii_class: "pseudonymous_id", source_field: "event.original_app_user_id", description: "The original app user id of the customer."}
+  - {name: aliases, pii_class: "pseudonymous_id", source_field: "event.aliases", description: "Every app user id RevenueCat knows as the same customer."}
+  - {name: transferred_from, pii_class: "pseudonymous_id", source_field: "event.transferred_from", description: "For a TRANSFER event, the app user ids the purchases moved from."}
+  - {name: transferred_to, pii_class: "pseudonymous_id", source_field: "event.transferred_to", description: "For a TRANSFER event, the app user ids the purchases moved to."}
+  - {name: rc_app_id, source_field: "event.app_id", description: "RevenueCat's id of the app the event belongs to."}
+  - {name: product_id, source_field: "event.product_id", description: "The store product id of the event."}
+  - {name: new_product_id, source_field: "event.new_product_id", description: "For a PRODUCT_CHANGE event, the product changed to."}
+  - {name: store, source_field: "event.store", description: "The store, as reported (APP_STORE, PLAY_STORE, STRIPE, ...)."}
+  - {name: environment, source_field: "event.environment", description: "PRODUCTION or SANDBOX."}
+  - {name: period_type, source_field: "event.period_type", description: "TRIAL, INTRO, NORMAL or PROMOTIONAL, as reported."}
+  - {name: purchased_at, source_field: "event.purchased_at_ms", description: "When the transaction of the event was purchased (UTC)."}
+  - {name: expiration_at, source_field: "event.expiration_at_ms", description: "When the period of the event expires (UTC)."}
+  - {name: transaction_id, pii_class: "pseudonymous_id", source_field: "event.transaction_id", description: "The store transaction id of the event."}
+  - {name: original_transaction_id, pii_class: "pseudonymous_id", source_field: "event.original_transaction_id", description: "The store transaction id that started the subscription."}
+  - {name: is_trial_conversion, source_field: "event.is_trial_conversion", description: "Whether the event is the first paid period after a trial."}
+  - {name: renewal_number, source_field: "event.renewal_number", description: "The renewal count of the event, as reported."}
+  - {name: cancel_reason, source_field: "event.cancel_reason", description: "Why the subscription was cancelled, as reported (e.g. UNSUBSCRIBE, BILLING_ERROR)."}
+  - {name: expiration_reason, source_field: "event.expiration_reason", description: "Why the subscription expired, as reported."}
+  - {name: country, source_field: "event.country_code", description: "ISO 3166 alpha-2 country of the event, as reported."}
+  - {name: currency, source_field: "event.currency", description: "ISO 4217 code of price_in_purchased_currency."}
+  - {name: price_in_purchased_currency, type: "DECIMAL(38,9)", unit: "currency", additivity: "overlaps_with:core.revenue_events", source_field: "event.price_in_purchased_currency", description: "The price in the purchase currency, as reported."}
+  - {name: price_usd, type: "DECIMAL(38,9)", unit: "currency", additivity: "overlaps_with:core.revenue_events", vendor_computed: true, source_field: "event.price", description: "RevenueCat's USD price of the event, as reported."}
+  - {name: takehome_percentage, type: "DECIMAL(38,9)", additivity: "not_additive", vendor_computed: true, source_field: "event.takehome_percentage", description: "Share of the price the developer keeps, as reported (0 to 1)."}
+  - {name: tax_percentage, type: "DECIMAL(38,9)", additivity: "not_additive", vendor_computed: true, source_field: "event.tax_percentage", description: "Share of the price that is tax, as reported (0 to 1)."}
+  - {name: commission_percentage, type: "DECIMAL(38,9)", additivity: "not_additive", vendor_computed: true, source_field: "event.commission_percentage", description: "Share of the price the store keeps, as reported (0 to 1)."}
+  - {name: source, description: "Connector id: revenuecat."}
+  - {name: stream, description: "The stream: webhook_events."}
+  - {name: account_id, description: "The RevenueCat project id the pull read."}
+  - {name: pulled_at, description: "When MIA made the pull the row comes from (UTC)."}
+  - {name: pull_id, description: "The pull the row comes from; raw.published_pulls lists every published pull with its window and revision."}
+  - {name: source_revision, description: "The revision the pull declared; NULL for this stream, which ranks its pulls by pulled_at."}

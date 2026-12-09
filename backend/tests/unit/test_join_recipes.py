@@ -15,7 +15,9 @@ import re
 import sys
 from pathlib import Path
 from types import ModuleType
+from typing import Final
 
+import duckdb
 import pytest
 
 from mia.warehouse import catalog_dir, load_catalog
@@ -197,3 +199,65 @@ def test_v07_no_recipe_matches_probabilistically() -> None:
     for dataset in load_catalog(catalog_dir()).datasets.values():
         for recipe in dataset.join_recipes:
             assert not fuzzy.search(re.sub(r"<[^<>=]*>", "", recipe)), (dataset.name, recipe)
+
+
+_NAMED = re.compile(r"\b((?:raw|core|hist|link|meta)\.[a-z_][a-z0-9_]*)")
+
+
+def test_every_recipe_compiles_in_project_scope(tmp_path: Path) -> None:
+    """P14.07: every relation a join recipe or pitfall names can be read in project scope, or the text says
+    it is portfolio scope only, so the catalog never sends an agent to a relation the sandbox refuses."""
+    from mia.mcp.sandbox import SandboxRejected
+    from mia.mcp.sandbox.compiler import Filter, Relations, Scope, compile_query
+    from mia.warehouse import load_models, rebuild_warehouse
+    from mia.warehouse.graph import models_dir
+
+    catalog = load_catalog(catalog_dir())
+    (tmp_path / "lake").mkdir()
+    target = tmp_path / "mia.duckdb"
+    rebuild_warehouse(tmp_path / "lake", target, load_models(models_dir()), catalog)
+    with duckdb.connect(str(target), read_only=True) as conn:
+        raw_views = dict(
+            conn.execute(
+                "SELECT schema_name || '.' || table_name, list(column_name ORDER BY column_index) "
+                "FROM duckdb_columns() WHERE schema_name = 'raw' GROUP BY ALL"
+            ).fetchall()
+        )
+    # the built raw views win: a raw catalog file may omit columns (P14.19, the glossary fills them at build)
+    tables = {**{n: [c.name for c in d.columns] for n, d in catalog.datasets.items()}, **raw_views}
+    relations = Relations.from_columns(tables)
+    problems = []
+    for dataset in catalog.datasets.values():
+        for text in (*dataset.join_recipes, *dataset.pitfalls):
+            for name in sorted(set(_NAMED.findall(text))):
+                if name.endswith("_"):
+                    continue  # a name pattern (raw.appsflyer__agg_*), not one relation
+                rule = relations.get(name)
+                if rule is None:
+                    problems.append(f"{dataset.name}: {name} is not a relation of the generation")
+                    continue
+                if rule.filter is Filter.PORTFOLIO_ONLY and "portfolio scope" not in text:
+                    problems.append(f"{dataset.name}: {name} is portfolio-only but the text does not say so")
+                    continue
+                if rule.filter is not Filter.PORTFOLIO_ONLY:
+                    compile_query(f"SELECT * FROM {name}", Scope("p1"), relations)  # noqa: S608
+        for recipe in dataset.join_recipes:
+            # P14.21: the column check never refuses a recipe an agent copies into its JOIN condition
+            if "<" in recipe:
+                continue  # a placeholder (<fact>, <the day's start in UTC>), not SQL
+            condition = _PROSE.sub("", recipe)
+            names = sorted(set(_NAMED.findall(condition)))
+            rules = [relations.get(n) for n in names]
+            if any(r is None or r.filter is Filter.PORTFOLIO_ONLY for r in rules):
+                continue
+            sql = f"SELECT 1 FROM {', '.join(names)} WHERE {condition}"  # noqa: S608
+            try:
+                compile_query(sql, Scope("p1"), relations)
+            except SandboxRejected as exc:
+                problems.append(f"{dataset.name}: {recipe}: {exc}")
+    assert problems == []
+
+
+_PROSE: Final = re.compile(r"\s+\((?![^()]*[=<>])[^()]*\)")
+"""A parenthetical note of a recipe ("(iOS, selector_type store_app)"): after a space and without a
+comparison, unlike a call's arguments or a grouped condition."""

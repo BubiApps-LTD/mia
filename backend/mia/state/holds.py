@@ -6,14 +6,14 @@ A pull that stops with a permanent error kind (``permission``, ``config_unbound`
 ``request_rejected`` after its one retry, ``unknown_stream``) puts its stream of the connection on a "Needs
 attention" hold: the hold columns of ``connection_streams`` (revision 0025) keep the kind, the redacted
 reason, when it was held and ``hold_basis``, the JSON of what the hold was decided against (the credential's
-fingerprint, the connection's binding set, the MIA version and the stream setting's ``updated_at``). A
-stream without a settings row gets one (switched on, declared schedule) when it is held, so the panel's
-settings read as before.
+fingerprint, the connection's binding set, the build identity (``mia.build.build_id``, P14.05) and the
+stream setting's ``updated_at``). A stream without a settings row gets one (switched on, declared
+schedule) when it is held, so the panel's settings read as before.
 
 The scheduler does not plan a held stream (no scheduled pull, no gap scan). The hold lapses when its basis no
-longer matches (a new credential, a changed binding, a changed stream setting, another MIA version) or when
-the owner presses Test or Sync now (``release``). Nothing here reads or shows a credential value (U-08): the
-fingerprint is a hash of the sealed record's ciphertext.
+longer matches (a new credential, a changed binding, a changed stream setting, another build of the code)
+or when the owner presses Test or Sync now (``release``). Nothing here reads or shows a credential value
+(U-08): the fingerprint is a hash of the sealed record's ciphertext.
 """
 
 import hashlib
@@ -55,7 +55,8 @@ def current_basis(engine: Engine, connection_id: str, version: str) -> dict[str,
     """What a hold of the connection is decided against now, without the stream setting.
 
     ``credential``: a SHA-256 fingerprint of the sealed record (a new credential has a new one; ``None``
-    without one); ``bindings``: the connection's binding set; ``version``: the MIA version."""
+    without one); ``bindings``: the connection's binding set; ``version``: the build identity
+    (``mia.build.build_id``)."""
     b = project_bindings.c
     with engine.connect() as conn:
         sealed = conn.execute(

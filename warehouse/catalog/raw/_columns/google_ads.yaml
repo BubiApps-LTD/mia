@@ -1,0 +1,72 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Raw column glossary of the Google Ads streams (docs/connectors/google-ads.md): GAQL entity snapshots, daily
+# performance, conversions, conversion lag, asset performance, SKAN and change events.
+columns:
+  action_category: {description: "The conversion action's category (segments.conversion_action_category)."}
+  action_name: {description: "The conversion action's name (segments.conversion_action_name) (user text)."}
+  action_type: {description: "The conversion action id (the last part of segments.conversion_action)."}
+  ad_event_type: {description: "The SKAN ad event type (segments.sk_ad_network_ad_event_type), e.g. INTERACTION, VIEW."}
+  ad_group_id: {description: "The Google Ads ad group id."}
+  ad_group_name: {description: "The ad group name (user text)."}
+  ad_group_type: {description: "The ad group type (e.g. APP_INSTALLS ... as Google reports it)."}
+  advertising_channel_sub_type: {description: "The campaign's channel sub type (e.g. APP_CAMPAIGN, APP_CAMPAIGN_FOR_ENGAGEMENT)."}
+  advertising_channel_type: {description: "The campaign's channel type (e.g. MULTI_CHANNEL for App campaigns)."}
+  all_conversions: {description: "All conversions (metrics.all_conversions) in the lag bucket, as Google attributes them (fractional with data-driven attribution).", vendor_computed: true, additivity: sum_safe}
+  always_use_default_value: {description: "Whether the action always uses its default value."}
+  app_id: {description: "The app id of an app conversion action (package or App Store id)."}
+  app_store: {description: "The store of the campaign's app (GOOGLE_APP_STORE or APPLE_APP_STORE)."}
+  asset_id: {description: "The asset id."}
+  asset_name: {description: "The asset name (user text)."}
+  asset_type: {description: "The asset type (TEXT, IMAGE, YOUTUBE_VIDEO, ...)."}
+  attribution_credit: {description: "The SKAN attribution credit (segments.sk_ad_network_attribution_credit), e.g. WON, CONTRIBUTED."}
+  attribution_model: {description: "The conversion action's attribution model (e.g. GOOGLE_SEARCH_ATTRIBUTION_DATA_DRIVEN)."}
+  bidding_strategy_goal_type: {description: "The App campaign's bidding goal (e.g. OPTIMIZE_INSTALLS_TARGET_INSTALL_COST)."}
+  bidding_strategy_type: {description: "The campaign's bidding strategy type (e.g. TARGET_CPA, TARGET_ROAS)."}
+  campaign_id: {description: "The Google Ads campaign id."}
+  campaign_name: {description: "The campaign name (user text)."}
+  category: {description: "The conversion action's category (e.g. DOWNLOAD, PURCHASE)."}
+  change_date_time: {description: "change_event.change_date_time exactly as Google returned it (account time zone, text)."}
+  change_event_id: {description: "MIA's key of the change event row, from Google's resource name."}
+  click_through_lookback_window_days: {description: "The action's click-through lookback window in days."}
+  client_type: {description: "The client that made the change (e.g. GOOGLE_ADS_WEB_CLIENT, GOOGLE_ADS_API, OTHER)."}
+  coarse_conversion_value: {description: "The SKAN 4 coarse conversion value, as Google reports it."}
+  config_json: {description: "Every selected GAQL field of the campaign as Google returned it, JSON text (names are untrusted text)."}
+  conversion_action_id: {description: "The conversion action id."}
+  conversion_lag_bucket: {description: "The conversion lag bucket (segments.conversion_lag_bucket), e.g. LESS_THAN_ONE_DAY."}
+  conversions: {description: "Conversions (metrics.conversions) as Google attributes them.", vendor_computed: true, additivity: sum_safe}
+  conversions_value: {description: "Conversion value (metrics.conversions_value) in currency, as Google attributes it.", unit: currency, vendor_computed: true, additivity: sum_safe}
+  counting_type: {description: "ONE_PER_CLICK or MANY_PER_CLICK, how the action counts conversions."}
+  country: {description: "ISO 3166-1 alpha-2 country MIA maps from geo_target_country."}
+  daily_budget: {description: "The campaign's daily budget in currency (from micros).", unit: currency, additivity: not_additive}
+  default_currency: {description: "The currency of default_value."}
+  default_value: {description: "The action's default value in default_currency.", unit: default_currency, additivity: not_additive}
+  effective_at: {description: "When the change happened (UTC), from change_date_time and the account time zone."}
+  enabled: {description: "Whether the asset link is enabled."}
+  field: {description: "The changed field path, as Google names it (changed_fields)."}
+  field_type: {description: "The asset's field type in the ad group (e.g. HEADLINE, DESCRIPTION, MARKETING_IMAGE)."}
+  fine_conversion_value: {description: "The SKAN fine conversion value (0 to 63)."}
+  geo_target_country: {description: "The geo target constant of the country (segments.geo_target_country), as Google reports it."}
+  installs_reported: {description: "Installs as MIA reads them from the campaign's install conversions, as Google attributes them.", vendor_computed: true, additivity: sum_safe}
+  measurement_product: {description: "The Google column family of the row: conversions (actions counted in the Conversions column) or all_conversions."}
+  name: {description: "The conversion action's name (user text)."}
+  new_value: {description: "The changed field's new value as Google returned it (text)."}
+  old_value: {description: "The changed field's old value as Google returned it (text)."}
+  operation: {description: "CREATE, UPDATE or REMOVE (resource_change_operation)."}
+  origin: {description: "Where the action's conversions come from (e.g. APP, WEBSITE, GOOGLE_HOSTED)."}
+  performance_label: {description: "Google's performance label of the asset (BEST, GOOD, LOW, LEARNING, PENDING), as reported.", vendor_computed: true}
+  postback_sequence_index: {description: "The SKAN 4 postback sequence index (0, 1, 2)."}
+  primary_for_goal: {description: "Whether the action is primary for its conversion goal."}
+  resource_name: {description: "The changed resource's name (change_resource_name)."}
+  resource_type: {description: "The changed resource's type (e.g. CAMPAIGN, AD_GROUP, CAMPAIGN_BUDGET)."}
+  selective_optimization_json: {description: "The conversion actions the App campaign optimizes for, JSON array."}
+  sk_ad_network_installs: {description: "SKAN installs as Google reports them.", additivity: sum_safe}
+  sk_ad_network_total_conversions: {description: "SKAN conversions as Google reports them.", additivity: sum_safe}
+  source_app_id: {description: "The SKAN source app id (the app the ad was shown in), when reported."}
+  spend: {description: "Cost (from metrics.cost_micros) in currency.", unit: currency, additivity: sum_safe}
+  status: {description: "The object's status (ENABLED, PAUSED, REMOVED, ...)."}
+  type: {description: "The conversion action's type (e.g. GOOGLE_PLAY_DOWNLOAD, FIREBASE_ANDROID_FIRST_OPEN)."}
+  user_email: {description: "The e-mail of the person who made the change; NULL for automated changes.", pii_class: direct}
+  user_type: {description: "The SKAN user type (segments.sk_ad_network_user_type), e.g. NEW_INSTALLER, REINSTALLER."}
+  value_amount: {description: "The conversion value of the action in currency, as Google attributes it.", unit: currency, vendor_computed: true, additivity: sum_safe}
+  value_count: {description: "The conversions of the action, as Google attributes them (fractional with data-driven attribution).", vendor_computed: true, additivity: sum_safe}
+  view_through_lookback_window_days: {description: "The action's view-through lookback window in days."}

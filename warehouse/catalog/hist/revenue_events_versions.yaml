@@ -9,28 +9,49 @@ keys:
 - event_id
 - pull_id
 sources:
-- revenuecat/events
+- demo/revenuecat/events
 - revenuecat/transactions
 - revenuecat/webhook_events
+- revenuecat/customer_events
 - adapty/events
 join_recipes:
 - hist.revenue_events_versions.provider = core.revenue_events.provider AND hist.revenue_events_versions.account_id
   = core.revenue_events.account_id AND hist.revenue_events_versions.event_id = core.revenue_events.event_id
 - 'The state at instant T: hist.revenue_events_versions.valid_from <= T AND hist.revenue_events_versions.valid_to
   > T'
+- "hist.revenue_events_versions.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)"
 pitfalls:
-- Every pull of a unit is here; never add versions of one key to each other, pick one instant or one pull_id.
-- 'Read amount_semantics before adding amounts: signed_price refunds are negative, refunded_purchase_price refunds
-  are positive amounts to subtract, as_reported amounts carry the sign the provider exported.'
-- The same purchase can appear from RevenueCat and Adapty when an app uses both; provider tells the feeds apart
-  and they are not summed together.
-- Events overlap with core.transactions (the export events are built from the same rows); they are not summed together.
-- A refund is a separate event, often weeks or months after the purchase.
-- Amounts are in the purchase currency; currencies differ by country and MIA converts nothing.
-- The same bundle id can name the iOS and the Android app; store tells them apart.
-- user_key is missing for some events; such events still belong to their app and project.
-- A version with NULL valid_from never was in core.
-- The rows with valid_to = infinity are exactly core.revenue_events.
+- text: Every pull of a unit is here; never add versions of one key to each other, pick one instant or one pull_id.
+  always: true
+- text: 'Read amount_semantics before adding amounts: signed_price refunds are negative, refunded_purchase_price refunds
+    are positive amounts to subtract, as_reported amounts carry the sign the provider exported.'
+  columns: [price, price_usd, amount_semantics]
+- text: The same purchase can appear from RevenueCat and Adapty when an app uses both; provider tells the feeds apart
+    and they are not summed together.
+  always: true
+- text: Events overlap with core.transactions (the export events are built from the same rows); they are not summed together.
+  always: true
+- text: A refund is a separate event, often weeks or months after the purchase.
+  always: true
+- text: Amounts are in the purchase currency; currencies differ by country and MIA converts nothing.
+  columns: [price, price_usd, currency, country]
+- text: The same bundle id can name the iOS and the Android app; store tells them apart.
+  columns: [store, store_app_ref]
+- text: user_key is missing for some events; such events still belong to their app and project.
+  columns: [user_key]
+- text: 'rest events (observation_source rest) carry type, time and customer only: price, currency, store, product_id,
+    country, environment and transaction_id stay NULL until a recorded probe confirms the event body''s fields; amounts
+    per transaction are in core.transactions. An event the webhook also delivered appears once (the webhook copy);
+    with export files, purchase and refund events come from the export instead.'
+  always: true
+- text: rest event_type reads period_type, is_trial_conversion and cancel_reason from the event body when RevenueCat sends
+    them; without them a trial start shows as initial_purchase, a trial conversion as renewal and a refund as cancellation.
+    raw_event_type keeps RevenueCat's own type.
+  columns: [event_type, raw_event_type, period_type]
+- text: A version with NULL valid_from never was in core.
+  columns: [valid_from]
+- text: The rows with valid_to = infinity are exactly core.revenue_events.
+  columns: [valid_to]
 columns:
 - name: provider
   description: 'Connector id of the revenue provider: revenuecat or adapty.'
@@ -76,7 +97,7 @@ columns:
 - name: amount_semantics
   description: 'How to read price: signed_price (refunds negative), purchase_price (the amount paid) refunded_purchase_price
     (the paid amount that was refunded, positive) or as_reported (Adapty revenue_local with the sign it was exported
-    with).'
+    with; rest events carry no amount).'
 - name: country
   description: ISO 3166 alpha-2 country code of the customer as reported.
 - name: renewal_number
@@ -90,7 +111,8 @@ columns:
   pii_class: pseudonymous_id
   description: The store transaction id that started the subscription.
 - name: observation_source
-  description: 'The feed: webhook, export or lifecycle (demo).'
+  description: 'The feed: webhook, rest (RevenueCat''s customer event history from the nightly REST read), export
+    or lifecycle (demo).'
 - name: first_seen_at
   description: When the provider first saw the customer (UTC), when reported.
 - name: project_id
@@ -98,8 +120,7 @@ columns:
 - name: pulled_at
   description: When MIA pulled this version (UTC).
 - name: pull_id
-  description: The pull this version came from (an unchanged re-pull is its own version with the rows of the pull
-    it repeats).
+  description: "The pull this version came from (an unchanged re-pull is its own version with the rows of the pull it repeats). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as."
 - name: valid_from
   description: 'When this version became the one core shows (UTC): the pulled_at at which it won its unit; NULL
     for a version that never was in core (a stale out-of-order download or a copy core does not keep).'

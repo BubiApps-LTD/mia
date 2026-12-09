@@ -9,7 +9,9 @@ The app is the writer process: its scheduler runs the saved connections' pulls n
   settings applied (``ConnectionStreamStore.plans``: switched-off streams dropped, overrides kept). A
   connection added, verified, switched off or disconnected since the last tick is planned accordingly; a
   rejected or disconnected one is held by ``credential_hold`` (J-09). Connections the demo registered have
-  no credential and are never pulled.
+  no credential and are never pulled. A connector that declares no credential (``auth.type: none``: the
+  built-in ECB rates, ``mia.state.builtin``, P14.06) is planned and pulled without one, except in demo
+  mode (the demo lake holds synthetic rates under the same account).
 - **Handler.** One handler per job kind (``pull``, ``backfill``, ``gap_fill``), wrapped in
   ``credential_guard`` so a rejected credential sets ``auth_error`` and holds the connection. A job names
   the connection (``Job.source_id``); the handler decrypts its credential here, in the writer (never shown,
@@ -49,6 +51,9 @@ The app is the writer process: its scheduler runs the saved connections' pulls n
   downloads only the bound parts' report files; account-wide files are always read and the connection is
   planned with nothing bound. Every part bound later gets one history pull of each ``file_listing`` stream
   (``_queue_listing_backfill``), recorded in ``pulls.backfilled.<connection id>`` like the part backfill.
+  P14.04: the connector's ``part_streams`` (Play and App Store Connect per-app API streams) read only the
+  bound apps; with none bound they are not planned (their ``plannable`` hook reads ``bound_selectors``), and
+  a newly bound part gets the history of the ``date_window`` ones queued again.
 - **Unplannable streams (P11.52).** A stream the connector's ``plannable(stream, connection)`` hook names a
   reason for cannot have data for the connection (RevenueCat ``transactions`` without an export bucket): it
   is not planned and its queued jobs and schedule row are dropped once. The hook reads ``ConnectionFacts``:
@@ -64,6 +69,13 @@ The app is the writer process: its scheduler runs the saved connections' pulls n
   writing (KARAR review r2). ``named_lake_accounts`` gives the accounts a connection's credential and bound
   parts name, so deleting a project also finds the accounts its connections pulled before revision 0023.
 
+- **Restatements (P14.12).** A pull whose connector lists a ``Restatement`` afterwards (RevenueCat changed
+  the measure layout of a chart) gets the stream's whole history depth queued again as backfill chunks, their
+  ``requested_by`` naming the reason (``restatement: ...``), and the days to read again kept in the
+  ``settings`` key ``pulls.restate.<connection id>`` (stream -> reason, time and day ranges). A backfill
+  chunk that overlaps those days reads every bound part even where the lake holds its days; once it wrote,
+  its days leave the record. History chunks queued again later (a released hold) restate the same way.
+
 - **Stream holds (P11.39).** A pull that fails with a permanent error kind (``HOLDING_KINDS``: a missing
   permission, nothing bound, a refused egress host, a request rejected twice, a feed this version cannot
   read) puts only that stream on a "Needs attention" hold (``on_stopped``, the scheduler's ``stopped``
@@ -73,7 +85,8 @@ The app is the writer process: its scheduler runs the saved connections' pulls n
   connection's holds in the panel. A released stream's history backfill is queued again.
 
 A connector without ``pull_stream_to_lake`` cannot be pulled by this version: its job stops at once with a
-message the panel shows ("Sync failed"), instead of waiting in the queue for a pull that never starts.
+message the panel shows ("Sync failed"), instead of waiting in the queue for a pull that never starts. A
+shipped one is marked ``schedulable = False`` (P14.08), so the panel saves no key for it.
 """
 
 import inspect
@@ -88,13 +101,13 @@ import anyio.to_thread
 import pyarrow as pa
 from sqlalchemy import Engine
 
-from mia import __version__
+from mia import build
 from mia.connectors.base.errors import CONFIG_UNBOUND, HOLDING_KINDS, UNKNOWN_STREAM, ConnectorError
 from mia.connectors.base.http import Transport, make_client
 from mia.connectors.base.jobs import credential_guard, credential_hold
 from mia.connectors.base.plannable import ConnectionFacts, not_plannable
-from mia.connectors.base.scope import NothingBound, PullScope
-from mia.connectors.base.spec import CONNECTOR_DISPATCH, ConnectorSpec, Cursor, StreamSpec
+from mia.connectors.base.scope import NothingBound, PullScope, Restatement
+from mia.connectors.base.spec import CONNECTOR_DISPATCH, AuthType, ConnectorSpec, Cursor, StreamSpec
 from mia.connectors.base.windows import pull_window
 from mia.lake.coverage import ConnectionLake, LakeCoverage
 from mia.lake.manifest import LakeIndex, PullRecord
@@ -111,7 +124,7 @@ from mia.scheduler.model import (
     utc_now,
 )
 from mia.scheduler.queue import JobQueue, day_range
-from mia.scheduler.runner import Handler, StopJob
+from mia.scheduler.runner import DropJob, Handler, StopJob
 from mia.state.connections import (
     ConnectionStreamStore,
     credential_record_id,
@@ -124,6 +137,7 @@ from mia.state.holds import StreamHoldStore, current_basis
 from mia.state.projects import Connection, ProjectStore
 from mia.state.records import SqliteRecordStore
 from mia.state.settings import get_setting, set_setting
+from mia.state.setup import MODE_KEY
 from mia.warehouse.publisher import mark_dirty, mark_job_published_now
 
 __all__ = ["PULL_KINDS", "ConnectionPulls", "named_lake_accounts", "shipped_connectors"]
@@ -136,6 +150,10 @@ BACKFILLED_KEY: Final = "pulls.backfilled."
 """``settings`` key prefix: a bound-part connection's backfilled parts by stream (``+ connection id``)."""
 BACKFILL_OWED_KEY: Final = "pulls.backfill_owed."
 """``settings`` key prefix: chunks to queue again once their run ends, by stream (``+ connection id``)."""
+RESTATE_KEY: Final = "pulls.restate."
+"""``settings`` key prefix: days a restatement must read again, by stream (``+ connection id``, P14.12)."""
+RESTATED_BY: Final = "restatement: "
+"""``requested_by`` prefix of a restatement's chunks in the job history (P14.12)."""
 PLANNED_STATUS: Final = "active"
 """Only a connection whose credential passed its test is pulled on schedule (P13.31); "Sync now" may queue
 an untested one, and its pull then tests the credential the same way."""
@@ -152,6 +170,12 @@ def _takes(function: Callable[..., object], name: str) -> bool:
         return name in inspect.signature(function).parameters
     except (TypeError, ValueError):
         return False
+
+
+def _no_credential(connector: Any) -> bool:
+    """Whether ``connector`` declares no credential (``auth.type: none``, the built-in ECB rates, P14.06)."""
+    spec = getattr(connector, "spec", None)
+    return isinstance(spec, ConnectorSpec) and spec.auth.type is AuthType.NONE
 
 
 def shipped_connectors() -> dict[str, Any]:
@@ -269,7 +293,6 @@ class ConnectionPulls:
         self._unplannable: set[tuple[str, str]] = set()  # streams that cannot have data, dropped (P11.52)
         self._holds = StreamHoldStore(engine)
         self._held: set[tuple[str, str]] = set()  # streams held at the last plan (P11.39)
-        self._version = __version__
 
     # --- planning ---------------------------------------------------------------------------------------
 
@@ -292,12 +315,15 @@ class ConnectionPulls:
         snapshot = self._projects.snapshot()
         bound = {(b.connection_id, b.selector_type) for b in snapshot.bindings}
         held = self._current_holds()
+        demo = get_setting(self._engine, MODE_KEY) == "demo"
         out: list[StreamPlan] = []
         for c in snapshot.connections:
             connector = shipped.get(c.source)
             if connector is None or c.status != PLANNED_STATUS:
                 continue
-            if records.load(credential_record_id(c.connection_id)) is None:
+            if demo and _no_credential(connector):
+                continue  # P14.06: a real ECB backfill would replace the demo's synthetic rates
+            if not _no_credential(connector) and records.load(credential_record_id(c.connection_id)) is None:
                 continue  # the demo's connections: their data is in the lake, nothing to pull
             selector = getattr(connector, "bound_selector", None)
             if selector is not None and (c.connection_id, selector) not in bound:
@@ -305,7 +331,11 @@ class ConnectionPulls:
                 continue
             self._waiting.discard(c.connection_id)
             spec: ConnectorSpec = connector.spec
-            facts = ConnectionFacts(c.connection_id, saved_credential_fields(self._engine, c.connection_id))
+            facts = ConnectionFacts(
+                c.connection_id,
+                saved_credential_fields(self._engine, c.connection_id),
+                frozenset(t for cid, t in bound if cid == c.connection_id),
+            )
             plannable = [s for s in spec.streams if self._plannable(connector, s.name, facts)]
             planned = self._streams.plans(c.connection_id, [s.plan(c.connection_id) for s in plannable])
             planned = [p for p in planned if (c.connection_id, p.stream) not in held]  # P11.39
@@ -320,7 +350,8 @@ class ConnectionPulls:
                         for b in snapshot.bindings
                         if (b.connection_id, b.selector_type) == (c.connection_id, listing)
                     }
-                    self._queue_listing_backfill(c.connection_id, spec, planned, parts)
+                    part_streams = frozenset(getattr(connector, "part_streams", frozenset()))
+                    self._queue_listing_backfill(c.connection_id, spec, planned, parts, part_streams)
             out += planned
         return out
 
@@ -334,7 +365,7 @@ class ConnectionPulls:
             basis = bases.get(hold.connection_id)
             if basis is None:
                 basis = bases[hold.connection_id] = current_basis(
-                    self._engine, hold.connection_id, self._version
+                    self._engine, hold.connection_id, build.build_id()
                 )
             if self._holds.lapsed(hold, basis):
                 self._holds.release(hold.connection_id, hold.stream)
@@ -365,7 +396,7 @@ class ConnectionPulls:
             job.stream,
             kind=kind,
             reason=reason,
-            basis=current_basis(self._engine, job.source_id, self._version),
+            basis=current_basis(self._engine, job.source_id, build.build_id()),
             now=self._clock(),
         )
         self._queue.stop_stream(job.source_id, job.stream)
@@ -382,6 +413,18 @@ class ConnectionPulls:
             self._queue.stop_stream(facts.connection_id, stream)
             self._unplannable.add(key)
         return False
+
+    def _unplannable_now(self, connector: Any, job: Job) -> str | None:
+        """The connector's reason ``job``'s stream cannot have data now (P14.14), dropping the stream's
+        queued jobs and schedule row once; ``None`` when it is plannable."""
+        bound = frozenset(
+            b.selector_type for b in self._projects.snapshot().bindings if b.connection_id == job.source_id
+        )
+        facts = ConnectionFacts(job.source_id, saved_credential_fields(self._engine, job.source_id), bound)
+        reason = not_plannable(connector, job.stream, facts)
+        if reason is not None:
+            self._plannable(connector, job.stream, facts)
+        return reason
 
     def _wait_for_binding(self, connection_id: str) -> None:
         """Drop the queued jobs and the stream schedule of a connection with nothing bound, once per run.
@@ -461,7 +504,12 @@ class ConnectionPulls:
             set_setting(self._engine, key, done)
 
     def _queue_listing_backfill(
-        self, connection_id: str, spec: ConnectorSpec, planned: list[StreamPlan], bound: set[str]
+        self,
+        connection_id: str,
+        spec: ConnectorSpec,
+        planned: list[StreamPlan],
+        bound: set[str],
+        part_streams: frozenset[str] = frozenset(),
     ) -> None:
         """Queue one history pull of each planned ``file_listing`` stream when a part is newly bound (P11.41).
 
@@ -469,7 +517,11 @@ class ConnectionPulls:
         only the bound parts' files whose generation the lake does not hold, so one pull now fetches a new
         part's whole history; the parts already covered are kept in ``pulls.backfilled.<connection id>``
         (stream -> parts), so a restart queues nothing twice. A history pull of the same day already active
-        deduplicates it; the next scheduled pull then downloads the new part's files the same way."""
+        deduplicates it; the next scheduled pull then downloads the new part's files the same way.
+
+        P14.04: a ``date_window`` stream among the connector's ``part_streams`` (Play ``vitals_daily``) reads
+        only the bound parts, so a newly bound part gets that stream's history chunks queued again (they
+        read every bound part; a part's unchanged days write nothing, V-08)."""
         if not bound:
             return
         key = BACKFILLED_KEY + connection_id
@@ -478,7 +530,10 @@ class ConnectionPulls:
         todo = [
             declared
             for declared in (spec.stream(p.stream) for p in planned)
-            if declared.cursor is Cursor.FILE_LISTING
+            if (
+                declared.cursor is Cursor.FILE_LISTING
+                or (declared.cursor is Cursor.DATE_WINDOW and declared.name in part_streams)
+            )
             and declared.backfill_depth_days > 0
             and not bound <= set(done.get(declared.name, ()))
         ]
@@ -486,6 +541,10 @@ class ConnectionPulls:
             return  # the steady state of every tick: one settings read
         now = self._clock()
         for declared in todo:
+            if declared.cursor is Cursor.DATE_WINDOW:
+                self._enqueue_history(connection_id, declared)
+                done[declared.name] = sorted(set(done.get(declared.name, ())) | bound)
+                continue
             self._queue.enqueue(
                 JobKind.BACKFILL,
                 connection_id,
@@ -525,8 +584,11 @@ class ConnectionPulls:
             owed[stream] = keep
         return changed
 
-    def _enqueue_history(self, connection_id: str, declared: StreamSpec) -> list[tuple[date, date]]:
-        """Queue ``declared``'s history chunks; returns every chunk window (queued now or already active)."""
+    def _enqueue_history(
+        self, connection_id: str, declared: StreamSpec, *, requested_by: str | None = None
+    ) -> list[tuple[date, date]]:
+        """Queue ``declared``'s history chunks; returns every chunk window (queued now or already active).
+        ``requested_by`` is recorded on the chunks queued now (a restatement's reason, P14.12)."""
         now = self._clock()
         today = now.date()
         newest = today - timedelta(days=declared.schedule.publication_lag_days)
@@ -535,7 +597,7 @@ class ConnectionPulls:
         oldest = today - timedelta(days=depth)
         if oldest > newest:
             return []
-        self._queue.enqueue_backfill(
+        queued = self._queue.enqueue_backfill(
             connection_id,
             declared.name,
             oldest=oldest,
@@ -543,6 +605,9 @@ class ConnectionPulls:
             max_window_days=declared.max_window_days,
             now=now,
         )
+        if requested_by is not None:
+            for job_id in queued:
+                self._queue.set_requested_by(job_id, requested_by)
         return chunks_newest_first(oldest, newest, declared.max_window_days)
 
     def dispatch_policy(self, connection_id: str) -> BucketPolicy:
@@ -662,12 +727,19 @@ class ConnectionPulls:
                 f"MIA can't pull {spec.display_name} data on a schedule in this version yet",
                 kind=UNKNOWN_STREAM,
             )
-        try:
-            values = await anyio.to_thread.run_sync(self._credential, job.source_id)
-        except LookupError:
-            raise StopJob("no credential is saved for this connection") from None
-        # P11.52: the filled field names (never a value), so the planner needs no credential read
-        await anyio.to_thread.run_sync(record_credential_fields, self._engine, job.source_id, values)
+        values: Mapping[str, str] = {}
+        if not _no_credential(shipped):  # P14.06: a built-in source (ECB) needs no credential
+            try:
+                values = await anyio.to_thread.run_sync(self._credential, job.source_id)
+            except LookupError:
+                raise StopJob("no credential is saved for this connection") from None
+            # P11.52: the filled field names (never a value), so the planner needs no credential read
+            await anyio.to_thread.run_sync(record_credential_fields, self._engine, job.source_id, values)
+        reason = await anyio.to_thread.run_sync(self._unplannable_now, shipped, job)
+        if reason is not None:
+            # P14.14: planned while the credential's field names were unknown; it cannot pull anything, so
+            # the job is dropped (no ``done`` row) and the stream's queue and schedule go with it
+            raise DropJob(f"not scheduled: {reason}")
         window = self._window(job, declared)
         if window is None:
             log.info(
@@ -680,10 +752,18 @@ class ConnectionPulls:
         client = make_client(spec.egress_domains, self._transport, rate_limit=spec.rate_limit)
         pull: Callable[..., Awaitable[object]] = connector.pull_stream_to_lake
         extra: dict[str, PullScope] = {}
+        restating = job.kind is JobKind.BACKFILL and await anyio.to_thread.run_sync(
+            self._restates, job.source_id, job.stream, start, end
+        )
         if _takes(pull, "scope"):
             scope = self._scope(job.source_id)
             selector = getattr(shipped, "bound_selector", None)
-            if job.kind is JobKind.BACKFILL and selector is not None and scope.bound(selector):
+            if (
+                job.kind is JobKind.BACKFILL
+                and not restating
+                and selector is not None
+                and scope.bound(selector)
+            ):
                 missing = await anyio.to_thread.run_sync(
                     self._missing_parts, connector, job, selector, scope, start, end
                 )
@@ -696,8 +776,84 @@ class ConnectionPulls:
             await pull(client, writer, job.stream, start, end, **extra)
         except NothingBound as exc:
             raise StopJob(str(exc), kind=CONFIG_UNBOUND) from None
+        except Exception:
+            # review r1: a pull that asked for a re-read and then stopped (e.g. a later RevenueCat project of
+            # the same pull refused) keeps that re-read; the next pull would not see the change again
+            await self._plan_requested(connector, job, spec)
+            raise
+        if restating:
+            await anyio.to_thread.run_sync(self._restated, job.source_id, job.stream, start, end)
+        await self._plan_requested(connector, job, spec)
         # the job ends here: the lake write marked the lake dirty and the publisher publishes it (P11.33)
         return writer.written > 0
+
+    # --- restatements (P14.12) ---------------------------------------------------------------------------
+
+    async def _plan_requested(self, connector: object, job: Job, spec: ConnectorSpec) -> None:
+        """Plan the re-reads ``connector`` asked for during ``job``'s pull (``restatements``, P14.12)."""
+        requested = tuple(getattr(connector, "restatements", None) or ())
+        if requested:
+            await anyio.to_thread.run_sync(self._plan_restatements, job.source_id, spec, requested)
+
+    def _restate_days(self, connection_id: str) -> dict[str, dict[str, Any]]:
+        stored = get_setting(self._engine, RESTATE_KEY + connection_id)
+        return dict(stored) if isinstance(stored, dict) else {}
+
+    def _plan_restatements(
+        self, connection_id: str, spec: ConnectorSpec, requests: tuple[Restatement, ...]
+    ) -> None:
+        """Queue the whole history depth of each requested stream again and record the days to restate."""
+        data = self._restate_days(connection_id)
+        now = self._clock()
+        for request in requests:
+            try:
+                declared = spec.stream(request.stream)
+            except KeyError:
+                continue
+            if declared.cursor is not Cursor.DATE_WINDOW or declared.backfill_depth_days <= 0:
+                continue
+            windows = self._enqueue_history(
+                connection_id, declared, requested_by=RESTATED_BY + request.reason
+            )
+            if not windows:
+                continue
+            before = data.get(request.stream, {}).get("days", [])
+            ranges = [(date.fromisoformat(a), date.fromisoformat(b)) for a, b in before] + windows
+            data[request.stream] = {
+                "reason": request.reason,
+                "requested_at": now.isoformat(),
+                "days": [[a.isoformat(), b.isoformat()] for a, b in _merged(ranges)],
+            }
+            log.warning(
+                "connection %s: %s is read again over %s..%s (%s)",
+                connection_id, request.stream, min(w[0] for w in windows), max(w[1] for w in windows),
+                request.reason,
+            )  # fmt: skip
+        set_setting(self._engine, RESTATE_KEY + connection_id, data)
+
+    def _restates(self, connection_id: str, stream: str, start: date, end: date) -> bool:
+        """Whether a backfill chunk of ``start``..``end`` overlaps days a restatement must read again."""
+        days = self._restate_days(connection_id).get(stream, {}).get("days", [])
+        return any(date.fromisoformat(a) <= end and start <= date.fromisoformat(b) for a, b in days)
+
+    def _restated(self, connection_id: str, stream: str, start: date, end: date) -> None:
+        """A restating chunk wrote: its days leave the record (the stream's entry goes when none is left)."""
+        data = self._restate_days(connection_id)
+        entry = data.get(stream)
+        if not isinstance(entry, dict):
+            return
+        left: list[list[str]] = []
+        for a, b in entry.get("days", []):
+            first, last = date.fromisoformat(a), date.fromisoformat(b)
+            if first < start:
+                left.append([first.isoformat(), min(last, start - timedelta(days=1)).isoformat()])
+            if last > end:
+                left.append([max(first, end + timedelta(days=1)).isoformat(), last.isoformat()])
+        if left:
+            data[stream] = {**entry, "days": left}
+        else:
+            data.pop(stream)
+        set_setting(self._engine, RESTATE_KEY + connection_id, data)
 
     def _missing_parts(
         self, connector: Any, job: Job, selector: str, scope: PullScope, start: date, end: date
@@ -747,6 +903,17 @@ class ConnectionPulls:
         )
         # a history shorter than the publication lag leaves no day to re-read: pull the newest published one
         return window if window is not None else (newest, newest)
+
+
+def _merged(ranges: Iterable[tuple[date, date]]) -> list[tuple[date, date]]:
+    """Overlapping or adjacent inclusive day ranges joined, oldest first."""
+    out: list[tuple[date, date]] = []
+    for first, last in sorted(ranges):
+        if out and first <= out[-1][1] + timedelta(days=1):
+            out[-1] = (out[-1][0], max(out[-1][1], last))
+        else:
+            out.append((first, last))
+    return out
 
 
 def retention_clamp(

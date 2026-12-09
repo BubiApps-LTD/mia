@@ -74,6 +74,7 @@ from mia.scheduler.manual import (
 )
 from mia.scheduler.model import DEFAULT_SYNC_EVERY
 from mia.state import SqliteRecordStore
+from mia.state.builtin import is_builtin
 from mia.state.connections import (
     FAILING,
     ConnectionStreamStore,
@@ -412,7 +413,8 @@ def _own_covered(pulled_through: date | None, published: str | None) -> str | No
 
     The warehouse day is per source (``meta.pulls`` has no connection), so alone it would lend one
     connection's day to another of the same source, even another project's (U-09). The connection's own
-    pulled window says the day is its own; the warehouse day says it is published. A cursor pull without
+    pulled window says the day is its own; the warehouse day (the newest day of data written, never a
+    requested window end, P14.15) says it is published. A cursor pull without
     a window claims no day.
     """
     if pulled_through is None or published is None:
@@ -967,11 +969,16 @@ async def disconnect(connection_id: ConnectionId, request: Request) -> Connectio
 
     The read and write credentials leave the vault (never shown, U-08), queued pulls and the stream
     schedule are dropped and the status ``disconnected`` holds the connection in the scheduler. The
-    connection, its assignments and every raw file and job record stay. Repeating it changes nothing.
+    connection, its assignments and every raw file and job record stay. Repeating it changes nothing. A
+    built-in connection (ECB rates, P14.06) is always on and cannot be disconnected (409).
     """
     engine = state_engine(request)
     store = ProjectStore(engine)
     _connection(store.snapshot(), connection_id)
+    if is_builtin(connection_id):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "a built-in source is always on; it cannot be disconnected"
+        )
     vault = vault_of(request)
     vault.delete(credential_record_id(connection_id))
     vault.delete(write_credential_record_id(connection_id))

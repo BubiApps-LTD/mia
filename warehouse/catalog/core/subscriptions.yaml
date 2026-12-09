@@ -9,10 +9,16 @@ sources: [revenuecat/subscriptions]
 join_recipes:
   - "core.subscriptions.product_id = core.products.product_id AND core.subscriptions.account_id = core.products.account_id"
   - "core.subscriptions.user_key = core.customers.user_key AND core.subscriptions.account_id = core.customers.account_id"
+  - "core.subscriptions.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)"
 pitfalls:
-  - The state is that of the customer's last complete read, not of right now. A small project reads every customer each night; above a 6-hour scan estimate only new, recently seen and a rolling slice of customers are read (every customer within 14 days), so pulled_at differs per customer.
-  - total_revenue_usd_* are RevenueCat's own lifetime figures in USD, not store amounts; they overlap with core.revenue_events and core.transactions and are not summed with them.
-  - Sandbox subscriptions are included; environment tells them apart.
+  - text: The state is that of the customer's last complete read, not of right now. Each night reads every subscriber (a customer whose last read had a subscription or purchase) plus new and recently seen customers, so a subscription's state is at most a day old; a project under a 6-hour scan estimate also reads every other customer each night. Above that estimate customers who have never paid are re-read only by a rolling slice, within 14 days or more (the card names the bound), so pulled_at differs per customer. When subscribers alone exceed a night's read limit the card warns and some are read less often.
+    always: true
+  - text: total_revenue_usd_* are RevenueCat's own lifetime figures in USD, not store amounts; they overlap with core.revenue_events and core.transactions and are not summed with them.
+    columns: [total_revenue_usd_gross, total_revenue_usd_commission, total_revenue_usd_tax, total_revenue_usd_proceeds, total_revenue_currency]
+  - text: Sandbox subscriptions are included; environment tells them apart.
+    always: true
+  - text: "Filter store <> 'test_store' for real subscriptions: test_store is the RevenueCat Test Store (development purchases, no store and no money)."
+    always: true
 columns:
   - {name: provider, description: "Connector id of the revenue provider: revenuecat."}
   - {name: account_id, description: "The RevenueCat project id."}
@@ -20,7 +26,7 @@ columns:
   - {name: user_key, pii_class: pseudonymous_id, description: "The RevenueCat customer id the scan found the subscription under."}
   - {name: original_user_key, pii_class: pseudonymous_id, source_field: subscription.original_customer_id, description: "The customer id that originally made the purchase."}
   - {name: product_id, source_field: subscription.product_id, description: "RevenueCat's product id (core.products.product_id)."}
-  - {name: store, source_field: subscription.store, description: "The store, as reported (app_store, play_store, stripe, ...)."}
+  - {name: store, source_field: subscription.store, description: "The store, as reported (app_store, play_store, stripe, test_store for the RevenueCat Test Store, ...)."}
   - {name: store_subscription_id, pii_class: pseudonymous_id, source_field: subscription.store_subscription_identifier, description: "The store's id of the subscription (e.g. the original transaction id)."}
   - {name: environment, source_field: subscription.environment, description: "production or sandbox."}
   - {name: status, source_field: subscription.status, description: "RevenueCat's status: trialing, active, expired, in_grace_period, in_billing_retry, paused, incomplete or unknown."}
@@ -41,4 +47,4 @@ columns:
   - {name: total_revenue_currency, source_field: subscription.total_revenue_in_usd.currency, description: "ISO 4217 code of the total_revenue_usd_* columns (USD)."}
   - {name: project_id, description: "The project from the RevenueCat project's rc_project binding."}
   - {name: pulled_at, description: "When MIA pulled the read of this customer the row comes from (UTC)."}
-  - {name: pull_id, description: "The pull the row comes from."}
+  - {name: pull_id, description: "The newest complete pull that delivered this row (meta.pulls.pull_id). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as."}

@@ -1,6 +1,6 @@
 # Invariants
 
-> Last updated: 2026-10-31 — P10.04 · Source: blueprint §22, §6.3, §7.7, §8.3, §15.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-12-08 — P14.22 (U-03 text form, ADR-0042); 2026-10-31 — P10.04 · Source: blueprint §22, §6.3, §7.7, §8.3, §15.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Invariants index
 
@@ -27,7 +27,7 @@
 |---|---|---|
 | U-01 | MIA does **not compute** business metrics, scores, signals or forecasts. The `core`, `link` and `hist` layers have no derived business metric columns. Values that the source computes itself are presented raw, with the `vendor_computed` label. | `metrics:guard` (forbidden column name and expression patterns, warehouse SQL scan) + review checklist |
 | U-02 | Nothing is written to any ad account without a human approval that is recorded in the panel and given per action. MCP has no approval tool. | `writes:guard` (the executor can only be called from the approval service; static import check) + scenario test |
-| U-03 | Every result given to the agent carries provenance: tables used, last pull time, restatement window, source caveats. | `mcp:conformance` (output schema) |
+| U-03 | Every result given to the agent carries provenance: tables used, last pull time, restatement window, source caveats. The structured form lists every caveat; the text form quotes the table-wide caveats and those of the columns a query references and counts the rest ([ADR-0042](adr/0042-targeted-caveat-footer.md)). | `mcp:conformance` (output schema) |
 | U-04 | Raw data is never modified or deleted (except under the retention policy). The normalized layer can always be rebuilt from raw. | `warehouse:rebuild` test |
 | U-05 | There is no telemetry and no "phone home". Every outbound HTTP request passes through the domain allowlist that the connector declares. Update checks are off by default and opt-in. OAuth Client ID Metadata Documents are the one fetch outside a connector allowlist, through the restricted fetcher ([ADR-0031](adr/0031-cimd-restricted-fetcher-outside-the-connector-allowlist.md)). | `egress:test` |
 | U-06 | The installation runs with a single container and a single data folder. No additional service (database server, queue) is required. | `verify:smoke` (in a clean environment) |

@@ -1,6 +1,6 @@
 # Upgrade and diagnostics
 
-> Last updated: 2026-11-02 — P10 review rx · Source: blueprint §16.3, §16.4 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-12-09 — P14.29 · Source: blueprint §16.3, §16.4 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Upgrade
 
@@ -21,19 +21,20 @@
 
 ## Diagnostics
 
-`mia doctor` checks the following and produces a shareable report with secrets redacted: disk, memory, clock sync, master key access, DuckDB integrity, source statuses, open ports and bind address.
+`mia doctor` checks the following and produces a shareable report with secrets redacted: disk, memory, clock sync, master key access, DuckDB integrity, source statuses, the built-in ECB rates, open ports and bind address.
 
-Built so far (P1.14, `backend/mia/doctor.py`): `mia doctor [--json] [--data-dir] [--key-file]` prints one line per check with a status (`ok`, `info`, `warn`, `fail`) and exits 1 when any check fails. The doctor only reads: it never generates a master key, never creates or migrates `state.sqlite` and opens `mia.duckdb` read-only (a lock held by the writer is reported, not an error).
+Built so far (P1.14, `backend/mia/doctor.py`): `mia doctor [--json] [--data-dir] [--key-file]` prints one line per check with a status (`ok`, `info`, `warn`, `fail`) and exits 1 when any check fails. The header and the JSON `build` field carry the build identity (`mia.build.build_id`, P14.05) next to the version. The doctor only reads: it never generates a master key, never creates or migrates `state.sqlite` and opens `mia.duckdb` read-only (a lock held by the writer is reported, not an error).
 
 | Check | What it reads | Fails when |
 |---|---|---|
-| disk | free space of the data folder; the layout folders | the folder is missing or less than 1 GiB is free (missing layout folders only warn) |
+| disk | free space of the data folder; the layout folders | the folder is missing or less than 1 GiB is free (missing layout folders only warn: the service start creates them, so on a running service a missing one is damage; hint 'restart the service or run `mia init`') |
 | memory | `/proc/meminfo`, cgroup `memory.max` | never (warns below 512 MiB available) |
 | clock sync | the kernel clock status (`adjtimex`, read-only; no time server is asked, U-05) | never (warns when unsynchronised) |
 | master key | the key file or `MIA_MASTER_KEY`; opens every stored credential | the key is missing or malformed, or a stored credential does not open with it |
 | state database | `PRAGMA quick_check`, current vs head revision | the file is missing or damaged (an old revision only warns) |
 | duckdb | `mia.duckdb` read-only | the file exists but cannot be opened |
 | sources | job counts per source and status, open gaps (`state.sqlite`) | never (warns on failed jobs) |
+| ECB exchange rates | the built-in `builtin-ecb-fx` connection (P14.06): demo or not added yet (info), held (hold kind only) or never pulled (warn), else its last finished pull | never |
 | ports | listening sockets from `/proc/net/tcp{,6}` | never (reports where 8790 is bound) |
 
-Every stored credential is opened once so that the redactor knows it, and the whole report passes the redactor before it is printed ([secrets](../security/secrets.md)). `mia init` prepares a data folder idempotently: the layout folders of the [directory layout](../architecture/overview.md#directory-layout-data-volume) (`0700`), the master key on first start and `state.sqlite` at the head revision. `verify:smoke` runs both through `docker exec`.
+Every stored credential is opened once so that the redactor knows it, and the whole report passes the redactor before it is printed ([secrets](../security/secrets.md)). `mia init` prepares a data folder idempotently: the layout folders of the [directory layout](../architecture/overview.md#directory-layout-data-volume) (`0700`), the master key on first start and `state.sqlite` at the head revision. The service start creates the same layout folders (`datadir.ensure_layout`, P14.29), because a compose install never runs `mia init`. `verify:smoke` runs `mia doctor` first, requires an OK disk check from the compose start alone, then runs `mia init` through `docker exec`.

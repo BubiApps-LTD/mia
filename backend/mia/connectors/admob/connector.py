@@ -13,6 +13,11 @@
 - **Restatement:** estimated earnings are finalized later; the last 30 days are read again on every pull.
 - **Capability:** no user, campaign or install cohort dimension (``CAPABILITIES``, ``meta.capabilities``).
 - **Model:** ``core.ad_revenue_daily`` (project from the ``ad_unit`` bindings).
+- **Scheduler** (P14.08): ``pull_stream_to_lake`` dispatches both report streams for the app's scheduler
+  (``mia.connectors.pulls``: history backfill on the first plan, then the 6-hourly pull re-reading the last
+  30 days). Like AppLovin MAX, a pull reads the whole account (the replacement scope is the account day), and
+  the ad unit bindings give each row its project at query time. ``lake_accounts`` is the configured
+  publisher; without one the account is known only after a call, so the recorded lake accounts count.
 - **T-08:** ``API_VERSION`` pins the AdMob API version in every URL (docs/deprecations.yaml).
 - **Fake API** (``fake.py``): the contract suite and the fixture scenario drive the connector through it.
 """
@@ -50,11 +55,13 @@ from mia.connectors.base import (
     HttpClient,
     PermissionMissing,
     Transport,
+    UnknownStream,
     load_spec,
     make_client,
     split_window,
 )
 from mia.connectors.base.card import ConnectionCheck, DiscoveredPart
+from mia.connectors.base.scope import PullScope
 from mia.connectors.base.spec import RateLimitSpec
 from mia.lake.manifest import PullRecord
 from mia.lake.writer import LakeWriter, PullMeta
@@ -354,6 +361,22 @@ class AdMobConnector:
         for report in REPORTS:
             records += await self.pull_report_to_lake(client, writer, report, start, end)
         return records
+
+    def lake_accounts(self, scope: PullScope | None = None) -> tuple[str, ...]:
+        """The lake account this connection's pulls write: the configured publisher, if the credential names
+        one (no configured publisher: the account is known only after a call, so none is named here)."""
+        chosen = self._chosen(None)
+        value = str(chosen.get("publisher_id") or "").strip() if chosen is not None else ""
+        return (publisher_of(value),) if value else ()
+
+    async def pull_stream_to_lake(
+        self, client: HttpClient, writer: LakeWriter, stream: str, start: date, end: date
+    ) -> list[PullRecord]:
+        """The pull of one declared stream (the scheduler's handler names the stream of its job, P14.08)."""
+        report = next((r for r in REPORTS if r.stream == stream), None)
+        if report is None:
+            raise UnknownStream(f"{SOURCE} has no stream {stream!r}")
+        return await self.pull_report_to_lake(client, writer, report, start, end)
 
     async def pull(self, client: HttpClient, start: date, end: date) -> list[tuple[str, str]]:
         """``(day, app/ad unit/country/format/platform)`` of every network report row of the window

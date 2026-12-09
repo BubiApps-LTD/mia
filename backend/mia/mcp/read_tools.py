@@ -99,13 +99,32 @@ class Connection(BaseModel):
 
 
 class Stream(BaseModel):
-    source: str
+    """One stream of one connection (P14.15): its lake pulls and, in ``sync_status``, its jobs."""
+
+    connection_id: str | None = Field(
+        default=None,
+        description="The connection whose lake accounts hold these pulls and whose jobs these are; null for "
+        "pulls no connection claims (portfolio scope only: a deleted connection's account).",
+    )
+    source: str = Field(description="The connector ID (e.g. google_play), never a connection ID.")
     stream: str
-    pulls: int
-    last_pull: str | None
-    last_complete_pull: str | None
+    pulls: int = Field(
+        description="Pull records of this stream in the published generation, truncated included."
+    )
+    last_pull: str | None = Field(description="The newest pull, complete or truncated, UTC.")
+    last_complete_pull: str | None = Field(
+        description="The newest complete pull, UTC; a truncated pull (complete=false) is never published."
+    )
     last_status: str | None
-    covered_through: str | None
+    covered_through: str | None = Field(
+        description="The newest day (source_date) of data complete pulls actually wrote; null when they "
+        "wrote no dated row (empty pulls, snapshot streams). Never the requested window end."
+    )
+    requested_through: str | None = Field(
+        default=None,
+        description="The newest day complete pulls asked the source for (window end, capped at the day of "
+        "the pull); later than covered_through when the source had no newer data.",
+    )
     truncated_pulls: int
 
 
@@ -115,17 +134,48 @@ class StreamHoldInfo(BaseModel):
     held_at: str
 
 
+class OpenGap(BaseModel):
+    """One open gap day of a stream (``state.sqlite`` ``gaps``, P14.16) and its gap fills."""
+
+    source_date: str = Field(description="The missing day (the source's own date).")
+    detected_at: str = Field(description="When the gap scan found the day missing, UTC.")
+    reason: str = Field(description="Why the day is a gap (untrusted text).")
+    fill_attempts: int = Field(description="Finished gap-fill jobs whose window covered the day.")
+    last_fill_error: str | None = Field(
+        default=None, description="The newest gap fill's error when it failed (untrusted source text)."
+    )
+    last_fill_error_kind: str | None = Field(default=None, description="That failure's error kind.")
+    fill_failing_since: str | None = Field(
+        default=None, description="The first failed gap fill since the last successful one, UTC."
+    )
+
+
 class SyncStream(Stream):
     next_due: str | None
     jobs: dict[str, int]
     last_error: str | None
     gaps: dict[str, int]
-    health: Literal["ok", "failed", "needs_attention", "retrying", "never_synced"] = Field(
+    health: Literal["ok", "failed", "needs_attention", "retrying", "never_synced", "not_scheduled"] = Field(
         description="From the newest finished scheduled or manual pull only; backfill and gap fill never "
-        "set or clear it."
+        "set or clear it. not_scheduled: the connector cannot pull this stream for the connection as it "
+        "is configured (reason in will_not_sync)."
     )
     history: dict[str, int] = Field(
         description="Backfill and gap-fill parts: done, failed and pending (queued or running)."
+    )
+    history_last_error: str | None = Field(
+        default=None,
+        description="The newest failed backfill or gap fill's error since the newest done one (untrusted "
+        "source text); null when the history has no open failure. Never changes health.",
+    )
+    history_error_kind: str | None = Field(default=None, description="That failure's error kind.")
+    open_gaps: list[OpenGap] = Field(
+        default_factory=list, description="Open gap days, newest first, at most 20 (see open_gap_count)."
+    )
+    open_gap_count: int = Field(default=0, description="Every open gap day of the stream.")
+    coverage: Literal["complete", "gaps_open"] = Field(
+        default="complete",
+        description="gaps_open while the stream has an open gap day; health stays the incremental lane's.",
     )
     error_kind: str | None = Field(
         default=None,
@@ -137,20 +187,23 @@ class SyncStream(Stream):
         description="Set while a permanent error holds the stream (health needs_attention): no scheduled "
         "pull and no gap fill until the owner fixes it.",
     )
-    last_pulled_at: str | None = Field(
-        default=None, description="When the newest finished pull of this stream wrote to MIA's lake, UTC."
+    last_job_finished_at: str | None = Field(
+        default=None,
+        description="When the newest pull job of this stream finished, UTC, whether or not it wrote a "
+        "record (see last_complete_pull for the lake).",
     )
     last_published_at: str | None = Field(
         default=None,
-        description="The newest pull of this stream in the published warehouse generation (this project's "
-        "own accounts only), UTC.",
+        description="The newest complete pull of this connection's accounts in the published warehouse "
+        "generation, UTC (the same time as last_complete_pull).",
     )
     pending_publish: bool = Field(
         default=False,
         description="A finished pull's data is in the lake but not yet in the published generation.",
     )
     visible_to_queries: bool = Field(
-        default=False, description="The published generation holds data of this stream for this scope."
+        default=False,
+        description="The published generation holds a complete pull of this stream for this connection.",
     )
     will_not_sync: str | None = Field(
         default=None,
@@ -212,12 +265,28 @@ class GenerationInfo(BaseModel):
 
 class Overview(_Out):
     mia_version: str
+    mia_build: str
     projects: list[ProjectSummary]
     connections: list[Connection]
     streams: list[Stream]
     warnings: list[str]
-    failed_jobs: int
-    open_gaps: int
+    failed_jobs: int = Field(
+        description="Failed scheduled or manual pulls since the last successful pull, of the streams whose "
+        "newest pull failed and of the held streams (a held stream counts at least one). Backfill, gap fill "
+        "and binding waits are not counted; doctor's lifetime count is history, not this."
+    )
+    failing_streams: int = Field(
+        default=0, description="Streams whose newest scheduled or manual pull failed."
+    )
+    held_streams: int = Field(
+        default=0, description="Streams held by a permanent error (needs attention; see sync_status hold)."
+    )
+    open_gaps: int = Field(
+        default=0, description="Open gap days of the visible streams (dates in sync_status)."
+    )
+    history_failed_recent: int = Field(
+        default=0, description="Backfill and gap-fill jobs that failed in the last 7 days."
+    )
     pending_proposals: int
     generation: GenerationInfo | None
     portfolio_access: bool
@@ -242,6 +311,10 @@ class Candidate(BaseModel):
     confidence: float = Field(description="Match confidence 0..1 of the text against this project's names.")
     matched_on: str
     matched_value: str
+    matched_values: list[str] = Field(
+        default_factory=list,
+        description="Every field value of this project the text names inside it (app ID, package, name...).",
+    )
 
 
 class Resolution(_Out):
@@ -263,6 +336,23 @@ class ProjectOverview(_Out):
     repos: list[str]
     pending_proposals: int
     warnings: list[str]
+    failed_jobs: int = Field(
+        description="Failed scheduled or manual pulls since the last successful pull, of the streams whose "
+        "newest pull failed and of the held streams (a held stream counts at least one). Backfill, gap fill "
+        "and binding waits are not counted; doctor's lifetime count is history, not this."
+    )
+    failing_streams: int = Field(
+        default=0, description="Streams whose newest scheduled or manual pull failed."
+    )
+    held_streams: int = Field(
+        default=0, description="Streams held by a permanent error (needs attention; see sync_status hold)."
+    )
+    open_gaps: int = Field(
+        default=0, description="Open gap days of the visible streams (dates in sync_status)."
+    )
+    history_failed_recent: int = Field(
+        default=0, description="Backfill and gap-fill jobs that failed in the last 7 days."
+    )
 
 
 class CatalogTable(BaseModel):
@@ -274,10 +364,38 @@ class CatalogTable(BaseModel):
     last_pull: str | None
     restatement_window: str | None
     in_generation: bool
+    not_built_reason: str | None = Field(
+        default=None, description="Why the table cannot be queried in this generation; null when it can."
+    )
+    columns: list[str] = Field(
+        default_factory=list,
+        description="Column names in order; their meanings, units and pitfalls are in catalog_describe.",
+    )
+    has_rows: bool | None = Field(
+        default=None,
+        description="With project: whether the table has a row in that project; null without project, "
+        "for a table not built in this generation (see not_built_reason) or when it could not be told.",
+    )
 
 
 class CatalogList(_Out):
+    scope: str | None = Field(default=None, description="The project asked for; null without project.")
     tables: list[CatalogTable]
+    hidden: int = Field(
+        default=0,
+        description="With project: tables left out because they have no row in that project "
+        "(include_empty: true lists them).",
+    )
+    not_built: int = Field(
+        default=0,
+        description="Tables of the listing the generation did not build; they stay listed with "
+        "not_built_reason, also with project.",
+    )
+    total_tables: int = Field(default=0, description="Tables of the whole listing, every page.")
+    offset: int = Field(default=0, description="Index of this page's first table in the listing.")
+    next_cursor: str | None = Field(
+        default=None, description="Pass as cursor (same filters) for the next page; null on the last page."
+    )
 
 
 class Column(BaseModel):
@@ -291,6 +409,23 @@ class Column(BaseModel):
     pii_class: str | None
     mcp_exposure: str | None
     example: str | None
+
+
+class JsonKey(BaseModel):
+    key: str
+    json_path: str = Field(description='The json_extract path of the key, e.g. $."Daily User Installs".')
+    type: str | None = Field(description="The type the text value casts to.")
+    format: str | None = Field(
+        description="How the source writes the value as text (date order, separators)."
+    )
+    unit: str | None
+    additivity: str | None
+    vendor_computed: bool | None
+    description: str | None
+    example: str | None
+    documented: bool = Field(
+        description="false for a key the scope's newest pull holds that the catalog does not document."
+    )
 
 
 class Sample(BaseModel):
@@ -308,7 +443,16 @@ class CatalogDescribe(_Out):
     pitfalls: list[str]
     restatement_window: str | None
     last_pull: str | None
+    in_generation: bool = True
+    not_built_reason: str | None = Field(
+        default=None, description="Why the table cannot be queried in this generation; null when it can."
+    )
     columns: list[Column]
+    json_fields: list[JsonKey] = Field(
+        default_factory=list,
+        description="A raw view's fields_json keys: documented ones, and with project the undocumented keys "
+        "of the newest pulls.",
+    )
     sample: Sample | None
     sample_note: str | None
 
@@ -349,6 +493,16 @@ class ResultPage(BaseModel):
     complete: bool
     query_id: str | None = Field(description="Pass to sql_page for the next page; null when complete.")
     warning: str | None
+    warnings: list[str] = Field(
+        default_factory=list,
+        description="Catalog documentation the query's use of a column calls for, e.g. a sum or average over "
+        "a column the catalog marks not_additive or overlaps_with (quoted, never computed).",
+    )
+    limit_reached: int | None = Field(
+        default=None,
+        description="The statement's own outermost LIMIT when the result has exactly that many rows: more "
+        "rows may match. complete only says every row of the result was served.",
+    )
 
 
 # --- registration -----------------------------------------------------------------------------------------
@@ -418,8 +572,9 @@ def register_read_tools(server: MCPServer, service: ReadService) -> None:
     @tool(
         "catalog_list",
         "Catalog: tables",
-        "Tables and views of the warehouse: layer, description, grain, sources, freshness. "
-        "Filter by layer or text.",
+        "Tables and views of the warehouse with their column names: layer, description, grain, sources, "
+        "freshness; one compact line per table, paged with next_cursor. With project, tables with no row in "
+        "that project are left out. Filter by layer or text; catalog_describe gives column meanings.",
     )
     async def catalog_list(
         layer: Annotated[
@@ -428,8 +583,26 @@ def register_read_tools(server: MCPServer, service: ReadService) -> None:
         search: Annotated[
             str | None, Field(default=None, description="Text to find in table names and descriptions.")
         ] = None,
-    ) -> CatalogList:
-        return CatalogList.model_validate(await call(service.catalog_list, layer, search))
+        project: Annotated[
+            str | None,
+            Field(
+                default=None,
+                description="Project ID or 'portfolio': set has_rows, leave out tables with no row there.",
+            ),
+        ] = None,
+        include_empty: Annotated[
+            bool, Field(default=False, description="With project: also list the tables with no row there.")
+        ] = False,
+        cursor: Annotated[
+            str | None, Field(default=None, description="next_cursor of the previous page.")
+        ] = None,
+        budget: Budget = None,
+    ) -> Annotated[CallToolResult, CatalogList]:
+        text, structured = await call(
+            service.catalog_page, layer, search, project, include_empty, cursor, budget
+        )
+        data = CatalogList.model_validate(structured).model_dump(mode="json")
+        return CallToolResult(content=[TextContent(type="text", text=text)], structured_content=data)
 
     @tool(
         "catalog_describe",

@@ -1,0 +1,67 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Raw column glossary (P14.19, mia.warehouse.raw_catalog): descriptions of column names many raw views share.
+# A source file (<source>.yaml) or a `<stream>.<column>` entry there wins over these; `<source>.<column>`
+# entries here apply to one source only. Every value is the source's own, never computed by MIA (U-01).
+columns:
+  currency: {description: "ISO 4217 code of the row's money columns, as the source reports it (the account or report currency)."}
+  country: {description: "ISO 3166-1 alpha-2 country code of the row as MIA maps the source's country; NULL when the source names none or MIA cannot map it."}
+  country_reported: {description: "The country or region exactly as the source reported it (name or code), before MIA mapped it into country."}
+  country_code: {description: "The country code as the source reported it."}
+  campaign_id: {description: "The source's campaign id."}
+  campaign_name: {description: "The campaign name as the source reports it (user text, untrusted)."}
+  campaign: {description: "The campaign name as the source reports it (user text, untrusted)."}
+  adgroup_id: {description: "The source's ad group id."}
+  adgroup_name: {description: "The ad group name as the source reports it (user text, untrusted)."}
+  adset_id: {description: "The source's ad set id."}
+  ad_id: {description: "The source's ad id."}
+  app_id: {description: "The source's id of the app the row belongs to."}
+  app_name: {description: "The app name as the source reports it (user text)."}
+  bundle_id: {description: "The app's bundle id or Android package name as the source reports it."}
+  platform: {description: "The app platform as the source reports it (e.g. ios, android)."}
+  impressions: {description: "Impressions as the source counts them.", additivity: sum_safe}
+  clicks: {description: "Clicks (Apple Ads: taps) as the source counts them.", additivity: sum_safe}
+  installs: {description: "Installs as the source attributes and counts them.", additivity: sum_safe}
+  installs_reported: {description: "Installs (app downloads or conversions the network counts as installs) as the network reports them; networks count differently.", additivity: sum_safe}
+  sessions: {description: "Sessions as the source counts them.", additivity: sum_safe}
+  spend: {description: "Spend in currency as the network reports it.", unit: currency, additivity: sum_safe}
+  cost: {description: "Cost in currency as the source reports it.", unit: currency, additivity: sum_safe}
+  status: {description: "The object's configured status as the source reports it (e.g. ENABLED, PAUSED, ACTIVE)."}
+  state: {description: "The object's state as the source reports it."}
+  config_json: {description: "The object's configuration fields as the source returned them, as JSON text (untrusted text inside)."}
+  promoted_app_ref: {description: "The store reference of the promoted app as the network reports it (store URL, App Store id or package); the source-reported key that links the object to an app (V-07)."}
+  daily_budget: {description: "The daily budget in currency as configured at the source.", unit: currency, additivity: not_additive}
+  lifetime_budget: {description: "The lifetime budget in currency as configured at the source.", unit: currency, additivity: not_additive}
+  extra_columns: {description: "Columns the source returned that the raw schema does not name, as a JSON object of name to value (text as returned); kept so nothing the source sent is lost."}
+  report: {description: "The source report the row comes from, by the source's own name."}
+  value: {description: "The reported value of the row's measure, as the source reports it.", additivity: not_additive}
+  metric: {description: "The source's name of the measure the row's value is."}
+  measure: {description: "The source's name of the measure the row's value is."}
+  event_name: {description: "The event name as the source reports it (app-defined names are untrusted text)."}
+  event_time: {description: "When the event happened (UTC), as the source reports it."}
+  created_at: {description: "When the object was created at the source (UTC)."}
+  modified_at: {description: "When the object was last modified at the source (UTC)."}
+  start_time: {description: "When the object starts serving (UTC), as configured at the source."}
+  end_time: {description: "When the object stops serving (UTC), as configured at the source; NULL when open-ended."}
+  match_type: {description: "The keyword match type as the source reports it (e.g. EXACT, BROAD)."}
+  keywords: {description: "The keywords of the touch as the source reports them (untrusted text)."}
+  property_id: {description: "The GA4 property id the report ran on."}
+  dimensions_json: {description: "The row's dimension values as a JSON object of the source's dimension name to value (text as returned)."}
+  idfa: {description: "The iOS advertising identifier (IDFA) as the source reports it; only with tracking consent.", pii_class: ad_id}
+  idfv: {description: "The iOS identifier for vendor (IDFV) as the source reports it.", pii_class: ad_id}
+  advertising_id: {description: "The Android advertising id (GAID) as the source reports it.", pii_class: ad_id}
+  android_id: {description: "The Android ID, when the app collects it.", pii_class: ad_id}
+  customer_user_id: {description: "The app's own user id set in the source's SDK; NULL when the app sets none.", pii_class: pseudonymous_id}
+  app_version: {description: "The app version the SDK or source reported."}
+  sdk_version: {description: "The source SDK version the app used."}
+  environment: {description: "production or sandbox, as the source reports it."}
+  store: {description: "The store as the source reports it (e.g. app_store, play_store)."}
+  product_id: {description: "The store product id (SKU) as the source reports it."}
+  region_code: {description: "The store region or country code of the row as the source reports it."}
+  checked_at: {description: "When MIA ran the check the row records (UTC)."}
+  checked_stream: {description: "The stream whose access MIA checked."}
+  access: {description: "available or denied: whether the account's plan answered the stream's endpoint (MIA's record of the check, not source data)."}
+  http_status: {description: "The HTTP status the source answered the check with."}
+  detail: {description: "The source's answer text of the check, cut short (untrusted text); NULL when access is available."}
+  asked_from: {description: "The first day MIA asked for when it looked for the earliest history."}
+  asked_to: {description: "The last day MIA asked for when it looked for the earliest history."}
+  earliest_day: {description: "The earliest day the source returned data for; NULL when it returned none."}

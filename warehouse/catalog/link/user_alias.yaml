@@ -17,10 +17,14 @@ join_recipes:
   - "link.user_alias.alias_key = core.revenue_events.user_key AND link.user_alias.account_id = core.revenue_events.account_id"
   - "link.user_alias.user_key = core.customers.user_key AND link.user_alias.account_id = core.customers.account_id"
 pitfalls:
-  - A pair appears once per relation and evidence source; the same two ids reported by the webhook and the export are two rows.
-  - A user with several aliases has several rows; MIA does not merge them into groups, and a chain A-B, B-C does not make A-C.
-  - original_purchaser rows say only that a subscription moved between customers; RevenueCat does not say whether by alias merge or transfer.
-  - Alias and transfer evidence from webhooks exists only when MIA has a public URL and the webhook is set up.
+  - text: A pair appears once per relation and evidence source; the same two ids reported by the webhook and the export are two rows.
+    always: true
+  - text: A user with several aliases has several rows; MIA does not merge them into groups, and a chain A-B, B-C does not make A-C.
+    always: true
+  - text: original_purchaser rows say only that a subscription moved between customers; RevenueCat does not say whether by alias merge or transfer.
+    columns: [relation]
+  - text: Alias and transfer evidence from webhooks exists only when MIA has a public URL and the webhook is set up.
+    always: true
 columns:
   - {name: provider, description: "Connector id of the revenue provider: revenuecat."}
   - {name: account_id, description: "The RevenueCat project id."}

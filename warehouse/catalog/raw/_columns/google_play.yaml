@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Raw column glossary of the Google Play streams (docs/connectors/google-play.md): the report bucket files
+# (their cells are in fields_json, documented per view in raw/google_play__<stream>.yaml), vitals, reviews,
+# voided purchases and the price and release snapshots.
+columns:
+  package_name: {description: "The Android package (app) the row belongs to: for a report-bucket line from the per-app file name, else from the line's own package cell; NULL for a line that names no app (e.g. an earnings fee line)."}
+  absolute_discount: {description: "The offer phase's absolute discount in currency, when the phase is priced that way.", unit: currency, additivity: not_additive}
+  aggregation_period: {description: "The vitals aggregation period (DAILY)."}
+  android_os_version: {description: "The reviewer device's Android API level."}
+  app_ref: {description: "The demo's Play package of the day row."}
+  app_version_code: {description: "The version code of the app the review was written on."}
+  app_version_name: {description: "The version name of the app the review was written on."}
+  author_name: {description: "The reviewer's name; hashed for agents by default.", pii_class: direct}
+  base_plan_id: {description: "The subscription's base plan id."}
+  country: {description: "The demo's country (ISO 3166-1 alpha-2) of the day row."}
+  currency: {description: "The currency of price and absolute_discount in the region."}
+  daily_user_installs: {description: "The demo's first-time user installs of the day.", additivity: sum_safe}
+  device: {description: "The reviewer device's code name."}
+  dimensions_json: {description: "The vitals row's dimension values (e.g. startType) as a JSON object."}
+  install_events: {description: "The demo's install events of the day (reinstalls included).", additivity: sum_safe}
+  kind: {description: "The voided purchase's kind (0 in-app product, 1 subscription), as Google reports it."}
+  last_modified_at: {description: "When the review was last changed (UTC)."}
+  metric: {description: "The vitals metric name (e.g. crashRate, userPerceivedAnrRate, distinctUsers)."}
+  metric_set: {description: "The vitals metric set (crashRateMetricSet, anrRateMetricSet, slowStartRateMetricSet)."}
+  offer_id: {description: "The subscription offer id; NULL for a base plan's own price."}
+  offer_phase: {description: "The offer phase's position (0 = first); NULL for a base plan's own price."}
+  order_id: {description: "The Google Play order id of the voided purchase.", pii_class: pseudonymous_id}
+  phase_duration: {description: "The offer phase's duration as an ISO 8601 period (e.g. P1W)."}
+  phase_pricing: {description: "How the offer phase is priced: free, price, absolute_discount or relative_discount."}
+  phase_recurrence_count: {description: "How many billing periods the offer phase lasts."}
+  price: {description: "The price in currency in the region (from Google's Money units and nanos).", unit: currency, additivity: not_additive}
+  product_id: {description: "The subscription or one-time product id."}
+  product_kind: {description: "subscription or one_time: what product_id names."}
+  purchase_option_id: {description: "The one-time product's purchase option id, when any."}
+  purchase_time: {description: "When the voided purchase was made (UTC)."}
+  purchase_token: {description: "The purchase token of the voided purchase.", pii_class: pseudonymous_id}
+  rating: {description: "The star rating 1 to 5.", additivity: not_additive}
+  region_code: {description: "The billing region (ISO 3166-1 alpha-2) of the price."}
+  relative_discount: {description: "The offer phase's relative discount (0 to 1), when the phase is priced that way.", additivity: not_additive}
+  release_status: {description: "The release's status on the track (completed, inProgress, halted, draft)."}
+  reply_last_modified_at: {description: "When the developer reply was last changed (UTC)."}
+  reply_text: {description: "The developer reply text (untrusted free text)."}
+  repo_commit: {description: "The repository commit of the release, when the release notes name one."}
+  review_id: {description: "Google's review id."}
+  reviewer_language: {description: "The reviewer's language as Google reports it."}
+  state: {description: "The base plan's or offer's state (ACTIVE, INACTIVE, DRAFT)."}
+  text: {description: "The review text (untrusted free text)."}
+  track: {description: "The release track (production, beta, alpha, internal, ...)."}
+  user_fraction: {description: "The staged rollout fraction (0 to 1) of an inProgress release.", additivity: not_additive}
+  value: {description: "The metric value as Google returned it (decimal text; rates are 0 to 1), as Google computed it.", vendor_computed: true, additivity: not_additive}
+  version_code: {description: "The version code of the release."}
+  version_name: {description: "The release's name."}
+  voided_quantity: {description: "The quantity voided (in-app products with quantity).", additivity: sum_safe}
+  voided_reason: {description: "Google's voided reason code (0 other, 1 remorse, 2 not received, 3 defective, 4 accidental, 5 fraud, 6 friendly fraud, 7 chargeback)."}
+  voided_source: {description: "Who voided the purchase: 0 user, 1 developer, 2 Google."}
+  voided_time: {description: "When the purchase was voided (UTC)."}

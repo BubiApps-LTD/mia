@@ -58,6 +58,14 @@ MAX_DEFINITION_BYTES: Final = 16_384
 MAX_TITLE: Final = 200
 _NAME: Final = re.compile(r"\A[A-Za-z][A-Za-z0-9_:]{0,99}\Z")
 _DAY_DIMENSION: Final = "date"
+FUNNEL_METRICS: Final = (
+    "activeUsers", "funnelStepCompletionRate", "funnelStepAbandonments", "funnelStepAbandonmentRate",
+)  # fmt: skip
+"""The metrics GA4's ``runFunnelReport`` returns for every funnel; a funnel definition names none (P14.24)."""
+FUNNEL_CONTRACT: Final = (
+    "a funnel takes no metrics and no dimension_filter: GA4 returns its fixed funnel metrics "
+    f"({', '.join(FUNNEL_METRICS)}), and a funnel filters in each step's filter"
+)
 
 TOOL_RESERVE: Final = QuotaReserve(
     tokens_per_day=10_000, tokens_per_hour=2_000, tokens_per_project_per_hour=700, thresholded_per_hour=6
@@ -245,7 +253,7 @@ def parse_definition(raw: Mapping[str, Any], *, today: date) -> AgentReport:
     else:
         dimensions = _names_list(raw.get("dimensions"), "dimensions (the funnel breakdown)", 0, 1)
         if raw.get("metrics") or raw.get("dimension_filter") is not None:
-            raise DefinitionError("a funnel has GA4's fixed funnel metrics and step filters only")
+            raise DefinitionError(FUNNEL_CONTRACT)
         metrics = ()
         raw_steps = raw.get("steps")
         if not isinstance(raw_steps, list) or not MIN_STEPS <= len(raw_steps) <= MAX_STEPS:

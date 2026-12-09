@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Raw column glossary of the TikTok Ads streams (docs/connectors/tiktok-ads.md): Business API entity snapshots
+# and the campaign, ad group and ad country reports.
+columns:
+  app_name: {description: "The app's name in TikTok Ads."}
+  app_promotion_type: {description: "The campaign's app promotion type (e.g. APP_INSTALL, APP_RETARGETING)."}
+  bid_amount: {description: "The ad group's bid in currency.", unit: currency, additivity: not_additive}
+  bid_type: {description: "The ad group's bid type (e.g. BID_TYPE_NO_BID, BID_TYPE_CUSTOM)."}
+  billing_event: {description: "The ad group's billing event (e.g. OCPM)."}
+  budget_mode: {description: "BUDGET_MODE_DAY, BUDGET_MODE_TOTAL or BUDGET_MODE_INFINITE."}
+  budget_optimize_on: {description: "Whether campaign budget optimization is on."}
+  conversion_bid_price: {description: "The ad group's target cost per conversion in currency.", unit: currency, additivity: not_additive}
+  conversions_reported: {description: "Conversions as TikTok attributes them.", vendor_computed: true, additivity: sum_safe}
+  deep_cpa_bid: {description: "The ad group's deep-funnel CPA bid in currency.", unit: currency, additivity: not_additive}
+  download_url: {description: "The app's store URL in TikTok Ads."}
+  location_ids_json: {description: "The ad group's targeted location ids, JSON array."}
+  objective: {description: "The campaign objective (e.g. APP_PROMOTION)."}
+  optimization_event: {description: "The app event the ad group optimizes for, when any."}
+  optimization_goal: {description: "The ad group's optimization goal (e.g. INSTALL, VALUE)."}
+  roas_bid: {description: "The ad group's target ROAS as configured.", additivity: not_additive}
+  secondary_status: {description: "TikTok's secondary (delivery) status of the object."}
+  tiktok_app_id: {description: "TikTok's app id."}
+  status: {description: "The object's operation status (ENABLE, DISABLE), as TikTok reports it."}

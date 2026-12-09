@@ -15,6 +15,7 @@ Links between apps, campaigns, store listings and people, only from source-repor
 | [link.attribution_claims](#linkattribution_claims) | one row per claim source, provider account, user and attributed acquisition episode |
 | [link.campaign_app](#linkcampaign_app) | one row per ad platform campaign that a network reported or a campaign binding names |
 | [link.store_app](#linkstore_app) | one row per store app a store connection reported or a store_app binding names |
+| [link.store_item_app](#linkstore_item_app) | one row per store item (an app, a Play package or an App Store in-app purchase) a raw store row or a store app names |
 | [link.transaction_xref](#linktransaction_xref) | one row per copy of a store transaction in a source feed |
 | [link.user_alias](#linkuser_alias) | one row per provider customer, linked app user id, relation and evidence source |
 | [link.user_identity](#linkuser_identity) | one row per source namespace, account, reported app and pair of ids the source reports together |
@@ -33,6 +34,7 @@ The install, reinstall, re-attribution and first-open events the sources report 
 - `link.acquisition_episodes.episode_id = link.attribution_claims.episode_id`
 - `link.acquisition_episodes.user_key = core.mmp_installs.appsflyer_id AND link.acquisition_episodes.account_id = core.mmp_installs.app_id AND link.acquisition_episodes.install_at = core.mmp_installs.installed_at`
 - `link.acquisition_episodes.user_key = link.user_identity.value_a AND link.acquisition_episodes.user_id_type = link.user_identity.id_type_a AND link.acquisition_episodes.account_id = link.user_identity.account_id`
+- `link.acquisition_episodes.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -61,7 +63,7 @@ The install, reinstall, re-attribution and first-open events the sources report 
 | `source_tz` |  | The time zone of source_date. |  |
 | `project_id` |  | The project from the source's own binding (mmp_app or the GA4 dataset binding). |  |
 | `pulled_at` |  | When MIA pulled the report the event comes from (UTC). |  |
-| `pull_id` |  | The pull the event comes from (the raw evidence). |  |
+| `pull_id` |  | The pull the event comes from (the raw evidence). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 
 ## link.attribution_claims
 
@@ -80,6 +82,7 @@ Attribution claims as each source reports them; a user can have several and MIA 
 - `link.attribution_claims.user_key = link.user_identity.value_a AND link.attribution_claims.user_id_type = link.user_identity.id_type_a AND link.attribution_claims.account_id = link.user_identity.account_id`
 - `link.attribution_claims.platform = core.ad_sets.platform AND link.attribution_claims.adset_id = core.ad_sets.adset_id`
 - `link.attribution_claims.platform = 'apple_ads' AND link.attribution_claims.keyword_id = core.asa_keywords.keyword_id AND link.attribution_claims.adset_id = core.asa_keywords.adgroup_id`
+- `link.attribution_claims.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
 
@@ -118,7 +121,7 @@ Attribution claims as each source reports them; a user can have several and MIA 
 | `claimed_at` |  | When the source recorded the claim (UTC): the first attribution attribute (RevenueCat), the attributed install (MMP) or the GA4 event. |  |
 | `project_id` |  | The project from the source's own binding (rc_project, mmp_app, GA4 dataset). |  |
 | `pulled_at` |  | When MIA pulled the data the claim comes from (UTC). |  |
-| `pull_id` |  | The pull the claim comes from (the raw evidence). |  |
+| `pull_id` |  | The pull the claim comes from (the raw evidence). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
 
 ## link.campaign_app
 
@@ -188,13 +191,41 @@ Store app to app to project link. Every store app a store connection reported (t
 | `method` |  | auto or manual: how the store_app binding was made; NULL without a project. |  |
 | `status` |  | confirmed (bound to one project), candidate (a registered app has its key; waiting for confirmation in the panel), unmatched (no registered app has its key), ambiguous (its keys match more than one registered app) or conflict (bound to several projects). |  |
 
+## link.store_item_app
+
+Store item to store app to project link. Every App Store Connect and Google Play raw view names the store item of its row in store_item_ref; this link maps that item to its store app and project, only through keys the store itself reports. Project scope keeps a raw store row only when its item has this project.
+
+- **Grain:** one row per store item (an app, a Play package or an App Store in-app purchase) a raw store row or a store app names
+- **Keys:** `source`, `item_ref`
+- **Sources:** `link.store_app`, `app_store_connect/apps`, `app_store_connect/sales_summary_daily`, `app_store_connect/finance_monthly`, `app_store_connect/price_schedules`
+- **Catalog file:** `warehouse/catalog/link/store_item_app.yaml`
+
+**Join recipes**
+
+- `raw.<store stream>.source = link.store_item_app.source AND raw.<store stream>.store_item_ref = link.store_item_app.item_ref`
+- `link.store_item_app.source = link.store_app.source AND link.store_item_app.store_app_ref = link.store_app.store_app_ref`
+
+**Pitfalls**
+
+- An in-app purchase maps to its app only through the parent app's SKU on a sales line or the product id of a price schedule; an item no such key reaches has no app and its raw rows stay portfolio-only.
+- Raw rows whose store_item_ref is NULL (e.g. a Play earnings fee line without a package) never reach a project; read them in the portfolio scope.
+- An item that maps to more than one app has no app and no project.
+
+| Column | Type | Description | Notes |
+|---|---|---|---|
+| `source` |  | Connector id of the store: app_store_connect or google_play. |  |
+| `account_id` |  | The store account that reported the item (vendor number, Play developer account); NULL for a store app only a binding names. |  |
+| `item_ref` |  | The store item key a raw row names in store_item_ref: an Apple ID (app or in-app purchase) or a Play package name. |  |
+| `store_app_ref` |  | The store app the item belongs to (Apple ID or package name); NULL when its keys reach no app or more than one. |  |
+| `project_id` |  | The project of the store app's confirmed store_app binding (link.store_app); NULL without one or with a conflict. |  |
+
 ## link.transaction_xref
 
-The copies of each store transaction in the RevenueCat feeds (export row, REST purchase, webhook events), linked only through the store transaction id the sources report. Superwall, Adapty and the store reports join with their connectors.
+The copies of each store transaction in the RevenueCat feeds (export row, REST purchase, REST subscription transaction, webhook events), linked only through the store transaction id the sources report. Superwall, Adapty and the store reports join with their connectors.
 
 - **Grain:** one row per copy of a store transaction in a source feed
 - **Keys:** `provider`, `account_id`, `copy_source`, `copy_id`
-- **Sources:** `revenuecat/transactions`, `revenuecat/purchases`, `revenuecat/webhook_events`
+- **Sources:** `revenuecat/transactions`, `revenuecat/purchases`, `revenuecat/subscription_transactions`, `revenuecat/webhook_events`
 - **Catalog file:** `warehouse/catalog/link/transaction_xref.yaml`
 
 **Join recipes**
@@ -211,8 +242,8 @@ The copies of each store transaction in the RevenueCat feeds (export row, REST p
 |---|---|---|---|
 | `provider` |  | Connector id of the revenue provider: revenuecat. |  |
 | `account_id` |  | The RevenueCat project id. |  |
-| `copy_source` |  | The feed of the copy: revenuecat_export, revenuecat_rest_purchase or revenuecat_webhook. |  |
-| `copy_id` |  | The copy's id in its feed: the store transaction id (export), RevenueCat's purchase id (rest) or the webhook event id. | personal data: pseudonymous_id |
+| `copy_source` |  | The feed of the copy: revenuecat_export, revenuecat_rest_purchase, revenuecat_rest_subscription_transaction or revenuecat_webhook. |  |
+| `copy_id` |  | The copy's id in its feed: the store transaction id (export, REST subscription transaction), RevenueCat's purchase id (REST purchase) or the webhook event id. | personal data: pseudonymous_id |
 | `store_transaction_id` |  | The store's transaction id as the feed reports it; NULL when it reports none. | personal data: pseudonymous_id |
 | `store` |  | The store, as reported (lower case). |  |
 | `resolution` |  | matched (the same store transaction is in another feed), single (in this feed only) or unresolved (no store transaction id). |  |

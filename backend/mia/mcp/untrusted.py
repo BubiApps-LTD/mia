@@ -26,6 +26,8 @@ import unicodedata
 from collections.abc import Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, Final
 
+from mia.connectors.base.skips import hide_other_apps
+
 if TYPE_CHECKING:
     from mia.state.projects import ProjectSnapshot
 
@@ -124,12 +126,21 @@ def scrub_foreign_parts(
 
     Preserves anything that belongs to ``project_id`` itself (even if a foreign part is a shorter prefix of
     one of this project's own parts) by matching the longest known token first.
+
+    P14.04: a discovered part of a shared connection (``part_names``) that is not bound to ``project_id`` is
+    foreign too, also when no project binds it; a connector's skip list (``skipped_text``) names only the
+    project's own apps and counts the others, so an app never discovered is not named either.
     """
     if not text:
         return text
     own: set[str] = {project_id}
     foreign: set[str] = set()
     names = part_names or {}
+    own_parts = {
+        (b.connection_id, b.selector_type, b.selector_value)
+        for b in snapshot.bindings
+        if b.project_id == project_id
+    }
 
     def _add(target: set[str], value: str | None, *, min_len: int = 1) -> None:
         if value is not None:
@@ -158,8 +169,14 @@ def scrub_foreign_parts(
     for r in snapshot.repos:
         bucket = own if r.project_id == project_id else foreign
         _add(bucket, r.repo)
+    for key, named in names.items():
+        if key in own_parts:
+            continue
+        _add(foreign, key[2], min_len=3)
+        _add(foreign, getattr(named, "name", None), min_len=3)
 
     own_lower = {s.lower() for s in own}
+    text = hide_other_apps(text, lambda app: app.lower() in own_lower)
     foreign = {s for s in foreign if s.lower() not in own_lower}
     if not foreign:
         return text

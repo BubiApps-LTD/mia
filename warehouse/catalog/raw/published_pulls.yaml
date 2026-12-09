@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: raw.published_pulls
+description: >-
+  Every complete (published) pull whose rows the raw views read, written by MIA on every warehouse build
+  from the lake records. It is the complete-pull subset of meta.pulls plus data_pull_id, the pull that
+  holds its rows: the pull itself, or for an unchanged pull the earlier pull with the identical content.
+  Truncated pulls never appear.
+grain: one row per complete pull
+keys: [pull_id]
+sources: [lake/_manifest]
+pitfalls:
+  - text: "To read the rows of a published pull, join raw.<source>__<stream>.pull_id = raw.published_pulls.data_pull_id; raw.published_pulls.pull_id = meta.pulls.pull_id links the pull record."
+    always: true
+  - text: "An unchanged pull has no rows of its own: its rows carry the pull_id of data_pull_id."
+    columns: [pull_id, data_pull_id]
+  - text: "Project scope shows the account-wide pulls of a store account shared with other projects, but per-app pulls only of the project's own apps (store_app_ref), the same rule as meta.pulls."
+    always: true
+  - text: "window_end is the requested window, not the newest day of data; meta.pulls.data_end has that."
+    columns: [window_end]
+columns:
+  - {name: source, type: VARCHAR, description: Source the pull came from.}
+  - {name: stream, type: VARCHAR, description: Stream of the source.}
+  - {name: account_id, type: VARCHAR, description: Account of the source the pull read.}
+  - {name: pull_id, type: VARCHAR, description: "Id of the pull (meta.pulls.pull_id)."}
+  - {name: data_pull_id, type: VARCHAR, description: "The pull holding this pull's rows: the pull itself, or for an unchanged pull the pull named in meta.pulls.same_as. Raw rows carry this id in pull_id."}
+  - {name: pulled_at, type: TIMESTAMP WITH TIME ZONE, description: When the pull was made (UTC).}
+  - {name: source_revision, type: VARCHAR, description: "The source's revision of the pull, when the source reports one."}
+  - {name: window_start, type: DATE, description: "First day of the requested window; NULL for snapshots."}
+  - {name: window_end, type: DATE, description: "Last day of the requested window; NULL for snapshots."}
+  - {name: store_app_ref, type: VARCHAR, description: "The one store app a per-app pull read (Play package name or Apple app id); NULL for an account-wide pull."}

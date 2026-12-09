@@ -20,11 +20,12 @@ NOT_STARTED · IN_PROGRESS (at least one task done) · BLOCKED (only manual task
 | P6 | DONE | Connector wave 3 | — (P6.09, P6.10 skipped, ADR-0033; P6.01–P6.08, P6.11, P6.12 done, phase recorded) |
 | P7 | DONE | Link layer and automatic assignment | — (P7.01–P7.17 done, phase recorded) |
 | P8 | DONE | GitHub integration | — (P8.01–P8.11 done, phase recorded) |
-| P9 | BLOCKED | Approved write engine | P9.12 (⏸M26; P9.01–P9.11, P9.13–P9.17 done, phase recorded) |
+| P9 | BLOCKED | Approved write engine | P9.12 (⏸M26; P9.01–P9.11, P9.13–P9.17 done, phase recorded; P9.18 live_entity_get open, P14.23) |
 | P10 | BLOCKED | Remote access, OAuth, backup | P10.07 (⏸M24 public HTTPS name; P10.01–P10.06, P10.08 done, phase recorded) |
 | P11 | IN_PROGRESS | Pilot | P11.04 ⏸M29; P11.05 ⏸M28 (reopened; Q-04, Q-06, Q-08 answered, Q-07 partly; MV-04…MV-11 open), P11.06 ⏸M26, P11.09 ⏸M11; P11.01–P11.03, P11.07, P11.08, P11.10–P11.66, P11.68–P11.73, P11.75–P11.77 done; P11.67, P11.74 skipped (folded); phase recorded (P11.75–P11.77 from review) |
 | P12 | BLOCKED | Open source launch preparation | P12.12 (⏸M21 waits on the first scheduled routine run; P12.09 ⏸M20 needs a person; P12.07 ⏸M12, P12.08 ⏸M02,M08, P12.10 ⏸M07,M08,M13,M14; P12.01–P12.06, P12.11, P12.13–P12.17 done, phase recorded after P12.14, after P12.15–P12.16 and after P12.17 (decision task), K2 PASS) |
 | P13 | DONE | Panel UX round | — (P13.01–P13.35 done; G-JUDGE waived by the owner, M25 done; phase recorded) |
+| P14 | IN_PROGRESS | Real-data chat readiness | P14.30 (known issue from review r1; P14.01–P14.29 done, reviews r0–r1 fixed in r1–r2, phase recorded; K2 final: see RUNLOG) |
 
 ## Next task
 `infra/scripts/gate next` (one task) · `gate next --list` (everything an agent can do) · `gate next --summary` · workflow: `/isler` (chain plan), `/faz zincir`
@@ -167,6 +168,7 @@ infra/scripts/gate verify:smoke
 - [x] ⛓P9.11 **P9.15 — Proposal evidence scrub covers numeric JSON cells.** `_scrub_json` (`backend/mia/lake/erasure.py:339`) scrubs only `str` values, while `_cell` in `mcp/action_tools.py` keeps int and float evidence cells as JSON numbers; an erased identifier that is numeric in a query result (for example an integer user id) stays in `action_proposals.evidence` after erasure, although the sibling `_scrub_audit` would remove it from raw JSON text. Scrub the raw JSON text or match `str(number)` in `_scrub_json`; test an erased integer id is removed from saved evidence. Kritik yol. Kaynak: P9 faz review.
 - [x] ⛓P7.05 **P9.16 — `mia_action` evidence in `hist.ad_entity_changes`.** Publish the applied actions of the action log into the warehouse (no secrets, project-scoped) and add `evidence = mia_action:<id>` rows (field, old, new, applied time, read-back) next to the change events and snapshot diffs. Kritik yol.
 - [x] ⛓P9.14 **P9.17 — Budget clipping keeps the guardrail check outcome.** `_clip` in `_fit` (`backend/mia/mcp/action_tools.py:251`) keeps only max(items,3)=3 keys of a nested dict, so at the (3,40), (1,24) and (0,0) clip levels a stored guardrail check `{rule, limit, value, result}` (`backend/mia/actions/guardrails.py:417`) loses `result` in `action.guardrails` and in `actions_propose` `guardrails[].checks`, and the agent sees checks with no outcome (low impact: the action is marked truncated and stored checks are always `pass`). Keep `result` (and the other outcome keys) when clipping guardrail checks, or drop whole checks with a note; test a proposal clipped to the (0,0) level still shows every kept check's result. Kritik yol. Kaynak: P9 faz review.
+- [ ] ⛓P9.11 **P9.18 — `live_entity_get` read tool.** Listed in [tools](docs/mcp/tools.md) and J-05 but never built (found in P14.23): a read-only, open-world tool that returns the current state of one bound campaign, ad set, ad or keyword from the source API and records it in `hist`. Until it exists the instructions send agents to the live read of `actions_propose` and to `actions_get`. Kritik yol.
 
 ### Kabul kriterleri
 - `writes:guard` and `scn_propose_approve_execute` pass (all action types; stale, guardrail violation, partial success, undo).
@@ -211,83 +213,11 @@ infra/scripts/gate verify:smoke
 - **Amaç:** Proof that v1 is useful on real data ([core questions](docs/product/core-questions.md)).
 
 ### Tasks
-- [x] **P11.01 — Pilot app proposal.** List BubiApps apps that use RevenueCat and Firebase and have ad spend; propose 2–3 (at least one iOS + Android, at least one with ad revenue) for M06.
-- [x] **P11.02 — eval_agent_pack.** A fixed agent answers Q-01…Q-08 over MCP on demo data; an external evaluator compares numbers with the known truths; expected refusals on unsupported questions. Kritik yol.
-- [x] **P11.28 — Search and pagination in "Find apps and campaigns" discovery lists.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1128--search-and-pagination-in-find-apps-and-campaigns-discovery-lists).
-- [x] **P11.29 — Raise the open-file limit for the writer and the query worker.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1129--raise-the-open-file-limit-for-the-writer-and-the-query-worker). Kritik yol.
-- [x] **P11.30 — Lake maintenance runs in the service.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1130--lake-maintenance-runs-in-the-service). Kritik yol.
-- [x] **P11.32 — Honest warehouse publish state.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1132--honest-warehouse-publish-state). Kritik yol.
-- [x] ⛓P11.32 **P11.50 — The panel shows the warehouse publish state.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1150--the-panel-shows-the-warehouse-publish-state).
-- [x] ⛓P11.32 **P11.33 — Coalesced warehouse publishing.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1133--coalesced-warehouse-publishing). Kritik yol.
-- [x] **P11.34 — A not-yet-published report freezes only its own job.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1134--a-not-yet-published-report-freezes-only-its-own-job).
-- [x] **P11.51 — Connections with nothing bound are not scheduled.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1151--connections-with-nothing-bound-are-not-scheduled).
-- [x] **P11.52 — Streams that cannot have data are not scheduled.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1152--streams-that-cannot-have-data-are-not-scheduled).
-- [x] ⛓P11.34 **P11.35 — Scheduler work runs off the event loop.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1135--scheduler-work-runs-off-the-event-loop). Kritik yol.
-- [x] **P11.53 — Lake writes stay linear as the lake grows.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1153--lake-writes-stay-linear-as-the-lake-grows). Kritik yol.
-- [x] ⛓P11.33,P11.34 **P11.36 — Fair job dispatch across sources.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1136--fair-job-dispatch-across-sources).
-- [x] ⛓P11.32 **P11.37 — Stable per-stream sync health.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1137--stable-per-stream-sync-health). Kritik yol.
-- [x] ⛓P11.37,P11.50,P11.51 **P11.54 — The panel shows stable per-stream sync health.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1154--the-panel-shows-stable-per-stream-sync-health).
-- [x] **P11.38 — Vendor error reasons are kept.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1138--vendor-error-reasons-are-kept). Kritik yol.
-- [x] ⛓P11.37,P11.38 **P11.39 — Permanent errors hold only the affected stream.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1139--permanent-errors-hold-only-the-affected-stream). Kritik yol.
-- [x] ⛓P11.38,P11.39 **P11.40 — Google Play request fixes.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1140--google-play-request-fixes).
-- [x] ⛓P11.39 **P11.60 — App Store Connect optional roles at pull time.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1160--app-store-connect-optional-roles-at-pull-time).
-- [x] **P11.41 — Google Play bucket pulls only bound apps.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1141--google-play-bucket-pulls-only-bound-apps).
-- [x] **P11.42 — Google Ads change_events within the 30-day limit.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1142--google-ads-change_events-within-the-30-day-limit).
-- [x] **P11.43 — ASC Analytics segment host in the egress allowlist.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1143--asc-analytics-segment-host-in-the-egress-allowlist).
-- [x] ⛓P11.36,P11.37,P11.39,P11.51 **P11.44 — Sync now really syncs.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1144--sync-now-really-syncs).
-- [x] ⛓P11.34 **P11.45 — Per-connection sync interval.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1145--per-connection-sync-interval). Kritik yol.
-- [x] ⛓P11.45 **P11.56 — Every stream declares its freshness floor.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1156--every-stream-declares-its-freshness-floor).
-- [x] ⛓P11.45,P11.54 **P11.57 — "Sync every" in the panel.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1157--sync-every-in-the-panel).
-- [x] ⛓P11.45,P11.54 **P11.55 — History import can be paused and its depth limited.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1155--history-import-can-be-paused-and-its-depth-limited). Kritik yol.
-- [x] **P11.58 — An MCP token scope for sync.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1158--an-mcp-token-scope-for-sync). Kritik yol.
-- [x] ⛓P11.32,P11.33,P11.44,P11.58 **P11.46 — MCP sync_request pulls data sources.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1146--mcp-sync_request-pulls-data-sources). Kritik yol.
-- [x] ⛓P11.46,P11.51,P11.52 **P11.47 — MCP sync_status tracks a requested sync.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1147--mcp-sync_status-tracks-a-requested-sync). Kritik yol.
-- [x] **P11.48 — Logging hygiene.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1148--logging-hygiene).
-- [x] **P11.49 — Duplicate connection guard.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1149--duplicate-connection-guard). Kritik yol.
-- [x] ⛓P11.29,P11.30,P11.32,P11.33,P11.34,P11.36,P11.37,P11.39,P11.40,P11.42,P11.43,P11.50,P11.51,P11.54,P11.66 **P11.03 — Pilot install and backfill.** Redeploy the pilot from the main checkout, then check that generations pass 754 and ASC, Play, GA4 and Ads rows reach published `meta.pulls`. Reopened 2026-11-27T21:45Z: redeploy and check 1 done (gen 755); the ASC `analytics_*` `done`, Sync every and backfill drain checks (formerly P11.67) run after 2026-11-28T01:00Z once P11.66 lets Play pull. Spec: [P11 tasks](docs/product/pilot-tasks.md#p1103--pilot-install-and-backfill).
-- [x] ⛓P11.03,P11.38 **P11.59 — Google Play vitals_daily 400 on the redeployed pilot.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1159--google-play-vitals_daily-400-on-the-redeployed-pilot).
-- [x] ⛓P11.03,P11.30,P11.41 **P11.31 — Open-month lake partitions stay bounded.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1131--open-month-lake-partitions-stay-bounded). Kritik yol.
+- 73 closed tasks moved to [docs/todo/archive.md](docs/todo/archive.md#p11-closed-tasks-moved-2026-12-07) on 2026-12-07 for the TODO budget.
 - [ ] ⏸M29 ⛓P11.03 **P11.04 — Reconciliation test.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1104--reconciliation-test).
 - [ ] ⏸M28 ⛓P11.03 **P11.05 — Q-01…Q-08 sessions (K4).** One Claude Code session per question with provenance, the agent connected to the pilot server over MCP; MV rows for the product owner's judgment. Q-05 uses Simple Kashbok's Apple Ads data (ADR-0033 note 2026-11-05); Meta and TikTok parts are stated as unsupported in the pilot ([ADR-0033](docs/architecture/adr/0033-internal-pilot-first-and-docs-verified-connectors.md)). Reopened 2026-12-03 (P11.05 review): the 8 sessions ran on the pilot's data and answered Q-04, Q-06, Q-08 and part of Q-07 ([Q sessions](docs/product/pilot-apps.md#q-sessions)); Q-01…Q-03 have no ad spend and Q-05 no Simple Kashbok Apple Ads data, so after M28 those four run again as the [ad-data spec](docs/product/pilot-tasks.md#p1174--q-01q-03-and-q-05-sessions-on-ad-data) says (formerly P11.74), and the task closes when the product owner has judged MV-04…MV-11.
 - [ ] ⏸M26 ⛓P11.03 **P11.06 — Pilot write.** One approved write applied and verified on a pilot app (closes P9.12 if still open).
-- [x] ⛓P11.03 **P11.07 — Write semantics documented.** Validation and read-back meaning per platform × action type in [action catalog](docs/writes/action-catalog.md).
-- [x] ⛓P11.03 **P11.08 — Friction fixes.** Fix the recorded setup friction (top 3 credential steps get extra automation, R-02) before P12. List: [pilot apps](docs/product/pilot-apps.md#setup-friction).
 - [ ] ⏸M11 ⛓P11.03 **P11.09 — GitHub repos in the pilot.** Bind pilot repos with the M11 PAT and check J-06/J-08 paths on real code.
-- [x] **P11.10 — eval_agent_pack checks app and country breakdowns on their own.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1110--eval_agent_pack-checks-app-and-country-breakdowns-on-their-own).
-- [x] **P11.11 — eval_agent_pack checks the Q-08 attribution figures.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1111--eval_agent_pack-checks-the-q-08-attribution-figures).
-- [x] **P11.12 — Known-truths format paragraph describes version 3.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1112--known-truths-format-paragraph-describes-version-3).
-- [x] **P11.13 — Connector pulls run in the app's scheduler.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1113--connector-pulls-run-in-the-apps-scheduler).
-- [x] **P11.14 — Pilot connectors pull through the app.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1114--pilot-connectors-pull-through-the-app).
-- [x] **P11.15 — Superwall's paywall_configs stream pulls through the app.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1115--superwalls-paywall_configs-stream-pulls-through-the-app).
-- [x] **P11.19 — Apple Ads ACL and account on the real Platform API shape.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1119--apple-ads-acl-and-account-on-the-real-platform-api-shape). Kritik yol.
-- [x] ⛓P11.19 **P11.20 — Apple Ads entities through /query.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1120--apple-ads-entities-through-query). Kritik yol.
-- [x] ⛓P11.20 **P11.21 — Apple Ads reports and insights on the real shape.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1121--apple-ads-reports-and-insights-on-the-real-shape). Kritik yol.
-- [x] ⛓P11.21 **P11.22 — Apple Ads audit history and scheduler pulls.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1122--apple-ads-audit-history-and-scheduler-pulls). Kritik yol.
-- [x] ⛓P11.22 **P11.23 — Apple Ads write paths re-checked.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1123--apple-ads-write-paths-re-checked). Kritik yol.
-- [x] ⛓P11.23 **P11.24 — Apple Ads in the pilot docs.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1124--apple-ads-in-the-pilot-docs).
-- [x] **P11.25 — Apple Ads entity queries on the probed shape.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1125--apple-ads-entity-queries-on-the-probed-shape). Kritik yol.
-- [x] **P11.26 — Apple Ads writes send the Platform API field names.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1126--apple-ads-writes-send-the-platform-api-field-names). Kritik yol.
-- [x] **P11.27 — Apple Ads pagination stops only at the advertised total.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1127--apple-ads-pagination-stops-only-at-the-advertised-total). Kritik yol.
-- [x] **P11.16 — RUNLOG row with missing cells breaks gates:test.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1116--runlog-row-with-missing-cells-breaks-gatestest).
-- [x] **P11.17 — Connect dialog: one click, a visible result, then it closes.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1117--connect-dialog-one-click-a-visible-result-then-it-closes).
-- [x] **P11.18 — "Save and exit" leaves the wizard, not the session.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1118--save-and-exit-leaves-the-wizard-not-the-session).
-- [x] **P11.61 — sync_status does not count a NothingBound pull as a failed feed.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1161--sync_status-does-not-count-a-nothingbound-pull-as-a-failed-feed). Kritik yol. Kaynak: P11 faz review.
-- [x] **P11.62 — A job that ends without a lake write still becomes visible.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1162--a-job-that-ends-without-a-lake-write-still-becomes-visible). Kritik yol. Kaynak: P11 faz review.
-- [x] **P11.63 — PATCH /api/connections/{id} validates every field before saving any.** `backend/mia/panel_api/connections.py:868` runs `_update_history` (saving `history_paused` and the queue changes of a depth change) before `_parse_every`/`set_sync_every`, so `{"history_paused": true, "sync_every": "48h"}` answers 422 yet leaves history import paused. Validate `sync_every`, `history_paused` and `history_depth_days` first, then save them together; regression test: the 422 request leaves the connection unchanged. Kritik yol. Kaynak: P11 faz review.
-- [x] **P11.64 — sync_request does not point a sync-only token at sync_status.** `backend/mia/mcp/sync_tool.py:575` always returns `poll_with: sync_status(project=..., job_ids=[...])`, but ADR-0039 gives `sync` no read access and `ReadService._scope` calls `require_read()`, so a token with scopes `["sync"]` is pointed at a call that fails with "this token has no read scope". Return `poll_with: null` with a note that polling needs the `read` scope when the caller lacks it; regression test for a sync-only and a sync+read token. Kritik yol. Kaynak: P11 faz review.
-- [x] **P11.65 — Smoke run measures the Chromium socket path in bytes.** `infra/smoke/run.sh:36` (P11 review r1 short TMPDIR fix) compares the `mktemp` path length in characters, so under a UTF-8 locale a TMPDIR of `/tmp/` plus 35 `ğ` gives a 55-character, 101-byte path that is not shortened; Chromium's socket path reaches 135 bytes, over the 107-byte limit, and the wizard smoke aborts with SIGABRT. Measure bytes (`LC_ALL=C` or `wc -c`) and test the multibyte case. Kaynak: P11 faz review.
-- [x] **P11.66 — An upgrade does not leave a connection on a stale auth_error.** After the P11.03 redeploy (2026-11-27T21:23Z) the pilot's Google Play connection stayed `auth_error`, set at 2026-11-27T01:03Z by the old code's 403 on `releases` (optional since P11.40), so its overdue `reviews` schedule and 6 queued backfills do not run until someone presses Test connection. On start (or on the first scheduler tick after an upgrade), re-run the connection test of each `auth_error` connection whose last stopping job's error the current code classifies as optional, and clear the status when it passes; regression test with a fake Play key whose only failure is the optional 403. P11.59 and P11.31 need the Play pulls running. Kaynak: P11.03.
-- [~] **P11.67 — Pilot check after the first daily cycle.** Skipped: folded back into P11.03, whose acceptance these checks are (P11.03 review). Read-only, on the redeployed pilot after 2026-11-28T01:00Z: the ASC `analytics_downloads_daily`/`analytics_engagement_daily` pulls (due 2026-11-28T00:00Z) finish `done` with the S3 segment host (P11.43 live proof); every bound connection is pulled at its "Sync every" interval (P11.45); the ASC backfill (1,050 jobs queued at 21:38Z) and the Play backfill drain; the next `lake_maintenance` releases replaced files (the first run at 21:25Z deferred release because the old container's `.mia.duckdb.rebuild.tmp` could not be checked). Record numbers and times in the RUNLOG row; open problems become tasks. Kaynak: P11.03.
-- [x] **P11.68 — The write catalog describes the read-back verdict the code returns.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1168--the-write-catalog-describes-the-read-back-verdict-the-code-returns). Kaynak: P11 faz review.
-- [x] **P11.69 — A crash after a publish does not strand the deferred no-write job.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1169--a-crash-after-a-publish-does-not-strand-the-deferred-no-write-job). Kritik yol. Kaynak: P11 faz review.
-- [x] ⛓P11.69 **P11.70 — An upgrade settles deferred no-write jobs the previous version left unmarked.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1170--an-upgrade-settles-deferred-no-write-jobs-the-previous-version-left-unmarked). Kritik yol. Kaynak: P11 faz review.
-- [x] **P11.71 — An unreadable Play app stops no stream.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1171--an-unreadable-play-app-stops-no-stream). Kaynak: P11.03.
-- [x] **P11.72 — Non-UTF-8 ASC report day.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1172--non-utf-8-asc-report-day). Kaynak: P11.03.
-- [x] **P11.73 — GA4 live funnel answers parse.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1173--ga4-live-funnel-answers-parse). Kaynak: P11.05.
-- [~] **P11.74 — Q-01…Q-03 and Q-05 sessions on ad data.** Skipped: folded back into P11.05, whose own scope these sessions are (P11.05 review). Spec: [P11 tasks](docs/product/pilot-tasks.md#p1174--q-01q-03-and-q-05-sessions-on-ad-data). Kaynak: P11.05.
-- [x] **P11.75 — Vendor number out of pushed history.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1175--vendor-number-out-of-pushed-history). Kaynak: P11 faz review.
-- [x] **P11.76 — SP-01 block waits for the first batch.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1176--sp-01-block-waits-for-the-first-batch). Kaynak: P11 faz review.
-- [x] **P11.77 — State the open-month lake bound as months + open_months × threshold.** Spec: [P11 tasks](docs/product/pilot-tasks.md#p1177--state-the-open-month-lake-bound-as-months--open_months--threshold). Kaynak: P11 faz review.
 
 ### Kabul kriterleri
 - Reconciliation within tolerance; `eval_agent_pack` passes.
@@ -339,20 +269,65 @@ infra/scripts/gate verify:smoke
 
 - **Durum:** DONE · 35 iş · ayrıntı: [docs/todo/archive.md](docs/todo/archive.md#p13)
 
+## P14 — Real-data chat readiness
+
+- **Durum:** IN_PROGRESS
+- **Bağımlılık:** P11
+- **Amaç:** An agent answers the owner's questions about a real app from MIA alone: no guessing, no empty project scope, revenue from RevenueCat, truthful status ([specs](docs/product/chat-readiness-tasks.md)).
+- **Phase record (2026-12-09):** 29/29 tasks done (P14.01–P14.29). Review r0 (3 slices + 2 deep reviews): 2 major + 2 minor confirmed, fixed in 10 `P14 review r1` commits. Review r1: 2 major + 3 minor, fixed in 6 `P14 review r2` commits (incl. the K2 r1 timing test); r1 fix item 3a stays open as known issue P14.30. K2 r0 FAIL, K2 r1 FAIL (1 timing test, fixed); K2 final: see RUNLOG.
+
+### Tasks
+- [x] **P14.01 — Play account-wide report rows keep their app and day.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1401).
+- [x] ⛓P14.01 **P14.02 — Store raw rows follow the store_app bindings in project scope.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1402). Kritik yol.
+- [x] ⛓P14.02 **P14.03 — meta.pulls, raw.published_pulls and GA4 agent reports are visible in project scope.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1403). Kritik yol.
+- [x] **P14.04 — Unbound apps never hold, fail or leak into a project.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1404). Kritik yol.
+- [x] **P14.05 — Stream holds lapse when the code changes.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1405). Kritik yol.
+- [x] **P14.06 — Built-in ECB FX is always on and core.fx_rates always exists.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1406).
+- [x] ⛓P14.06 **P14.07 — The catalog never advertises a relation an agent cannot query.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1407). Kritik yol.
+- [x] **P14.08 — Connectors that can be connected also sync.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1408).
+- [x] **P14.09 — RevenueCat raw tables are documented and marker rows are explained.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1409). Kritik yol.
+- [x] **P14.10 — RevenueCat nightly scan reads paying customers first.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1410).
+- [x] ⛓P14.10 **P14.11 — RevenueCat subscription transactions and events through REST.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1411). Kritik yol.
+- [x] **P14.12 — RevenueCat chart measures are identified by name.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1412). Kritik yol.
+- [x] ⛓P14.12 **P14.13 — RevenueCat charts are segmented by store, country and product.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1413). Kritik yol.
+- [x] ⛓P14.11,P14.13 **P14.14 — RevenueCat status, capabilities and field semantics are truthful.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1414).
+- [x] **P14.15 — sync_status returns one truthful row per stream.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1415). Kritik yol.
+- [x] ⛓P14.15 **P14.16 — Overviews agree with sync_status; holds, gaps and history errors are visible.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1416). Kritik yol.
+- [x] ⛓P14.03 **P14.17 — Provenance never says 'no pull yet' for a populated relation.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1417). Kritik yol.
+- [x] ⛓P14.02 **P14.18 — Current raw layer: one row per source key after the replacement rule.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1418). Kritik yol.
+- [x] ⛓P14.18,P14.09 **P14.19 — Every raw view is documented.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1419). Kritik yol.
+- [x] ⛓P14.18 **P14.20 — Google Play console statistics and ratings in core.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1420). Kritik yol.
+- [x] ⛓P14.19 **P14.21 — catalog_list shows columns within budget; unknown columns get hints.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1421). Kritik yol.
+- [x] ⛓P14.21 **P14.22 — Caveats once per relevant column; not-additive and own-LIMIT notes.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1422). Kritik yol.
+- [x] ⛓P14.11 **P14.23 — Correct pitfalls and a revenue path in the instructions.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1423). Kritik yol.
+- [x] **P14.24 — GA4 agent report definitions, funnel schema and tool timeout.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1424). Kritik yol.
+- [x] **P14.25 — GA4 events_daily carries totalUsers.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1425).
+- [x] **P14.26 — project_resolve resolves natural text with several identifiers.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1426). Kritik yol.
+- [x] ⛓P14.02 **P14.27 — Store reviews are complete and dated.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1427). Kritik yol.
+- [x] **P14.28 — App Store introductory offers are pulled.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1428). Kritik yol.
+- [x] **P14.29 — Compose installs create the data folder layout.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1429).
+- [ ] **P14.30 — Bilinen sorun: RevenueCat nightly scan progress is not in sync_status or provenance.** RevenueCat nightly scan progress (customers read / total, last complete scan finished) is not shown in sync_status or provenance; agents see only an always pitfall and the instructions rule (P14 review r1 item 3a). Spec: [P14](docs/product/chat-readiness-tasks.md#p1430). Kritik yol.
+
+### Kabul kriterleri
+- Every spec regression test was red before its fix and is green; isolation:test covers store_app-bound shared accounts.
+- The E2E chat test re-run on the redeployed pilot needs no guessed column or JSON key, no portfolio fallback and takes revenue from RevenueCat.
+
+### Doğrulama
+```bash
+infra/scripts/gate verify:batch
+infra/scripts/gate verify:smoke
+```
+
 ## Manual tasks — outside the system
 
 | # | Task | Why | Blocks | Durum |
 |---|---|---|---|---|
-| M01 | Approve the private repo `BubiApps-LTD/mia` | Development home | P0 | DONE (repo exists, private; 2026-10-30) |
 | M02 | Register `getmia.dev` (optional `usemia.dev`); choose hosting (Cloudflare Pages / GitHub Pages) and site analytics (default: cookieless Cloudflare Web Analytics or none) | Landing and docs site; register early | P12.08 | OPEN |
 | M03 | Register the self-hosted runner on this Ubuntu machine with labels `self-hosted, linux, mia-ci`, as a service (location decided 2026-10-30) | Manual CI runs | P0.13 | OPEN |
-| M04 | Pilot read credentials: RevenueCat v2 key (+ export bucket), ASC API key (Admin for first setup), Play service account, Google Cloud OAuth client (Google Ads + AdMob), Meta system user token, Apple Ads API user + ES256 key, GA4 service account, MAX report key, MMP tokens if any; write credentials in P9 | Real fixtures, spikes, live-check, pilot | P4.01, P4.14, P4.15, P5.07, P9.12, P11.03 | DONE (2026-11-04: found on the owner's machines and verified with read-only calls; stored outside the repo in `~/.config/mia/credentials/` and `~/.config/routines/mia-connector-health.env`: RevenueCat v2 keys for four projects incl. PX Clip Downloader (PX v4), ASC keys for both teams (Admin), Play service accounts and the PX v4 report bucket, GA4 for the PX v4 property, MAX report key; the rest moved to M22) |
 | M05 | TikTok for Business developer registration and app approval (company email and site; 2–3 business days) | TikTok onboarding (SP-11) | P6.09 | CLOSED (not pursued 2026-11-04: no TikTok ads; docs-verified, [ADR-0033](docs/architecture/adr/0033-internal-pilot-first-and-docs-verified-connectors.md)) |
-| M06 | Confirm the pilot app list proposed by P11.01 ([pilot apps](docs/product/pilot-apps.md)) | Pilot scope | P11.03–P11.05 | DONE (2026-11-04: PX v4, Simple Kashbok, VPN Atlantica) |
 | M07 | Approve making the repo public. Before the switch: scan every ref GitHub holds (`git clone --mirror`, which includes `refs/pull/*`) with gitleaks and the owner's known credential values, and ask GitHub Support to purge unreachable objects (a deleted chain branch from 2026-11-04 still answers by SHA with an exact customer count; real-account recordings never reached GitHub); provider marks without permission are removed from history or cleared (ADR-0035) | Launch (D-15) | P12.10 | OPEN |
 | M08 | Approve source logo usage for the landing page and the panel; for each provider get permission or swap to a monogram before the repo goes public (owner chose real logos for the internal pilot, [ADR-0035](docs/architecture/adr/0035-panel-visual-language-shell-and-provider-marks.md)) | Brand compliance; Apple, TikTok, Superwall and ECB forbid or restrict logo use without permission | P12.08, P12.10 | OPEN |
 | M09 | Trademark search for "MIA – Mobile Intelligence Agent" (TÜRKPATENT, EUIPO/WIPO) | "MIA" alone is weak (R-07) | — | OPEN |
-| M10 | Pilot server (an existing BubiApps server or this machine) and a public HTTPS name | Pilot and remote clients | P11.03 | DONE (2026-11-04: this machine, tailnet-only HTTPS through `tailscale serve`; the public name moved to M24) |
 | M11 | GitHub fine-grained PAT for the pilot repos (Contents: read, Metadata: read) | Repo sync on real code | P11.09 | OPEN |
 | M12 | Legal review of platform data terms vs sending data to the user's LLM provider over MCP (D-23) | `mcp_exposure` defaults | P12.07 | OPEN |
 | M13 | Approve the CLA text and install CLA Assistant | No external PR without CLA (D-17) | P12.10 | OPEN |
@@ -364,14 +339,13 @@ infra/scripts/gate verify:smoke
 | M19 | Install `cosign`, `syft` and arm64 binfmt/QEMU on the runner (with M03), then dispatch the first `release` on a `v*` tag after the version bump and changelog section | First published, signed multi-arch image ([release workflow](docs/product/open-source.md#release-workflow)) | P12.09 | OPEN |
 | M20 | Have a new person (or a fresh agent you start yourself) follow the README on a clean machine through J-01 without help, and record the result as an MV row | K4 fresh-install evidence; the /faz chain cannot judge its own README run | P12.09 | OPEN |
 | M21 | After the first scheduled `mia-connector-health` run (Thu 2026-11-05 07:30 Istanbul), check that its T3 thread finished and `~/.local/state/mia-connector-health/latest.md` points at that day's report; then mark this row DONE | P12.12 acceptance: one scheduled run writes the report; the /faz chain cannot wait for the schedule | P12.12 | OPEN |
-| M22 | Pilot setup by the owner (narrowed 2026-11-04, [ADR-0033](docs/architecture/adr/0033-internal-pilot-first-and-docs-verified-connectors.md); single-project VPN Atlantica pilot on 2026-11-26): in the panel at `https://mia-pilot.example.ts.net:8790` set the admin password, create the pilot project, add its apps and connect the available sources (RevenueCat, App Store Connect, Google Play, GA4, Google Ads via service account JSON) | Pilot install | P11.03 | DONE (2026-11-26: owner finished single-project VPN Atlantica pilot setup in the panel with RevenueCat, App Store Connect, Google Play, GA4 and Google Ads active; real-account write approval split to M26) |
 | M23 | Allow one write on the Exampleco App Store Connect team for SP-06: MIA creates one `ONGOING` and one `ONE_TIME_SNAPSHOT` Analytics Reports request for one app you name (Apple then generates reports daily; the requests can be left running or stop by themselves when nobody reads them). Name the app, or answer "no" to keep SP-06 on the documentation | The team has no Analytics Reports request, so the real history depth, instance cadence, segment host and inactivity stop cannot be read (P4.15, owner accounts are read-only) | P4.22 | OPEN |
 | M24 | A public HTTPS name for the MIA server (Tailscale Funnel, Cloudflare Tunnel or Caddy, [remote access](docs/operations/remote-access.md)) — before going public | claude.ai and ChatGPT connect from the internet | P10.07 | OPEN |
-| M25 | Review the light and dark walkthrough captures of the new panel (P13.16) and approve them or list what to change (G-VISUAL, approval point 2 of the panel UX round) | The round closes only with the owner's visual approval; the chain cannot judge taste for the owner | P13 phase close, P11.03 | DONE (2026-11-05: owner approved the captures and waived the G-JUDGE threshold after two rounds, [judging](docs/research/panel-ux-2026-11/judging.md)) |
 | M26 | Approve the one small reversible real-account ad write in the panel: enable writes on the chosen ad connection, turn on the Guardrails master switch and action type, and approve the agent's proposal in Approvals (split from M22 on 2026-11-26 so P11.03–P11.05, P11.07–P11.08 and P11.28 can run first) | Real-account write approval (U-02, S-05) | P9.12, P11.06 | OPEN |
 | M27 | In the pilot panel, bind a GA4 property to the duplicate connection `ga4-1a2b3c4d` or disconnect it (`ga4-5e6f7a8b` is the bound one); optionally grant the Play service account 'View app information' (and 'Release apps to testing tracks') for `com.example.otherapp`, whose releases read returns 403, or accept releases as unavailable for it; after P11.58, P11.46 and P11.47 are merged and deployed, create the MCP token with the scope the P11.58 ADR chose and connect the agent with it | Sync investigation 2026-11-27: the unbound GA4 copy is 7 of 12 failing feeds; the only MCP token is read-only | — (no task waits; needed for agent-triggered sync after P11.58, P11.46 and P11.47 are deployed by P11.03) | OPEN |
 | M28 | In the pilot panel: add Simple Kashbok as a project, reconnect Apple Ads and bind it there; give Q-01…Q-03 ad spend (a PX v4 project or bound Google Ads campaigns); optionally set the public URL ([Q sessions](docs/product/pilot-apps.md#q-sessions)) | The VPN Atlantica pilot has no ad spend or Apple Ads data | P11.05 | OPEN |
 | M29 | Give 30-day UI totals for one fixed window (ad spend per network, store and RevenueCat revenue), or choose vendor API totals | Reconciliation input | P11.04 | OPEN |
+| M30 | Record the RevenueCat pilot project again with `mia dev record revenuecat --probe` (GET only, read-only key) so the account fixture covers `/customers/{id}/events` and `/subscriptions/{id}/transactions` | Confirms the event body key set before amounts, store and product are parsed from it (P14.11); the P4.14 account fixture predates both reads | — | OPEN |
 
 ## Manual verification queue
 

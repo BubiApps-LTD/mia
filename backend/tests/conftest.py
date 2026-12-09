@@ -46,6 +46,7 @@ def no_app_scheduler(monkeypatch: pytest.MonkeyPatch) -> None:
     """``create_app()`` runs no scheduler in tests (a bound repository would be fetched from github.com);
     the wiring test passes ``scheduler=True``."""
     monkeypatch.setattr("mia.app.RUN_SCHEDULER", False)
+    monkeypatch.setattr("mia.app.ADD_BUILTINS", False)  # P14.06: no built-in ECB pull from the network
 
 
 @pytest.fixture(autouse=True)
@@ -57,6 +58,32 @@ def fresh_publish_backoff() -> Iterator[None]:
     PUBLISH_BACKOFF.reset()
     yield
     PUBLISH_BACKOFF.reset()
+
+
+def _restoring_redactor() -> Iterator[None]:
+    """Forget the secrets registered with the process-wide ``REDACTOR`` meanwhile (S-01).
+
+    The vault registers every value it stores, and tests store short fake credentials such as "bad"; left
+    registered, they redact a later test's vendor text ("bad window") depending on test order.
+    """
+    from mia.vault.redact import REDACTOR
+
+    saved = REDACTOR._forms
+    yield
+    with REDACTOR._lock:
+        REDACTOR._forms = saved
+
+
+@pytest.fixture(autouse=True, scope="module")
+def restore_redactor_per_module() -> Iterator[None]:
+    """Secrets a module-scoped fixture registered."""
+    yield from _restoring_redactor()
+
+
+@pytest.fixture(autouse=True)
+def restore_redactor() -> Iterator[None]:
+    """Secrets a test or a function-scoped fixture registered."""
+    yield from _restoring_redactor()
 
 
 _UVICORN_LOGGERS = ("uvicorn", "uvicorn.error", "uvicorn.access", "uvicorn.asgi")

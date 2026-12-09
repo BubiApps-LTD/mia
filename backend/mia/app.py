@@ -34,7 +34,7 @@ from mia.connectors.base.spec import ConnectorSpec
 from mia.connectors.pulls import ConnectionPulls, named_lake_accounts, shipped_connectors
 from mia.connectors.registry import connector_by_id
 from mia.connectors.stale_auth import recheck_stale_auth_errors
-from mia.datadir import service_lock
+from mia.datadir import ensure_layout, service_lock
 from mia.lake.maintenance import close_windows, maintenance_handler
 from mia.mcp.action_tools import ActionToolService
 from mia.mcp.audit import AuditLog
@@ -62,6 +62,7 @@ from mia.runtime import raise_nofile
 from mia.scheduler import BucketPolicy, Handler, Job, JobKind, JobQueue, Scheduler, StreamPlan
 from mia.state import data_dir as configured_data_dir
 from mia.state import open_state, state_path
+from mia.state.builtin import ensure_builtin_connections
 from mia.state.connections import credential_record_id, write_credential_record_id
 from mia.state.records import SqliteRecordStore
 from mia.state.settings import dispatch_limits, public_url, read_deny
@@ -73,13 +74,16 @@ from mia.vault import master_key_path as configured_master_key_path
 from mia.warehouse.publish_state import PUBLISH_BACKOFF, PublishDeferredError
 from mia.warehouse.publisher import Publisher
 
-__all__ = ["MASTER_KEY_PATH_ENV", "RUN_SCHEDULER", "create_app"]
+__all__ = ["ADD_BUILTINS", "MASTER_KEY_PATH_ENV", "RUN_SCHEDULER", "create_app"]
 
 log = logging.getLogger(__name__)
 
 RUN_SCHEDULER = True
 """Whether ``create_app()`` runs the in-process scheduler by default; the test suite switches it off so no
 test reaches github.com, and a test of the wiring passes ``scheduler=True``."""
+ADD_BUILTINS = True
+"""Whether a scheduler-running app adds the built-in connections at start (P14.06); the test suite switches it
+off so no wiring test reaches the ECB, and the built-in wiring test switches it on with an offline ECB."""
 SCHEDULER_POLL: Final = timedelta(seconds=30)
 PUBLISH_POLL: Final = timedelta(seconds=5)
 """How often the warehouse publisher checks whether the lake has unpublished writes to publish (P11.33)."""
@@ -428,6 +432,9 @@ def create_app(
         # P10.06: version check, pre-upgrade backup, lake format and migrations before the state opens; a
         # failed migration puts state.sqlite back and stops startup with the rollback instructions.
         app.state.upgrade = await anyio.to_thread.run_sync(prepare_startup, folder)
+        # P14.29: a compose install never runs `mia init`; the writer creates the layout folders (0700)
+        # so that `mia doctor` is clean on a fresh install and a missing folder means real damage.
+        await anyio.to_thread.run_sync(ensure_layout, folder)
         # T-05: state.sqlite is created or upgraded to the head revision before serving; a database
         # written by a newer version stops startup (no downgrade).
         app.state.state_engine = open_state(state_path(data_dir))
@@ -464,6 +471,13 @@ def create_app(
             # the connections' pulls (P11.13: scheduled, "Sync now", backfill and gap fill; P11.14: backfill
             # queued on the first plan, daily gap scan), published by the warehouse publisher; the credential
             # is decrypted here, in the writer (T-01, U-06, U-08).
+            # P14.06: the shipped sources that need no credential (ECB rates) are built-in connections,
+            # added before the scheduler plans its first tick (also on an upgraded install)
+            try:
+                if ADD_BUILTINS:
+                    ensure_builtin_connections(app.state.state_engine, pull_connectors())
+            except Exception:
+                log.exception("adding the built-in connections failed; the next start tries again")
             pulls = ConnectionPulls(app.state.state_engine, folder / "lake", credential, pull_connectors)
             handlers: dict[JobKind, Handler] = {
                 JobKind.REPO_SYNC: repo_sync.handle,

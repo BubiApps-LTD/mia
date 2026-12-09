@@ -159,6 +159,75 @@ rest_rows AS (
         ON p.account_id = l.account_id AND p.pull_id = l.data_pull_id AND p.customer_id = l.customer_id
         AND p.purchase_id = l.purchase_id
 ),
+st_reads AS (
+    -- every customer each published subscription_transactions pull read in full (a transaction row or its
+    -- marker row, P14.11); an unchanged pull reads data_pull_id (V-08)
+    SELECT DISTINCT s.account_id, r.customer_id, s.pull_id, s.data_pull_id, s.pulled_at
+    FROM raw.published_pulls AS s
+    JOIN raw.revenuecat__subscription_transactions AS r
+        ON r.account_id = s.account_id AND r.pull_id = s.data_pull_id
+    WHERE s.source = 'revenuecat' AND s.stream = 'subscription_transactions'
+),
+st_scans AS (
+    -- replace_scope by account x customer: a read holds the customer's transactions until its next read
+    SELECT
+        s.*,
+        coalesce(
+            lead(s.pulled_at) OVER (PARTITION BY s.account_id, s.customer_id ORDER BY s.pulled_at, s.pull_id),
+            CAST('infinity' AS TIMESTAMPTZ)
+        ) AS next_scan_at,
+        coalesce(e.export_since, CAST('infinity' AS TIMESTAMPTZ)) AS export_since
+    FROM st_reads AS s
+    LEFT JOIN export_accounts AS e ON e.account_id = s.account_id
+),
+st_delisted AS (
+    -- a read with transactions ends early at the first customer list before the next read that no longer
+    -- has the customer (as in core.transactions)
+    SELECT s.account_id, s.customer_id, s.pull_id, min(n.pulled_at) AS delisted_at
+    FROM st_scans AS s
+    JOIN lists AS n ON n.account_id = s.account_id AND n.pulled_at > s.pulled_at AND n.pulled_at < s.next_scan_at
+    WHERE EXISTS (
+        SELECT 1
+        FROM raw.revenuecat__subscription_transactions AS t
+        WHERE t.account_id = s.account_id AND t.pull_id = s.data_pull_id AND t.customer_id = s.customer_id
+            AND t.transaction_id IS NOT NULL
+    )
+    AND NOT EXISTS (
+        SELECT 1
+        FROM raw.revenuecat__customers AS c
+        WHERE c.account_id = n.account_id AND c.pull_id = n.data_pull_id AND c.customer_id = s.customer_id
+    )
+    GROUP BY s.account_id, s.customer_id, s.pull_id
+),
+st_observed AS (
+    -- every read row of a transaction with the next read that holds the same transaction, under any
+    -- customer: a moved subscription shows its newest observation (as in core.transactions)
+    SELECT
+        l.*, t.transaction_id,
+        coalesce(
+            lead(l.pulled_at) OVER (PARTITION BY l.account_id, t.transaction_id ORDER BY l.pulled_at, l.pull_id),
+            CAST('infinity' AS TIMESTAMPTZ)
+        ) AS next_seen_at
+    FROM st_scans AS l
+    JOIN raw.revenuecat__subscription_transactions AS t
+        ON t.account_id = l.account_id AND t.pull_id = l.data_pull_id AND t.customer_id = l.customer_id
+    WHERE t.transaction_id IS NOT NULL
+),
+st_rows AS (
+    SELECT
+        t.*, l.pulled_at AS scan_pulled_at, l.pull_id AS scan_pull_id,
+        CASE WHEN l.pulled_at < l.export_since THEN l.pulled_at END AS valid_from,
+        CASE WHEN l.pulled_at < l.export_since THEN least(
+            l.next_scan_at, l.next_seen_at, l.export_since,
+            coalesce(d.delisted_at, CAST('infinity' AS TIMESTAMPTZ))
+        ) END AS valid_to
+    FROM st_observed AS l
+    LEFT JOIN st_delisted AS d
+        ON d.account_id = l.account_id AND d.customer_id = l.customer_id AND d.pull_id = l.pull_id
+    JOIN raw.revenuecat__subscription_transactions AS t
+        ON t.account_id = l.account_id AND t.pull_id = l.data_pull_id AND t.customer_id = l.customer_id
+        AND t.transaction_id = l.transaction_id
+),
 rc_projects AS (
     SELECT
         source,
@@ -208,6 +277,12 @@ observed AS (
         CAST(purchase_price_in_purchased_currency AS DECIMAL(38, 9)) AS purchase_price,
         CAST(price_in_usd AS DECIMAL(38, 9)) AS price_usd,
         CAST(purchase_price_in_usd AS DECIMAL(38, 9)) AS purchase_price_usd,
+        CAST(NULL AS DECIMAL(38, 9)) AS commission,
+        CAST(NULL AS DECIMAL(38, 9)) AS tax,
+        CAST(NULL AS DECIMAL(38, 9)) AS proceeds,
+        CAST(NULL AS DECIMAL(38, 9)) AS commission_usd,
+        CAST(NULL AS DECIMAL(38, 9)) AS tax_usd,
+        CAST(NULL AS DECIMAL(38, 9)) AS proceeds_usd,
         CAST(takehome_percentage AS DECIMAL(38, 9)) AS takehome_percentage,
         CAST(tax_percentage AS DECIMAL(38, 9)) AS tax_percentage,
         CAST(commission_percentage AS DECIMAL(38, 9)) AS commission_percentage,
@@ -259,6 +334,12 @@ observed AS (
         CAST(NULL AS DECIMAL(38, 9)) AS purchase_price,
         CAST(revenue_usd_gross AS DECIMAL(38, 9)) AS price_usd,
         CAST(NULL AS DECIMAL(38, 9)) AS purchase_price_usd,
+        CAST(NULL AS DECIMAL(38, 9)) AS commission,
+        CAST(NULL AS DECIMAL(38, 9)) AS tax,
+        CAST(NULL AS DECIMAL(38, 9)) AS proceeds,
+        CAST(revenue_usd_commission AS DECIMAL(38, 9)) AS commission_usd,
+        CAST(revenue_usd_tax AS DECIMAL(38, 9)) AS tax_usd,
+        CAST(revenue_usd_proceeds AS DECIMAL(38, 9)) AS proceeds_usd,
         CAST(NULL AS DECIMAL(38, 9)) AS takehome_percentage,
         CAST(NULL AS DECIMAL(38, 9)) AS tax_percentage,
         CAST(NULL AS DECIMAL(38, 9)) AS commission_percentage,
@@ -270,6 +351,63 @@ observed AS (
         valid_from,
         valid_to
     FROM rest_rows
+    UNION ALL
+    SELECT
+        'revenuecat' AS provider,
+        account_id,
+        'rest' AS observation_source,
+        transaction_id,
+        transaction_id AS store_transaction_id,
+        CAST(NULL AS VARCHAR) AS original_store_transaction_id,
+        CAST(NULL AS VARCHAR) AS rc_original_app_user_id,
+        customer_id AS rc_last_seen_app_user_id_alias,
+        product_id,
+        CAST(NULL AS VARCHAR) AS product_display_name,
+        store,
+        CAST(NULL AS VARCHAR) AS platform,
+        country,
+        CAST(NULL AS VARCHAR) AS country_source,
+        environment,
+        CAST(NULL AS VARCHAR) AS ownership_type,
+        CAST(NULL AS VARCHAR) AS product_duration,
+        CAST(NULL AS VARCHAR) AS presented_offering,
+        CAST(NULL AS VARCHAR) AS offer,
+        CAST(NULL AS VARCHAR) AS offer_type,
+        purchased_at,
+        expires_at,
+        effective_expires_at AS effective_end_time,
+        CAST(NULL AS TIMESTAMPTZ) AS auto_resume_time,
+        CAST(NULL AS TIMESTAMPTZ) AS refunded_at,
+        CAST(NULL AS TIMESTAMPTZ) AS unsubscribe_detected_at,
+        CAST(NULL AS TIMESTAMPTZ) AS billing_issues_detected_at,
+        CAST(NULL AS TIMESTAMPTZ) AS updated_at,
+        true AS is_auto_renewable,
+        CAST(NULL AS BOOLEAN) AS is_trial_period,
+        CAST(NULL AS BOOLEAN) AS is_in_intro_offer_period,
+        CAST(NULL AS BOOLEAN) AS is_trial_conversion,
+        CAST(NULL AS BIGINT) AS renewal_number,
+        local_currency AS currency,
+        CAST(local_gross AS DECIMAL(38, 9)) AS price,
+        CAST(NULL AS DECIMAL(38, 9)) AS purchase_price,
+        CAST(usd_gross AS DECIMAL(38, 9)) AS price_usd,
+        CAST(NULL AS DECIMAL(38, 9)) AS purchase_price_usd,
+        CAST(local_commission AS DECIMAL(38, 9)) AS commission,
+        CAST(local_tax AS DECIMAL(38, 9)) AS tax,
+        CAST(local_proceeds AS DECIMAL(38, 9)) AS proceeds,
+        CAST(usd_commission AS DECIMAL(38, 9)) AS commission_usd,
+        CAST(usd_tax AS DECIMAL(38, 9)) AS tax_usd,
+        CAST(usd_proceeds AS DECIMAL(38, 9)) AS proceeds_usd,
+        CAST(NULL AS DECIMAL(38, 9)) AS takehome_percentage,
+        CAST(NULL AS DECIMAL(38, 9)) AS tax_percentage,
+        CAST(NULL AS DECIMAL(38, 9)) AS commission_percentage,
+        CAST(NULL AS VARCHAR) AS export_file,
+        CAST(timezone('UTC', purchased_at) AS DATE) AS source_date,
+        'UTC' AS source_tz,
+        scan_pulled_at AS pulled_at,
+        scan_pull_id AS pull_id,
+        valid_from,
+        valid_to
+    FROM st_rows
 ),
 versioned AS (
     SELECT
@@ -311,6 +449,12 @@ versioned AS (
         o.purchase_price AS purchase_price,
         o.price_usd AS price_usd,
         o.purchase_price_usd AS purchase_price_usd,
+        o.commission AS commission,
+        o.tax AS tax,
+        o.proceeds AS proceeds,
+        o.commission_usd AS commission_usd,
+        o.tax_usd AS tax_usd,
+        o.proceeds_usd AS proceeds_usd,
         o.takehome_percentage AS takehome_percentage,
         o.tax_percentage AS tax_percentage,
         o.commission_percentage AS commission_percentage,
@@ -355,7 +499,7 @@ retracted AS (
             k.refunded_at, k.unsubscribe_detected_at, k.billing_issues_detected_at, k.updated_at,
             k.is_auto_renewable, k.is_trial_period, k.is_in_intro_offer_period, k.is_trial_conversion,
             k.renewal_number, k.currency, k.price, k.purchase_price, k.price_usd, k.purchase_price_usd,
-            k.takehome_percentage, k.tax_percentage, k.commission_percentage, k.export_file, k.source_date,
+            k.commission, k.tax, k.proceeds, k.commission_usd, k.tax_usd, k.proceeds_usd, k.takehome_percentage, k.tax_percentage, k.commission_percentage, k.export_file, k.source_date,
             k.source_tz, k.project_id
         ) END AS retracted_at
     FROM keyed AS k
@@ -399,6 +543,12 @@ SELECT
     r.purchase_price AS purchase_price,
     r.price_usd AS price_usd,
     r.purchase_price_usd AS purchase_price_usd,
+    r.commission AS commission,
+    r.tax AS tax,
+    r.proceeds AS proceeds,
+    r.commission_usd AS commission_usd,
+    r.tax_usd AS tax_usd,
+    r.proceeds_usd AS proceeds_usd,
     r.takehome_percentage AS takehome_percentage,
     r.tax_percentage AS tax_percentage,
     r.commission_percentage AS commission_percentage,

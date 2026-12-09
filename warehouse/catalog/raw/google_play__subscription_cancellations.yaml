@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# P14.19: the fields_json keys come from the connector code, its fake API and tests, the warehouse models
+# and docs/connectors; keys no recorded file shows are listed by catalog_describe with documented: false.
+table: raw.google_play__subscription_cancellations
+description: 'Google Play cancellation survey files (subscriptions/cancellations/freeform_<package>.csv): one cumulative
+  file per app, one line per cancellation survey answer so far.'
+grain: one row per data line of one object generation (report file) of one pull
+keys:
+- account_id
+- pull_id
+- object_name
+- line_number
+sources:
+- google_play/subscription_cancellations
+pitfalls:
+- text: 'Every fields_json value is text as the source wrote it: read a key with json_extract_string(fields_json, ''<json_path>'')
+    and cast it with the type and format json_fields gives; catalog_describe with a project also lists keys seen in
+    the newest pull that are not documented (documented: false).'
+  columns: [fields_json]
+- text: 'The file is cumulative: each pull holds every answer so far; read the __current view.'
+  always: true
+json_fields:
+- key: Cancellation Date
+  type: DATE
+  format: YYYY-MM-DD
+  description: The day of the cancellation; the line's source_date.
+- key: Sku Id
+  type: VARCHAR
+  description: The subscription product id.
+- key: Country
+  type: VARCHAR
+  description: The subscriber's country, when given.
+- key: Response
+  type: VARCHAR
+  description: The subscriber's survey answer (untrusted free text).

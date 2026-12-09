@@ -2,12 +2,13 @@
 table: core.revenue_events
 description: >-
   Immutable subscription lifecycle events as the revenue provider reports them: RevenueCat webhook events,
-  the purchase and refund events of the Scheduled Data Exports transactions, the events of the Adapty
+  RevenueCat's per-customer event history read by the nightly REST scan (observation_source rest), the
+  purchase and refund events of the Scheduled Data Exports transactions, the events of the Adapty
   cloud export (one row per event, duplicates of overlapping export files dropped), and the demo's
   lifecycle feed.
 grain: one row per revenue provider event
 keys: [provider, account_id, event_id]
-sources: [revenuecat/events, revenuecat/transactions, revenuecat/webhook_events, adapty/events]
+sources: [demo/revenuecat/events, revenuecat/transactions, revenuecat/webhook_events, revenuecat/customer_events, adapty/events]
 join_recipes:
   - "core.revenue_events.project_id = core.projects.project_id"
   - "core.revenue_events.transaction_id = core.transactions.store_transaction_id AND core.revenue_events.account_id = core.transactions.account_id"
@@ -15,14 +16,28 @@ join_recipes:
   - "core.revenue_events.provider = 'revenuecat' AND core.revenue_events.user_key = link.user_identity.value_b AND link.user_identity.id_type_b = 'appsflyer_customer_user_id' AND link.user_identity.id_type_a = 'appsflyer_id' AND link.user_identity.value_a = link.attribution_claims.user_key AND link.user_identity.account_id = link.attribution_claims.account_id AND link.attribution_claims.claim_source = 'appsflyer' (holds only when the app sets the AppsFlyer customer user id to the RevenueCat app user id; the repo shows whether it does)"
   - "core.revenue_events.source_date = core.fx_rates.source_date AND core.revenue_events.currency = core.fx_rates.quote"
   - "core.revenue_events.store = 'app_store' AND core.revenue_events.store_app_ref = core.apps.bundle_id (core.apps.package_name for play_store; store_app_ref is set only when the feed reports it)"
+  - "core.revenue_events.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)"
 pitfalls:
-  - "Read amount_semantics before adding amounts: signed_price refunds are negative, refunded_purchase_price refunds are positive amounts to subtract, as_reported amounts carry the sign the provider exported."
-  - "The same purchase can appear from RevenueCat and Adapty when an app uses both; provider tells the feeds apart and they are not summed together."
-  - Events overlap with core.transactions (the export events are built from the same rows); they are not summed together.
-  - A refund is a separate event, often weeks or months after the purchase.
-  - Amounts are in the purchase currency; currencies differ by country and MIA converts nothing.
-  - The same bundle id can name the iOS and the Android app; store tells them apart.
-  - user_key is missing for some events; such events still belong to their app and project.
+  - text: "Read amount_semantics before adding amounts: signed_price refunds are negative, refunded_purchase_price refunds are positive amounts to subtract, as_reported amounts carry the sign the provider exported."
+    columns: [price, price_usd, amount_semantics]
+  - text: "The same purchase can appear from RevenueCat and Adapty when an app uses both; provider tells the feeds apart and they are not summed together."
+    always: true
+  - text: Events overlap with core.transactions (the export events are built from the same rows); they are not summed together.
+    always: true
+  - text: "RevenueCat rows with observation_source rest come from each customer's last complete read. Above a 6-hour estimate the nightly scan is bounded and reads only part of the customers each night, so a large project needs several nights before every customer was read once; until then these rows hold partial revenue. raw.revenuecat__customers shows the coverage: a customers row counts as read where details_read IS DISTINCT FROM false (true, or NULL in a pull from before the flag, which read every customer); a customer of the newest customers pull with no such row has not been read yet. Say the revenue is partial and never estimate the rest; webhook and export events are not bounded."
+    always: true
+  - text: A refund is a separate event, often weeks or months after the purchase.
+    always: true
+  - text: Amounts are in the purchase currency; currencies differ by country and MIA converts nothing.
+    columns: [price, price_usd, currency, country]
+  - text: The same bundle id can name the iOS and the Android app; store tells them apart.
+    columns: [store, store_app_ref]
+  - text: user_key is missing for some events; such events still belong to their app and project.
+    columns: [user_key]
+  - text: "rest events (observation_source rest) carry type, time and customer only: price, currency, store, product_id, country, environment and transaction_id stay NULL until a recorded probe confirms the event body's fields; amounts per transaction are in core.transactions. An event the webhook also delivered appears once (the webhook copy); with export files, purchase and refund events come from the export instead."
+    always: true
+  - text: "rest event_type reads period_type, is_trial_conversion and cancel_reason from the event body when RevenueCat sends them; without them a trial start shows as initial_purchase, a trial conversion as renewal and a refund as cancellation. raw_event_type keeps RevenueCat's own type."
+    columns: [event_type, raw_event_type, period_type]
 columns:
   - {name: provider, description: "Connector id of the revenue provider: revenuecat or adapty."}
   - {name: account_id, description: "The provider project (RevenueCat) or app (Adapty) the event belongs to."}
@@ -39,14 +54,14 @@ columns:
   - {name: price, unit: currency, additivity: "overlaps_with:core.transactions", description: "Amount in the purchase currency as reported; its sign follows amount_semantics."}
   - {name: currency, description: ISO 4217 code of price.}
   - {name: price_usd, type: "DECIMAL(38,9)", unit: currency, additivity: "overlaps_with:core.transactions", vendor_computed: true, description: "The provider's own USD conversion of the amount (RevenueCat price_in_usd, Adapty revenue_usd), when reported."}
-  - {name: amount_semantics, description: "How to read price: signed_price (refunds negative), purchase_price (the amount paid) refunded_purchase_price (the paid amount that was refunded, positive) or as_reported (Adapty revenue_local with the sign it was exported with)."}
+  - {name: amount_semantics, description: "How to read price: signed_price (refunds negative), purchase_price (the amount paid) refunded_purchase_price (the paid amount that was refunded, positive) or as_reported (Adapty revenue_local with the sign it was exported with; rest events carry no amount)."}
   - {name: country, description: ISO 3166 alpha-2 country code of the customer as reported.}
   - {name: renewal_number, description: "1 for the first purchase, then counts the renewals, as reported."}
   - {name: period_type, description: "TRIAL, INTRO, NORMAL or PROMOTIONAL, as reported by the webhook."}
   - {name: transaction_id, pii_class: pseudonymous_id, description: "The store transaction id of the event, when reported."}
   - {name: original_transaction_id, pii_class: pseudonymous_id, description: "The store transaction id that started the subscription."}
-  - {name: observation_source, description: "The feed: webhook, export or lifecycle (demo)."}
+  - {name: observation_source, description: "The feed: webhook, rest (RevenueCat's customer event history from the nightly REST read), export or lifecycle (demo)."}
   - {name: first_seen_at, description: "When the provider first saw the customer (UTC), when reported."}
   - {name: project_id, description: "The project from the rc_project (RevenueCat) or adapty_app (Adapty) binding."}
   - {name: pulled_at, description: When MIA pulled the event (UTC).}
-  - {name: pull_id, description: The pull the event came from.}
+  - {name: pull_id, description: "The newest complete pull that delivered this row (meta.pulls.pull_id). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as."}

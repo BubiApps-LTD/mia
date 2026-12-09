@@ -6,7 +6,7 @@ description: >-
   bucket lines (country files of stats/installs, C-05) keep their file line number.
 grain: one row per store app, source day, country and the dimensions the store reports
 keys: [source, account_id, store_app_ref, source_date, country, line_number]
-sources: [app_store_connect/installs_daily, google_play/installs_daily, app_store_connect/analytics_downloads_daily, google_play/stats_installs]
+sources: [demo/app_store_connect/installs_daily, demo/google_play/installs_daily, app_store_connect/analytics_downloads_daily, google_play/stats_installs]
 restatement_window: >-
   Analytics Reports: an instance with a newer processingDate for the same app and Date replaces that day in
   full; lines it no longer has drop out. Google Play bucket: the current and the previous month's files are
@@ -14,34 +14,48 @@ restatement_window: >-
 join_recipes:
   - "core.store_installs_daily.project_id = core.projects.project_id"
   - "core.store_installs_daily.source = link.store_app.source AND core.store_installs_daily.store_app_ref = link.store_app.store_app_ref"
+  - "core.store_installs_daily.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)"
 pitfalls:
-  - App Store Connect folds countries below its privacy threshold into country ZZ; per-country rows do not show them.
-  - first_time_installs excludes reinstalls; redownloads (App Store) and install_events (Google Play, reinstalls included) are different counts and are not added to it.
-  - store_app_ref is the Adam ID on the App Store and the package name on Google Play.
-  - Analytics Reports lines (line_number set) are split by download type, app version, device, source type and territory; Apple omits lines below its 5-user privacy threshold and adds noise (privacy_note), so a sum over lines is a lower bound.
-  - Google Play bucket lines (source google_play, line_number set) are the country breakdown of Play Console's install statistics; the other breakdowns (app version, device, language...) stay in raw.google_play__stats_installs and must not be added to them.
-  - Analytics Reports updates and restores are not installs and stay in raw (raw.app_store_connect__analytics_downloads_daily).
-  - Neither store reports downloads per custom product page or custom store listing to MIA, and neither has product page experiment results (SP-16).
+  - columns: [country]
+    text: Country ZZ is Google Play's unknown-country code; App Store Analytics Reports lines below Apple's threshold are dropped, not folded into ZZ.
+  - columns: [first_time_installs, redownloads, install_events]
+    text: first_time_installs excludes reinstalls; redownloads (App Store) and install_events (Google Play, reinstalls included) are different counts and are not added to it.
+  - columns: [store_app_ref]
+    text: store_app_ref is the Adam ID on the App Store and the package name on Google Play.
+  - columns: [line_number, privacy_note, download_type, first_time_installs, redownloads]
+    text: Analytics Reports lines (line_number set) are split by download type, app version, device, source type and territory; Apple omits lines below its 5-user privacy threshold and adds noise (privacy_note), so a sum over lines is a lower bound.
+  - columns: [line_number, first_time_installs, install_events]
+    text: Google Play bucket lines (source google_play, line_number set) are the country breakdown of Play Console's install statistics; the other breakdowns (app version, device, language...) are in core.play_stats_daily (family installs) and must not be added to them.
+  - columns: [download_type]
+    text: Analytics Reports updates and restores are not installs and stay in raw (raw.app_store_connect__analytics_downloads_daily).
+  - columns: [page_type, source_type]
+    text: Neither store reports downloads per custom product page or custom store listing to MIA, and neither has product page experiment results (SP-16).
+  - columns: [first_time_installs, redownloads, download_type]
+    text: "App Store rows: first_time_installs is set only on download_type 'First-time download' lines and redownloads only on 'Redownload' lines, so summing either column needs no extra filter."
+  - columns: [line_number]
+    text: "Rows with line_number NULL come only from the demo feed (sources demo/...); a connected store always sets it."
+  - columns: [first_time_installs, redownloads]
+    text: "Apple Sales report units are in core.store_sales (Pacific days) and differ from these Analytics Reports counts; do not mix the two."
 columns:
   - {name: source, description: "Connector id of the store: app_store_connect or google_play."}
   - {name: account_id, description: Store account the report belongs to (vendor number or developer account).}
   - {name: store_app_ref, description: "The store's app key: Adam ID or package name."}
   - {name: source_date, description: The day the store reports.}
-  - {name: source_tz, description: "Time zone of source_date for Analytics Reports and Google Play bucket lines (UTC as MIA reads the stores' days until the live check, SP-06, P4.14); NULL for day files."}
+  - {name: source_tz, description: "Time zone of source_date for Analytics Reports and Google Play bucket lines (UTC as MIA reads the stores' days until the live check, SP-06, P4.14); NULL on demo-feed rows."}
   - {name: country, description: "ISO 3166 alpha-2 country code; ZZ for counts the store does not attribute to a country."}
   - {name: first_time_installs, additivity: sum_safe, description: "First-time installs or downloads as the store reports them."}
   - {name: redownloads, additivity: sum_safe, description: "App Store redownloads (reinstalls); NULL on Google Play."}
   - {name: install_events, additivity: "overlaps_with:first_time_installs", description: "Google Play install events, reinstalls included; NULL on the App Store."}
-  - {name: download_type, source_field: Download Type, description: "Analytics Reports download type (First-time download or Redownload); NULL for day files."}
+  - {name: download_type, source_field: Download Type, description: "Analytics Reports download type (First-time download or Redownload); NULL on demo-feed rows."}
   - {name: app_version, source_field: App Version, description: "App version of the line, when reported."}
   - {name: device, source_field: Device, description: "Device type of the line, when reported."}
   - {name: platform_version, source_field: Platform Version, description: "OS version of the line, when reported."}
   - {name: source_type, source_field: Source Type, description: "How the user reached the app (App Store search, browse, web referrer...), when reported."}
   - {name: source_info, source_field: Source Info, description: "The referring app or site of the line, when reported."}
   - {name: page_type, source_field: Page Type, description: "The App Store page type of the download, when reported."}
-  - {name: line_number, description: "Line number in the Analytics Reports instance (segments in order) or in the Google Play bucket file; NULL for day files."}
-  - {name: processing_date, source_field: processingDate, description: "processingDate of the Analytics Reports instance the line comes from (its revision); NULL for day files."}
-  - {name: privacy_note, description: "Apple's privacy threshold and noise caveat of Analytics Reports lines (V-05); NULL for day files."}
+  - {name: line_number, description: "Line number in the Analytics Reports instance (segments in order) or in the Google Play bucket file; NULL on demo-feed rows."}
+  - {name: processing_date, source_field: processingDate, description: "processingDate of the Analytics Reports instance the line comes from (its revision); NULL on demo-feed rows."}
+  - {name: privacy_note, description: "Apple's privacy threshold and noise caveat of Analytics Reports lines (V-05); NULL on demo-feed rows."}
   - {name: project_id, description: "The app's project from its store_app binding; NULL when unbound or bound to several projects."}
   - {name: pulled_at, description: When MIA pulled the row (UTC).}
-  - {name: pull_id, description: The pull the row came from.}
+  - {name: pull_id, description: "The newest complete pull that delivered this row (meta.pulls.pull_id). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as."}

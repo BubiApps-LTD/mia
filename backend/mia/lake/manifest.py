@@ -66,9 +66,18 @@ class PullRecord:
     status: Status
     same_as: str | None
     files: tuple[LakeFile, ...] = field(default=())
+    store_app_ref: str | None = None
+    """The one store app a per-app pull read (Play package, Apple app id; P14.03); ``None`` for an
+    account-wide pull and for records written before the field existed (the key is then absent)."""
+    data_start: date | None = None
+    data_end: date | None = None
+    """The oldest and newest ``source_date`` of the rows the pull delivered (P14.15): what the data covers,
+    unlike the requested window. ``None`` for an empty pull, a stream without ``source_date`` (snapshots)
+    and records written before the fields existed (the keys are then absent; ``meta.pulls`` fills those
+    from the Parquet statistics of their files, ``mia.warehouse.lakemeta``)."""
 
     def to_json(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "pull_id": self.pull_id,
             "source": self.source,
             "stream": self.stream,
@@ -85,6 +94,13 @@ class PullRecord:
             "same_as": self.same_as,
             "files": [f.__dict__ for f in self.files],
         }
+        if self.store_app_ref is not None:
+            out["store_app_ref"] = self.store_app_ref
+        if self.data_start is not None:
+            out["data_start"] = self.data_start.isoformat()
+        if self.data_end is not None:
+            out["data_end"] = self.data_end.isoformat()
+        return out
 
     @classmethod
     def from_json(cls, data: dict[str, Any]) -> "PullRecord":
@@ -107,6 +123,9 @@ class PullRecord:
             status=data["status"],
             same_as=data["same_as"],
             files=tuple(LakeFile(**f) for f in data["files"]),
+            store_app_ref=data.get("store_app_ref"),
+            data_start=day(data.get("data_start")),
+            data_end=day(data.get("data_end")),
         )
 
 
@@ -373,6 +392,14 @@ class LakeIndex:
     def live_pull_files(self, record: PullRecord) -> tuple[LakeFile, ...]:
         gone, rewritten = self._gone(), self.rewritten()
         return tuple(g for f in record.files if (g := self._live(f, gone, rewritten)) is not None)
+
+    def live_files_by_pull(self, records: Iterable[PullRecord]) -> dict[str, tuple[LakeFile, ...]]:
+        """``live_pull_files`` of many records, with the compaction and erasure lookups built once."""
+        gone, rewritten = self._gone(), self.rewritten()
+        return {
+            r.pull_id: tuple(g for f in r.files if (g := self._live(f, gone, rewritten)) is not None)
+            for r in records
+        }
 
     def live_compactions(self) -> tuple[CompactionRecord, ...]:
         """Live compactions; ``file`` is the erasure replacement when an erasure rewrote it."""

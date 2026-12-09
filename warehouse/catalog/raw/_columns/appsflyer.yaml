@@ -1,0 +1,85 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Raw column glossary of the AppsFlyer streams (docs/connectors/appsflyer.md): aggregate (Pull API) reports,
+# raw data reports (installs, in-app events, uninstalls, ad revenue; organic and non-organic), the SKAN
+# aggregated performance report, the conversion value schema and MIA's plan access check. Raw data columns
+# are AppsFlyer's raw data field names in snake case.
+columns:
+  ad: {description: "The attributed ad name (Ad), as AppsFlyer reports it (user text)."}
+  ad_id: {description: "The attributed ad id (Ad ID)."}
+  ad_type: {description: "The ad type (Ad Type), as the partner reported it."}
+  adset: {description: "The attributed ad set name (Adset) (user text)."}
+  adset_id: {description: "The attributed ad set id (Adset ID)."}
+  agency: {description: "The agency of the aggregate row (Agency/PMD (af_prt)), when any."}
+  app_id: {description: "The AppsFlyer app id (id + App Store id on iOS, package name on Android)."}
+  appsflyer_id: {description: "AppsFlyer's own device install id (AppsFlyer ID).", pii_class: pseudonymous_id}
+  attributed_touch_time: {description: "When the attributed click or impression happened (UTC)."}
+  attributed_touch_type: {description: "click or impression (Attributed Touch Type)."}
+  attribution_lookback: {description: "The attribution lookback window AppsFlyer applied (e.g. 7d)."}
+  bundle_id: {description: "The app's bundle id or package (Bundle ID)."}
+  campaign: {description: "The attributed campaign name (Campaign) (user text)."}
+  campaign_id: {description: "The attributed campaign id (Campaign ID)."}
+  campaign_type: {description: "The campaign type (Campaign Type), e.g. ua or retargeting."}
+  channel: {description: "The partner's channel (Channel), e.g. Facebook, Instagram."}
+  city: {description: "The device's city as AppsFlyer derived it from the IP.", pii_class: direct}
+  clicks: {description: "Clicks as AppsFlyer counts them.", additivity: sum_safe}
+  coarse_value: {description: "The SKAN 4 coarse conversion value (low, medium, high); NULL for SKAN 3."}
+  conversion_type: {description: "install, reinstall or re-attribution (Conversion Type)."}
+  cost_currency: {description: "The currency of cost_value (Cost Currency)."}
+  cost_model: {description: "The cost model of the touch (Cost Model), e.g. CPI, CPC."}
+  cost_value: {description: "The cost of the touch as the partner reported it to AppsFlyer (Cost Value), in cost_currency.", unit: cost_currency, additivity: sum_safe}
+  country: {description: "The country (ISO 3166-1 alpha-2) of the row, as AppsFlyer reports it."}
+  country_code: {description: "The device's country (Country Code), ISO 3166-1 alpha-2."}
+  currency: {description: "The currency of total_cost and total_revenue (the app's currency)."}
+  date_type: {description: "install: the SKAN report's days are install days (the date basis MIA asked for)."}
+  device_type: {description: "The device model (Device Type)."}
+  did_win: {description: "true when the postback is the winning one (SKAN 4 did-win)."}
+  event_name: {description: "The event name (Event Name), e.g. af_purchase or the app's own name (untrusted text)."}
+  event_revenue: {description: "The event's revenue in event_revenue_currency, as the app sent it (Event Revenue).", unit: event_revenue_currency, additivity: sum_safe}
+  event_revenue_currency: {description: "The currency the app sent the event revenue in (Event Revenue Currency)."}
+  event_revenue_usd: {description: "The event's revenue converted by AppsFlyer to USD (Event Revenue USD).", unit: USD, vendor_computed: true, additivity: sum_safe}
+  event_source: {description: "SDK or S2S, where the event came from (Event Source)."}
+  event_time: {description: "When the event happened (UTC, Event Time)."}
+  event_value: {description: "The event's parameters as the app sent them (Event Value), JSON text (untrusted; may hold personal data).", pii_class: direct, mcp_exposure: show}
+  fidelity_type: {description: "The SKAN fidelity type: StoreKit-rendered ad (1) or view-through (0), as reported."}
+  fine_value: {description: "The SKAN fine conversion value (0 to 63); NULL when the postback carried none."}
+  idfa: {description: "The iOS IDFA the SDK sent (only with tracking consent).", pii_class: ad_id}
+  idfv: {description: "The iOS identifier for vendor.", pii_class: ad_id}
+  impressions: {description: "Impressions as AppsFlyer counts them.", additivity: sum_safe}
+  install_time: {description: "When the app was installed (first open, UTC; Install Time)."}
+  installs: {description: "Installs as AppsFlyer attributes them.", additivity: sum_safe}
+  ip: {description: "The device's IP address (IP), when the account exports it.", pii_class: direct}
+  is_lat: {description: "Whether limit ad tracking was on (Is LAT), as exported."}
+  is_primary_attribution: {description: "Whether the row is the primary attribution (Is Primary Attribution), as exported."}
+  is_retargeting: {description: "Whether the conversion is a retargeting one (Is Retargeting), as exported."}
+  keywords: {description: "The search keywords of the touch (Keywords) (untrusted text)."}
+  language: {description: "The device language (Language)."}
+  loyal_users: {description: "Loyal users as AppsFlyer counts them (users with at least three sessions).", vendor_computed: true, additivity: sum_safe}
+  match_type: {description: "How AppsFlyer matched the install to the touch (Match Type), e.g. id_matching, probabilistic, srn."}
+  measure: {description: "The SKAN report column the row's value is (a count column of AppsFlyer's report)."}
+  media_source: {description: "The attributed media source (Media Source, pid), e.g. googleadwords_int, Facebook Ads, organic."}
+  os_version: {description: "The device OS version (OS Version)."}
+  partner: {description: "The partner (agency) of the touch (Partner)."}
+  platform: {description: "ios or android (Platform)."}
+  postal_code: {description: "The device's postal code as AppsFlyer derived it (Postal Code).", pii_class: direct}
+  postback_sequence: {description: "The SKAN 4 postback window number (0, 1, 2); NULL for SKAN 3."}
+  postback_window: {description: "The SKAN postback window the conversion value mapping applies to."}
+  redownload: {description: "true when the SKAN postback says the app was redownloaded."}
+  reengagement_window: {description: "The re-engagement window of a retargeting conversion (Reengagement Window)."}
+  region: {description: "The device's region as AppsFlyer derived it (Region)."}
+  report: {description: "The AppsFlyer report the row comes from (e.g. installs_report, geo_by_date_report)."}
+  retargeting_conversion_type: {description: "re-engagement or re-attribution (Retargeting Conversion Type)."}
+  sdk_version: {description: "The AppsFlyer SDK version (SDK Version)."}
+  sessions: {description: "Sessions as AppsFlyer counts them.", additivity: sum_safe}
+  site_id: {description: "The publisher site id of the touch (Site ID, af_siteid)."}
+  skan_version: {description: "The SKAdNetwork version of the postback."}
+  source_app_id: {description: "The SKAN source app id (the app the ad was shown in), when Apple sent it."}
+  source_identifier: {description: "The SKAN 4 source identifier (2 to 4 digits) of the postback."}
+  state: {description: "The device's state as AppsFlyer derived it (State)."}
+  store_reinstall: {description: "Whether the install is a reinstall from the store (Store Reinstall), as exported."}
+  sub_site_id: {description: "The publisher sub site id of the touch (Sub Site ID)."}
+  total_cost: {description: "Total cost in currency as AppsFlyer reports it (cost data the partners sent).", unit: currency, additivity: sum_safe}
+  total_revenue: {description: "Total revenue in currency as AppsFlyer reports it.", unit: currency, vendor_computed: true, additivity: sum_safe}
+  user_agent: {description: "The device's user agent (User Agent).", pii_class: direct}
+  value: {description: "The SKAN report value of measure, as AppsFlyer counted it.", additivity: not_additive}
+  view_type: {description: "unified: the SKAN report view MIA asked for."}
+  cv_schema.event_name: {description: "The in-app event the conversion value mapping names (untrusted text)."}

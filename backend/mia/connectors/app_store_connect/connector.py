@@ -23,9 +23,9 @@
 - **Apps** (``/v1/apps``): the team's apps (full snapshot): discovery offers each as a ``store_app``
   binding (Apple ID); the SKU links in-app purchase sales lines to their app.
 - **Price schedules and builds** (``config.py``, P7.11, owner decision KR4): full snapshots of the team's
-  in-app purchase and subscription price entries and of its builds (with the Xcode Cloud source commit when
-  the run names one) → ``hist.product_prices``, ``hist.app_builds``. Reading prices needs the App Manager
-  role.
+  in-app purchase and subscription price entries, of its subscriptions' introductory offers (P14.28) and of
+  its builds (with the Xcode Cloud source commit when the run names one) → ``hist.product_prices``,
+  ``hist.app_builds``. Reading prices needs the App Manager role.
 - **Product page metadata** (``product_pages.py``, P4.23, SP-16): full snapshots of the team's custom
   product pages and Product Page Optimization experiments with their treatments →
   ``hist.custom_product_pages``, ``hist.product_page_experiments``. Apple serves no experiment results; the
@@ -42,13 +42,14 @@
 
 import hashlib
 import json
+import logging
 import os
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from contextlib import aclosing, asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, cast
 from urllib.parse import quote, urljoin
 from zoneinfo import ZoneInfo
 
@@ -76,6 +77,7 @@ from mia.connectors.app_store_connect.config import (
     build_key,
     build_rows,
     ci_commits,
+    intro_offer_rows,
     price_key,
     price_rows,
 )
@@ -118,10 +120,14 @@ from mia.connectors.base import (
     split_window,
 )
 from mia.connectors.base.card import ConnectionCheck, DiscoveredPart
+from mia.connectors.base.plannable import ConnectionFacts, bound_part_wait
 from mia.connectors.base.scope import PullScope
+from mia.connectors.base.skips import skipped_text
 from mia.connectors.base.spec import RateLimitSpec
 from mia.lake.manifest import PullRecord
 from mia.lake.writer import LakeWriter, PullMeta
+
+log = logging.getLogger(__name__)
 
 API_VERSION: Final = "v1"
 """App Store Connect API version (T-08, docs/deprecations.yaml)."""
@@ -153,8 +159,8 @@ OPTIONAL_ROLES: Final[frozenset[str]] = frozenset({ROLE_FINANCE, ROLE_REVIEWS, R
 """Roles the connection test reports as optional (P11.60): a 403 on one at pull time stops only its stream
 (``PermissionMissing(optional=True)``), never the connection (J-09). The Sales and Reports role stays
 required."""
-SKIPPED_SHOWN: Final = 10
-"""How many skipped apps a stopped per-app stream names in its reason."""
+APP_SELECTOR: Final = "store_app"
+"""The part of the team a project binds: one app, by its Apple ID."""
 
 ENV_ISSUER: Final = "MIA_ASC_ISSUER_ID"
 ENV_KEY_ID: Final = "MIA_ASC_KEY_ID"
@@ -175,13 +181,17 @@ REVIEWS_SCHEMA: Final[pa.Schema] = schema_of(
         ("reviewer_nickname", pa.string(), True),
         ("territory", pa.string(), True),
         ("created_at", TS, True),
+        ("source_date", pa.date32(), True),
+        ("source_tz", pa.string(), True),
         ("response_id", pa.string(), True),
         ("response_body", pa.string(), True),
         ("response_last_modified_at", TS, True),
         ("response_state", pa.string(), True),
     ]
 )
-"""The raw ``customer_reviews`` pull: one row per review read (the lake adds provenance, V-02)."""
+"""The raw ``customer_reviews`` pull: one row per review read (the lake adds provenance, V-02).
+``source_date`` and ``source_tz`` (P14.27, V-03) are the day of ``createdDate`` in the offset Apple reported
+and that offset; files written before P14.27 have them NULL until the monthly full re-read."""
 APPS_SCHEMA: Final[pa.Schema] = schema_of(
     [
         ("app_id", pa.string(), False),
@@ -202,6 +212,23 @@ RAW_SCHEMAS: Final[Mapping[str, pa.Schema]] = {
     PRODUCT_PAGE_EXPERIMENTS_STREAM: PRODUCT_PAGE_EXPERIMENTS_SCHEMA,
 }
 """Every declared stream's raw schema; the warehouse stands in an empty view for a stream without pulls."""
+RAW_APP_KEYS: Final[Mapping[str, tuple[str, ...]]] = {
+    **{report.stream: ("app_id",) for report in ANALYTICS_REPORTS},
+    "sales_summary_daily": ("Apple Identifier",),
+    "finance_monthly": ("Apple Identifier",),
+    "subscription_summary_daily": ("App Apple ID",),
+    "subscription_event_daily": ("App Apple ID",),
+    "subscriber_detailed_daily": ("App Apple ID",),
+    REVIEWS_STREAM: ("app_id",),
+    APPS_STREAM: ("app_id",),
+    PRICE_SCHEDULES_STREAM: ("app_id",),
+    BUILDS_STREAM: ("app_id",),
+    CUSTOM_PRODUCT_PAGES_STREAM: ("app_id",),
+    PRODUCT_PAGE_EXPERIMENTS_STREAM: ("app_id",),
+}
+"""Where each stream's rows name their store item (P14.02): raw columns or ``fields_json`` keys, first
+non-empty wins. The raw views expose it as ``store_item_ref``; ``link.store_item_app`` maps it to its app (an
+in-app purchase's 'Apple Identifier' to its parent app) and project."""
 
 Row = dict[str, Any]
 
@@ -232,6 +259,29 @@ def _instant(obj: Mapping[str, Any], key: str, where: str) -> datetime | None:
     if moment.tzinfo is None:
         raise BadResponse(f"{where}: {key} has no time zone")
     return moment.astimezone(UTC)
+
+
+def _reported_day(obj: Mapping[str, Any], key: str, where: str) -> Row:
+    """``source_date`` and ``source_tz`` of an ISO 8601 timestamp: its day in the offset the source wrote
+    (P14.27, V-03). A whole-hour offset is named as its IANA ``Etc/GMT`` zone (inverted POSIX sign: -08:00 is
+    Etc/GMT+8, Z is UTC); any other offset keeps the reported ``+HH:MM`` text."""
+    text = _text(obj, key, where, required=True)
+    try:
+        moment = datetime.fromisoformat(str(text).replace("Z", "+00:00"))
+    except ValueError:
+        raise BadResponse(f"{where}: {key} is not an ISO 8601 timestamp") from None
+    offset = moment.utcoffset()
+    if offset is None:
+        raise BadResponse(f"{where}: {key} has no time zone")
+    minutes = int(offset.total_seconds()) // 60
+    if minutes == 0:
+        zone = "UTC"
+    elif minutes % 60 == 0:
+        zone = f"Etc/GMT{-minutes // 60:+d}"
+    else:
+        sign = "+" if minutes > 0 else "-"
+        zone = f"{sign}{abs(minutes) // 60:02d}:{abs(minutes) % 60:02d}"
+    return {"source_date": moment.date(), "source_tz": zone}
 
 
 def _resource(item: object, kind: str, where: str) -> tuple[str, Mapping[str, Any]]:
@@ -278,6 +328,7 @@ def parse_review(item: object, app_id: str, responses: Mapping[str, Mapping[str,
         "reviewer_nickname": _text(attrs, "reviewerNickname", where),
         "territory": _text(attrs, "territory", where),
         "created_at": _instant(attrs, "createdDate", where),
+        **_reported_day(attrs, "createdDate", where),
         "response_id": response_id if response else None,
         "response_body": _text(response, "responseBody", where),
         "response_last_modified_at": _instant(response, "lastModifiedDate", where),
@@ -348,14 +399,40 @@ def _json_object(body: object, where: str) -> Mapping[str, Any]:
     return decoded
 
 
-def _skipped(stream: str, skipped: Sequence[tuple[str, PermissionMissing]], total: int) -> PermissionMissing:
+class _OffersNotFound(RequestRejected):
+    """Apple answered 404 for some of an app's subscriptions' introductory offers (P14.28 check): ``rows``
+    keeps everything else the app's price read found. The snapshot is written ``complete = false`` (it misses
+    offers, so it is never published, V-02) and the stream stops with this request error, never silently."""
+
+    def __init__(self, count: int, rows: list[Row]) -> None:
+        super().__init__(f"the introductory offers of {count} subscription(s) were not found (HTTP 404)", 404)
+        self.rows = rows
+
+
+class _NothingRead(RequestRejected):
+    """No app of the team could be read and every failure is an app bound to no project (P14.04 (b), review
+    r2): the snapshot is written ``complete = false`` and the pull ends without a stop, so nothing is held
+    and the empty snapshot never reads as "every app's rows ended" in hist. Never raised."""
+
+    def __init__(self, stream: str, total: int) -> None:
+        super().__init__(
+            f"app_store_connect {stream}: no app of the team could be read ({total} app(s) bound to no "
+            "project failed); the snapshot is not published",
+            403,
+        )
+
+
+def _skipped(
+    stream: str, skipped: Sequence[tuple[str, PermissionMissing | _OffersNotFound]], total: int
+) -> PermissionMissing | RequestRejected:
     """The error a per-app stream stops with after reading every app it could: the skipped apps and the
     first reason, optional, so the stream's hold names the role the owner can grant (P11.39) and the
-    connection is never put on ``auth_error`` (P11.60)."""
-    apps = ", ".join(a for a, _ in skipped[:SKIPPED_SHOWN])
-    more = f" and {len(skipped) - SKIPPED_SHOWN} more" if len(skipped) > SKIPPED_SHOWN else ""
+    connection is never put on ``auth_error`` (P11.60). A first reason that is a 404 on introductory offers
+    stays a request error (``RequestRejected``) in the same skip text."""
     app_id, first = skipped[0]
-    text = f"{stream}: {len(skipped)} of {total} app(s) skipped ({apps}{more}); {app_id}: {first}"
+    text = skipped_text(stream, [a for a, _ in skipped], total, app_id, str(first))
+    if isinstance(first, _OffersNotFound):
+        return RequestRejected(text, first.status)
     return PermissionMissing(text, permission=first.permission, optional=True)
 
 
@@ -393,6 +470,28 @@ CAPABILITIES: Final[Sequence[Mapping[str, str]]] = (
         ),
         "evidence": "https://developer.apple.com/documentation/analytics-reports/app-download",
     },
+    {
+        "question_type": "introductory_offer_config",
+        "platform": "ios",
+        "status": "available",
+        "reason": (
+            "The daily price_schedules snapshot reads every auto-renewable subscription's introductory "
+            "offers (free trial, pay-as-you-go, pay-up-front) per territory: offer mode, duration, number of "
+            "periods, start and end date and the offer price point as Apple states them, in "
+            "hist.product_prices (offer_id set, offer_phase 0). Needs the App Manager role. P14.28."
+        ),
+        "evidence": "https://developer.apple.com/documentation/appstoreconnectapi/subscriptionintroductoryoffer",
+    },
+    {
+        "question_type": "promotional_offer_config",
+        "platform": "ios",
+        "status": "unavailable",
+        "reason": (
+            "MIA reads App Store introductory offers only; promotional offers, offer codes and win-back "
+            "offers are not pulled, so their configuration is unknown to MIA, not absent. P14.28."
+        ),
+        "evidence": "https://developer.apple.com/documentation/appstoreconnectapi/subscriptionpromotionaloffer",
+    },
 )
 """The capability entries of C-04 for ``meta.capabilities`` (SP-16, docs/connectors/app-store-connect.md)."""
 
@@ -406,6 +505,7 @@ class AppStoreConnectConnector:
     id: str = SOURCE
     API_VERSION: str = API_VERSION
     RAW_SCHEMAS: Mapping[str, pa.Schema] = RAW_SCHEMAS
+    RAW_APP_KEYS: Mapping[str, tuple[str, ...]] = RAW_APP_KEYS
     CAPABILITIES: Sequence[Mapping[str, str]] = CAPABILITIES
     personal_fields: frozenset[str] = frozenset({"subscriber_id", "reviewernickname"})
     """Recorded fixtures pseudonymise Apple's Subscriber ID column and reviewer nicknames."""
@@ -496,29 +596,69 @@ class AppStoreConnectConnector:
             ) from None
 
     async def _per_app[T](
-        self, client: HttpClient, stream: str, read: Callable[[str], Awaitable[list[T]]]
-    ) -> tuple[list[T], PermissionMissing | None]:
-        """``read`` of every app of the team (P11.60: per-app isolation, as Google Play since P11.40).
+        self,
+        client: HttpClient,
+        stream: str,
+        read: Callable[[str], Awaitable[list[T]]],
+        *,
+        apps: Sequence[str] | None = None,
+        bound: Sequence[str] | None = None,
+    ) -> tuple[list[T], PermissionMissing | RequestRejected | None]:
+        """``read`` of every app of the team, or of ``apps`` (P11.60: per-app isolation, as Google Play since
+        P11.40).
 
         An app whose read fails with an optional ``PermissionMissing`` is skipped and the other apps are
         read. Returns the results and, when an app was skipped, the error the stream stops with after its
-        caller wrote the others (``_skipped``); when every app failed, the stream stops at once."""
-        app_ids = await self._team_app_ids(client, self._tokens_for(None))
+        caller wrote the others (``_skipped``); when every app failed, the stream stops at once.
+
+        P14.04: with ``bound`` (a snapshot of the scheduler's pull: the apps bound to a project), an app bound
+        to no project whose read fails is left out and named once in the log; the snapshot stays complete and
+        the stream is never held for it.
+
+        P14.28 check: an app whose price read met a 404 on some introductory offers (``_OffersNotFound``)
+        keeps its other rows and stops the stream like a skipped app (the snapshot is incomplete). Review r1:
+        an unbound app's 404 keeps its rows too and is only left out; failures of unbound apps alone (also
+        with nothing bound) never stop the stream. Review r2: when no app could be read at all, the returned
+        ``_NothingRead`` makes the caller write the snapshot incomplete without a stop."""
+        app_ids = list(apps) if apps is not None else await self._team_app_ids(client, self._tokens_for(None))
+        mine = None if bound is None else set(bound)
         out: list[T] = []
-        skipped: list[tuple[str, PermissionMissing]] = []
+        skipped: list[tuple[str, PermissionMissing | _OffersNotFound]] = []
+        left_out: list[tuple[str, PermissionMissing | _OffersNotFound]] = []
+        partial = 0
         for app_id in app_ids:
             try:
                 out += await read(app_id)
             except PermissionMissing as exc:
                 if not exc.optional:
                     raise
-                skipped.append((app_id, exc))
+                (left_out if mine is not None and app_id not in mine else skipped).append((app_id, exc))
+            except _OffersNotFound as exc:
+                # the price rows read before the 404 are kept: dropping them from a complete snapshot would
+                # end and re-open the app's prices in hist (review r1); a bound app also stops the stream
+                out += cast("list[T]", exc.rows)
+                if mine is not None and app_id not in mine:
+                    left_out.append((app_id, exc))
+                else:
+                    skipped.append((app_id, exc))
+                    partial += 1
+        if skipped and len(skipped) - partial + len(left_out) == len(app_ids):
+            # every app failed and a bound app is among them; failures of unbound apps alone never hold the
+            # stream, also with nothing bound (P14.04 (b), review r1)
+            raise _skipped(stream, skipped + left_out, len(app_ids))
+        if left_out:
+            log.warning(
+                "app_store_connect %s: %d app(s) bound to no project left out, their read failed: %s",
+                stream, len(left_out), ", ".join(a for a, _ in left_out),
+            )  # fmt: skip
+        unread = [a for a, e in left_out if not isinstance(e, _OffersNotFound)]
+        if not skipped and app_ids and len(unread) == len(app_ids):
+            # review r2: no app could be read, so the snapshot is not the team; it is written incomplete
+            # (never published, hist keeps the last good versions) and never held (P14.04 (b))
+            return out, _NothingRead(stream, len(app_ids))
         if not skipped:
             return out, None
-        error = _skipped(stream, skipped, len(app_ids))
-        if len(skipped) == len(app_ids):
-            raise error
-        return out, error
+        return out, _skipped(stream, skipped, len(app_ids) - len(left_out))
 
     # --- report files ----------------------------------------------------------------------------------
 
@@ -711,8 +851,9 @@ class AppStoreConnectConnector:
         """The reviews newer than ``last_seen_id`` as one pull (written only after the last page read)."""
         rows = await self.reviews(client, self._tokens_for(None), app_id, last_seen_id)
         meta = PullMeta(
-            source=SOURCE, stream=REVIEWS_STREAM, account_id=self._vendor(), api_version=API_VERSION
-        )
+            source=SOURCE, stream=REVIEWS_STREAM, account_id=self._vendor(), api_version=API_VERSION,
+            store_app_ref=app_id,
+        )  # fmt: skip
         ordered = sorted(rows, key=lambda r: str(r["review_id"]))
         batch = pa.RecordBatch.from_pylist(ordered, schema=REVIEWS_SCHEMA)
         record = writer.write_pull(meta, REVIEWS_SCHEMA, [batch] if ordered else [])
@@ -876,6 +1017,7 @@ class AppStoreConnectConnector:
                     window_end=max(days) if days else None,
                     source_revision=instance.processing_date.isoformat(),
                     api_version=API_VERSION,
+                    store_app_ref=app_id,
                 )
                 records.append(
                     writer.write_pull(meta, ANALYTICS_SCHEMA, [to_analytics_batch(rows)] if rows else [])
@@ -943,6 +1085,28 @@ class AppStoreConnectConnector:
                     page, app_id=app_id, product_id=product, product_kind=AUTO_RENEWABLE,
                     price_type="subscriptionPrices", point_relationship="subscriptionPricePoint", manual=None,
                 )  # fmt: skip
+        offer_params = {
+            "limit": str(PAGE_LIMIT),
+            "include": "territory,subscriptionPricePoint",
+            "fields[subscriptionPricePoints]": "customerPrice,proceeds",
+            "fields[territories]": "currency",
+        }
+        not_found = 0
+        for sub_id, product in sorted(set(subscriptions)):
+            # introductory offers (P14.28): free trials, pay-as-you-go and pay-up-front, one call a day each
+            path = f"/subscriptions/{quote(sub_id, safe='')}/introductoryOffers"
+            offers: list[Row] = []
+            try:
+                async for page in self._pages(client, tokens, path, offer_params, ROLE_APP_MANAGER):
+                    offers += intro_offer_rows(page, app_id=app_id, product_id=product)
+            except RequestRejected as exc:
+                if exc.status != 404:
+                    raise
+                not_found += 1  # the other subscriptions are still read; the stream stops after the app
+                continue
+            rows += offers
+        if not_found:
+            raise _OffersNotFound(not_found, rows)
         return rows
 
     async def _xcode_cloud_commits(
@@ -992,22 +1156,29 @@ class AppStoreConnectConnector:
         versions of every other app (P4 review r1)."""
         return [str(app["app_id"]) for app in await self.apps(client, tokens)]
 
-    async def pull_price_schedules_to_lake(self, client: HttpClient, writer: LakeWriter) -> PullRecord:
+    async def pull_price_schedules_to_lake(
+        self, client: HttpClient, writer: LakeWriter, *, bound: Sequence[str] | None = None
+    ) -> PullRecord:
         """The price entries of every app of the team as one full-snapshot pull, written
         only after the last page read (V-02); an unchanged snapshot writes nothing (V-08). Only the writer
         process calls this (T-01)."""
         tokens = self._tokens_for(None)
         rows, skipped = await self._per_app(
-            client, PRICE_SCHEDULES_STREAM, lambda app_id: self.price_schedules(client, tokens, app_id)
+            client,
+            PRICE_SCHEDULES_STREAM,
+            lambda app_id: self.price_schedules(client, tokens, app_id),
+            bound=bound,
         )
         return self._write_snapshot(writer, PRICE_SCHEDULES_STREAM, PRICE_SCHEDULES_SCHEMA,
                                     sorted(rows, key=price_key), skipped)  # fmt: skip
 
-    async def pull_builds_to_lake(self, client: HttpClient, writer: LakeWriter) -> PullRecord:
+    async def pull_builds_to_lake(
+        self, client: HttpClient, writer: LakeWriter, *, bound: Sequence[str] | None = None
+    ) -> PullRecord:
         """The builds of every app of the team as one full-snapshot pull (V-02, V-08)."""
         tokens = self._tokens_for(None)
         rows, skipped = await self._per_app(
-            client, BUILDS_STREAM, lambda app_id: self.builds(client, tokens, app_id)
+            client, BUILDS_STREAM, lambda app_id: self.builds(client, tokens, app_id), bound=bound
         )
         return self._write_snapshot(
             writer, BUILDS_STREAM, BUILDS_SCHEMA, sorted(rows, key=build_key), skipped
@@ -1043,26 +1214,28 @@ class AppStoreConnectConnector:
             rows += experiment_rows(page, app_id)
         return rows
 
-    async def pull_custom_product_pages_to_lake(self, client: HttpClient, writer: LakeWriter) -> PullRecord:
+    async def pull_custom_product_pages_to_lake(
+        self, client: HttpClient, writer: LakeWriter, *, bound: Sequence[str] | None = None
+    ) -> PullRecord:
         """The custom product pages of every app of the team as one full-snapshot pull
         (V-02, V-08). Only the writer process calls this (T-01)."""
         tokens = self._tokens_for(None)
         rows, skipped = await self._per_app(
             client, CUSTOM_PRODUCT_PAGES_STREAM,
-            lambda app_id: self.custom_product_pages(client, tokens, app_id),
+            lambda app_id: self.custom_product_pages(client, tokens, app_id), bound=bound,
         )  # fmt: skip
         return self._write_snapshot(writer, CUSTOM_PRODUCT_PAGES_STREAM, CUSTOM_PRODUCT_PAGES_SCHEMA,
                                     sorted(rows, key=page_key), skipped)  # fmt: skip
 
     async def pull_product_page_experiments_to_lake(
-        self, client: HttpClient, writer: LakeWriter
+        self, client: HttpClient, writer: LakeWriter, *, bound: Sequence[str] | None = None
     ) -> PullRecord:
         """The product page experiments of every app of the team as one full-snapshot
         pull (V-02, V-08). Only the writer process calls this (T-01)."""
         tokens = self._tokens_for(None)
         rows, skipped = await self._per_app(
             client, PRODUCT_PAGE_EXPERIMENTS_STREAM,
-            lambda app_id: self.product_page_experiments(client, tokens, app_id),
+            lambda app_id: self.product_page_experiments(client, tokens, app_id), bound=bound,
         )  # fmt: skip
         return self._write_snapshot(writer, PRODUCT_PAGE_EXPERIMENTS_STREAM, PRODUCT_PAGE_EXPERIMENTS_SCHEMA,
                                     sorted(rows, key=experiment_key), skipped)  # fmt: skip
@@ -1073,7 +1246,7 @@ class AppStoreConnectConnector:
         stream: str,
         schema: pa.Schema,
         rows: list[Row],
-        skipped: PermissionMissing | None = None,
+        skipped: PermissionMissing | RequestRejected | None = None,
     ) -> PullRecord:
         """One full snapshot of the team. A snapshot that skipped an app (``skipped``, P11.60) is written
         ``complete = false``: kept in the lake but never published, because the app's absence would read as
@@ -1084,11 +1257,21 @@ class AppStoreConnectConnector:
         )  # fmt: skip
         batches = [pa.RecordBatch.from_pylist(rows, schema=schema)] if rows else []
         record = writer.write_pull(meta, schema, batches)
-        if skipped is not None:
+        if isinstance(skipped, _NothingRead):
+            log.warning("%s", skipped, extra={"stream": stream, "snapshot_unpublished": True})
+        elif skipped is not None:
             raise skipped
         return record
 
     # --- the app's scheduler (P11.14) --------------------------------------------------------------------
+
+    part_streams: frozenset[str] = frozenset({*(r.stream for r in ANALYTICS_REPORTS), REVIEWS_STREAM})
+    """P14.04: the per-app streams the scheduler's pulls read only for the apps bound to a project through
+    this connection; with none bound they are not planned (``plannable``)."""
+
+    def plannable(self, stream: str, connection: ConnectionFacts) -> str | None:
+        """Why ``stream`` is not scheduled for ``connection`` (P11.52, P14.04), or ``None`` when it is."""
+        return bound_part_wait(self.part_streams, APP_SELECTOR, "app", stream, connection)
 
     gap_streams: frozenset[str] = frozenset(k.stream for k in SALES_REPORTS)
     """The day streams the daily gap scan checks: each daily report file is a pull of exactly its day."""
@@ -1110,13 +1293,14 @@ class AppStoreConnectConnector:
         """The scheduler's pull of one declared stream of the team (the credential's vendor number).
 
         The Sales and Trends reports read ``[start, end]`` day by day and the financial report its fiscal
-        months; the Analytics Reports, reviews and the snapshots read every app of the team (an analytics
-        instance or review read again writes no new file, V-08). Only the writer process calls this (T-01).
+        months; the Analytics Reports and reviews read the apps ``scope`` binds (P14.04; nothing with none
+        bound, every app of the team without ``scope``) and the snapshots read every app of the team, where an
+        app bound to no project that fails is left out (``_per_app``). An analytics instance or review read
+        again writes no new file (V-08). Only the writer process calls this (T-01).
         """
         sales = {k.stream: k for k in SALES_REPORTS}
         analytics = {r.stream: r for r in ANALYTICS_REPORTS}
         snapshots = {
-            APPS_STREAM: self.pull_apps_to_lake,
             PRICE_SCHEDULES_STREAM: self.pull_price_schedules_to_lake,
             BUILDS_STREAM: self.pull_builds_to_lake,
             CUSTOM_PRODUCT_PAGES_STREAM: self.pull_custom_product_pages_to_lake,
@@ -1126,24 +1310,49 @@ class AppStoreConnectConnector:
             return await self.pull_reports_to_lake(client, writer, start, end, (sales[stream],))
         if stream == FINANCE.stream:
             return await self.pull_finance_to_lake(client, writer, start, end)
+        bound = scope.bound(APP_SELECTOR) if scope is not None else None
+        if stream == APPS_STREAM:
+            return [await self.pull_apps_to_lake(client, writer)]
         if stream in snapshots:
-            return [await snapshots[stream](client, writer)]
+            return [await snapshots[stream](client, writer, bound=bound)]
         if stream not in analytics and stream != REVIEWS_STREAM:
             raise KeyError(f"{SOURCE} has no stream {stream!r}")
+        if bound is not None and not bound:
+            return []  # P14.04: nothing bound, no app of the team is read (``plannable`` waits)
+        apps = sorted(set(bound)) if bound is not None else None
         if stream == REVIEWS_STREAM:
             # P11.60: one app's optional 403 (Customer Support role) skips only that app
             async def reviews(app_id: str) -> list[PullRecord]:
                 return [(await self.pull_reviews_to_lake(client, writer, app_id)).record]
 
-            records, skipped = await self._per_app(client, stream, reviews)
+            records, skipped = await self._per_app(client, stream, reviews, apps=apps)
             if skipped is not None:
                 raise skipped
             return records
         records = []
-        for app_id in await self._team_app_ids(client, self._tokens_for(None)):
-            records += (
-                await self.pull_analytics_to_lake(client, writer, app_id, (analytics[stream],))
-            ).records
+        app_ids = apps if apps is not None else await self._team_app_ids(client, self._tokens_for(None))
+        failed: list[tuple[str, PermissionMissing | RequestRejected]] = []
+        for app_id in app_ids:
+            # review r1/r2: one bound app's failure (a stale binding of an app moved off the team, a role it
+            # lacks) never stops the other bound apps' analytics
+            try:
+                records += (
+                    await self.pull_analytics_to_lake(client, writer, app_id, (analytics[stream],))
+                ).records
+            except (PermissionMissing, RequestRejected) as exc:
+                failed.append((app_id, exc))
+        if failed and len(failed) == len(app_ids):
+            raise failed[0][1]  # nothing readable: the error itself (a key-wide role or credential problem)
+        if failed:
+            # review r2: such a failure is permanent, so a stop would hold the stream (P11.39) and leave the
+            # readable apps' analytics stale from the next night on. The job ends normally; the unreadable
+            # apps are named in one structured warning (app ids and the reason only, S-01).
+            first_app, first = failed[0]
+            unread = tuple(a for a, _ in failed)
+            log.warning(
+                "%s", skipped_text(stream, unread, len(app_ids), first_app, str(first)),
+                extra={"stream": stream, "skipped_apps": unread},
+            )  # fmt: skip
         return records
 
     # --- source card ----------------------------------------------------------------------------------
@@ -1154,7 +1363,7 @@ class AppStoreConnectConnector:
         self._vendor(credential)
         return [
             DiscoveredPart(
-                selector_type="store_app",
+                selector_type=APP_SELECTOR,
                 selector_value=str(app["app_id"]),
                 label=f"{app['name'] or app['app_id']} ({app['bundle_id'] or 'no bundle ID'})",
             )

@@ -13,14 +13,22 @@ restatement_window: >-
 join_recipes:
   - "core.ad_change_events.campaign_id = core.ad_campaigns.campaign_id AND core.ad_change_events.platform = core.ad_campaigns.platform"
   - "core.ad_change_events.platform = core.ad_perf_campaign_country_daily.platform AND core.ad_change_events.campaign_id = core.ad_perf_campaign_country_daily.campaign_id"
+  - "core.ad_change_events.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)"
 pitfalls:
-  - Google keeps change_event for 30 days and leaves out Google Ads Editor changes; a day MIA could not pull before then is a permanent gap (meta.gaps).
-  - Changes of campaigns that are not App campaigns are left out; account-level changes (an asset, campaign_id NULL) are kept and have no project_id.
-  - old_value and new_value are Google's values as text (micros stay micros, e.g. amount_micros 75500000 is 75.5 in the account currency); names in them are untrusted free text (S-08).
-  - Meta names no changed field; field is Meta's event_type (e.g. update_ad_set_bid_amount) and old_value/new_value come from its extra_data (budgets and bids in the currency's smallest unit, e.g. 5000 is 50.00 USD).
-  - Meta gives an activity no id; change_event_id is a hash of the activity as Meta returned it.
-  - Apple Ads old_value and new_value are Apple's values as text, amounts as Apple's JSON object (e.g. {"amount":"50","currency":"USD"}); actor_type automation is Apple's SYSTEM source.
-  - A change MIA applied through the approved flow shows as actor_type api; the action log tells MIA's own changes apart.
+  - text: Google keeps change_event for 30 days and leaves out Google Ads Editor changes; a day MIA could not pull before then is a permanent gap (the sync_status gaps).
+    always: true
+  - text: Changes of campaigns that are not App campaigns are left out; account-level changes (an asset, campaign_id NULL) are kept and have no project_id.
+    always: true
+  - text: old_value and new_value are Google's values as text (micros stay micros, e.g. amount_micros 75500000 is 75.5 in the account currency); names in them are untrusted free text (S-08).
+    columns: [old_value, new_value]
+  - text: Meta names no changed field; field is Meta's event_type (e.g. update_ad_set_bid_amount) and old_value/new_value come from its extra_data (budgets and bids in the currency's smallest unit, e.g. 5000 is 50.00 USD).
+    columns: [field, old_value, new_value]
+  - text: Meta gives an activity no id; change_event_id is a hash of the activity as Meta returned it.
+    columns: [change_event_id]
+  - text: Apple Ads old_value and new_value are Apple's values as text, amounts as Apple's JSON object (e.g. {"amount":"50","currency":"USD"}); actor_type automation is Apple's SYSTEM source.
+    columns: [actor_type, old_value, new_value]
+  - text: A change MIA applied through the approved flow shows as actor_type api; the action log tells MIA's own changes apart.
+    columns: [actor_type, actor]
 columns:
   - {name: platform, description: "Connector id of the ad network: google_ads, meta_ads or apple_ads."}
   - {name: account_id, description: "The ad account (Google Ads customer ID or Meta ad account ID, digits only)."}
@@ -41,4 +49,4 @@ columns:
   - {name: new_value, source_field: change_event.new_resource, description: "The field's value after the change as text (JSON for a non-string value); NULL when it has none."}
   - {name: project_id, description: "The campaign's project from link.campaign_app; NULL when unassigned or account-level."}
   - {name: pulled_at, description: When MIA pulled the row (UTC).}
-  - {name: pull_id, description: The pull the row came from.}
+  - {name: pull_id, description: "The newest complete pull that delivered this row (meta.pulls.pull_id). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as."}

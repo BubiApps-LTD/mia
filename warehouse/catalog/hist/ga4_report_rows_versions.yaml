@@ -30,27 +30,50 @@ join_recipes:
   = core.ga4_report_rows.metric
 - 'The state at instant T: hist.ga4_report_rows_versions.valid_from <= T AND hist.ga4_report_rows_versions.valid_to
   > T'
+- "hist.ga4_report_rows_versions.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)"
 pitfalls:
-- Every pull of a unit is here; never add versions of one key to each other, pick one instant or one pull_id.
-- Filter by report_def_id first; the same metric (activeUsers, newUsers) appears in several reports with different
-  dimensions and must never be added across reports.
-- User counts (activeUsers, newUsers, cohortActiveUsers) are GA4's de-duplicated counts; they are not additive across
-  days, dimension values or reports.
-- A row with thresholded = true may miss users GA4 withheld for privacy; sampled = true means GA4 read only samples_read_count
-  of sampling_space_size events; other_row_loss = true means GA4 folded rows into an (other) row (other_row = true).
-- Days are the GA4 property's time zone (source_tz), not UTC.
-- totalRevenue and totalAdRevenue are in the property's currency (currency); MIA converts nothing.
-- 'cohort_daily rows: source_date is the cohort''s first-session day and cohort_nth_day the day offset (0 = that
-  day); other reports have cohort_nth_day NULL.'
-- Dimension values such as campaign names and event names are untrusted free text (S-08).
-- 'Agent reports (report_def_id agent_*): each answer covers range_start..range_end; filter by report_def_id and
-  the range. A row without a date dimension (every funnel row) is the whole range''s aggregate and carries the range''s
-  last day as source_date. The same definition over different ranges gives different answers that must not be added.
-  agent_* definitions are not in meta.ga4_report_defs; source_query_ga4 lists the saved ones.'
-- Funnel rows (agent funnels) carry GA4's funnelStepName (and the breakdown) in dimensions and its funnel metrics
-  (activeUsers, funnelStepCompletionRate, funnelStepAbandonments, funnelStepAbandonmentRate), from the v1alpha runFunnelReport.
-- A version with NULL valid_from never was in core.
-- The rows with valid_to = infinity are exactly core.ga4_report_rows.
+- text: Every pull of a unit is here; never add versions of one key to each other, pick one instant or one pull_id.
+  always: true
+- columns: [report_def_id, metric]
+  text: Filter by report_def_id first; the same metric (activeUsers, newUsers) appears in several reports with different
+    dimensions and must never be added across reports.
+- columns: [value, metric]
+  text: User counts (activeUsers, totalUsers, newUsers, cohortActiveUsers) are GA4's de-duplicated counts; they are not additive across
+    days, dimension values or reports.
+- columns: [metric, value]
+  text: "activeUsers counts only users GA4 counts as active (an engaged session, first_open/first_visit, user_engagement or engagement_time_msec; GA4 metric definitions, developers.google.com/analytics/devguides/reporting/data/v1/api-schema). An event logged without engagement (server-side, background, Measurement Protocol, e.g. purchase) shows activeUsers 0 although users sent it; totalUsers counts every user who logged the event. For users who sent an event per day read metric = 'totalUsers' of events_daily, or ask GA4 for totalUsers with source_query_ga4."
+- columns: [report_def_id, metric, source_date]
+  text: "events_daily asks for totalUsers since P14.25; a day last pulled before that has no totalUsers row (only eventCount and activeUsers) until a pull reads that day again: every pull re-reads the last 14 days, older days stay without one. MIA estimates no missing totalUsers from activeUsers or eventCount."
+- columns: [dimensions, metric]
+  text: "Funnel rows with a breakdown include GA4's RESERVED_TOTAL rows (the breakdown value RESERVED_TOTAL), which already sum the breakdown values of that step; never add them to the other rows."
+- columns: [metric, metric_type]
+  text: "GA4 types every funnel metric TYPE_INTEGER, the rates (funnelStepCompletionRate, funnelStepAbandonmentRate) too; read metric_type as reported, not as the value's kind."
+- columns: [thresholded, sampled, samples_read_count, sampling_space_size, other_row_loss, other_row]
+  text: A row with thresholded = true may miss users GA4 withheld for privacy; sampled = true means GA4 read only samples_read_count
+    of sampling_space_size events; other_row_loss = true means GA4 folded rows into an (other) row (other_row = true).
+- columns: [source_date, source_tz]
+  text: Days are the GA4 property's time zone (source_tz), not UTC.
+- columns: [source_tz]
+  text: "source_tz is the IANA name the source states; Etc/GMT+N and Etc/GMT-N zones have the inverted POSIX sign (Etc/GMT-3 is UTC+03:00)."
+- columns: [currency]
+  text: totalRevenue and totalAdRevenue are in the property's currency (currency); MIA converts nothing.
+- columns: [cohort_nth_day]
+  text: 'cohort_daily rows: source_date is the cohort''s first-session day and cohort_nth_day the day offset (0 = that
+    day); other reports have cohort_nth_day NULL.'
+- columns: [dimensions]
+  text: Dimension values such as campaign names and event names are untrusted free text (S-08).
+- columns: [report_def_id, range_start, range_end]
+  text: 'Agent reports (report_def_id agent_*): each answer covers range_start..range_end; filter by report_def_id and
+    the range. A row without a date dimension (every funnel row) is the whole range''s aggregate and carries the range''s
+    last day as source_date. The same definition over different ranges gives different answers that must not be added.
+    agent_* definitions are not in meta.ga4_report_defs; source_query_ga4 lists the saved ones.'
+- columns: [dimensions, metric]
+  text: Funnel rows (agent funnels) carry GA4's funnelStepName (and the breakdown) in dimensions and its funnel metrics
+    (activeUsers, funnelStepCompletionRate, funnelStepAbandonments, funnelStepAbandonmentRate), from the v1alpha runFunnelReport.
+- text: A version with NULL valid_from never was in core.
+  columns: [valid_from]
+- text: The rows with valid_to = infinity are exactly core.ga4_report_rows.
+  columns: [valid_to]
 restatement_window: 'The last 14 days (cohort_daily: 44 days, 30 cohort days plus 14) are read again on every pull;
   the newest pull of a property day replaces it in full. GA4 processes data for 24-48 hours, some arrives up to
   7 days late and key event attribution changes for up to 12 days. Agent reports are read when an agent runs them
@@ -73,7 +96,8 @@ columns:
     for an agent row without a date dimension the range's last day.
 - name: source_tz
   source_field: metadata.timeZone
-  description: The property's IANA time zone GA4 reported with the answer.
+  description: The property's IANA time zone GA4 reported with the answer (metadata.timeZone, verbatim); Etc/GMT-3
+    is UTC+03:00 (inverted POSIX sign).
 - name: cohort_nth_day
   source_field: cohortNthDay
   description: Day offset from the cohort's first-session day (0..30); NULL outside cohort_daily.
@@ -122,8 +146,7 @@ columns:
 - name: pulled_at
   description: When MIA pulled this version (UTC).
 - name: pull_id
-  description: The pull this version came from (an unchanged re-pull is its own version with the rows of the pull
-    it repeats).
+  description: "The pull this version came from (an unchanged re-pull is its own version with the rows of the pull it repeats). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as."
 - name: valid_from
   description: 'When this version became the one core shows (UTC): the pulled_at at which it won its unit; NULL
     for a version that never was in core (a stale out-of-order download or a copy core does not keep).'

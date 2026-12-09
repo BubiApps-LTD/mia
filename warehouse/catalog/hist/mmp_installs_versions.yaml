@@ -26,24 +26,34 @@ join_recipes:
   AND hist.mmp_installs_versions.conversion_type = core.mmp_installs.conversion_type
 - 'The state at instant T: hist.mmp_installs_versions.valid_from <= T AND hist.mmp_installs_versions.valid_to >
   T'
+- "hist.mmp_installs_versions.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)"
 pitfalls:
-- Every pull of a unit is here; never add versions of one key to each other, pick one instant or one pull_id.
-- Adjust rows (mmp adjust) exist only when the user points Adjust's cloud storage upload at their bucket; their
-  columns are what the CSV definition carries (missing placeholders are NULL). They have adid instead of appsflyer_id
-  and no campaign_id, adset_id or ad_id.
-- Only apps whose AppsFlyer package includes raw data have rows; meta.capabilities (basis plan_detection) tells
-  whether the table can answer.
-- The attribution is AppsFlyer's claim; ad networks claim the same installs in their own tables (no arbitration,
-  V-07).
-- conversion_type separates installs, reinstalls and re-attributions; is_primary_attribution is false while another
-  touch's re-engagement window is open.
-- 'Meta-attributed rows (media_source Facebook Ads) have no campaign columns: Meta''s AMM terms restrict them (meta_amm_fields,
-  hidden).'
-- appsflyer_id and customer_user_id are pseudonymous IDs; the device IDs are hashed for agents.
-- A version with NULL valid_from never was in core.
-- The rows with valid_to = infinity are exactly core.mmp_installs.
+- text: Every pull of a unit is here; never add versions of one key to each other, pick one instant or one pull_id.
+  always: true
+- text: Adjust rows (mmp adjust) exist only when the user points Adjust's cloud storage upload at their bucket; their
+    columns are what the CSV definition carries (missing placeholders are NULL). They have adid instead of appsflyer_id
+    and no campaign_id, adset_id or ad_id.
+  always: true
+- text: Only apps whose AppsFlyer package includes raw data have rows; meta.capabilities (basis plan_detection) tells
+    whether the table can answer.
+  always: true
+- text: The attribution is AppsFlyer's claim; ad networks claim the same installs in their own tables (no arbitration,
+    V-07).
+  always: true
+- text: conversion_type separates installs, reinstalls and re-attributions; is_primary_attribution is false while another
+    touch's re-engagement window is open.
+  always: true
+- text: 'Meta-attributed rows (media_source Facebook Ads) have no campaign columns: Meta''s AMM terms restrict them (meta_amm_fields,
+    hidden).'
+  columns: [media_source, campaign, campaign_id, adset, adset_id, ad, ad_id, meta_amm_fields]
+- text: appsflyer_id and customer_user_id are pseudonymous IDs; the device IDs are hashed for agents.
+  columns: [appsflyer_id, customer_user_id, advertising_id, idfa, idfv, android_id]
+- text: A version with NULL valid_from never was in core.
+  columns: [valid_from]
+- text: The rows with valid_to = infinity are exactly core.mmp_installs.
+  columns: [valid_to]
 restatement_window: 'A raw day is read on the day after and once more the day after that; the newest pull of an
-  app day replaces it in full. AppsFlyer serves installs for 60 of the last 90 days: a missing day is in meta.gaps.
+  app day replaces it in full. AppsFlyer serves installs for 60 of the last 90 days: a missing day is in the sync_status gaps.
   Adjust uploads every hour; each file is read once (a re-written file again, only its newest copy counts).'
 columns:
 - name: mmp
@@ -175,8 +185,7 @@ columns:
 - name: pulled_at
   description: When MIA pulled this version (UTC).
 - name: pull_id
-  description: The pull this version came from (an unchanged re-pull is its own version with the rows of the pull
-    it repeats).
+  description: "The pull this version came from (an unchanged re-pull is its own version with the rows of the pull it repeats). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as."
 - name: valid_from
   description: 'When this version became the one core shows (UTC): the pulled_at at which it won its unit; NULL
     for a version that never was in core (a stale out-of-order download or a copy core does not keep).'

@@ -3,8 +3,9 @@
 """Token budget and paging of query results (U-03, docs/mcp/sandbox.md, Limits).
 
 - ``render(result, budget)`` turns a result into one page: the short provenance first (truncation never
-  drops it), then a compact CSV table, then the paging note and the caveat footer. The page fits about
-  8,000 tokens by default and at most about 20,000 even when more is asked for; tokens are counted
+  drops it), the untrusted marker and the result's warnings (a sum over a not_additive column, P14.22), then
+  a compact CSV table, then the paging note, the statement's own LIMIT note and the caveat footer. The page
+  fits about 8,000 tokens by default and at most about 20,000 even when more is asked for; tokens are counted
   conservatively as one per three UTF-8 bytes. Rows that do not fit are paged with a ``query_id`` and a
   "filter or aggregate in SQL" warning. ``Page.structured`` holds the same page for ``structuredContent``
   (the text is not repeated as JSON).
@@ -30,7 +31,7 @@ from decimal import Decimal
 from typing import Final, Protocol
 from uuid import UUID
 
-from mia.mcp.provenance import Provenance
+from mia.mcp.provenance import SHORT_TABLES, Provenance
 from mia.mcp.sandbox.compiler import Scope
 from mia.mcp.tokens import MiaAccessToken
 from mia.mcp.untrusted import escape, marker_line, page_mark, text_columns
@@ -43,8 +44,14 @@ CELL_CHARS: Final = 200
 """A cell longer than this is cut and marked with ``...`` (text and structured form alike)."""
 WARNING: Final = "more rows: call sql_page with this query_id, or filter/aggregate in SQL"
 SOURCE_LIMIT_NOTE: Final = "the query returned more rows than the worker keeps; filter/aggregate in SQL"
+OWN_LIMIT_NOTE: Final = "the statement's own LIMIT {n} was reached; more rows may match"
+"""A result of exactly the outermost LIMIT's rows may be cut by it (P14.22); ``complete`` keeps its paging
+meaning (every row of the result was served)."""
 _QID_BYTES: Final = 16
 _TAIL_RESERVE: Final = 200  # bytes for the rows line, warning and query_id line
+_ROW_RESERVE: Final = 400
+"""Bytes an oversized footer always leaves for the column header and at least one row while rows remain
+(P14.25): without them a long caveat footer took the whole page, no row was shown and paging never ended."""
 
 
 def tokens(text: str) -> int:
@@ -85,6 +92,10 @@ class QueryResult:
     provenance: str
     detail: Provenance | None = None
     source_truncated: bool = False  # the worker stopped at its row cap
+    warnings: tuple[str, ...] = ()
+    """Documentation the query's use of a column calls for, e.g. a sum over a not_additive column (P14.22)."""
+    outer_limit: int | None = None
+    """The literal LIMIT of the statement's outermost query (``Compiled.outer_limit``)."""
 
     @classmethod
     def of(
@@ -94,8 +105,18 @@ class QueryResult:
         provenance: Provenance,
         *,
         source_truncated: bool = False,
+        warnings: Sequence[str] = (),
+        outer_limit: int | None = None,
     ) -> "QueryResult":
-        return cls(tuple(columns), rows, provenance.short(), provenance, source_truncated)
+        return cls(
+            tuple(columns),
+            rows,
+            provenance.short(),
+            provenance,
+            source_truncated,
+            tuple(warnings),
+            outer_limit,
+        )
 
 
 @dataclass(frozen=True)
@@ -160,6 +181,38 @@ def _clip(line: str, max_bytes: int) -> str:
     return raw[:keep].decode("utf-8", errors="ignore") + "...\n"
 
 
+TRUNCATED_NOTE: Final = (
+    "caveat footer truncated: {n} of {total} caveats not shown here; the full list is in structuredContent "
+    "(provenance.caveats) and catalog_describe {tables}"
+)
+"""The line that ends a clipped caveat footer (P14.25 check): the agent always learns caveats are missing."""
+
+
+def _fit_footer(footer: str, max_bytes: int, detail: Provenance) -> str:
+    """The caveat footer cut to whole lines within ``max_bytes``, ended by ``TRUNCATED_NOTE``.
+
+    A caveat line is never cut mid-text; the note counts the caveats the kept lines do not quote and names
+    where the full list is (``structuredContent`` always carries every caveat, U-03)."""
+    total = len(detail.caveats)
+    tables = ", ".join(t.table for t in detail.tables[:SHORT_TABLES]) or "<table>"
+    lines = footer.splitlines(keepends=True)
+    kept: list[str] = []
+    used = 0
+    while True:
+        quoted = sum(1 for line in kept if line.startswith("- ") and not line.startswith("- +"))
+        note = TRUNCATED_NOTE.format(n=total - quoted, total=total, tables=tables) + "\n"
+        nxt = lines[len(kept)] if len(kept) < len(lines) else None
+        if nxt is None or used + len(nxt.encode("utf-8")) + len(note.encode("utf-8")) > max_bytes:
+            break
+        kept.append(nxt)
+        used += len(nxt.encode("utf-8"))
+    while kept and kept[-1].rstrip("\n").endswith(":") and not kept[-1].startswith("- "):
+        kept.pop()  # never end on a heading with no caveat under it
+    quoted = sum(1 for line in kept if line.startswith("- ") and not line.startswith("- +"))
+    note = TRUNCATED_NOTE.format(n=total - quoted, total=total, tables=tables) + "\n"
+    return _clip("".join(kept) + note, max_bytes)
+
+
 def render(
     result: Renderable, budget: int | None = None, *, offset: int = 0, query_id: str | None = None
 ) -> Page:
@@ -174,15 +227,24 @@ def render(
         raise ValueError("offset outside the result")
     detail: Provenance | None = getattr(result, "detail", None)
     source_truncated = bool(getattr(result, "source_truncated", False))
+    warnings = [str(w) for w in getattr(result, "warnings", ())]
+    outer_limit = getattr(result, "outer_limit", None)
+    limit_reached = (
+        outer_limit if outer_limit is not None and outer_limit > 0 and total == outer_limit else None
+    )
 
     untrusted = [result.columns[i] for i in text_columns(len(result.columns), rows)]
-    head = result.provenance + "\n" + marker_line(untrusted)
+    head = result.provenance + "\n" + marker_line(untrusted) + "".join(f"{escape(w)}\n" for w in warnings)
     footer = detail.footer() if detail is not None else ""
     note = SOURCE_LIMIT_NOTE + "\n" if source_truncated else ""
-    fixed = len((head + footer + note).encode("utf-8")) + _TAIL_RESERVE
+    if limit_reached is not None:
+        note += OWN_LIMIT_NOTE.format(n=limit_reached) + "\n"
+    reserve = _TAIL_RESERVE + (_ROW_RESERVE if offset < total else 0)
+    fixed = len((head + footer + note).encode("utf-8")) + reserve
     if fixed > limit_bytes:  # an oversized footer gives way; the provenance line never does
-        footer = _clip(footer, max(0, limit_bytes - len((head + note).encode("utf-8")) - _TAIL_RESERVE))
-        fixed = len((head + footer + note).encode("utf-8")) + _TAIL_RESERVE
+        room_left = max(0, limit_bytes - len((head + note).encode("utf-8")) - reserve)
+        footer = _fit_footer(footer, room_left, detail) if detail is not None else _clip(footer, room_left)
+    fixed = len((head + footer + note).encode("utf-8")) + _TAIL_RESERVE
     room = limit_bytes - fixed
 
     header = _clip(_line(result.columns), max(0, room // 2))
@@ -220,6 +282,8 @@ def render(
         "complete": not more and not source_truncated,
         "query_id": next_id,
         "warning": WARNING if more else (SOURCE_LIMIT_NOTE if source_truncated else None),
+        "warnings": warnings,
+        "limit_reached": limit_reached,
     }
     return Page(text, shown, next_id, offset, structured)
 

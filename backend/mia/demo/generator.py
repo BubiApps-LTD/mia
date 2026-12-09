@@ -16,7 +16,8 @@ Streams (one schema per stream, the same columns for every ad network in v1):
 - ``google_ads|meta_ads/conversions_daily``: install claims per campaign day and measurement product.
 - ``app_store_connect|google_play/installs_daily``: store install counts per app, day and country.
 - ``revenuecat/events``: purchase, renewal and refund events per RevenueCat project (append).
-- ``revenuecat/customers|subscriptions|purchases|customer_attributes|products``: one nightly full scan per
+- ``revenuecat/customers|subscriptions|purchases|customer_attributes|products|subscription_transactions|
+  customer_events``: one nightly full scan per
   RevenueCat project at the end of the demo period in the REST connector's raw format (P4.03), derived from
   the demo's events (customers, one subscription per customer and product, the products) plus synthetic
   attribution attributes from its own random stream (marker rows for customers without an item, P4.21), so
@@ -822,6 +823,10 @@ class _World:
                 "purchases": [],
                 "customer_attributes": sorted(attributes, key=lambda r: (r["customer_id"], r["name"])),
                 "products": sorted(products.values(), key=lambda r: r["product_id"]),
+                # the demo's renewals and lifecycle events are its own events feed (revenuecat/events), so
+                # the REST transactions and event history read every customer without an item (P14.11)
+                "subscription_transactions": [],
+                "customer_events": [],
             }
             for stream in rc.STREAMS:
                 self._add(

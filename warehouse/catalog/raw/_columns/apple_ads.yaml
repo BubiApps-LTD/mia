@@ -1,0 +1,66 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Raw column glossary of the Apple Ads streams (docs/connectors/apple-ads.md): Campaign Management API v5
+# entities, reports, audit history, impression share and search term popularity.
+columns:
+  actor: {description: "Who made the change: Apple's user id (modifiedBy) or SYSTEM.", pii_class: direct}
+  actor_source: {description: "The source of the change as Apple reports it (e.g. UI, API, SYSTEM)."}
+  ad_channel_type: {description: "SEARCH or DISPLAY, the campaign's channel."}
+  adam_id: {description: "The App Store app id (Adam ID) the impression share row is about."}
+  adgroup_name: {description: "The ad group name (user text)."}
+  app_name: {description: "The app name, as Apple reports it."}
+  bid: {description: "The keyword's max CPT bid in currency.", unit: currency, additivity: not_additive}
+  bid_strategy: {description: "The ad group's bidding strategy, as Apple reports it."}
+  billing_event: {description: "The campaign's billing event (TAPS or IMPRESSIONS)."}
+  campaign_name: {description: "The campaign name (user text)."}
+  change_id: {description: "MIA's key of the audit history row, from Apple's own fields."}
+  config_json: {description: "The object as Apple returned it, JSON text (names are untrusted text)."}
+  countries_json: {description: "The campaign's countries or regions (ISO codes), JSON array."}
+  country: {description: "ISO 3166-1 alpha-2 country of the row as MIA maps Apple's countryOrRegion."}
+  country_reported: {description: "Apple's countryOrRegion exactly as reported."}
+  cpa_goal: {description: "The ad group's CPA goal in currency; NULL when not set.", unit: currency, additivity: not_additive}
+  currency: {description: "The currency of the row's amounts (the campaign group's currency)."}
+  default_bid: {description: "The ad group's default max CPT bid in currency.", unit: currency, additivity: not_additive}
+  deleted: {description: "true when the object is deleted at Apple."}
+  display_status: {description: "Apple's display status (RUNNING, ON_HOLD, PAUSED, DELETED)."}
+  effective_at: {description: "When the change took effect (UTC)."}
+  field: {description: "The changed field, as Apple names it."}
+  genre: {description: "The App Store genre the popularity is reported for, when any."}
+  granularity: {description: "The period granularity of the popularity value (e.g. WEEKLY)."}
+  impressions: {description: "Impressions as Apple counts them.", additivity: sum_safe}
+  installs_reported: {description: "Installs (taps plus view-through installs) as Apple reports them.", additivity: sum_safe}
+  keyword: {description: "The bidded keyword text (user text); NULL for a search term matched by Search Match."}
+  keyword_id: {description: "Apple's keyword id."}
+  lifetime_budget: {description: "The campaign's total budget in currency; NULL when not set.", unit: currency, additivity: not_additive}
+  match_type: {description: "EXACT, BROAD or AUTO (Search Match), as Apple reports it."}
+  modified_at: {description: "When Apple last modified the object (UTC)."}
+  new_downloads: {description: "New downloads as Apple reports them.", additivity: sum_safe}
+  new_value: {description: "The value after the change as Apple reports it (amounts as Apple's JSON object)."}
+  object_id: {description: "The id of the changed object."}
+  object_type: {description: "The kind of the changed object (CAMPAIGN, ADGROUP, KEYWORD, ...)."}
+  old_value: {description: "The value before the change as Apple reports it (amounts as Apple's JSON object)."}
+  operation: {description: "The kind of change (CREATE, UPDATE, DELETE), as Apple reports it."}
+  payment_model: {description: "PAYG or LOC, the campaign's payment model."}
+  period_end: {description: "The last day of the period the popularity value covers."}
+  popularity_1_100: {description: "Apple's search popularity on its 1 to 100 scale, as reported.", vendor_computed: true, additivity: not_additive}
+  popularity_1_5: {description: "Apple's search popularity on its 1 to 5 scale, as reported.", vendor_computed: true, additivity: not_additive}
+  pricing_model: {description: "The ad group's pricing model (CPC, CPM)."}
+  rank: {description: "Apple's rank of the term or app, as reported.", vendor_computed: true, additivity: not_additive}
+  impression_share.rank: {description: "Apple's rank bucket of the app for the search term (e.g. ONE, TWO, ...), as reported.", vendor_computed: true}
+  redownloads: {description: "Redownloads as Apple reports them.", additivity: sum_safe}
+  search_match: {description: "true when Search Match is on for the ad group."}
+  search_popularity: {description: "Apple's popularity of the search term (1 to 5), as reported.", vendor_computed: true, additivity: not_additive}
+  search_term: {description: "The search term (untrusted text)."}
+  search_term_source: {description: "AUTO or TARGETED: whether the term came from Search Match or a bidded keyword."}
+  search_term_text: {description: "The customer's search term (untrusted text); NULL for terms below Apple's privacy threshold."}
+  serving_status: {description: "RUNNING or NOT_RUNNING, as Apple reports it."}
+  share_high: {description: "The high end of Apple's impression share range (0 to 1), as reported.", vendor_computed: true, additivity: not_additive}
+  share_low: {description: "The low end of Apple's impression share range (0 to 1), as reported.", vendor_computed: true, additivity: not_additive}
+  spend: {description: "Spend (localSpend) in currency as Apple reports it.", unit: currency, additivity: sum_safe}
+  status: {description: "The object's status (ENABLED, PAUSED, ACTIVE), as Apple reports it."}
+  supply_sources_json: {description: "The campaign's supply sources (e.g. APPSTORE_SEARCH_RESULTS), JSON array."}
+  tap_installs: {description: "Installs after a tap, as Apple reports them.", additivity: sum_safe}
+  taps: {description: "Taps as Apple counts them.", additivity: sum_safe}
+  targeting_json: {description: "The ad group's targeting dimensions as Apple returned them, JSON text."}
+  text: {description: "The keyword text (user text)."}
+  view_installs: {description: "View-through installs, as Apple reports them.", additivity: sum_safe}
+  clicks: {description: "Taps as Apple counts them.", additivity: sum_safe}

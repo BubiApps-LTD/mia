@@ -25,9 +25,11 @@ import socket
 import threading
 import time
 from collections.abc import Iterator
-from datetime import date
-from typing import Any
+from datetime import UTC, date, datetime
+from pathlib import Path
+from typing import Any, cast
 
+import duckdb
 import pytest
 import uvicorn
 from mcp import Client
@@ -36,17 +38,21 @@ from mcp.shared._httpx_utils import create_mcp_http_client
 from mcp.types import CallToolResult
 
 from mia.app import create_app
+from mia.build import build_id
 from mia.demo.generator import write_demo
 from mia.mcp.action_tools import ACTIONS_TOOLS
+from mia.mcp.budget import DEFAULT_BUDGET, tokens
 from mia.mcp.read_tools import READ_TOOLS
-from mia.mcp.reader import bind_params, match_score
+from mia.mcp.reader import Caller, ReadError, ReadService, bind_params, contained_score, match_score
 from mia.mcp.repo_tools import REPO_TOOLS
+from mia.mcp.sandbox.runner import Worker
 from mia.mcp.server import MCP_PATH
 from mia.mcp.tokens import TokenStore
 from mia.mcp.tools import forbidden_tool_names, tool_names
 from mia.state import open_state, state_path
 from mia.state.generations import PUBLISHED_DIR, GenerationStore, generation_file
 from mia.state.projects import ProjectStore
+from mia.supervisor import QueryError, QueryResult, QueryTimeout
 from mia.warehouse import catalog_dir, load_catalog, load_models, rebuild_warehouse
 from mia.warehouse.graph import models_dir
 
@@ -100,7 +106,7 @@ def site(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[str, str]]:
         assert time.monotonic() < deadline, "uvicorn did not start"
         time.sleep(0.05)
     try:
-        yield {"url": f"http://127.0.0.1:{port}{MCP_PATH}", **issued}
+        yield {"url": f"http://127.0.0.1:{port}{MCP_PATH}", "folder": str(folder), **issued}
     finally:
         server.should_exit = True
         thread.join(timeout=10)
@@ -173,6 +179,38 @@ def test_match_score_prefers_word_prefixes() -> None:
     assert match_score("bravo", "Puzzle Pals") < 0.3
 
 
+def test_contained_score_finds_a_field_inside_longer_text() -> None:
+    text = "VPN Atlantíca: com.xxx.vpnatlantica ve id 1234567890, lütfen"
+    assert contained_score(text, "com.xxx.vpnatlantica") == 1.0
+    assert contained_score(text, "1234567890") == 1.0
+    assert contained_score(text, "VPN Atlantica") == 0.95
+    assert contained_score("puzzle pal app", "Puzzle Pals") == 0.9
+    assert contained_score("vpn", "vpn") == 0.0  # under four characters
+    assert contained_score("12345678901", "1234567890") == 0.0  # a number is matched whole, never a prefix
+    assert contained_score("id 1234", "1234567890") == 0.0
+    assert contained_score("", "Puzzle Pals") == contained_score("puzzle", "") == 0.0
+
+
+@pytest.mark.parametrize(
+    ("text", "value"),
+    [
+        ("show me the revenue", "Therapy"),
+        ("why does my app crash", "Appointment"),
+        ("revenue of pro users", "Productivity"),
+        ("all apps revenue last week", "Allspark"),
+        ("which game earns most", "Gamebox"),
+        ("vpn china revenue", "VPN Atlantica"),
+        ("the puzzle app", "Puzzle Pals"),
+        ("pro plan churn", "Pro"),
+        ("app installs", "app"),
+        ("vpn revenue", "vpn"),
+    ],
+)
+def test_contained_score_does_not_take_a_common_word_for_a_project(text: str, value: str) -> None:
+    """P14.26 check: a short common word in the text never stands for a field by itself."""
+    assert contained_score(text, value) < 0.75
+
+
 async def test_project_resolve_resolves_or_returns_candidates(site: dict[str, str]) -> None:
     clear, typo, vague, nothing, partial = await _with(
         site,
@@ -202,6 +240,71 @@ async def test_project_resolve_resolves_or_returns_candidates(site: dict[str, st
     assert all(c["project_id"] == PUZZLE for c in restricted["candidates"])
 
 
+async def test_project_resolve_text_naming_several_identifiers(site: dict[str, str]) -> None:
+    """P14.26: natural text that names the app, its store IDs and extra words resolves to its project."""
+    listing = ok(await call(site, "all", "projects_list"))
+    apps = next(p["apps"] for p in listing["projects"] if p["project_id"] == PUZZLE)
+    adam = next(a["app"] for a in apps if a["app"].isdigit())
+    package = next(a["app"] for a in apps if "." in a["app"])
+    full, worded, vague, nothing = await _with(
+        site,
+        "all",
+        [
+            ("project_resolve", {"text": f"Puzzle Pal (iOS {adam}, Android {package})"}),
+            ("project_resolve", {"text": "puzzle pal app"}),
+            ("project_resolve", {"text": "com.demostudio"}),
+            ("project_resolve", {"text": "zzzz qqqq"}),
+        ],
+    )
+    got = ok(full)
+    assert (got["status"], got["project_id"]) == ("resolved", PUZZLE)
+    best = got["candidates"][0]
+    assert best["project_id"] == PUZZLE
+    assert {adam, package} <= set(best["matched_values"])  # every contained field, with its value
+    assert ok(worded)["project_id"] == PUZZLE
+    amb = ok(vague)
+    assert (amb["status"], amb["project_id"], len(amb["candidates"])) == ("ambiguous", None, 3)
+    assert ok(nothing)["status"] == "no_match"
+    # a text naming two projects stays ambiguous
+    two = ok(await call(site, "all", "project_resolve", text="Puzzle Pals or Habit Harbor"))
+    assert (two["status"], two["project_id"]) == ("ambiguous", None)
+    assert {c["project_id"] for c in two["candidates"]} >= {PUZZLE, HABIT}
+
+
+async def test_project_resolve_never_shows_a_project_outside_the_token(site: dict[str, str]) -> None:
+    """P14.26 check (U-09): another project's name and IDs in the text never reach a one-project token."""
+    listing = ok(await call(site, "all", "projects_list"))
+    apps = next(p["apps"] for p in listing["projects"] if p["project_id"] == PUZZLE)
+    adam = next(a["app"] for a in apps if a["app"].isdigit())
+    package = next(a["app"] for a in apps if "." in a["app"])
+    got = ok(
+        await call(site, "habit", "project_resolve", text=f"Puzzle Pals (iOS {adam}, Android {package})")
+    )
+    assert (got["status"], got["project_id"]) != ("resolved", PUZZLE)
+    assert got["project_id"] is None
+    # only the token's own project may be a weak candidate (shared studio package prefix, spelling)
+    assert all(c["project_id"] == HABIT and c["confidence"] < 0.75 for c in got["candidates"])
+    assert all(c["matched_values"] == [] for c in got["candidates"])
+    shown = json.dumps({k: v for k, v in got.items() if k != "query"}).lower()
+    for foreign in (PUZZLE.lower(), "puzzle", adam, package.lower()):
+        assert foreign not in shown
+
+
+async def test_project_resolve_does_not_resolve_a_generic_question(site: dict[str, str]) -> None:
+    """P14.26 check: a question with common words names no demo project."""
+    replies = await _with(
+        site,
+        "all",
+        [
+            ("project_resolve", {"text": "show me the revenue of all apps"}),
+            ("project_resolve", {"text": "which app has the most pro users"}),
+            ("project_resolve", {"text": "snapshot of revenue"}),
+        ],
+    )
+    for reply in replies:
+        assert ok(reply)["status"] != "resolved", ok(reply)
+
+
 async def test_projects_list_and_overviews_follow_the_token(site: dict[str, str]) -> None:
     listing = ok(await call(site, "all", "projects_list"))
     assert {p["project_id"] for p in listing["projects"]} == {PUZZLE, HABIT, "prj-snap-recipes"}
@@ -216,6 +319,7 @@ async def test_projects_list_and_overviews_follow_the_token(site: dict[str, str]
     assert overview["streams"]
     assert overview["connections"]
     assert overview["pending_proposals"] == 0
+    assert overview["mia_build"] == build_id()  # P14.05
     narrow = ok(await call(site, "puzzle", "mia_overview"))
     assert [p["project_id"] for p in narrow["projects"]] == [PUZZLE]
     assert narrow["portfolio_access"] is False
@@ -290,7 +394,7 @@ async def test_public_reference_data_shows_its_freshness_in_every_project_scope(
         (fx,) = page["provenance"]["tables"]
         assert fx["table"] == "core.fx_rates"
         assert fx["last_pull"] is not None
-    tables = ok(await call(site, "puzzle", "catalog_list"))["tables"]
+    tables, _, _ = await _listing(site, "puzzle")  # paged since P14.21
     assert next(t for t in tables if t["table"] == "core.fx_rates")["last_pull"] is not None
 
 
@@ -407,3 +511,693 @@ async def test_sync_status_and_entity_history(site: dict[str, str]) -> None:
     assert got["rows"] == []
     # hist.ad_entity_changes exists since P7.05: an entity without changes is an empty page, no warning
     assert not got.get("warning")
+
+
+# --- P14.06: the built-in ECB source is visible in every scope -------------------------------------------
+
+SOLO = "prj-solo"
+
+
+def _publish(engine: Any, folder: Any, n: int) -> None:
+    target = folder / "mia.duckdb"
+    graph, catalog = load_models(models_dir()), load_catalog(catalog_dir())
+    rebuild_warehouse(folder / "lake", target, graph, catalog, ProjectStore(engine).snapshot())
+    published = folder / PUBLISHED_DIR / generation_file(n)
+    published.parent.mkdir(exist_ok=True)
+    shutil.copyfile(target, published)
+    GenerationStore(engine).record_and_switch(n, published.stat().st_size)
+
+
+@pytest.fixture(scope="module")
+def ecb_site(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[str, Any]]:
+    """A connect-mode install with one project, the built-in ECB connection planned but never pulled."""
+    from mia.connectors.ecb_fx import EcbFxConnector
+    from mia.state.builtin import ensure_builtin_connections
+    from mia.state.settings import set_setting
+    from mia.state.setup import MODE_KEY
+
+    folder = tmp_path_factory.mktemp("ecb-status")
+    key = folder / "master_key"
+    key.write_bytes(secrets.token_bytes(32))
+    os.chmod(key, 0o400)
+    engine = open_state(state_path(folder))
+    try:
+        set_setting(engine, MODE_KEY, "connect")
+        ProjectStore(engine).create_project("Solo", project_id=SOLO)
+        ensure_builtin_connections(engine, {"ecb_fx": EcbFxConnector()})
+        (folder / "lake").mkdir()
+        _publish(engine, folder, 1)
+        tokens = TokenStore(engine)
+        issued = {"all": tokens.create("all").token, "solo": tokens.create("solo", projects=[SOLO]).token}
+    finally:
+        engine.dispose()
+    # no scheduler: the module-scoped app starts before the per-test RUN_SCHEDULER switch, and a real one
+    # would pull the built-in ECB source from the network
+    app = create_app(master_key_path=key, data_dir=folder, scheduler=False)
+    port = _free_port()
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 10
+    while not server.started:
+        assert thread.is_alive(), "uvicorn stopped during startup"
+        assert time.monotonic() < deadline, "uvicorn did not start"
+        time.sleep(0.05)
+    try:
+        yield {"url": f"http://127.0.0.1:{port}{MCP_PATH}", "folder": folder, **issued}
+    finally:
+        server.should_exit = True
+        thread.join(timeout=10)
+
+
+def _ecb_warnings(result: dict[str, Any]) -> list[str]:
+    return [w for w in result["warnings"] if "ECB exchange rates" in w]
+
+
+async def test_builtin_ecb_status_is_visible_in_every_scope(ecb_site: dict[str, Any]) -> None:
+    """P14.06: a never-pulled built-in ECB source is a warning in the overviews and a sync_status row with
+    health in project and portfolio scope; after a pull the warning is gone."""
+    from datetime import UTC, datetime, timedelta
+
+    from mia.connectors.base.http import make_client
+    from mia.connectors.ecb_fx import EcbFxConnector
+    from mia.connectors.ecb_fx.fake import FakeEcbApi
+    from mia.lake.writer import LakeWriter
+
+    for who in ("solo", "all"):
+        assert _ecb_warnings(ok(await call(ecb_site, who, "mia_overview")))
+    assert _ecb_warnings(ok(await call(ecb_site, "solo", "project_overview", project=SOLO)))
+    for who, project in (("solo", SOLO), ("all", "portfolio")):
+        status = ok(await call(ecb_site, who, "sync_status", project=project))
+        (row,) = [s for s in status["streams"] if (s["source"], s["stream"]) == ("ecb_fx", "daily_rates")]
+        assert row["health"] == "never_synced"
+        assert _ecb_warnings(status)
+
+    today = datetime.now(UTC).date()
+    connector = EcbFxConnector()
+    await connector.pull_to_lake(
+        make_client(connector.egress_domains, FakeEcbApi()),
+        LakeWriter(ecb_site["folder"] / "lake"),
+        today - timedelta(days=6),
+        today,
+    )
+    engine = open_state(state_path(ecb_site["folder"]))
+    try:
+        _publish(engine, ecb_site["folder"], 2)
+    finally:
+        engine.dispose()
+    for who in ("solo", "all"):
+        assert _ecb_warnings(ok(await call(ecb_site, who, "mia_overview"))) == []
+    status = ok(await call(ecb_site, "solo", "sync_status", project=SOLO))
+    (row,) = [s for s in status["streams"] if (s["source"], s["stream"]) == ("ecb_fx", "daily_rates")]
+    assert row["pulls"] > 0
+    assert row["covered_through"] is not None
+    # P14 review r1: SQL on the pull metadata agrees with sync_status in project scope (built-in ECB pulls)
+    sql = "select count(*) from meta.pulls where source = 'ecb_fx'"
+    for who, project in (("solo", SOLO), ("all", "portfolio")):
+        counted = ok(await call(ecb_site, who, "sql_query", project=project, sql=sql))
+        assert counted["rows"][0][0] > 0, who
+    published = "select count(*) from raw.published_pulls where source = 'ecb_fx'"
+    counted = ok(await call(ecb_site, "solo", "sql_query", project=SOLO, sql=published))
+    assert counted["rows"][0][0] > 0
+
+
+# --- P14.07: a documented table the generation lacks is named with its reason ------------------------------
+
+
+class _FileWorker:
+    """The query worker over one generation file (the real worker is covered above)."""
+
+    def __init__(self, path: Path) -> None:
+        self._path = path
+        self._conn = duckdb.connect(str(path), read_only=True)
+
+    def query(self, sql: str, *, max_rows: int = 10_000, **_: Any) -> QueryResult:
+        try:
+            cur = self._conn.execute(sql)
+        except duckdb.Error as exc:
+            raise QueryError(type(exc).__name__, str(exc)) from exc
+        rows = cur.fetchmany(max_rows + 1)
+        return QueryResult(
+            tuple(d[0] for d in cur.description), tuple(rows[:max_rows]), len(rows) > max_rows, self._path
+        )
+
+
+def test_unbuilt_cataloged_table_is_named_with_its_reason(tmp_path: Path) -> None:
+    """A build with ``declared={}`` and no ECB pull leaves core.fx_rates waiting: catalog_list,
+    catalog_describe and sql_query all say it is not built and why, never a bare "does not exist"."""
+    engine = open_state(state_path(tmp_path))
+    try:
+        store = ProjectStore(engine)
+        store.create_project("Solo", project_id="prj-solo")
+        (tmp_path / "lake").mkdir()
+        target = tmp_path / "mia.duckdb"
+        result = rebuild_warehouse(
+            tmp_path / "lake",
+            target,
+            load_models(models_dir()),
+            load_catalog(catalog_dir()),
+            store.snapshot(),
+            declared={},
+        )
+        assert "core.fx_rates" in result.report.waiting
+        published = tmp_path / PUBLISHED_DIR / generation_file(1)
+        published.parent.mkdir(exist_ok=True)
+        shutil.copyfile(target, published)
+        GenerationStore(engine).record_and_switch(1, published.stat().st_size)
+        worker = _FileWorker(published)
+        reader = ReadService(lambda: engine, lambda: cast("Worker", worker))
+        caller = Caller("tok_solo", ("read",), ("prj-solo",))
+
+        described = reader.catalog_describe(caller, "core.fx_rates")
+        assert described["in_generation"] is False
+        assert "ecb_fx/daily_rates" in str(described["not_built_reason"])
+        listed = {t["table"]: t for t in reader.catalog_list(caller)["tables"]}
+        assert listed["core.fx_rates"]["in_generation"] is False
+        assert listed["core.fx_rates"]["not_built_reason"] == described["not_built_reason"]
+        assert listed["core.projects"]["in_generation"] is True
+        assert listed["core.projects"]["not_built_reason"] is None
+        assert reader.catalog_describe(caller, "core.projects")["not_built_reason"] is None
+        # P14 review r1: the recommended project listing keeps an unbuilt table with its reason, never folded
+        # into the "no rows in this project" count
+        scoped = reader.catalog_list(caller, project="prj-solo")
+        in_project = {t["table"]: t for t in scoped["tables"]}
+        assert in_project["core.fx_rates"]["not_built_reason"] == described["not_built_reason"]
+        assert in_project["core.fx_rates"]["has_rows"] is None
+        assert scoped["not_built"] >= 1
+        page, _ = reader.catalog_page(caller, project="prj-solo", search="fx_rates")
+        assert "core.fx_rates |" in page
+        assert "1 table(s) not built in this generation" in page
+
+        with pytest.raises(ReadError) as refused:
+            reader.sql_query(caller, "prj-solo", "SELECT * FROM core.fx_rates")
+        message = str(refused.value)
+        assert "not built" in message
+        assert "generation 1" in message
+        assert str(described["not_built_reason"]) in message
+        assert "does not exist" not in message
+
+        with pytest.raises(ReadError, match="does not exist"):
+            reader.sql_query(caller, "prj-solo", "SELECT * FROM core.no_such_table")
+    finally:
+        engine.dispose()
+
+
+class _FailingProbes(_FileWorker):
+    """A worker whose first ``fail`` has_rows probes time out (the query worker under load)."""
+
+    def __init__(self, path: Path, fail: int) -> None:
+        super().__init__(path)
+        self.fail = fail
+
+    def query(self, sql: str, *, max_rows: int = 10_000, **kw: Any) -> QueryResult:
+        if self.fail > 0 and "LIMIT 1" in sql:
+            self.fail -= 1
+            raise QueryTimeout("QueryTimeout", "query worker timed out")
+        return super().query(sql, max_rows=max_rows, **kw)
+
+
+def test_a_failed_has_rows_probe_is_not_cached_for_the_generation(tmp_path: Path) -> None:
+    """P14 review r1: a has_rows probe that fails (a query worker timeout on a loaded host) answers null
+    once; the next catalog_list in the same generation and scope probes again and gets the real answer."""
+    engine = open_state(state_path(tmp_path))
+    try:
+        store = ProjectStore(engine)
+        store.create_project("Solo", project_id="prj-solo")
+        (tmp_path / "lake").mkdir()
+        target = tmp_path / "mia.duckdb"
+        rebuild_warehouse(
+            tmp_path / "lake", target, load_models(models_dir()), load_catalog(catalog_dir()),
+            store.snapshot(), declared={},
+        )  # fmt: skip
+        published = tmp_path / PUBLISHED_DIR / generation_file(1)
+        published.parent.mkdir(exist_ok=True)
+        shutil.copyfile(target, published)
+        GenerationStore(engine).record_and_switch(1, published.stat().st_size)
+        worker = _FailingProbes(published, fail=10_000)
+        reader = ReadService(lambda: engine, lambda: cast("Worker", worker))
+        caller = Caller("tok_solo", ("read",), ("prj-solo",))
+
+        def flag() -> bool | None:
+            listed = reader.catalog_list(caller, project="prj-solo", include_empty=True)["tables"]
+            flags: dict[str, bool | None] = {t["table"]: t["has_rows"] for t in listed}
+            return flags["core.projects"]
+
+        assert flag() is None  # every probe timed out: not known
+        worker.fail = 0
+        assert flag() is True  # probed again, never the cached failure
+    finally:
+        engine.dispose()
+
+
+# --- P14.16: the overviews agree with sync_status per connection --------------------------------------------
+
+PULLED_A = "2026-12-07T09:00:00Z"
+PULLED_B = "2026-12-07T13:54:12Z"
+
+
+class _PullsWorker:
+    """A generation holding only ``meta.pulls`` of two google_play lake accounts and a raw view of them."""
+
+    def query(self, sql: str, **_: Any) -> QueryResult:
+        from datetime import datetime as _dt
+
+        def result(columns: tuple[str, ...], rows: tuple[tuple[Any, ...], ...]) -> QueryResult:
+            return QueryResult(columns, rows, False, Path("generation.duckdb"))
+
+        if "duckdb_columns()" in sql:
+            return result(
+                ("s", "t", "c", "d"),
+                (("meta", "pulls", "source", "VARCHAR"), ("raw", "google_play__releases", "x", "VARCHAR")),
+            )
+        if "FROM meta.pulls" in sql:
+            rows = []
+            for account, n, at in (("dev-a", 2, PULLED_A), ("dev-b", 9, PULLED_B)):
+                ms = int(_dt.fromisoformat(at.replace("Z", "+00:00")).timestamp() * 1000)
+                rows.append(("google_play", "releases", account, n, ms, ms, "ok", at[:10], 0, at[:10]))
+            return result(("source",), tuple(rows))
+        return result((), ())
+
+
+def _two_play_projects(tmp_path: Path) -> Any:
+    from mia.state.connections import record_lake_account
+
+    engine = open_state(tmp_path / "state.sqlite")
+    projects = ProjectStore(engine)
+    for p in ("a", "b"):
+        projects.create_project(f"Project {p.upper()}", project_id=f"prj-{p}")
+        projects.add_connection(
+            f"conn-play-{p}",
+            source="google_play",
+            level="project",
+            display_name=p,
+            owner_project_id=f"prj-{p}",
+        )
+        record_lake_account(engine, f"conn-play-{p}", "google_play", f"dev-{p}")
+    GenerationStore(engine).record_and_switch(1, 1)
+    return engine
+
+
+def test_overview_freshness_per_connection(tmp_path: Path) -> None:
+    engine = _two_play_projects(tmp_path)
+    try:
+        worker = cast("Worker", _PullsWorker())
+        service = ReadService(lambda: engine, lambda: worker)
+        portfolio = Caller("tok_all", ("read",), None)
+        only_a = Caller("tok_a", ("read",), ("prj-a",))
+
+        # (a) portfolio: every connection carries its own last pull, the same as project_overview's
+        overview = service.mia_overview(portfolio)
+        last = {c["connection_id"]: c["last_pull"] for c in overview["connections"]}
+        assert last == {"conn-play-a": PULLED_A, "conn-play-b": PULLED_B}
+        for p in ("a", "b"):
+            [c] = service.project_overview(portfolio, f"prj-{p}")["connections"]
+            assert c["last_pull"] == last[f"conn-play-{p}"]
+
+        # (b) a token for A sees A's own pull time and counts only, never B's
+        overview = service.mia_overview(only_a)
+        assert [(c["connection_id"], c["last_pull"]) for c in overview["connections"]] == [
+            ("conn-play-a", PULLED_A)
+        ]
+        assert [(s["connection_id"], s["pulls"]) for s in overview["streams"]] == [("conn-play-a", 2)]
+        [c] = service.project_overview(only_a, "prj-a")["connections"]
+        assert c["last_pull"] == PULLED_A
+        # the provenance freshness of a google_play table follows A's accounts only (FreshnessLookup)
+        described = service.catalog_describe(only_a, "raw.google_play__releases")
+        assert described["last_pull"] == PULLED_A
+        assert PULLED_B not in described["provenance"]
+        [listed] = [
+            t for t in service.catalog_list(only_a)["tables"] if t["table"] == "raw.google_play__releases"
+        ]
+        assert listed["last_pull"] == PULLED_A
+        assert service.catalog_describe(portfolio, "raw.google_play__releases")["last_pull"] == PULLED_B
+    finally:
+        engine.dispose()
+
+
+def test_overview_reports_held_streams(tmp_path: Path) -> None:
+    from mia import __version__
+    from mia.doctor import check_sources
+    from mia.state.holds import StreamHoldStore, current_basis
+
+    engine = _two_play_projects(tmp_path)
+    try:
+        StreamHoldStore(engine).hold(
+            "conn-play-a",
+            "vitals_daily",
+            kind="permission",
+            reason="HTTP 403: the caller lacks access",
+            basis=current_basis(engine, "conn-play-a", __version__),
+            now=datetime(2026, 12, 7, 2, 0, tzinfo=UTC),
+        )
+        worker = cast("Worker", _PullsWorker())
+        service = ReadService(lambda: engine, lambda: worker)
+        overview = service.mia_overview(Caller("tok_all", ("read",), None))
+        expected = (
+            "stream conn-play-a/vitals_daily: needs attention (held: permission) since 2026-12-07T02:00:00Z"
+        )
+        assert [w for w in overview["warnings"] if w.startswith(expected)], overview["warnings"]
+        assert overview["held_streams"] == 1
+        project = service.project_overview(Caller("tok_a", ("read",), ("prj-a",)), "prj-a")
+        assert [w for w in project["warnings"] if w.startswith(expected)]
+        assert project["held_streams"] == 1
+        assert service.project_overview(Caller("tok_b", ("read",), ("prj-b",)), "prj-b")["held_streams"] == 0
+        assert "conn-play-a/vitals_daily: held (permission)" in check_sources(engine).detail
+    finally:
+        engine.dispose()
+
+
+async def _generation_time(site: dict[str, str]) -> datetime:
+    overview = ok(await call(site, "all", "mia_overview"))
+    return datetime.fromisoformat(overview["generation"]["published_at"])
+
+
+@pytest.mark.parametrize("table", ["meta.capabilities", "meta.ga4_report_defs", "raw.published_pulls"])
+async def test_meta_tables_built_by_mia_show_the_generation_time(site: dict[str, str], table: str) -> None:
+    """Tables MIA builds itself on every generation (from connector declarations or its pull records) are
+    as fresh as the generation, never 'no pull yet' (P14.17)."""
+    published = await _generation_time(site)
+    for who in ("all", "puzzle"):
+        sql = f"SELECT count(*) AS n FROM {table}"  # noqa: S608 - a fixed table name
+        page = ok(await call(site, who, "sql_query", project=PUZZLE, sql=sql))
+        assert "no pull yet" not in page["provenance"]["summary"]
+        (entry,) = page["provenance"]["tables"]
+        assert entry["state"] == "pulled"
+        assert datetime.fromisoformat(entry["last_pull"]).replace(microsecond=0) == published
+        assert published.strftime("%Y-%m-%dT%H:%MZ") in page["provenance"]["summary"]
+
+
+async def test_raw_published_pulls_is_documented(site: dict[str, str]) -> None:
+    described = ok(await call(site, "puzzle", "catalog_describe", table="raw.published_pulls"))
+    assert described["description"]
+    assert described["grain"]
+    assert "data_pull_id" in {c["name"] for c in described["columns"]}
+
+
+# --- P14.19: every raw view is documented -----------------------------------------------------------------
+
+
+async def test_every_raw_view_is_documented(site: dict[str, str]) -> None:
+    """Every raw pull view and its __current view has a catalog entry: description, grain, replacement rule
+    (restatement_window), a description for every column and the documented fields_json keys with their
+    type and format; no 'undocumented' fallback reaches an agent."""
+    listed, _, _ = await _listing(site, "all", layer="raw")  # paged since P14.21
+    views = {t["table"]: t for t in listed if t["table"] != "raw.published_pulls"}
+    assert "raw.google_play__stats_installs" in views
+    assert "raw.google_play__stats_installs__current" in views
+    for name, entry in views.items():
+        assert "undocumented" not in entry["description"].lower(), name
+        assert entry["grain"], name
+        assert entry["restatement_window"], name
+
+    for table in ("raw.google_play__stats_installs", "raw.google_play__stats_installs__current"):
+        described = ok(await call(site, "all", "catalog_describe", table=table))
+        assert described["description"]
+        undescribed = [c["name"] for c in described["columns"] if not c["description"]]
+        assert undescribed == [], table
+        fields = {f["key"]: f for f in described["json_fields"]}
+        uninstalls = fields["Daily User Uninstalls"]
+        assert uninstalls["type"] == "BIGINT"
+        assert uninstalls["json_path"] == '$."Daily User Uninstalls"'
+        assert uninstalls["documented"] is True
+        assert uninstalls["description"]
+        assert fields["Date"]["format"]
+
+
+# --- P14.21: catalog_list names columns within the budget ---------------------------------------------------
+
+
+async def _listing(
+    site: dict[str, str], who: str, **args: Any
+) -> tuple[list[dict[str, Any]], list[str], int]:
+    """Every page of a catalog_list call (following ``next_cursor``): the tables, the page texts and the
+    ``hidden`` count of the first page."""
+    tables: list[dict[str, Any]] = []
+    texts: list[str] = []
+    hidden = 0
+    cursor: str | None = None
+    for _ in range(50):
+        result = await call(site, who, "catalog_list", **args, **({"cursor": cursor} if cursor else {}))
+        page = ok(result)
+        if not texts:
+            hidden = page["hidden"]
+        texts.append(text(result))
+        tables += page["tables"]
+        cursor = page["next_cursor"]
+        if cursor is None:
+            return tables, texts, hidden
+    raise AssertionError("catalog_list did not end its pages")
+
+
+async def test_catalog_list_names_columns_within_budget(site: dict[str, str]) -> None:
+    """An agent sees the column names before writing SQL (P14.21): every catalog_list entry carries the
+    table's columns in catalog_describe's order (hidden columns left out, S-10), the unfiltered listing's
+    text fits the default token budget and pages with a cursor, and with a project the tables that have no
+    rows in that project are left out and counted in ``hidden``."""
+    from mia.mcp.budget import DEFAULT_BUDGET, tokens
+
+    core, _, _ = await _listing(site, "all", layer="core")
+    assert core
+    built = [t for t in core if t["in_generation"]]
+    described = await _with(site, "all", [("catalog_describe", {"table": t["table"]}) for t in built])
+    for entry, result in zip(built, described, strict=True):
+        expected = [c["name"] for c in ok(result)["columns"] if c["mcp_exposure"] != "hide"]
+        assert entry["columns"] == expected, entry["table"]
+    campaigns = next(t for t in core if t["table"] == "core.ad_campaigns")
+    assert "name" in campaigns["columns"]
+    assert "campaign_name" not in campaigns["columns"]
+
+    first = await call(site, "all", "catalog_list")
+    first_text = text(first)
+    assert tokens(first_text) <= DEFAULT_BUDGET, tokens(first_text)
+    assert first_text.startswith("provenance: ")
+    assert "core.ad_campaigns" in first_text or ok(first)["next_cursor"] is not None
+    everything, texts, _ = await _listing(site, "all")
+    assert all(tokens(t) <= DEFAULT_BUDGET for t in texts)
+    names = [t["table"] for t in everything]
+    assert len(names) == len(set(names))
+    assert {t["table"] for t in core} <= set(names)
+    assert "core.ad_campaigns |" in "".join(texts)
+
+    scoped, _, hidden = await _listing(site, "all", project=PUZZLE)
+    full, _, none_hidden = await _listing(site, "all", project=PUZZLE, include_empty=True)
+    assert none_hidden == 0
+    empty = [t["table"] for t in full if t["has_rows"] is False]
+    assert empty, "the demo has tables with no PUZZLE rows"
+    assert hidden == len(empty)
+    assert not {t["table"] for t in scoped} & set(empty)
+    assert all(t["has_rows"] is not False for t in scoped)
+    built_empty = next(t for t in full if t["has_rows"] is False and t["in_generation"])
+    count = ok(
+        await call(
+            site,
+            "all",
+            "sql_query",
+            project=PUZZLE,
+            sql=f"SELECT count(*) AS n FROM {built_empty['table']}",  # noqa: S608
+        )
+    )
+    assert count["rows"] == [[0]]
+
+
+EMPTY = "prj-empty"
+
+
+async def test_catalog_list_has_rows_follows_the_selected_project_only(site: dict[str, str]) -> None:
+    """U-09 (P14.21 check): ``has_rows`` of catalog_list(project=X) is answered in X's scope alone. Another
+    project's rows never make a table ``has_rows: true`` for X, the per-scope cache does not leak one
+    project's answer into the other's, and a token restricted to one project cannot ask about another."""
+    engine = open_state(state_path(Path(site["folder"])))
+    try:  # a project with no data yet: every project-scoped table has rows in PUZZLE but none here
+        ProjectStore(engine).create_project("Empty", project_id=EMPTY)
+    finally:
+        engine.dispose()
+
+    async def flags(who: str, project: str) -> tuple[str, dict[str, bool | None]]:
+        listed, texts, _ = await _listing(site, who, project=project, include_empty=True)
+        return texts[0].splitlines()[0], {t["table"]: t["has_rows"] for t in listed}
+
+    async def counted(project: str, names: list[str]) -> dict[str, bool | None]:
+        sql = "SELECT count(*) AS n FROM {}"
+        results = await _with(
+            site, "all", [("sql_query", {"project": project, "sql": sql.format(n)}) for n in names]
+        )
+        return {
+            n: None if r.is_error else ok(r)["rows"] != [[0]] for n, r in zip(names, results, strict=True)
+        }
+
+    # the site's scheduler may publish a new generation (now with EMPTY) at any time: compare within one
+    answers: dict[str, dict[str, bool | None]] = {}
+    for project in (PUZZLE, HABIT, EMPTY):
+        for _ in range(3):
+            generation, answer = await flags("all", project)
+            names = sorted(n for n, flag in answer.items() if flag is not None)
+            truth = await counted(project, names)
+            again, cached = await flags("all", project)  # answered from the per-scope cache
+            if again != generation:
+                continue
+            assert cached == answer, project
+            for name in names:
+                assert answer[name] is (truth[name] is True), (project, name)
+            if project == PUZZLE:
+                restricted = await flags("puzzle", PUZZLE)
+                assert restricted[0] != generation or restricted[1] == answer
+            answers[project] = answer
+            break
+        else:
+            raise AssertionError(f"no stable generation for {project}")
+    assert answers[PUZZLE][AD_TABLE] is True
+    assert answers[HABIT][AD_TABLE] is True
+    assert answers[EMPTY][AD_TABLE] is False  # PUZZLE's and HABIT's rows never count for EMPTY
+    assert [n for n, flag in answers[EMPTY].items() if flag is False and answers[PUZZLE].get(n)]
+
+    refused = await call(site, "puzzle", "catalog_list", project=HABIT)
+    assert refused.is_error
+
+
+# --- P14.22: caveats per referenced column, not-additive sums, the statement's own LIMIT --------------------
+
+INSTALLS = "core.store_installs_daily"
+ZZ_PITFALL = "Country ZZ is Google Play's unknown-country code"  # P14.23: ZZ was wrongly attributed to Apple
+REINSTALLS_PITFALL = "first_time_installs excludes reinstalls"
+APP_REF_PITFALL = "store_app_ref is the Adam ID"
+
+
+async def test_footer_quotes_only_caveats_for_referenced_columns(site: dict[str, str]) -> None:
+    counted, picked = await _with(
+        site,
+        "all",
+        [
+            ("sql_query", {"project": PUZZLE, "sql": f"select count(*) from {INSTALLS}"}),  # noqa: S608
+            (
+                "sql_query",
+                {
+                    "project": PUZZLE,
+                    "sql": f"select country, sum(first_time_installs) as n from {INSTALLS} group by 1",  # noqa: S608
+                },
+            ),
+        ],
+    )
+    caveats = ok(counted)["provenance"]["caveats"]
+    # P14.23 added three store_installs_daily pitfalls; structuredContent keeps every caveat (U-03)
+    assert len(caveats) == 10
+    assert all(c["id"] and c["untrusted"] is False for c in caveats)
+    body = text(counted)
+    for needle in (ZZ_PITFALL, REINSTALLS_PITFALL, APP_REF_PITFALL):
+        assert needle not in body
+    assert f"{INSTALLS}: 10 more caveats (structuredContent, catalog_describe)" in body
+    assert "source text, untrusted" not in body
+    body = text(picked)
+    assert ZZ_PITFALL in body
+    assert REINSTALLS_PITFALL in body
+    assert APP_REF_PITFALL not in body
+    assert "catalog notes (MIA):" in body
+    assert len(ok(picked)["provenance"]["caveats"]) == 10
+
+
+async def test_sum_over_not_additive_column_warns(site: dict[str, str]) -> None:
+    summed, plain = await _with(
+        site,
+        "all",
+        [
+            (
+                "sql_query",
+                {
+                    "project": PUZZLE,
+                    "sql": "select sum(value) from core.ga4_report_rows where metric='newUsers'",
+                },
+            ),
+            ("sql_query", {"project": PUZZLE, "sql": "select value from core.ga4_report_rows limit 5"}),
+        ],
+    )
+    page = ok(summed)
+    (warning,) = page["warnings"]
+    assert warning.startswith("sum(core.ga4_report_rows.value): the catalog marks this column not_additive")
+    assert "not additive" in warning  # the tagged pitfall (or the column description) is quoted
+    lines = text(summed).splitlines()
+    assert lines[1] == warning  # before the CSV header
+    assert ok(plain)["warnings"] == []
+    assert "not_additive" not in text(plain).split("\n", 1)[1].split("catalog notes")[0]
+
+
+async def test_own_limit_reached_is_noted(site: dict[str, str]) -> None:
+    sql = f"select country from {INSTALLS} group by 1 order by 1 limit "  # noqa: S608
+    cut, whole = await _with(
+        site,
+        "all",
+        [
+            ("sql_query", {"project": PUZZLE, "sql": sql + "3"}),
+            ("sql_query", {"project": PUZZLE, "sql": sql + "100000"}),
+        ],
+    )
+    page = ok(cut)
+    assert page["rows_shown"] == 3
+    assert page["limit_reached"] == 3
+    assert page["complete"] is True
+    assert "the statement's own LIMIT 3 was reached; more rows may match" in text(cut)
+    assert ok(whole)["total_rows"] > 3  # more than 3 countries exist
+    assert ok(whole)["limit_reached"] is None
+    assert "own LIMIT" not in text(whole)
+
+
+PILOT_QUERIES = (
+    "select country, currency, sum(price) as revenue from core.transactions"
+    " where environment = 'production' group by 1, 2",
+    "select breakdown_value, sum(install_events) as installs from core.play_stats_daily"
+    " where family = 'installs' and breakdown = 'country' group by 1",
+    "select source_date, total_average_rating from core.store_ratings_daily"
+    " where dimension = 'overview' order by 1",
+    "select country, sum(first_time_installs) as n from core.store_installs_daily group by 1",
+    "select source_date, quote, rate from core.fx_rates order by 1",
+)
+
+
+@pytest.mark.parametrize("sql", PILOT_QUERIES)
+async def test_pilot_queries_quote_every_always_caveat_within_the_budget(
+    site: dict[str, str], sql: str
+) -> None:
+    """P14.22 check: with every catalog pitfall tagged, a pilot-like query's text quotes each table-wide
+    caveat in full (none clipped or folded into '+N more') and stays inside the default token budget."""
+    page = await call(site, "all", "sql_query", project=PUZZLE, sql=sql)
+    body = text(page)
+    assert tokens(body) <= DEFAULT_BUDGET
+    assert "more in structuredContent" not in body
+    for caveat in ok(page)["provenance"]["caveats"]:
+        if caveat["always"]:
+            quoted = " ".join(caveat["text"].split())
+            assert quoted[:200] in body, caveat["id"]
+
+
+REVENUE_FX_SQL = (
+    "select t.store, t.country, t.currency, f.rate, sum(t.price) as revenue, sum(t.price_usd) as revenue_usd"
+    " from core.transactions t left join core.fx_rates f"
+    " on f.quote = t.currency and f.source_date = t.source_date"
+    " where t.environment = 'production' and t.refunded_at is null group by 1, 2, 3, 4"
+)
+
+
+async def test_revenue_fx_join_quotes_every_relevant_caveat_within_the_budget(site: dict[str, str]) -> None:
+    """P14.23: the revenue path the instructions teach (core.transactions joined to core.fx_rates) quotes
+    every relevant catalog note (table-wide ones and those tagged with a referenced column) in the text form;
+    none is folded into '+N more', and the text stays inside the default token budget."""
+    page = await call(site, "all", "sql_query", project=PUZZLE, sql=REVENUE_FX_SQL)
+    body = text(page)
+    assert tokens(body) <= DEFAULT_BUDGET
+    assert "more in structuredContent" not in body
+    referenced = {
+        "price",
+        "price_usd",
+        "store",
+        "country",
+        "currency",
+        "rate",
+        "quote",
+        "source_date",
+        "environment",
+        "refunded_at",
+    }
+    relevant = [c for c in ok(page)["provenance"]["caveats"] if c["always"] or set(c["columns"]) & referenced]
+    assert len(relevant) > 10
+    for caveat in relevant:
+        quoted = " ".join(caveat["text"].split())
+        assert quoted[:200] in body, caveat["id"]

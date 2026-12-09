@@ -37,6 +37,7 @@ What each connected source can answer for a project: one row per project, connec
 - A project with no connection of a source has no row for it; a missing question type means no connected source declares it, not that it is available.
 - Rows of one question type from different sources can disagree (GA4 standard mode unavailable, BigQuery bridge available): each row speaks for its own source.
 - connection_status shows whether the connection currently works; a capability of a broken connection still needs the connection fixed before new data arrives.
+- basis configuration rows follow how the connection is set up (for example a RevenueCat export bucket): the status and reason change when the owner changes the connection's credential fields, and the reason says what is missing.
 
 | Column | Type | Description | Notes |
 |---|---|---|---|
@@ -51,7 +52,7 @@ What each connected source can answer for a project: one row per project, connec
 | `measurement` | VARCHAR | How the source measures it when that matters (e.g. an MMP program); NULL otherwise. |  |
 | `reason` | VARCHAR | Why the status holds and what can fill a gap, in English. |  |
 | `evidence` | VARCHAR | Link to the source's documentation that backs the entry. |  |
-| `basis` | VARCHAR | connection (declared for every connection of the source) or plan_detection (holds for the plan detected on this connection). |  |
+| `basis` | VARCHAR | connection (declared for every connection of the source), plan_detection (holds for the plan detected on this connection) or configuration (follows the connection's saved settings, e.g. whether an export bucket is set; the same answer as the panel and sync_status will_not_sync). |  |
 | `plan` | VARCHAR | The detected plan the entry depends on; NULL for a connection entry. |  |
 
 ## meta.columns
@@ -81,6 +82,8 @@ Column dictionary of the warehouse, one row per documented column, with the docu
 | `additivity` | VARCHAR | Documentation property, not a calculation: sum_safe, not_additive or overlaps_with:&lt;column or table&gt;. NULL when the column is not a quantity. |  |
 | `pii_class` | VARCHAR | Personal data class: none, pseudonymous_id, ad_id or direct (S-10). |  |
 | `mcp_exposure` | VARCHAR | How MCP serves the column: show, hash (consistent) or hide (S-10). |  |
+| `json_path` | VARCHAR | For a documented key of a raw view's fields_json (column_name fields_json.&lt;key&gt;, source_field the key): the json_extract path to read it with, e.g. $."Daily User Installs". NULL for a real column (P14.19). |  |
+| `value_format` | VARCHAR | For a fields_json key: how the source writes the value as text (e.g. YYYY-MM-DD, MMM d, yyyy, comma thousands separators); data_type is the type it casts to. NULL for a real column. |  |
 
 ## meta.datasets
 
@@ -103,6 +106,9 @@ Data dictionary of the warehouse, one row per documented table or view. Loaded f
 | `pitfalls` | VARCHAR[] | Known caveats of the table in natural language. |  |
 | `restatement_window` | VARCHAR | How far back the source restates rows, as the source documents it. |  |
 | `catalog_file` | VARCHAR | The catalog file the row was loaded from, relative to warehouse/catalog. |  |
+| `built` | BOOLEAN | Whether this generation holds the table; a documented table that is not built cannot be queried yet. |  |
+| `not_built_reason` | VARCHAR | Why the table is not built in this generation (for example waiting for the first pull of a stream); empty when built. |  |
+| `pitfall_tags` | VARCHAR[] | Parallel to pitfalls: * marks a table-wide pitfall, a comma-separated list names the columns a pitfall concerns, empty means untagged. sql_query quotes only the table-wide pitfalls and those of the columns a query references. |  |
 
 ## meta.ga4_report_defs
 
@@ -150,6 +156,9 @@ Every pull the lake recorded, one row per pull manifest entry, including pulls t
 
 - An unchanged pull has no rows of its own in raw; its rows are those of the pull named in same_as.
 - A pull with complete = false was truncated and never reaches core or hist.
+- Project scope shows the account-wide pulls of a store account shared with other projects (their counts, times and windows), but per-app pulls only of the project's own apps (store_app_ref).
+- A GA4 agent_reports pull has account_id '&lt;property&gt;:&lt;report_def_id&gt;'; it belongs to its property.
+- window_end is the requested window, not the data: a Play monthly file pulled mid-month asks for the whole month, and an empty pull asks for days it got no row for. The newest day of data a pull wrote is data_end.
 
 | Column | Type | Description | Notes |
 |---|---|---|---|
@@ -168,6 +177,9 @@ Every pull the lake recorded, one row per pull manifest entry, including pulls t
 | `status` | VARCHAR | written, unchanged (no file, see same_as) or empty. |  |
 | `same_as` | VARCHAR | For an unchanged pull, the pull that holds the identical rows; else NULL. |  |
 | `file_count` | INTEGER | Parquet files the pull wrote (one per month partition). | unit files; additivity not_additive |
+| `store_app_ref` | VARCHAR | The one store app a per-app pull read (Play package name or Apple app id), e.g. the reviews or vitals of one app or a Play bucket file named after its package; NULL for an account-wide pull (sales, earnings, finance, snapshots of every app) and for a per-app API pull recorded before this column existed. In project scope a per-app pull shows where its app is bound to the project; any other pull shows where its account is one of the project's own connection accounts. |  |
+| `data_start` | DATE | The oldest source_date of the rows the pull delivered; NULL for an empty pull and for a stream without source_date (snapshots). An unchanged pull has the range of its same_as pull. Records written before the field existed are filled from the Parquet statistics of their files. |  |
+| `data_end` | DATE | The newest source_date of the rows the pull delivered: the newest day of data it actually wrote, never the requested window end. NULL as for data_start. sync_status covered_through is its newest value over complete pulls. |  |
 
 ## meta.retention_log
 

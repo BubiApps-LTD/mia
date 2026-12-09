@@ -58,12 +58,26 @@ def test_every_pilot_source_is_a_shipped_connector() -> None:
         assert not missing, f"{app['App']}: {sorted(missing)}"
 
 
+def _manual_row(key: str) -> str:
+    """The manual table row of ``key``: open rows live in TODO.md, closed ones in the archive (P14.00)."""
+    rows = [
+        line
+        for path in (REPO / "TODO.md", REPO / "docs" / "todo" / "archive.md")
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if line.startswith(f"| {key} |")
+    ]
+    assert len(rows) == 1, rows
+    return rows[0]
+
+
 def test_proposal_stays_open_until_the_owner_confirms_m06() -> None:
     text = DOC.read_text(encoding="utf-8")
     assert "M06" in text
-    todo = (REPO / "TODO.md").read_text(encoding="utf-8")
-    m06 = next(line for line in todo.splitlines() if line.startswith("| M06 |"))
+    m06 = _manual_row("M06")
     assert "pilot-apps.md" in m06
+    if "DONE" in m06:
+        # the owner confirmed the list: the proposal names the confirmation
+        assert "confirmed the list in **M06**" in text
 
 
 def _runlog_rows() -> list[list[str]]:

@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# P14.19: the fields_json keys come from the connector code, its fake API and tests, the warehouse models
+# and docs/connectors; keys no recorded file shows are listed by catalog_describe with documented: false.
+table: raw.google_play__earnings_reports
+description: 'Google Play monthly earnings report archives (earnings/earnings_<YYYYMM>_*.zip, one CSV) of the developer
+  account: one line per transaction (charge, fee, tax, refund). Needs the View financial data permission. Raw only.'
+grain: one row per data line of one object generation (report file) of one pull
+keys:
+- account_id
+- pull_id
+- object_name
+- line_number
+sources:
+- google_play/earnings_reports
+pitfalls:
+- text: 'Every fields_json value is text as the source wrote it: read a key with json_extract_string(fields_json, ''<json_path>'')
+    and cast it with the type and format json_fields gives; catalog_describe with a project also lists keys seen in
+    the newest pull that are not documented (documented: false).'
+  columns: [fields_json]
+- text: 'source_date is the file month''s first day, not the transaction''s day: use Transaction Date (''Nov 3, 2026'').'
+  columns: [source_date]
+- text: 'A fee line names no package: package_name is NULL and it reaches portfolio scope only.'
+  columns: [package_name]
+json_fields:
+- key: Description
+  type: VARCHAR
+  description: The order number of a transaction line, or the fee's description.
+- key: Transaction Date
+  type: DATE
+  format: MMM d, yyyy (e.g. Nov 3, 2026); cast with strptime(value, '%b %d, %Y')
+  description: The transaction's day.
+- key: Package ID
+  type: VARCHAR
+  description: The app's package (the header since Google's 2025-11 rename); empty on a fee line.
+- key: Product id
+  type: VARCHAR
+  description: The app's package in files before Google's 2025-11 rename.
+- key: Amount (Merchant Currency)
+  type: DECIMAL(38,9)
+  format: 'decimal text with ''.'' as the decimal point and ''-'' for negative amounts; Google may write '','' thousands
+    separators: remove them before casting'
+  unit: merchant currency
+  additivity: sum_safe
+  description: The line's amount in the developer's merchant currency (negative for fees and refunds).

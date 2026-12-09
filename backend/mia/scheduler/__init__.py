@@ -18,11 +18,12 @@ from mia.scheduler.model import (
     chunks_newest_first,
 )
 from mia.scheduler.queue import GapRecord, JobQueue
-from mia.scheduler.runner import Handler, Planner, RetryLater, Scheduler, StopJob, backoff
+from mia.scheduler.runner import DropJob, Handler, Planner, RetryLater, Scheduler, StopJob, backoff
 
 __all__ = [
     "BucketPolicy",
     "Coverage",
+    "DropJob",
     "GapRecord",
     "GapStatus",
     "Handler",

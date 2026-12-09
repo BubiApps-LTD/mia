@@ -219,6 +219,8 @@ async def test_full_scan_follows_every_page_and_reads_every_stream() -> None:
         "purchases": 1,
         "customer_attributes": 21,
         "products": 3,
+        "subscription_transactions": 3,  # P14.11: two App Store renewals and one Play purchase
+        "customer_events": 3,
     }
     # three customers at two a page: the second page comes from next_page
     customer_pages = [u for u in api.seen if u.split("?")[0].endswith("/customers")]
@@ -303,6 +305,8 @@ async def test_pull_to_lake_writes_one_full_snapshot_pull_per_stream(tmp_path: P
         ("purchases", "written", 3, PROJECT),  # 1 purchase + 2 markers (P4.21)
         ("customer_attributes", "written", 21, PROJECT),
         ("products", "written", 3, PROJECT),
+        ("subscription_transactions", "written", 4, PROJECT),  # 3 transactions + 1 marker (P14.11)
+        ("customer_events", "written", 4, PROJECT),  # 3 events + 1 marker
     ]
     assert all((r.window_start, r.window_end, r.api_version) == (None, None, API_VERSION) for r in records)
 

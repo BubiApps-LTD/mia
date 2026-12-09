@@ -23,6 +23,7 @@ writer, warehouse rebuild and publish, query worker and compiler:
   structured result validates against the output schema and starts with provenance (U-03).
 """
 
+import importlib.util
 import json
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -32,6 +33,7 @@ from typing import Any
 
 import duckdb
 import pytest
+from alembic import command
 from jsonschema import Draft202012Validator  # type: ignore[import-untyped]
 from mcp.server.auth.middleware.auth_context import auth_context_var
 from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
@@ -63,11 +65,14 @@ from mia.mcp.reader import Caller, ReadError, ReadService, generation_path
 from mia.mcp.server import build_server
 from mia.mcp.tools import tool_names
 from mia.state import open_state, state_path
+from mia.state.db import create_state_engine
 from mia.state.ga4 import Ga4ToolLedger, SavedReportStore
+from mia.state.migrations import _config, upgrade_engine
 from mia.state.projects import ProjectStore
 from mia.supervisor import QueryWorkerSupervisor
 
 NOW = datetime(2026, 1, 10, 18, 30, tzinfo=UTC)
+ANSWER_WAIT = timedelta(minutes=15)
 TODAY = NOW.date()
 PUZZLE, HABIT = "puzzle", "habit"
 CONNECTION = "ga4-main"
@@ -122,6 +127,10 @@ class Site:
             connector=lambda credential: Ga4Connector(credential, transport=self.api, now=self.clock),
             budget=budget,
             clock=self.clock,
+            # These tests check the answer, not the call budget: a real rebuild on a loaded host can pass the
+            # 40 s CALL_BUDGET and turn the answer into a publish_pending handle (K2 P14 r0). The budget and
+            # the handle are tested with a held publish in test_ga4_live_funnel.py.
+            call_budget=ANSWER_WAIT,
         )
 
 
@@ -359,6 +368,123 @@ async def test_saved_definitions_rerun_list_and_go_on_the_schedule(site: Site) -
     assert [r.account_id for r in records] == [f"{DOCS_PROPERTY}:{geo.report_def_id}"]
 
 
+FILTERED = {
+    "dimensions": ["platform"],
+    "metrics": ["activeUsers"],
+    "dimension_filter": {"filter": {"fieldName": "platform", "stringFilter": {"value": "Android"}}},
+    "start_date": "2026-01-05",
+    "end_date": "2026-01-07",
+    "title": "Android only",
+}
+
+
+async def test_listing_shows_unsaved_run_definitions(site: Site) -> None:
+    # P14.24 regression: only saved definitions were listed, so an agent_* report run without save had no
+    # recoverable dimensions, metrics or filter anywhere
+    service = site.service()
+    _, run = await service.run(PUZZLE_ONLY, PUZZLE, definition=FILTERED)
+    assert run is not None
+    assert not run.saved
+    sent = len(site.api.queries)
+    listing, nothing = await service.run(PUZZLE_ONLY, PUZZLE)
+    assert nothing is None
+    assert len(site.api.queries) == sent
+    assert listing.text.startswith("provenance: ")
+    provenance: Any = listing.structured["provenance"]
+    tables = [t["table"] for t in provenance["tables"]]
+    assert tables == ["core.ga4_agent_report_defs"]  # the state-built table, not core.ga4_report_rows
+    listed = {r["report_def_id"]: r for r in rows_of(listing.structured)}
+    assert set(listed) == {run.report_def_id}
+    row = listed[run.report_def_id]
+    assert row["saved"] is False
+    assert row["scheduled"] is False
+    assert row["kind"] == "report"
+    assert row["title"] == "Android only"
+    assert json.loads(row["dimensions"]) == ["platform"]  # list cells are JSON text, as in sql_query pages
+    assert json.loads(row["metrics"]) == ["activeUsers"]
+    assert json.loads(row["filters"]) == FILTERED["dimension_filter"]
+    assert json.loads(row["ranges"]) == ["2026-01-05..2026-01-07"]
+
+    # saving it later flips the flag; running it again unsaved never takes the flag back
+    await service.run(PUZZLE_ONLY, PUZZLE, definition=FILTERED, save=True)
+    await service.run(PUZZLE_ONLY, PUZZLE, definition=FILTERED)
+    again, _ = await service.run(PUZZLE_ONLY, PUZZLE)
+    assert [r["saved"] for r in rows_of(again.structured)] == [True]
+
+    # the same definitions in SQL, in the project's scope only (U-09)
+    sql = (
+        "SELECT report_def_id, saved, metrics, dimension_filter, ranges FROM core.ga4_agent_report_defs "
+        "ORDER BY report_def_id"
+    )
+    found: list[Any] = list(site.reader.query(PUZZLE_ONLY, PUZZLE, sql).rows)
+    assert len(found) == 1
+    assert found[0][0] == run.report_def_id
+    assert found[0][1] is True
+    assert list(found[0][2]) == ["activeUsers"]
+    assert json.loads(found[0][3]) == FILTERED["dimension_filter"]
+    assert list(found[0][4]) == ["2026-01-05..2026-01-07"]
+    assert len(site.reader.query(HABIT_ONLY, HABIT, sql).rows) == 0
+    joined = site.reader.query(
+        PUZZLE_ONLY,
+        PUZZLE,
+        "SELECT DISTINCT d.title FROM core.ga4_report_rows r JOIN core.ga4_agent_report_defs d "
+        "ON r.report_def_id = d.report_def_id AND r.project_id = d.project_id",
+    ).rows
+    assert list(joined) == [("Android only",)]
+
+
+async def test_an_empty_listing_counts_agent_reports_without_a_stored_definition(site: Site) -> None:
+    # agent_* answers pulled before definitions were recorded: the listing says how many have none
+    report = parse_definition(TOTALS, today=TODAY)
+    connector = Ga4Connector(docs_credential(KEY), transport=site.api, now=site.clock)
+    await connector.pull_saved_reports_to_lake(
+        make_client(connector.egress_domains, site.api),
+        LakeWriter(site.folder / "lake"),
+        DOCS_PROPERTY,
+        [report],
+        TODAY,
+    )
+    refresh_warehouse(site.folder, site.engine)
+    listing, _ = await site.service().run(PUZZLE_ONLY, PUZZLE)
+    assert rows_of(listing.structured) == []
+    notes: Any = listing.structured["warnings"]
+    assert any("1 agent_* report_def_id" in n and "no stored definition" in n for n in notes)
+    assert "no stored definition" in listing.text
+    habit, _ = await site.service().run(HABIT_ONLY, HABIT)  # the other project sees none of it
+    habit_notes: Any = habit.structured["warnings"]
+    assert not any("agent_*" in n for n in habit_notes)
+
+
+def test_migration_0031_keeps_earlier_definitions_saved_and_is_forward_only(tmp_path: Path) -> None:
+    engine = create_state_engine(tmp_path / "state.sqlite")
+    with engine.connect() as conn:
+        command.upgrade(_config(conn), "0030")
+    with engine.begin() as conn:
+        conn.exec_driver_sql(
+            "INSERT INTO projects (project_id, name, aliases, created_at) "
+            "VALUES ('p', 'P', '[]', '2026-11-26T00:00:00Z')"
+        )
+        conn.exec_driver_sql(
+            "INSERT INTO ga4_saved_reports (project_id, property_id, report_def_id, kind, title, "
+            "definition_json, scheduled, created_at, updated_at) VALUES ('p', '1', 'agent_x', 'report', 't', "
+            "'{}', 1, '2026-11-26T00:00:00Z', '2026-11-26T00:00:00Z')"
+        )
+    upgrade_engine(engine)
+    with engine.connect() as conn:
+        kept = conn.exec_driver_sql("SELECT report_def_id, saved FROM ga4_saved_reports").all()
+    engine.dispose()
+    assert [tuple(r) for r in kept] == [("agent_x", 1)]  # every row before 0031 was saved
+    path = Path(__file__).resolve().parents[2] / "migrations" / "versions" / "0031_ga4_saved_report_flag.py"
+    spec = importlib.util.spec_from_file_location("migration_0031", path)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert (module.revision, module.down_revision) == ("0031", "0030")
+    with pytest.raises(NotImplementedError):
+        module.downgrade()
+
+
 # --- quota protection --------------------------------------------------------------------------------------
 
 
@@ -519,6 +645,7 @@ async def test_a_failing_publish_returns_pulled_not_yet_published_and_records_us
         failing_publish,
         connector=lambda credential: Ga4Connector(credential, transport=site.api, now=site.clock),
         clock=site.clock,
+        call_budget=ANSWER_WAIT,  # the failed publish is the answer under test, not the call budget
     )
     server = build_server(None, site.reader, None, service)
     marker = auth_context_var.set(AuthenticatedUser(PUZZLE_ONLY.access_token()))

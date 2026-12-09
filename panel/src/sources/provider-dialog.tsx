@@ -497,6 +497,9 @@ function duplicateOf(response: Response, refused: unknown): DuplicateConnection 
 }
 
 /** Shown when the server did not answer whether it saved the key; the form no longer holds the key. */
+/** What the card of a source MIA cannot pull on a schedule yet says (P14.08). */
+export const NOT_SYNCING = "Not syncing in this version";
+
 export const UNCONFIRMED_SAVE =
   "MIA could not confirm whether the key was saved, so it was cleared from the form. Check the source's status before you enter it again.";
 
@@ -696,7 +699,7 @@ function ConnectStep({
 
   function submit(event: SyntheticEvent) {
     event.preventDefault();
-    if (running.current) return;
+    if (running.current || !card.syncs) return;
     setError(null);
     setFailure(null);
     setDuplicate(null);
@@ -729,6 +732,18 @@ function ConnectStep({
     >
       {/* P11.17: one fieldset, so every field and button is off while the key is tested and saved */}
       <fieldset disabled={busy} className="m-0 min-w-0 space-y-3 border-0 p-0">
+        {card.syncs ? null : (
+          // P14.08: no scheduler entry point yet, so the API refuses the key and the form cannot save it
+          <p
+            id="not-syncing-reason"
+            role="status"
+            className="rounded-md border border-border p-3 text-sm"
+            data-not-syncing=""
+          >
+            <strong>{NOT_SYNCING}.</strong> MIA cannot pull {card.display_name} data on a schedule
+            yet, so it cannot be connected.
+          </p>
+        )}
         {card.notice === null ? null : (
           <p className="rounded-md border border-border bg-muted p-3 text-sm">
             <strong>Before you start:</strong> {card.notice}
@@ -873,7 +888,12 @@ function ConnectStep({
           </div>
         )}
         <DialogFooter>
-          <Button type="submit" data-phase={phase}>
+          <Button
+            type="submit"
+            data-phase={phase}
+            disabled={!card.syncs}
+            {...(card.syncs ? {} : { "aria-describedby": "not-syncing-reason" })}
+          >
             {busy ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : null}
             {busy ? busyLabel : label}
           </Button>

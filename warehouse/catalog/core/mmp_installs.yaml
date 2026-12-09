@@ -10,20 +10,27 @@ keys: [mmp, app_id, report, source_date, appsflyer_id, adid, installed_at, conve
 sources: [appsflyer/installs, appsflyer/organic_installs, adjust/raw_activities]
 restatement_window: >-
   A raw day is read on the day after and once more the day after that; the newest pull of an app day replaces
-  it in full. AppsFlyer serves installs for 60 of the last 90 days: a missing day is in meta.gaps.
+  it in full. AppsFlyer serves installs for 60 of the last 90 days: a missing day is in the sync_status gaps.
   Adjust uploads every hour; each file is read once (a re-written file again, only its newest copy counts).
 join_recipes:
   - "core.mmp_installs.adid = core.mmp_events.adid AND core.mmp_installs.app_id = core.mmp_events.app_id"
   - "core.mmp_installs.project_id = core.projects.project_id"
   - "core.mmp_installs.appsflyer_id = core.mmp_events.appsflyer_id AND core.mmp_installs.app_id = core.mmp_events.app_id"
   - "core.mmp_installs.app_id = core.mmp_aggregate_daily.app_id AND core.mmp_installs.source_date = core.mmp_aggregate_daily.source_date AND core.mmp_installs.media_source = core.mmp_aggregate_daily.media_source"
+  - "core.mmp_installs.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)"
 pitfalls:
-  - "Adjust rows (mmp adjust) exist only when the user points Adjust's cloud storage upload at their bucket; their columns are what the CSV definition carries (missing placeholders are NULL). They have adid instead of appsflyer_id and no campaign_id, adset_id or ad_id."
-  - "Only apps whose AppsFlyer package includes raw data have rows; meta.capabilities (basis plan_detection) tells whether the table can answer."
-  - "The attribution is AppsFlyer's claim; ad networks claim the same installs in their own tables (no arbitration, V-07)."
-  - "conversion_type separates installs, reinstalls and re-attributions; is_primary_attribution is false while another touch's re-engagement window is open."
-  - "Meta-attributed rows (media_source Facebook Ads) have no campaign columns: Meta's AMM terms restrict them (meta_amm_fields, hidden)."
-  - "appsflyer_id and customer_user_id are pseudonymous IDs; the device IDs are hashed for agents."
+  - text: "Adjust rows (mmp adjust) exist only when the user points Adjust's cloud storage upload at their bucket; their columns are what the CSV definition carries (missing placeholders are NULL). They have adid instead of appsflyer_id and no campaign_id, adset_id or ad_id."
+    always: true
+  - text: "Only apps whose AppsFlyer package includes raw data have rows; meta.capabilities (basis plan_detection) tells whether the table can answer."
+    always: true
+  - text: "The attribution is AppsFlyer's claim; ad networks claim the same installs in their own tables (no arbitration, V-07)."
+    always: true
+  - text: "conversion_type separates installs, reinstalls and re-attributions; is_primary_attribution is false while another touch's re-engagement window is open."
+    always: true
+  - text: "Meta-attributed rows (media_source Facebook Ads) have no campaign columns: Meta's AMM terms restrict them (meta_amm_fields, hidden)."
+    columns: [media_source, campaign, campaign_id, adset, adset_id, ad, ad_id, meta_amm_fields]
+  - text: "appsflyer_id and customer_user_id are pseudonymous IDs; the device IDs are hashed for agents."
+    columns: [appsflyer_id, customer_user_id, advertising_id, idfa, idfv, android_id]
 columns:
   - {name: mmp, description: "The MMP connector: appsflyer or adjust."}
   - {name: app_id, source_field: app_id, description: "The AppsFlyer app ID or the Adjust app token."}
@@ -66,4 +73,4 @@ columns:
   - {name: android_id, source_field: Android ID, description: "The Android ID, when the app collects it.", pii_class: ad_id}
   - {name: project_id, description: "The app's project from its mmp_app binding under the same source; NULL when unbound or bound to several projects."}
   - {name: pulled_at, description: "When MIA pulled the row (UTC)."}
-  - {name: pull_id, description: "The pull the row comes from."}
+  - {name: pull_id, description: "The newest complete pull that delivered this row (meta.pulls.pull_id). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as."}

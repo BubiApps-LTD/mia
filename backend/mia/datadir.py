@@ -2,6 +2,7 @@
 
 """The data folder layout (U-06: one container, one data folder) and ``mia init``.
 
+``ensure_layout`` creates the layout folders; the service start calls it too (P14.29).
 ``init_data_dir`` is idempotent: it creates the missing folders of the layout in
 docs/architecture/overview.md (mode ``0700``), loads the master key or generates it on first start (S-01)
 and creates or upgrades ``state.sqlite`` to the head revision (T-05) through the upgrade path
@@ -41,7 +42,12 @@ class InitResult:
     state_revision: str
 
 
-def init_data_dir(folder: Path, key_path: Path) -> InitResult:
+def ensure_layout(folder: Path) -> tuple[str, ...]:
+    """Create the data folder and every missing ``LAYOUT`` folder with mode ``0700``; idempotent.
+
+    Returns the layout folders this call created. ``mia init`` and the service start both call it (P14.29: a
+    compose install never runs ``mia init``); existing folders and their contents are never touched.
+    """
     folder.mkdir(mode=FOLDER_MODE, parents=True, exist_ok=True)
     created = []
     for name in LAYOUT:
@@ -49,6 +55,11 @@ def init_data_dir(folder: Path, key_path: Path) -> InitResult:
         if not path.exists():
             path.mkdir(mode=FOLDER_MODE)
             created.append(name)
+    return tuple(created)
+
+
+def init_data_dir(folder: Path, key_path: Path) -> InitResult:
+    created = ensure_layout(folder)
     master = load_master_key(key_path)
     # P10.06: the version check, the pre-upgrade backup and the migrations run here as at service startup.
     from mia.upgrade import prepare_startup
@@ -61,4 +72,4 @@ def init_data_dir(folder: Path, key_path: Path) -> InitResult:
             mark_master_key_generated(engine, master.key.key_id)
     finally:
         engine.dispose()
-    return InitResult(folder, tuple(created), master, head_revision())
+    return InitResult(folder, created, master, head_revision())

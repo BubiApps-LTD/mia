@@ -127,6 +127,7 @@ def engine(data_dir: Path, master_key_file: Path) -> Iterator[Engine]:
     store.add_connection(CONNECTION, source="google_play", level="account", display_name="Google Play")
     store.set_connection_status(CONNECTION, "active")
     store.bind(PROJECT, CONNECTION, "store_app", MAGIC_WEATHER)
+    store.bind(PROJECT, CONNECTION, "store_app", POCKET_SKY)  # P14.04: vitals read bound apps only
     Vault(load_master_key(master_key_file).key, SqliteRecordStore(opened)).put(
         credential_record_id(CONNECTION), Secret("{}")
     )

@@ -14,14 +14,22 @@ join_recipes:
   - "hist.conversion_value_schemas.source = 'appsflyer' AND hist.conversion_value_schemas.app_id = core.ad_apple_attribution_daily.app_id AND core.ad_apple_attribution_daily.source = 'appsflyer'"
   - "hist.conversion_value_schemas.source = 'user' AND hist.conversion_value_schemas.app_id = core.apps.app_id"
   - "hist.conversion_value_schemas.fine_value = core.ad_apple_attribution_daily.fine_value AND hist.conversion_value_schemas.postback_window = 1 AND core.ad_apple_attribution_daily.postback_sequence = 0 AND hist.conversion_value_schemas.valid_from <= <the day's start in UTC> AND hist.conversion_value_schemas.valid_to > <the day's start in UTC>"
+  - "hist.conversion_value_schemas.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)"
 pitfalls:
-  - "Sources overlap: an app may have a GA4, an AppsFlyer and a user-entered schema; only the one that sets the app's values applies, and the user knows which. Never mix versions of different sources."
-  - "AppsFlyer's CV schema CSV columns are not documented: postback_window, fine_value, coarse_value and display_name (the event) are read by name until P6.10 pins them from a real answer; every other column is in source_fields. A NULL may be a column under another name."
-  - "User-entered versions hold from the valid_from the user gave until the app's next entered version; display_name is the user's meaning and schema_name their note (untrusted text, S-08)."
-  - "GA4 and AppsFlyer keep no schema history: a version is known from the first daily snapshot that showed it, so valid_from can be up to a day after the real change. A postback of a day near valid_from may follow either version."
-  - "A postback reports the value the app set on the device, possibly days before it arrived: match the schema valid when the app set it (around the install), not the day of arrival."
-  - "postback_window 1 entries carry fine_value and coarse_value; windows 2 and 3 carry only coarse_value. event_mappings is GA4's JSON list (eventName, min/max event count and value)."
-  - "An app whose conversion values are set by an MMP without a schema API (Adjust, Tenjin) or by its own code has no row here unless the user entered its schema in the panel; a GA4 schema with apply_conversion_values FALSE may be one the app does not use."
+  - text: "Sources overlap: an app may have a GA4, an AppsFlyer and a user-entered schema; only the one that sets the app's values applies, and the user knows which. Never mix versions of different sources."
+    always: true
+  - text: "AppsFlyer's CV schema CSV columns are not documented: postback_window, fine_value, coarse_value and display_name (the event) are read by name until P6.10 pins them from a real answer; every other column is in source_fields. A NULL may be a column under another name."
+    columns: [postback_window, display_name, fine_value, coarse_value, source_fields]
+  - text: "User-entered versions hold from the valid_from the user gave until the app's next entered version; display_name is the user's meaning and schema_name their note (untrusted text, S-08)."
+    columns: [valid_from, schema_name, display_name]
+  - text: "GA4 and AppsFlyer keep no schema history: a version is known from the first daily snapshot that showed it, so valid_from can be up to a day after the real change. A postback of a day near valid_from may follow either version."
+    columns: [valid_from]
+  - text: "A postback reports the value the app set on the device, possibly days before it arrived: match the schema valid when the app set it (around the install), not the day of arrival."
+    always: true
+  - text: "postback_window 1 entries carry fine_value and coarse_value; windows 2 and 3 carry only coarse_value. event_mappings is GA4's JSON list (eventName, min/max event count and value)."
+    columns: [postback_window, fine_value, coarse_value, event_mappings]
+  - text: "An app whose conversion values are set by an MMP without a schema API (Adjust, Tenjin) or by its own code has no row here unless the user entered its schema in the panel; a GA4 schema with apply_conversion_values FALSE may be one the app does not use."
+    always: true
 restatement_window: one snapshot a day (ga4, appsflyer); user versions change when the user edits them; a new version closes the previous one (valid_to)
 columns:
   - {name: source, description: "Where the schema comes from: ga4, appsflyer or user (entered in the panel)."}
@@ -45,4 +53,4 @@ columns:
   - {name: source_fields, description: "appsflyer: the line's other CSV columns as a JSON object (header → text); NULL for other sources."}
   - {name: project_id, description: "ga4: the property's project (ga4_property binding); appsflyer: the app's mmp_app binding; user: the project it was entered in; NULL when unassigned."}
   - {name: pulled_at, description: "The pulled_at of the snapshot that first showed this version (equals valid_from); user: when it was entered."}
-  - {name: pull_id, description: "The snapshot pull that first showed this version; user: the schema version id."}
+  - {name: pull_id, description: "The snapshot pull that first showed this version; user: the schema version id. If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as."}

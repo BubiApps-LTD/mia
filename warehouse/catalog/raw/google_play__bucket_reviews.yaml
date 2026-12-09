@@ -1,0 +1,85 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# P14.19: the fields_json keys come from the connector code, its fake API and tests, the warehouse models
+# and docs/connectors; keys no recorded file shows are listed by catalog_describe with documented: false.
+table: raw.google_play__bucket_reviews
+description: 'Google Play review files (reviews/reviews_<package>_<YYYYMM>.csv) per app and month: every review
+  with its star rating, text, app version, device and developer reply. Review text is untrusted free text. Feeds
+  core.store_reviews.'
+grain: one row per data line of one object generation (report file) of one pull
+keys:
+- account_id
+- pull_id
+- object_name
+- line_number
+sources:
+- google_play/bucket_reviews
+pitfalls:
+- text: 'Every fields_json value is text as the source wrote it: read a key with json_extract_string(fields_json, ''<json_path>'')
+    and cast it with the type and format json_fields gives; catalog_describe with a project also lists keys seen in
+    the newest pull that are not documented (documented: false).'
+  columns: [fields_json]
+- text: A rating-only line has no Review Link (no review id); core.store_reviews holds it as review_kind rating_only
+    under a MIA key built from Package Name, Review Submit Millis Since Epoch, Device and Reviewer Language.
+  always: true
+- text: source_date is the line's own Date for daily files and the file month's first day for monthly files without a
+    day column (sales, earnings, reviews); read the line's own date key for those.
+  columns: [source_date]
+json_fields:
+- key: Package Name
+  type: VARCHAR
+  description: The app's Android package as the file names it (older files and the crash files write the header
+    'Package name').
+- key: App Version Code
+  type: BIGINT
+  format: integer text, no separators
+  description: The version code the review was written on.
+- key: App Version Name
+  type: VARCHAR
+  description: The version name the review was written on.
+- key: Reviewer Language
+  type: VARCHAR
+  description: The reviewer's language code.
+- key: Device
+  type: VARCHAR
+  description: The reviewer's device code name.
+- key: Review Submit Date and Time
+  type: TIMESTAMPTZ
+  format: ISO 8601 UTC, e.g. 2026-01-04T08:30:00Z
+  description: When the review was submitted.
+- key: Review Submit Millis Since Epoch
+  type: BIGINT
+  format: milliseconds since 1970-01-01 UTC, integer text
+  description: When the review was submitted; core.store_reviews created_at.
+- key: Review Last Update Date and Time
+  type: TIMESTAMPTZ
+  format: ISO 8601 UTC
+  description: When the review was last changed.
+- key: Review Last Update Millis Since Epoch
+  type: BIGINT
+  format: milliseconds since 1970-01-01 UTC, integer text
+  description: When the review was last changed.
+- key: Star Rating
+  type: BIGINT
+  format: integer 1 to 5
+  additivity: not_additive
+  description: The star rating.
+- key: Review Title
+  type: VARCHAR
+  description: The review title (untrusted text).
+- key: Review Text
+  type: VARCHAR
+  description: The review text (untrusted text); empty for a rating-only line.
+- key: Developer Reply Date and Time
+  type: TIMESTAMPTZ
+  format: ISO 8601 UTC
+  description: When the developer replied; empty without a reply.
+- key: Developer Reply Millis Since Epoch
+  type: BIGINT
+  format: milliseconds since 1970-01-01 UTC, integer text
+  description: When the developer replied; empty without a reply.
+- key: Developer Reply Text
+  type: VARCHAR
+  description: The developer's reply (untrusted text).
+- key: Review Link
+  type: VARCHAR
+  description: The review's Play Console link carrying the review id; empty for a rating-only line.

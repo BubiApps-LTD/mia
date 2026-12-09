@@ -12,6 +12,7 @@ end through ``rebuild_warehouse`` and ``mia rebuild-warehouse``, and the result 
 import importlib.util
 import sys
 from pathlib import Path
+from typing import Any
 
 import duckdb
 import pytest
@@ -31,6 +32,7 @@ from mia.warehouse import (
 )
 from mia.warehouse import catalog as catalog_module
 from mia.warehouse.builder import WarehouseBuilder
+from mia.warehouse.graph import models_dir
 from tests.unit.test_warehouse_builder import D1, D2, LAKE_MODEL, Clock, pull
 
 REPO = Path(__file__).resolve().parents[3]
@@ -116,6 +118,68 @@ def test_value_sets_match_catalog_check() -> None:
     assert gate.MCP_EXPOSURES == catalog_module.MCP_EXPOSURES
     assert gate.TABLE_KEYS == catalog_module.TABLE_KEYS
     assert gate.COLUMN_KEYS == catalog_module.COLUMN_KEYS
+
+
+def _catalog_check_module() -> Any:
+    spec = importlib.util.spec_from_file_location("catalog_check", REPO / "infra/scripts/catalog_check.py")
+    assert spec is not None
+    assert spec.loader is not None
+    sys.path.insert(0, str(REPO / "infra/scripts"))
+    try:
+        gate = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gate)
+    finally:
+        sys.path.remove(str(REPO / "infra/scripts"))
+    return gate
+
+
+def test_catalog_sources_name_declared_streams() -> None:
+    """Every ``<source>/<stream>`` catalog source is a stream a shipped connector (or the demo) declares, or
+    one of MIA's own inputs the reader treats as state (P14.17): a source no connector pulls made provenance
+    say 'no pull yet' for a table built on every generation (``connectors/capabilities``)."""
+    from mia.connectors.pulls import shipped_connectors
+    from mia.mcp.reader import DEMO_PREFIX, STATE_SOURCES
+    from mia.warehouse.raw import declared_raw_schemas
+
+    declared = {(c.spec.id, s.name) for c in shipped_connectors().values() for s in c.spec.streams}
+    demo = {tuple(v.split("__", 1)) for v in declared_raw_schemas()}
+    # P14.23: a demo-only stream is named demo/<source>/<stream>, so no agent reads it as a connected source
+    undeclared = sorted(
+        f"{d.path}: {item}"
+        for d in load_catalog(catalog_dir()).datasets.values()
+        for item in d.sources
+        if "/" in item
+        and not item.startswith(STATE_SOURCES)
+        and not (
+            item.startswith(DEMO_PREFIX) and tuple(item[len(DEMO_PREFIX) :].split("/", 1)) in demo - declared
+        )
+        and tuple(item.split("/", 1)) not in declared
+    )
+    assert undeclared == []
+    gate = _catalog_check_module()
+    assert set(gate.INTERNAL_SOURCES) == {p for p in STATE_SOURCES if p.endswith("/")}
+    assert gate.DEMO_PREFIX == DEMO_PREFIX
+    assert {tuple(s.split("/", 1)) for s in gate.DEMO_STREAMS} <= demo - declared
+    assert gate.source_problems(str(REPO)) == []
+    assert gate.source_problems(str(REPO), extra_sources={"meta.capabilities": ["connectors2/x"]}) != []
+
+
+def test_catalog_sources_are_declared_streams() -> None:
+    """P14.23: the demo feed's streams are no connector's; without the demo/ prefix catalog:check refuses
+    them, and provenance still reads a demo/ entry as that stream's pulls."""
+    from mia.mcp.reader import Dataset
+
+    gate = _catalog_check_module()
+    bare = gate.source_problems(str(REPO), extra_sources={"core.x": ["app_store_connect/installs_daily"]})
+    assert [p for p in bare if "app_store_connect/installs_daily" in p] != []
+    assert (
+        gate.source_problems(str(REPO), extra_sources={"core.x": ["demo/app_store_connect/installs_daily"]})
+        == []
+    )
+    assert gate.source_problems(str(REPO), extra_sources={"core.x": ["demo/app_store_connect/sales"]}) != []
+    sources = ("demo/google_play/installs_daily", "ecb_fx/daily_rates")
+    entry = Dataset("core.x", "core", "", None, (), sources, (), (), None)
+    assert entry.streams == (("google_play", "installs_daily"), ("ecb_fx", "daily_rates"))
 
 
 def test_load_reads_attributes_and_s10_exposure_defaults(tmp_path: Path) -> None:
@@ -230,7 +294,7 @@ def test_publish_writes_meta_datasets_and_columns(tmp_path: Path) -> None:
         "SELECT dataset, layer, keys, sources, join_recipes, pitfalls, restatement_window,"
         " catalog_file FROM meta.datasets"
         " WHERE dataset NOT IN ('meta.pulls', 'meta.retention_log', 'meta.ga4_report_defs',"
-        " 'meta.capabilities')"
+        " 'meta.capabilities') AND layer <> 'raw'"
         " ORDER BY dataset",
     ) == [
         (
@@ -271,8 +335,12 @@ def test_publish_writes_meta_datasets_and_columns(tmp_path: Path) -> None:
         " AND column_name IN ('ordinal', 'vendor_computed') ORDER BY ordinal",
     ) == [("ordinal", "INTEGER"), ("vendor_computed", "BOOLEAN")]
     total = sum(len(d.columns) for d in catalog.datasets.values())
-    assert rows(conn, "SELECT count(*) FROM meta.columns") == [(total,)]
-    assert undocumented(conn, catalog) == []
+    assert rows(conn, "SELECT count(*) FROM meta.columns WHERE dataset NOT LIKE 'raw.%'") == [(total,)]
+    # P14.19: the raw view is documented too; a stream no connector declares says so
+    [(description,)] = rows(conn, "SELECT description FROM meta.datasets WHERE dataset = 'raw.ads__days'")
+    assert "no shipped connector declares" in str(description)
+    # the file catalog alone does not cover raw views; publish_catalog completes it from the declarations
+    assert undocumented(conn, catalog) == ["table raw.ads__days is not documented in warehouse/catalog"]
 
 
 def test_publish_is_deterministic(tmp_path: Path) -> None:
@@ -338,9 +406,15 @@ def test_rebuild_flows_lake_to_core_to_catalog(tmp_path: Path) -> None:
     lake, target, sql = tmp_path / "lake", tmp_path / "mia.duckdb", tmp_path / "sql"
     (sql / "core").mkdir(parents=True)
     (sql / "core" / "days.sql").write_text(LAKE_MODEL)
-    # core.mia_actions is published on every rebuild (P9.16), so the catalog documents it too
+    # core.mia_actions (P9.16) and core.ga4_agent_report_defs (P14.24) are published on every rebuild, so
+    # the catalog documents them too
     mia_actions = (catalog_dir() / "core" / "mia_actions.yaml").read_text(encoding="utf-8")
-    files = {"core/days.yaml": DAYS_CATALOG, "core/mia_actions.yaml": mia_actions}
+    agent_defs = (catalog_dir() / "core" / "ga4_agent_report_defs.yaml").read_text(encoding="utf-8")
+    files = {
+        "core/days.yaml": DAYS_CATALOG,
+        "core/mia_actions.yaml": mia_actions,
+        "core/ga4_agent_report_defs.yaml": agent_defs,
+    }
     catalog = load_catalog(with_meta(tmp_path / "catalog", files))
     writer = LakeWriter(lake, clock=Clock())
     pull(writer, [(D1, "c1", "10"), (D2, "c1", "20")], "r1")
@@ -348,8 +422,9 @@ def test_rebuild_flows_lake_to_core_to_catalog(tmp_path: Path) -> None:
     rebuild_warehouse(lake, target, load_models(sql), catalog)
     with duckdb.connect(str(target), read_only=True) as conn:
         assert rows(conn, "SELECT count(*) FROM core.days") == [(2,)]
-        assert rows(conn, "SELECT dataset FROM meta.datasets ORDER BY dataset") == [
+        assert rows(conn, "SELECT dataset FROM meta.datasets WHERE layer <> 'raw' ORDER BY dataset") == [
             ("core.days",),
+            ("core.ga4_agent_report_defs",),
             ("core.mia_actions",),
             ("meta.capabilities",),
             ("meta.columns",),
@@ -359,6 +434,9 @@ def test_rebuild_flows_lake_to_core_to_catalog(tmp_path: Path) -> None:
             ("meta.retention_log",),
         ]
         assert rows(conn, "SELECT status, row_count, file_count FROM meta.pulls") == [("written", 2, 1)]
+        # P14.19: every raw view of the warehouse is documented, the shipped raw files included
+        raw = {r[0] for r in rows(conn, "SELECT dataset FROM meta.datasets WHERE layer = 'raw'")}
+        assert {"raw.ads__days", "raw.published_pulls", "raw.google_play__stats_installs"} <= raw
         first = rows(conn, "SELECT * FROM meta.columns ORDER BY ALL")
 
     rebuild_warehouse(lake, target, load_models(sql), catalog)  # rebuild from raw: same catalog tables
@@ -384,8 +462,13 @@ def test_cli_rebuild_warehouse_publishes_the_catalog(
     assert cli.main(["rebuild-warehouse", "--data-dir", str(data_dir)]) == 0
     capsys.readouterr()
     with duckdb.connect(str(data_dir / "mia.duckdb"), read_only=True) as conn:
-        datasets = {r[0] for r in rows(conn, "SELECT dataset FROM meta.datasets")}
-        assert datasets == set(load_catalog(catalog_dir()).datasets)
+        datasets = {str(r[0]) for r in rows(conn, "SELECT dataset FROM meta.datasets")}
+        files = set(load_catalog(catalog_dir()).datasets)
+        # P14.19: the raw views beyond the catalog files are documented from the connector declarations
+        assert {d for d in datasets if not d.startswith("raw.")} == {
+            d for d in files if not d.startswith("raw.")
+        }
+        assert files <= datasets
         assert rows(
             conn, "SELECT count(*) FROM meta.columns WHERE mcp_exposure NOT IN ('show', 'hash', 'hide')"
         ) == [(0,)]
@@ -402,3 +485,179 @@ def test_cli_rebuild_warehouse_reports_a_broken_catalog(
     assert cli.main(["rebuild-warehouse", "--data-dir", str(data_dir)]) == 1
     assert "pii_class `secret`" in capsys.readouterr().err
     assert not (data_dir / "mia.duckdb").exists()
+
+
+def test_empty_install_builds_every_cataloged_model(tmp_path: Path) -> None:
+    """P14.06: on an empty install every shipped model builds (no raw stream a model reads is undeclared),
+    so every cataloged table is in the generation; core.fx_rates is empty until the first ECB pull."""
+    from mia.state.projects import ProjectSnapshot
+    from mia.warehouse.graph import models_dir
+
+    lake = tmp_path / "lake"
+    lake.mkdir()
+    target = tmp_path / "mia.duckdb"
+    graph, catalog = load_models(models_dir()), load_catalog(catalog_dir())
+    result = rebuild_warehouse(lake, target, graph, catalog, ProjectSnapshot())
+    assert result.report.waiting == ()
+    with duckdb.connect(str(target), read_only=True) as conn:
+        documented = {r[0] for r in conn.execute("SELECT dataset FROM meta.datasets").fetchall()}
+        built = {
+            f"{s}.{t}"
+            for s, t in conn.execute(
+                "SELECT DISTINCT schema_name, table_name FROM duckdb_columns()"
+            ).fetchall()
+        }
+        assert documented - built == set()  # in_generation is true for every cataloged table
+        assert conn.execute("SELECT count(*) FROM core.fx_rates").fetchone() == (0,)
+
+
+def test_publish_refuses_an_undocumented_raw_column() -> None:
+    """P14.19: a declared raw view is held to the catalog like a model table, so a column the catalog lacks
+    (here a surprise column next to the Play bucket columns) fails publish_catalog."""
+    from mia.warehouse.catalog import Catalog
+
+    catalog = load_catalog(catalog_dir())
+    raw_only = Catalog({k: v for k, v in catalog.datasets.items() if k.startswith("raw.")})
+    with duckdb.connect() as conn:
+        conn.execute("CREATE SCHEMA raw")
+        conn.execute(
+            "CREATE VIEW raw.google_play__stats_installs AS SELECT 'stats/installs/x.csv' AS object_name,"
+            " 2 AS line_number, '{}' AS fields_json, 1 AS surprise"
+        )
+        with pytest.raises(CatalogError) as refused:
+            publish_catalog(conn, raw_only)
+    problems = " ".join(refused.value.problems)
+    assert "raw.google_play__stats_installs.surprise is not documented" in problems
+    assert "raw.google_play__stats_installs.object_name" not in problems
+
+
+def test_pitfalls_carry_columns_or_always_tags(tmp_path: Path) -> None:
+    """P14.22: a pitfall is a text or {text, columns} / {text, always}; tags survive by text."""
+    tagged = DAYS_CATALOG.replace(
+        "pitfalls: [Days restate for 28 days.]",
+        "pitfalls:\n  - Days restate for 28 days.\n  - {text: Values overlap., columns: [value]}\n"
+        "  - {text: Rows are campaigns., always: true}",
+    )
+    days = load_catalog(write_catalog(tmp_path / "ok", {"core/days.yaml": tagged}))["core.days"]
+    assert days.pitfalls == ("Days restate for 28 days.", "Values overlap.", "Rows are campaigns.")
+    assert days.tags_of("Days restate for 28 days.") == ()
+    assert days.tags_of("Values overlap.") == ("value",)
+    assert days.tags_of("Rows are campaigns.") == ("*",)
+    for bad, problem in (
+        ("{text: X., columns: [valu]}", "column `valu` is not a documented column"),
+        ("{text: X.}", "exactly one of `columns` or `always: true`"),
+        ("{text: X., always: true, columns: [value]}", "exactly one of"),
+        ("{text: X., always: yes please}", "always must be true or false"),
+        ("{txt: X., always: true}", "unknown key `txt`"),
+    ):
+        broken = DAYS_CATALOG.replace("[Days restate for 28 days.]", f"[{bad}]")
+        with pytest.raises(CatalogError, match=problem):
+            load_catalog(write_catalog(tmp_path / str(abs(hash(bad))), {"core/days.yaml": broken}))
+
+
+def test_every_shipped_pitfall_is_tagged_with_its_columns_or_always() -> None:
+    """P14.22 check: sql_query's text footer quotes only `always` pitfalls and those tagged with a referenced
+    column, so an untagged pitfall would never reach an agent as text. Every pitfall of the shipped catalog,
+    the generated raw and ``__current`` entries included, is tagged, and a column tag names a column the
+    table really has (or a documented ``fields_json`` key)."""
+    from mia.warehouse.raw_catalog import RawDocs, complete_raw_catalog
+
+    catalog = complete_raw_catalog(load_catalog(catalog_dir()), RawDocs.default())
+    layers = {name.partition(".")[0] for name in catalog.datasets}
+    assert {"core", "hist", "link", "meta", "raw"} <= layers
+    untagged, unknown = [], []
+    for name, dataset in catalog.datasets.items():
+        columns = {c.name for c in dataset.columns} | {f"fields_json.{j.key}" for j in dataset.json_fields}
+        for pitfall in dataset.pitfalls:
+            tags = dataset.tags_of(pitfall)
+            if not tags:
+                untagged.append(f"{name}: {pitfall[:60]}")
+            unknown += [f"{name}.{t}" for t in tags if t != "*" and t not in columns]
+    assert untagged == [], f"{len(untagged)} untagged pitfalls, e.g. {untagged[:5]}"
+    assert unknown == []
+
+
+# --- P14.23: store install pitfalls match the data the connectors build ------------------------------------
+
+
+async def test_store_install_pitfalls_match_the_built_data(data_dir: Path) -> None:
+    """ZZ is Google Play's unknown-country code: App Store Analytics Reports drop lines below Apple's
+    threshold and never fold them into ZZ, so no store_installs_daily pitfall may attribute ZZ to App Store
+    Connect. The App Store rows set first_time_installs only on First-time download lines, the demo-only
+    streams are marked demo/, and vendor_charts tells an agent to select measures by measure_name (P14.23)."""
+    import tests.scenarios.test_scn_connect_source_fixture as scn
+    from mia.connectors.app_store_connect import AppStoreConnectConnector
+    from mia.connectors.app_store_connect import fake as asc_fake
+    from mia.connectors.base import make_client
+    from mia.connectors.google_play import GooglePlayConnector
+    from mia.connectors.google_play import fake as play_fake
+    from mia.state.projects import ProjectSnapshot
+    from tests._versions_oracle import rebuild_checked
+
+    writer = LakeWriter(data_dir / "lake", clock=scn.Clock())
+    key = asc_fake.docs_key()
+    asc_api = asc_fake.FakeAppStoreConnectApi(team=asc_fake.docs_sample(), public_key=key.public_key())
+    asc = AppStoreConnectConnector(asc_fake.docs_credential(key), transport=asc_api, now=lambda: scn.ASC_NOW)
+    await asc.pull_analytics_to_lake(make_client(asc.egress_domains, asc_api), writer, scn.MAGIC_WEATHER)
+    play_key = play_fake.docs_key()
+    developer = play_fake.docs_sample()
+    developer.put(  # Play's country file carries its unknown-country line as ZZ
+        f"stats/installs/installs_{scn.SKY_PKG}_202601_country.csv",
+        play_fake.utf16(play_fake.csv_text(play_fake.INSTALLS_COLUMNS, [
+            play_fake.installs_line("2026-01-05", scn.SKY_PKG, "GB", "3", "3"),
+            play_fake.installs_line("2026-01-05", scn.SKY_PKG, "ZZ", "2", "2"),
+        ])),
+    )  # fmt: skip
+    play_api = play_fake.FakeGooglePlayApi(developer=developer, public_key=play_key.public_key())
+    play = GooglePlayConnector(play_fake.docs_credential(play_key), now=lambda: scn.PLAY_NOW)
+    await play.pull_bucket_to_lake(make_client(play.egress_domains, play_api), writer)
+    snapshot = ProjectSnapshot(
+        projects=scn.RC_SNAPSHOT.projects,
+        connections=scn.ASC_SNAPSHOT.connections + scn.PLAY_SNAPSHOT.connections,
+        bindings=scn.ASC_SNAPSHOT.bindings + scn.PLAY_SNAPSHOT.bindings,
+    )
+    target = data_dir / "mia.duckdb"
+    catalog = load_catalog(catalog_dir())
+    rebuild_checked(data_dir / "lake", target, load_models(models_dir()), catalog, snapshot)
+    with duckdb.connect(str(target), read_only=True) as conn:
+        assert rows(conn, "SELECT source, count(*) FROM core.store_installs_daily GROUP BY 1 ORDER BY 1") == [
+            ("app_store_connect", 5),
+            ("google_play", 5),
+        ]
+        assert rows(conn, "SELECT DISTINCT source FROM core.store_installs_daily WHERE country = 'ZZ'") == [
+            ("google_play",)
+        ]
+        # App Store rows: each count is set only on its own download type's lines
+        assert rows(
+            conn,
+            "SELECT download_type, count(first_time_installs), count(redownloads) "
+            "FROM core.store_installs_daily"
+            " WHERE source = 'app_store_connect' GROUP BY 1 ORDER BY 1",
+        ) == [("First-time download", 4, 0), ("Redownload", 0, 1)]
+    for table in ("core.store_installs_daily", "hist.store_installs_daily_versions"):
+        pitfalls = catalog[table].pitfalls
+        zz = [p for p in pitfalls if "ZZ" in p]
+        assert zz, table
+        assert all("Google Play" in p and "folds" not in p for p in zz), zz
+        assert any("First-time download" in p and "Redownload" in p for p in pitfalls), table
+        assert any("core.store_sales" in p for p in pitfalls), table
+        assert any("line_number" in p and "demo" in p for p in pitfalls), table
+        assert all("day file" not in p for p in pitfalls), table
+        assert all(not s.startswith(("app_store_connect/installs_daily", "google_play/installs_daily"))
+                   for s in catalog[table].sources), table  # fmt: skip
+    for table in ("core.vendor_charts", "hist.vendor_charts_versions"):
+        assert any("measure_name" in p and "measure_index" in p for p in catalog[table].pitfalls), table
+
+
+def test_ga4_source_tz_explains_the_inverted_etc_gmt_sign() -> None:
+    """P14.23: GA4 states the property's zone verbatim (V-03), e.g. Etc/GMT-3, which is UTC+03:00 under the
+    POSIX sign rule; the catalog says so, so an agent never reads it as UTC-3."""
+    from mia.warehouse.raw_catalog import PROVENANCE
+
+    catalog = load_catalog(catalog_dir())
+    for table in ("core.ga4_report_rows", "hist.ga4_report_rows_versions"):
+        assert any("Etc/GMT" in p and "UTC+" in p for p in catalog[table].pitfalls), table
+        (tz,) = [c for c in catalog[table].columns if c.name == "source_tz"]
+        assert "Etc/GMT-3" in tz.description, table
+        assert "UTC+03:00" in tz.description, table
+    assert "UTC+03:00" in PROVENANCE["source_tz"]

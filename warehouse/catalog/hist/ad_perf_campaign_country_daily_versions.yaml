@@ -10,11 +10,16 @@ sources: [apple_ads/campaign_country_daily, google_ads/campaign_country_daily, m
 join_recipes:
   - "hist.ad_perf_campaign_country_daily_versions.platform = core.ad_perf_campaign_country_daily.platform AND hist.ad_perf_campaign_country_daily_versions.campaign_id = core.ad_perf_campaign_country_daily.campaign_id AND hist.ad_perf_campaign_country_daily_versions.source_date = core.ad_perf_campaign_country_daily.source_date AND hist.ad_perf_campaign_country_daily_versions.country IS NOT DISTINCT FROM core.ad_perf_campaign_country_daily.country"
   - "The state at instant T: hist.ad_perf_campaign_country_daily_versions.valid_from <= T AND hist.ad_perf_campaign_country_daily_versions.valid_to > T"
+  - "hist.ad_perf_campaign_country_daily_versions.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)"
 pitfalls:
-  - Every pull of a day is here, so the same campaign day appears once per pull; never add versions of one key to each other, pick one instant (valid_from <= T AND valid_to > T) or one pull_id.
-  - A version with NULL valid_from never was in core (a stale out-of-order download of an older source revision).
-  - "The rows with valid_to = infinity are exactly core.ad_perf_campaign_country_daily."
-  - A row whose key disappeared in a restatement keeps its versions here with retracted_at.
+  - text: Every pull of a day is here, so the same campaign day appears once per pull; never add versions of one key to each other, pick one instant (valid_from <= T AND valid_to > T) or one pull_id.
+    always: true
+  - text: A version with NULL valid_from never was in core (a stale out-of-order download of an older source revision).
+    columns: [valid_from]
+  - text: "The rows with valid_to = infinity are exactly core.ad_perf_campaign_country_daily."
+    columns: [valid_to]
+  - text: A row whose key disappeared in a restatement keeps its versions here with retracted_at.
+    columns: [retracted_at]
 restatement_window: 28 days
 columns:
   - {name: platform, description: "Connector id of the ad network, e.g. meta_ads."}
@@ -34,7 +39,7 @@ columns:
   - {name: project_id, description: "The campaign's project from link.campaign_app; NULL when unassigned."}
   - {name: source_revision, description: The source revision of this pull (the newest row revision of the day when the pull has none).}
   - {name: pulled_at, description: When MIA pulled this version (UTC).}
-  - {name: pull_id, description: The pull this version came from (an unchanged re-pull is its own version with the rows of the pull it repeats).}
+  - {name: pull_id, description: "The pull this version came from (an unchanged re-pull is its own version with the rows of the pull it repeats). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as."}
   - {name: valid_from, description: "When this version became the one core shows (UTC): the pulled_at at which its pull won the account day; NULL for a version that never won (a stale out-of-order download)."}
   - {name: valid_to, description: "When the next winning pull replaced it (UTC); infinity while it is in core; NULL for a version that never won."}
   - {name: retracted_at, description: "For a row whose key is no longer in core: since when it has been absent (UTC), never before its own pull; NULL while the key is in core."}

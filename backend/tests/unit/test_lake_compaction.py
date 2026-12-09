@@ -67,6 +67,10 @@ FIELDS: "list[pa.Field[pa.DataType]]" = [
     pa.field("n", pa.int64()),
 ]
 SCHEMA = pa.schema(FIELDS)
+# deep mode events in columns the stream declares: a declared raw view is held to its catalog (P14.19)
+EVENTS = pa.schema(
+    [FIELDS[0], pa.field("event_name", pa.string()), pa.field("event_bundle_sequence_id", pa.int64())]
+)
 TODAY = datetime(2026, 11, 15, 3, 0, tzinfo=UTC)
 
 
@@ -79,10 +83,9 @@ class Clock:
         return self.now
 
 
-def rows(day: date, *items: tuple[str, int]) -> list[pa.RecordBatch]:
-    return [
-        pa.RecordBatch.from_pylist([{"source_date": day, "key": k, "n": n} for k, n in items], schema=SCHEMA)
-    ]
+def rows(day: date, *items: tuple[str, int], schema: pa.Schema = SCHEMA) -> list[pa.RecordBatch]:
+    _, key, n = schema.names
+    return [pa.RecordBatch.from_pylist([{"source_date": day, key: k, n: v} for k, v in items], schema=schema)]
 
 
 def pull(
@@ -93,9 +96,10 @@ def pull(
     complete: bool = True,
     stream: str = "daily",
     source: str = "src",
+    schema: pa.Schema = SCHEMA,
 ) -> str:
     meta = PullMeta(source, stream, "acc", day, day, source_revision=revision, complete=complete)
-    return writer.write_pull(meta, SCHEMA, rows(day, *items)).pull_id
+    return writer.write_pull(meta, schema, rows(day, *items, schema=schema)).pull_id
 
 
 def raw_rows(lake: Path, view: str = "raw.src__daily") -> list[tuple[object, ...]]:
@@ -477,7 +481,7 @@ def test_deep_mode_retention_deletes_old_months_and_logs_them(tmp_path: Path) ->
         writer = LakeWriter(lake, clock=Clock(datetime(2024, 1, 2, tzinfo=UTC)))
         day = date(2024, 1, 1)
         while day < date(2026, 11, 1):  # 34 months of deep mode events, plus another stream
-            pull(writer, day, ("secret-payload-key", day.month), source=source, stream=stream)
+            pull(writer, day, ("secret-payload-key", day.month), source=source, stream=stream, schema=EVENTS)
             pull(writer, day, ("x", 1), source="src", stream="daily")
             day = (day.replace(day=1) + timedelta(days=32)).replace(day=1)
         now = datetime(2026, 11, 15, tzinfo=UTC)

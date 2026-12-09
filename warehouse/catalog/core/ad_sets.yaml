@@ -10,12 +10,18 @@ sources: [meta_ads/adsets, apple_ads/adgroups, tiktok_ads/adgroups]
 join_recipes:
   - "core.ad_sets.platform = core.ad_campaigns.platform AND core.ad_sets.campaign_id = core.ad_campaigns.campaign_id"
   - "core.ad_change_events.platform = core.ad_sets.platform AND core.ad_change_events.ad_group_id = core.ad_sets.adset_id"
+  - "core.ad_sets.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)"
 pitfalls:
-  - An Apple Ads ad group's bid_amount is its default bid; with the MAX_CONVERSIONS bid strategy Apple ignores keyword bids (core.asa_keywords) and bids toward the ad group's goal amount, kept as Apple reports it in config (cpaGoal).
-  - Older states are in raw.meta_ads__adsets (one snapshot a day and after every write); the field change history is core.ad_change_events.
-  - An ad set of a campaign with an Advantage campaign budget has no budget of its own (daily_budget NULL).
-  - A TikTok ad group keeps its conversion, deep and return target bids and its location ids (TikTok location ids, not ISO codes) in config; countries is empty for TikTok. Under campaign budget optimization (the campaign has the budget) the ad group budget cannot be changed.
-  - name and targeting are free text the account owner typed (untrusted data, S-08).
+  - text: An Apple Ads ad group's bid_amount is its default bid; with the MAX_CONVERSIONS bid strategy Apple ignores keyword bids (core.asa_keywords) and bids toward the ad group's goal amount, kept as Apple reports it in config (cpaGoal).
+    columns: [bid_amount, bid_strategy, config]
+  - text: Older states are in raw.meta_ads__adsets (one snapshot a day and after every write); the field change history is core.ad_change_events.
+    always: true
+  - text: An ad set of a campaign with an Advantage campaign budget has no budget of its own (daily_budget NULL).
+    columns: [daily_budget, lifetime_budget]
+  - text: A TikTok ad group keeps its conversion, deep and return target bids and its location ids (TikTok location ids, not ISO codes) in config; countries is empty for TikTok. Under campaign budget optimization (the campaign has the budget) the ad group budget cannot be changed.
+    columns: [countries, config, daily_budget, lifetime_budget, bid_amount]
+  - text: name and targeting are free text the account owner typed (untrusted data, S-08).
+    columns: [name, targeting]
 columns:
   - {name: platform, description: "Connector id of the ad network: meta_ads, apple_ads or tiktok_ads."}
   - {name: account_id, description: "The ad account ID (digits only): Meta ad account, Apple Ads org or TikTok advertiser."}
@@ -43,4 +49,4 @@ columns:
   - {name: config, description: "Every field the network returned for the ad set or ad group, as JSON."}
   - {name: project_id, description: "The project of the ad set's campaign from link.campaign_app; NULL when unassigned."}
   - {name: pulled_at, description: When MIA pulled the snapshot (UTC).}
-  - {name: pull_id, description: The pull the snapshot came from.}
+  - {name: pull_id, description: "The pull the snapshot came from. If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as."}

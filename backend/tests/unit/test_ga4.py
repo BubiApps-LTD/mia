@@ -147,7 +147,8 @@ def test_streams_follow_the_declared_rules() -> None:
 
 def test_the_five_default_reports_ask_the_documented_dimensions_and_metrics() -> None:
     assert [(r.report_def_id, r.dimensions, r.metrics) for r in DEFAULT_REPORTS] == [
-        ("events_daily", ("date", "eventName", "platform", "appVersion"), ("eventCount", "activeUsers")),
+        ("events_daily", ("date", "eventName", "platform", "appVersion"),
+         ("eventCount", "activeUsers", "totalUsers")),
         ("geo_daily", ("date", "countryId", "platform"),
          ("activeUsers", "newUsers", "totalRevenue", "totalAdRevenue")),
         ("acquisition_daily",
@@ -218,7 +219,7 @@ async def test_every_default_report_is_one_pull_per_window_with_property_days(tm
     assert [
         (r.stream, r.account_id, r.rows, r.window_start, r.window_end, r.api_version) for r in records
     ] == [
-        ("events_daily", DOCS_PROPERTY, 10, *GA4_WINDOW, "v1beta"),
+        ("events_daily", DOCS_PROPERTY, 15, *GA4_WINDOW, "v1beta"),
         ("geo_daily", DOCS_PROPERTY, 12, *GA4_WINDOW, "v1beta"),
         ("acquisition_daily", DOCS_PROPERTY, 6, *GA4_WINDOW, "v1beta"),
         ("google_ads_daily", DOCS_PROPERTY, 2, *GA4_WINDOW, "v1beta"),

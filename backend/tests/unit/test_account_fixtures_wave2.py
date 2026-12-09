@@ -17,6 +17,7 @@
   bucket (either host).
 """
 
+from dataclasses import replace
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
@@ -88,13 +89,16 @@ async def test_ga4_account_fixture_replays_through_pull_with_the_property_time_z
     monkeypatch.delenv(ENV_KEY_FILE, raising=False)
     monkeypatch.delenv(ENV_PROPERTY, raising=False)
     prop = _ga4_property()
+    # P14.25: the recording predates totalUsers; it replays through the definition it was recorded with
+    recorded = replace(EVENTS_DAILY, metrics=("eventCount", "activeUsers"))
+    monkeypatch.setattr("mia.connectors.ga4.connector.EVENTS_DAILY", recorded)
     connector = Ga4Connector(property_id=prop, now=lambda: datetime(2026, 11, 4, 7, 30, tzinfo=UTC))
     client = make_client(connector.egress_domains, ReplayTransport(_account(GA4_FIXTURE)))
     pulled = await connector.pull(client, *GA4_WINDOW)
     assert len(pulled) == 407
     assert {d for d, _ in pulled} == {"2026-10-31", "2026-11-01", "2026-11-02"}
     assert await connector.pull(client, *GA4_WINDOW) == pulled  # T-02
-    rows = await connector.run_report(client, connector._tokens_for(None), prop, EVENTS_DAILY, *GA4_WINDOW)
+    rows = await connector.run_report(client, connector._tokens_for(None), prop, recorded, *GA4_WINDOW)
     assert {r["source_tz"] for r in rows} == {"Etc/GMT-3"}
     assert any('"(not set)"' in str(r["dimensions_json"]) for r in rows)
 

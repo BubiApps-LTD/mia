@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Raw column glossary of the GA4 streams (docs/connectors/ga4.md): Data API reports (one row per report row
+# and metric), agent reports run through source_query_ga4, and the SKAN conversion value schemas.
+columns:
+  apply_conversion_values: {description: "Whether GA4 applies the SKAN conversion values (applyConversionValues)."}
+  bundle_id: {description: "The iOS bundle id of the data stream."}
+  coarse_value: {description: "The SKAN 4 coarse value of the mapping (COARSE_VALUE_LOW, MEDIUM, HIGH)."}
+  cohort_nth_day: {description: "The day of the cohort (cohortNthDay) for a cohort report; NULL otherwise."}
+  currency: {description: "The property's currency of the currency metrics."}
+  data_stream_id: {description: "The GA4 data stream id of the schema."}
+  dimensions_json: {description: "The report row's dimension values as a JSON object of GA4 dimension name to value (text as GA4 returns it)."}
+  display_name: {description: "The conversion value mapping's display name."}
+  event_mappings: {description: "The events and conditions of the conversion value mapping, JSON text as GA4 returned it."}
+  fine_value: {description: "The SKAN fine value (0 to 63) of the mapping."}
+  lock_enabled: {description: "Whether the conversion value locks for the postback window (lockEnabled)."}
+  metric: {description: "The GA4 metric name of the row's value (e.g. activeUsers, totalUsers, eventCount)."}
+  metric_type: {description: "GA4's metric type (TYPE_INTEGER, TYPE_FLOAT, TYPE_CURRENCY, ...)."}
+  other_row: {description: "true for GA4's (other) row that groups the rows past its cardinality limit."}
+  other_row_loss: {description: "true when GA4 said the report lost rows into (other)."}
+  postback_window: {description: "The SKAN postback window the mapping is for (1, 2 or 3)."}
+  property_id: {description: "The GA4 property id."}
+  range_end: {description: "The last day of the agent report's date range."}
+  range_start: {description: "The first day of the agent report's date range."}
+  report_def_id: {description: "The report definition the row comes from (meta.ga4_report_defs)."}
+  report_kind: {description: "The kind of agent report (report, pivot, funnel, ...)."}
+  sampled: {description: "true when GA4 sampled the report."}
+  samples_read_count: {description: "How many events GA4 read for a sampled report; NULL otherwise."}
+  sampling_space_size: {description: "How many events GA4 could have read for a sampled report; NULL otherwise."}
+  schema_name: {description: "The SKAN conversion value schema's resource name."}
+  thresholded: {description: "true when GA4 withheld rows below its data thresholds."}
+  value: {description: "The metric value as GA4 returned it, text (cast by metric_type).", vendor_computed: true, additivity: not_additive}
+  value_index: {description: "The mapping's position in the schema."}
+  window_settings_enabled: {description: "Whether custom postback window settings are on."}

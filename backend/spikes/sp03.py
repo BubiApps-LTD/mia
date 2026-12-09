@@ -39,6 +39,7 @@ from typing import Any, Final
 from urllib.parse import quote
 
 from mia.connectors.base import ConnectorError, HttpClient, Transport, make_client
+from mia.connectors.revenuecat import budget
 from mia.connectors.revenuecat.connector import (
     BASE_URL,
     PAGE_LIMIT,
@@ -138,18 +139,25 @@ ATTRIBUTION_KEYS: Final = (
 
 DECLARED_RPS: Final = 8.0
 """``connector.yaml`` pace: 8 a second = 480 a minute = 28,800 an hour (Customer Information limit)."""
-REQUESTS_PER_CUSTOMER: Final = 3  # subscriptions, purchases, attributes
+REQUESTS_PER_CUSTOMER: Final = budget.REQUESTS_PER_CUSTOMER
+"""Subscriptions, purchases, attributes and events (P14.11); SP-03 measured three, without events."""
 CRITERION_CUSTOMERS: Final = 100_000
 CRITERION_SECONDS: Final = 6 * 3600
 SIZES: Final = (10_000, 100_000, 1_000_000)
 
 
 def scan_requests(
-    customers: int, *, page: int = PAGE_LIMIT, apps_pages: int = 1, product_pages: int = 1
+    customers: int,
+    *,
+    store_subscriptions: int = 0,
+    page: int = PAGE_LIMIT,
+    apps_pages: int = 1,
+    product_pages: int = 1,
 ) -> int:
-    """Requests of one ``RevenueCatConnector.scan`` when every per-customer list fits one page."""
+    """Requests of one ``RevenueCatConnector.scan`` when every per-customer list fits one page: one
+    transactions request per App Store or Play Store subscription on top of the customer reads (P14.11)."""
     list_pages = max(1, math.ceil(customers / page))
-    return list_pages + REQUESTS_PER_CUSTOMER * customers + apps_pages + product_pages
+    return list_pages + REQUESTS_PER_CUSTOMER * customers + store_subscriptions + apps_pages + product_pages
 
 
 def scan_seconds(customers: int, latency: float, *, concurrency: int = 1, rps: float = DECLARED_RPS) -> float:
@@ -171,18 +179,34 @@ def estimates(latency: float) -> list[dict[str, Any]]:
     ]
 
 
-def synthetic_project(customers: int, project_id: str = "projsp03") -> FakeProject:
-    """A fake project of ``customers`` customers without subscriptions, purchases or attributes."""
+def _subscription(sid: str, customer_id: str, store: str) -> dict[str, Any]:
+    return {"object": "subscription", "id": sid, "customer_id": customer_id, "store": store}
+
+
+def synthetic_project(
+    customers: int, project_id: str = "projsp03", *, store_subscribers: int = 0, web_subscribers: int = 0
+) -> FakeProject:
+    """A fake project of ``customers`` customers without purchases or attributes; the first
+    ``store_subscribers`` have one App Store subscription each, the first ``web_subscribers`` one Stripe
+    subscription each (no transactions endpoint, so no extra request)."""
     p = FakeProject(project_id, "SP-03")
     p.customers = [
         {"object": "customer", "id": f"c{i:07d}", "project_id": project_id} for i in range(customers)
     ]
+    for i, c in enumerate(p.customers):
+        cid = c["id"]
+        subs = [_subscription(f"sa{i:07d}", cid, "app_store")] if i < store_subscribers else []
+        subs += [_subscription(f"sw{i:07d}", cid, "stripe")] if i < web_subscribers else []
+        if subs:
+            p.subscriptions[cid] = subs
     return p
 
 
-async def count_scan_requests(customers: int) -> int:
+async def count_scan_requests(customers: int, *, store_subscribers: int = 0, web_subscribers: int = 0) -> int:
     """The requests ``RevenueCatConnector.scan`` really sends for a synthetic project (fake API)."""
-    project = synthetic_project(customers)
+    project = synthetic_project(
+        customers, store_subscribers=store_subscribers, web_subscribers=web_subscribers
+    )
     api = FakeRevenueCatApi([project], page_size=PAGE_LIMIT)
     connector = RevenueCatConnector({"secret_key": "sk_sp03fakekey"}, transport=api)
     await connector.scan(connector.client(), project.id)

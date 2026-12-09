@@ -117,7 +117,12 @@ def test_every_shipped_stream_declares_its_floor() -> None:
         without = copy.deepcopy(raw)
         del without["streams"][0]["schedule"]["min_every"]
         assert any("schedule.min_every: is required" in p for p in _problems(without))
-    assert streams == 112
+    assert streams == 114
+    # P14.11: the per-customer REST streams are read in the same nightly pass as customers, subscriptions and
+    # purchases, so they share that pass's daily floor.
+    for name in ("subscription_transactions", "customer_events", "customers", "subscriptions", "purchases"):
+        sched = _shipped_stream("revenuecat", name).schedule
+        assert (sched.every, sched.min_every) == (timedelta(days=1), timedelta(days=1)), name
 
 
 # --- fake clock ---------------------------------------------------------------------------------------

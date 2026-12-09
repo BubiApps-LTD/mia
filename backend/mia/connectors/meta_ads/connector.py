@@ -148,6 +148,8 @@ class MetaAdsConnector:
     """The C-09 insights connector: campaign-level daily reports of one Meta ad account."""
 
     id: str = SOURCE
+    schedulable: bool = False
+    """No ``pull_stream_to_lake`` yet: the card says "Not syncing in this version" (P14.08)."""
     API_VERSION: str = API_VERSION
     RAW_SCHEMAS: Mapping[str, pa.Schema] = RAW_SCHEMAS
     secret_fields: frozenset[str] = frozenset({"access_token"})

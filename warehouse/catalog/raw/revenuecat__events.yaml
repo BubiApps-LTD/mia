@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: raw.revenuecat__events
+description: >-
+  The demo install's synthetic RevenueCat lifecycle events (purchases, renewals, refunds) with a signed price. No connector writes this stream: it is empty for a real RevenueCat connection.
+grain: one row per pull and event
+keys: [account_id, pull_id, event_id]
+sources: [demo/revenuecat/events]
+pitfalls:
+  - text: "Demo data only; a real RevenueCat connection never writes it."
+    always: true
+  - text: "price is signed: a refund is negative. Use core.revenue_events, which keeps one row per event id."
+    columns: [price]
+restatement_window: "append: every pull is kept; core.revenue_events keeps the first row per event id"
+columns:
+  - {name: source_date, description: "The UTC day of occurred_at."}
+  - {name: event_id, pii_class: "pseudonymous_id", description: "The synthetic event id."}
+  - {name: event_type, description: "The lifecycle event type, e.g. initial_purchase, renewal, refund."}
+  - {name: occurred_at, description: "When the event happened (UTC)."}
+  - {name: app_user_id, pii_class: "pseudonymous_id", description: "The synthetic app user id."}
+  - {name: app_ref, description: "The store app the event belongs to: bundle id, Play package or App Store id."}
+  - {name: store, description: "The store of the event (app_store, play_store)."}
+  - {name: product_id, description: "The store product id."}
+  - {name: price, type: "DECIMAL(38,9)", unit: "currency", additivity: "overlaps_with:core.revenue_events", description: "The signed price in currency (negative for a refund)."}
+  - {name: currency, description: "ISO 4217 code of price."}
+  - {name: country, description: "ISO 3166 alpha-2 country of the event."}
+  - {name: first_seen_at, description: "When the synthetic user was first seen (UTC)."}
+  - {name: source, description: "Connector id: revenuecat."}
+  - {name: stream, description: "The stream: events."}
+  - {name: account_id, description: "The RevenueCat project id the pull read."}
+  - {name: pulled_at, description: "When MIA made the pull the row comes from (UTC)."}
+  - {name: pull_id, description: "The pull the row comes from; raw.published_pulls lists every published pull with its window and revision."}
+  - {name: source_revision, description: "The revision the pull declared; NULL for this stream, which ranks its pulls by pulled_at."}

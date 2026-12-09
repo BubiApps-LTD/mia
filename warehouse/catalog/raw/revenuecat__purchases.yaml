@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: raw.revenuecat__purchases
+description: >-
+  Every RevenueCat non-subscription (one-time) purchase found in a full read of its customer (C-01 REST path), plus one read-marker row per customer read in full without any such purchase. Subscriptions are in raw.revenuecat__subscriptions, never here.
+grain: one row per pull, customer and purchase; one marker row per pull and customer read without a purchase
+keys: [account_id, pull_id, customer_id, purchase_id]
+sources: [revenuecat/purchases]
+pitfalls:
+  - text: "Rows of superseded pulls are kept; use raw.revenuecat__purchases__current for the rows the stream's replacement rule leaves current."
+    always: true
+  - text: "Raw keeps every published pull, not only the newest: one customer appears once per night it was read in full. The replacement rule is replace_scope [account, customer_id]: per project and customer, the newest pull that read the customer in full replaces that customer's older rows. Use core.transactions, which holds only each customer's newest read, or rank pulls per customer yourself."
+    always: true
+  - text: "A row whose purchase_id is NULL is a read marker: the scan read this customer in full and found no one-time purchase. Only customer_id and the provenance columns are set. It is not a parse failure. Filter purchase_id IS NOT NULL, or use core.transactions, which holds only each customer's newest read."
+    always: true
+  - text: "A large project's scan is bounded: a night reads every known subscriber, new and recently seen customers and a rolling slice of the rest, so different customers' newest reads come from different pulls."
+    always: true
+  - text: "RevenueCat's /customers/{id}/purchases lists non-subscription (one-time) purchases only. A subscription-only app has no purchase rows at all: every row is a read marker. Subscription state is in raw.revenuecat__subscriptions and core.subscriptions."
+    always: true
+  - text: "revenue_usd_* are RevenueCat's own USD figures (vendor_computed); the local price comes only from the export path (raw.revenuecat__transactions)."
+    columns: [revenue_usd_gross, revenue_usd_commission, revenue_usd_tax, revenue_usd_proceeds, revenue_currency]
+restatement_window: "replace_scope [account, customer_id]: the newest pull that read a customer in full replaces that customer's older rows; a marker row stands for a read without any purchase"
+columns:
+  - {name: purchase_id, source_field: "purchase.id", description: "RevenueCat's purchase id; NULL on a read-marker row."}
+  - {name: customer_id, pii_class: "pseudonymous_id", description: "The RevenueCat customer id the scan read; the only set column of a read-marker row."}
+  - {name: original_customer_id, pii_class: "pseudonymous_id", source_field: "purchase.original_customer_id", description: "The customer id that originally made the purchase."}
+  - {name: product_id, source_field: "purchase.product_id", description: "RevenueCat's product id (core.products.product_id)."}
+  - {name: store, source_field: "purchase.store", description: "The store, as reported (app_store, play_store, stripe, ...)."}
+  - {name: store_purchase_identifier, pii_class: "pseudonymous_id", source_field: "purchase.store_purchase_identifier", description: "The store's id of the purchase (App Store transaction id, Play order id)."}
+  - {name: environment, source_field: "purchase.environment", description: "production or sandbox."}
+  - {name: status, source_field: "purchase.status", description: "RevenueCat's status of the purchase, as reported (e.g. owned, refunded)."}
+  - {name: purchased_at, source_field: "purchase.purchased_at", description: "When the purchase was made (UTC)."}
+  - {name: quantity, source_field: "purchase.quantity", description: "The number of units bought, as reported."}
+  - {name: country, source_field: "purchase.country", description: "ISO 3166 alpha-2 country of the purchase, as reported."}
+  - {name: ownership, source_field: "purchase.ownership", description: "purchased or family_shared."}
+  - {name: presented_offering_id, source_field: "purchase.presented_offering_id", description: "The offering shown when the customer bought."}
+  - {name: revenue_usd_gross, type: "DECIMAL(38,9)", unit: "currency", additivity: "overlaps_with:core.transactions", vendor_computed: true, source_field: "purchase.revenue_in_usd.gross", description: "RevenueCat's gross revenue of the purchase in USD, as reported."}
+  - {name: revenue_usd_commission, type: "DECIMAL(38,9)", unit: "currency", additivity: "overlaps_with:core.transactions", vendor_computed: true, source_field: "purchase.revenue_in_usd.commission", description: "RevenueCat's store commission of the purchase in USD, as reported."}
+  - {name: revenue_usd_tax, type: "DECIMAL(38,9)", unit: "currency", additivity: "overlaps_with:core.transactions", vendor_computed: true, source_field: "purchase.revenue_in_usd.tax", description: "RevenueCat's tax of the purchase in USD, as reported."}
+  - {name: revenue_usd_proceeds, type: "DECIMAL(38,9)", unit: "currency", additivity: "overlaps_with:core.transactions", vendor_computed: true, source_field: "purchase.revenue_in_usd.proceeds", description: "RevenueCat's proceeds of the purchase in USD, as reported."}
+  - {name: revenue_currency, source_field: "purchase.revenue_in_usd.currency", description: "ISO 4217 code of the revenue_usd_* columns (USD)."}
+  - {name: source, description: "Connector id: revenuecat."}
+  - {name: stream, description: "The stream: purchases."}
+  - {name: account_id, description: "The RevenueCat project id the pull read."}
+  - {name: pulled_at, description: "When MIA made the pull the row comes from (UTC)."}
+  - {name: pull_id, description: "The pull the row comes from; raw.published_pulls lists every published pull with its window and revision."}
+  - {name: source_revision, description: "The revision the pull declared; NULL for this stream, which ranks its pulls by pulled_at."}

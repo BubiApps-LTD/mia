@@ -100,8 +100,8 @@ def _or(value: object, empty: str = "unknown") -> str:
 def catalog_markdown(data: dict[str, Any]) -> str:
     lines = [data["provenance"], "", "# MIA catalog", ""]
     lines.append(
-        "One line per table. Read `catalog_describe` for columns, keys, join recipes and pitfalls, and "
-        "`mia://caveats` for every caveat."
+        "One line per table with its column names. Read `catalog_describe` for what each column means, keys, "
+        "join recipes and pitfalls, and `mia://caveats` for every caveat."
     )
     layer = None
     for t in data["tables"]:
@@ -109,12 +109,14 @@ def catalog_markdown(data: dict[str, Any]) -> str:
             layer = t["layer"]
             lines += ["", f"## {layer}", ""]
         sources = ", ".join(t["sources"]) or "none listed"
-        built = "" if t["in_generation"] else " Not built in this generation."
+        reason = t.get("not_built_reason") or "not built in this generation"
+        built = "" if t["in_generation"] else f" Not queryable yet: {reason}."
+        columns = f" Columns: {', '.join(t['columns'])}." if t["in_generation"] and t["columns"] else ""
         lines.append(
             f"- `{t['table']}`: {t['description']} Grain: {_or(t['grain'])}. Sources: {sources}. "
             f"Last pull: {_or(t['last_pull'], 'never')}. "
             f"Restatement window: {_or(t['restatement_window'], 'none')}."
-            f"{built}"
+            f"{built}{columns}"
         )
     if not data["tables"]:
         lines += ["", "No tables in this generation."]

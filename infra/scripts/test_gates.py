@@ -326,6 +326,8 @@ case " $* " in
                        printf 'token (shown once, only its hash is stored):\nmia_fake_token\n'; exit 0 ;;
       *"MIA_SMOKE_TOKEN"*) [ "$FAKE_FAIL" = mcp ] && { echo "read tools FAIL: sql_query"; exit 1; }
                            echo "read tools ok: 10 tools"; exit 0 ;;
+      *" mia doctor "*) [ "$FAKE_FAIL" = disk ] && { echo "[warn] disk: 9 GiB free; missing folders: repos"; exit 0; }
+                        echo "[  ok] disk: 9 GiB free"; exit 0 ;;
     esac
     echo "runtime ok"; exit 0 ;;
 esac
@@ -396,7 +398,11 @@ def test_smoke(root):
         assert 'setup wizard completed' in out, out
         assert 'rendered contrast holds' in out, out
         assert 'app shell navigation works' in out, out
-        for fail in ('up', 'exec', 'e2e', 'token', 'mcp'):
+        # P14.29: doctor runs before `mia init`, so a compose start alone must give an OK disk check.
+        doctor = [i for i, c in enumerate(calls) if c.endswith(' mia doctor')]
+        init = [i for i, c in enumerate(calls) if c.endswith(' mia init')]
+        assert doctor and init and doctor[0] < init[0], calls
+        for fail in ('up', 'exec', 'e2e', 'token', 'mcp', 'disk'):
             code, out, calls = _smoke(root, fail, port)
             assert code == 1 and 'verify:smoke FAIL' in out, (fail, code, out)
             last = [c for c in calls if c.startswith('compose ')][-1]

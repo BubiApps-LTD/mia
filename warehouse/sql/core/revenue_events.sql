@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
 -- grain: one row per revenue provider event
 -- keys: provider, account_id, event_id
--- Immutable subscription lifecycle events, from three RevenueCat feeds (C-01) and the Adapty export (C-02):
+-- Immutable subscription lifecycle events, from four RevenueCat feeds (C-01) and the Adapty export (C-02):
 -- - lifecycle: the demo's synthetic event feed, every event of every complete pull once; a refund is a
 --   negative price (amount_semantics signed_price);
 -- - export: each newest Scheduled Data Exports transaction is a purchase event at purchased_at
@@ -10,6 +10,12 @@
 --   reported (amount_semantics refunded_purchase_price, a positive amount);
 -- - webhook: RevenueCat's own events, one row per event id (deliveries are at least once); a purchase or
 --   refund event of a transaction the export reports is dropped, so the two feeds never double count.
+-- - rest: RevenueCat's per-customer event history of the nightly REST read (P14.11), each customer's newest
+--   complete read (replace_scope by account x customer), one row per event id (a newer read holding the id
+--   wins); an event the webhook delivered too is dropped (the webhook copy stays), and in a project with
+--   export files a purchase or refund event is dropped (the export reports it). Its type is mapped like the
+--   webhook's, the body's period_type, is_trial_conversion and cancel_reason read when RevenueCat sends them;
+--   amounts, store and product stay NULL until a recorded probe confirms the body's key set;
 -- - adapty: the events of the Adapty cloud export (daily files and manual range exports overlap), one row
 --   per event_key (profile_event_id, else a hash of profile, type, time and transaction), the first copy
 --   pulled; Adapty's event type is mapped to the common enum and kept in raw_event_type; the amount is
@@ -114,6 +120,107 @@ webhook_events AS (
             )
     )
 ),
+export_accounts AS (
+    SELECT DISTINCT account_id FROM raw.revenuecat__transactions
+),
+lists AS (
+    -- every published customer list of the project; an unchanged one reads data_pull_id (V-08)
+    SELECT account_id, pull_id, data_pull_id, pulled_at
+    FROM raw.published_pulls
+    WHERE source = 'revenuecat' AND stream = 'customers'
+),
+ce_reads AS (
+    -- every customer each published customer_events pull read in full: an event row or its marker row; an
+    -- unchanged pull reads data_pull_id (V-08)
+    SELECT DISTINCT l.account_id, r.customer_id, l.pull_id, l.data_pull_id, l.pulled_at
+    FROM raw.published_pulls AS l
+    JOIN raw.revenuecat__customer_events AS r ON r.account_id = l.account_id AND r.pull_id = l.data_pull_id
+    WHERE l.source = 'revenuecat' AND l.stream = 'customer_events'
+),
+ce_listed AS (
+    -- replace_scope by account x customer: the customer's newest complete read, unless a customer list
+    -- published after it no longer has the customer
+    SELECT *
+    FROM ce_reads AS l
+    WHERE NOT EXISTS (
+        SELECT 1
+        FROM ce_reads AS o
+        WHERE o.account_id = l.account_id AND o.customer_id = l.customer_id
+            AND (o.pulled_at > l.pulled_at OR (o.pulled_at = l.pulled_at AND o.pull_id > l.pull_id))
+    )
+    AND NOT EXISTS (
+        SELECT 1
+        FROM lists AS n
+        WHERE n.account_id = l.account_id AND n.pulled_at > l.pulled_at
+            AND NOT EXISTS (
+                SELECT 1
+                FROM raw.revenuecat__customers AS c
+                WHERE c.account_id = n.account_id AND c.pull_id = n.data_pull_id AND c.customer_id = l.customer_id
+            )
+    )
+),
+rest AS (
+    SELECT
+        e.*,
+        l.pulled_at AS scan_pulled_at,
+        l.pull_id AS scan_pull_id,
+        json_extract_string(e.body_json, '$.period_type') AS body_period_type,
+        CASE regexp_replace(e.type, '^PURCHASES_', '')
+            WHEN 'INITIAL_PURCHASE' THEN
+                CASE WHEN json_extract_string(e.body_json, '$.period_type') = 'TRIAL' THEN 'trial_start'
+                    ELSE 'initial_purchase' END
+            WHEN 'RENEWAL' THEN
+                CASE WHEN json_extract_string(e.body_json, '$.is_trial_conversion') = 'true' THEN 'trial_convert'
+                    ELSE 'renewal' END
+            WHEN 'CANCELLATION' THEN
+                CASE WHEN json_extract_string(e.body_json, '$.cancel_reason') = 'CUSTOMER_SUPPORT' THEN 'refund'
+                    ELSE 'cancellation' END
+            WHEN 'UNCANCELLATION' THEN 'uncancellation'
+            WHEN 'NON_RENEWING_PURCHASE' THEN 'non_renewing_purchase'
+            WHEN 'EXPIRATION' THEN 'expiration'
+            WHEN 'BILLING_ISSUE' THEN 'billing_issue'
+            WHEN 'PRODUCT_CHANGE' THEN 'product_change'
+            ELSE 'other'
+        END AS common_type
+    FROM ce_listed AS l
+    JOIN raw.revenuecat__customer_events AS e
+        ON e.account_id = l.account_id AND e.pull_id = l.data_pull_id AND e.customer_id = l.customer_id
+    WHERE e.event_id IS NOT NULL
+    AND NOT EXISTS (
+        -- a newer read holds the same event under another customer (a transfer): the newest observation wins
+        SELECT 1
+        FROM raw.published_pulls AS q
+        JOIN raw.revenuecat__customer_events AS o ON o.account_id = q.account_id AND o.pull_id = q.data_pull_id
+        WHERE q.source = 'revenuecat' AND q.stream = 'customer_events' AND o.account_id = e.account_id
+            AND o.event_id = e.event_id
+            AND (q.pulled_at > l.pulled_at OR (q.pulled_at = l.pulled_at AND q.pull_id > l.pull_id))
+    )
+),
+rest_events AS (
+    SELECT
+        'revenuecat' AS provider, r.account_id, r.event_id, r.common_type AS event_type,
+        r.type AS raw_event_type, r.occurred_at, CAST(timezone('UTC', r.occurred_at) AS DATE) AS source_date,
+        r.customer_id AS user_key, CAST(NULL AS VARCHAR) AS store_app_ref, CAST(NULL AS VARCHAR) AS store,
+        CAST(NULL AS VARCHAR) AS product_id, CAST(NULL AS VARCHAR) AS environment,
+        CAST(NULL AS DECIMAL(38, 9)) AS price, CAST(NULL AS VARCHAR) AS currency,
+        CAST(NULL AS DECIMAL(38, 9)) AS price_usd, CAST(NULL AS VARCHAR) AS country,
+        CAST(NULL AS BIGINT) AS renewal_number, r.body_period_type AS period_type,
+        CAST(NULL AS VARCHAR) AS transaction_id, CAST(NULL AS VARCHAR) AS original_transaction_id,
+        'as_reported' AS amount_semantics, 'rest' AS observation_source,
+        CAST(NULL AS TIMESTAMPTZ) AS first_seen_at, r.scan_pulled_at AS pulled_at, r.scan_pull_id AS pull_id
+    FROM rest AS r
+    WHERE NOT EXISTS (
+        SELECT 1
+        FROM raw.revenuecat__webhook_events AS w
+        WHERE w.account_id = r.account_id AND w.event_id = r.event_id AND w.event_type <> 'TEST'
+    )
+    AND NOT (
+        r.account_id IN (SELECT account_id FROM export_accounts)
+        AND r.common_type IN (
+            'trial_start', 'trial_convert', 'initial_purchase', 'renewal', 'non_renewing_purchase', 'refund'
+        )
+    )
+),
 adapty AS (
     SELECT *
     FROM raw.adapty__events
@@ -154,6 +261,8 @@ events AS (
     SELECT * FROM export_events
     UNION ALL BY NAME
     SELECT * FROM webhook_events
+    UNION ALL BY NAME
+    SELECT * FROM rest_events
     UNION ALL BY NAME
     SELECT * FROM adapty_events
 ),

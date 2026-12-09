@@ -82,6 +82,12 @@ def test_catalog(root):
     fails(cat, CATALOG.replace(spend, spend[:-2] + ', pii-class: direct}\n'), 'unknown key `pii-class`')
     fails(cat, CATALOG.replace(spend, spend[:-2] + ', vendor_computed: "yes"}\n'), '`vendor_computed` must be')
     fails(cat, CATALOG + 'caveat: typo of pitfalls\n', 'unknown key `caveat`')
+    # P14.22: a tagged pitfall names documented columns or is table-wide, never both or neither
+    fails(cat, CATALOG + 'pitfalls: [{text: Restated., columns: [spendz]}]\n', 'column `spendz` is not a documented')
+    fails(cat, CATALOG + 'pitfalls: [{text: Restated.}]\n', 'needs exactly one of `columns` or `always: true`')
+    fails(cat, CATALOG + 'pitfalls: [{text: Restated., always: true, colums: [spend]}]\n', 'unknown key `colums`')
+    # every pitfall is tagged: a plain text would be counted, never quoted, in sql_query's text footer
+    fails(cat, CATALOG + 'pitfalls: [Spend restates for 28 days.]\n', 'pitfall 1 of core.ad_spend is not tagged')
     # P7.07: join recipes name documented keys only, never a formula or a fuzzy match
     recipe = 'join_recipes: ["core.ad_spend.{} = core.ad_spend.campaign_id"]\n'
     fails(cat, CATALOG + recipe.format('ad_id'), 'core.ad_spend.ad_id, which is not a documented column')
@@ -90,7 +96,12 @@ def test_catalog(root):
     fails(cat, CATALOG + 'join_recipes: ["core.ad_spend.campaign_id LIKE link.x.y"]\n', 'undocumented table link.x')
     ok = CATALOG.replace(spend, spend[:-2] + ', additivity: "overlaps_with:core.transactions", pii_class: none,'
                          ' mcp_exposure: show, vendor_computed: false}\n')
-    write(root, cat, ok + 'sources: [meta_ads/insights]\npitfalls: [Spend restates for 28 days]\n'
+    # P14.17: a `<source>/<stream>` source is a declared connector stream, a demo stream or an internal input
+    write(root, 'backend/mia/connectors/meta_ads/connector.yaml', 'id: meta_ads\nstreams:\n  - name: insights\n')
+    fails(cat, CATALOG + 'sources: [meta_ads/insightz]\n', 'source `meta_ads/insightz` of core.ad_spend is no stream')
+    fails(cat, CATALOG + 'sources: [connectorz/capabilities]\n', 'source `connectorz/capabilities`')
+    write(root, cat, ok + 'sources: [meta_ads/insights]\npitfalls: [{text: Spend restates for 28 days, always: true},'
+          ' {text: Spend is in account currency., columns: [spend]}, {text: Restated., always: true}]\n'
           + recipe.format('source_date'))
     assert catalog_check.check(root) == [], catalog_check.check(root)
     write(root, cat, CATALOG)
@@ -98,6 +109,47 @@ def test_catalog(root):
     hits = catalog_check.check(root)
     assert hits == ['warehouse/sql/link/claims.sql: table link.claims is not documented in warehouse/catalog'], hits
 
+
+
+PULLS_CATALOG = """table: meta.pulls
+description: Pulls.
+grain: one row per pull
+keys: [pull_id]
+columns:
+  - {name: pull_id, description: The pull.}
+  - {name: status, description: "written, unchanged or empty."}
+  - {name: same_as, description: The pull holding the rows of an unchanged pull.}
+"""
+PULLED_CATALOG = """table: core.reviews
+description: Reviews.
+grain: one row per review
+keys: [review_id]
+columns:
+  - {name: review_id, description: The review.}
+  - {name: source_date, description: The day of the review in source_tz.}
+  - {name: source_tz, description: The time zone of source_date.}
+  - {name: pull_id, description: %s}
+"""
+
+
+def test_catalog_check_requires_pull_id_lineage(root):
+    """P14.23: core pull_id names the winning (often unchanged) pull, whose raw rows sit under meta.pulls.same_as;
+    every core, hist and link catalog with a pull_id column states that and carries the shared raw recipe."""
+    write(root, 'warehouse/catalog/meta/pulls.yaml', PULLS_CATALOG)
+    cat = 'warehouse/catalog/core/reviews.yaml'
+    write(root, cat, PULLED_CATALOG % 'The pull the row comes from.')
+    hits = catalog_check.check(root)
+    assert any('pull_id' in h and 'same_as' in h for h in hits), hits
+    assert any('join recipe' in h and 'meta.pulls' in h for h in hits), hits
+    good = PULLED_CATALOG % json.dumps(catalog_check.PULL_ID_DESCRIPTION) + 'join_recipes: [%s]\n' % ', '.join(
+        json.dumps(r.replace('<table>', 'core.reviews')) for r in catalog_check.PULL_ID_RECIPES)
+    write(root, cat, good)
+    assert catalog_check.check(root) == [], catalog_check.check(root)
+    # a table-specific first sentence may stay, as long as the lineage sentence follows
+    write(root, cat, good.replace(json.dumps(catalog_check.PULL_ID_DESCRIPTION),
+                                  json.dumps('The snapshot pull that first showed this version. '
+                                             + catalog_check.PULL_ID_LINEAGE)))
+    assert catalog_check.check(root) == [], catalog_check.check(root)
 
 INSTRUCTIONS_OK = """# MIA
 
@@ -282,8 +334,42 @@ def test_deps_versions(root):
         'panel/pnpm-lock.yaml: ai is an LLM SDK (ADR-0007: no model in MIA)']
 
 
+EVENT_CATALOG = """table: core.%s
+description: Dated rows.
+grain: %s
+keys: [row_id]
+columns:
+  - {name: row_id, description: The row.}
+%s"""
+
+
+def test_catalog_check_requires_event_days(root):
+    """P14.27 (V-03): every core catalog whose grain names an event, a day or a review documents source_date and
+    source_tz; a source_date stated as a UTC day needs no source_tz; entity tables need neither."""
+    day = '  - {name: source_date, description: The day of the row in source_tz.}\n'
+    utc_day = '  - {name: source_date, description: The UTC day of occurred_at.}\n'
+    tz = '  - {name: source_tz, description: The time zone of source_date.}\n'
+    cases = {
+        'one row per store review (its newest observation)': ('', 'core.store_reviews has no source_date'),
+        'one row per revenue provider event': ('', 'core.revenue_events has no source_date'),
+        'one row per app, source day and country': (day, 'core.daily_rows has no source_tz'),
+    }
+    for name, (grain, (columns, needle)) in zip(('store_reviews', 'revenue_events', 'daily_rows'), cases.items()):
+        cat = 'warehouse/catalog/core/%s.yaml' % name
+        write(root, cat, EVENT_CATALOG % (name, grain, columns))
+        hits = catalog_check.check(root)
+        assert any(needle in h for h in hits), (needle, hits)
+        write(root, cat, EVENT_CATALOG % (name, grain, (utc_day if name == 'revenue_events' else day + tz)))
+        assert catalog_check.check(root) == [], catalog_check.check(root)
+    write(root, 'warehouse/catalog/core/customers.yaml',
+          EVENT_CATALOG % ('customers', 'one row per provider customer', ''))
+    assert catalog_check.check(root) == [], catalog_check.check(root)
+
+
 def main():
-    for test in (test_catalog, test_instructions, test_deprecations, test_deps_licenses, test_deps_locks,
+    for test in (test_catalog, test_catalog_check_requires_pull_id_lineage, test_catalog_check_requires_event_days,
+                 test_instructions, test_deprecations,
+                 test_deps_licenses, test_deps_locks,
                  test_deps_versions):
         with tempfile.TemporaryDirectory() as root:
             test(root)

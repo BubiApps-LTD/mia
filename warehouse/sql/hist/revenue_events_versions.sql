@@ -155,6 +155,120 @@ webhook_events AS (
         LEFT JOIN export_reported AS x ON x.account_id = h.account_id AND x.transaction_id = h.transaction_id
     ) AS w
 ),
+lists AS (
+    -- every published customer list of the project; an unchanged one reads data_pull_id (V-08)
+    SELECT account_id, pull_id, data_pull_id, pulled_at
+    FROM raw.published_pulls
+    WHERE source = 'revenuecat' AND stream = 'customers'
+),
+ce_reads AS (
+    -- every customer each published customer_events pull read in full (an event row or its marker row,
+    -- P14.11); a read holds the customer's events until its next read (replace_scope by account x customer)
+    SELECT
+        s.*,
+        coalesce(
+            lead(s.pulled_at) OVER (PARTITION BY s.account_id, s.customer_id ORDER BY s.pulled_at, s.pull_id),
+            CAST('infinity' AS TIMESTAMPTZ)
+        ) AS next_scan_at
+    FROM (
+        SELECT DISTINCT l.account_id, r.customer_id, l.pull_id, l.data_pull_id, l.pulled_at
+        FROM raw.published_pulls AS l
+        JOIN raw.revenuecat__customer_events AS r ON r.account_id = l.account_id AND r.pull_id = l.data_pull_id
+        WHERE l.source = 'revenuecat' AND l.stream = 'customer_events'
+    ) AS s
+),
+ce_delisted AS (
+    -- a read with events ends early at the first customer list before the next read that no longer has the
+    -- customer (as in core.revenue_events)
+    SELECT s.account_id, s.customer_id, s.pull_id, min(n.pulled_at) AS delisted_at
+    FROM ce_reads AS s
+    JOIN lists AS n ON n.account_id = s.account_id AND n.pulled_at > s.pulled_at AND n.pulled_at < s.next_scan_at
+    WHERE EXISTS (
+        SELECT 1
+        FROM raw.revenuecat__customer_events AS e
+        WHERE e.account_id = s.account_id AND e.pull_id = s.data_pull_id AND e.customer_id = s.customer_id
+            AND e.event_id IS NOT NULL
+    )
+    AND NOT EXISTS (
+        SELECT 1
+        FROM raw.revenuecat__customers AS c
+        WHERE c.account_id = n.account_id AND c.pull_id = n.data_pull_id AND c.customer_id = s.customer_id
+    )
+    GROUP BY s.account_id, s.customer_id, s.pull_id
+),
+rest AS (
+    -- every read row of an event with the next read that holds the same event id, under any customer
+    SELECT
+        e.*,
+        l.pulled_at AS scan_pulled_at,
+        l.pull_id AS scan_pull_id,
+        l.next_scan_at,
+        coalesce(d.delisted_at, CAST('infinity' AS TIMESTAMPTZ)) AS delisted_at,
+        coalesce(
+            lead(l.pulled_at) OVER (PARTITION BY l.account_id, e.event_id ORDER BY l.pulled_at, l.pull_id),
+            CAST('infinity' AS TIMESTAMPTZ)
+        ) AS next_seen_at,
+        json_extract_string(e.body_json, '$.period_type') AS body_period_type,
+        CASE regexp_replace(e.type, '^PURCHASES_', '')
+            WHEN 'INITIAL_PURCHASE' THEN
+                CASE WHEN json_extract_string(e.body_json, '$.period_type') = 'TRIAL' THEN 'trial_start'
+                    ELSE 'initial_purchase' END
+            WHEN 'RENEWAL' THEN
+                CASE WHEN json_extract_string(e.body_json, '$.is_trial_conversion') = 'true' THEN 'trial_convert'
+                    ELSE 'renewal' END
+            WHEN 'CANCELLATION' THEN
+                CASE WHEN json_extract_string(e.body_json, '$.cancel_reason') = 'CUSTOMER_SUPPORT' THEN 'refund'
+                    ELSE 'cancellation' END
+            WHEN 'UNCANCELLATION' THEN 'uncancellation'
+            WHEN 'NON_RENEWING_PURCHASE' THEN 'non_renewing_purchase'
+            WHEN 'EXPIRATION' THEN 'expiration'
+            WHEN 'BILLING_ISSUE' THEN 'billing_issue'
+            WHEN 'PRODUCT_CHANGE' THEN 'product_change'
+            ELSE 'other'
+        END AS common_type
+    FROM ce_reads AS l
+    LEFT JOIN ce_delisted AS d
+        ON d.account_id = l.account_id AND d.customer_id = l.customer_id AND d.pull_id = l.pull_id
+    JOIN raw.revenuecat__customer_events AS e
+        ON e.account_id = l.account_id AND e.pull_id = l.data_pull_id AND e.customer_id = l.customer_id
+    WHERE e.event_id IS NOT NULL
+),
+rest_cut AS (
+    -- when a rest event leaves core for good: the webhook delivered the same event id, or (purchase and
+    -- refund events) the project got its first export file
+    SELECT
+        r.*,
+        least(
+            coalesce((
+                SELECT min(w.pulled_at)
+                FROM raw.revenuecat__webhook_events AS w
+                WHERE w.account_id = r.account_id AND w.event_id = r.event_id AND w.event_type <> 'TEST'
+            ), CAST('infinity' AS TIMESTAMPTZ)),
+            CASE WHEN r.common_type IN (
+                'trial_start', 'trial_convert', 'initial_purchase', 'renewal', 'non_renewing_purchase', 'refund'
+            ) THEN coalesce((
+                SELECT min(x.pulled_at) FROM raw.revenuecat__transactions AS x WHERE x.account_id = r.account_id
+            ), CAST('infinity' AS TIMESTAMPTZ)) ELSE CAST('infinity' AS TIMESTAMPTZ) END
+        ) AS cut_at
+    FROM rest AS r
+),
+rest_events AS (
+    SELECT
+        'revenuecat' AS provider, r.account_id, r.event_id, r.common_type AS event_type,
+        r.type AS raw_event_type, r.occurred_at, CAST(timezone('UTC', r.occurred_at) AS DATE) AS source_date,
+        r.customer_id AS user_key, CAST(NULL AS VARCHAR) AS store_app_ref, CAST(NULL AS VARCHAR) AS store,
+        CAST(NULL AS VARCHAR) AS product_id, CAST(NULL AS VARCHAR) AS environment,
+        CAST(NULL AS DECIMAL(38, 9)) AS price, CAST(NULL AS VARCHAR) AS currency,
+        CAST(NULL AS DECIMAL(38, 9)) AS price_usd, CAST(NULL AS VARCHAR) AS country,
+        CAST(NULL AS BIGINT) AS renewal_number, r.body_period_type AS period_type,
+        CAST(NULL AS VARCHAR) AS transaction_id, CAST(NULL AS VARCHAR) AS original_transaction_id,
+        'as_reported' AS amount_semantics, 'rest' AS observation_source,
+        CAST(NULL AS TIMESTAMPTZ) AS first_seen_at, r.scan_pulled_at AS pulled_at, r.scan_pull_id AS pull_id,
+        CASE WHEN r.scan_pulled_at < r.cut_at THEN r.scan_pulled_at END AS valid_from,
+        CASE WHEN r.scan_pulled_at < r.cut_at
+            THEN least(r.next_scan_at, r.next_seen_at, r.delisted_at, r.cut_at) END AS valid_to
+    FROM rest_cut AS r
+),
 adapty AS (
     SELECT
         *,
@@ -200,6 +314,8 @@ events AS (
     SELECT * FROM export_events
     UNION ALL BY NAME
     SELECT * FROM webhook_events
+    UNION ALL BY NAME
+    SELECT * FROM rest_events
     UNION ALL BY NAME
     SELECT * FROM adapty_events
 ),

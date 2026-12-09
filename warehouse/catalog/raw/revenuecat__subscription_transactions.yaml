@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: raw.revenuecat__subscription_transactions
+description: >-
+  Every transaction (initial purchase and each renewal) of the App Store and Play Store subscriptions found in a full read of their customer (C-01 REST path, P14.11), with local currency and USD amounts as RevenueCat reports them, plus one read-marker row per customer read in full without any such transaction.
+grain: one row per pull, customer and store transaction; one marker row per pull and customer read without a transaction
+keys: [account_id, pull_id, customer_id, transaction_id]
+sources: [revenuecat/subscription_transactions]
+pitfalls:
+  - text: "Rows of superseded pulls are kept; use raw.revenuecat__subscription_transactions__current for the rows the stream's replacement rule leaves current."
+    always: true
+  - text: "Raw keeps every published pull, not only the newest: one customer appears once per night it was read in full. The replacement rule is replace_scope [account, customer_id]: per project and customer, the newest pull that read the customer in full replaces that customer's older rows. Use core.transactions (observation_source rest), which holds only each customer's newest read."
+    always: true
+  - text: "A row whose transaction_id is NULL is a read marker: the scan read this customer in full and found no App Store or Play Store subscription transaction. Only customer_id and the provenance columns are set. Filter transaction_id IS NOT NULL."
+    always: true
+  - text: "Only App Store and Play Store subscriptions are asked: RevenueCat's transactions endpoint does not cover web stores (stripe, rc_billing, paddle). Their revenue is only in raw.revenuecat__subscriptions total_revenue_usd_* and the Charts."
+    always: true
+  - text: "usd_* are RevenueCat's own USD conversion (vendor_computed); local_* are in local_currency. MIA converts nothing."
+    columns: [local_currency, local_gross, local_commission, local_tax, local_proceeds, usd_gross, usd_commission, usd_tax, usd_proceeds]
+  - text: "product_id, store, environment and country are those of the parent subscription at the read, not values per transaction."
+    columns: [product_id, store, environment, country]
+  - text: "No renewal number, refund time, offer or tax rate: only the Scheduled Data Exports (raw.revenuecat__transactions) report them."
+    always: true
+restatement_window: "replace_scope [account, customer_id]: the newest pull that read a customer in full replaces that customer's older rows; a marker row stands for a read without any transaction"
+columns:
+  - {name: subscription_id, source_field: "subscription.id", description: "RevenueCat's id of the parent subscription (core.subscriptions.subscription_id); NULL on a read-marker row."}
+  - {name: customer_id, pii_class: "pseudonymous_id", description: "The RevenueCat customer id the scan read; the only set column of a read-marker row."}
+  - {name: transaction_id, pii_class: "pseudonymous_id", source_field: "subscription_transaction.id", description: "The store's transaction id (App Store transaction id, Google Play order id)."}
+  - {name: purchased_at, source_field: "subscription_transaction.purchased_at", description: "When the transaction was made (UTC)."}
+  - {name: expires_at, source_field: "subscription_transaction.expiration_date", description: "When the period the transaction paid for ends (UTC)."}
+  - {name: effective_expires_at, source_field: "subscription_transaction.effective_expiration_date", description: "When access from the transaction ends as RevenueCat reports it, which can differ from expires_at (UTC)."}
+  - {name: product_store_identifier, source_field: "subscription_transaction.product_store_identifier", description: "The store's product id of the transaction (App Store product id, Play product id with base plan)."}
+  - {name: local_currency, source_field: "subscription_transaction.revenue_in_local_currency.currency", description: "ISO 4217 code of the local_* amounts."}
+  - {name: local_gross, type: "DECIMAL(38,9)", unit: "currency", additivity: "overlaps_with:core.transactions", source_field: "subscription_transaction.revenue_in_local_currency.gross", description: "The price paid in local_currency, as reported."}
+  - {name: local_commission, type: "DECIMAL(38,9)", unit: "currency", additivity: "overlaps_with:core.transactions", vendor_computed: true, source_field: "subscription_transaction.revenue_in_local_currency.commission", description: "The store commission in local_currency, as RevenueCat reports it."}
+  - {name: local_tax, type: "DECIMAL(38,9)", unit: "currency", additivity: "overlaps_with:core.transactions", vendor_computed: true, source_field: "subscription_transaction.revenue_in_local_currency.tax", description: "The tax in local_currency, as RevenueCat reports it."}
+  - {name: local_proceeds, type: "DECIMAL(38,9)", unit: "currency", additivity: "overlaps_with:core.transactions", vendor_computed: true, source_field: "subscription_transaction.revenue_in_local_currency.proceeds", description: "The developer's proceeds in local_currency, as RevenueCat reports it."}
+  - {name: usd_gross, type: "DECIMAL(38,9)", unit: "currency", additivity: "overlaps_with:core.transactions", vendor_computed: true, source_field: "subscription_transaction.revenue_in_usd.gross", description: "RevenueCat's USD conversion of the price paid."}
+  - {name: usd_commission, type: "DECIMAL(38,9)", unit: "currency", additivity: "overlaps_with:core.transactions", vendor_computed: true, source_field: "subscription_transaction.revenue_in_usd.commission", description: "RevenueCat's USD store commission."}
+  - {name: usd_tax, type: "DECIMAL(38,9)", unit: "currency", additivity: "overlaps_with:core.transactions", vendor_computed: true, source_field: "subscription_transaction.revenue_in_usd.tax", description: "RevenueCat's USD tax."}
+  - {name: usd_proceeds, type: "DECIMAL(38,9)", unit: "currency", additivity: "overlaps_with:core.transactions", vendor_computed: true, source_field: "subscription_transaction.revenue_in_usd.proceeds", description: "RevenueCat's USD proceeds."}
+  - {name: product_id, source_field: "subscription.product_id", description: "RevenueCat's product id of the parent subscription (core.products.product_id)."}
+  - {name: store, source_field: "subscription.store", description: "The store of the parent subscription: app_store or play_store."}
+  - {name: environment, source_field: "subscription.environment", description: "production or sandbox (the parent subscription's)."}
+  - {name: country, source_field: "subscription.country", description: "ISO 3166 alpha-2 country of the parent subscription, as reported."}
+  - {name: source, description: "Connector id: revenuecat."}
+  - {name: stream, description: "The stream: subscription_transactions."}
+  - {name: account_id, description: "The RevenueCat project id the pull read."}
+  - {name: pulled_at, description: "When MIA made the pull the row comes from (UTC)."}
+  - {name: pull_id, description: "The pull the row comes from; raw.published_pulls lists every published pull with its window and revision."}
+  - {name: source_revision, description: "The revision the pull declared; NULL for this stream, which ranks its pulls by pulled_at."}

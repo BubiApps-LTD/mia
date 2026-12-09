@@ -25,7 +25,7 @@ from mia.connectors.base import ConnectionFacts, not_plannable
 from mia.connectors.pulls import ConnectionPulls
 from mia.connectors.revenuecat import RevenueCatConnector
 from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
-from mia.scheduler import Job, JobKind, JobQueue, JobStatus, Priority, Scheduler
+from mia.scheduler import DropJob, Job, JobKind, JobQueue, JobStatus, Priority, Scheduler
 from mia.state import open_state, state_path
 from mia.state.connections import (
     credential_record_id,
@@ -51,7 +51,15 @@ EXPORT = {
     "export_access_id": "AKIAFAKEFAKE",
     "export_secret": "fake-secret",
 }
-NEVER = {"webhook_events", "subscriptions", "purchases", "customer_attributes", "products"}
+NEVER = {
+    "webhook_events",
+    "subscriptions",
+    "purchases",
+    "customer_attributes",
+    "products",
+    "subscription_transactions",
+    "customer_events",
+}
 
 
 @pytest.fixture
@@ -138,7 +146,9 @@ def test_unknown_credential_fields_plan_transactions_until_a_pull_records_them(
     assert "transactions" in {p.stream for p in pulls.plans()}
     # a pull reads the credential anyway and records its filled field names, never a value (U-08)
     job = Job(1, JobKind.PULL, CONNECTION, "webhook_events", None, None, Priority.PULL, 1, JobStatus.RUNNING)
-    asyncio.run(pulls.handle(job))
+    # P14.14: the stream cannot have data, so the job is dropped rather than finished as a no-op pull
+    with pytest.raises(DropJob, match="not scheduled: "):
+        asyncio.run(pulls.handle(job))
     assert saved_credential_fields(engine, CONNECTION) == frozenset({"secret_key"})
     assert "transactions" not in {p.stream for p in pulls.plans()}
 
@@ -149,14 +159,22 @@ def test_revenuecat_reasons_read_field_names_only() -> None:
     with_export = ConnectionFacts(CONNECTION, frozenset(EXPORT))
     unknown = ConnectionFacts(CONNECTION)
     assert not_plannable(rc, "transactions", key_only) == (
-        "no export bucket is configured; the nightly customers scan reads the purchases"
+        "no export bucket: subscription renewals come from the REST subscription transactions read (App "
+        "Store and Play Store only); an export bucket adds renewal_number, refunded_at, offer and tax columns"
     )
     assert not_plannable(rc, "transactions", with_export) is None
     assert not_plannable(rc, "transactions", unknown) is None
     assert "webhook" in (not_plannable(rc, "webhook_events", key_only) or "")
     hooked = ConnectionFacts(CONNECTION, frozenset({*KEY, "webhook_authorization"}))
     assert "webhook route" in (not_plannable(rc, "webhook_events", hooked) or "")
-    for stream in ("subscriptions", "purchases", "customer_attributes", "products"):
+    for stream in (
+        "subscriptions",
+        "purchases",
+        "customer_attributes",
+        "products",
+        "subscription_transactions",
+        "customer_events",
+    ):
         assert not_plannable(rc, stream, key_only) == "written by the nightly customers scan"
     for stream in ("customers", "charts", "offerings"):
         assert not_plannable(rc, stream, key_only) is None
@@ -212,7 +230,8 @@ def test_the_panel_says_not_scheduled_and_sync_now_skips_those_streams(client: T
     detail = _detail(client)
     reasons = {s["name"]: s["not_scheduled"] for s in detail["streams"]}
     assert reasons["transactions"] == (
-        "no export bucket is configured; the nightly customers scan reads the purchases"
+        "no export bucket: subscription renewals come from the REST subscription transactions read (App "
+        "Store and Play Store only); an export bucket adds renewal_number, refunded_at, offer and tax columns"
     )
     assert reasons["customers"] is None
     assert {name for name, reason in reasons.items() if reason is not None} == NEVER | {"transactions"}

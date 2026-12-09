@@ -117,6 +117,12 @@ class StopJob(Exception):  # noqa: N818 - a control signal, not an error
         self.retry_once = retry_once
 
 
+class DropJob(Exception):  # noqa: N818 - a control signal, not an error
+    """The job's stream turned out unschedulable when it ran (P14.14: the connector's ``plannable`` hook now
+    names a reason, for example RevenueCat ``transactions`` once the saved credential shows no export
+    bucket). The job pulled nothing and is deleted: no ``done`` row claims a sync that never happened."""
+
+
 class Scheduler:
     def __init__(
         self,
@@ -399,6 +405,9 @@ class Scheduler:
             )
         except StopJob as exc:
             self._stop(job, exc)
+        except DropJob as exc:
+            log.info("job %s (%s/%s) dropped: %s", job.job_id, job.source_id, job.stream, exc)
+            self.queue.discard(job.job_id)
         except Exception as exc:  # any other error is transient: back off, then give up after the limit
             self._transient(job, exc)
         else:

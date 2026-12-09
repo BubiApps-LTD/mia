@@ -12,9 +12,16 @@ streams): then an empty stand-in view with the stream's columns and the provenan
 so a model that unions several optional streams (e.g. the RevenueCat export, REST and webhook paths) builds
 from the streams a user has, not only once every stream has a pull (P4.04).
 
+Every App Store Connect and Google Play view also has ``store_item_ref`` (P14.02): the store item its row
+names, from the stream's declared app keys (``raw_app_keys``: raw columns or ``fields_json`` keys, first
+non-empty wins; NULL when none names one). It is computed in the view, so raw files stay untouched (U-04,
+V-01) and pulls written before a parse fix are covered too; project scope filters these views through
+``link.store_item_app`` on it (``mia.mcp.sandbox.compiler``).
+
 Rows alone do not say which pull replaced a scope, so ``attach_lake`` also writes ``raw.published_pulls``:
-one row per publishable pull with its own ``pulled_at``, ``source_revision`` and window, and
-``data_pull_id``, the pull whose rows it has. ``replace_scope`` models rank these pulls, not the rows: an
+one row per publishable pull with its own ``pulled_at``, ``source_revision`` and window,
+``data_pull_id``, the pull whose rows it has, and ``store_app_ref``, the one store app a per-app pull read
+(``mia.warehouse.lakemeta.pull_app_ref``, P14.03). ``replace_scope`` models rank these pulls, not the rows: an
 ``empty`` pull still replaces the account days of its window (V-02), and an ``unchanged`` pull ranks with
 its own revision and time while its rows are read from ``same_as`` (V-08).
 
@@ -38,7 +45,7 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final
+from typing import TYPE_CHECKING, Final
 
 import duckdb
 import pyarrow as pa
@@ -56,10 +63,14 @@ from mia.warehouse.builder import RunReport, WarehouseBuilder, quote_identifier
 from mia.warehouse.capabilities import publish_capabilities
 from mia.warehouse.catalog import Catalog, publish_catalog
 from mia.warehouse.graph import ModelGraph
-from mia.warehouse.lakemeta import publish_lake_meta, without_deleted
+from mia.warehouse.lakemeta import default_pull_apps, publish_lake_meta, pull_app_ref, without_deleted
 from mia.warehouse.projects import publish_projects
-from mia.warehouse.reportdefs import publish_report_defs
+from mia.warehouse.raw_current import current_sql, current_view
+from mia.warehouse.reportdefs import publish_agent_report_defs, publish_report_defs
 from mia.warehouse.worker import BuildLimits, default_build_limits
+
+if TYPE_CHECKING:  # connectors load lazily
+    from mia.connectors.base.spec import ReplacementSpec
 
 _PARQUET_LITERAL: Final = re.compile(r"'((?:[^']|'')*\.parquet)'")
 
@@ -76,7 +87,7 @@ PUBLISHED_PULLS: Final = "raw.published_pulls"
 _PUBLISHED_PULLS_DDL: Final = f"""CREATE OR REPLACE TABLE {PUBLISHED_PULLS} (
     source VARCHAR NOT NULL, stream VARCHAR NOT NULL, account_id VARCHAR NOT NULL, pull_id VARCHAR NOT NULL,
     data_pull_id VARCHAR NOT NULL, pulled_at TIMESTAMPTZ NOT NULL, source_revision VARCHAR,
-    window_start DATE, window_end DATE)"""
+    window_start DATE, window_end DATE, store_app_ref VARCHAR)"""
 
 
 def declared_raw_schemas() -> dict[str, pa.Schema]:
@@ -149,9 +160,32 @@ def _empty_select(schema: pa.Schema) -> str:
     return f"SELECT {columns} WHERE false"
 
 
-def _stand_in(view: str, schema: pa.Schema) -> str:
-    """An empty view with the columns a stream's lake files have (its own and the provenance columns)."""
-    return f"CREATE OR REPLACE VIEW raw.{quote_identifier(view)} AS {_empty_select(schema)}"
+STORE_ITEM_COLUMN: Final = "store_item_ref"
+_FIELDS_JSON: Final = "fields_json"
+
+
+def _app_key_expr(keys: Sequence[str], columns: Sequence[str]) -> str:
+    """``coalesce(...)`` of the declared app keys present in the view; ``fields_json`` keys otherwise."""
+    parts = []
+    for key in keys:
+        if key in columns:
+            value = f"CAST({quote_identifier(key)} AS VARCHAR)"
+        elif _FIELDS_JSON in columns:
+            value = f"json_extract_string({_FIELDS_JSON}, {_literal(f'$."{key}"')})"
+        else:
+            continue
+        parts.append(f"nullif(trim({value}), '')")
+    if not parts:
+        return "CAST(NULL AS VARCHAR)"
+    return parts[0] if len(parts) == 1 else f"coalesce({', '.join(parts)})"
+
+
+def _create_view(conn: duckdb.DuckDBPyConnection, view: str, body: str, keys: Sequence[str] | None) -> None:
+    """``raw.<view>`` over ``body``; with app ``keys`` also its ``store_item_ref`` column (P14.02)."""
+    if keys is not None:
+        columns = [str(r[0]) for r in conn.execute(f"DESCRIBE {body}").fetchall()]
+        body = f"SELECT *, {_app_key_expr(keys, columns)} AS {STORE_ITEM_COLUMN} FROM ({body})"  # noqa: S608
+    conn.execute(f"CREATE OR REPLACE VIEW raw.{quote_identifier(view)} AS {body}")
 
 
 def _read_parquet(paths: Sequence[Path]) -> str:
@@ -164,6 +198,8 @@ def attach_lake(
     lake: Path,
     declared: Mapping[str, pa.Schema] | None = None,
     deleted: Sequence[DeletedAccount] = (),
+    app_keys: Mapping[str, Sequence[str]] | None = None,
+    replacements: "Mapping[str, ReplacementSpec] | None" = None,
 ) -> tuple[str, ...]:
     """(Re)create the ``raw`` views over the lake and ``raw.published_pulls``; returns the view names.
 
@@ -171,8 +207,19 @@ def attach_lake(
     empty stand-in view (not in the returned names). The pulls of a ``deleted`` project's lake accounts made
     up to its deletion are left out (KARAR review r1, KR9); their files stay (U-04) and are read only when a
     later pull's rows are theirs (``unchanged``, V-08). A compaction file that merged such a pull with a
-    published one serves only the published pulls' rows (``pull_id``, KARAR review r2).
+    published one serves only the published pulls' rows (``pull_id``, KARAR review r2). A view named in
+    ``app_keys`` (default: ``raw_app_keys()``) gets ``store_item_ref`` (P14.02). Every view with a declared
+    replacement rule (``replacements``, default: ``raw_replacements()``) also gets its ``__current`` view
+    (``mia.warehouse.raw_current``, P14.18; not in the returned names).
     """
+    if app_keys is None:
+        from mia.connectors.registry import raw_app_keys  # connectors load lazily
+
+        app_keys = raw_app_keys()
+    if replacements is None:
+        from mia.connectors.registry import raw_replacements
+
+        replacements = raw_replacements()
     index = LakeIndex.read(lake)
     published = without_deleted(publishable(index.pulls), deleted)
     holders = {data_pull_id(r) for r in published}
@@ -188,9 +235,10 @@ def attach_lake(
     }
     conn.execute("CREATE SCHEMA IF NOT EXISTS raw")
     conn.execute(_PUBLISHED_PULLS_DDL)
+    apps = default_pull_apps()
     if published:
         conn.executemany(
-            f"INSERT INTO {PUBLISHED_PULLS} VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",  # noqa: S608 - fixed name
+            f"INSERT INTO {PUBLISHED_PULLS} VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",  # noqa: S608 - fixed name
             [
                 (
                     r.source,
@@ -202,6 +250,7 @@ def attach_lake(
                     r.source_revision,
                     r.window_start,
                     r.window_end,
+                    pull_app_ref(r, apps),
                 )
                 for r in published
             ],
@@ -223,13 +272,17 @@ def attach_lake(
         # (e.g. the demo's narrower day files next to a connector's)
         if view in schemas:
             selects.append(_empty_select(schemas[view]))
-        conn.execute(
-            f"CREATE OR REPLACE VIEW raw.{quote_identifier(view)} AS {' UNION ALL BY NAME '.join(selects)}"
-        )
+        _create_view(conn, view, " UNION ALL BY NAME ".join(selects), app_keys.get(view))
         names.append(f"raw.{view}")
     for view, schema in sorted(schemas.items()):
         if f"raw.{view}" not in names:
-            conn.execute(_stand_in(view, schema))
+            _create_view(conn, view, _empty_select(schema), app_keys.get(view))
+    for view, spec in sorted(replacements.items()):
+        if f"raw.{view}" in names or view in schemas:
+            source, _, stream = view.partition("__")
+            columns = [str(r[0]) for r in conn.execute(f"DESCRIBE raw.{quote_identifier(view)}").fetchall()]
+            body = current_sql(view, source, stream, spec, columns)
+            conn.execute(f"CREATE OR REPLACE VIEW raw.{quote_identifier(current_view(view))} AS {body}")
     return tuple(names)
 
 
@@ -321,12 +374,13 @@ def rebuild_warehouse(
             publish_report_defs(conn)
             if projects is not None:
                 publish_projects(conn, projects)
+            publish_agent_report_defs(conn, projects)  # P14.24: after meta.pulls, which gives the ranges
             publish_capabilities(conn, projects)
             publish_actions(conn, actions)
             report = WarehouseBuilder(graph).build(conn)
             publish_as_of_macros(conn)  # P7.06: core_as_of.<table>(ts) over the hist versions
             if catalog is not None:
-                publish_catalog(conn, catalog)
+                publish_catalog(conn, catalog, report.not_built_reasons())
             conn.execute("CHECKPOINT")
         os.replace(tmp, target)
         target.with_name(target.name + ".wal").unlink(missing_ok=True)

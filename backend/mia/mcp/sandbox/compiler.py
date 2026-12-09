@@ -22,10 +22,21 @@ A filtered view alone is not a security boundary, so every agent query is compil
    - ``connections``: ``core.connections`` keeps the connections bound to the project;
    - ``campaign``: mixed raw pulls with a campaign column are filtered **row by row** through
      ``link.campaign_app`` (an account-level pull of one ad account holds many projects' campaigns);
+   - ``store_app``: raw store pulls with a ``store_item_ref`` column (the app key every App Store Connect and
+     Google Play raw view declares, P14.02) are filtered **row by row** through ``link.store_item_app`` (an
+     account-level store pull holds every app of the developer account); a row without a mapped key stays
+     portfolio-only;
+   - ``pull``: pull metadata (``meta.pulls``, ``raw.published_pulls``, ``meta.retention_log``; P14.03): a pull
+     that read one store app (``store_app_ref``) is kept where that app is bound to the project; any other
+     pull where its lake account (or the account it is a part of) is one of the project's own
+     (``LakeAccounts``, the ``OwnAccounts`` rule of ``sync_status``; without them, the accounts it binds);
    - ``account``: rows without a campaign column are kept only for accounts bound to this project alone,
-     through a connection no other project uses (otherwise the rows cannot be split by project);
+     through a connection no other project uses (otherwise the rows cannot be split by project), compared by
+     the root of the account family (a GA4 part account ``<property>:<report_def_id>``, P14.03); a store
+     account whose ``link.store_app`` apps are confirmed for this project and for no other one counts as
+     bound (P14.02);
    - ``global``: catalog documentation and public reference data with no project data
-     (``meta.datasets``, ``meta.columns``, ``core.fx_rates``);
+     (``meta.datasets``, ``meta.columns``, ``core.fx_rates``, ``meta.ga4_report_defs``);
    - ``portfolio_only``: a relation that cannot be filtered is not visible in project scope.
 
    ``DESCRIBE``/``SUMMARIZE`` of a table become ``DESCRIBE``/``SUMMARIZE SELECT * FROM <filtered>`` so
@@ -45,8 +56,20 @@ A filtered view alone is not a security boundary, so every agent query is compil
 
 The result is the regenerated text of the rewritten tree (``Compiled.sql``); the worker never sees the
 agent's own text. ``Compiled.relations`` lists the logical relations the query touches (provenance, P3.06).
+``Compiled.referenced`` names the columns the query references per relation, ``Compiled.aggregates`` the
+``sum``/``avg`` applied to a relation's column and ``Compiled.outer_limit`` the literal LIMIT of the outermost
+query (P14.22): the read tools quote only the caveats of referenced columns, quote the catalog's additivity
+of a summed column and note when the statement's own LIMIT was reached. They are read from the agent's tree
+before the rewrite and only steer documentation; they never widen or narrow access.
+
+A name the generation does not hold is refused with an actionable text (P14.07): a relation the catalog
+documents but the build left out names its ``not_built_reason`` and the generation; any other name says it
+does not exist and offers up to three close names of the same schema the token may read. The pre-check
+answers a system schema (``information_schema``, ``pg_catalog``, ``main``, ``system``, ``temp``) by pointing
+to ``meta.datasets``/``meta.columns`` and the catalog tools. Access is never widened.
 """
 
+import difflib
 import re
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
@@ -56,14 +79,31 @@ from typing import Final
 
 import sqlglot
 from sqlglot import exp
+from sqlglot.errors import SqlglotError
+from sqlglot.optimizer.scope import Scope as SqlScope
+from sqlglot.optimizer.scope import traverse_scope
 
+from mia.lake.accounts import PART_SEPARATOR
 from mia.mcp.sandbox.exposure import HASH, HIDE, SHOW, Exposure, Policy
 from mia.mcp.sandbox.precheck import AS_OF_SCHEMA, DIALECT, SCHEMAS, Checked, SandboxRejected, precheck
 
 PROJECT_COLUMN: Final = "project_id"
-GLOBAL_RELATIONS: Final = frozenset({"meta.datasets", "meta.columns", "core.fx_rates"})
+STORE_ITEM_COLUMN: Final = "store_item_ref"
+"""The app key column every store raw view declares (``mia.warehouse.raw``, P14.02)."""
+STORE_ITEM_LINK: Final = "link.store_item_app"
+STORE_APP_LINK: Final = "link.store_app"
+PULL_APP_COLUMN: Final = "store_app_ref"
+"""The app a per-app pull read (``mia.lake.manifest.PullRecord.store_app_ref``, P14.03)."""
+PULL_RELATIONS: Final = frozenset({"meta.pulls", "raw.published_pulls", "meta.retention_log"})
+"""Pull metadata: filtered by the project's own lake accounts and, per pull, by the app it read (P14.03)."""
+GLOBAL_RELATIONS: Final = frozenset(
+    {"meta.datasets", "meta.columns", "core.fx_rates", "meta.ga4_report_defs"}
+)
 """Catalog documentation and public reference data (ECB rates): the same for every project, free of project
-data."""
+data. ``meta.ga4_report_defs`` holds only MIA's shipped default GA4 report definitions (``origin`` =
+``default``, ``mia.warehouse.reportdefs``); agent-defined reports stay per project in ``state.sqlite``. If
+they are ever published there, they must carry ``project_id`` and the rule moves to ``project_column``
+(P14.07)."""
 
 _IDENT: Final = re.compile(r"\A[A-Za-z_][A-Za-z0-9_]*\Z")
 _HEAD: Final = re.compile(r"\A\s*([A-Za-z_][A-Za-z0-9_]*)\s*\(")
@@ -144,6 +184,8 @@ class Filter(StrEnum):
     PROJECT_COLUMN = "project_column"
     CONNECTIONS = "connections"
     CAMPAIGN = "campaign"
+    STORE_APP = "store_app"
+    PULL = "pull"
     ACCOUNT = "account"
     GLOBAL = "global"
     PORTFOLIO_ONLY = "portfolio_only"
@@ -154,7 +196,7 @@ class Rule:
     """How a logical relation is filtered in project scope."""
 
     filter: Filter
-    source_column: str | None = None  # CAMPAIGN/ACCOUNT: the column holding the connector id
+    source_column: str | None = None  # CAMPAIGN/STORE_APP/ACCOUNT: the column holding the connector id
 
 
 def rule_for(relation: str, columns: Iterable[str]) -> Rule:
@@ -168,8 +210,12 @@ def rule_for(relation: str, columns: Iterable[str]) -> Rule:
     if name in GLOBAL_RELATIONS:
         return Rule(Filter.GLOBAL)
     source = next((c for c in ("source", "platform") if c in cols), None)
+    if name in PULL_RELATIONS and source is not None and "account_id" in cols:
+        return Rule(Filter.PULL, source)
     if source is not None and "campaign_id" in cols:
         return Rule(Filter.CAMPAIGN, source)
+    if source is not None and STORE_ITEM_COLUMN in cols:
+        return Rule(Filter.STORE_APP, source)
     if source is not None and "account_id" in cols:
         return Rule(Filter.ACCOUNT, source)
     return Rule(Filter.PORTFOLIO_ONLY)
@@ -184,6 +230,10 @@ class Relations:
     exposure: Exposure = field(default_factory=Exposure)
     as_of: frozenset[str] = frozenset()
     """``core.<table>`` relations the generation has a ``core_as_of.<table>`` macro for."""
+    unbuilt: Mapping[str, str] = field(default_factory=dict)
+    """Relations the catalog documents but the generation does not hold, with the reason (P14.07)."""
+    generation: int | None = None
+    """The generation's number, named in the refusal of an unbuilt relation."""
 
     @classmethod
     def from_columns(
@@ -191,9 +241,13 @@ class Relations:
         tables: Mapping[str, Iterable[str]],
         exposure: Exposure | None = None,
         as_of: Iterable[str] = (),
+        *,
+        unbuilt: Mapping[str, str] | None = None,
+        generation: int | None = None,
     ) -> "Relations":
         """Build the rules from ``{"<schema>.<table>": [column, ...]}`` of the generation; ``as_of`` names the
-        ``core`` tables (bare table names) that have an ``as_of`` macro."""
+        ``core`` tables (bare table names) that have an ``as_of`` macro. ``unbuilt`` maps the documented
+        relations the generation lacks (``meta.datasets.not_built_reason``) to why."""
         rules: dict[str, Rule] = {}
         ordered: dict[str, tuple[str, ...]] = {}
         for relation, columns in tables.items():
@@ -209,7 +263,8 @@ class Relations:
             if not _IDENT.match(table) or name not in rules:
                 raise ValueError(f"an as_of macro without its core table: {table}")
             macros.add(name)
-        return cls(rules, ordered, exposure or Exposure(), frozenset(macros))
+        missing = {k.lower(): v for k, v in (unbuilt or {}).items() if k.lower() not in rules}
+        return cls(rules, ordered, exposure or Exposure(), frozenset(macros), missing, generation)
 
     def get(self, relation: str) -> Rule | None:
         return self.rules.get(relation.lower())
@@ -263,6 +318,36 @@ class Compiled:
     relations: tuple[str, ...]  # logical relations touched, sorted
     hashed: bool = False  # a hash projection is in ``sql`` (the text holds the installation key)
     as_of: datetime | None = None  # the instant ``core`` was read at (UTC)
+    aliases: tuple[tuple[str, str], ...] = ()
+    """(alias of a rewritten subquery, logical relation): a DuckDB binder error names the alias as a 'Values
+    list', which ``binder_message`` maps back to the relation (P14.21)."""
+    referenced: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    """(relation, the columns the query references, sorted), one entry per touched relation (P14.22). A
+    reference whose relation is not certain counts for every touched relation that has the column; ``*`` in
+    a select list references every column of its relations; ``count(*)`` references none."""
+    aggregates: tuple[tuple[str, str, str], ...] = ()
+    """(``sum`` or ``avg``, relation, column) per column summed or averaged, also as a window (P14.22)."""
+    outer_limit: int | None = None
+    """The literal LIMIT of the statement's outermost query; None without one (P14.22)."""
+
+    def columns_of(self) -> dict[str, frozenset[str]]:
+        """``referenced`` as a mapping, every touched relation included."""
+        out = {r: frozenset[str]() for r in self.relations}
+        out.update({r: frozenset(cols) for r, cols in self.referenced})
+        return out
+
+    def binder_message(self, message: str) -> str:
+        """``message`` with each ``Values list "<alias>"`` of a rewritten relation named by its relation."""
+        names = dict(self.aliases)
+
+        def name(match: re.Match[str]) -> str:
+            relation = names.get(match.group(1).lower())
+            return f"{relation} (as {match.group(1)})" if relation else match.group(0)
+
+        return _VALUES_LIST.sub(name, message)
+
+
+_VALUES_LIST: Final = re.compile(r'Values list "([^"]+)"')
 
 
 _AS_OF_FORMAT: Final = "as_of must be an ISO 8601 date or date-time, e.g. 2026-01-15T00:00Z"
@@ -294,12 +379,22 @@ def parse_as_of(value: object) -> datetime:
         raise SandboxRejected("as_of", _AS_OF_FORMAT) from exc
 
 
+@dataclass(frozen=True)
+class LakeAccounts:
+    """The lake accounts of a project's own connections (``mia.mcp.reader.OwnAccounts``, P14.03)."""
+
+    accounts: frozenset[tuple[str, str]]
+    whole_sources: frozenset[str] = frozenset()
+
+
 def compile_query(
     sql: str,
     scope: Scope,
     relations: Relations,
     policy: Policy | None = None,
     as_of: datetime | None = None,
+    *,
+    lake_accounts: LakeAccounts | None = None,
 ) -> Compiled:
     """Pre-check ``sql``, resolve its relations and functions, and rewrite it for ``scope`` and ``policy``.
 
@@ -313,12 +408,28 @@ def compile_query(
     if isinstance(tree, exp.Table):  # DESCRIBE/SUMMARIZE <table>: statistics of the filtered rows only
         tree = exp.select("*").from_(tree)
     _check_functions(tree)
-    touched, hashed = _rewrite_relations(tree, scope, relations, policy or Policy(), instant)
+    _check_columns(tree, relations)
+    referenced, aggregates = _usage(tree, relations)
+    outer_limit = _outer_limit(tree) if checked.kind in {"SELECT", "WITH"} else None
+    touched, hashed, aliases = _rewrite_relations(
+        tree, scope, relations, policy or Policy(), instant, lake_accounts
+    )
     if hashed and checked.kind == "EXPLAIN":
         raise SandboxRejected("exposure", "EXPLAIN is not available for queries over hashed columns (S-10)")
     body = tree.sql(dialect=DIALECT, comments=False)
     sql_text = f"{head} {body}" if head else body
-    return Compiled(checked.kind, sql_text, scope, tuple(sorted(touched)), hashed, instant)
+    return Compiled(
+        checked.kind,
+        sql_text,
+        scope,
+        tuple(sorted(touched)),
+        hashed,
+        instant,
+        tuple(sorted(aliases.items())),
+        tuple((r, tuple(sorted(cols))) for r, cols in sorted(referenced.items()) if r in touched),
+        tuple(sorted(a for a in aggregates if a[1] in touched)),
+        outer_limit,
+    )
 
 
 # --- statement head --------------------------------------------------------------------------------------
@@ -348,6 +459,230 @@ def _check_functions(tree: exp.Expr) -> None:
             name = _function_name(node)
             if name is not None and name not in ALLOWED_FUNCTIONS:
                 raise SandboxRejected("function", f"function {name} is not allowed")
+
+
+# --- columns ---------------------------------------------------------------------------------------------
+
+_PSEUDO_COLUMNS: Final = frozenset({"rowid"})
+
+
+def _visible_columns(relation: str, relations: Relations) -> list[str]:
+    """The columns of ``relation`` an agent can see (``hide`` columns are left out, S-10)."""
+    return [c for c in relations.columns.get(relation, ()) if relations.exposure.of(relation, c) != HIDE]
+
+
+def unknown_column(relation: str, column: str, relations: Relations) -> SandboxRejected:
+    """The refusal of a column ``relation`` does not have, in MIA's words (P14.21): the table's columns, the
+    closest names and where their meanings are."""
+    visible = _visible_columns(relation, relations)
+    wanted = column.lower()
+    closest = [c for c in visible if len(c) >= 3 and (c.lower() in wanted or wanted in c.lower())]
+    for c in difflib.get_close_matches(column, visible, n=CLOSEST, cutoff=0.5):
+        if c not in closest:
+            closest.append(c)
+    hint = f"; closest: {', '.join(closest[:CLOSEST])}" if closest else ""
+    return SandboxRejected(
+        "column",
+        f"{relation} has no column {column}; columns: {', '.join(visible)}{hint}; "
+        f"see catalog_describe {relation}",
+    )
+
+
+def _logical(source: object, relations: Relations) -> str | None:
+    """The logical relation a scope source is, when it is a ``<schema>.<table>`` of the generation."""
+    if not isinstance(source, exp.Table) or isinstance(source.this, exp.Func):
+        return None
+    db = source.args.get("db")
+    alias = source.args.get("alias")
+    renamed = isinstance(alias, exp.TableAlias) and bool(alias.columns)  # AS p(a, b) renames the columns
+    if db is None or source.args.get("catalog") is not None or source.args.get("pivots") or renamed:
+        return None
+    relation = f"{str(db.name).lower()}.{str(source.name).lower()}"
+    return relation if relation in relations.columns else None
+
+
+def _lambda_parameter(column: exp.Column) -> bool:
+    node = column.find_ancestor(exp.Lambda)
+    while node is not None:
+        if column.name.lower() in {str(p.name).lower() for p in node.expressions}:
+            return True
+        node = node.find_ancestor(exp.Lambda)
+    return False
+
+
+def _source_names(source: object, relations: Relations) -> set[str] | None:
+    """The column names a scope source offers to correlated references; None when they are not known.
+
+    A logical relation offers only its visible columns: a hidden one (S-10) is no name an inner scope can
+    bind to, so a reference to it is refused like any unknown name (P14 review r2). A derived table's ``*``
+    (or ``t.*``) is its sources' names (review r2)."""
+    relation = _logical(source, relations)
+    if relation is not None:
+        return {c.lower() for c in _visible_columns(relation, relations)}
+    if isinstance(source, SqlScope) and isinstance(source.expression, exp.Select):
+        return _select_names(source, relations)
+    if isinstance(source, SqlScope) and isinstance(source.expression, exp.Query):
+        names = {str(n).lower() for n in source.expression.named_selects}
+        return None if "*" in names or not names else names
+    return None
+
+
+def _select_names(scope: SqlScope, relations: Relations) -> set[str] | None:
+    """The output names of a derived SELECT, its ``*`` and ``t.*`` expanded from its sources; None when one
+    of them is not known. A superset (``* EXCLUDE``, ``USING``) only leaves more names to DuckDB."""
+    select = scope.expression
+    if not isinstance(select, exp.Select):
+        return None
+    names: set[str] = set()
+    for projection in select.selects:
+        star = isinstance(projection, exp.Star) or (
+            isinstance(projection, exp.Column) and isinstance(projection.this, exp.Star)
+        )
+        if not star:
+            name = str(projection.alias_or_name).lower()
+            if not name:
+                return None
+            names.add(name)
+            continue
+        table = projection.table.lower() if isinstance(projection, exp.Column) else ""
+        if table and table not in scope.sources:
+            return None
+        for source in [scope.sources[table]] if table else list(scope.sources.values()):
+            offered = _source_names(source, relations)
+            if offered is None:
+                return None
+            names |= offered
+    return names or None
+
+
+def _outer_names(scope: SqlScope, relations: Relations) -> set[str] | None:
+    """The names an unqualified column of ``scope`` can bind to in an enclosing scope (P14 review r1): the
+    sources of every enclosing scope (a derived table also sees its sibling FROM sources, an implicit
+    LATERAL), except that a CTE does not see the FROM of the query its WITH belongs to. None when some of
+    those names are not known."""
+    out: set[str] = set()
+    child, parent = scope, scope.parent
+    while parent is not None:
+        if not child.is_cte:
+            for source in parent.sources.values():
+                if source is child:
+                    continue
+                names = _source_names(source, relations)
+                if names is None:
+                    return None
+                out |= names
+        child, parent = parent, parent.parent
+    return out
+
+
+def _owner(column: exp.Column, scope: SqlScope, relations: Relations) -> str | None:
+    """The logical relation ``column`` must belong to in ``scope``; ``None`` when that is not certain (a CTE,
+    subquery or unnest output, a select alias, a struct field, a possibly correlated outer column: a name an
+    enclosing scope has, P14 review r1)."""
+    if column.find_ancestor(exp.Select) is not scope.expression or _lambda_parameter(column):
+        return None
+    db = column.args.get("db")
+    if db is not None:  # <schema>.<table>.<column> of an unaliased relation; else a struct field
+        if column.args.get("catalog") is not None:
+            return None
+        relation = f"{str(db.name).lower()}.{column.table.lower()}"
+        source = scope.sources.get(column.table.lower())
+        return relation if _logical(source, relations) == relation else None
+    if column.table:
+        return _logical(scope.sources.get(column.table.lower()), relations)
+    if scope.is_subquery or len(scope.sources) != 1:
+        return None
+    name = column.name.lower()
+    select = scope.expression
+    aliases = {str(s.alias).lower() for s in select.selects if isinstance(s, exp.Alias)}
+    if name in aliases or name in scope.sources or name in _PSEUDO_COLUMNS:
+        return None
+    owner = _logical(next(iter(scope.sources.values())), relations)
+    if owner is None or name in {c.lower() for c in relations.columns.get(owner, ())}:
+        return owner
+    outer = _outer_names(scope, relations)
+    return None if outer is None or name in outer else owner
+
+
+def _check_columns(tree: exp.Expr, relations: Relations) -> None:
+    """Refuse a column reference that certainly belongs to one logical relation that lacks it (P14.21).
+
+    Only references whose relation is certain are checked: qualified by a relation's alias or name, or
+    unqualified in a query over one relation (not a select alias, not inside a possibly correlated
+    subquery). CTE, subquery and unnest outputs are left to DuckDB."""
+    try:
+        scopes = traverse_scope(tree)
+    except (SqlglotError, ValueError, KeyError):
+        return
+    for scope in scopes:
+        if not isinstance(scope.expression, exp.Select):
+            continue
+        for column in scope.columns:
+            if not isinstance(column, exp.Column) or isinstance(column.this, exp.Star):
+                continue
+            relation = _owner(column, scope, relations)
+            if relation is None:
+                continue
+            known = {c.lower() for c in _visible_columns(relation, relations)}
+            if column.name.lower() not in known:
+                raise unknown_column(relation, column.name, relations)
+
+
+# --- column usage (P14.22) --------------------------------------------------------------------------------
+
+_SUMS: Final[Mapping[type[exp.Expr], str]] = {exp.Sum: "sum", exp.Avg: "avg"}
+
+
+def _usage(tree: exp.Expr, relations: Relations) -> tuple[dict[str, set[str]], set[tuple[str, str, str]]]:
+    """The columns ``tree`` references per logical relation and the (function, relation, column) of each
+    column a ``sum``/``avg`` applies to. Lenient: a reference whose relation is not certain counts for every
+    relation of the statement that has the column. Never raises; the result only steers documentation."""
+    referenced: dict[str, set[str]] = {}
+    aggregates: set[tuple[str, str, str]] = set()
+    try:
+        logical = {r for t in tree.find_all(exp.Table) if (r := _logical(t, relations)) is not None}
+        columns = {r: {c.lower() for c in relations.columns.get(r, ())} for r in logical}
+        owners: dict[int, list[str]] = {}
+        for scope in traverse_scope(tree):
+            if not isinstance(scope.expression, exp.Select):
+                continue
+            if any(_is_star(s) for s in scope.expression.selects):
+                for source in scope.sources.values():
+                    relation = _logical(source, relations)
+                    if relation is not None:
+                        referenced.setdefault(relation, set()).update(columns.get(relation, ()))
+            for column in scope.columns:
+                if not isinstance(column, exp.Column) or isinstance(column.this, exp.Star):
+                    continue
+                owner = _owner(column, scope, relations)
+                name = column.name.lower()
+                found = [owner] if owner is not None else [r for r in sorted(logical) if name in columns[r]]
+                owners[id(column)] = found
+                for relation in found:
+                    referenced.setdefault(relation, set()).add(name)
+        for kind, function in _SUMS.items():
+            for node in tree.find_all(kind):
+                for column in node.this.find_all(exp.Column) if node.this is not None else ():
+                    if column.find_ancestor(exp.Predicate, kind) is not node:
+                        continue  # a column inside a condition (sum(CASE WHEN x > 0 ...)) is not summed
+                    for relation in owners.get(id(column), ()):
+                        aggregates.add((function, relation, column.name.lower()))
+    except (SqlglotError, ValueError, KeyError, AttributeError):
+        return referenced, aggregates
+    return referenced, aggregates
+
+
+def _is_star(node: exp.Expr) -> bool:
+    return isinstance(node, exp.Star) or (isinstance(node, exp.Column) and isinstance(node.this, exp.Star))
+
+
+def _outer_limit(tree: exp.Expr) -> int | None:
+    """The literal ``LIMIT n`` of the outermost query (a set operation's own LIMIT included)."""
+    limit = tree.args.get("limit")
+    value = limit.expression if isinstance(limit, exp.Limit) else None
+    if isinstance(value, exp.Literal) and value.is_int:
+        return int(value.this)
+    return None
 
 
 # --- relations -------------------------------------------------------------------------------------------
@@ -383,6 +718,8 @@ _P: Final = "__mia_scope_project__"
 """Placeholder column in the filter templates, replaced by the quoted project literal."""
 _S: Final = "__mia_scope_source__"
 """Placeholder column for the relation's connector-id column."""
+_SEP: Final = "__mia_part_separator__"
+"""Placeholder column for ``mia.lake.accounts.PART_SEPARATOR``."""
 
 _TEMPLATES: Final[Mapping[Filter, str]] = {
     Filter.PROJECT_COLUMN: "project_id = __mia_scope_project__",
@@ -395,9 +732,15 @@ _TEMPLATES: Final[Mapping[Filter, str]] = {
         "(__mia_scope_source__, campaign_id) IN (SELECT platform, campaign_id FROM link.campaign_app "
         "WHERE project_id = __mia_scope_project__)"
     ),
-    # accounts bound to this project alone, through connections no other project uses
+    # store pulls: row by row through the store item -> app -> project link (P14.02)
+    Filter.STORE_APP: (
+        "(__mia_scope_source__, store_item_ref) IN (SELECT source, item_ref FROM link.store_item_app "
+        "WHERE project_id = __mia_scope_project__)"
+    ),
+    # accounts bound to this project alone, through connections no other project uses; a part account
+    # '<account>:<part>' (GA4 agent_reports) follows its account (P14.03)
     Filter.ACCOUNT: (
-        "(__mia_scope_source__, account_id) IN ("
+        "(__mia_scope_source__, split_part(account_id, __mia_part_separator__, 1)) IN ("
         "SELECT source, selector_value FROM core.project_bindings "
         "WHERE selector_type <> 'campaign' AND project_id = __mia_scope_project__ "
         "EXCEPT SELECT source, selector_value FROM core.project_bindings "
@@ -406,19 +749,110 @@ _TEMPLATES: Final[Mapping[Filter, str]] = {
         "WHERE project_id IS DISTINCT FROM __mia_scope_project__)))"
     ),
 }
+_STORE_ACCOUNT: Final = (
+    # P14.02: the account filter where the generation has link.store_app. A store account counts as bound
+    # through the store apps confirmed for this project, minus every account with an app confirmed for another
+    # project or bound to several (conflict), so the rows still belong to this project alone.
+    "(__mia_scope_source__, split_part(account_id, __mia_part_separator__, 1)) IN ("
+    "SELECT source, account FROM ("
+    "SELECT source, selector_value AS account FROM core.project_bindings "
+    "WHERE selector_type <> 'campaign' AND project_id = __mia_scope_project__ "
+    "UNION SELECT source, account_id FROM link.store_app "
+    "WHERE project_id = __mia_scope_project__ AND account_id IS NOT NULL) AS bound "
+    "EXCEPT SELECT source, selector_value FROM core.project_bindings "
+    "WHERE selector_type <> 'campaign' AND (project_id IS DISTINCT FROM __mia_scope_project__ "
+    "OR connection_id IN (SELECT connection_id FROM core.project_bindings "
+    "WHERE project_id IS DISTINCT FROM __mia_scope_project__)) "
+    "EXCEPT SELECT source, account_id FROM link.store_app WHERE account_id IS NOT NULL "
+    "AND (status = 'conflict' OR project_id <> __mia_scope_project__))"
+)
 _PARSED: Final[Mapping[Filter, exp.Expr]] = {
     kind: sqlglot.parse_one(text, read=DIALECT) for kind, text in _TEMPLATES.items()
 }
+_PARSED_STORE_ACCOUNT: Final[exp.Expr] = sqlglot.parse_one(_STORE_ACCOUNT, read=DIALECT)
+_ROOT: Final = "(__mia_scope_source__, split_part(account_id, __mia_part_separator__, 1))"
+_OWN_FROM_BINDINGS: Final = (
+    # P14.03, without the state's lake accounts (a generation read alone): the accounts the project binds,
+    # plus the store accounts of its confirmed apps
+    "SELECT source, selector_value FROM core.project_bindings "
+    "WHERE selector_type <> 'campaign' AND project_id = __mia_scope_project__"
+)
+_OWN_FROM_STORE_APPS: Final = (
+    " UNION SELECT source, account_id FROM link.store_app "
+    "WHERE project_id = __mia_scope_project__ AND account_id IS NOT NULL"
+)
+_PULL_APP: Final = (
+    "(__mia_scope_source__, store_app_ref) IN (SELECT source, selector_value FROM core.project_bindings "
+    "WHERE selector_type = 'store_app' AND project_id = __mia_scope_project__)"
+)
 
 
-def _filter(relation: str, rule: Rule, scope: Scope) -> exp.Expr | None:
-    """The row filter of ``relation`` in ``scope``; ``None`` for no filter."""
+def _quote(text: str) -> str:
+    return "'" + text.replace("'", "''") + "'"
+
+
+def _own_accounts(lake_accounts: LakeAccounts | None, relations: Relations | None) -> str:
+    """The predicate "the row's lake account (or the account it is a part of) is one of the project's own".
+
+    With ``lake_accounts`` (the state's ``connection_lake_accounts`` of the project's connections) it is the
+    ``OwnAccounts`` rule of ``sync_status`` as literals; without, the accounts the project binds."""
+    if lake_accounts is None:
+        own = _OWN_FROM_BINDINGS
+        if relations is not None and relations.get(STORE_APP_LINK) is not None:
+            own += _OWN_FROM_STORE_APPS
+        return f"{_ROOT} IN ({own})"
+    terms = []
+    if lake_accounts.whole_sources:
+        listed = ", ".join(_quote(s) for s in sorted(lake_accounts.whole_sources))
+        terms.append(f"__mia_scope_source__ IN ({listed})")
+    if lake_accounts.accounts:
+        listed = ", ".join(f"({_quote(s)}, {_quote(a)})" for s, a in sorted(lake_accounts.accounts))
+        terms.append(f"(__mia_scope_source__, account_id) IN ({listed})")
+        terms.append(f"{_ROOT} IN ({listed})")
+    return "(" + " OR ".join(terms) + ")" if terms else "FALSE"
+
+
+def _pull_filter(relation: str, lake_accounts: LakeAccounts | None, relations: Relations | None) -> exp.Expr:
+    """``Filter.PULL`` (P14.03): a pull that read one app (``store_app_ref``) shows where that app is bound to
+    the project; any other pull where its lake account is one of the project's own (account-wide pulls of a
+    shared store account included: counts, times and windows, no app rows)."""
+    own = _own_accounts(lake_accounts, relations)
+    columns = () if relations is None else relations.columns.get(relation, ())
+    if PULL_APP_COLUMN in columns:
+        own = f"(store_app_ref IS NULL AND {own}) OR (store_app_ref IS NOT NULL AND {_PULL_APP})"
+    return sqlglot.parse_one(own, read=DIALECT)
+
+
+def _portfolio_only(relation: str) -> SandboxRejected:
+    return SandboxRejected(
+        "scope", f"{relation} cannot be split by project; it is available only in portfolio scope"
+    )
+
+
+def _filter(
+    relation: str,
+    rule: Rule,
+    scope: Scope,
+    relations: Relations | None = None,
+    lake_accounts: LakeAccounts | None = None,
+) -> exp.Expr | None:
+    """The row filter of ``relation`` in ``scope``; ``None`` for no filter.
+
+    ``relations`` tells which link tables the generation has: a store pull without ``link.store_item_app`` is
+    refused, and the account filter counts store accounts only where ``link.store_app`` exists.
+    """
     if scope.portfolio or rule.filter is Filter.GLOBAL:
         return None
     if rule.filter is Filter.PORTFOLIO_ONLY:
-        raise SandboxRejected(
-            "scope", f"{relation} cannot be split by project; it is available only in portfolio scope"
-        )
+        raise _portfolio_only(relation)
+    if rule.filter is Filter.PULL:
+        template = _pull_filter(relation, lake_accounts, relations)
+    else:
+        template = _PARSED[rule.filter]
+    if rule.filter is Filter.STORE_APP and (relations is None or relations.get(STORE_ITEM_LINK) is None):
+        raise _portfolio_only(relation)
+    if rule.filter is Filter.ACCOUNT and relations is not None and relations.get(STORE_APP_LINK) is not None:
+        template = _PARSED_STORE_ACCOUNT
     project = exp.Literal.string(str(scope.project))
     source = rule.source_column or ""
 
@@ -428,9 +862,11 @@ def _filter(relation: str, rule: Rule, scope: Scope) -> exp.Expr | None:
                 return project.copy()
             if node.name == _S:
                 return exp.column(source)
+            if node.name == _SEP:
+                return exp.Literal.string(PART_SEPARATOR)
         return node
 
-    return _PARSED[rule.filter].copy().transform(fill)
+    return template.copy().transform(fill)
 
 
 def _projection(relation: str, relations: Relations, policy: Policy) -> list[exp.Expr] | None:
@@ -469,11 +905,45 @@ def _as_of_source(table: str, instant: datetime) -> exp.Table:
     return exp.Table(this=call, db=exp.to_identifier(AS_OF_SCHEMA))
 
 
+CLOSEST: Final = 3
+"""Most near-miss names a refusal of an unknown relation offers."""
+
+
+def _unknown_relation(relation: str, relations: Relations, policy: Policy) -> SandboxRejected:
+    """The refusal of a name the generation does not hold, made actionable (P14.07).
+
+    A relation the catalog documents but the generation lacks names the reason (``meta.datasets``); any other
+    name says it does not exist and offers up to three close names of the same schema the token may read, so
+    a refusal never reveals more than ``catalog_list`` shows."""
+    refusal = policy.refusal(relation, relations.exposure)
+    if refusal is not None:
+        return SandboxRejected("exposure", refusal)
+    reason = relations.unbuilt.get(relation)
+    if reason is not None:
+        where = "this generation" if relations.generation is None else f"generation {relations.generation}"
+        return SandboxRejected(
+            "relation", f"{relation} is documented but not built in {where}: {reason}; see sync_status"
+        )
+    schema = relation.partition(".")[0]
+    names = sorted(
+        r for r in relations.rules if r.partition(".")[0] == schema and policy.readable(r, relations.exposure)
+    )
+    closest = difflib.get_close_matches(relation, names, n=CLOSEST, cutoff=0.6)
+    hint = f"; closest: {', '.join(closest)}" if closest else ""
+    return SandboxRejected("relation", f"{relation} does not exist{hint}; see catalog_list")
+
+
 def _rewrite_relations(
-    tree: exp.Expr, scope: Scope, relations: Relations, policy: Policy, as_of: datetime | None = None
-) -> tuple[set[str], bool]:
+    tree: exp.Expr,
+    scope: Scope,
+    relations: Relations,
+    policy: Policy,
+    as_of: datetime | None = None,
+    lake_accounts: LakeAccounts | None = None,
+) -> tuple[set[str], bool, dict[str, str]]:
     touched: set[str] = set()
     hashed = False
+    aliases: dict[str, str] = {}
     replacements: list[tuple[exp.Table, exp.Expr]] = []
     renamed: set[tuple[str, str]] = set()
     for table in list(tree.find_all(exp.Table)):
@@ -491,7 +961,7 @@ def _rewrite_relations(
         relation = f"{schema}.{name}"
         rule = relations.get(relation)
         if rule is None:
-            raise SandboxRejected("relation", f"{relation} does not exist")
+            raise _unknown_relation(relation, relations, policy)
         extra = sorted(
             k for k, v in table.args.items() if v and k not in _TABLE_KEEP and k not in _TABLE_MOVE
         )
@@ -501,7 +971,7 @@ def _rewrite_relations(
         if refusal is not None:
             raise SandboxRejected("exposure", refusal)
         touched.add(relation)
-        condition = _filter(relation, rule, scope)
+        condition = _filter(relation, rule, scope, relations, lake_accounts)
         projection = _projection(relation, relations, policy)
         source: exp.Table = exp.table_(name, db=schema)
         if as_of is not None and schema == "core":
@@ -525,6 +995,7 @@ def _rewrite_relations(
         if alias is None:
             alias = exp.TableAlias(this=exp.to_identifier(name))
             renamed.add((schema, name))
+        aliases[str(alias.name).lower()] = relation
         subquery = exp.Subquery(this=inner, alias=alias.copy())
         for key in _TABLE_MOVE:
             if table.args.get(key):
@@ -538,4 +1009,4 @@ def _rewrite_relations(
             if db is not None and (str(db.name).lower(), str(column.table).lower()) in renamed:
                 column.set("db", None)
                 column.set("catalog", None)
-    return touched, hashed
+    return touched, hashed, aliases
