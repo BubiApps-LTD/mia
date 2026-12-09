@@ -376,3 +376,120 @@ P11 stays open in `TODO.md` for its manual-gated tasks; its closed tasks live he
 | M10 | Pilot server (an existing BubiApps server or this machine) and a public HTTPS name | Pilot and remote clients | P11.03 | DONE (2026-11-04: this machine, tailnet-only HTTPS through `tailscale serve`; the public name moved to M24) |
 | M22 | Pilot setup by the owner (narrowed 2026-11-04, [ADR-0033](../../docs/architecture/adr/0033-internal-pilot-first-and-docs-verified-connectors.md); single-project VPN Atlantica pilot on 2026-11-26): in the panel at `https://mia-pilot.example.ts.net:8790` set the admin password, create the pilot project, add its apps and connect the available sources (RevenueCat, App Store Connect, Google Play, GA4, Google Ads via service account JSON) | Pilot install | P11.03 | DONE (2026-11-26: owner finished single-project VPN Atlantica pilot setup in the panel with RevenueCat, App Store Connect, Google Play, GA4 and Google Ads active; real-account write approval split to M26) |
 | M25 | Review the light and dark walkthrough captures of the new panel (P13.16) and approve them or list what to change (G-VISUAL, approval point 2 of the panel UX round) | The round closes only with the owner's visual approval; the chain cannot judge taste for the owner | P13 phase close, P11.03 | DONE (2026-11-05: owner approved the captures and waived the G-JUDGE threshold after two rounds, [judging](../../docs/research/panel-ux-2026-11/judging.md)) |
+
+## P14 — Real-data chat readiness
+
+- **Durum:** IN_PROGRESS
+- **Bağımlılık:** P11
+- **Amaç:** An agent answers the owner's questions about a real app from MIA alone: no guessing, no empty project scope, revenue from RevenueCat, truthful status ([specs](../../docs/product/chat-readiness-tasks.md)).
+- **Phase record (2026-12-09):** 29/29 tasks done (P14.01–P14.29). Review r0 (3 slices + 2 deep reviews): 2 major + 2 minor confirmed, fixed in 10 `P14 review r1` commits. Review r1: 2 major + 3 minor, fixed in 6 `P14 review r2` commits (incl. the K2 r1 timing test); r1 fix item 3a stays open as known issue P14.30. K2 r0 FAIL, K2 r1 FAIL (1 timing test, fixed); K2 final: see RUNLOG.
+
+### Tasks
+- [x] **P14.01 — Play account-wide report rows keep their app and day.** Spec: [P14](../../docs/product/chat-readiness-tasks.md#p1401).
+- [x] ⛓P14.01 **P14.02 — Store raw rows follow the store_app bindings in project scope.** Spec: [P14](../../docs/product/chat-readiness-tasks.md#p1402). Kritik yol.
+- [x] ⛓P14.02 **P14.03 — meta.pulls, raw.published_pulls and GA4 agent reports are visible in project scope.** Spec: [P14](../../docs/product/chat-readiness-tasks.md#p1403). Kritik yol.
+- [x] **P14.04 — Unbound apps never hold, fail or leak into a project.** Spec: [P14](../../docs/product/chat-readiness-tasks.md#p1404). Kritik yol.
+- [x] **P14.05 — Stream holds lapse when the code changes.** Spec: [P14](../../docs/product/chat-readiness-tasks.md#p1405). Kritik yol.
+- [x] **P14.06 — Built-in ECB FX is always on and core.fx_rates always exists.** Spec: [P14](../../docs/product/chat-readiness-tasks.md#p1406).
+- [x] ⛓P14.06 **P14.07 — The catalog never advertises a relation an agent cannot query.** Spec: [P14](../../docs/product/chat-readiness-tasks.md#p1407). Kritik yol.
+- [x] **P14.08 — Connectors that can be connected also sync.** Spec: [P14](../../docs/product/chat-readiness-tasks.md#p1408).
+- [x] **P14.09 — RevenueCat raw tables are documented and marker rows are explained.** Spec: [P14](../../docs/product/chat-readiness-tasks.md#p1409). Kritik yol.
+- [x] **P14.10 — RevenueCat nightly scan reads paying customers first.** Spec: [P14](../../docs/product/chat-readiness-tasks.md#p1410).
+- [x] ⛓P14.10 **P14.11 — RevenueCat subscription transactions and events through REST.** Spec: [P14](../../docs/product/chat-readiness-tasks.md#p1411). Kritik yol.
+- [x] **P14.12 — RevenueCat chart measures are identified by name.** Spec: [P14](../../docs/product/chat-readiness-tasks.md#p1412). Kritik yol.
+- [x] ⛓P14.12 **P14.13 — RevenueCat charts are segmented by store, country and product.** Spec: [P14](../../docs/product/chat-readiness-tasks.md#p1413). Kritik yol.
+- [x] ⛓P14.11,P14.13 **P14.14 — RevenueCat status, capabilities and field semantics are truthful.** Spec: [P14](../../docs/product/chat-readiness-tasks.md#p1414).
+- [x] **P14.15 — sync_status returns one truthful row per stream.** Spec: [P14](../../docs/product/chat-readiness-tasks.md#p1415). Kritik yol.
+- [x] ⛓P14.15 **P14.16 — Overviews agree with sync_status; holds, gaps and history errors are visible.** Spec: [P14](../../docs/product/chat-readiness-tasks.md#p1416). Kritik yol.
+- [x] ⛓P14.03 **P14.17 — Provenance never says 'no pull yet' for a populated relation.** Spec: [P14](../../docs/product/chat-readiness-tasks.md#p1417). Kritik yol.
+- [x] ⛓P14.02 **P14.18 — Current raw layer: one row per source key after the replacement rule.** Spec: [P14](../../docs/product/chat-readiness-tasks.md#p1418). Kritik yol.
+- [x] ⛓P14.18,P14.09 **P14.19 — Every raw view is documented.** Spec: [P14](../../docs/product/chat-readiness-tasks.md#p1419). Kritik yol.
+- [x] ⛓P14.18 **P14.20 — Google Play console statistics and ratings in core.** Spec: [P14](../../docs/product/chat-readiness-tasks.md#p1420). Kritik yol.
+- [x] ⛓P14.19 **P14.21 — catalog_list shows columns within budget; unknown columns get hints.** Spec: [P14](../../docs/product/chat-readiness-tasks.md#p1421). Kritik yol.
+- [x] ⛓P14.21 **P14.22 — Caveats once per relevant column; not-additive and own-LIMIT notes.** Spec: [P14](../../docs/product/chat-readiness-tasks.md#p1422). Kritik yol.
+- [x] ⛓P14.11 **P14.23 — Correct pitfalls and a revenue path in the instructions.** Spec: [P14](../../docs/product/chat-readiness-tasks.md#p1423). Kritik yol.
+- [x] **P14.24 — GA4 agent report definitions, funnel schema and tool timeout.** Spec: [P14](../../docs/product/chat-readiness-tasks.md#p1424). Kritik yol.
+- [x] **P14.25 — GA4 events_daily carries totalUsers.** Spec: [P14](../../docs/product/chat-readiness-tasks.md#p1425).
+- [x] **P14.26 — project_resolve resolves natural text with several identifiers.** Spec: [P14](../../docs/product/chat-readiness-tasks.md#p1426). Kritik yol.
+- [x] ⛓P14.02 **P14.27 — Store reviews are complete and dated.** Spec: [P14](../../docs/product/chat-readiness-tasks.md#p1427). Kritik yol.
+- [x] **P14.28 — App Store introductory offers are pulled.** Spec: [P14](../../docs/product/chat-readiness-tasks.md#p1428). Kritik yol.
+- [x] **P14.29 — Compose installs create the data folder layout.** Spec: [P14](../../docs/product/chat-readiness-tasks.md#p1429).
+- [~] **P14.30 — Bilinen sorun: RevenueCat nightly scan progress is not in sync_status or provenance.** Moved to P15.11, which folds it (2026-12-09). Spec: [P14](../../docs/product/chat-readiness-tasks.md#p1430). Kritik yol.
+
+### Kabul kriterleri
+- Every spec regression test was red before its fix and is green; isolation:test covers store_app-bound shared accounts.
+- The E2E chat test re-run on the redeployed pilot needs no guessed column or JSON key, no portfolio fallback and takes revenue from RevenueCat.
+
+### Doğrulama
+```bash
+infra/scripts/gate verify:batch
+infra/scripts/gate verify:smoke
+```
+
+## P12 closed tasks (moved 2026-12-09)
+
+P12 stays open in `TODO.md` for its manual-gated tasks; its closed tasks live here.
+
+- [x] **P12.01 — Public repo files.** README (GIF/short video, 3-step install), CONTRIBUTING (connector guide), CODE_OF_CONDUCT, SECURITY.md, issue/PR templates, CHANGELOG (Keep a Changelog).
+- [x] **P12.02 — Maintainer live-check routine (R-01).** `mia dev live-check` per connector, `connector-health` report, `docs/deprecations.yaml` dates, maintenance task opened 60 days before a shutdown; routine files for `/home/mahir/routines` in `infra/routines/mia-connector-health/` (install: P12.12).
+- [x] **P12.03 — install.sh.** Short readable installer (checks Docker, creates `~/mia`, generates the master key, fetches compose, starts, prints the panel URL).
+- [x] **P12.04 — Release workflow.** Maintainer-dispatched `release` on `v*` tags: buildx multi-arch, cosign signature, SBOM, release notes; self-hosted only.
+- [x] **P12.05 — getmia.dev site.** Astro Starlight in `site/`: landing per [launch](../../docs/product/launch.md), docs with data dictionary generated from the catalog and MCP tool reference generated from schemas.
+- [x] **P12.06 — Brand assets.** Logo, color and typography shared by `site/` and README.
+- [x] **P12.11 — ECB Accept drift (live-check finding).** The P12.02 live check got HTTP 406 from `data-api.ecb.europa.eu` for the pinned `Accept: application/vnd.sdmx.data+csv;version=1.0.0` (`text/csv` answers 200): find the media type the portal serves now, update the T-08 constant, `docs/deprecations.yaml`, fixtures and the connector doc; `mia dev live-check ecb_fx` ok.
+- [x] ⛓P12.05 **P12.13 — Landing session recording (P12.05 follow-up).** Replace the landing's "Talk to your agent" text transcript (`site/src/content/docs/index.mdx`) with a short recording of a real Claude Code session against the demo data (launch block 4); keep the file small and free of third-party players; `site:check` green.
+- [x] **P12.14 — Credential file parser: quoted value with trailing space or comment.** `open()` in `infra/routines/mia-connector-health/run.sh:43` treats `MIA_A_ID="abc" ` (trailing space or ` # note` after the closing quote) as an unclosed quote and swallows the following lines into that value, so later connectors are never exported, report `not_configured` and silently drop out of monitoring; close the quote at the matching quote, ignore trailing whitespace/comments, add a regression test. Kaynak: P12 faz review.
+- [x] **P12.15 — Docs-verified connector label and report template.** Connectors without a real-account check (AdMob, Meta Ads, TikTok Ads, Adapty, Superwall, AppsFlyer, Adjust, Tenjin, BigQuery bridge) declare `verification: docs` in `connector.yaml` (the others `account`); the source catalog, README, site and the panel source cards show the label; add a `connector-report.yml` issue template (connector, API version, `mia dev live-check` output, redacted response shape, never a credential); a test checks every connector declares its level and the docs-verified set matches the catalog ([ADR-0033](../../docs/architecture/adr/0033-internal-pilot-first-and-docs-verified-connectors.md)).
+- [x] **P12.17 — Delete a project.** Project Settings danger zone with a typed-name confirm; decide and document what happens to the project's bindings, project-only connections and synced data (U-04 raw data is never deleted; erasure keeps its own path) before building. Kaynak: P13 defect check (R-28).
+- [x] **P12.16 — `mia reset-password` (P13.28 follow-up, R-22).** The blueprint lists `reset-password` in the CLI but `backend/mia/cli.py` has none, so a forgotten admin password has no way back: add `docker exec -it mia mia reset-password` (prompts twice, never echoes, revokes every panel session, works with TOTP on); the sign-in page then names that command instead of "Ask the server owner to reset it with the MIA CLI" (the shell test fails until it does); docs/panel/panel.md and the overview CLI row.
+
+## P4 closed tasks (moved 2026-12-09)
+
+P4 stays open in `TODO.md` for its manual-gated tasks; its closed tasks live here.
+
+- [x] **P4.01 — SP-03 spike: RevenueCat.** Real key: the PX Clip Downloader (PX v4) project key from M04; no export bucket is available yet, so the export column mapping is taken from the official docs and marked as such. Map export columns to `core.transactions`, `core.customer_attributes` and attribution fields; time the REST scan at 10k/100k/1M customers. Result → ADR and [revenuecat](../connectors/revenuecat.md).
+- [x] **P4.02 — C-17 ECB FX.** No-credential source end to end: daily reference rates → `core.fx_rates`, catalog, contract + golden tests, `scn_connect_source_fixture`. Kritik yol.
+- [x] **P4.03 — C-01 RevenueCat REST path.** v2 key, permissions test, nightly full customer scan at 480/min, subscriptions, purchases, attributes → `core.customers`, `core.subscriptions`, `core.customer_attributes`, `core.products`, attribution claims. Kritik yol.
+- [x] ⛓P4.03 **P4.04 — C-01 RevenueCat export, webhook, charts.** Bucket reader (S3/GCS/Azure, read-only) for Transactions with `keyed_upsert` on `updated_at` → `core.transactions`, `core.revenue_events`, `link.transaction_xref`; optional webhook dedupe; Charts → `core.vendor_charts` (vendor_computed). Kritik yol.
+- [x] **P4.05 — C-04 App Store Connect sales.** ES256 JWT (< 20 min), Sales & Trends report types, immutable files keyed by vendor/type/frequency/date/version → `core.store_sales`; reviews; Finance stream. Kritik yol.
+- [x] ⛓P4.05 **P4.06 — C-04 App Store Connect analytics.** ONGOING + ONE_TIME_SNAPSHOT request lifecycle, `replace_scope` by `processingDate`, privacy caveats (V-05), `stoppedDueToInactivity` handling → `core.store_engagement_daily`, `core.store_installs_daily`. Kritik yol.
+- [x] **P4.07 — C-05 Google Play.** GCS bucket (UTF-16 → UTF-8, header-name mapping, `generation`-based re-download), Reporting API vitals, voided purchases with 30-day overlap, reviews → store tables. Kritik yol.
+- [x] **P4.08 — C-08 Google Ads read.** User's OAuth client (loopback/PKCE, refresh token, `invalid_grant` hint), GAQL SearchStream with App campaign filters, conversions by action, SKAN fields, `core.conversion_actions`, asset performance. Kritik yol.
+- [x] ⛓P4.08 **P4.09 — C-08 Google Ads history.** `change_event` daily → `core.ad_change_events`, attribution lookback from conversion action settings, monthly deep reconciliation, `live_get`. Kritik yol.
+- [x] **P4.10 — C-09 Meta Ads insights.** System user token, async insights (`report_run_id` polling), breakdowns, attribution windows, BUC and insights throttle headers, chunked backfill (last 30 days first). Kritik yol.
+- [x] ⛓P4.10 **P4.11 — C-09 Meta Ads entities.** Campaign/set/ad snapshots daily → hist, `activities` → `core.ad_change_events`, Advantage+ fields (`smart_promotion_type`, `advantage_state`, budget level), `live_get`. Kritik yol.
+- [x] **P4.12 — C-10 Apple Ads.** Platform API 1.0 only (D-14): client-secret JWT renewal, `X-AP-Context`, reports in 90-day chunks, impression share, search term popularity, audit history, `live_get`. Kritik yol.
+- [x] ⛓P4.02 **P4.13 — scn_expired_credential_recovery (J-09).** Auth error stops the stream, card turns red, `mia_overview`/`sync_status` report it, renewal re-pulls the missed window with no gap.
+- [x] **P4.14 — Real-account fixtures and live-check (K4): RevenueCat, Google Play.** Detail: [P4 done tasks](p4-done-tasks.md).
+- [x] ⛓P4.19 **P4.15 — Account spikes: SP-06 (ASC), SP-16 (product page experiments).** Run against the M04 ASC key; each result → ADR or connector doc. Outcome: [app-store-connect](../connectors/app-store-connect.md#spike-outcome-sp-06-sp-16-p415); the measured SP-06 part waits on M23 (P4.22).
+- [x] ⛓P4.13 **P4.16 — `sync_status` clears a stream's `last_error` and failed count once it recovers (J-09).** Detail: [P4 done tasks](p4-done-tasks.md).
+- [x] **P4.17 — Real-account fixtures and live-check (K4): Google Ads.** Detail: [P4 done tasks](p4-done-tasks.md).
+- [x] **P4.18 — Account spike SP-09 (Google Ads).** Detail: [P4 done tasks](p4-done-tasks.md).
+- [x] **P4.19 — Read-only guard for owner accounts in `mia dev live-check` and `mia dev record`.** Detail: [P4 done tasks](p4-done-tasks.md).
+- [x] **P4.20 — RevenueCat export: keep the columns the parser drops (SP-03).** Detail: [P4 done tasks](p4-done-tasks.md).
+- [x] **P4.21 — RevenueCat REST scan within budget for large projects (SP-03).** Detail: [P4 done tasks](p4-done-tasks.md).
+- [x] **P4.23 — C-04 product page metadata snapshot (SP-16).** Detail: [P4 done tasks](p4-done-tasks.md).
+- [x] ⛓P4.21 **P4.24 — RevenueCat bounded scan: a refresh bound the nightly capacity can satisfy.** Detail: [P4 done tasks](p4-done-tasks.md).
+- [x] **P4.25 — Real-account fixtures and live-check (K4): App Store Connect.** Detail: [P4 done tasks](p4-done-tasks.md).
+- [x] ⛓P4.24 **P4.26 — RevenueCat read history survives a schema-promoting compaction.** Detail: [P4 done tasks](p4-done-tasks.md).
+
+## P9 closed tasks (moved 2026-12-09)
+
+P9 stays open in `TODO.md` for its manual-gated tasks; its closed tasks live here.
+
+- [x] **P9.01 — Proposals and state machine.** `actions_propose` (binding check U-09, live read, validation, before/after diff, evidence snapshot, inverse), `actions_cancel`, `actions_list`/`actions_get`, `actions_capabilities`, 24 h expiry, plans. Kritik yol.
+- [x] ⛓P9.01 **P9.02 — Guardrails (S-05).** Defaults of [guardrails](../writes/guardrails.md), write master switch off, per-platform/per-action enablement, reservation incl. pending and unknown actions. Kritik yol.
+- [x] ⛓P9.02 **P9.03 — Approval and executor isolation.** `ApprovalService` with HMAC-signed single-use approvals bound to the payload digest, re-checks, stale detection, dispatch intent, per-entity lock, unknown → reconciliation, read-back, immutable audit; `writes:guard` and `writes:recovery` real. Kritik yol.
+- [x] ⛓P9.03 **P9.04 — Panel Actions.** Per-action review with rationale as plain text below the platform diff (S-08), re-authentication for high-risk actions, approve-all rules, undo as a new proposal, guardrail settings and master switch. Kritik yol.
+- [x] ⛓P9.03 **P9.05 — Write credentials (D-13).** "Enable writes" step per connection; write scopes requested and stored only then. Kritik yol.
+- [x] ⛓P9.03 **P9.06 — Google Ads writes.** Status, campaign budget, tCPA/tROAS value (no strategy change), location criteria, App ad group pause per SP-09, legacy App campaigns rejected. Kritik yol.
+- [x] ⛓P9.03 **P9.07 — Meta writes.** Status, budget at the right level, bid/ROAS floor, full-object `geo_locations` write, 4 budget changes per set per hour, `manual_required` for API-locked Advantage+. Kritik yol.
+- [x] ⛓P9.03 **P9.08 — Apple Ads writes.** Campaign status/`dailyBudget`/`countryOrRegion`, ad group bid (`MANUAL_CPT`, `MAX_CONVERSIONS` warning), keywords add/status/bid, negative keywords. Kritik yol.
+- [x] ⛓P9.03,P6.04 **P9.09 — TikTok writes.** Status, budget per CBO rule, bid fields (`roas_bid` 0.01–10), `location_ids`. Kritik yol.
+- [x] ⛓P9.03 **P9.10 — manual_required fallback.** "Apply manually in the platform UI" step with direct link, verified by read-back and audited. Kritik yol.
+- [x] ⛓P9.06,P9.07,P9.08 **P9.11 — scn_propose_approve_execute (J-05).** Fake APIs, every action type: stale, guardrail violation, partial success, undo; plus `scn_project_isolation` write side. Kritik yol.
+- [x] ⛓P9.11 **P9.13 — Do not count unchanged dependencies as partially applied changes.** Reconciliation (`backend/mia/actions/approval.py:560`) matches routing or strategy dependencies against `action.after`: a Google campaign budget change from USD 50 to 60 that gets HTTP 503 without applying becomes unknown, then the unchanged `budget_resource` matches and the action is reported `reconciled_partially_applied` although the budget stays 50, the increase reservation is kept and an unusable undo is offered. Decide partial success only from fields whose proposed value differs from before; test the 503-without-apply case reconciles as not applied. Kritik yol. Kaynak: P9 faz review.
+- [x] ⛓P9.11 **P9.14 — Enforce the response budget after removing evidence and events.** `_fit` (`backend/mia/mcp/action_tools.py:226`) only drops evidence rows and events, so a valid Apple `keywords_add` proposal with fifty 80-character keywords still serializes to at least 26,753 bytes (default budget 24,000) and larger plans exceed the maximum budget because `params`, `before`, `diff` and `inverse` are never reduced or paged. Clip or page those fields with a truncation flag (or refuse with a clear error) so every result fits the budget; test the fifty-keyword proposal stays within the default budget and reports truncation. Kritik yol. Kaynak: P9 faz review.
+- [x] ⛓P9.11 **P9.15 — Proposal evidence scrub covers numeric JSON cells.** `_scrub_json` (`backend/mia/lake/erasure.py:339`) scrubs only `str` values, while `_cell` in `mcp/action_tools.py` keeps int and float evidence cells as JSON numbers; an erased identifier that is numeric in a query result (for example an integer user id) stays in `action_proposals.evidence` after erasure, although the sibling `_scrub_audit` would remove it from raw JSON text. Scrub the raw JSON text or match `str(number)` in `_scrub_json`; test an erased integer id is removed from saved evidence. Kritik yol. Kaynak: P9 faz review.
+- [x] ⛓P7.05 **P9.16 — `mia_action` evidence in `hist.ad_entity_changes`.** Publish the applied actions of the action log into the warehouse (no secrets, project-scoped) and add `evidence = mia_action:<id>` rows (field, old, new, applied time, read-back) next to the change events and snapshot diffs. Kritik yol.
+- [x] ⛓P9.14 **P9.17 — Budget clipping keeps the guardrail check outcome.** `_clip` in `_fit` (`backend/mia/mcp/action_tools.py:251`) keeps only max(items,3)=3 keys of a nested dict, so at the (3,40), (1,24) and (0,0) clip levels a stored guardrail check `{rule, limit, value, result}` (`backend/mia/actions/guardrails.py:417`) loses `result` in `action.guardrails` and in `actions_propose` `guardrails[].checks`, and the agent sees checks with no outcome (low impact: the action is marked truncated and stored checks are always `pass`). Keep `result` (and the other outcome keys) when clipping guardrail checks, or drop whole checks with a note; test a proposal clipped to the (0,0) level still shows every kept check's result. Kritik yol. Kaynak: P9 faz review.

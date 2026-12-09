@@ -25,7 +25,12 @@ NOT_STARTED · IN_PROGRESS (at least one task done) · BLOCKED (only manual task
 | P11 | IN_PROGRESS | Pilot | P11.04 ⏸M29; P11.05 ⏸M28 (reopened; Q-04, Q-06, Q-08 answered, Q-07 partly; MV-04…MV-11 open), P11.06 ⏸M26, P11.09 ⏸M11; P11.01–P11.03, P11.07, P11.08, P11.10–P11.66, P11.68–P11.73, P11.75–P11.77 done; P11.67, P11.74 skipped (folded); phase recorded (P11.75–P11.77 from review) |
 | P12 | BLOCKED | Open source launch preparation | P12.12 (⏸M21 waits on the first scheduled routine run; P12.09 ⏸M20 needs a person; P12.07 ⏸M12, P12.08 ⏸M02,M08, P12.10 ⏸M07,M08,M13,M14; P12.01–P12.06, P12.11, P12.13–P12.17 done, phase recorded after P12.14, after P12.15–P12.16 and after P12.17 (decision task), K2 PASS) |
 | P13 | DONE | Panel UX round | — (P13.01–P13.35 done; G-JUDGE waived by the owner, M25 done; phase recorded) |
-| P14 | IN_PROGRESS | Real-data chat readiness | P14.30 (known issue from review r1; P14.01–P14.29 done, reviews r0–r1 fixed in r1–r2, phase recorded; K2 final: see RUNLOG) |
+| P14 | DONE | Real-data chat readiness | — (P14.01–P14.29 done, phase recorded; P14.30 moved to P15.11) |
+| P15 | NOT_STARTED | Chat readiness leftovers | P15.01 |
+| P16 | NOT_STARTED | MCP parity infrastructure and agent-first setup | P16.04 (P16.01 ⏸M31, P16.02 ⏸M32, P16.03 ⏸M33 wait for owner decisions) |
+| P17 | NOT_STARTED | MCP tools for every panel screen | P17.01 |
+| P18 | NOT_STARTED | Project memory: store, budgets and agent access | P18.03 (P18.01 ⏸M40, P18.02 ⏸M41 owner decisions; P18.07 waits on P18.02) |
+| P19 | NOT_STARTED | Project memory: panel, curation and portability | P19.01 (after P18.16; P19.04 waits on P18.01 ⏸M40) |
 
 ## Next task
 `infra/scripts/gate next` (one task) · `gate next --list` (everything an agent can do) · `gate next --summary` · workflow: `/isler` (chain plan), `/faz zincir`
@@ -90,33 +95,9 @@ Each connector task covers auth, `discover()`, `test_connection()`, streams, nor
 **Owner accounts are read-only (owner rule, 2026-11-04).** The M04 credentials are the owner's live production accounts: only read calls are allowed. Any state-changing call needs the owner's explicit permission first, including hidden ones: RevenueCat v1 `GET /v1/subscribers/<id>` creates the customer, Google Play `POST …/edits` opens an edit, App Store Connect `POST /analyticsReportRequests` creates a request. A step that only a write could do is recorded `NOT RUN` with the reason and raised as a product question; it is never run to make a task pass.
 
 ### Tasks
-- [x] **P4.01 — SP-03 spike: RevenueCat.** Real key: the PX Clip Downloader (PX v4) project key from M04; no export bucket is available yet, so the export column mapping is taken from the official docs and marked as such. Map export columns to `core.transactions`, `core.customer_attributes` and attribution fields; time the REST scan at 10k/100k/1M customers. Result → ADR and [revenuecat](docs/connectors/revenuecat.md).
-- [x] **P4.02 — C-17 ECB FX.** No-credential source end to end: daily reference rates → `core.fx_rates`, catalog, contract + golden tests, `scn_connect_source_fixture`. Kritik yol.
-- [x] **P4.03 — C-01 RevenueCat REST path.** v2 key, permissions test, nightly full customer scan at 480/min, subscriptions, purchases, attributes → `core.customers`, `core.subscriptions`, `core.customer_attributes`, `core.products`, attribution claims. Kritik yol.
-- [x] ⛓P4.03 **P4.04 — C-01 RevenueCat export, webhook, charts.** Bucket reader (S3/GCS/Azure, read-only) for Transactions with `keyed_upsert` on `updated_at` → `core.transactions`, `core.revenue_events`, `link.transaction_xref`; optional webhook dedupe; Charts → `core.vendor_charts` (vendor_computed). Kritik yol.
-- [x] **P4.05 — C-04 App Store Connect sales.** ES256 JWT (< 20 min), Sales & Trends report types, immutable files keyed by vendor/type/frequency/date/version → `core.store_sales`; reviews; Finance stream. Kritik yol.
-- [x] ⛓P4.05 **P4.06 — C-04 App Store Connect analytics.** ONGOING + ONE_TIME_SNAPSHOT request lifecycle, `replace_scope` by `processingDate`, privacy caveats (V-05), `stoppedDueToInactivity` handling → `core.store_engagement_daily`, `core.store_installs_daily`. Kritik yol.
-- [x] **P4.07 — C-05 Google Play.** GCS bucket (UTF-16 → UTF-8, header-name mapping, `generation`-based re-download), Reporting API vitals, voided purchases with 30-day overlap, reviews → store tables. Kritik yol.
-- [x] **P4.08 — C-08 Google Ads read.** User's OAuth client (loopback/PKCE, refresh token, `invalid_grant` hint), GAQL SearchStream with App campaign filters, conversions by action, SKAN fields, `core.conversion_actions`, asset performance. Kritik yol.
-- [x] ⛓P4.08 **P4.09 — C-08 Google Ads history.** `change_event` daily → `core.ad_change_events`, attribution lookback from conversion action settings, monthly deep reconciliation, `live_get`. Kritik yol.
-- [x] **P4.10 — C-09 Meta Ads insights.** System user token, async insights (`report_run_id` polling), breakdowns, attribution windows, BUC and insights throttle headers, chunked backfill (last 30 days first). Kritik yol.
-- [x] ⛓P4.10 **P4.11 — C-09 Meta Ads entities.** Campaign/set/ad snapshots daily → hist, `activities` → `core.ad_change_events`, Advantage+ fields (`smart_promotion_type`, `advantage_state`, budget level), `live_get`. Kritik yol.
-- [x] **P4.12 — C-10 Apple Ads.** Platform API 1.0 only (D-14): client-secret JWT renewal, `X-AP-Context`, reports in 90-day chunks, impression share, search term popularity, audit history, `live_get`. Kritik yol.
-- [x] ⛓P4.02 **P4.13 — scn_expired_credential_recovery (J-09).** Auth error stops the stream, card turns red, `mia_overview`/`sync_status` report it, renewal re-pulls the missed window with no gap.
-- [x] **P4.14 — Real-account fixtures and live-check (K4): RevenueCat, Google Play.** Detail: [P4 done tasks](docs/todo/p4-done-tasks.md).
-- [x] ⛓P4.19 **P4.15 — Account spikes: SP-06 (ASC), SP-16 (product page experiments).** Run against the M04 ASC key; each result → ADR or connector doc. Outcome: [app-store-connect](docs/connectors/app-store-connect.md#spike-outcome-sp-06-sp-16-p415); the measured SP-06 part waits on M23 (P4.22).
-- [x] ⛓P4.13 **P4.16 — `sync_status` clears a stream's `last_error` and failed count once it recovers (J-09).** Detail: [P4 done tasks](docs/todo/p4-done-tasks.md).
+- 25 closed tasks moved to [docs/todo/archive.md](docs/todo/archive.md#p4-closed-tasks-moved-2026-12-09) on 2026-12-09 for the TODO budget.
 
-- [x] **P4.17 — Real-account fixtures and live-check (K4): Google Ads.** Detail: [P4 done tasks](docs/todo/p4-done-tasks.md).
-- [x] **P4.18 — Account spike SP-09 (Google Ads).** Detail: [P4 done tasks](docs/todo/p4-done-tasks.md).
-- [x] **P4.19 — Read-only guard for owner accounts in `mia dev live-check` and `mia dev record`.** Detail: [P4 done tasks](docs/todo/p4-done-tasks.md).
-- [x] **P4.20 — RevenueCat export: keep the columns the parser drops (SP-03).** Detail: [P4 done tasks](docs/todo/p4-done-tasks.md).
-- [x] **P4.21 — RevenueCat REST scan within budget for large projects (SP-03).** Detail: [P4 done tasks](docs/todo/p4-done-tasks.md).
 - [ ] ⏸M23 **P4.22 — SP-06 measured part (after the owner's permission).** On the app named in M23, create one `ONGOING` and one `ONE_TIME_SNAPSHOT` Analytics Reports request (the only write), then run `python -m spikes.sp06 probe` on the first available day and daily for a week: earliest `Date` of the snapshot (Apple documents 2024-01-01), instance cadence per granularity, segment host, Apple's day boundary; set `backfill_depth_days` and `retention_window_days` of `analytics_engagement_daily` and `analytics_downloads_daily` from the measurement (35 today, unmeasured) and update the catalog text. Finance parameters with a real `GET /v1/financeReports` once the vendor number arrives (M22). Result → [app-store-connect](docs/connectors/app-store-connect.md#spike-outcome-sp-06-sp-16-p415). Kritik yol.
-- [x] **P4.23 — C-04 product page metadata snapshot (SP-16).** Detail: [P4 done tasks](docs/todo/p4-done-tasks.md).
-- [x] ⛓P4.21 **P4.24 — RevenueCat bounded scan: a refresh bound the nightly capacity can satisfy.** Detail: [P4 done tasks](docs/todo/p4-done-tasks.md).
-- [x] **P4.25 — Real-account fixtures and live-check (K4): App Store Connect.** Detail: [P4 done tasks](docs/todo/p4-done-tasks.md).
-- [x] ⛓P4.24 **P4.26 — RevenueCat read history survives a schema-promoting compaction.** Detail: [P4 done tasks](docs/todo/p4-done-tasks.md).
 ### Kabul kriterleri
 - Every wave-1 connector passes `connector:contract` and `scn_connect_source_fixture`.
 - `scn_expired_credential_recovery` passes.
@@ -151,23 +132,8 @@ infra/scripts/gate verify:smoke
 - **Amaç:** Agents propose ad changes; MIA applies them only after per-action human approval in the panel, within guardrails, and proves the result ([approval engine](docs/writes/approval-engine.md)).
 
 ### Tasks
-- [x] **P9.01 — Proposals and state machine.** `actions_propose` (binding check U-09, live read, validation, before/after diff, evidence snapshot, inverse), `actions_cancel`, `actions_list`/`actions_get`, `actions_capabilities`, 24 h expiry, plans. Kritik yol.
-- [x] ⛓P9.01 **P9.02 — Guardrails (S-05).** Defaults of [guardrails](docs/writes/guardrails.md), write master switch off, per-platform/per-action enablement, reservation incl. pending and unknown actions. Kritik yol.
-- [x] ⛓P9.02 **P9.03 — Approval and executor isolation.** `ApprovalService` with HMAC-signed single-use approvals bound to the payload digest, re-checks, stale detection, dispatch intent, per-entity lock, unknown → reconciliation, read-back, immutable audit; `writes:guard` and `writes:recovery` real. Kritik yol.
-- [x] ⛓P9.03 **P9.04 — Panel Actions.** Per-action review with rationale as plain text below the platform diff (S-08), re-authentication for high-risk actions, approve-all rules, undo as a new proposal, guardrail settings and master switch. Kritik yol.
-- [x] ⛓P9.03 **P9.05 — Write credentials (D-13).** "Enable writes" step per connection; write scopes requested and stored only then. Kritik yol.
-- [x] ⛓P9.03 **P9.06 — Google Ads writes.** Status, campaign budget, tCPA/tROAS value (no strategy change), location criteria, App ad group pause per SP-09, legacy App campaigns rejected. Kritik yol.
-- [x] ⛓P9.03 **P9.07 — Meta writes.** Status, budget at the right level, bid/ROAS floor, full-object `geo_locations` write, 4 budget changes per set per hour, `manual_required` for API-locked Advantage+. Kritik yol.
-- [x] ⛓P9.03 **P9.08 — Apple Ads writes.** Campaign status/`dailyBudget`/`countryOrRegion`, ad group bid (`MANUAL_CPT`, `MAX_CONVERSIONS` warning), keywords add/status/bid, negative keywords. Kritik yol.
-- [x] ⛓P9.03,P6.04 **P9.09 — TikTok writes.** Status, budget per CBO rule, bid fields (`roas_bid` 0.01–10), `location_ids`. Kritik yol.
-- [x] ⛓P9.03 **P9.10 — manual_required fallback.** "Apply manually in the platform UI" step with direct link, verified by read-back and audited. Kritik yol.
-- [x] ⛓P9.06,P9.07,P9.08 **P9.11 — scn_propose_approve_execute (J-05).** Fake APIs, every action type: stale, guardrail violation, partial success, undo; plus `scn_project_isolation` write side. Kritik yol.
+- 16 closed tasks moved to [docs/todo/archive.md](docs/todo/archive.md#p9-closed-tasks-moved-2026-12-09) on 2026-12-09 for the TODO budget.
 - [ ] ⏸M26 ⛓P9.11 **P9.12 — Real-account write (K4).** One small reversible action on a real account through the full flow; MV row (may run with P11).
-- [x] ⛓P9.11 **P9.13 — Do not count unchanged dependencies as partially applied changes.** Reconciliation (`backend/mia/actions/approval.py:560`) matches routing or strategy dependencies against `action.after`: a Google campaign budget change from USD 50 to 60 that gets HTTP 503 without applying becomes unknown, then the unchanged `budget_resource` matches and the action is reported `reconciled_partially_applied` although the budget stays 50, the increase reservation is kept and an unusable undo is offered. Decide partial success only from fields whose proposed value differs from before; test the 503-without-apply case reconciles as not applied. Kritik yol. Kaynak: P9 faz review.
-- [x] ⛓P9.11 **P9.14 — Enforce the response budget after removing evidence and events.** `_fit` (`backend/mia/mcp/action_tools.py:226`) only drops evidence rows and events, so a valid Apple `keywords_add` proposal with fifty 80-character keywords still serializes to at least 26,753 bytes (default budget 24,000) and larger plans exceed the maximum budget because `params`, `before`, `diff` and `inverse` are never reduced or paged. Clip or page those fields with a truncation flag (or refuse with a clear error) so every result fits the budget; test the fifty-keyword proposal stays within the default budget and reports truncation. Kritik yol. Kaynak: P9 faz review.
-- [x] ⛓P9.11 **P9.15 — Proposal evidence scrub covers numeric JSON cells.** `_scrub_json` (`backend/mia/lake/erasure.py:339`) scrubs only `str` values, while `_cell` in `mcp/action_tools.py` keeps int and float evidence cells as JSON numbers; an erased identifier that is numeric in a query result (for example an integer user id) stays in `action_proposals.evidence` after erasure, although the sibling `_scrub_audit` would remove it from raw JSON text. Scrub the raw JSON text or match `str(number)` in `_scrub_json`; test an erased integer id is removed from saved evidence. Kritik yol. Kaynak: P9 faz review.
-- [x] ⛓P7.05 **P9.16 — `mia_action` evidence in `hist.ad_entity_changes`.** Publish the applied actions of the action log into the warehouse (no secrets, project-scoped) and add `evidence = mia_action:<id>` rows (field, old, new, applied time, read-back) next to the change events and snapshot diffs. Kritik yol.
-- [x] ⛓P9.14 **P9.17 — Budget clipping keeps the guardrail check outcome.** `_clip` in `_fit` (`backend/mia/mcp/action_tools.py:251`) keeps only max(items,3)=3 keys of a nested dict, so at the (3,40), (1,24) and (0,0) clip levels a stored guardrail check `{rule, limit, value, result}` (`backend/mia/actions/guardrails.py:417`) loses `result` in `action.guardrails` and in `actions_propose` `guardrails[].checks`, and the agent sees checks with no outcome (low impact: the action is marked truncated and stored checks are always `pass`). Keep `result` (and the other outcome keys) when clipping guardrail checks, or drop whole checks with a note; test a proposal clipped to the (0,0) level still shows every kept check's result. Kritik yol. Kaynak: P9 faz review.
 - [ ] ⛓P9.11 **P9.18 — `live_entity_get` read tool.** Listed in [tools](docs/mcp/tools.md) and J-05 but never built (found in P14.23): a read-only, open-world tool that returns the current state of one bound campaign, ad set, ad or keyword from the source API and records it in `hist`. Until it exists the instructions send agents to the live read of `actions_propose` and to `actions_get`. Kritik yol.
 
 ### Kabul kriterleri
@@ -237,23 +203,12 @@ infra/scripts/gate verify:smoke
 - **Amaç:** The repo is ready to go public: docs, governance, site, release pipeline and brand ([open source](docs/product/open-source.md), [launch](docs/product/launch.md)).
 
 ### Tasks
-- [x] **P12.01 — Public repo files.** README (GIF/short video, 3-step install), CONTRIBUTING (connector guide), CODE_OF_CONDUCT, SECURITY.md, issue/PR templates, CHANGELOG (Keep a Changelog).
-- [x] **P12.02 — Maintainer live-check routine (R-01).** `mia dev live-check` per connector, `connector-health` report, `docs/deprecations.yaml` dates, maintenance task opened 60 days before a shutdown; routine files for `/home/mahir/routines` in `infra/routines/mia-connector-health/` (install: P12.12).
-- [x] **P12.03 — install.sh.** Short readable installer (checks Docker, creates `~/mia`, generates the master key, fetches compose, starts, prints the panel URL).
-- [x] **P12.04 — Release workflow.** Maintainer-dispatched `release` on `v*` tags: buildx multi-arch, cosign signature, SBOM, release notes; self-hosted only.
-- [x] **P12.05 — getmia.dev site.** Astro Starlight in `site/`: landing per [launch](docs/product/launch.md), docs with data dictionary generated from the catalog and MCP tool reference generated from schemas.
-- [x] **P12.06 — Brand assets.** Logo, color and typography shared by `site/` and README.
+- 12 closed tasks moved to [docs/todo/archive.md](docs/todo/archive.md#p12-closed-tasks-moved-2026-12-09) on 2026-12-09 for the TODO budget.
 - [ ] ⏸M12 **P12.07 — mcp_exposure defaults (S-10).** Apply the legal review outcome to exposure defaults and docs.
 - [ ] ⏸M02,M08 ⛓P12.05 **P12.08 — Site deploy.** Deploy getmia.dev with approved logos and the chosen analytics (never product telemetry, U-05).
 - [ ] ⏸M20 ⛓P12.01,P12.03 **P12.09 — Fresh-install run (K4).** A new person or a fresh agent completes J-01 from the README on a clean machine without help; MV row.
 - [ ] ⏸M07,M08,M13,M14 ⛓P12.09 **P12.10 — Go public.** Enable Discussions and the public roadmap, confirm the CLA bot and isolated runner, flip visibility.
-- [x] **P12.11 — ECB Accept drift (live-check finding).** The P12.02 live check got HTTP 406 from `data-api.ecb.europa.eu` for the pinned `Accept: application/vnd.sdmx.data+csv;version=1.0.0` (`text/csv` answers 200): find the media type the portal serves now, update the T-08 constant, `docs/deprecations.yaml`, fixtures and the connector doc; `mia dev live-check ecb_fx` ok.
 - [ ] ⏸M21 **P12.12 — Install the live-check routine (P12.02 follow-up).** After the P12.02 work is merged to `main` (the routine runs `run.sh` from `/home/mahir/Documents/mia`), run `infra/routines/mia-connector-health/install.sh`, `bin/routine-run mia-connector-health --dry-run`, `bin/routine-sync --only mia-connector-health` and commit it through the routines repo's PR flow; one scheduled run writes `~/.local/state/mia-connector-health/latest.md`. Live credentials stay empty until M04/M17. `test_connector_health_routine` checks the installed copy matches. Install, dry run, sync and routines PR #15 are done (2026-11-03); the report so far came from a manual `run.sh` run, so the box stays open until the first scheduled run (M21) is confirmed.
-- [x] ⛓P12.05 **P12.13 — Landing session recording (P12.05 follow-up).** Replace the landing's "Talk to your agent" text transcript (`site/src/content/docs/index.mdx`) with a short recording of a real Claude Code session against the demo data (launch block 4); keep the file small and free of third-party players; `site:check` green.
-- [x] **P12.14 — Credential file parser: quoted value with trailing space or comment.** `open()` in `infra/routines/mia-connector-health/run.sh:43` treats `MIA_A_ID="abc" ` (trailing space or ` # note` after the closing quote) as an unclosed quote and swallows the following lines into that value, so later connectors are never exported, report `not_configured` and silently drop out of monitoring; close the quote at the matching quote, ignore trailing whitespace/comments, add a regression test. Kaynak: P12 faz review.
-- [x] **P12.15 — Docs-verified connector label and report template.** Connectors without a real-account check (AdMob, Meta Ads, TikTok Ads, Adapty, Superwall, AppsFlyer, Adjust, Tenjin, BigQuery bridge) declare `verification: docs` in `connector.yaml` (the others `account`); the source catalog, README, site and the panel source cards show the label; add a `connector-report.yml` issue template (connector, API version, `mia dev live-check` output, redacted response shape, never a credential); a test checks every connector declares its level and the docs-verified set matches the catalog ([ADR-0033](docs/architecture/adr/0033-internal-pilot-first-and-docs-verified-connectors.md)).
-- [x] **P12.17 — Delete a project.** Project Settings danger zone with a typed-name confirm; decide and document what happens to the project's bindings, project-only connections and synced data (U-04 raw data is never deleted; erasure keeps its own path) before building. Kaynak: P13 defect check (R-28).
-- [x] **P12.16 — `mia reset-password` (P13.28 follow-up, R-22).** The blueprint lists `reset-password` in the CLI but `backend/mia/cli.py` has none, so a forgotten admin password has no way back: add `docker exec -it mia mia reset-password` (prompts twice, never echoes, revokes every panel session, works with TOTP on); the sign-in page then names that command instead of "Ask the server owner to reset it with the MIA CLI" (the shell test fails until it does); docs/panel/panel.md and the overview CLI row.
 
 ### Kabul kriterleri
 - A new person (or a fresh agent) completes J-01 from the README without help on a clean machine.
@@ -271,46 +226,197 @@ infra/scripts/gate verify:smoke
 
 ## P14 — Real-data chat readiness
 
-- **Durum:** IN_PROGRESS
-- **Bağımlılık:** P11
-- **Amaç:** An agent answers the owner's questions about a real app from MIA alone: no guessing, no empty project scope, revenue from RevenueCat, truthful status ([specs](docs/product/chat-readiness-tasks.md)).
-- **Phase record (2026-12-09):** 29/29 tasks done (P14.01–P14.29). Review r0 (3 slices + 2 deep reviews): 2 major + 2 minor confirmed, fixed in 10 `P14 review r1` commits. Review r1: 2 major + 3 minor, fixed in 6 `P14 review r2` commits (incl. the K2 r1 timing test); r1 fix item 3a stays open as known issue P14.30. K2 r0 FAIL, K2 r1 FAIL (1 timing test, fixed); K2 final: see RUNLOG.
+- **Durum:** DONE · 30 iş · ayrıntı: [docs/todo/archive.md](docs/todo/archive.md#p14)
+
+## P15 — Chat readiness leftovers
+
+- **Durum:** NOT_STARTED
+- **Bağımlılık:** P14
+- **Amaç:** Close what the P14 live E2E re-run and the 2026-12-09 pilot left open: a stray 401 never stops a source, status tools agree, resolved errors look resolved, agents never guess validity ends, column names, coverage or units ([specs](docs/product/pilot-leftovers-tasks.md)).
 
 ### Tasks
-- [x] **P14.01 — Play account-wide report rows keep their app and day.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1401).
-- [x] ⛓P14.01 **P14.02 — Store raw rows follow the store_app bindings in project scope.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1402). Kritik yol.
-- [x] ⛓P14.02 **P14.03 — meta.pulls, raw.published_pulls and GA4 agent reports are visible in project scope.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1403). Kritik yol.
-- [x] **P14.04 — Unbound apps never hold, fail or leak into a project.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1404). Kritik yol.
-- [x] **P14.05 — Stream holds lapse when the code changes.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1405). Kritik yol.
-- [x] **P14.06 — Built-in ECB FX is always on and core.fx_rates always exists.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1406).
-- [x] ⛓P14.06 **P14.07 — The catalog never advertises a relation an agent cannot query.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1407). Kritik yol.
-- [x] **P14.08 — Connectors that can be connected also sync.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1408).
-- [x] **P14.09 — RevenueCat raw tables are documented and marker rows are explained.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1409). Kritik yol.
-- [x] **P14.10 — RevenueCat nightly scan reads paying customers first.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1410).
-- [x] ⛓P14.10 **P14.11 — RevenueCat subscription transactions and events through REST.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1411). Kritik yol.
-- [x] **P14.12 — RevenueCat chart measures are identified by name.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1412). Kritik yol.
-- [x] ⛓P14.12 **P14.13 — RevenueCat charts are segmented by store, country and product.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1413). Kritik yol.
-- [x] ⛓P14.11,P14.13 **P14.14 — RevenueCat status, capabilities and field semantics are truthful.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1414).
-- [x] **P14.15 — sync_status returns one truthful row per stream.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1415). Kritik yol.
-- [x] ⛓P14.15 **P14.16 — Overviews agree with sync_status; holds, gaps and history errors are visible.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1416). Kritik yol.
-- [x] ⛓P14.03 **P14.17 — Provenance never says 'no pull yet' for a populated relation.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1417). Kritik yol.
-- [x] ⛓P14.02 **P14.18 — Current raw layer: one row per source key after the replacement rule.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1418). Kritik yol.
-- [x] ⛓P14.18,P14.09 **P14.19 — Every raw view is documented.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1419). Kritik yol.
-- [x] ⛓P14.18 **P14.20 — Google Play console statistics and ratings in core.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1420). Kritik yol.
-- [x] ⛓P14.19 **P14.21 — catalog_list shows columns within budget; unknown columns get hints.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1421). Kritik yol.
-- [x] ⛓P14.21 **P14.22 — Caveats once per relevant column; not-additive and own-LIMIT notes.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1422). Kritik yol.
-- [x] ⛓P14.11 **P14.23 — Correct pitfalls and a revenue path in the instructions.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1423). Kritik yol.
-- [x] **P14.24 — GA4 agent report definitions, funnel schema and tool timeout.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1424). Kritik yol.
-- [x] **P14.25 — GA4 events_daily carries totalUsers.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1425).
-- [x] **P14.26 — project_resolve resolves natural text with several identifiers.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1426). Kritik yol.
-- [x] ⛓P14.02 **P14.27 — Store reviews are complete and dated.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1427). Kritik yol.
-- [x] **P14.28 — App Store introductory offers are pulled.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1428). Kritik yol.
-- [x] **P14.29 — Compose installs create the data folder layout.** Spec: [P14](docs/product/chat-readiness-tasks.md#p1429).
-- [ ] **P14.30 — Bilinen sorun: RevenueCat nightly scan progress is not in sync_status or provenance.** RevenueCat nightly scan progress (customers read / total, last complete scan finished) is not shown in sync_status or provenance; agents see only an always pitfall and the instructions rule (P14 review r1 item 3a). Spec: [P14](docs/product/chat-readiness-tasks.md#p1430). Kritik yol.
+- [ ] **P15.01 — A stray App Store Connect 401 is re-signed and retried once.** Spec: [P15](docs/product/pilot-leftovers-tasks.md#p1501).
+- [ ] **P15.02 — Only repeated credential rejections put a connection on auth_error.** Spec: [P15](docs/product/pilot-leftovers-tasks.md#p1502).
+- [ ] **P15.03 — A connection on auth_error recovers by itself once its unchanged credential passes again.** Spec: [P15](docs/product/pilot-leftovers-tasks.md#p1503).
+- [ ] **P15.04 — The App Store Connect ZIP-of-gzip report answer has a network-shaped guard test and the 2026-06-09 gap closes on the redeployed pilot.** Spec: [P15](docs/product/pilot-leftovers-tasks.md#p1504).
+- [ ] ⛓P15.03 **P15.05 — The connection API marks each sync error resolved or open.** Spec: [P15](docs/product/pilot-leftovers-tasks.md#p1505). Kritik yol.
+- [ ] ⛓P15.05 **P15.06 — The panel folds resolved sync errors below the open ones.** Spec: [P15](docs/product/pilot-leftovers-tasks.md#p1506).
+- [ ] ⛓P14.16 **P15.07 — Stream status follows the connection's credential state.** Spec: [P15](docs/product/pilot-leftovers-tasks.md#p1507). Kritik yol.
+- [ ] ⛓P15.07 **P15.08 — A sync_status source filter that matches no connection in scope says why.** Spec: [P15](docs/product/pilot-leftovers-tasks.md#p1508). Kritik yol.
+- [ ] ⛓P15.07 **P15.09 — sync_status job and pull counters can be read together.** Spec: [P15](docs/product/pilot-leftovers-tasks.md#p1509). Kritik yol.
+- [ ] ⛓P14.14 **P15.10 — meta.capabilities never says available for a table its feeding stream has not filled yet.** Spec: [P15](docs/product/pilot-leftovers-tasks.md#p1510).
+- [ ] ⛓P14.10,P14.11 **P15.11 — RevenueCat scan coverage is one unambiguous answer in sync_status and provenance.** Spec: [P15](docs/product/pilot-leftovers-tasks.md#p1511). Kritik yol.
+- [ ] ⛓P15.11 **P15.12 — RevenueCat subscription status is always served with its read time.** Spec: [P15](docs/product/pilot-leftovers-tasks.md#p1512).
+- [ ] **P15.13 — Query results show an open validity end as 'infinity'.** Spec: [P15](docs/product/pilot-leftovers-tasks.md#p1513).
+- [ ] **P15.14 — The catalog and the instructions state that an open validity end is 'infinity', never NULL.** Spec: [P15](docs/product/pilot-leftovers-tasks.md#p1514). Kritik yol.
+- [ ] ⛓P15.11,P15.14 **P15.15 — The currency instruction names the exact core.fx_rates join columns.** Spec: [P15](docs/product/pilot-leftovers-tasks.md#p1515). Kritik yol.
+- [ ] ⛓P15.11,P15.15 **P15.16 — The RevenueCat coverage caveats name the customer key of raw.revenuecat__customers.** Spec: [P15](docs/product/pilot-leftovers-tasks.md#p1516). Kritik yol.
+- [ ] **P15.17 — An unknown column name points to the documented column of the same meaning.** Spec: [P15](docs/product/pilot-leftovers-tasks.md#p1517). Kritik yol.
+- [ ] **P15.18 — source_query_ga4 answers from its own pull without waiting for a warehouse publish.** Spec: [P15](docs/product/pilot-leftovers-tasks.md#p1518). Kritik yol.
+- [ ] **P15.19 — Vendor chart counts and rates carry no currency.** Spec: [P15](docs/product/pilot-leftovers-tasks.md#p1519). Kritik yol.
+- [ ] **P15.20 — Google Play statistics show no value as NULL, never as 0.** Spec: [P15](docs/product/pilot-leftovers-tasks.md#p1520). Kritik yol.
+- [ ] ⛓P14.01 **P15.21 — Play sales, earnings and subscription report lines pulled before P14.01 get their package.** Spec: [P15](docs/product/pilot-leftovers-tasks.md#p1521).
+- [ ] ⛓P15.14 **P15.22 — Store prices state when each scheduled price ends and join RevenueCat products by key.** Spec: [P15](docs/product/pilot-leftovers-tasks.md#p1522). Kritik yol.
+- [ ] ⛓P15.22 **P15.23 — Every core and hist country column is ISO 3166-1 alpha-2.** Spec: [P15](docs/product/pilot-leftovers-tasks.md#p1523). Kritik yol.
 
 ### Kabul kriterleri
-- Every spec regression test was red before its fix and is green; isolation:test covers store_app-bound shared accounts.
-- The E2E chat test re-run on the redeployed pilot needs no guessed column or JSON key, no portfolio fallback and takes revenue from RevenueCat.
+- Every spec regression test was red before its fix and is green; the ASC auth fake shows one stray 401 absorbed and auth_error recovering without the panel.
+- An E2E chat re-run on the redeployed pilot needs no guessed column, validity sentinel or coverage reading, and sync_status, overviews and the panel agree on connection state.
+
+### Doğrulama
+```bash
+infra/scripts/gate verify:batch
+infra/scripts/gate verify:smoke
+```
+
+## P16 — MCP parity infrastructure and agent-first setup
+
+- **Durum:** NOT_STARTED
+- **Bağımlılık:** P15
+- **Amaç:** An installer can set MIA up with an agent over MCP alone: new scopes, bootstrap token, human pages reached through URL elicitation for secrets and approvals, generated guide resources and instructions, and the `mcp:parity` gate ([specs](docs/product/mcp-panel-parity-tasks.md), [parity table](docs/mcp/panel-parity.md), ADR-0043…0047).
+
+### Tasks
+- [ ] ⏸M31 **P16.01 — Decision: human approval channel over MCP (U-02).** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1601).
+- [ ] ⏸M32 **P16.02 — Decision: printed-link fallback for clients without URL elicitation.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1602).
+- [ ] ⏸M33 **P16.03 — Decision: bootstrap setup token and the single-use admin setup page.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1603).
+- [ ] ⛓P15.05 **P16.04 — An agent can test a connection over MCP (`connection_test`).** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1604). Kritik yol.
+- [ ] ⛓P15.03,P15.07,P16.04 **P16.05 — sync_status says why a connection stopped and when it is tested next.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1605). Kritik yol.
+- [ ] **P16.06 — MCP scopes `configure`, `secrets` and `admin`.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1606). Kritik yol.
+- [ ] ⛓P16.06 **P16.07 — A call without the needed scope gets a step-up answer.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1607). Kritik yol.
+- [ ] **P16.08 — Single-use human links live in state.sqlite.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1608). Kritik yol.
+- [ ] ⛓P16.08 **P16.09 — Tools can ask the human through URL and form elicitation.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1609). Kritik yol.
+- [ ] ⛓P16.02,P16.09 **P16.10 — Clients without URL elicitation get a printed single-use link.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1610). Kritik yol.
+- [ ] ⛓P16.04,P16.06,P16.09 **P16.11 — A source credential is entered on a single-use MIA page (`connection_credential_link`).** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1611). Kritik yol.
+- [ ] **P16.12 — A secret pasted into a tool argument is refused and kept out of the audit.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1612). Kritik yol.
+- [ ] ⛓P16.04,P16.06 **P16.13 — Setup over MCP: `setup_status` and `setup_step`.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1613). Kritik yol.
+- [ ] ⛓P16.03,P16.06,P16.13 **P16.14 — A fresh install prints a short-lived setup token that reaches only the setup tools.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1614). Kritik yol.
+- [ ] ⛓P16.08,P16.09,P16.14 **P16.15 — The human sets the admin password, TOTP and key backup on a single-use setup page (`setup_admin_link`).** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1615). Kritik yol.
+- [ ] ⛓P16.07 **P16.16 — Agent guide resources and setup prompts are generated from code.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1616). Kritik yol.
+- [ ] ⛓P16.16,P15.15,P15.16,P15.11,P15.14 **P16.17 — Server instructions are short, generated and point to the guide.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1617). Kritik yol.
+- [ ] ⛓P16.16 **P16.18 — The parity table becomes a machine gate (`mcp:parity`).** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1618). Kritik yol.
+- [ ] ⛓P16.18 **P16.19 — Tool schemas in the docs are generated and checked byte for byte.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1619). Kritik yol.
+- [ ] ⛓P16.09 **P16.20 — Scenario harness: an MCP agent with a test browser that completes MIA's pages.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1620).
+- [ ] ⛓P15.02,P16.04,P16.20 **P16.21 — Scenario: an agent recovers an auth_error connection without the panel.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1621).
+- [ ] ⛓P16.08,P16.09 **P16.22 — Irreversible CLI jobs are confirmed on a single-use MIA page (`need_human_confirm`).** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1622). Kritik yol.
+
+### Kabul kriterleri
+- No secret passes through the LLM (U-08/S-01) and no agent approves its own proposal (U-02): proven by `secrets:test`, `writes:guard` and the scenario harness.
+- `mcp:parity` runs in `verify:task`/`verify:batch`, is listed in the invariants table and was red once (RUNLOG).
+
+### Doğrulama
+```bash
+infra/scripts/gate verify:batch
+infra/scripts/gate verify:smoke
+```
+
+## P17 — MCP tools for every panel screen
+
+- **Durum:** NOT_STARTED
+- **Bağımlılık:** P16
+- **Amaç:** Every panel route and wizard step has its MCP tool or a documented human-page exception; an agent goes from zero install to the first answer over MCP only ([specs](docs/product/mcp-panel-parity-tasks.md), [parity table](docs/mcp/panel-parity.md)).
+
+### Tasks
+- [ ] ⛓P16.06,P16.09 **P17.01 — `human_step_link` opens the exact panel page for human-only steps.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1701). Kritik yol.
+- [ ] ⛓P16.04,P16.06 **P17.02 — Source catalog over MCP (`sources_catalog`).** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1702). Kritik yol.
+- [ ] ⛓P16.05,P16.06 **P17.03 — Connections over MCP: `connections_list` and `connection_get`.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1703). Kritik yol.
+- [ ] ⛓P16.11,P16.20,P17.02 **P17.04 — The agent creates a connection; the human enters its key on the MIA page (`connection_create`).** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1704). Kritik yol.
+- [ ] ⛓P16.04,P16.06 **P17.05 — Connection and stream settings over MCP: `connection_update` and `stream_set`.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1705). Kritik yol.
+- [ ] ⛓P16.04,P16.06 **P17.06 — Sync now and retry failed history over MCP.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1706). Kritik yol.
+- [ ] ⛓P16.04,P16.06 **P17.07 — Discover and bind connection parts over MCP: `connection_discover` and `bindings_set`.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1707). Kritik yol.
+- [ ] ⛓P16.11,P16.20 **P17.08 — OAuth sources sign in through the credential link, and the pending sign-in survives a restart.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1708). Kritik yol.
+- [ ] ⛓P16.04,P16.09,P17.01 **P17.09 — Disconnect and write-key removal over MCP.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1709). Kritik yol.
+- [ ] ⛓P16.11 **P17.10 — The write key is entered by the human on the credential page (D-13).** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1710). Kritik yol.
+- [ ] ⛓P16.04,P16.06 **P17.11 — Projects over MCP: `project_create`, `project_update` and a fuller `project_overview`.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1711). Kritik yol.
+- [ ] ⛓P16.09,P17.01,P17.11 **P17.12 — Project deletion over MCP after a human confirm (`project_delete`).** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1712). Kritik yol.
+- [ ] ⛓P17.11 **P17.13 — Apps over MCP: `app_add`, `app_update` and `app_remove`.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1713). Kritik yol.
+- [ ] ⛓P16.04,P16.06 **P17.14 — Project repositories over MCP.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1714). Kritik yol.
+- [ ] ⛓P16.04,P17.01 **P17.15 — The repo read-deny list over MCP, tighten-only.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1715). Kritik yol.
+- [ ] ⛓P16.04,P16.06 **P17.16 — SKAN conversion value schemas over MCP.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1716). Kritik yol.
+- [ ] ⛓P16.04,P16.06 **P17.17 — Unassigned parts over MCP: `unassigned_list` and `unassigned_assign`.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1717). Kritik yol.
+- [ ] ⛓P16.04,P17.01 **P17.18 — Settings over MCP: `settings_get` and `settings_set`, safe changes only.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1718). Kritik yol.
+- [ ] ⛓P16.04,P16.06,P16.12 **P17.19 — Logs and the call audit over MCP: `logs_get` and `mcp_calls_list`.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1719). Kritik yol.
+- [ ] ⛓P16.04,P16.06 **P17.20 — Agent token list and revoke, and the bundle, over MCP.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1720). Kritik yol.
+- [ ] ⛓P16.08,P16.09,P16.14 **P17.21 — A new agent token is shown once on a MIA page (`mcp_token_create`).** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1721). Kritik yol.
+- [ ] ⛓P16.04,P17.01 **P17.22 — OAuth clients, grants and DCR over MCP.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1722). Kritik yol.
+- [ ] ⛓P16.06 **P17.23 — An OAuth grant can be restricted to projects.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1723). Kritik yol.
+- [ ] ⛓P16.04,P17.01 **P17.24 — Guardrails over MCP, tighten-only: `guardrails_get` and `guardrails_set`.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1724). Kritik yol.
+- [ ] ⛓P16.06 **P17.25 — Proposal review detail, a cancel reason and manual-step dismissal over MCP.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1725). Kritik yol.
+- [ ] ⛓P17.25 **P17.26 — Undo proposals and manual-step verification over MCP.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1726). Kritik yol.
+- [ ] ⛓P16.01,P16.08,P16.09 **P17.27 — The human approves one action on a single-use review page (`actions_review_link`).** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1727). Kritik yol.
+- [ ] ⛓P16.04,P16.06 **P17.28 — Installation report and backups over MCP: `system_doctor`, `backup_create` and `backups_list`.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1728). Kritik yol.
+- [ ] ⛓P16.04,P16.06,P16.22 **P17.29 — Warehouse rebuild and lake compaction over MCP.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1729). Kritik yol.
+- [ ] ⛓P16.04,P16.06,P16.12,P16.22 **P17.30 — Erasure over MCP after a human confirm on the MIA page (`person_purge`).** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1730). Kritik yol.
+- [ ] **P17.31 — Data screens and MCP give the same answers.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1731).
+- [ ] ⛓P16.13,P16.15,P16.20,P17.04,P17.07,P17.11,P17.13,P17.21 **P17.32 — Scenario: zero install to the first answer over MCP only (`scn_mcp_only_setup`).** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1732).
+- [ ] ⛓P16.18,P16.19,P17.01,P17.02,P17.03,P17.04,P17.05,P17.06,P17.07,P17.08,P17.09,P17.10,P17.11,P17.12,P17.13,P17.14,P17.15,P17.16,P17.17,P17.18,P17.19,P17.20,P17.21,P17.22,P17.23,P17.24,P17.25,P17.26,P17.27,P17.28,P17.29,P17.30,P17.31,P17.32 **P17.33 — No planned parity row remains.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1733).
+
+### Kabul kriterleri
+- `mcp:parity` reports no `planned` row; every new tool is in docs/mcp/tools.md, the generated instructions and guide resources.
+- `scn_mcp_only_setup` passes with fake providers without calling the panel API directly.
+
+### Doğrulama
+```bash
+infra/scripts/gate verify:batch
+infra/scripts/gate verify:smoke
+```
+
+## P18 — Project memory: store, budgets and agent access
+
+- **Durum:** NOT_STARTED
+- **Bağımlılık:** P14, P16
+- **Amaç:** Every project keeps a small, curated, versioned Markdown memory (overview, product, ads, revenue, data notes, decisions, glossary, conventions, topics, runlog) that agents write from conversations and read at the start of the next one; limits are refused at write time ([specs](docs/product/project-memory-tasks.md), [research](docs/research/project-memory-2026-12/README.md), ADR-0050…0054). Every operation also exists in the panel (P16 parity).
+
+### Tasks
+- [ ] ⏸M40 **P18.01 — Owner decision: how agent memory writes land.** Spec: [P18](docs/product/project-memory-tasks.md#p1801).
+- [ ] ⏸M41 **P18.02 — Owner decision: figures in memory (U-01).** Spec: [P18](docs/product/project-memory-tasks.md#p1802).
+- [ ] **P18.03 — Memory store: notes, proposals and append-only revisions in state.sqlite.** Spec: [P18](docs/product/project-memory-tasks.md#p1803). Kritik yol.
+- [ ] ⛓P18.03 **P18.04 — Note kinds, slugs, links and templates.** Spec: [P18](docs/product/project-memory-tasks.md#p1804).
+- [ ] ⛓P18.04 **P18.05 — Budgets refused at write time; `memory:budget` gate.** Spec: [P18](docs/product/project-memory-tasks.md#p1805).
+- [ ] ⛓P18.05 **P18.06 — Content screening: secrets, personal data, instruction-like and hidden text.** Spec: [P18](docs/product/project-memory-tasks.md#p1806). Kritik yol.
+- [ ] ⛓P18.02,P18.05 **P18.07 — Figures carry a date and a source.** Spec: [P18](docs/product/project-memory-tasks.md#p1807).
+- [ ] ⛓P18.05 **P18.08 — Runlog entries and rotation.** Spec: [P18](docs/product/project-memory-tasks.md#p1808).
+- [ ] ⛓P18.05 **P18.09 — Staleness flags and near-duplicate refusal.** Spec: [P18](docs/product/project-memory-tasks.md#p1809).
+- [ ] ⛓P18.08,P18.09 **P18.10 — Generated index and brief.** Spec: [P18](docs/product/project-memory-tasks.md#p1810).
+- [ ] ⛓P18.10 **P18.11 — MCP read tools: memory_index, memory_read, memory_search, memory_history.** Spec: [P18](docs/product/project-memory-tasks.md#p1811). Kritik yol.
+- [ ] ⛓P18.03 **P18.12 — The `memory` scope.** Spec: [P18](docs/product/project-memory-tasks.md#p1812). Kritik yol.
+- [ ] ⛓P18.06,P18.10,P18.11,P18.12 **P18.13 — MCP write tools.** Spec: [P18](docs/product/project-memory-tasks.md#p1813). Kritik yol.
+- [ ] ⛓P18.11 **P18.14 — The brief reaches the agent at conversation start.** Spec: [P18](docs/product/project-memory-tasks.md#p1814). Kritik yol.
+- [ ] ⛓P18.13 **P18.15 — Isolation and project deletion cover memory.** Spec: [P18](docs/product/project-memory-tasks.md#p1815). Kritik yol.
+- [ ] ⛓P18.13 **P18.16 — Panel API: the note operations on the same service.** Spec: [P18](docs/product/project-memory-tasks.md#p1816).
+
+### Owner decisions
+| M40 | Decide how agent memory writes land ([P18.01](docs/product/project-memory-tasks.md#p1801); recommended: direct for new knowledge, review for owner-confirmed text) | Write path | P18.01 | OPEN |
+| M41 | Decide whether figures may be stored in memory ([P18.02](docs/product/project-memory-tasks.md#p1802); recommended: only with a date and a source) | U-01 | P18.02 | OPEN |
+
+### Kabul kriterleri
+- Every spec test was red before its code and is green; `memory:budget`, `isolation:test`, `secrets:test`, `mcp:conformance`, `mcp:budget` and `instructions:lint` are green.
+- No write path (MCP, panel API, import, system) can exceed a limit or store a vault value; notes are served escaped with provenance; `oauth:test` covers the `memory` scope.
+
+### Doğrulama
+```bash
+infra/scripts/gate verify:batch
+infra/scripts/gate memory:budget
+```
+
+## P19 — Project memory: panel, curation and portability
+
+- **Durum:** NOT_STARTED
+- **Bağımlılık:** P18
+- **Amaç:** The owner reads, edits, confirms, reviews, reverts, exports and imports each project's memory in a finished panel tab, and an agent provably recalls in a new conversation what it learned in an earlier one ([specs](docs/product/project-memory-tasks.md)).
+
+### Tasks
+- [ ] ⛓P18.16 **P19.01 — Memory tab: index and reader.** Spec: [P19](docs/product/project-memory-tasks.md#p1901).
+- [ ] ⛓P19.01 **P19.02 — Note editor with live budget and conflict handling.** Spec: [P19](docs/product/project-memory-tasks.md#p1902).
+- [ ] ⛓P19.01 **P19.03 — History, diff and revert.** Spec: [P19](docs/product/project-memory-tasks.md#p1903).
+- [ ] ⛓P19.01,P18.01 **P19.04 — Review queue: confirm, held writes, stale facts.** Spec: [P19](docs/product/project-memory-tasks.md#p1904).
+- [ ] ⛓P19.01 **P19.05 — Memory settings per project.** Spec: [P19](docs/product/project-memory-tasks.md#p1905).
+- [ ] ⛓P18.16 **P19.06 — Export as an Obsidian vault.** Spec: [P19](docs/product/project-memory-tasks.md#p1906).
+- [ ] ⛓P19.06 **P19.07 — Import Markdown or an Obsidian vault.** Spec: [P19](docs/product/project-memory-tasks.md#p1907).
+- [ ] ⛓P19.04,P18.14,P18.15 **P19.08 — End-to-end: an agent learns in one conversation and knows in the next.** Spec: [P19](docs/product/project-memory-tasks.md#p1908). Kritik yol.
+
+### Kabul kriterleri
+- `scn_project_memory` passes on the demo site; `mcp:parity` lists every memory tool with its panel route or a reasoned exemption.
+- Smoke screenshots of the Memory tab (index, editor, conflict, history, review) in light and dark meet the ADR-0035 visual language.
 
 ### Doğrulama
 ```bash
@@ -346,6 +452,9 @@ infra/scripts/gate verify:smoke
 | M28 | In the pilot panel: add Simple Kashbok as a project, reconnect Apple Ads and bind it there; give Q-01…Q-03 ad spend (a PX v4 project or bound Google Ads campaigns); optionally set the public URL ([Q sessions](docs/product/pilot-apps.md#q-sessions)) | The VPN Atlantica pilot has no ad spend or Apple Ads data | P11.05 | OPEN |
 | M29 | Give 30-day UI totals for one fixed window (ad spend per network, store and RevenueCat revenue), or choose vendor API totals | Reconciliation input | P11.04 | OPEN |
 | M30 | Record the RevenueCat pilot project again with `mia dev record revenuecat --probe` (GET only, read-only key) so the account fixture covers `/customers/{id}/events` and `/subscriptions/{id}/transactions` | Confirms the event body key set before amounts, store and product are parsed from it (P14.11); the P4.14 account fixture predates both reads | — | OPEN |
+| M31 | Owner decision KR (ADR-0044, changes U-02 wording): may an agent send you a single-use link to approve one proposed ad change on MIA's own page, re-entering your panel password or TOTP each time? Options: (1, recommended) per-action review page with re-authentication every time, U-02 reworded; (2) panel only; (3) review page without re-authentication below the guardrails | U-02 is an owner-level invariant | P16.01 → P17.27 | OPEN |
+| M32 | Owner decision KR (ADR-0043): when the agent's client cannot open MIA's secure page itself, may MIA give the agent a single-use link to show you as text (15 minutes, panel sign-in required) so you type the key on MIA's page? Options: (1, recommended) printed single-use link; (2) no, the agent tells you to open the panel; (3) option 1 plus a TTY-only `mia connection set-credential` | A link (never the secret) passes through the LLM under U-08/S-01 | P16.02 → P16.10 | OPEN |
+| M33 | Owner decision KR (ADR-0045, S-03 wording): may MIA print a one-time setup token (60 minutes, setup tools only, dead when setup completes) on first start so the agent can start setup before the admin password exists; the panel's first step then also asks for it? Options: (1, recommended) printed by `mia init`, on first start and by `mia setup-token`; (2) only on demand with `mia setup-token`; (3) panel first | Bearer secret in logs; changes the first-launch step | P16.03 → P16.14, P16.15 | OPEN |
 
 ## Manual verification queue
 

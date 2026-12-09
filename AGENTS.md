@@ -1,6 +1,6 @@
 # AGENTS.md — MIA binding working contract
 
-> System: blueprint-system v3 · Last updated: 2026-10-30 — P0.01
+> System: blueprint-system v3 · Last updated: 2026-12-09 — P16 plan (R-MCP parity rule); 2026-10-30 — P0.01
 
 **Product in one sentence:** MIA is a self-hosted, open source data layer that pulls a mobile developer's ad, revenue, store, analytics and code data into one versioned DuckDB + Parquet store on their own server, serves it to any AI agent through one MCP server, and applies agent-proposed ad changes only after per-action human approval. **MIA does not compute metrics.**
 
@@ -33,6 +33,7 @@ Full text and enforcement: [docs/architecture/invariants.md](docs/architecture/i
 | S-03/S-09 | MCP and panel always authenticated; remote access only over HTTPS | `mcp:conformance`, config test | [0018](docs/architecture/adr/0018-mcp-auth-bearer-then-oauth.md) |
 | S-05 | Writes pass guardrails, staleness check and read-back before "applied"; master switch off by default | `writes:guard`, `writes:recovery` | — |
 | S-08/S-10 | Source and repo free text is untrusted data; per-column `mcp_exposure` | `mcp:conformance`, `isolation:test` | [0023](docs/architecture/adr/0023-honest-privacy-promise.md) |
+| R-MCP | MCP ⇄ panel parity: a panel route, setup step or system change merges only with its MCP tool (or a documented human-page exception), [panel-parity](docs/mcp/panel-parity.md) row, MCP docs and instructions | review now; `mcp:parity` (P16.18) | [0046](docs/architecture/adr/0046-agent-first-setup-and-mcp-parity-rule.md) |
 | D-16 | CI only on `[self-hosted, linux, mia-ci]`, triggers only `workflow_dispatch`/`workflow_call` | `ci:guard`, `invariants:check` | [0016](docs/architecture/adr/0016-self-hosted-ci-dispatch-only.md) |
 
 ## Critical paths
@@ -44,7 +45,7 @@ A task touching these paths reads the rule file first and runs the area's extra 
 | Query sandbox | `backend/mia/mcp/sandbox/**` | [.claude/rules/sandbox.md](.claude/rules/sandbox.md) |
 | Secrets | `backend/mia/vault/**` | [.claude/rules/vault.md](.claude/rules/vault.md) |
 | Lake, migrations, warehouse SQL | `backend/mia/lake/**`, `backend/migrations/**`, `warehouse/sql/**` | [.claude/rules/lake-warehouse.md](.claude/rules/lake-warehouse.md) |
-| MCP contract | `backend/mia/mcp/**` | [.claude/rules/mcp.md](.claude/rules/mcp.md) |
+| MCP contract and panel parity | `backend/mia/mcp/**`, `backend/mia/panel_api/**`, `panel/openapi.json` | [.claude/rules/mcp.md](.claude/rules/mcp.md) |
 | Repo reading | `backend/mia/repos/**` | [.claude/rules/repos.md](.claude/rules/repos.md) |
 | OAuth | `backend/mia/oauth/**` | [.claude/rules/oauth.md](.claude/rules/oauth.md) |
 
@@ -57,7 +58,7 @@ CI runs only on the self-hosted runner `[self-hosted, linux, mia-ci]` and only b
 Session start: `/isler` (chain plan). Execution: `/faz zincir` or `/faz <P..>` — contract in [docs/development/workflow.md](docs/development/workflow.md). Verification layers: [verification.md](docs/development/verification.md).
 
 ## Definition of Done
-- **Task:** acceptance test written and passing (K1 PASS; on a critical path also the area gate) · docs updated per [doc-protocol](docs/development/doc-protocol.md) · checkbox `[x]` + one `RUNLOG.md` row · local commit `<type>(<scope>): <summary> (P<n>.<nn>)`, English, no AI attribution.
+- **Task:** acceptance test written and passing (K1 PASS; on a critical path also the area gate) · docs updated per [doc-protocol](docs/development/doc-protocol.md) · a panel or system change carries its MCP tool, [panel-parity](docs/mcp/panel-parity.md) row, `docs/mcp/tools.md` and instructions update (R-MCP) · checkbox `[x]` + one `RUNLOG.md` row · local commit `<type>(<scope>): <summary> (P<n>.<nn>)`, English, no AI attribution.
 - **Phase:** K2 (`verify:batch` + `verify:smoke`) PASS · no open in-scope blocker/major review finding · TODO status summary + RUNLOG phase row · git flow.
 
 ## Source precedence
