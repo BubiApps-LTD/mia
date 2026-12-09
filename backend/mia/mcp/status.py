@@ -28,15 +28,19 @@ from typing import Any, Final
 
 from sqlalchemy import Engine, select
 
+from mia.connectors.base.errors import AUTH
+from mia.connectors.base.jobs import AUTH_ERROR, DISCONNECTED
 from mia.connectors.base.scope import NOTHING_BOUND_TEXT
 from mia.lake.accounts import account_family
 from mia.state.holds import StreamHoldStore
 from mia.state.projects import ProjectSnapshot
-from mia.state.schema import gaps, jobs, stream_schedule
+from mia.state.schema import connections, gaps, jobs, stream_schedule
 
 HISTORY_KINDS: Final = frozenset({"backfill", "gap_fill"})
 MAX_OPEN_GAPS: Final = 20
 """Open gap days listed per stream (newest first); ``open_gap_count`` counts them all."""
+STOPPED_STATUSES: Final = frozenset({AUTH_ERROR, DISCONNECTED})
+"""Connection statuses that stop every stream of the connection (P15.07): the scheduler plans none of them."""
 RECENT_HISTORY: Final = timedelta(days=7)
 """The window of ``history_failed_recent``: backfill and gap-fill failures of the last week."""
 
@@ -198,6 +202,7 @@ def blank_health() -> dict[str, Any]:
         "history": {"done": 0, "failed": 0, "pending": 0},
         "error_kind": None,
         "hold": None,
+        "stopped": None,
         "open_gaps": [],
         "open_gap_count": 0,
         "coverage": "complete",
@@ -223,6 +228,9 @@ class StreamHealth:
     """Held streams, with their failed pulls since the last success."""
     binding_waits: set[StateKey] = field(default_factory=set)
     """Streams whose newest finished pull stopped only because nothing of the connection is bound."""
+    stopped: dict[StateKey, str] = field(default_factory=dict)
+    """Streams of a connection whose credential the source rejected or that was disconnected (not held),
+    with the connection status (P15.07): the cause is the connection, so they are not counted as failing."""
     open_gap_days: int = 0
     history_failed_recent: int = 0
     lifetime: dict[str, int] = field(default_factory=dict)
@@ -233,6 +241,17 @@ class StreamHealth:
         """Failed scheduled or manual pulls since the last successful pull of the failing and the held
         streams; a held stream counts at least one (the permanent error that held it)."""
         return sum(self.failing.values()) + sum(max(n, 1) for n in self.held.values())
+
+    @property
+    def stopped_streams(self) -> int:
+        return len(self.stopped)
+
+    def stopped_by_connection(self) -> dict[str, tuple[str, int]]:
+        """Per stopped connection (``source_id``): its status and how many of its streams are stopped."""
+        out: dict[str, tuple[str, int]] = {}
+        for (sid, _), status in sorted(self.stopped.items()):
+            out[sid] = (status, out.get(sid, (status, 0))[1] + 1)
+        return out
 
 
 def stream_health(
@@ -257,7 +276,12 @@ def stream_health(
     fills: dict[StateKey, list[tuple[datetime | None, str, str | None, str | None, str, str]]] = {}
     failed_since_ok: dict[StateKey, int] = {}
     retrying: set[StateKey] = set()
+    auth_stops: dict[str, datetime | None] = {}
     with engine.connect() as conn:
+        statuses = {
+            str(r.connection_id): str(r.status)
+            for r in conn.execute(select(connections.c.connection_id, connections.c.status)).all()
+        }
         for r in conn.execute(select(stream_schedule)).all():
             if seen(r.source_id):
                 entry((r.source_id, r.stream))["next_due"] = r.next_due
@@ -266,6 +290,8 @@ def stream_health(
             out.lifetime[r.status] = out.lifetime.get(r.status, 0) + 1
             if not seen(r.source_id):
                 continue
+            if r.status == "failed" and r.error_kind == AUTH:
+                auth_stops[r.source_id] = _when(r.finished_at)  # completion order: the newest wins
             key = (r.source_id, r.stream)
             e = entry(key)
             counter = f"{r.kind}_{r.status}"
@@ -317,6 +343,16 @@ def stream_health(
             e["health"] = "needs_attention"
             e["hold"] = {"kind": hold.kind, "reason": clean(hold.reason), "held_at": hold.held_at}
             out.held[key] = out.failing.pop(key, 0)
+            out.binding_waits.discard(key)
+        # P15.07: a rejected or disconnected credential stops every stream of the connection (a hold wins)
+        for key, e in out.streams.items():
+            status = statuses.get(key[0])
+            if status not in STOPPED_STATUSES or key in out.held:
+                continue
+            e["health"] = "stopped"
+            e["stopped"] = {"connection_status": status, "since": _stamp(auth_stops.get(key[0]))}
+            out.stopped[key] = status
+            out.failing.pop(key, None)
             out.binding_waits.discard(key)
         open_days: dict[StateKey, list[Any]] = {}
         for r in conn.execute(select(gaps).order_by(gaps.c.source_date)).all():
@@ -373,6 +409,19 @@ def gap_warning(name: str, e: Mapping[str, Any]) -> str | None:
         kind = oldest.get("last_fill_error_kind") or "error"
         text += f", gap fill failing since {oldest['fill_failing_since']}: {kind}"
     return text
+
+
+def stopped_reason(connection_id: str, status: str) -> str:
+    """``will_not_sync`` of a stream of a rejected or disconnected connection (P15.07)."""
+    if status == DISCONNECTED:
+        return (
+            f"connection {connection_id} is {status}: its saved credential was removed, so this stream is "
+            "not pulled until a new credential is saved and the connection test passes"
+        )
+    return (
+        f"connection {connection_id} is {status}: the source rejected the saved credential, so this "
+        "stream is not pulled until the credential is renewed or the connection test passes"
+    )
 
 
 def hold_warning(name: str, hold: Mapping[str, Any]) -> str:

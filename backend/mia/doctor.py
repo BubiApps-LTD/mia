@@ -253,7 +253,9 @@ def check_sources(engine: Engine | None, now: datetime | None = None) -> Check:
     """The current health of every stream (P14.16): the shared stream health of ``sync_status`` and the
     overviews (``mia.mcp.status.stream_health``), not every failed job ever.
 
-    A failing pull, a held stream and an open gap whose gap fill fails warn, naming the stream; a pull that
+    A failing pull, a held stream and an open gap whose gap fill fails warn, naming the stream; a connection
+    whose credential was rejected or removed warns once with its status and its stopped streams, which are
+    not counted ok (P15.07); a pull that
     stopped only because nothing was bound is a binding wait (P11.51), not a failure. Lifetime job counts
     are one info part (history, not health). Only error kinds are printed, never a source's error text."""
     if engine is None:
@@ -286,6 +288,9 @@ def check_sources(engine: Engine | None, now: datetime | None = None) -> Check:
                 problems.append(f"{text}, gap fill failing since {oldest['fill_failing_since']}: {kind}")
             else:
                 notes.append(text)
+    # P15.07: a rejected or disconnected credential stops the connection's streams: one part per connection
+    for sid, (status, count) in health.stopped_by_connection().items():
+        problems.append(f"connection {sid}: {status}, {count} stream(s) stopped")
     waiting = sorted({sid for sid, _ in health.binding_waits})
     notes += [f"{sid}: waiting for a binding, nothing is pulled" for sid in waiting]
     healthy = sum(1 for e in health.streams.values() if e["health"] == "ok")

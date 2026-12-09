@@ -155,10 +155,24 @@ class SyncStream(Stream):
     jobs: dict[str, int]
     last_error: str | None
     gaps: dict[str, int]
-    health: Literal["ok", "failed", "needs_attention", "retrying", "never_synced", "not_scheduled"] = Field(
+    health: Literal[
+        "ok", "failed", "needs_attention", "retrying", "never_synced", "not_scheduled", "stopped"
+    ] = Field(
         description="From the newest finished scheduled or manual pull only; backfill and gap fill never "
         "set or clear it. not_scheduled: the connector cannot pull this stream for the connection as it "
-        "is configured (reason in will_not_sync)."
+        "is configured (reason in will_not_sync). stopped: the connection is auth_error or disconnected, so "
+        "no stream of it is pulled until the credential is renewed or its test passes (see stopped and "
+        "connection_status); a hold still reads needs_attention."
+    )
+    connection_status: str | None = Field(
+        default=None,
+        description="The status of the row's connection (active, untested, auth_error, disconnected...); "
+        "null for a pull no connection of the scope claims.",
+    )
+    stopped: dict[str, str | None] | None = Field(
+        default=None,
+        description="Present only while health is stopped: connection_status, and since (the newest pull "
+        "the source rejected with a 401, UTC; null when unknown).",
     )
     history: dict[str, int] = Field(
         description="Backfill and gap-fill parts: done, failed and pending (queued or running)."
@@ -281,6 +295,11 @@ class Overview(_Out):
     held_streams: int = Field(
         default=0, description="Streams held by a permanent error (needs attention; see sync_status hold)."
     )
+    stopped_streams: int = Field(
+        default=0,
+        description="Streams stopped because their connection is auth_error or disconnected (not counted in "
+        "failing_streams; the connection warning names the cause).",
+    )
     open_gaps: int = Field(
         default=0, description="Open gap days of the visible streams (dates in sync_status)."
     )
@@ -346,6 +365,11 @@ class ProjectOverview(_Out):
     )
     held_streams: int = Field(
         default=0, description="Streams held by a permanent error (needs attention; see sync_status hold)."
+    )
+    stopped_streams: int = Field(
+        default=0,
+        description="Streams stopped because their connection is auth_error or disconnected (not counted in "
+        "failing_streams; the connection warning names the cause).",
     )
     open_gaps: int = Field(
         default=0, description="Open gap days of the visible streams (dates in sync_status)."

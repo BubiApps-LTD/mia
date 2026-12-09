@@ -67,6 +67,7 @@ from mia.mcp.sandbox.exposure import HIDE, Exposure, Policy
 from mia.mcp.sandbox.precheck import AS_OF_SCHEMA, DIALECT, SCHEMAS, SandboxRejected, precheck
 from mia.mcp.sandbox.runner import QuerySandbox, Worker
 from mia.mcp.status import (
+    STOPPED_STATUSES,
     OwnAccounts,
     StatusKey,
     StreamHealth,
@@ -76,6 +77,7 @@ from mia.mcp.status import (
     gap_warning,
     hold_warning,
     merge_pulls,
+    stopped_reason,
     stream_health,
 )
 from mia.mcp.tokens import MiaAccessToken
@@ -1550,6 +1552,7 @@ class ReadService:
                 # P14.14: a stream that cannot have data is never "ok", whatever an earlier no-op run left
                 entry["health"] = NOT_SCHEDULED
         self._fold_builtin(snapshot, streams)
+        self._connection_states(snapshot, streams)
         if source is not None:
             streams = {k: e for k, e in streams.items() if source in (e["source"], e["connection_id"])}
         rows: list[dict[str, Any]] = [streams[k] for k in sorted(streams, key=_status_order)]
@@ -1585,6 +1588,9 @@ class ReadService:
                     )
                     for g in e["open_gaps"][:POLL_OPEN_GAPS]
                 ]
+                if not e["open_gap_count"]:  # P15.07: a stream with no open gap leaves its schema defaults
+                    for name in ("open_gaps", "open_gap_count", "coverage"):
+                        e.pop(name, None)
         return {
             "provenance": self._state_provenance(generation),
             "untrusted": field_mark(
@@ -1603,7 +1609,15 @@ class ReadService:
             "streams": rows,
             "jobs": tracked,
             "warehouse": self._warehouse(generation),
-            "warnings": self._builtin_warnings(snapshot, meta, self._clock())
+            "warnings": self._connection_warnings(
+                [
+                    self._connection(c, self._clock())
+                    for c in snapshot.connections
+                    if connection_ids is None or c.connection_id in connection_ids
+                ],
+                self._binding_waits(snapshot, connection_ids, state),
+            )
+            + self._builtin_warnings(snapshot, meta, self._clock())
             + self._publish_warnings(generation),
         }
 
@@ -1727,6 +1741,8 @@ class ReadService:
                 never = False
                 if hold is not None:
                     reason = f"held ({hold['kind']}): {hold['reason']}"
+                elif c.status in STOPPED_STATUSES:
+                    reason = stopped_reason(c.connection_id, c.status)
                 elif not settings.get(stream, _ENABLED).enabled:
                     reason = "the data feed is off"
                 elif part is not None:
@@ -1864,6 +1880,7 @@ class ReadService:
             "failed_jobs": health.failed_jobs,
             "failing_streams": len(health.failing),
             "held_streams": len(health.held),
+            "stopped_streams": health.stopped_streams,
             "open_gaps": health.open_gap_days,
             "history_failed_recent": health.history_failed_recent,
         }
@@ -1932,7 +1949,22 @@ class ReadService:
         }
 
     @staticmethod
+    def _connection_states(snapshot: ProjectSnapshot, streams: dict[StatusKey, dict[str, Any]]) -> None:
+        """Every row's ``connection_status`` (P15.07); a row of a rejected or disconnected connection that is
+        not held is ``stopped``, also one no job has mentioned yet (a configured stream never pulled)."""
+        status = {c.connection_id: c.status for c in snapshot.connections}
+        for (cid, _, _), e in streams.items():
+            e["connection_status"] = None if cid is None else status.get(cid)
+            if e["connection_status"] in STOPPED_STATUSES and e.get("hold") is None:
+                e["health"] = "stopped"
+                if e.get("stopped") is None:
+                    e["stopped"] = {"connection_status": e["connection_status"], "since": None}
+            elif e.get("stopped") is None:
+                e.pop("stopped", None)  # set only while stopped: 50 tracked rows stay in the budget
+
+    @classmethod
     def _warnings(
+        cls,
         connections: Iterable[Mapping[str, Any]],
         state: Mapping[str, Any],
         waits: Collection[str] = (),
@@ -1940,6 +1972,24 @@ class ReadService:
         """Credential, connection, failing, held, binding-wait and open-gap warnings (P14.16): the same
         stream health as ``sync_status``. A hold's reason is quoted only where its text was scrubbed for the
         scope (``state['texts']``); otherwise ``sync_status`` of the project has it."""
+        out = cls._connection_warnings(connections, waits)
+        for (sid, stream), e in sorted(state["all"].items()):
+            if (sid, stream) in state["failing"]:
+                out.append(f"stream {sid}/{stream}: last pull failed")
+            if e["hold"] is not None:
+                hold = e["hold"] if state.get("texts", True) else {**e["hold"], "reason": "see sync_status"}
+                out.append(hold_warning(f"{sid}/{stream}", hold))
+            gap = gap_warning(f"{sid}/{stream}", e)
+            if gap is not None:
+                out.append(gap)
+        return out
+
+    @staticmethod
+    def _connection_warnings(
+        connections: Iterable[Mapping[str, Any]], waits: Collection[str] = ()
+    ) -> list[str]:
+        """The connection part of the warnings (credential expiry, status, binding wait), shared by
+        ``sync_status`` and both overviews (P15.07); only the scope's own connections are passed (U-09)."""
         out = []
         for c in connections:
             name = f"connection {c['connection_id']} ({c['source']})"
@@ -1957,15 +2007,6 @@ class ReadService:
                 out.append(f"{name}: status {c['status']}")
             elif c["connection_id"] in waits:
                 out.append(f"{name}: waiting for a binding, nothing is pulled")
-        for (sid, stream), e in sorted(state["all"].items()):
-            if (sid, stream) in state["failing"]:
-                out.append(f"stream {sid}/{stream}: last pull failed")
-            if e["hold"] is not None:
-                hold = e["hold"] if state.get("texts", True) else {**e["hold"], "reason": "see sync_status"}
-                out.append(hold_warning(f"{sid}/{stream}", hold))
-            gap = gap_warning(f"{sid}/{stream}", e)
-            if gap is not None:
-                out.append(gap)
         return out
 
     @staticmethod
@@ -2101,6 +2142,7 @@ def _state_defaults() -> dict[str, Any]:
         "visible_to_queries": False,
         "will_not_sync": None,
         "typical_seconds": None,
+        "connection_status": None,
     }
 
 

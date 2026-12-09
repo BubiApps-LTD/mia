@@ -2853,6 +2853,7 @@ None.
 | `failed_jobs` | integer | Failed scheduled or manual pulls since the last successful pull, of the streams whose newest pull failed and of the held streams (a held stream counts at least one). Backfill, gap fill and binding waits are not counted; doctor's lifetime count is history, not this. |
 | `failing_streams` | integer | Streams whose newest scheduled or manual pull failed. |
 | `held_streams` | integer | Streams held by a permanent error (needs attention; see sync_status hold). |
+| `stopped_streams` | integer | Streams stopped because their connection is auth_error or disconnected (not counted in failing_streams; the connection warning names the cause). |
 | `open_gaps` | integer | Open gap days of the visible streams (dates in sync_status). |
 | `history_failed_recent` | integer | Backfill and gap-fill jobs that failed in the last 7 days. |
 | `pending_proposals` | integer |  |
@@ -3188,6 +3189,12 @@ None.
         "title": "Held Streams",
         "type": "integer"
       },
+      "stopped_streams": {
+        "default": 0,
+        "description": "Streams stopped because their connection is auth_error or disconnected (not counted in failing_streams; the connection warning names the cause).",
+        "title": "Stopped Streams",
+        "type": "integer"
+      },
       "open_gaps": {
         "default": 0,
         "description": "Open gap days of the visible streams (dates in sync_status).",
@@ -3272,6 +3279,7 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
 | `failed_jobs` | integer | Failed scheduled or manual pulls since the last successful pull, of the streams whose newest pull failed and of the held streams (a held stream counts at least one). Backfill, gap fill and binding waits are not counted; doctor's lifetime count is history, not this. |
 | `failing_streams` | integer | Streams whose newest scheduled or manual pull failed. |
 | `held_streams` | integer | Streams held by a permanent error (needs attention; see sync_status hold). |
+| `stopped_streams` | integer | Streams stopped because their connection is auth_error or disconnected (not counted in failing_streams; the connection warning names the cause). |
 | `open_gaps` | integer | Open gap days of the visible streams (dates in sync_status). |
 | `history_failed_recent` | integer | Backfill and gap-fill jobs that failed in the last 7 days. |
 
@@ -3519,6 +3527,12 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
         "default": 0,
         "description": "Streams held by a permanent error (needs attention; see sync_status hold).",
         "title": "Held Streams",
+        "type": "integer"
+      },
+      "stopped_streams": {
+        "default": 0,
+        "description": "Streams stopped because their connection is auth_error or disconnected (not counted in failing_streams; the connection warning names the cause).",
+        "title": "Stopped Streams",
         "type": "integer"
       },
       "open_gaps": {
@@ -7143,17 +7157,54 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
             "type": "object"
           },
           "health": {
-            "description": "From the newest finished scheduled or manual pull only; backfill and gap fill never set or clear it. not_scheduled: the connector cannot pull this stream for the connection as it is configured (reason in will_not_sync).",
+            "description": "From the newest finished scheduled or manual pull only; backfill and gap fill never set or clear it. not_scheduled: the connector cannot pull this stream for the connection as it is configured (reason in will_not_sync). stopped: the connection is auth_error or disconnected, so no stream of it is pulled until the credential is renewed or its test passes (see stopped and connection_status); a hold still reads needs_attention.",
             "enum": [
               "ok",
               "failed",
               "needs_attention",
               "retrying",
               "never_synced",
-              "not_scheduled"
+              "not_scheduled",
+              "stopped"
             ],
             "title": "Health",
             "type": "string"
+          },
+          "connection_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The status of the row's connection (active, untested, auth_error, disconnected...); null for a pull no connection of the scope claims.",
+            "title": "Connection Status"
+          },
+          "stopped": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Present only while health is stopped: connection_status, and since (the newest pull the source rejected with a 401, UTC; null when unknown).",
+            "title": "Stopped"
           },
           "history": {
             "additionalProperties": {

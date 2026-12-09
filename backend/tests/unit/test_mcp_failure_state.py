@@ -180,3 +180,72 @@ def test_overview_warns_on_held_streams_and_binding_waits(engine: Engine) -> Non
     project = service.project_overview(Caller("tok-a", ("read",), ("prj-a",)), "prj-a")
     assert [w for w in project["warnings"] if "conn-play/releases" in w and "needs attention" in w]
     assert not [w for w in project["warnings"] if "ga4-unbound" in w]  # not this project's connection
+
+
+def test_streams_of_a_rejected_connection_are_stopped_in_every_status_tool(engine: Engine) -> None:
+    """P15.07: an auth_error connection stops every one of its streams, and sync_status, the overviews and
+    mia doctor all say so: no stream of it reads 'ok' or counts as failing, and sync_status carries the
+    connection status on each row and the connection warning."""
+    from mia.doctor import Status, check_sources
+    from mia.state.projects import ProjectStore
+
+    projects = ProjectStore(engine)
+    projects.create_project("Project A", project_id="prj-a")
+    projects.add_connection("conn-asc", source="app_store_connect", level="account", display_name="ASC")
+    projects.bind("prj-a", "conn-asc", "store_app", "1000000001")
+    projects.set_connection_status("conn-asc", "auth_error")
+    stopped_at = T0 - timedelta(hours=1)
+    with engine.begin() as conn:
+        for job_id, stream, job_status, finished, error, kind in (
+            (1, "analytics_downloads_daily", "done", T0 - timedelta(hours=2), None, None),
+            (
+                2,
+                "customer_reviews",
+                "failed",
+                stopped_at,
+                "AuthError: HTTP 401 from api.appstoreconnect.apple.com",
+                "auth",
+            ),
+        ):
+            conn.execute(
+                insert(jobs).values(
+                    job_id=job_id,
+                    kind="pull",
+                    source_id="conn-asc",
+                    stream=stream,
+                    priority=10,
+                    status=job_status,
+                    attempts=1,
+                    not_before=to_text(finished),
+                    dedupe_key=f"pull:{job_id}",
+                    created_at=to_text(finished),
+                    started_at=to_text(finished),
+                    finished_at=to_text(finished),
+                    error=error,
+                    error_kind=kind,
+                )
+            )
+    caller = Caller("tok-a", ("read",), ("prj-a",))
+    service = ReadService(lambda: engine, lambda: None, clock=lambda: T0)
+    status = service.sync_status(caller, "prj-a")
+    rows = {s["stream"]: s for s in status["streams"] if s["connection_id"] == "conn-asc"}
+    assert set(rows) == {"analytics_downloads_daily", "customer_reviews"}, status["streams"]
+    for row in rows.values():
+        assert row["health"] == "stopped", row
+        assert row["connection_status"] == "auth_error"
+        assert row["stopped"] == {"connection_status": "auth_error", "since": "2026-03-01T11:00:00Z"}
+        assert "connection conn-asc is auth_error" in row["will_not_sync"]
+        assert "rejected the saved credential" in row["will_not_sync"]
+    assert [w for w in status["warnings"] if "conn-asc (app_store_connect): status auth_error" in w], status[
+        "warnings"
+    ]
+    overview = service.mia_overview(caller)
+    assert overview["stopped_streams"] == 2
+    assert overview["failing_streams"] == 0
+    project = service.project_overview(caller, "prj-a")
+    assert project["stopped_streams"] == 2
+    assert project["failing_streams"] == 0
+    check = check_sources(engine, now=T0)
+    assert check.status is Status.WARN
+    assert "connection conn-asc: auth_error, 2 stream(s) stopped" in check.detail
+    assert "0 stream(s) ok" in check.detail

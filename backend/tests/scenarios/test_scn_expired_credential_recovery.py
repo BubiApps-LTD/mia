@@ -240,10 +240,12 @@ async def test_scn_expired_credential_recovery(panel: TestClient, api: FakeMetaA
         and "data ends at the last successful pull" in w
         for w in overview["warnings"]
     )
-    assert f"stream {connection_id}/{STREAM}: last pull failed" in overview["warnings"]
-    assert overview["failed_jobs"] == 1
+    # P15.07: the stream is stopped by the connection, reported once by its warning, not as a failing pull
+    assert f"stream {connection_id}/{STREAM}: last pull failed" not in overview["warnings"]
+    assert (overview["stopped_streams"], overview["failing_streams"]) == (1, 0)
     status = service.sync_status(READER, "prj-weather")
     [stream] = [s for s in status["streams"] if s["stream"] == STREAM]
+    assert (stream["health"], stream["connection_status"]) == ("stopped", AUTH_ERROR)
     assert "the system user token was rejected" in stream["last_error"]
     assert stream["jobs"]["pull_failed"] == 1
     assert stream["next_due"] < clock().strftime("%Y-%m-%dT%H:%M:%S")  # overdue while held
