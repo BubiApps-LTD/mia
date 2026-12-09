@@ -1,6 +1,6 @@
 # ARCHITECTURE.md — MIA architecture rules, ADR index, deferred decisions
 
-> Last updated: 2026-12-09 — P16 plan (proposed ADRs 0043–0047); 2026-11-27 — P11.45 · Not auto-loaded. Details: [docs/architecture/overview.md](docs/architecture/overview.md), invariants: [docs/architecture/invariants.md](docs/architecture/invariants.md).
+> Last updated: 2026-12-09 — P16 plan (proposed ADRs 0043–0047); 2026-12-09 — P18 plan (ADR-0050…0054 proposed); 2026-11-27 — P11.45 · Not auto-loaded. Details: [docs/architecture/overview.md](docs/architecture/overview.md), invariants: [docs/architecture/invariants.md](docs/architecture/invariants.md).
 
 ## MUST
 - Pull, store, link, serve and apply approved changes — nothing else ([philosophy](docs/product/philosophy.md)).
@@ -87,6 +87,11 @@
 | [0045](docs/architecture/adr/0045-mcp-bootstrap-and-admin-scopes.md) | Proposed: one-time setup token for a fresh install; `configure`, `secrets`, `admin` scopes, no `approve` scope; `insufficient_scope` step-up | S-03, U-08, U-09, D-13 |
 | [0046](docs/architecture/adr/0046-agent-first-setup-and-mcp-parity-rule.md) | Proposed: generated MCP instructions, guide resources and setup prompts; no panel change merges without its MCP counterpart (`mcp:parity`) | U-03, S-08 |
 | [0047](docs/architecture/adr/0047-transient-auth-failures-and-auth-recovery.md) | Proposed: a 401 is re-signed and retried once; `auth_error` only after repeated failures across jobs; periodic re-test recovers it | T-07, U-08 |
+| [0050](docs/architecture/adr/0050-project-memory-store-and-note-model.md) | Proposed: project memory as Markdown notes with append-only revisions in `state.sqlite`; eight hub kinds, topics, runlog; Obsidian export and import | U-06, U-09 |
+| [0051](docs/architecture/adr/0051-memory-mcp-tools-scope-and-untrusted-serving.md) | Proposed: `memory_*` tools, a `memory` scope, a brief in `project_overview`; confirm and approve panel-only; notes served escaped as untrusted context | U-03, S-08 |
+| [0052](docs/architecture/adr/0052-agent-memory-writes-direct-revisioned-labelled.md) | Proposed (owner decision M40): agent writes direct and labelled `unconfirmed`; changes to confirmed text held for panel review | U-02 |
+| [0053](docs/architecture/adr/0053-figures-in-project-memory.md) | Proposed (owner decision M41): figures in memory only with a date and a source | U-01 |
+| [0054](docs/architecture/adr/0054-memory-budgets-and-runlog-rotation.md) | Proposed: byte limits refused at write time (`memory:budget`), runlog rotation, staleness and duplicate checks | — |
 
 ## Deferred decisions and their triggers
 Source: blueprint §23.2. A deferred decision becomes an ADR when its trigger fires.

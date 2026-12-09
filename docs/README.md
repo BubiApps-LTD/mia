@@ -1,6 +1,6 @@
 # Documentation map
 
-> Last updated: 2026-12-09 — P16 plan (ADR range 0001–0047); 2026-11-05 — P13 registration
+> Last updated: 2026-12-09 — P16 plan (ADR range 0001–0047); 2026-12-09 — P18 plan (project memory); 2026-11-05 — P13 registration
 
 If you are asking …, read … . Every file traces back to a section of the frozen blueprint ([blueprint map](reference/blueprint-map.md)).
 
@@ -17,6 +17,7 @@ If you are asking …, read … . Every file traces back to a section of the fro
 | What does P14 fix so an agent can chat with real app data? | [product/chat-readiness-tasks.md](product/chat-readiness-tasks.md) |
 | What does P15 fix after the P14 re-run and the 2026-12-09 pilot findings? | [product/pilot-leftovers-tasks.md](product/pilot-leftovers-tasks.md) |
 | How do P16–P17 make every panel action doable over MCP? | [product/mcp-panel-parity-tasks.md](product/mcp-panel-parity-tasks.md), [mcp/panel-parity.md](mcp/panel-parity.md) |
+| How will each project keep a memory that agents write and read (P18–P19)? | [product/project-memory-tasks.md](product/project-memory-tasks.md) |
 | What is in and out of v1? | [product/scope.md](product/scope.md) |
 | Market and competitors? | [product/market.md](product/market.md) |
 | Governance, versioning, release; site and launch? | [product/open-source.md](product/open-source.md), [product/launch.md](product/launch.md) |
@@ -27,7 +28,7 @@ If you are asking …, read … . Every file traces back to a section of the fro
 | Rules, trust boundaries, ADR index, deferred decisions | [../ARCHITECTURE.md](../ARCHITECTURE.md) |
 | Every invariant (U, T, V, S) and how it is enforced | [architecture/invariants.md](architecture/invariants.md) |
 | Components, processes, data flows, ports, data volume | [architecture/overview.md](architecture/overview.md) |
-| Decisions and their reasons | [architecture/adr/](architecture/adr/0001-product-name-mia.md) (0001–0047) |
+| Decisions and their reasons | [architecture/adr/](architecture/adr/0001-product-name-mia.md) (0001–0047, 0050–0054; 0043+ proposed) |
 | Storage choice, layers, retention | [data/storage.md](data/storage.md) |
 | `core` tables and common columns | [data/core-tables.md](data/core-tables.md) |
 | `hist`, `link`, `meta` layers; catalog | [data/hist-layer.md](data/hist-layer.md), [data/link-layer.md](data/link-layer.md), [data/meta-layer.md](data/meta-layer.md), [data/catalog.md](data/catalog.md) |
@@ -54,6 +55,7 @@ If you are asking …, read … . Every file traces back to a section of the fro
 | GitHub repos | [integrations/github.md](integrations/github.md) |
 | Panel pages and setup wizard | [panel/panel.md](panel/panel.md) |
 | Why the panel looks and flows the way it does (P13 research: competitors, UX audit, UI stack, copy, persona, judging) | [research/panel-ux-2026-11/](research/panel-ux-2026-11/README.md) |
+| Why project memory is designed the way it is (2026 research: agent memory systems, context files, Obsidian, memory poisoning) | [research/project-memory-2026-12/](research/project-memory-2026-12/README.md) |
 
 ## Security and operations
 | Question | File |
