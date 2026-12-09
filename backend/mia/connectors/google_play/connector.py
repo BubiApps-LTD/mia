@@ -1073,7 +1073,8 @@ class GooglePlayConnector:
 
         P14.04: with ``bound`` (the scheduler's pulls: the packages bound to a project), an app bound to no
         project whose read fails is left out the same way: the snapshot stays complete and the stream is
-        never held for it, also when no app is bound or none could be read (review r1). hist reads a snapshot
+        never held for it, also when no app is bound or none could be read (review r1); when none could be
+        read the snapshot is written incomplete and never published (review r2). hist reads a snapshot
         as the whole account, so the snapshot still covers every app; an app bound to no project reaches no
         project (hist and core take project_id from bindings)."""
         tokens = self._tokens_for(None)
@@ -1093,12 +1094,21 @@ class GooglePlayConnector:
                     raise
                 skipped.append((package, exc))
         unbound_only = mine is not None and not skipped and all(p not in mine for p, _ in unreachable)
-        if names and len(skipped) + len(unreachable) == len(names) and not unbound_only:
-            # review r1: failures of apps bound to no project alone never stop the stream, also with nothing
-            # bound (P14.04 (b)); the snapshot of what was read (possibly nothing) is complete
+        nothing_read = bool(names) and len(skipped) + len(unreachable) == len(names)
+        if nothing_read and not unbound_only:
             raise _skipped(stream, skipped + unreachable, len(names))
         _out_of_reach(stream, [(p, unreachable_app(e) or UNBOUND_FAILED) for p, e in unreachable])
-        record = self._write_snapshot(writer, stream, schema, sorted(rows, key=key), complete=not skipped)
+        if nothing_read:
+            # review r1: failures of apps bound to no project alone never stop (hold) the stream, also with
+            # nothing bound (P14.04 (b)). Review r2: but with no app read the snapshot is not the account, so
+            # it is written incomplete (never published; hist keeps the last good versions) and named here
+            log.warning(
+                "google_play %s: no app of the account could be read; the snapshot is not published",
+                stream, extra={"stream": stream, "snapshot_unpublished": True},
+            )  # fmt: skip
+        record = self._write_snapshot(
+            writer, stream, schema, sorted(rows, key=key), complete=not skipped and not nothing_read
+        )
         if skipped:
             raise _skipped(stream, skipped, len(names) - len(unreachable))
         return record

@@ -7,7 +7,8 @@
   ``analytics_*`` and ``customer_reviews``) read only the apps ``scope`` binds; with nothing bound they read
   nothing. A call without ``scope`` (dev record, live check) still reads every app.
 - The snapshot streams stay account-wide (hist reads a snapshot as the whole account), but an app bound to no
-  project that fails is left out like an app out of reach: the snapshot is complete and nothing is held. A
+  project that fails is left out like an app out of reach: the snapshot is complete and nothing is held (with
+  no app read at all it is written incomplete, never published; review r2). A
   bound app's failure keeps stopping the snapshot stream (P11.40, P11.60); a bound app's analytics failure is
   named in a warning and never stops the other bound apps' analytics (review r2).
 - With nothing bound, the scheduler does not plan the per-app streams; binding a second app queues the
@@ -184,10 +185,11 @@ async def test_asc_snapshot_ignores_an_unbound_apps_failure(tmp_path: Path) -> N
 
 @pytest.mark.parametrize("stream", ["releases", "base_plan_prices"])
 async def test_play_snapshot_with_nothing_bound_is_never_held_by_unbound_failures(
-    tmp_path: Path, stream: str
+    tmp_path: Path, stream: str, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """P14.04 (b): with no app bound, every app is unbound; their failures leave a complete snapshot and no
-    stop, even when no app of the account could be read."""
+    """P14.04 (b): with no app bound, every app is unbound; their failures never stop (hold) the stream.
+    Review r2: when no app of the account could be read, the snapshot is written incomplete (never published,
+    so hist keeps the last good versions) and the failure is named in a warning."""
     dev = play_fake.docs_sample()
     denied = frozenset({"edits", "monetization", "reviews", "voidedpurchases"})
     api = FakeGooglePlayApi(
@@ -200,10 +202,13 @@ async def test_play_snapshot_with_nothing_bound_is_never_held_by_unbound_failure
         make_client(connector.egress_domains, api), LakeWriter(tmp_path, clock=lambda: NOW), stream,
         NOW.date(), NOW.date(), scope=PullScope({}),
     )  # fmt: skip
-    assert record.complete
+    assert not record.complete
+    assert any("no app" in r.getMessage() and stream in r.getMessage() for r in caplog.records)
 
 
-async def test_asc_snapshot_with_nothing_bound_is_never_held_by_unbound_failures(tmp_path: Path) -> None:
+async def test_asc_snapshot_with_nothing_bound_is_never_held_by_unbound_failures(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     team = asc_fake.docs_sample()
     api = asc_fake.FakeAppStoreConnectApi(
         team=team,
@@ -215,7 +220,8 @@ async def test_asc_snapshot_with_nothing_bound_is_never_held_by_unbound_failures
         make_client(connector.egress_domains, api), LakeWriter(tmp_path, clock=lambda: NOW), "builds",
         NOW.date(), NOW.date(), scope=PullScope({}),
     )  # fmt: skip
-    assert record.complete
+    assert not record.complete  # review r2: nothing read, never published as an empty account
+    assert any("no app" in r.getMessage() and "builds" in r.getMessage() for r in caplog.records)
 
 
 async def test_asc_analytics_reads_every_bound_app_despite_one_stale_binding(

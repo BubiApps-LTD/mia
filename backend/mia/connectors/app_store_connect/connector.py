@@ -409,6 +409,19 @@ class _OffersNotFound(RequestRejected):
         self.rows = rows
 
 
+class _NothingRead(RequestRejected):
+    """No app of the team could be read and every failure is an app bound to no project (P14.04 (b), review
+    r2): the snapshot is written ``complete = false`` and the pull ends without a stop, so nothing is held
+    and the empty snapshot never reads as "every app's rows ended" in hist. Never raised."""
+
+    def __init__(self, stream: str, total: int) -> None:
+        super().__init__(
+            f"app_store_connect {stream}: no app of the team could be read ({total} app(s) bound to no "
+            "project failed); the snapshot is not published",
+            403,
+        )
+
+
 def _skipped(
     stream: str, skipped: Sequence[tuple[str, PermissionMissing | _OffersNotFound]], total: int
 ) -> PermissionMissing | RequestRejected:
@@ -605,7 +618,8 @@ class AppStoreConnectConnector:
         P14.28 check: an app whose price read met a 404 on some introductory offers (``_OffersNotFound``)
         keeps its other rows and stops the stream like a skipped app (the snapshot is incomplete). Review r1:
         an unbound app's 404 keeps its rows too and is only left out; failures of unbound apps alone (also
-        with nothing bound) never stop the stream."""
+        with nothing bound) never stop the stream. Review r2: when no app could be read at all, the returned
+        ``_NothingRead`` makes the caller write the snapshot incomplete without a stop."""
         app_ids = list(apps) if apps is not None else await self._team_app_ids(client, self._tokens_for(None))
         mine = None if bound is None else set(bound)
         out: list[T] = []
@@ -637,6 +651,11 @@ class AppStoreConnectConnector:
                 "app_store_connect %s: %d app(s) bound to no project left out, their read failed: %s",
                 stream, len(left_out), ", ".join(a for a, _ in left_out),
             )  # fmt: skip
+        unread = [a for a, e in left_out if not isinstance(e, _OffersNotFound)]
+        if not skipped and app_ids and len(unread) == len(app_ids):
+            # review r2: no app could be read, so the snapshot is not the team; it is written incomplete
+            # (never published, hist keeps the last good versions) and never held (P14.04 (b))
+            return out, _NothingRead(stream, len(app_ids))
         if not skipped:
             return out, None
         return out, _skipped(stream, skipped, len(app_ids) - len(left_out))
@@ -1238,7 +1257,9 @@ class AppStoreConnectConnector:
         )  # fmt: skip
         batches = [pa.RecordBatch.from_pylist(rows, schema=schema)] if rows else []
         record = writer.write_pull(meta, schema, batches)
-        if skipped is not None:
+        if isinstance(skipped, _NothingRead):
+            log.warning("%s", skipped, extra={"stream": stream, "snapshot_unpublished": True})
+        elif skipped is not None:
             raise skipped
         return record
 
