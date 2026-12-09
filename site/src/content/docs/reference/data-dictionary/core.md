@@ -1670,6 +1670,9 @@ Store reviews as the store reports them, one row per review in its newest observ
 - App Store reviews carry no app version; app_version is NULL for them.
 - rating_only rows are Google Play ratings without text; review_id of those rows is a MIA key, not a store id; App Store ratings without a written review are not available from the App Store Connect API.
 - Filter review windows on source_date. created_at is NULL for a Play review seen only through the Reviews API until the month's review file brings its submit time.
+- A rating_only review_id with '#n' marks lines that share package, submit time, device and language in one file; the suffix follows the lines' reported fields (last update, rating, app version, then the line), so a re-read file in another line order keeps the ids, but when one of the colliding ratings is edited their suffixes can swap.
+- An App Store review read before P14.27 has source_date as the UTC day of createdDate and source_tz UTC until the monthly full re-read brings the offset Apple reported; until then its day can be one off from Apple's day.
+- source_date is NULL for a Google Play review the Reviews API reports without lastModified while no review file holds it yet; no day is invented for it, so a window filter on source_date leaves it out.
 - Google Play reviewer_nickname comes from the Reviews API only (the last 7 days); older reviews have none.
 
 | Column | Type | Description | Notes |

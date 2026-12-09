@@ -972,6 +972,7 @@ async def test_scn_connect_source_fixture_google_play(data_dir: Path) -> None:
         installs_line,
         rating_line,
         ratings_line,
+        review_item,
         utf16,
     )
     from mia.connectors.google_play.token import TOKEN_URL
@@ -1040,7 +1041,8 @@ async def test_scn_connect_source_fixture_google_play(data_dir: Path) -> None:
              "prj-weather"),
         ]  # fmt: skip
         # P14.27: the rating-only lines are reviews too, keyed by submit time, device and language; an exact
-        # collision keeps both lines (line order suffix), and every review has its day (V-03)
+        # collision keeps both lines ('#n' in the order of their reported fields: 3 stars before 5), and every
+        # review has its day (V-03)
         assert conn.execute(
             "SELECT review_id, rating, title, body, CAST(timezone('UTC', created_at) AS VARCHAR), "
             "CAST(source_date AS VARCHAR), source_tz, store_app_ref, project_id FROM core.store_reviews "
@@ -1050,9 +1052,9 @@ async def test_scn_connect_source_fixture_google_play(data_dir: Path) -> None:
              "2026-01-05", "UTC", WEATHER_PKG, "prj-weather"),
             (gp_rating("2026-01-06T07:15:00", "a52q", "tr"), 4, None, None, "2026-01-06 07:15:00",
              "2026-01-06", "UTC", WEATHER_PKG, "prj-weather"),
-            (gp_rating("2026-01-08T12:00:00", "oriole", "en"), 5, None, None, "2026-01-08 12:00:00",
+            (gp_rating("2026-01-08T12:00:00", "oriole", "en"), 3, None, None, "2026-01-08 12:00:00",
              "2026-01-08", "UTC", WEATHER_PKG, "prj-weather"),
-            (gp_rating("2026-01-08T12:00:00", "oriole", "en") + "#2", 3, None, None, "2026-01-08 12:00:00",
+            (gp_rating("2026-01-08T12:00:00", "oriole", "en") + "#2", 5, None, None, "2026-01-08 12:00:00",
              "2026-01-08", "UTC", WEATHER_PKG, "prj-weather"),
             (gp_rating("2026-01-30T22:00:00", "panther", "en"), 1, None, None, "2026-01-30 22:00:00",
              "2026-01-30", "UTC", WEATHER_PKG, "prj-weather"),
@@ -1276,6 +1278,44 @@ async def test_scn_connect_source_fixture_google_play(data_dir: Path) -> None:
             "SELECT count(*), count(DISTINCT review_id), count(source_date) FROM core.store_reviews "
             "WHERE source = 'google_play'"
         ).fetchall() == [(7, 7, 7)]
+        colliding = conn.execute(
+            "SELECT review_id, rating FROM core.store_reviews WHERE review_id LIKE ? ORDER BY review_id",
+            [gp_rating("2026-01-08T12:00:00", "oriole", "en") + "%"],
+        ).fetchall()
+        assert sorted(r for _, r in colliding) == [3, 5]
+
+    # T-04: Google rewrites January's file with its lines in another order; the colliding rating-only lines
+    # keep their review ids, because the '#n' suffix follows the lines' reported fields, not the line order
+    january = f"reviews/reviews_{WEATHER_PKG}_202601.csv"
+    header, *lines = developer.objects[january].data.decode("utf-16").splitlines()
+    developer.put(january, utf16("\n".join([header, *reversed(lines)]) + "\n"))
+    reread = await connector.pull_bucket_to_lake(client, writer, seen=brought.objects)
+    assert reread.downloaded == (january,)
+    with play_build(data_dir) as conn:
+        assert (
+            conn.execute(
+                "SELECT review_id, rating FROM core.store_reviews WHERE review_id LIKE ? ORDER BY review_id",
+                [gp_rating("2026-01-08T12:00:00", "oriole", "en") + "%"],
+            ).fetchall()
+            == colliding
+        )
+        assert conn.execute(PLAY_STARS_SQL).fetchall() == [(2, 1), (3, 2), (4, 2), (5, 2)]
+
+    # a Reviews API review without lastModified and without a file line has no dated field: it stays a row
+    # with source_date NULL (no day is invented from the pull time), as the catalog pitfall says
+    undated = review_item("gp:AOqpTOG9", "Lee", 5, "Great", "2026-01-09T09:00:00+00:00")
+    del undated["comments"][0]["userComment"]["lastModified"]
+    developer.reviews[WEATHER_PKG].append(undated)
+    await connector.pull_reviews_to_lake(client, writer, WEATHER_PKG)
+    with play_build(data_dir) as conn:
+        assert conn.execute(
+            "SELECT review_kind, rating, created_at, updated_at, source_date, source_tz "
+            "FROM core.store_reviews WHERE review_id = 'gp:AOqpTOG9'"
+        ).fetchall() == [("review", 5, None, None, None, "UTC")]
+        assert conn.execute(
+            "SELECT count(*) FROM core.store_reviews WHERE source = 'google_play' AND source_date IS NULL "
+            "AND review_id <> 'gp:AOqpTOG9'"
+        ).fetchall() == [(0,)]
 
 
 ADS_FIXTURE = FIXTURES / "connectors" / "google_ads" / "2026-01-05_2026-01-07.json"

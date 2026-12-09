@@ -147,15 +147,31 @@ play_file_ided AS (
         *,
         CASE
             WHEN link_review_id IS NOT NULL THEN link_review_id
-            WHEN row_number() OVER (
-                PARTITION BY account_id, pull_id, object_name, link_review_id IS NULL, line_key ORDER BY line_number
-            ) = 1 THEN line_key
-            ELSE line_key || '#' || CAST(row_number() OVER (
-                PARTITION BY account_id, pull_id, object_name, link_review_id IS NULL, line_key ORDER BY line_number
-            ) AS VARCHAR)
+            WHEN key_rank = 1 THEN line_key
+            ELSE line_key || '#' || CAST(key_rank AS VARCHAR)
         END AS review_id,
         CASE WHEN link_review_id IS NULL THEN 'rating_only' ELSE 'review' END AS review_kind
-    FROM play_file_keyed
+    FROM (
+        -- an exact key collision ranks its lines by their reported fields (T-04: a file re-read in another line
+        -- order keeps the ids); only lines that are equal in every field fall back to the line order
+        SELECT
+            *,
+            row_number() OVER (
+                PARTITION BY account_id, pull_id, object_name, link_review_id IS NULL, line_key
+                ORDER BY
+                    updated_ms NULLS FIRST,
+                    json_extract_string(fields_json, '$."Star Rating"') NULLS FIRST,
+                    json_extract_string(fields_json, '$."App Version Code"') NULLS FIRST,
+                    json_extract_string(fields_json, '$."App Version Name"') NULLS FIRST,
+                    reply_ms NULLS FIRST,
+                    json_extract_string(fields_json, '$."Review Title"') NULLS FIRST,
+                    json_extract_string(fields_json, '$."Review Text"') NULLS FIRST,
+                    json_extract_string(fields_json, '$."Developer Reply Text"') NULLS FIRST,
+                    fields_json,
+                    line_number
+            ) AS key_rank
+        FROM play_file_keyed
+    )
 ),
 play_file AS (
     SELECT
