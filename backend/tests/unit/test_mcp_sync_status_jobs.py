@@ -25,7 +25,7 @@ from mia.mcp.sandbox.runner import Worker
 from mia.scheduler import JobKind, JobQueue, Priority
 from mia.scheduler.model import RATE_LIMITED
 from mia.state import open_state
-from mia.state.connections import ConnectionStreamStore, record_lake_account
+from mia.state.connections import ConnectionStreamStore, record_credential_fields, record_lake_account
 from mia.state.generations import GenerationStore
 from mia.state.holds import StreamHoldStore, current_basis
 from mia.state.projects import ProjectStore
@@ -427,3 +427,66 @@ def test_a_source_filter_with_no_connection_in_scope_says_why(engine: Engine) ->
     [warning] = [w for w in portfolio["warnings"] if "no connection of" in w]
     assert "no connection of 'meta_adz'" in warning
     assert "project" not in warning.split(";")[0]
+
+
+def _done_pull(engine: Engine, source_id: str, stream: str, at: datetime) -> None:
+    queue = JobQueue(engine)
+    job_id = queue.enqueue(JobKind.PULL, source_id, stream, priority=Priority.MANUAL, now=at)
+    assert job_id is not None
+    assert queue.claim(job_id, at)
+    queue.complete(job_id, at + timedelta(seconds=10))
+
+
+def test_scan_substreams_name_their_writer_and_count_recent_jobs(engine: Engine) -> None:
+    """P15.09: a RevenueCat scan sub-stream names the job that writes its pulls (``written_by``), and every
+    row gives the last week's job counts (``jobs_recent``) next to the lifetime ones (``jobs``), so old no-op
+    jobs of streams that are now unscheduled no longer read as the jobs behind the pulls."""
+    from mia.connectors.revenuecat.connector import RevenueCatConnector
+
+    clock = Clock()
+    _publish(engine, clock)
+    projects = ProjectStore(engine)
+    projects.add_connection(
+        "rc-a", source="revenuecat", level="project", display_name="RC", owner_project_id="prj-a"
+    )
+    projects.bind("prj-a", "rc-a", "rc_project", "proj1")
+    record_lake_account(engine, "rc-a", "revenuecat", "proj1")
+    # a saved credential with no export bucket: transactions cannot pull (P11.52, as on the pilot)
+    record_credential_fields(engine, "rc-a", {"secret_key": "sk_x"})
+    worker = FakeWorker(
+        [
+            ("revenuecat", "customers", "proj1", 3, T0 - timedelta(hours=1)),
+            ("revenuecat", "subscriptions", "proj1", 3, T0 - timedelta(hours=1)),
+        ]
+    )
+    reader = _reader(engine, clock, worker)
+    connector = RevenueCatConnector()
+    reader.configure_sources(lambda: {"revenuecat": connector.spec}, lambda: {"revenuecat": connector})
+    for hours in (2, 10, 20):
+        _done_pull(engine, "rc-a", "customers", T0 - timedelta(hours=hours))
+    for n in range(5):
+        _done_pull(engine, "rc-a", "subscriptions", T0 - timedelta(days=20, minutes=n))
+    for n in range(4):
+        _done_pull(engine, "rc-a", "transactions", T0 - timedelta(days=20, minutes=n))
+
+    status = reader.sync_status(CALLER_A, "prj-a")
+    rows = {s["stream"]: s for s in status["streams"] if s["connection_id"] == "rc-a"}
+    subscriptions = rows["subscriptions"]
+    assert subscriptions["written_by"] == "customers"
+    assert subscriptions["pulls"] == 3
+    assert subscriptions["jobs_recent"] == {}
+    assert subscriptions["jobs"] == {"pull_done": 5}
+    assert subscriptions["will_not_sync"] == "written by the customers job; see that row for its jobs"
+    customers = rows["customers"]
+    assert customers["written_by"] is None
+    assert customers["jobs_recent"] == {"pull_done": 3}
+    transactions = rows["transactions"]
+    assert transactions["health"] == "not_scheduled"
+    assert transactions["jobs_recent"] == {}
+    assert transactions["jobs"] == {"pull_done": 4}
+    # the overview's stream rows name the writer too
+    overview = {
+        s["stream"]: s for s in reader.mia_overview(CALLER_A)["streams"] if s["connection_id"] == "rc-a"
+    }
+    assert overview["subscriptions"]["written_by"] == "customers"
+    assert overview["customers"]["written_by"] is None

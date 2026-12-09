@@ -79,6 +79,7 @@ from mia.mcp.status import (
     merge_pulls,
     stopped_reason,
     stream_health,
+    writers_of,
 )
 from mia.mcp.tokens import MiaAccessToken
 from mia.mcp.untrusted import escape, field_mark, scrub_foreign_parts
@@ -793,8 +794,13 @@ class ReadService:
             for c in snapshot.connections
             if c.connection_id in connection_ids
         ]
+        writers = self._writers()
         streams = [
-            {"connection_id": key[0], **self._stream(attributed[key])}
+            {
+                "connection_id": key[0],
+                **self._stream(attributed[key]),
+                "written_by": writers.get((key[1], key[2])),
+            }
             for key in sorted(attributed, key=_status_order)
         ]
         # a hold's reason is scrubbed for one project; a token for several projects is pointed to sync_status
@@ -1553,6 +1559,9 @@ class ReadService:
                 entry["health"] = NOT_SCHEDULED
         self._fold_builtin(snapshot, streams)
         self._connection_states(snapshot, streams)
+        writers = self._writers()
+        for (_, src, stream), e in streams.items():
+            e["written_by"] = writers.get((src, stream))
         filter_warnings: list[str] = []
         if source is not None:
             streams = {k: e for k, e in streams.items() if source in (e["source"], e["connection_id"])}
@@ -1593,6 +1602,10 @@ class ReadService:
                 ]
                 if not e["open_gap_count"]:  # P15.07: a stream with no open gap leaves its schema defaults
                     for name in ("open_gaps", "open_gap_count", "coverage"):
+                        e.pop(name, None)
+                # P15.09: the writer and the recent job counts likewise leave their defaults (null, {})
+                for name, default in (("written_by", None), ("jobs_recent", {})):
+                    if e.get(name) == default:
                         e.pop(name, None)
         return {
             "provenance": self._state_provenance(generation),
@@ -1734,6 +1747,16 @@ class ReadService:
             out[key]["typical_seconds"] = round(recent[len(recent) // 2])
         return out
 
+    def _writers(self) -> dict[tuple[str, str], str]:
+        """Per (connector, stream): the stream whose job writes its pulls when that is another stream's job
+        (a connector's ``written_by``, P15.09); a stream its own job writes is not listed."""
+        connectors = self._connectors() if self._connectors is not None else {}
+        return {
+            (source, stream): writer
+            for source, connector in connectors.items()
+            for stream, writer in writers_of(connector).items()
+        }
+
     def _will_not_sync(
         self,
         snapshot: ProjectSnapshot,
@@ -1764,6 +1787,7 @@ class ReadService:
             selector = getattr(connector, "bound_selector", None)
             part = waiting_part(snapshot, c, selector if isinstance(selector, str) else None)
             unscheduled = unscheduled_streams(engine, connector, spec, c.connection_id)
+            written_by = writers_of(connector)
             for stream in names:
                 hold = state_streams.get((c.connection_id, stream), {}).get("hold")
                 never = False
@@ -1775,6 +1799,10 @@ class ReadService:
                     reason = "the data feed is off"
                 elif part is not None:
                     reason = binding_refusal(part)
+                elif stream in unscheduled and stream in written_by:
+                    # P15.09: another stream's job writes its pulls; that row holds the jobs behind them
+                    reason = f"written by the {written_by[stream]} job; see that row for its jobs"
+                    never = True
                 elif stream in unscheduled:
                     reason, never = f"not scheduled: {escape(unscheduled[stream])}", True
                 else:

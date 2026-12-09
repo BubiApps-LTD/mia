@@ -68,6 +68,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, Final
 from urllib.parse import quote, urljoin
 
@@ -1322,6 +1323,9 @@ class RevenueCatConnector:
 
     # --- the app's scheduler (P11.14) --------------------------------------------------------------------
 
+    written_by: Mapping[str, str] = MappingProxyType(dict.fromkeys(STREAMS[1:], STREAMS[0]))
+    """Streams another stream's job writes (P15.09): the ``customers`` scan writes the six scan sub-streams,
+    so their pulls follow that job's runs, not their own (``sync_status`` ``written_by``)."""
     gap_streams: frozenset[str] = frozenset({CHARTS_STREAM})
     """The day stream the daily gap scan checks: a ``charts`` pull covers exactly the days of its window."""
     bound_selector: str = PROJECT_SELECTOR

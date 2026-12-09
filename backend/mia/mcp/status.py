@@ -42,7 +42,8 @@ MAX_OPEN_GAPS: Final = 20
 STOPPED_STATUSES: Final = frozenset({AUTH_ERROR, DISCONNECTED})
 """Connection statuses that stop every stream of the connection (P15.07): the scheduler plans none of them."""
 RECENT_HISTORY: Final = timedelta(days=7)
-"""The window of ``history_failed_recent``: backfill and gap-fill failures of the last week."""
+"""The window of ``history_failed_recent`` (backfill and gap-fill failures of the last week) and of each
+stream's ``jobs_recent`` (P15.09)."""
 
 
 @dataclass(frozen=True)
@@ -196,6 +197,7 @@ def blank_health() -> dict[str, Any]:
     return {
         "next_due": None,
         "jobs": {},
+        "jobs_recent": {},
         "last_error": None,
         "gaps": {},
         "health": "never_synced",
@@ -296,6 +298,11 @@ def stream_health(
             e = entry(key)
             counter = f"{r.kind}_{r.status}"
             e["jobs"][counter] = e["jobs"].get(counter, 0) + 1
+            # P15.09: the last week's jobs (finished in the window, or still queued or running) next to the
+            # lifetime counts, which keep every old run (no job row is ever deleted)
+            ended = _when(r.finished_at)
+            if r.status in ("queued", "running") or (ended is not None and ended >= since):
+                e["jobs_recent"][counter] = e["jobs_recent"].get(counter, 0) + 1
             if r.kind in HISTORY_KINDS:
                 part = "pending" if r.status in ("queued", "running") else r.status
                 if part in e["history"]:
@@ -409,6 +416,15 @@ def gap_warning(name: str, e: Mapping[str, Any]) -> str | None:
         kind = oldest.get("last_fill_error_kind") or "error"
         text += f", gap fill failing since {oldest['fill_failing_since']}: {kind}"
     return text
+
+
+def writers_of(connector: object | None) -> dict[str, str]:
+    """A connector's ``written_by`` (P15.09): stream -> the stream whose job writes its pulls (RevenueCat's
+    scan sub-streams are written by the ``customers`` job). Empty when the connector declares none."""
+    declared = getattr(connector, "written_by", None)
+    if not isinstance(declared, Mapping):
+        return {}
+    return {str(k): str(v) for k, v in declared.items() if k != v}
 
 
 def stopped_reason(connection_id: str, status: str) -> str:

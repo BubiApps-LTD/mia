@@ -126,6 +126,12 @@ class Stream(BaseModel):
         "the pull); later than covered_through when the source had no newer data.",
     )
     truncated_pulls: int
+    written_by: str | None = Field(
+        default=None,
+        description="The stream whose job writes this stream's pulls when that is another stream's job (e.g. "
+        "RevenueCat's scan sub-streams are written by the customers job; see that row for its jobs); null "
+        "when this stream's own job writes them. One job can write several streams' pulls.",
+    )
 
 
 class StreamHoldInfo(BaseModel):
@@ -152,7 +158,16 @@ class OpenGap(BaseModel):
 
 class SyncStream(Stream):
     next_due: str | None
-    jobs: dict[str, int]
+    jobs: dict[str, int] = Field(
+        description="Every job of this stream ever, by <kind>_<status> (history, never deleted): not "
+        "comparable to pulls, since old runs stay counted and a job that found nothing new writes an empty "
+        "or unchanged pull; read jobs_recent and written_by for the jobs behind the pulls."
+    )
+    jobs_recent: dict[str, int] = Field(
+        default_factory=dict,
+        description="The same counts restricted to the last 7 days' jobs of this stream (finished in the "
+        "window, or still queued or running).",
+    )
     last_error: str | None
     gaps: dict[str, int]
     health: Literal[

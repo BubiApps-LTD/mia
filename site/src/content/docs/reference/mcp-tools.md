@@ -3090,6 +3090,19 @@ None.
           "truncated_pulls": {
             "title": "Truncated Pulls",
             "type": "integer"
+          },
+          "written_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The stream whose job writes this stream's pulls when that is another stream's job (e.g. RevenueCat's scan sub-streams are written by the customers job; see that row for its jobs); null when this stream's own job writes them. One job can write several streams' pulls.",
+            "title": "Written By"
           }
         },
         "required": [
@@ -7120,6 +7133,19 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
             "title": "Truncated Pulls",
             "type": "integer"
           },
+          "written_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The stream whose job writes this stream's pulls when that is another stream's job (e.g. RevenueCat's scan sub-streams are written by the customers job; see that row for its jobs); null when this stream's own job writes them. One job can write several streams' pulls.",
+            "title": "Written By"
+          },
           "next_due": {
             "anyOf": [
               {
@@ -7135,7 +7161,16 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
             "additionalProperties": {
               "type": "integer"
             },
+            "description": "Every job of this stream ever, by <kind>_<status> (history, never deleted): not comparable to pulls, since old runs stay counted and a job that found nothing new writes an empty or unchanged pull; read jobs_recent and written_by for the jobs behind the pulls.",
             "title": "Jobs",
+            "type": "object"
+          },
+          "jobs_recent": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "The same counts restricted to the last 7 days' jobs of this stream (finished in the window, or still queued or running).",
+            "title": "Jobs Recent",
             "type": "object"
           },
           "last_error": {
