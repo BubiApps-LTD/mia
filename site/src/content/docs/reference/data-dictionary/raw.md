@@ -279,6 +279,7 @@ Google Play store listing performance files (stats/store_performance/, _country 
 
 - Every fields_json value is text as the source wrote it: read a key with json_extract_string(fields_json, '&lt;json_path&gt;') and cast it with the type and format json_fields gives; catalog_describe with a project also lists keys seen in the newest pull that are not documented (documented: false).
 - The _country and _traffic_source files restate the same visitors: sum within one kind of file only.
+- Store listing visitors are unique users of one day as Google counts them: a user who visits on several days is counted once per day, so a sum over days is not a count of visitors; read one day's value.
 
 | Column | Type | Description | Notes |
 |---|---|---|---|
@@ -363,7 +364,7 @@ RevenueCat Charts values (optional, vendor_computed): one row per chart, day, me
 - The values are RevenueCat's own calculations with its definitions; they do not equal sums over core.transactions or core.revenue_events.
 - incomplete marks a day RevenueCat has not finished; recent days change and are pulled again.
 - measure_index is the measure's position in that pull's answer, not an identity; select a measure by measure_name. Rows of different measures or segments of one chart are not added together.
-- RevenueCat charts are pulled once as the chart total (segment_dimension NULL) and, for revenue, actives, mrr, actives_new, trials_new, customers_new, conversion_to_paying and churn, once more per segment dimension RevenueCat offers (store, platform, country, product). Filter segment_dimension IS NULL for the chart total; rows of one segment_dimension partition the chart only where RevenueCat says so; is_other rows hold the folded remainder and is_total rows RevenueCat's own total; never add rows of different segment_dimension.
+- Filter segment_dimension IS NULL for a RevenueCat chart total and never add rows of different segment_dimension: RevenueCat charts are pulled once as the chart total (segment_dimension NULL) and, for revenue, actives, mrr, actives_new, trials_new, customers_new, conversion_to_paying and churn, once more per segment dimension RevenueCat offers (store, platform, country, product). Rows of one segment_dimension partition the chart only where RevenueCat says so; is_other rows hold the folded remainder and is_total rows RevenueCat's own total.
 
 | Column | Type | Description | Notes |
 |---|---|---|---|

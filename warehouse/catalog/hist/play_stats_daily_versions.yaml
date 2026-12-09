@@ -36,6 +36,8 @@ pitfalls:
 - text: 'active_device_installs and total_user_installs are point counts (running totals as Google computes them): never sum them
     over days; take one day''s value.'
   columns: [active_device_installs, total_user_installs]
+- text: "store_listing_visitors are unique users of one day as Google counts them: a user who visits on several days is counted once per day, so a sum over days is not a count of visitors; read one day's value."
+  columns: [store_listing_visitors]
 - text: 'daily_average_rating and total_average_rating are Google''s own averages: never average them again over days, breakdowns
     or apps, and they are not ratios of MIA rows. NULL where Google wrote NA (no rating that day).'
   columns: [daily_average_rating, total_average_rating]
@@ -142,8 +144,8 @@ columns:
   description: Google's average of all ratings up to that day (ratings files).
 - name: store_listing_visitors
   source_field: Store listing visitors
-  additivity: sum_safe
-  description: Unique users who visited the store listing that day (store_performance files).
+  additivity: not_additive
+  description: Unique users who visited the store listing that day (store_performance files); not additive over days.
 - name: store_listing_acquisitions
   source_field: Store listing acquisitions
   additivity: sum_safe

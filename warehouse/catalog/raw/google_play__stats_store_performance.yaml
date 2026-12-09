@@ -20,6 +20,8 @@ pitfalls:
   columns: [fields_json]
 - text: 'The _country and _traffic_source files restate the same visitors: sum within one kind of file only.'
   always: true
+- text: "Store listing visitors are unique users of one day as Google counts them: a user who visits on several days is counted once per day, so a sum over days is not a count of visitors; read one day's value."
+  always: true
 json_fields:
 - key: Date
   type: DATE
@@ -61,8 +63,8 @@ json_fields:
   type: BIGINT
   format: integer text, no separators
   unit: count
-  additivity: sum_safe
-  description: Unique users who visited the store listing, as Google counts them.
+  additivity: not_additive
+  description: Unique users who visited the store listing that day, as Google counts them; not additive over days.
 - key: Store listing conversion rate
   type: DECIMAL(38,18)
   format: decimal fraction text from 0 to 1, no percent sign, up to 18 decimal places (e.g. 0.0123 = 1.23%)

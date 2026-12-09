@@ -419,6 +419,17 @@ def test_pilot_queries_get_the_whole_footer_at_the_default_budget(tables: tuple[
     assert page.rows_shown == 30
 
 
+@pytest.mark.parametrize("table", ["core.vendor_charts", "hist.vendor_charts_versions"])
+def test_a_chart_total_query_without_segment_dimension_still_quotes_the_segment_pitfall(table: str) -> None:
+    """P14 review r1: RevenueCat charts are stored as the total plus once per segment dimension; a revenue sum
+    that never names segment_dimension must still see "filter segment_dimension IS NULL" in the footer."""
+    lookup = CatalogCaveats()
+    referenced = {table: frozenset({"chart_name", "measure_name", "value", "source_date"})}
+    footer = build_provenance([table], lookup, referenced=referenced).footer()
+    assert "Filter segment_dimension IS NULL for a RevenueCat chart total" in footer
+    assert "never add rows of different segment_dimension" in footer
+
+
 def test_a_huge_footer_on_a_minimum_page_still_pages_forward() -> None:
     """P14.25 check: a footer far larger than a 1,000-token page still leaves room for a row on every page,
     so paging by query_id visits every row once and ends."""

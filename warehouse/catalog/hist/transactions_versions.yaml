@@ -134,7 +134,8 @@ columns:
 - name: effective_end_time
   source_field: effective_end_time
   description: When the transaction's access ends as RevenueCat reports it, which can differ from expires_at (UTC);
-    NULL for rest and in export files without the column.
+    for rest rows, RevenueCat's effective_expires_at of a subscription transaction (subscription_transactions); NULL
+    for rest non-subscription purchases and in export files without the column.
 - name: auto_resume_time
   source_field: auto_resume_time
   description: When a paused Google Play subscription resumes, as reported (UTC); NULL when not paused, for rest

@@ -292,3 +292,64 @@ def test_every_segment_breakdown_names_its_value(tmp_path: Path) -> None:
             "SELECT count(*) FROM core.play_stats_daily"
             " WHERE breakdown <> 'overview' AND breakdown_value IS NULL"
         ).fetchall() == [(0,)]
+
+
+VISITORS_PITFALL = "store_listing_visitors are unique users of one day"
+
+
+def test_store_listing_visitors_are_not_summable_and_a_sum_warns(tmp_path: Path) -> None:
+    """P14 review r1: daily unique visitors summed over days count a user once per day (not sum_safe)."""
+    from mia.mcp.reader import Dataset, GenerationMeta, additivity_warnings
+
+    catalog = load_catalog(catalog_dir())
+    for table, column in (
+        ("core.play_stats_daily", "store_listing_visitors"),
+        ("hist.play_stats_daily_versions", "store_listing_visitors"),
+    ):
+        d = catalog.datasets[table]
+        (doc,) = [c for c in d.columns if c.name == column]
+        assert doc.additivity == "not_additive", table
+        assert any(VISITORS_PITFALL in p and column in d.tags_of(p) for p in d.pitfalls), table
+    raw = catalog.datasets["raw.google_play__stats_store_performance"]
+    (key,) = [k for k in raw.json_fields if k.key == "Store listing visitors"]
+    assert key.additivity == "not_additive"
+    assert any("visitors are unique users of one day" in p for p in raw.pitfalls)
+
+    with _build(tmp_path) as conn:
+        catalog_rows = conn.execute(
+            "SELECT dataset, column_name, pii_class, mcp_exposure FROM meta.columns"
+        ).fetchall()
+        columns = conn.execute(
+            "SELECT table_schema || '.' || table_name, list(column_name ORDER BY ordinal_position) "
+            "FROM information_schema.columns WHERE table_schema IN ('core', 'link', 'raw', 'meta') "
+            "GROUP BY ALL"
+        ).fetchall()
+        relations = Relations.from_columns(dict(columns), Exposure.from_catalog(catalog_rows))
+        names = [r[0] for r in conn.execute("DESCRIBE SELECT * FROM meta.columns").fetchall()]
+        docs = tuple(
+            dict(zip(names, r, strict=True))
+            for r in conn.execute(
+                "SELECT * FROM meta.columns WHERE dataset = 'core.play_stats_daily'"
+            ).fetchall()
+        )
+        pitfalls, tags = conn.execute(
+            "SELECT pitfalls, pitfall_tags FROM meta.datasets WHERE dataset = 'core.play_stats_daily'"
+        ).fetchone() or ((), ())
+    meta = GenerationMeta(
+        1, CREATED, {}, relations,
+        {"core.play_stats_daily": Dataset(
+            "core.play_stats_daily", "core", "", None, (), (), (), tuple(pitfalls), None, None, tuple(tags)
+        )},
+        {"core.play_stats_daily": docs}, (),
+    )  # fmt: skip
+    compiled = compile_query(
+        "SELECT sum(store_listing_visitors) FROM core.play_stats_daily WHERE family = 'store_performance'",
+        Scope("prj-weather"),
+        relations,
+        Policy(hash_key="k" * 32),
+    )
+    (warning,) = additivity_warnings(compiled, meta)
+    assert warning.startswith(
+        "sum(core.play_stats_daily.store_listing_visitors): the catalog marks this column not_additive"
+    )
+    assert VISITORS_PITFALL in warning

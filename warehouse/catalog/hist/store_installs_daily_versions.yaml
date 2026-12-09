@@ -41,8 +41,8 @@ pitfalls:
     bound.
 - columns: [line_number, first_time_installs, install_events]
   text: Google Play bucket lines (source google_play, line_number set) are the country breakdown of Play Console's install
-    statistics; the other breakdowns (app version, device, language...) stay in raw.google_play__stats_installs and
-    must not be added to them.
+    statistics; the other breakdowns (app version, device, language...) are in core.play_stats_daily (family installs)
+    and must not be added to them.
 - columns: [download_type]
   text: Analytics Reports updates and restores are not installs and stay in raw (raw.app_store_connect__analytics_downloads_daily).
 - columns: [page_type, source_type]
