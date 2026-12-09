@@ -1903,11 +1903,11 @@ Store transactions as RevenueCat reports them, newest observation of each: from 
 | `rc_original_app_user_id` |  | RevenueCat's original app user id of the customer. | source field rc_original_app_user_id; personal data: pseudonymous_id |
 | `rc_last_seen_app_user_id_alias` |  | The app user id RevenueCat last saw for the customer. | source field rc_last_seen_app_user_id_alias; personal data: pseudonymous_id |
 | `product_id` |  | The store product id (export) or RevenueCat's product id (rest). | source field product_identifier |
-| `product_display_name` |  | The product's display name as RevenueCat reports it (free text the developer set, untrusted); for rest rows, RevenueCat's effective_expires_at of a subscription transaction (subscription_transactions); NULL for rest non-subscription purchases and in export files without the column. | source field product_display_name |
+| `product_display_name` |  | The product's display name as RevenueCat reports it (free text the developer set, untrusted); NULL for rest and in export files without the column. | source field product_display_name |
 | `store` |  | The store, as reported (app_store, play_store, stripe, ...). | source field store |
 | `platform` |  | The platform of the purchase, as reported. | source field platform |
 | `country` |  | ISO 3166 alpha-2 country of the purchase, as reported. | source field country |
-| `country_source` |  | Where RevenueCat got country from, as reported (the store or an estimate); for rest rows, RevenueCat's effective_expires_at of a subscription transaction (subscription_transactions); NULL for rest non-subscription purchases and in export files without the column. | source field country_source |
+| `country_source` |  | Where RevenueCat got country from, as reported (the store or an estimate); NULL for rest and in export files without the column. | source field country_source |
 | `environment` |  | production or sandbox. | source field is_sandbox |
 | `ownership_type` |  | PURCHASED or FAMILY_SHARED, as reported. | source field ownership_type |
 | `product_duration` |  | ISO 8601 duration of the product's period, as reported. | source field product_duration |

@@ -47,11 +47,11 @@ columns:
   - {name: rc_original_app_user_id, pii_class: pseudonymous_id, source_field: rc_original_app_user_id, description: "RevenueCat's original app user id of the customer."}
   - {name: rc_last_seen_app_user_id_alias, pii_class: pseudonymous_id, source_field: rc_last_seen_app_user_id_alias, description: "The app user id RevenueCat last saw for the customer."}
   - {name: product_id, source_field: product_identifier, description: "The store product id (export) or RevenueCat's product id (rest)."}
-  - {name: product_display_name, source_field: product_display_name, description: "The product's display name as RevenueCat reports it (free text the developer set, untrusted); for rest rows, RevenueCat's effective_expires_at of a subscription transaction (subscription_transactions); NULL for rest non-subscription purchases and in export files without the column."}
+  - {name: product_display_name, source_field: product_display_name, description: "The product's display name as RevenueCat reports it (free text the developer set, untrusted); NULL for rest and in export files without the column."}
   - {name: store, source_field: store, description: "The store, as reported (app_store, play_store, stripe, ...)."}
   - {name: platform, source_field: platform, description: "The platform of the purchase, as reported."}
   - {name: country, source_field: country, description: "ISO 3166 alpha-2 country of the purchase, as reported."}
-  - {name: country_source, source_field: country_source, description: "Where RevenueCat got country from, as reported (the store or an estimate); for rest rows, RevenueCat's effective_expires_at of a subscription transaction (subscription_transactions); NULL for rest non-subscription purchases and in export files without the column."}
+  - {name: country_source, source_field: country_source, description: "Where RevenueCat got country from, as reported (the store or an estimate); NULL for rest and in export files without the column."}
   - {name: environment, source_field: is_sandbox, description: "production or sandbox."}
   - {name: ownership_type, source_field: ownership_type, description: "PURCHASED or FAMILY_SHARED, as reported."}
   - {name: product_duration, source_field: product_duration, description: "ISO 8601 duration of the product's period, as reported."}

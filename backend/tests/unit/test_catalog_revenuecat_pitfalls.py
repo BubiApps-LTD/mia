@@ -66,3 +66,13 @@ def test_rest_revenue_names_the_bounded_scan_coverage(catalog: dict[str, Dataset
     ]  # fmt: skip
     assert found, table
     assert catalog[table].tags_of(found[0]) == ("*",), "the coverage note is table-wide (always)"
+
+
+@pytest.mark.parametrize("table", ["core.transactions", "hist.transactions_versions"])
+def test_only_effective_end_time_holds_the_rest_effective_expiry(catalog: dict[str, Dataset], table: str) -> None:
+    """P14 review r2: transactions.sql maps RevenueCat's effective_expires_at to effective_end_time only;
+    product_display_name and country_source are NULL on every REST row, so no other column claims the expiry."""
+    holders = [c.name for c in catalog[table].columns if "effective_expires_at" in c.description]
+    assert holders == ["effective_end_time"], (table, holders)
+    for name in ("product_display_name", "country_source"):
+        assert "NULL for rest" in _column(catalog, table, name), (table, name)
