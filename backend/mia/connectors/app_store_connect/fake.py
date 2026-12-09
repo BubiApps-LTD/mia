@@ -32,8 +32,10 @@ there is recorded in ``segment_tokens``) and the MD5 ``checksum`` of the gzip fi
   ``/v1/inAppPurchasePriceSchedules/{id}/manualPrices`` and ``/automaticPrices``,
   ``/v1/apps/{id}/subscriptionGroups``,
   ``/v1/subscriptionGroups/{id}/subscriptions``, ``/v1/subscriptions/{id}/prices`` (price points and
-  territories as ``included``), ``/v1/builds?filter[app]=`` (pre-release and app store versions as
-  ``included``), ``/v1/apps/{id}/ciProduct`` (404 without Xcode Cloud) and ``/v1/ciProducts/{id}/buildRuns``.
+  territories as ``included``), ``/v1/subscriptions/{id}/introductoryOffers`` (P14.28; territories and price
+  points as ``included``; the docs sample has none unless a test adds them), ``/v1/builds?filter[app]=``
+  (pre-release and app store versions as ``included``), ``/v1/apps/{id}/ciProduct`` (404 without Xcode
+  Cloud) and ``/v1/ciProducts/{id}/buildRuns``.
   In ``docs_sample()`` MagicWeather has a non-consumable (one manual, two automatic prices) and a monthly
   subscription (three prices, one of them scheduled for later) and three builds, two of them made by Xcode
   Cloud; PocketSky has one build and no product.
@@ -178,6 +180,18 @@ def price(entry_id: str, territory: str, currency: str, point: str, customer: st
     return {
         "id": entry_id, "startDate": start, "endDate": end, "territory": territory, "currency": currency,
         "point": point, "customerPrice": customer, "proceeds": proceeds,
+    }  # fmt: skip
+
+
+def intro_offer(offer_id: str, territory: str, mode: str, duration: str, periods: int, *,
+                currency: str, point: str | None = None, customer: str | None = None,
+                proceeds: str | None = None, start: str | None = None,
+                end: str | None = None) -> dict[str, Any]:  # fmt: skip
+    """An introductory offer of a subscription (P14.28); a free trial names no price point."""
+    return {
+        "id": offer_id, "territory": territory, "currency": currency, "offerMode": mode, "duration": duration,
+        "numberOfPeriods": periods, "startDate": start, "endDate": end, "point": point,
+        "customerPrice": customer, "proceeds": proceeds,
     }  # fmt: skip
 
 
@@ -664,6 +678,12 @@ class FakeAppStoreConnectApi:
             if sub is None:
                 return missing
             return self._prices(path, q, sub["prices"], "subscriptionPrices", "subscriptionPricePoint", None)
+        if len(parts) == 5 and parts[2] == "subscriptions" and parts[4] == "introductoryOffers":
+            sub = next((x for a in team.subscription_groups.values() for g in a for x in g["subscriptions"]
+                        if x["id"] == parts[3]), None)  # fmt: skip
+            if sub is None:
+                return missing
+            return self._intro_offers(path, q, sub.get("introductoryOffers", []))
         if path == "/v1/builds":
             if "filter[app]" not in q:
                 return _error(400, "PARAMETER_ERROR.REQUIRED", "filter[app] is required.")
@@ -741,6 +761,24 @@ class FakeAppStoreConnectApi:
             extra.append(
                 {"type": "territories", "id": e["territory"], "attributes": {"currency": e["currency"]}}
             )
+        return self._page(path, q, items, extra if "include" in q else [])
+
+    def _intro_offers(self, path: str, q: Mapping[str, str], offers: list[dict[str, Any]]) -> Response:
+        """``subscriptionIntroductoryOffers`` in Apple's shape, the territory and price point included."""
+        items, extra = [], []
+        for o in offers:
+            keys = ("duration", "offerMode", "numberOfPeriods", "startDate", "endDate")
+            point = {"type": "subscriptionPricePoints", "id": o["point"]} if o["point"] else None
+            items.append({"type": "subscriptionIntroductoryOffers", "id": o["id"],
+                          "attributes": {k: o[k] for k in keys}, "relationships": {
+                              "territory": {"data": {"type": "territories", "id": o["territory"]}},
+                              "subscriptionPricePoint": {"data": point}}})  # fmt: skip
+            extra.append(
+                {"type": "territories", "id": o["territory"], "attributes": {"currency": o["currency"]}}
+            )
+            if point:
+                extra.append({**point, "attributes": {"customerPrice": o["customerPrice"],
+                                                      "proceeds": o["proceeds"]}})  # fmt: skip
         return self._page(path, q, items, extra if "include" in q else [])
 
     def _builds(self, path: str, q: Mapping[str, str], builds: list[dict[str, Any]]) -> Response:

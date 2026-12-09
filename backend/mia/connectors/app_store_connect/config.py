@@ -8,6 +8,11 @@
   ``/v1/subscriptionGroups/{id}/subscriptions`` → ``/v1/subscriptions/{id}/prices``). A price entry names its
   price point (customer price and proceeds, as Apple states them) and its territory (whose currency the
   amounts are in) through ``included`` resources. One row per price entry; nothing is converted or computed.
+  Each subscription's introductory offers (``/v1/subscriptions/{id}/introductoryOffers``, P14.28: free trials,
+  pay-as-you-go and pay-up-front offers) are rows of the same snapshot with ``offer_id`` set: Apple's offer
+  mode, duration enum and number of periods as stated, the territory, and the price point's customer price
+  and proceeds when the offer has one (a free trial names none). Promotional offers, offer codes and
+  win-back offers are not read.
 - **Builds** (``builds``): ``/v1/builds?filter[app]=…`` with the build's pre-release version (version string,
   platform) and app store version (version string, state). ``repo_commit`` is the source commit of the Xcode
   Cloud run that made the build (``/v1/apps/{id}/ciProduct`` → ``/v1/ciProducts/{id}/buildRuns``), the run's
@@ -57,8 +62,14 @@ PRICE_SCHEDULES_SCHEMA: Final = _schema(
     ("start_date", pa.date32()),
     ("end_date", pa.date32()),
     ("manual", pa.bool_()),
+    ("offer_id", pa.string()),
+    ("offer_mode", pa.string()),
+    ("offer_duration", pa.string()),
+    ("offer_periods", pa.int64()),
 )
-"""The raw ``price_schedules`` snapshot: one row per price entry of an in-app purchase or subscription."""
+"""The raw ``price_schedules`` snapshot: one row per price entry of an in-app purchase or subscription and
+per introductory offer of a subscription (``offer_id`` set, P14.28; the offer columns are additive)."""
+INTRO_OFFER_TYPE: Final = "subscriptionIntroductoryOffers"
 
 BUILDS_SCHEMA: Final = _schema(
     ("app_id", pa.string()),
@@ -230,6 +241,58 @@ def price_rows(
                 "start_date": _day(attrs, "startDate", where),
                 "end_date": _day(attrs, "endDate", where),
                 "manual": listed_manual if listed_manual is not None else manual,
+                "offer_id": None,
+                "offer_mode": None,
+                "offer_duration": None,
+                "offer_periods": None,
+            }
+        )
+    return rows
+
+
+def intro_offer_rows(page: Mapping[str, Any], *, app_id: str, product_id: str) -> list[Row]:
+    """The introductory offers of one page of a subscription (P14.28), as Apple states them.
+
+    The territory and, for a paid offer, the price point come from ``included``; a free trial names no price
+    point, so its price, proceeds and currency stay ``NULL``. Duration and mode stay Apple's enum values."""
+    where = f"introductory offers of {product_id}"
+    known = included(page)
+    rows = []
+    for item in page["data"]:
+        offer_id, attrs = resource(item, INTRO_OFFER_TYPE, where)
+        territory = related(item, "territory", where)
+        point = related(item, "subscriptionPricePoint", where)
+        point_attrs = known.get(point) if point else None
+        if point is not None and point_attrs is None:
+            raise BadResponse(f"{where}: offer {offer_id} lacks its included price point")
+        currency = None
+        if point is not None and territory is not None:
+            territory_attrs = known.get(territory)
+            if territory_attrs is None:
+                raise BadResponse(f"{where}: offer {offer_id} lacks its included territory")
+            currency = _text(territory_attrs, "currency", where, required=True)
+            if not _CURRENCY.match(str(currency)):
+                raise BadResponse(f"{where}: currency {str(currency)[:10]!r} is not an ISO 4217 code")
+        periods = attrs.get("numberOfPeriods")
+        if periods is not None and (isinstance(periods, bool) or not isinstance(periods, int)):
+            raise BadResponse(f"{where}: numberOfPeriods is not a whole number")
+        rows.append(
+            {
+                "app_id": app_id,
+                "product_id": product_id,
+                "product_kind": AUTO_RENEWABLE,
+                "territory": territory[1] if territory else None,
+                "price_point_id": point[1] if point else None,
+                "customer_price": _amount(point_attrs, "customerPrice", where) if point_attrs else None,
+                "proceeds": _amount(point_attrs, "proceeds", where) if point_attrs else None,
+                "currency": currency,
+                "start_date": _day(attrs, "startDate", where),
+                "end_date": _day(attrs, "endDate", where),
+                "manual": None,
+                "offer_id": offer_id,
+                "offer_mode": _text(attrs, "offerMode", where, required=True),
+                "offer_duration": _text(attrs, "duration", where, required=True),
+                "offer_periods": periods,
             }
         )
     return rows
@@ -238,7 +301,10 @@ def price_rows(
 def price_key(row: Row) -> tuple[str, ...]:
     """The snapshot's deterministic row order (T-04)."""
     start = row["start_date"].isoformat() if row["start_date"] else ""
-    return (row["app_id"], row["product_id"], row["territory"], start, row["price_point_id"])
+    return (
+        row["app_id"], row["product_id"], row.get("offer_id") or "", row["territory"] or "", start,
+        row["price_point_id"] or "",
+    )  # fmt: skip
 
 
 # --- builds ------------------------------------------------------------------------------------------------

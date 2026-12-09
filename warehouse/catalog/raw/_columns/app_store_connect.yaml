@@ -9,7 +9,7 @@ columns:
   bundle_id: {description: "The app's bundle id."}
   country: {description: "The demo's storefront country (ISO 3166-1 alpha-2) of the day row."}
   created_at: {description: "When the review was written (UTC)."}
-  currency: {description: "The currency of customer_price and proceeds."}
+  currency: {description: "The currency of customer_price and proceeds; NULL for an introductory free trial (no price point)."}
   customer_price: {description: "The price the customer pays in currency in the territory, as Apple lists the price point.", unit: currency, additivity: not_additive}
   end_date: {description: "The last day the price applies; NULL when it has no end."}
   ended_at: {description: "When the product page experiment ended (UTC); NULL while running."}
@@ -22,9 +22,13 @@ columns:
   instance_id: {description: "Apple's id of the Analytics Report instance the line was read from."}
   manual: {description: "true when the price was set by hand for the territory, false when Apple equalized it from the base territory."}
   name: {description: "The name as App Store Connect lists it (user text)."}
+  offer_duration: {description: "price_schedules: Apple's introductory offer duration enum (THREE_DAYS, ONE_WEEK, TWO_WEEKS, ONE_MONTH, TWO_MONTHS, THREE_MONTHS, SIX_MONTHS, ONE_YEAR) as stated; NULL for a price entry."}
+  offer_id: {description: "price_schedules: Apple's id of the subscription introductory offer (P14.28); NULL for a price entry."}
+  offer_mode: {description: "price_schedules: the introductory offer mode as Apple states it (FREE_TRIAL, PAY_AS_YOU_GO, PAY_UP_FRONT); NULL for a price entry."}
+  offer_periods: {description: "price_schedules: the introductory offer's numberOfPeriods as Apple states it; NULL for a price entry.", additivity: not_additive}
   page_id: {description: "Apple's id of the custom product page."}
   platform: {description: "The platform (IOS, MAC_OS, TV_OS, VISION_OS), as Apple reports it."}
-  price_point_id: {description: "Apple's id of the price point."}
+  price_point_id: {description: "Apple's id of the price point; NULL for an introductory free trial."}
   primary_locale: {description: "The app's primary locale."}
   privacy_note: {description: "Apple's privacy caveat carried on every Analytics Reports row: rows below 5 users are omitted and counts carry noise, so totals over these rows are lower bounds."}
   proceeds: {description: "The developer proceeds Apple lists for the price point, in currency.", unit: currency, vendor_computed: true, additivity: not_additive}

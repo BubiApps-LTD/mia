@@ -115,6 +115,8 @@ def test_streams_are_declared_by_the_connector_with_the_p705_columns() -> None:
     assert PRICE_SCHEDULES_SCHEMA.names == [
         "app_id", "product_id", "product_kind", "territory", "price_point_id", "customer_price", "proceeds",
         "currency", "start_date", "end_date", "manual",
+        # P14.28: introductory offers are rows of the same snapshot (additive columns)
+        "offer_id", "offer_mode", "offer_duration", "offer_periods",
     ]  # fmt: skip
     assert BUILDS_SCHEMA.names == [
         "app_id", "platform", "version_string", "build_number", "uploaded_at", "processing_state",

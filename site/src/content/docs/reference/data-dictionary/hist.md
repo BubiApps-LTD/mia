@@ -1246,7 +1246,7 @@ App Store Product Page Optimization experiment history: each experiment of the t
 
 ## hist.product_prices
 
-Store price history of in-app purchases and subscriptions: App Store Connect price schedules and Google Play base plan, offer phase and one-time product purchase option regional prices, one version per run of equal snapshots. Both are pulled daily: App Store Connect price schedules need a key with the App Manager role, Play prices the service account's View app information permission.
+Store price history of in-app purchases and subscriptions: App Store Connect price schedules and subscription introductory offers, and Google Play base plan, offer phase and one-time product purchase option regional prices, one version per run of equal snapshots. Both are pulled daily: App Store Connect price schedules need a key with the App Manager role, Play prices the service account's View app information permission.
 
 - **Grain:** one row per store product price entry and version as MIA observed it
 - **Keys:** `source`, `account_id`, `store_app_ref`, `product_id`, `base_plan_id`, `purchase_option_id`, `offer_id`, `offer_phase`, `country`, `source_start_date`, `valid_from`
@@ -1265,6 +1265,8 @@ Store price history of in-app purchases and subscriptions: App Store Connect pri
 - App Store Connect rows need a key with the App Manager role; Google Play rows need the service account's View app information permission.
 - A Play offer has one row per phase (offer_phase from 0) and region; phase_pricing says whether Google stated an absolute price, an absolute discount, a relative discount or a free phase. MIA never derives a price from a discount: for discount phases price is NULL.
 - Play prices for regions Google adds later (otherRegionsConfig) and one-time product offers are not pulled.
+- App Store offer rows are introductory offers only; promotional offers, offer codes and win-back offers are not pulled. An App Store subscription without an offer row has no introductory offer in that territory as of the snapshot; history begins at the first pull after P14.28 (no backfill).
+- An App Store introductory offer is one row per territory with offer_phase 0: phase_pricing 'free' for a free trial (price, proceeds and currency NULL) and 'price' for pay-as-you-go or pay-up-front (Apple's price point). phase_duration is Apple's duration as an ISO 8601 period (ONE_WEEK is P1W); a duration Apple adds later stays as Apple names it. For pay-as-you-go the price is charged every period, phase_recurrence_count times; for pay-up-front once for the whole duration.
 - App Store Connect lists both manually set and automatically equalized prices (manual = false); a product has one entry per territory and scheduled start.
 - A version is known from the first snapshot that showed it, so valid_from can be up to a snapshot interval after the real change.
 - App Store Connect schedules carry their own start and end dates (source_start_date, source_end_date), which may lie in the future; valid_from/valid_to say when MIA saw the schedule entry, not when the price applies.
@@ -1279,18 +1281,18 @@ Store price history of in-app purchases and subscriptions: App Store Connect pri
 | `product_kind` |  | The product type: App Store in-app purchase type (CONSUMABLE, NON_CONSUMABLE, NON_RENEWING_SUBSCRIPTION) or AUTO_RENEWABLE_SUBSCRIPTION; Play subscription or one_time. |  |
 | `base_plan_id` |  | The Play subscription base plan; NULL for App Store and one-time products. |  |
 | `purchase_option_id` |  | The Play one-time product purchase option; NULL otherwise. |  |
-| `offer_id` |  | The Play offer the price belongs to; NULL for a base plan price. |  |
-| `offer_phase` |  | The Play offer phase, 0 for the first; NULL for base plan, one-time and App Store prices. |  |
-| `phase_duration` |  | The Play offer phase's duration as Google states it (ISO 8601, e.g. P1M). |  |
-| `phase_recurrence_count` |  | How many times the Play offer phase's duration repeats, as Google states it. |  |
-| `phase_pricing` |  | How Google states the Play offer phase's price: price, absolute_discount, relative_discount or free; NULL for other rows. |  |
+| `offer_id` |  | The Play offer or the App Store introductory offer the row belongs to; NULL for a base plan or regular price. |  |
+| `offer_phase` |  | The offer phase, 0 for the first (an App Store introductory offer has only phase 0); NULL for base plan, one-time and regular App Store prices. |  |
+| `phase_duration` |  | The offer phase's duration as ISO 8601 (e.g. P1W, P1M): Google's value, or Apple's introductory offer duration written as the period it names; an Apple value MIA does not know stays as Apple states it. |  |
+| `phase_recurrence_count` |  | How many times the offer phase's duration repeats, as the store states it (Apple: numberOfPeriods). |  |
+| `phase_pricing` |  | How the store states the offer phase's price: price, absolute_discount, relative_discount or free (App Store: free for FREE_TRIAL, price for PAY_AS_YOU_GO and PAY_UP_FRONT, NULL for a mode MIA does not know); NULL for other rows. |  |
 | `country` |  | The territory (App Store, ISO 3166 alpha-3) or region code (Play, alpha-2) as the store reports it. |  |
-| `price_point_id` |  | App Store Connect price point id; NULL for Play. |  |
-| `price` |  | The customer price in currency, as the store reports it; NULL for Play offer phases stated as a discount or free. | unit currency; additivity not_additive |
+| `price_point_id` |  | App Store Connect price point id; NULL for Play and App Store free trials. |  |
+| `price` |  | The customer price in currency, as the store reports it; NULL for Play offer phases stated as a discount or free and for App Store free trials. | unit currency; additivity not_additive |
 | `proceeds` |  | App Store Connect's proceeds of the price point in currency; NULL for Play. | unit currency; vendor_computed (the source computed it; MIA keeps it raw); additivity not_additive |
 | `absolute_discount` |  | Play offer phase: the amount Google states is taken off the base plan price in currency; NULL otherwise. | unit currency; vendor_computed (the source computed it; MIA keeps it raw); additivity not_additive |
 | `relative_discount` |  | Play offer phase: the fraction (0 to 1) Google states is taken off the base plan price; NULL otherwise. | vendor_computed (the source computed it; MIA keeps it raw); additivity not_additive |
-| `currency` |  | ISO 4217 code of price, proceeds and absolute_discount; NULL for relative-discount and free Play offer phases. |  |
+| `currency` |  | ISO 4217 code of price, proceeds and absolute_discount; NULL for relative-discount and free Play offer phases and App Store free trials. |  |
 | `source_start_date` |  | The day the store schedules the price to start; NULL when the store gives none. |  |
 | `source_end_date` |  | The day the store schedules the price to end; NULL when open-ended or not given. |  |
 | `manual` |  | App Store Connect: whether the price was set manually (not equalized automatically). |  |

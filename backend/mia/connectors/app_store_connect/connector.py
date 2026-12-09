@@ -23,9 +23,9 @@
 - **Apps** (``/v1/apps``): the team's apps (full snapshot): discovery offers each as a ``store_app``
   binding (Apple ID); the SKU links in-app purchase sales lines to their app.
 - **Price schedules and builds** (``config.py``, P7.11, owner decision KR4): full snapshots of the team's
-  in-app purchase and subscription price entries and of its builds (with the Xcode Cloud source commit when
-  the run names one) → ``hist.product_prices``, ``hist.app_builds``. Reading prices needs the App Manager
-  role.
+  in-app purchase and subscription price entries, of its subscriptions' introductory offers (P14.28) and of
+  its builds (with the Xcode Cloud source commit when the run names one) → ``hist.product_prices``,
+  ``hist.app_builds``. Reading prices needs the App Manager role.
 - **Product page metadata** (``product_pages.py``, P4.23, SP-16): full snapshots of the team's custom
   product pages and Product Page Optimization experiments with their treatments →
   ``hist.custom_product_pages``, ``hist.product_page_experiments``. Apple serves no experiment results; the
@@ -77,6 +77,7 @@ from mia.connectors.app_store_connect.config import (
     build_key,
     build_rows,
     ci_commits,
+    intro_offer_rows,
     price_key,
     price_rows,
 )
@@ -440,6 +441,28 @@ CAPABILITIES: Final[Sequence[Mapping[str, str]]] = (
             "breakdown. SP-16, P4.15."
         ),
         "evidence": "https://developer.apple.com/documentation/analytics-reports/app-download",
+    },
+    {
+        "question_type": "introductory_offer_config",
+        "platform": "ios",
+        "status": "available",
+        "reason": (
+            "The daily price_schedules snapshot reads every auto-renewable subscription's introductory "
+            "offers (free trial, pay-as-you-go, pay-up-front) per territory: offer mode, duration, number of "
+            "periods, start and end date and the offer price point as Apple states them, in "
+            "hist.product_prices (offer_id set, offer_phase 0). Needs the App Manager role. P14.28."
+        ),
+        "evidence": "https://developer.apple.com/documentation/appstoreconnectapi/subscriptionintroductoryoffer",
+    },
+    {
+        "question_type": "promotional_offer_config",
+        "platform": "ios",
+        "status": "unavailable",
+        "reason": (
+            "MIA reads App Store introductory offers only; promotional offers, offer codes and win-back "
+            "offers are not pulled, so their configuration is unknown to MIA, not absent. P14.28."
+        ),
+        "evidence": "https://developer.apple.com/documentation/appstoreconnectapi/subscriptionpromotionaloffer",
     },
 )
 """The capability entries of C-04 for ``meta.capabilities`` (SP-16, docs/connectors/app-store-connect.md)."""
@@ -1011,6 +1034,17 @@ class AppStoreConnectConnector:
                     page, app_id=app_id, product_id=product, product_kind=AUTO_RENEWABLE,
                     price_type="subscriptionPrices", point_relationship="subscriptionPricePoint", manual=None,
                 )  # fmt: skip
+        offer_params = {
+            "limit": str(PAGE_LIMIT),
+            "include": "territory,subscriptionPricePoint",
+            "fields[subscriptionPricePoints]": "customerPrice,proceeds",
+            "fields[territories]": "currency",
+        }
+        for sub_id, product in sorted(set(subscriptions)):
+            # introductory offers (P14.28): free trials, pay-as-you-go and pay-up-front, one call a day each
+            path = f"/subscriptions/{quote(sub_id, safe='')}/introductoryOffers"
+            async for page in self._pages(client, tokens, path, offer_params, ROLE_APP_MANAGER):
+                rows += intro_offer_rows(page, app_id=app_id, product_id=product)
         return rows
 
     async def _xcode_cloud_commits(
