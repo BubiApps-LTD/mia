@@ -177,7 +177,8 @@ async def test_six_prompts_are_listed_and_render_a_method(site: dict[str, str]) 
     text = given.messages[0].content.text
     assert given.messages[0].role == "user"
     assert text.startswith(f"Project: `{PUZZLE}`.")
-    # P14.23: live_entity_get is not built; actions_propose reads the live state
+    # P9.18: the current state comes from live_entity_get; actions_propose reads it again
+    assert "live_entity_get" in text
     assert "actions_capabilities" in text
     assert "actions_propose" in text
     assert load_prompt("adset_triage") in text

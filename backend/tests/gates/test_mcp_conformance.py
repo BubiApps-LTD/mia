@@ -105,6 +105,8 @@ ACTION_HINTS = {
         "idempotentHint": True,
         "openWorldHint": False,
     },
+    # P9.18: reads the ad platform (open world), changes nothing there, each read is kept
+    "live_entity_get": SOURCE_HINTS,
 }
 
 INJECTIONS = (

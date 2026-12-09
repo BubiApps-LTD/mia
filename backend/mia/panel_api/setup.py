@@ -36,6 +36,7 @@ from mia.panel_api.auth import reauthenticate, require_session
 from mia.panel_api.security import PASSWORD_MAX
 from mia.state.action_log import applied_changes
 from mia.state.generations import GenerationStore
+from mia.state.live_reads import live_reads
 from mia.state.projects import ProjectModelError, ProjectStore
 from mia.state.setup import (
     confirm_master_key_backup,
@@ -78,6 +79,7 @@ def load_demo(folder: Path, engine: Engine) -> int:
         load_catalog(catalog_dir()),
         store.snapshot(),
         actions=applied_changes(engine),
+        live_reads=live_reads(engine),
     )
     generation = publish_warehouse(result.path, folder, GenerationStore(engine))
     in_use = lake_files_in_use(folder)

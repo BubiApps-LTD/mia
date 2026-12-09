@@ -35,6 +35,7 @@ import secrets
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from typing import Any, Final
 
 import anyio.to_thread
@@ -69,6 +70,7 @@ from mia.actions.store import (
 )
 from mia.connectors.base.live import EntityNotFoundError, LiveEntity
 from mia.state.connections import writes_enabled
+from mia.state.live_reads import record_live_read
 from mia.state.projects import ProjectSnapshot, ProjectStore
 
 LIFETIME: Final = timedelta(hours=24)
@@ -362,7 +364,9 @@ class ProposalService:
             if len(dumps(action.params).encode()) > MAX_PARAMS_BYTES:
                 raise ProposalError(f"action {n}: params are limited to {MAX_PARAMS_BYTES} bytes")
 
-    def _connection(self, snapshot: ProjectSnapshot, project: str, action: ActionInput) -> str:
+    def _connection(
+        self, snapshot: ProjectSnapshot, project: str, action: ActionInput, *, writes: bool = True
+    ) -> str:
         bound = {b.connection_id for b in snapshot.bindings if b.project_id == project}
         candidates = sorted(
             c.connection_id
@@ -382,7 +386,7 @@ class ProposalService:
         status = next(c.status for c in snapshot.connections if c.connection_id == chosen)
         if status != "active":
             raise ProposalError(f"the connection is {status}; renew it on the Connections page first")
-        if not writes_enabled(self._engine(), chosen):
+        if writes and not writes_enabled(self._engine(), chosen):
             raise ProposalError(WRITES_NOT_ENABLED)
         return chosen
 
@@ -461,6 +465,77 @@ class ProposalService:
             payload_digest="",
         )
         return NewAction(**{**new.__dict__, "payload_digest": payload_digest(project, new)}), change.impact
+
+    # --- live read (P9.18) -------------------------------------------------------------------------------
+
+    async def live_entity(
+        self, proposer: Proposer, project: str, source: str, entity: str, connection_id: str | None = None
+    ) -> dict[str, Any]:
+        """The current state of one campaign, ad set / ad group, ad or keyword of the project, read from the
+        platform's API through the project's connection (its read credential; writes need not be enabled),
+        and kept in ``live_entity_reads`` for ``hist.live_entity_reads``.
+
+        The binding check is the proposal's (U-09): a campaign is checked before the API call, any other
+        entity after the read gives its campaign; a refusal names nothing of another project and keeps
+        nothing. Reading changes nothing on the account."""
+        snapshot = await anyio.to_thread.run_sync(self._project, proposer, project)
+        if source not in catalog.PLATFORMS:
+            raise ProposalError(f"platform must be one of {', '.join(catalog.PLATFORMS)}")
+        kind, entity_id = _kind(entity)
+        kinds = catalog.live_kinds(source)
+        if kind not in kinds:
+            raise ProposalError(f"live_entity_get on {source} reads: {', '.join(kinds)}")
+        connection = await anyio.to_thread.run_sync(
+            partial(
+                self._connection,
+                snapshot,
+                project,
+                ActionInput(source, entity, "", {}, connection_id),
+                writes=False,
+            )
+        )
+        entity = f"{kind}/{entity_id}"
+        if kind == "campaign" and not await anyio.to_thread.run_sync(
+            self._assigned, snapshot, project, connection, source, entity_id
+        ):
+            raise ProposalError(NOT_IN_PROJECT)
+        try:
+            live = await self._live_read(connection, source, entity)
+        except EntityNotFoundError:
+            raise ProposalError(NOT_IN_PROJECT) from None
+        except Exception as exc:
+            raise ProposalError(f"the live read failed ({type(exc).__name__}); try again") from None
+        campaign = entity_id if kind == "campaign" else str(live.fields.get("campaign_id") or "")
+        if not campaign or not await anyio.to_thread.run_sync(
+            self._assigned, snapshot, project, connection, source, campaign
+        ):
+            raise ProposalError(NOT_IN_PROJECT)
+        fields = plain(dict(live.fields))
+        read_id = await anyio.to_thread.run_sync(
+            partial(
+                record_live_read,
+                self._engine(),
+                project_id=project,
+                connection_id=connection,
+                source=source,
+                entity_kind=kind,
+                entity_id=entity_id,
+                campaign_id=campaign,
+                fields=fields,
+                read_at=live.read_at,
+            )
+        )
+        return {
+            "read_id": read_id,
+            "project_id": project,
+            "source": source,
+            "connection_id": connection,
+            "entity": entity,
+            "entity_kind": kind,
+            "campaign_id": campaign,
+            "read_at": iso(live.read_at),
+            "fields": fields,
+        }
 
     @staticmethod
     def _evidence(evidence: Sequence[EvidenceInput], run: EvidenceRun | None) -> list[dict[str, Any]]:

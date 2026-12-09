@@ -406,14 +406,16 @@ def test_rebuild_flows_lake_to_core_to_catalog(tmp_path: Path) -> None:
     lake, target, sql = tmp_path / "lake", tmp_path / "mia.duckdb", tmp_path / "sql"
     (sql / "core").mkdir(parents=True)
     (sql / "core" / "days.sql").write_text(LAKE_MODEL)
-    # core.mia_actions (P9.16) and core.ga4_agent_report_defs (P14.24) are published on every rebuild, so
-    # the catalog documents them too
+    # core.mia_actions (P9.16), core.ga4_agent_report_defs (P14.24) and hist.live_entity_reads (P9.18) are
+    # published on every rebuild, so the catalog documents them too
     mia_actions = (catalog_dir() / "core" / "mia_actions.yaml").read_text(encoding="utf-8")
     agent_defs = (catalog_dir() / "core" / "ga4_agent_report_defs.yaml").read_text(encoding="utf-8")
+    live_reads = (catalog_dir() / "hist" / "live_entity_reads.yaml").read_text(encoding="utf-8")
     files = {
         "core/days.yaml": DAYS_CATALOG,
         "core/mia_actions.yaml": mia_actions,
         "core/ga4_agent_report_defs.yaml": agent_defs,
+        "hist/live_entity_reads.yaml": live_reads,
     }
     catalog = load_catalog(with_meta(tmp_path / "catalog", files))
     writer = LakeWriter(lake, clock=Clock())
@@ -426,6 +428,7 @@ def test_rebuild_flows_lake_to_core_to_catalog(tmp_path: Path) -> None:
             ("core.days",),
             ("core.ga4_agent_report_defs",),
             ("core.mia_actions",),
+            ("hist.live_entity_reads",),
             ("meta.capabilities",),
             ("meta.columns",),
             ("meta.datasets",),

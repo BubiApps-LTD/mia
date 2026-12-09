@@ -4,7 +4,8 @@
 
 The owner's decision (KR9) is a full delete. One transaction removes:
 
-- the project's bindings, apps, conversion value schemas, repositories and saved GA4 reports;
+- the project's bindings, apps, conversion value schemas, repositories, saved GA4 reports and the live
+  entity reads ``live_entity_get`` kept for it (P9.18);
 - its write proposals with their actions, audit events, approvals and dispatch intents (the immutability
   triggers let these go only while the project is named in ``project_deletions``, revision 0021);
 - its project-level connections with their saved read and write credentials (vault records, never shown,
@@ -63,6 +64,7 @@ from mia.state.schema import (
     ga4_saved_reports,
     gaps,
     jobs,
+    live_entity_reads,
     mcp_token_projects,
     mcp_tokens,
     part_names,
@@ -279,6 +281,7 @@ def delete_project(
         conn.execute(delete(apps).where(apps.c.project_id == project_id))
         conn.execute(delete(project_repos).where(project_repos.c.project_id == project_id))
         conn.execute(delete(ga4_saved_reports).where(ga4_saved_reports.c.project_id == project_id))
+        conn.execute(delete(live_entity_reads).where(live_entity_reads.c.project_id == project_id))
         conn.execute(
             delete(project_bindings).where(
                 or_(project_bindings.c.project_id == project_id, project_bindings.c.connection_id.in_(owned))

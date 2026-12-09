@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """The proposal tools (P9.01, docs/mcp/tools.md): ``actions_capabilities``, ``actions_list``,
-``actions_get`` (``read`` scope, read-only), ``actions_propose`` and ``actions_cancel`` (``propose`` scope).
+``actions_get`` (``read`` scope, read-only), ``actions_propose`` and ``actions_cancel`` (``propose`` scope),
+and ``live_entity_get`` (P9.18, ``read`` scope, read-only, open world): the current state of one bound ad
+entity from the platform's API, kept in ``hist.live_entity_reads``.
 
 A proposal has no effect on an ad account: it waits for a per-action approval in the panel (U-02). There is
 deliberately no approve or execute tool, and this module reaches neither ``ApprovalService`` nor the
@@ -47,12 +49,22 @@ WITHHELD: Final = (
     "evidence result withheld: it was read under other table access than this token's; rerun the evidence "
     "sql with sql_query"
 )
-READ_TOOLS: Final = ("actions_capabilities", "actions_list", "actions_get")
+READ_TOOLS: Final = ("actions_capabilities", "actions_list", "actions_get", "live_entity_get")
 PROPOSE_HINTS: Final = ToolAnnotations(
     read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=True
 )
 """Records a proposal (not read-only) that changes nothing without an approval (not destructive); it reads
 the live state from the ad platform (open world); each call without an idempotency key records anew."""
+LIVE_HINTS: Final = ToolAnnotations(
+    read_only_hint=True, destructive_hint=False, idempotent_hint=False, open_world_hint=True
+)
+"""Reads the ad platform (open world) and changes nothing there (read-only); each call reads anew and keeps
+the read in ``hist`` (not idempotent)."""
+LIVE_PROVENANCE: Final = (
+    "provenance: live read from the {source} API through connection {connection} at {read_at} (UTC), not "
+    "from the warehouse; kept as read {read_id} in hist.live_entity_reads from the next warehouse run"
+)
+LIVE_UNTRUSTED: Final = ("fields",)
 CANCEL_HINTS: Final = ToolAnnotations(
     read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=False
 )
@@ -67,6 +79,7 @@ UNTRUSTED_FIELDS: Final = (
     "actions[].warnings",
 )
 ACTIONS_TOOLS: Final = (*READ_TOOLS, "actions_propose", "actions_cancel")
+"""Every tool this module registers (``live_entity_get`` is one of the read tools)."""
 ACTION_CLIP: Final = ("params", "before", "diff", "inverse", "warnings", "guardrails")
 """The action fields cut to fit the budget (P9.14); identifiers, status and the payload digest never are."""
 CLIP_LEVELS: Final = ((20, 200), (8, 80), (3, 40), (1, 24), (0, 0))
@@ -209,6 +222,21 @@ class Capabilities(_Out):
     )
     notice: str
     generated_at: str
+
+
+class LiveEntityResult(_Out):
+    read_id: str = Field(description="The read's id in hist.live_entity_reads.")
+    project_id: str
+    source: str
+    connection_id: str
+    entity: str = Field(description="<kind>/<id> as read.")
+    entity_kind: str
+    campaign_id: str = Field(description="The campaign whose project binding was checked.")
+    read_at: str = Field(description="When the platform answered (UTC).")
+    fields: dict[str, Any] = Field(
+        description="The entity's current values as the platform returned them (source text): status, "
+        "budget, bid and targeting fields the write actions use."
+    )
 
 
 class ActionArg(BaseModel):
@@ -471,6 +499,16 @@ class ActionToolService:
         )
         return {"provenance": PROVENANCE, "untrusted": field_mark([]), "scope": project, **data}
 
+    async def live(
+        self, caller: Caller, project: str, source: str, entity: str, connection_id: str | None
+    ) -> dict[str, Any]:
+        proposer = self._proposer(caller, READ_SCOPE)
+        data = await self._proposals.live_entity(proposer, self._one(project), source, entity, connection_id)
+        provenance = LIVE_PROVENANCE.format(
+            source=source, connection=data["connection_id"], read_at=data["read_at"], read_id=data["read_id"]
+        )
+        return {"provenance": provenance, "untrusted": field_mark(list(LIVE_UNTRUSTED)), **data}
+
     def capabilities(self, caller: Caller, project: str) -> dict[str, Any]:
         proposer = self._proposer(caller, READ_SCOPE)
         data = self._proposals.capabilities(proposer, self._one(project))
@@ -481,7 +519,7 @@ ProposalId = Annotated[str, Field(description="A proposal ID from actions_propos
 
 
 def register_action_tools(server: MCPServer, service: ActionToolService) -> None:
-    """Register the five proposal tools on ``server``."""
+    """Register the five proposal tools and ``live_entity_get`` on ``server``."""
 
     def caller() -> Caller:
         try:
@@ -545,6 +583,36 @@ def register_action_tools(server: MCPServer, service: ActionToolService) -> None
     )
     async def actions_get(project: Project, proposal_id: ProposalId) -> Annotated[CallToolResult, GetResult]:
         return await sync(service.get, project, proposal_id)
+
+    @server.tool(
+        name="live_entity_get",
+        title="Live entity state",
+        description=(
+            "The current state of one campaign, ad set / ad group, ad or keyword of the project, read "
+            "now from the ad platform's API (not the warehouse): status, budget, bid and targeting "
+            "fields. MIA checks that the entity's campaign belongs to the project. Read-only; the read "
+            "is kept in hist.live_entity_reads."
+        ),
+        annotations=LIVE_HINTS,
+        structured_output=True,
+    )
+    async def live_entity_get(
+        project: Project,
+        source: Annotated[str, Field(description="google_ads, meta_ads, apple_ads or tiktok_ads.")],
+        entity: Annotated[
+            str, Field(description="<kind>/<id>, e.g. campaign/123, adset/456, ad_group/7, keyword/789.")
+        ],
+        connection_id: Annotated[
+            str | None,
+            Field(default=None, description="Needed only when the project has several connections of it."),
+        ] = None,
+    ) -> Annotated[CallToolResult, LiveEntityResult]:
+        who = caller()
+        try:
+            data = await service.live(who, project, source, entity, connection_id)
+        except (ReadError, ProposalError) as exc:
+            raise ToolError(str(exc)) from exc
+        return _result(data)
 
     @server.tool(
         name="actions_propose",

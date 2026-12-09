@@ -114,3 +114,10 @@ UNDO_NOTICE: Final = "Undo does not bring back money already spent or the learni
 def entity_kinds(action_type: str, platform: str) -> tuple[str, ...]:
     """The entity kinds ``action_type`` applies to on ``platform`` (empty = not in the catalog)."""
     return ENTITY_KINDS.get(action_type, {}).get(platform, ())
+
+
+def live_kinds(platform: str) -> tuple[str, ...]:
+    """The entity kinds ``live_entity_get`` reads on ``platform`` (P9.18): every kind an action applies to,
+    in the catalog's order (empty = not an ad platform of the catalog)."""
+    kinds = (k for by_platform in ENTITY_KINDS.values() for k in by_platform.get(platform, ()))
+    return tuple(dict.fromkeys(kinds))

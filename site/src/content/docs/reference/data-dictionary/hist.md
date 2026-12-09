@@ -25,6 +25,7 @@ Change history: settings, budgets, statuses and schemas over time (valid_from/va
 | [hist.firebase_events_versions](#histfirebase_events_versions) | one row per exported GA4 event of a dataset day (its winning pull, by newest table revision), in every complete pull that held it |
 | [hist.ga4_report_rows_versions](#histga4_report_rows_versions) | one row per GA4 property, report definition, day, cohort day offset, dimension combination and metric, in every complete pull that held it |
 | [hist.google_asset_perf_daily_versions](#histgoogle_asset_perf_daily_versions) | one row per Google Ads ad group, asset, field type and source day, from the winning pull of its account day, in every complete pull that held it |
+| [hist.live_entity_reads](#histlive_entity_reads) | one row per field of one live read |
 | [hist.mmp_aggregate_daily_versions](#histmmp_aggregate_daily_versions) | one row per MMP aggregate report line, app, report, UTC day, agency, media source, campaign and country, in every complete pull that held it |
 | [hist.mmp_events_versions](#histmmp_events_versions) | one row per event line of an MMP raw events report or event activity of an MMP raw upload, in every complete pull that held it |
 | [hist.mmp_installs_versions](#histmmp_installs_versions) | one row per install line of an MMP raw installs report or install activity of an MMP raw upload, in every complete pull that held it |
@@ -786,6 +787,40 @@ Every pull version of core.google_asset_perf_daily: the rows of every complete p
 | `valid_from` |  | When this version became the one core shows (UTC): the pulled_at at which it won its unit; NULL for a version that never was in core (a stale out-of-order download or a copy core does not keep). |  |
 | `valid_to` |  | When core stopped showing it (UTC): the pulled_at of the next winner; infinity while it is in core; NULL for a version that never was in core. |  |
 | `retracted_at` |  | For a row whose key is no longer in core: since when it has been absent (UTC), never before its own pull; NULL while the key is in core. |  |
+
+## hist.live_entity_reads
+
+Every live read the live_entity_get MCP tool served (P9.18): the current state of one campaign, ad set / ad group, ad or keyword as the ad platform's API returned it at that moment, one row per field, copied from MIA's read log on every warehouse run. Answers "what did the agent see on the platform, and when".
+
+- **Grain:** one row per field of one live read
+- **Keys:** `read_id`, `field`
+- **Sources:** `state/live_entity_reads`
+- **Catalog file:** `warehouse/catalog/hist/live_entity_reads.yaml`
+
+**Join recipes**
+
+- `hist.live_entity_reads.project_id = core.projects.project_id`
+- `hist.live_entity_reads.connection_id = core.connections.connection_id`
+- `hist.live_entity_reads.platform = core.ad_campaigns.platform AND hist.live_entity_reads.campaign_id = core.ad_campaigns.campaign_id`
+
+**Pitfalls**
+
+- A row is one observation at read_at, not a change: only reads an agent asked for are here, so the gaps between reads say nothing. Field changes are in hist.ad_entity_changes.
+- Fields use MIA's live field names, which can differ from the snapshot columns and the platform's change history fields; value is text (strings as is, numbers and lists as JSON) in the platform's own units.
+- A read made after the last warehouse run appears only after the next one; the tool's result is the current value.
+
+| Column | Type | Description | Notes |
+|---|---|---|---|
+| `read_id` | VARCHAR | The read's id, as live_entity_get returned it. |  |
+| `project_id` | VARCHAR | The project the entity was read for. |  |
+| `connection_id` | VARCHAR | The connection the read went through. |  |
+| `platform` | VARCHAR | Connector id of the ad network: google_ads, meta_ads, apple_ads or tiktok_ads. |  |
+| `entity_type` | VARCHAR | The entity's kind: campaign, ad_group, ad (Google), adset, ad (Meta), adgroup, keyword (Apple Ads), adgroup, ad (TikTok). |  |
+| `entity_id` | VARCHAR | The entity's id as the platform reports it. |  |
+| `campaign_id` | VARCHAR | The campaign whose project binding was checked (the entity itself for a campaign). |  |
+| `field` | VARCHAR | The field in MIA's live field names (e.g. status, daily_budget, campaign_id). |  |
+| `value` | VARCHAR | The field's value as the platform returned it, as text; NULL when it had none. |  |
+| `read_at` | TIMESTAMP WITH TIME ZONE | When the platform answered (UTC). |  |
 
 ## hist.mmp_aggregate_daily_versions
 

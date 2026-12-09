@@ -69,6 +69,7 @@ from mia.mcp.reader import Caller, ReadError, ReadService
 from mia.mcp.untrusted import field_mark
 from mia.state.action_log import applied_changes
 from mia.state.ga4 import Ga4ToolLedger, SavedReportStore
+from mia.state.live_reads import live_reads
 from mia.state.projects import ProjectStore
 from mia.warehouse import publish_state
 from mia.warehouse.publish_state import PublishBackoff, PublishDeferredError
@@ -621,6 +622,7 @@ def refresh_warehouse(folder: Path, engine: Engine, *, backoff: PublishBackoff |
                 load_catalog(catalog_dir()),
                 ProjectStore(engine).snapshot(),
                 actions=applied_changes(engine),
+                live_reads=live_reads(engine),
             )
             generation = publish_warehouse(result.path, folder, GenerationStore(engine))
         except Exception as exc:

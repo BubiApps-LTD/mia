@@ -526,6 +526,26 @@ action_events = Table(
     Index("ix_action_events_action_id", "action_id", "event_id"),
 )
 
+# --- live entity reads (revision 0032, P9.18) --------------------------------------------------------------
+# Every live read ``live_entity_get`` served: one entity's values from the ad platform's API, after its
+# campaign was checked to belong to the project (U-09). The writer copies them into ``hist.live_entity_reads``
+# (``mia.warehouse.live_reads``); deleting the project deletes its rows (KR9). No token or credential (U-08).
+
+live_entity_reads = Table(
+    "live_entity_reads",
+    metadata,
+    Column("read_id", Text, primary_key=True),
+    Column("project_id", Text, nullable=False),
+    Column("connection_id", Text, nullable=False),
+    Column("source", Text, nullable=False),  # connector id: google_ads / meta_ads / apple_ads / tiktok_ads
+    Column("entity_kind", Text, nullable=False),  # campaign / ad_group / adset / adgroup / ad / keyword
+    Column("entity_id", Text, nullable=False),
+    Column("campaign_id", Text, nullable=False),  # the campaign whose project binding was checked (U-09)
+    Column("fields", Text, nullable=False),  # JSON: the values the platform returned
+    Column("read_at", Text, nullable=False),  # ISO 8601 UTC of the live read
+    Index("ix_live_entity_reads_project_id", "project_id", "read_at"),
+)
+
 # --- project deletion (revision 0021, P12.17) --------------------------------------------------------------
 # Names the project ``ProjectStore.delete_project`` is removing, inside that one transaction only: the
 # triggers that keep proposals, actions, events, approvals and dispatch intents immutable let a row go only

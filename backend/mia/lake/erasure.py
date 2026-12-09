@@ -429,6 +429,7 @@ def scrub_surfaces(data_dir: Path, engine: Engine, marks: Collection[str], hashe
 def _rebuild(data_dir: Path, engine: Engine) -> Path:
     from mia.datadir import WAREHOUSE_FILE
     from mia.state.action_log import applied_changes
+    from mia.state.live_reads import live_reads
     from mia.state.projects import ProjectStore
     from mia.warehouse.catalog import catalog_dir, load_catalog
     from mia.warehouse.graph import load_models, models_dir
@@ -441,6 +442,7 @@ def _rebuild(data_dir: Path, engine: Engine) -> Path:
         load_catalog(catalog_dir()),
         ProjectStore(engine).snapshot(),
         actions=applied_changes(engine),
+        live_reads=live_reads(engine),
     )
     return result.path
 
