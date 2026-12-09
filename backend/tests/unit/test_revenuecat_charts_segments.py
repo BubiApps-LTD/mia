@@ -238,34 +238,40 @@ def test_the_catalog_join_recipe_matches_total_and_segment_rows(pulled: tuple[An
     assert matched == (10, totals[0])
 
 
-def test_a_refused_segmentation_stops_the_scheduled_charts_job_by_name(
-    api: FakeRevenueCatApi, data_dir: Path
+def test_a_refused_segmentation_is_logged_by_name_and_the_charts_job_succeeds(
+    api: FakeRevenueCatApi, data_dir: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """P14 review r1: a refused segmentation is never dropped silently. The scheduled charts pull writes the
-    chart total and every segmentation it read, then stops with a request error naming the refused one, so
-    the job history and sync_status show it (the skip mechanism of the per-app streams, P14.28)."""
+    """P14 review r1 (orchestrator decision, replaces the stop of ba44921): a segmentation RevenueCat refuses
+    never stops the scheduled charts pull, so no request error and no hold. The chart totals and every
+    segmentation read are written; the refused one is named in a structured warning (no secret, S-01)."""
     import asyncio
+    import logging
 
-    from mia.connectors.base.errors import RequestRejected
     from mia.connectors.base.scope import PullScope
 
     connector = _connector(api)
     writer = LakeWriter(data_dir / "lake")
     client = make_client(connector.egress_domains, api)
-    with pytest.raises(RequestRejected) as stopped:
-        asyncio.run(
+    with caplog.at_level(logging.WARNING, logger="mia.connectors.revenuecat"):
+        records = asyncio.run(
             connector.pull_stream_to_lake(
                 client, writer, "charts", DAYS[0], DAYS[-1],
                 scope=PullScope({"rc_project": (RC_PROJECT,)}),
             )
         )  # fmt: skip
-    message = str(stopped.value)
-    assert f"{RC_PROJECT} revenue:product" in message
-    assert "segmentation(s) refused" in message
-    assert stopped.value.status == 400
+    assert records
+    warned = [r for r in caplog.records if getattr(r, "refused_segmentations", None)]
+    assert warned, "the refused segmentation must be logged as a structured warning"
+    assert f"{RC_PROJECT} revenue:product" in warned[0].__dict__["refused_segmentations"]
+    assert "revenue:product" in warned[0].getMessage()
+    assert "sk_" not in warned[0].getMessage()
     written = duckdb.execute(
-        "SELECT count(*) FROM read_parquet(?) WHERE segment_dimension IS NULL OR segment_dimension = 'store'",
+        "SELECT count(*) FILTER (WHERE segment_dimension IS NULL),"
+        " count(*) FILTER (WHERE segment_dimension = 'store'),"
+        " count(*) FILTER (WHERE segment_dimension = 'product') FROM read_parquet(?, union_by_name=true)",
         [str(data_dir / "lake" / "**" / "*.parquet")],
     ).fetchone()
     assert written is not None
-    assert written[0] > 0  # the total and the read segmentations stay written
+    assert written[0] > 0  # the chart totals
+    assert written[1] > 0  # the segmentation RevenueCat answered
+    assert written[2] == 0  # the refused one has no row

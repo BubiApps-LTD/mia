@@ -1233,7 +1233,7 @@ class RevenueCatConnector:
         ``/options`` offers; a segmentation RevenueCat refuses (400) is skipped and named in
         ``segments_skipped``, never failing the pull. Every segmentation lands in the same pull, so
         ``replace_scope [account, source_date]`` holds. The scheduled pull (``pull_stream_to_lake``) then
-        stops the stream naming the refused segmentations (review r1)."""
+        logs the refused segmentations by name and ends normally (review r1)."""
         key = self._key()
         rows: list[Row] = []
         skipped: list[str] = []
@@ -1401,14 +1401,15 @@ class RevenueCatConnector:
             else:
                 records.append(await self.pull_offerings_to_lake(client, writer, project_id))
         if refused:
-            # review r1: every chart total and read segmentation is written; the stream stops visibly (job
-            # history, sync_status) naming what RevenueCat refused, never a silent gap in core.vendor_charts
-            log.warning("RevenueCat refused chart segmentation(s): %s", ", ".join(refused))
-            raise RequestRejected(
-                f"{CHARTS_STREAM}: {len(refused)} segmentation(s) refused by RevenueCat "
-                f"({', '.join(refused)}); the chart totals and the other segmentations were written",
-                400,
-            )
+            # review r1 (orchestrator decision): a refusal is permanent, so it never stops the job (a stop
+            # held the stream on every run and left the charts stale). Every chart total and read
+            # segmentation is written; the refused ones are named in a structured warning (ids and chart
+            # names only, S-01) and the catalog says a refused segmentation has no row (no data, not zero).
+            log.warning(
+                "RevenueCat refused %d chart segmentation(s), left out: %s",
+                len(refused), ", ".join(refused),
+                extra={"stream": CHARTS_STREAM, "refused_segmentations": tuple(refused)},
+            )  # fmt: skip
         return records
 
     # --- source card ----------------------------------------------------------------------------------

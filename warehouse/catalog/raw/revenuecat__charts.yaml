@@ -16,6 +16,8 @@ pitfalls:
     columns: [incomplete]
   - text: "measure_index is the measure's position in that pull's answer, not an identity; select a measure by measure_name. Rows of different measures or segments of one chart are not added together."
     always: true
+  - text: "RevenueCat can refuse some chart and segment combinations (e.g. revenue by product): MIA writes the chart total and every segmentation RevenueCat answers and skips the refused one, so a refused segmentation has no rows. A missing segment_dimension for a chart means no data from RevenueCat, never zero."
+    always: true
   - text: "Filter segment_dimension IS NULL for a RevenueCat chart total and never add rows of different segment_dimension: RevenueCat charts are pulled once as the chart total (segment_dimension NULL) and, for revenue, actives, mrr, actives_new, trials_new, customers_new, conversion_to_paying and churn, once more per segment dimension RevenueCat offers (store, platform, country, product). Rows of one segment_dimension partition the chart only where RevenueCat says so; is_other rows hold the folded remainder and is_total rows RevenueCat's own total."
     always: true
 restatement_window: "replace_scope [account, source_date]: the newest pull that covers a day replaces that day's older rows; the last 30 days are pulled again"

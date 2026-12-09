@@ -777,8 +777,8 @@ class ConnectionPulls:
         except NothingBound as exc:
             raise StopJob(str(exc), kind=CONFIG_UNBOUND) from None
         except Exception:
-            # review r1: a pull that wrote its data and then stopped visibly (a refused RevenueCat chart
-            # segmentation) keeps the re-read it asked for; the next pull would not see the change again
+            # review r1: a pull that asked for a re-read and then stopped (e.g. a later RevenueCat project of
+            # the same pull refused) keeps that re-read; the next pull would not see the change again
             await self._plan_requested(connector, job, spec)
             raise
         if restating:

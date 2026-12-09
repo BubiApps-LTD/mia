@@ -196,11 +196,12 @@ async def test_a_measure_layout_change_rereads_the_whole_history_and_core_keys_m
     assert described == [("RevenueCat's definition of Churn Rate",)]
 
 
-async def test_a_layout_change_is_reread_also_when_the_pull_stops_for_a_refused_segmentation(
+async def test_a_refused_segmentation_neither_stops_the_charts_job_nor_loses_a_layout_reread(
     engine: Engine, data_dir: Path
 ) -> None:
-    """P14 review r1: a refused segmentation stops the charts job after the pull is written; the re-read the
-    same pull asked for (a measure layout change) is still planned, never lost with the stop."""
+    """P14 review r1 (orchestrator decision): a segmentation RevenueCat refuses is permanent, so it never
+    stops the charts job (a stop would put the stream on hold on every run and leave the charts stale). The
+    job ends normally and the re-read the same pull asked for (a measure layout change) is planned."""
     lake = data_dir / "lake"
     project = FakeProject(
         RC_PROJECT, "Pilot", charts={"churn": _churn(OLD)}, chart_options={"churn": ["store"]}
@@ -208,11 +209,39 @@ async def test_a_layout_change_is_reread_also_when_the_pull_stops_for_a_refused_
     api = FakeRevenueCatApi(projects=[project])
     pulls = _pulls(engine, lake, api)
     handle = pulls.handlers()[JobKind.PULL]
-    with pytest.raises(Exception, match=r"churn:store|churn store|segmentation"):
-        await handle(_job(JobKind.PULL, (DAYS[0], DAYS[-1])))
+    await handle(_job(JobKind.PULL, (DAYS[0], DAYS[-1])))  # no stop for the refused segmentation
     assert _charts_backfill(engine) == []
     project.charts["churn"] = _churn(NEW)
-    with pytest.raises(Exception, match=r"segmentation\(s\) refused by RevenueCat"):
+    await handle(_job(JobKind.PULL, (DAYS[10], DAYS[-1]), job_id=2))
+    assert _charts_backfill(engine), "the layout change must plan a full-depth re-read"
+
+
+async def test_a_layout_change_is_reread_also_when_the_pull_stops_afterwards(
+    engine: Engine, data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P14 review r1 (kept from ba44921): a pull that asked for a re-read (a measure layout change) and then
+    stops (e.g. a later project of the same pull is refused) keeps that re-read; the next pull would not see
+    the change again."""
+    from mia.connectors.base.errors import RequestRejected
+
+    lake = data_dir / "lake"
+    project = FakeProject(RC_PROJECT, "Pilot", charts={"churn": _churn(OLD)})
+    api = FakeRevenueCatApi(projects=[project])
+    pulls = _pulls(engine, lake, api)
+    handle = pulls.handlers()[JobKind.PULL]
+    await handle(_job(JobKind.PULL, (DAYS[0], DAYS[-1])))
+    project.charts["churn"] = _churn(NEW)
+    pull = RevenueCatConnector.pull_stream_to_lake
+
+    async def then_stop(
+        self: RevenueCatConnector, client: Any, writer: Any, stream: str, start: date, end: date,
+        *, scope: Any = None,
+    ) -> Any:  # fmt: skip
+        await pull(self, client, writer, stream, start, end, scope=scope)
+        raise RequestRejected("charts: a later project was refused", 400)
+
+    monkeypatch.setattr(RevenueCatConnector, "pull_stream_to_lake", then_stop)
+    with pytest.raises(Exception, match="a later project was refused"):
         await handle(_job(JobKind.PULL, (DAYS[10], DAYS[-1]), job_id=2))
     assert _charts_backfill(engine), "the layout change must plan a full-depth re-read despite the stop"
 
