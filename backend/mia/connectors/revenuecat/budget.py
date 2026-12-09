@@ -59,6 +59,10 @@ BUDGET_SECONDS: Final = 6 * 3600
 """A nightly scan whose full-scan estimate at the declared pace exceeds this is bounded (ADR-0032)."""
 REREAD_DAYS: Final = 14
 """The shortest refresh bound: a bounded scan re-reads every customer within ``refresh_days`` (>= 14)."""
+READ_CONDITION: Final = "details_read IS DISTINCT FROM false"
+"""The SQL form of the rule ``read_history`` counts a customers row by: read unless ``details_read`` is false
+(true, or NULL / no such column in a full scan from before P4.21). The catalog's REST coverage pitfalls quote
+it (P14 review r2), so the agent and the scan budget agree on which customers were read."""
 PAGE_LIMIT: Final = 100
 REQUESTS_PER_CUSTOMER: Final = 4
 """Subscriptions, purchases, attributes and events (P14.11); each App Store or Play Store subscription adds

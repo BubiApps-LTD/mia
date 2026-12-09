@@ -69,10 +69,37 @@ def test_rest_revenue_names_the_bounded_scan_coverage(catalog: dict[str, Dataset
 
 
 @pytest.mark.parametrize("table", ["core.transactions", "hist.transactions_versions"])
-def test_only_effective_end_time_holds_the_rest_effective_expiry(catalog: dict[str, Dataset], table: str) -> None:
+def test_only_effective_end_time_holds_the_rest_effective_expiry(
+    catalog: dict[str, Dataset], table: str
+) -> None:
     """P14 review r2: transactions.sql maps RevenueCat's effective_expires_at to effective_end_time only;
-    product_display_name and country_source are NULL on every REST row, so no other column claims the expiry."""
+    product_display_name and country_source are NULL on every REST row: no other column claims the expiry."""
     holders = [c.name for c in catalog[table].columns if "effective_expires_at" in c.description]
     assert holders == ["effective_end_time"], (table, holders)
     for name in ("product_display_name", "country_source"):
         assert "NULL for rest" in _column(catalog, table, name), (table, name)
+
+
+@pytest.mark.parametrize("table", ["core.transactions", "core.revenue_events"])
+def test_rest_coverage_pitfall_uses_the_scan_budgets_read_rule(
+    catalog: dict[str, Dataset], table: str
+) -> None:
+    """P14 review r2: the coverage pitfall states the same "read" rule the scan budget uses
+    (``budget.READ_CONDITION``): a customers row counts as read unless details_read is false, so a legacy pull
+    without the flag (NULL, every customer read) never reads as "not read yet"."""
+    from mia.connectors.revenuecat import budget
+
+    [coverage] = [p for p in catalog[table].pitfalls if "raw.revenuecat__customers" in p and "partial" in p]
+    assert budget.READ_CONDITION in coverage, table
+    assert "details_read is true" not in coverage, table
+
+
+def test_the_read_rule_matches_the_scan_budget() -> None:
+    """``READ_CONDITION`` in SQL keeps exactly the rows ``read_history`` counts: true and NULL, not false."""
+    import duckdb
+
+    from mia.connectors.revenuecat import budget
+
+    rows = "(VALUES (1, true), (2, false), (3, NULL)) t(k, details_read)"
+    kept = duckdb.sql(f"SELECT k FROM {rows} WHERE {budget.READ_CONDITION} ORDER BY k").fetchall()  # noqa: S608
+    assert kept == [(1,), (3,)]
