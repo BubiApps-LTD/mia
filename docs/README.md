@@ -1,6 +1,6 @@
 # Documentation map
 
-> Last updated: 2026-11-05 — P13 registration
+> Last updated: 2026-12-09 — P16 plan (ADR range 0001–0047); 2026-11-05 — P13 registration
 
 If you are asking …, read … . Every file traces back to a section of the frozen blueprint ([blueprint map](reference/blueprint-map.md)).
 
@@ -15,6 +15,8 @@ If you are asking …, read … . Every file traces back to a section of the fro
 | Which questions must the data answer (Q-01…Q-08)? | [product/core-questions.md](product/core-questions.md) |
 | Which apps are proposed for the P11 pilot? | [product/pilot-apps.md](product/pilot-apps.md) |
 | What does P14 fix so an agent can chat with real app data? | [product/chat-readiness-tasks.md](product/chat-readiness-tasks.md) |
+| What does P15 fix after the P14 re-run and the 2026-12-09 pilot findings? | [product/pilot-leftovers-tasks.md](product/pilot-leftovers-tasks.md) |
+| How do P16–P17 make every panel action doable over MCP? | [product/mcp-panel-parity-tasks.md](product/mcp-panel-parity-tasks.md), [mcp/panel-parity.md](mcp/panel-parity.md) |
 | What is in and out of v1? | [product/scope.md](product/scope.md) |
 | Market and competitors? | [product/market.md](product/market.md) |
 | Governance, versioning, release; site and launch? | [product/open-source.md](product/open-source.md), [product/launch.md](product/launch.md) |
@@ -25,7 +27,7 @@ If you are asking …, read … . Every file traces back to a section of the fro
 | Rules, trust boundaries, ADR index, deferred decisions | [../ARCHITECTURE.md](../ARCHITECTURE.md) |
 | Every invariant (U, T, V, S) and how it is enforced | [architecture/invariants.md](architecture/invariants.md) |
 | Components, processes, data flows, ports, data volume | [architecture/overview.md](architecture/overview.md) |
-| Decisions and their reasons | [architecture/adr/](architecture/adr/0001-product-name-mia.md) (0001–0040) |
+| Decisions and their reasons | [architecture/adr/](architecture/adr/0001-product-name-mia.md) (0001–0047) |
 | Storage choice, layers, retention | [data/storage.md](data/storage.md) |
 | `core` tables and common columns | [data/core-tables.md](data/core-tables.md) |
 | `hist`, `link`, `meta` layers; catalog | [data/hist-layer.md](data/hist-layer.md), [data/link-layer.md](data/link-layer.md), [data/meta-layer.md](data/meta-layer.md), [data/catalog.md](data/catalog.md) |
@@ -44,6 +46,7 @@ If you are asking …, read … . Every file traces back to a section of the fro
 | MCP protocol, auth, audit | [mcp/server.md](mcp/server.md) |
 | Server instructions, prompts, resources | [mcp/instructions.md](mcp/instructions.md) |
 | Tool list and annotations | [mcp/tools.md](mcp/tools.md) |
+| Which MCP tool covers each panel route and setup step (R-MCP)? | [mcp/panel-parity.md](mcp/panel-parity.md) |
 | Query sandbox and project scoping | [mcp/sandbox.md](mcp/sandbox.md) |
 | Proposal → approval → execution flow | [writes/approval-engine.md](writes/approval-engine.md) |
 | Which write actions exist per platform | [writes/action-catalog.md](writes/action-catalog.md) |
