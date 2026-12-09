@@ -24,7 +24,7 @@ Every result starts with provenance (U-03). The repository is a local bare remot
 import json
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -204,6 +204,9 @@ def site(tmp_path: Path) -> Iterator[Site]:
         lambda e: refresh_warehouse(tmp_path, e),
         connector=lambda credential: Ga4Connector(credential, transport=api, now=lambda: NOW),
         clock=lambda: NOW,
+        # the scenario reads the funnel answer: a real rebuild on a loaded host can pass the 40 s call budget
+        # and turn it into a publish_pending handle (K2 P14 r0); that path is test_ga4_live_funnel.py's
+        call_budget=timedelta(minutes=15),
     )
     repos = RepoToolService(RepoReader(sync, runner=runner))
     server = build_server(None, reader, None, ga4, None, repos)

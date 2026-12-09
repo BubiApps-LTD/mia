@@ -72,6 +72,7 @@ from mia.state.projects import ProjectStore
 from mia.supervisor import QueryWorkerSupervisor
 
 NOW = datetime(2026, 1, 10, 18, 30, tzinfo=UTC)
+ANSWER_WAIT = timedelta(minutes=15)
 TODAY = NOW.date()
 PUZZLE, HABIT = "puzzle", "habit"
 CONNECTION = "ga4-main"
@@ -126,6 +127,10 @@ class Site:
             connector=lambda credential: Ga4Connector(credential, transport=self.api, now=self.clock),
             budget=budget,
             clock=self.clock,
+            # These tests check the answer, not the call budget: a real rebuild on a loaded host can pass the
+            # 40 s CALL_BUDGET and turn the answer into a publish_pending handle (K2 P14 r0). The budget and
+            # the handle are tested with a held publish in test_ga4_live_funnel.py.
+            call_budget=ANSWER_WAIT,
         )
 
 
@@ -640,6 +645,7 @@ async def test_a_failing_publish_returns_pulled_not_yet_published_and_records_us
         failing_publish,
         connector=lambda credential: Ga4Connector(credential, transport=site.api, now=site.clock),
         clock=site.clock,
+        call_budget=ANSWER_WAIT,  # the failed publish is the answer under test, not the call budget
     )
     server = build_server(None, site.reader, None, service)
     marker = auth_context_var.set(AuthenticatedUser(PUZZLE_ONLY.access_token()))
