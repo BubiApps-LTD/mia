@@ -2078,7 +2078,7 @@ RevenueCat Charts (optional C-01 stream), Adapty Analytics Export (optional C-02
 | `segment_is_total` |  | Whether RevenueCat marks the segment as the total of the chart; NULL when not reported. | source field segments.is_total |
 | `value` | DECIMAL(38,9) | The chart value as the provider computed it. | vendor_computed (the source computed it; MIA keeps it raw); additivity not_additive; source field values.value |
 | `incomplete` |  | Whether RevenueCat marks the period as not yet complete; NULL for Adapty. | source field values.incomplete |
-| `currency` |  | ISO 4217 code of money values; NULL for counts. | source field yaxis_currency |
+| `currency` |  | ISO 4217 code of money values; NULL for counts and rates (RevenueCat: set only when measure_unit is '$'). | source field yaxis_currency |
 | `last_computed_at` |  | When RevenueCat last computed the chart (UTC); NULL for Adapty. | source field last_computed_at |
 | `vendor_computed` |  | Always true: the value is the provider's own computation (D-10). |  |
 | `project_id` |  | The project from the rc_project (RevenueCat), adapty_app (Adapty), superwall_app (Superwall) or mmp_app (Tenjin) binding. |  |

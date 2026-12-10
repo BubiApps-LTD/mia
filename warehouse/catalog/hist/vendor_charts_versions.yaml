@@ -128,7 +128,7 @@ columns:
   description: Whether RevenueCat marks the period as not yet complete; NULL for Adapty.
 - name: currency
   source_field: yaxis_currency
-  description: ISO 4217 code of money values; NULL for counts.
+  description: "ISO 4217 code of money values; NULL for counts and rates (RevenueCat: set only when measure_unit is '$')."
 - name: last_computed_at
   source_field: last_computed_at
   description: When RevenueCat last computed the chart (UTC); NULL for Adapty.

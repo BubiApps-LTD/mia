@@ -275,3 +275,69 @@ def test_a_refused_segmentation_is_logged_by_name_and_the_charts_job_succeeds(
     assert written[0] > 0  # the chart totals
     assert written[1] > 0  # the segmentation RevenueCat answered
     assert written[2] == 0  # the refused one has no row
+
+
+def _measured(category: str, measures: list[tuple[str, str]], values: list[float]) -> dict[str, Any]:
+    """A chart answer over DAYS whose ``yaxis_currency`` is USD whatever its measures' units (synthetic)."""
+    return {
+        "object": "chart_data", "category": category, "display_name": category.title(), "resolution": "day",
+        "yaxis_currency": "USD", "last_computed_at": int(NOW.timestamp()),
+        "measures": [{"display_name": name, "unit": unit, "decimals": 2} for name, unit in measures],
+        "values": [
+            {"cohort": _cohort(d), "measure": i, "value": v, "incomplete": False}
+            for d in DAYS for i, v in enumerate(values)
+        ],
+    }  # fmt: skip
+
+
+def test_count_and_rate_measures_carry_no_currency(data_dir: Path) -> None:
+    """P15.19: RevenueCat sends yaxis_currency once per chart answer, not per measure. Raw keeps that
+    chart-level value on every measure (U-04); core and hist label only the '$' measures with it, so a
+    count ('#') or a rate ('%') is never read as USD."""
+    import asyncio
+
+    project = FakeProject(
+        RC_PROJECT,
+        "Pilot",
+        charts={
+            "revenue": _measured("revenue", [("Revenue", "$"), ("Transactions", "#")], [30.0, 3.0]),
+            "actives": _measured("subscription_state", [("Actives", "#")], [12.0]),
+            "churn": _measured("churn", [("Churn Rate", "%")], [4.5]),
+        },
+    )
+    api = FakeRevenueCatApi(projects=[project])
+    connector = _connector(api)
+    writer = LakeWriter(data_dir / "lake")
+    client = make_client(connector.egress_domains, api)
+    asyncio.run(
+        connector.pull_charts_to_lake(
+            client, writer, RC_PROJECT, DAYS[0], DAYS[-1], charts=("revenue", "actives", "churn")
+        )
+    )
+    created = datetime(2026, 1, 1, tzinfo=UTC)
+    snapshot = ProjectSnapshot(
+        projects=(Project(PROJECT, "Pilot", (), None, None, created),),
+        connections=(Connection("conn-rc", "revenuecat", "project", PROJECT, "RevenueCat", "active", None),),
+        bindings=(Binding(PROJECT, "conn-rc", "revenuecat", "rc_project", RC_PROJECT, "manual"),),
+    )
+    target = data_dir / "mia.duckdb"
+    rebuild_checked(
+        data_dir / "lake", target, load_models(models_dir()), load_catalog(catalog_dir()), snapshot
+    )
+    conn = duckdb.connect(str(target), read_only=True)
+    for table in ("core.vendor_charts", "hist.vendor_charts_versions"):
+        labels = conn.execute(
+            f"SELECT chart_name, measure_name, measure_unit, list(DISTINCT currency), count(*) "  # noqa: S608
+            f"FROM {table} GROUP BY ALL ORDER BY chart_name, measure_name"
+        ).fetchall()
+        assert labels == [
+            ("actives", "Actives", "#", [None], 2),
+            ("churn", "Churn Rate", "%", [None], 2),
+            ("revenue", "Revenue", "$", ["USD"], 2),
+            ("revenue", "Transactions", "#", [None], 2),
+        ], table
+    raw = conn.execute(
+        "SELECT measure_unit, list(DISTINCT currency ORDER BY currency) FROM raw.revenuecat__charts "
+        "GROUP BY ALL ORDER BY measure_unit"
+    ).fetchall()
+    assert raw == [("#", ["USD"]), ("$", ["USD"]), ("%", ["USD"])]

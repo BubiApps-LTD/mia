@@ -55,7 +55,7 @@ columns:
   - {name: segment_is_total, source_field: segments.is_total, description: "Whether RevenueCat marks the segment as the total of the chart; NULL when not reported."}
   - {name: value, type: "DECIMAL(38,9)", additivity: not_additive, vendor_computed: true, source_field: values.value, description: "The chart value as the provider computed it."}
   - {name: incomplete, source_field: values.incomplete, description: "Whether RevenueCat marks the period as not yet complete; NULL for Adapty."}
-  - {name: currency, source_field: yaxis_currency, description: "ISO 4217 code of money values; NULL for counts."}
+  - {name: currency, source_field: yaxis_currency, description: "ISO 4217 code of money values; NULL for counts and rates (RevenueCat: set only when measure_unit is '$')."}
   - {name: last_computed_at, source_field: last_computed_at, description: "When RevenueCat last computed the chart (UTC); NULL for Adapty."}
   - {name: vendor_computed, description: "Always true: the value is the provider's own computation (D-10)."}
   - {name: project_id, description: "The project from the rc_project (RevenueCat), adapty_app (Adapty), superwall_app (Superwall) or mmp_app (Tenjin) binding."}

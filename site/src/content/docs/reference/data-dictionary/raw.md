@@ -386,7 +386,7 @@ RevenueCat Charts values (optional, vendor_computed): one row per chart, day, me
 | `segment_is_total` |  | Whether RevenueCat marks the segment as the total of the chart; NULL when not reported. |  |
 | `value` | DECIMAL(38,9) | RevenueCat's value of the measure for the day and segment, as reported. | vendor_computed (the source computed it; MIA keeps it raw); additivity not_additive |
 | `incomplete` |  | Whether RevenueCat marks the period as not final yet. |  |
-| `currency` |  | ISO 4217 code of a money measure; NULL for counts and ratios. |  |
+| `currency` |  | RevenueCat's chart-level yaxis_currency, repeated as written on every measure of the answer (counts and rates included); core.vendor_charts keeps it only on '$' measures. |  |
 | `last_computed_at` |  | When RevenueCat last computed the chart (UTC), as reported. |  |
 | `source` |  | Connector id: revenuecat. |  |
 | `stream` |  | The stream: charts. |  |

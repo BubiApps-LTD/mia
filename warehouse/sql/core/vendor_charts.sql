@@ -66,7 +66,8 @@ reported AS (
         'revenuecat' AS provider, account_id, pull_id, chart_name, chart_display_name, resolution,
         source_date, source_tz, cohort_at, measure_index, measure_name, measure_unit, measure_description,
         segment_dimension, segment_index, segment_name, segment_is_other, segment_is_total, value, incomplete,
-        currency, last_computed_at
+        -- raw repeats the chart-level yaxis_currency on every measure: only a '$' measure is money (P15.19)
+        CASE WHEN measure_unit = '$' THEN currency END AS currency, last_computed_at
     FROM raw.revenuecat__charts
     UNION ALL BY NAME
     SELECT 'adapty' AS provider, * FROM adapty_reported
