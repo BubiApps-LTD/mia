@@ -374,8 +374,9 @@ def setup_markdown(status: SetupStatusResult | None, why_not: str | None = None)
         "- The human adds the connection on the project's sources page in MIA's panel.",
         f"- `{CREDENTIAL_TOOL}` (scope `secrets`) sends the human to MIA's single-use page to type the key; "
         "the key never passes through you (U-08).",
-        "- `connection_test` proves the saved key; `sync_status` shows what synced and why a connection "
-        "stopped.",
+        "- `connection_test` proves the saved key; `connections_list` and `connection_get` show each "
+        "connection's status, streams and recovery state; `sync_status` shows what synced and why a "
+        "connection stopped.",
         "- The `connect_source` prompt holds the method; `first_question` the first question once data "
         "synced.",
     ]

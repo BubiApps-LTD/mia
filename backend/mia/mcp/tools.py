@@ -39,13 +39,16 @@ TOOLS: tuple[str, ...] = (
     "setup_step",
     "human_step_link",
     "sources_catalog",
+    "connections_list",
+    "connection_get",
 )
 """Registered tool names: the read tools (P3.07, ``mia.mcp.read_tools.READ_TOOLS``),
 ``source_query_ga4`` (P5.02, ``mia.mcp.ga4_tool``), ``sync_request`` (P8.02, ``mia.mcp.sync_tool``) and the
 repo tools (P8.03, ``mia.mcp.repo_tools.REPO_TOOLS``) and the proposal tools (P9.01,
 ``mia.mcp.action_tools.ACTIONS_TOOLS``, with ``live_entity_get``, P9.18) and ``connection_test`` (P16.04,
 ``mia.mcp.connection_tools``) with ``connection_credential_link`` (P16.11) and the setup tools (P16.13,
-``mia.mcp.setup_tools``), ``human_step_link`` (P17.01) and ``sources_catalog`` (P17.02)."""
+``mia.mcp.setup_tools``), ``human_step_link`` (P17.01), ``sources_catalog`` (P17.02) and
+``connections_list`` with ``connection_get`` (P17.03)."""
 
 TOOL_SCOPES: dict[str, str] = {
     **dict.fromkeys(TOOLS, "read"),

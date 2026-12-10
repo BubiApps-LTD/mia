@@ -37,6 +37,7 @@ from mia.connectors.stale_auth import AuthRecovery, RecheckBackoff, recheck_auth
 from mia.datadir import ensure_layout, service_lock
 from mia.lake.maintenance import close_windows, maintenance_handler
 from mia.manage.connections import card_connectors
+from mia.manage.publish import published_of
 from mia.manage.setup import DemoLoader
 from mia.mcp.action_tools import ActionToolService
 from mia.mcp.audit import AuditLog
@@ -401,6 +402,13 @@ def create_app(
             if isinstance(spec := getattr(c, "spec", None), ConnectorSpec)
         }
 
+    def panel_specs() -> dict[str, ConnectorSpec]:
+        """The panel's declared connectors (``mia.panel_api.connections.connector_specs``)."""
+        configured = _app_attr("connector_specs")
+        if configured is not None:
+            return dict(configured)
+        return {cid: c.spec for cid, c in card_connectors(_app_attr("source_connectors")).items()}
+
     # P11.47: sync_status names the streams that never sync (binding wait, no-op stream) from these
     reader.configure_sources(sync_specs, pull_connectors)
     mcp_server = build_server(
@@ -427,6 +435,9 @@ def create_app(
             pulls_connectors=lambda: _app_attr("pulls_connectors") is True,
             recovery=lambda: recovery,
             clock=lambda: clock() if callable(clock := _app_attr("clock")) else datetime.now(UTC),
+            # P17.03: connections_list / connection_get read what the panel's Connections page reads
+            specs=panel_specs,
+            published=lambda: published_of(_app_attr("read_service")),
         ),
         # P16.13: the setup wizard's steps without a secret, through the same loader the panel uses
         setup=SetupToolService(

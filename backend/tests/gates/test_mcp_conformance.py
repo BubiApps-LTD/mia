@@ -118,6 +118,8 @@ SETUP_HINTS = {
 HUMAN_TOOLS = ("human_step_link",)
 # P17.02: the source catalog; read-only, project optional (the catalog is per installation)
 SOURCE_CARD_TOOLS = ("sources_catalog",)
+# P17.03: the panel's Connections page; read-only, project required (portfolio for all-projects tokens)
+CONNECTION_READ_TOOLS = ("connections_list", "connection_get")
 REPO_TOOLS = ("repo_list", "repo_tree", "repo_search", "repo_read", "repo_log")  # P8.03, read-only
 SYNC_HINTS = {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": True}
 ACTION_HINTS = {
@@ -363,6 +365,7 @@ async def test_lists_are_deterministic_and_name_ordered(site: dict[str, str]) ->
             *SETUP_TOOLS,
             *HUMAN_TOOLS,
             *SOURCE_CARD_TOOLS,
+            *CONNECTION_READ_TOOLS,
         ]
     )
     assert {r["uri"] for r in first["resources"]} == {
