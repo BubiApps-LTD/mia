@@ -13,7 +13,9 @@ its MCP tool, a planned task or a documented exception. This suite fails when:
 3. the second table misses a ``mia`` subcommand of ``mia.cli._parser`` or a wizard step of
    ``docs/panel/panel.md``, or names a command that does not exist (unless ``(new)`` with an open task);
 4. a live tool has no row in the ``docs/mcp/tools.md`` tool table or is missing from ``mia://guide/tools``;
-5. ``mia.mcp.tools.TOOLS`` differs from the live ``tools/list`` names (``writes:guard`` reads ``TOOLS``).
+5. ``mia.mcp.tools.TOOLS`` differs from the live ``tools/list`` names (``writes:guard`` reads ``TOOLS``);
+6. ``docs/mcp/tool-schemas.md`` differs by one byte from ``mia.mcp.docgen.render`` of the live tools
+   (P16.19; refresh with ``uv run mia dev mcp-docs --write``).
 """
 
 import argparse
@@ -21,7 +23,7 @@ import json
 import re
 from collections import Counter
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +34,7 @@ from mcp.types import Tool
 
 from mia.app import create_app
 from mia.cli import _parser
+from mia.mcp import docgen
 from mia.mcp.guide import tools_markdown
 from mia.mcp.tools import TOOLS
 
@@ -68,6 +71,7 @@ class Tree:
     tools_doc: str
     panel_doc: str
     todo: str
+    tool_schemas: str
 
 
 def _split(line: str) -> list[str]:
@@ -272,6 +276,20 @@ def check_registry(live: list[Tool]) -> list[str]:
     return problems
 
 
+def check_tool_schemas(live: list[Tool], committed: str) -> list[str]:
+    rendered = docgen.render(live)
+    if committed == rendered:
+        return []
+    old, new = committed.splitlines(), rendered.splitlines()
+    first = next(
+        (i for i, (a, b) in enumerate(zip(old, new, strict=False)) if a != b), min(len(old), len(new))
+    )
+    return [
+        f"docs/mcp/tool-schemas.md differs from the live tool schemas at line {first + 1}; "
+        "run `uv run mia dev mcp-docs --write` in backend/"
+    ]
+
+
 def parity_problems(
     tree: Tree,
     tools: list[Tool],
@@ -288,6 +306,7 @@ def parity_problems(
         *check_second_table(second, cli_commands(), wizard_steps(tree.panel_doc), tasks),
         *check_tool_docs(tools, tree.tools_doc),
         *check_registry(tools),
+        *check_tool_schemas(tools, tree.tool_schemas),
     ]
 
 
@@ -305,6 +324,11 @@ def facts(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
             tools_doc=TOOLS_DOC.read_text(encoding="utf-8"),
             panel_doc=PANEL_DOC.read_text(encoding="utf-8"),
             todo=TODO.read_text(encoding="utf-8"),
+            tool_schemas=(
+                docgen.TOOL_SCHEMAS_DOC.read_text(encoding="utf-8")
+                if docgen.TOOL_SCHEMAS_DOC.is_file()
+                else ""
+            ),
         ),
     }
 
@@ -321,7 +345,7 @@ def test_a_deleted_operation_row_fails(facts: dict[str, Any]) -> None:
     tree: Tree = facts["tree"]
     parity = re.sub(r"^\| POST \| `/api/projects` \|.*\n", "", tree.parity, count=1, flags=re.MULTILINE)
     assert parity != tree.parity
-    problems = _problems(facts, Tree(parity, tree.tools_doc, tree.panel_doc, tree.todo))
+    problems = _problems(facts, replace(tree, parity=parity))
     assert "unmapped operation (no parity row): POST /api/projects" in problems
 
 
@@ -329,7 +353,7 @@ def test_an_undocumented_tool_fails(facts: dict[str, Any]) -> None:
     tree: Tree = facts["tree"]
     tools_doc = re.sub(r"^\| `connection_test` \|.*\n", "", tree.tools_doc, count=1, flags=re.MULTILINE)
     assert tools_doc != tree.tools_doc
-    problems = _problems(facts, Tree(tree.parity, tools_doc, tree.panel_doc, tree.todo))
+    problems = _problems(facts, replace(tree, tools_doc=tools_doc))
     assert "undocumented tool (no docs/mcp/tools.md row): connection_test" in problems
 
 
@@ -337,7 +361,7 @@ def test_a_planned_row_whose_task_is_checked_fails(facts: dict[str, Any]) -> Non
     tree: Tree = facts["tree"]
     todo = re.sub(r"^- \[ \] (.*?\*\*P17\.24 —)", r"- [x] \1", tree.todo, count=1, flags=re.MULTILINE)
     assert todo != tree.todo
-    problems = _problems(facts, Tree(tree.parity, tree.tools_doc, tree.panel_doc, todo))
+    problems = _problems(facts, replace(tree, todo=todo))
     assert any("stale planned row: P17.24" in p for p in problems), problems
 
 
@@ -352,7 +376,7 @@ def test_an_exception_without_reason_or_adr_fails(facts: dict[str, Any]) -> None
         "`logout`: panel-only: session ([ADR-0046](../architecture/adr/", "`logout`: no reason (", 1
     )
     assert parity != tree.parity
-    problems = _problems(facts, Tree(parity, tree.tools_doc, tree.panel_doc, tree.todo))
+    problems = _problems(facts, replace(tree, parity=parity))
     assert sum("exception Note needs" in p for p in problems) == 2, problems
 
 
@@ -360,5 +384,27 @@ def test_a_missing_cli_command_row_fails(facts: dict[str, Any]) -> None:
     tree: Tree = facts["tree"]
     parity = re.sub(r"^\| `mia restore` \|.*\n", "", tree.parity, count=1, flags=re.MULTILINE)
     assert parity != tree.parity
-    problems = _problems(facts, Tree(parity, tree.tools_doc, tree.panel_doc, tree.todo))
+    problems = _problems(facts, replace(tree, parity=parity))
     assert "CLI command without a parity row: mia restore" in problems
+
+
+def test_tool_schema_docs_match_the_live_schemas(facts: dict[str, Any]) -> None:
+    tools: list[Tool] = facts["tools"]
+    committed: str = facts["tree"].tool_schemas
+    assert check_tool_schemas(tools, committed) == []
+    # `mia dev mcp-docs --write` renders from build_server with every service; it must list the same tools
+    assert docgen.render(docgen.list_tools()) == docgen.render(tools)
+    for tool in tools:
+        assert committed.count(docgen.begin_marker(tool.name)) == 1
+        assert committed.count(docgen.end_marker(tool.name)) == 1
+
+
+def test_a_new_input_field_makes_the_schema_docs_stale(facts: dict[str, Any]) -> None:
+    tools: list[Tool] = facts["tools"]
+    schema = json.loads(json.dumps(next(t for t in tools if t.name == "sync_status").input_schema))
+    schema["properties"]["planted_field"] = {"type": "string", "description": "test only"}
+    drifted = [t.model_copy(update={"input_schema": schema}) if t.name == "sync_status" else t for t in tools]
+    problems = check_tool_schemas(drifted, facts["tree"].tool_schemas)
+    assert len(problems) == 1, problems
+    assert "docs/mcp/tool-schemas.md differs" in problems[0]
+    assert check_tool_schemas(drifted, docgen.render(drifted)) == []

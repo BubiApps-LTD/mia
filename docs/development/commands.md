@@ -1,6 +1,6 @@
 # Commands
 
-> Last updated: 2026-12-10 — P16.18 (mcp:parity); 2026-12-10 — P16.17 (instructions:lint character cap); 2026-11-04 — P4 root cause
+> Last updated: 2026-12-10 — P16.19 (mcp:parity tool schemas); 2026-12-10 — P16.18 (mcp:parity); 2026-12-10 — P16.17 (instructions:lint character cap); 2026-11-04 — P4 root cause
 
 Every workflow command and gate runs through one entry point: `infra/scripts/gate <command> [args]`. The names are fixed; `AGENTS.md`, `/faz` and CI call exactly these. `docs:check` fails when this table and `infra/scripts/gate` disagree.
 
@@ -31,7 +31,7 @@ Every workflow command and gate runs through one entry point: `infra/scripts/gat
 | `writes:recovery` | K1/K2 | S-05: crash and ambiguous-outcome scenarios on a fake platform; never applied twice; against `mia.actions.recovery.make_engine` from P9.03 ([gates](gates.md)) |
 | `mcp:budget` | K1/K2 | U-03: results within ~8k/~20k tokens, paged by `query_id`, provenance first; against the real `mia.mcp.budget.render` since P3.06 ([gates](gates.md)) |
 | `mcp:conformance` | K1/K2 | U-02/U-03/S-03/S-08: deterministic lists, valid schemas, read-only annotations, 401 without a valid token, provenance first, untrusted-data marking and the injection set against the real server (P3.10, [gates](gates.md)) |
-| `mcp:parity` | K1/K2 | R-MCP (ADR-0046), U-02/S-03: every panel API operation, wizard step and `mia` subcommand has a [panel-parity](../mcp/panel-parity.md) row whose status holds (covered tools live, planned tasks open, exceptions with a closed-list reason and an ADR); every live tool is in `tools.md` and `mia://guide/tools`; `TOOLS` equals the live list (P16.18, [gates](gates.md)) |
+| `mcp:parity` | K1/K2 | R-MCP (ADR-0046), U-02/S-03: every panel API operation, wizard step and `mia` subcommand has a [panel-parity](../mcp/panel-parity.md) row whose status holds (covered tools live, planned tasks open, exceptions with a closed-list reason and an ADR); every live tool is in `tools.md` and `mia://guide/tools`; `TOOLS` equals the live list (P16.18); [tool schemas](../mcp/tool-schemas.md) equals the render of the live schemas byte for byte, refreshed by `uv run mia dev mcp-docs --write` (P16.19, [gates](gates.md)) |
 | `repo:test` | K1/K2 | S-04/S-08: registered repos only, path escapes, symlinks, the read deny list, limits, offline `repo_log` and the repo tools' MCP contract; against `mia.repos.read.RepoReader` and `mia.mcp.repo_tools` from P8.03 ([gates](gates.md)) |
 | `isolation:test` | K1/K2 | U-09: two projects on one shared account; no cross-project rows, handles, samples, errors, proposals or portfolio; against `mia.mcp.scope.make_service` from P3.11 ([gates](gates.md)) |
 | `panel:security` | K1/K2 | S-06: argon2id password hash, server-side sessions with idle and absolute expiry, revocation (one, logout, password change), login rate limit (429 + `Retry-After`), CSRF token and same-origin check, cookie flags, optional TOTP; every non-public `/api` route answers 401 without a session (`backend/tests/gates/test_panel_security.py`, P2.02, [gates](gates.md)) |

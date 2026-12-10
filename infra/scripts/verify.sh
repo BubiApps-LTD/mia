@@ -88,7 +88,7 @@ case "$mode" in
       echo "$changed" | grep -qE "^backend/(mia/mcp/|$R|tests/gates/test_mcp_budget)" && run "mcp:budget" $G mcp:budget
       echo "$changed" | grep -qE "^backend/(mia/(mcp|app|state/projects)|tests/gates/test_mcp_conformance)" \
         && run "mcp:conformance" $G mcp:conformance
-      echo "$changed" | grep -qE "^backend/(mia/(mcp|panel_api|app|cli|state/setup)|tests/gates/test_mcp_parity)|^docs/mcp/(panel-parity|tools)\.md|^docs/panel/panel\.md|^panel/openapi\.json|^TODO\.md" \
+      echo "$changed" | grep -qE "^backend/(mia/(mcp|panel_api|app|cli|state/setup)|tests/gates/test_mcp_parity)|^docs/mcp/(panel-parity|tools|tool-schemas)\.md|^docs/panel/panel\.md|^panel/openapi\.json|^TODO\.md" \
         && run "mcp:parity" $G mcp:parity
       echo "$changed" | grep -qE "^backend/(mia/(mcp|actions)/|$R|tests/gates/test_isolation)" \
         && run "isolation:test" $G isolation:test

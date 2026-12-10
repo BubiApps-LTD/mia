@@ -701,6 +701,15 @@ def _parser() -> argparse.ArgumentParser:
     mode.add_argument("--write", action="store_true", help="refresh the committed instructions.md snapshot")
     mode.add_argument("--check", action="store_true", help="only compare; exit 1 when the snapshot is stale")
     instr.add_argument("--out", help="snapshot file (default: mia/mcp/instructions.md of the source tree)")
+    docs = dev_commands.add_parser(
+        "mcp-docs",
+        help="render every MCP tool's input and output JSON schema into docs/mcp/tool-schemas.md "
+        "(prints the page by default)",
+    )
+    docs_mode = docs.add_mutually_exclusive_group()
+    docs_mode.add_argument("--write", action="store_true", help="refresh the committed tool-schemas.md")
+    docs_mode.add_argument("--check", action="store_true", help="only compare; exit 1 when the page is stale")
+    docs.add_argument("--out", help="page file (default: docs/mcp/tool-schemas.md of the source tree)")
     return parser
 
 
@@ -725,6 +734,28 @@ def _dev_instructions(args: argparse.Namespace) -> int:
     if args.write:
         target.write_text(text, encoding="utf-8")
         print(f"instructions: wrote {target} ({len(text)} characters)")
+        return 0
+    sys.stdout.write(text)
+    return 0
+
+
+def _dev_mcp_docs(args: argparse.Namespace) -> int:
+    from mia.mcp import docgen
+
+    text = docgen.render(docgen.list_tools())
+    target = Path(args.out) if args.out else docgen.TOOL_SCHEMAS_DOC
+    if args.check:
+        current = target.read_text(encoding="utf-8") if target.is_file() else None
+        if current != text:
+            print(
+                f"mcp-docs: {target} is out of date; run `uv run mia dev mcp-docs --write`", file=sys.stderr
+            )
+            return 1
+        print(f"mcp-docs: {target} matches the live tool schemas")
+        return 0
+    if args.write:
+        target.write_text(text, encoding="utf-8")
+        print(f"mcp-docs: wrote {target}")
         return 0
     sys.stdout.write(text)
     return 0
@@ -762,6 +793,8 @@ def main(
             return _dev_site_reference(args, connectors)
         if args.command == "dev" and args.dev_command == "instructions":
             return _dev_instructions(args)
+        if args.command == "dev" and args.dev_command == "mcp-docs":
+            return _dev_mcp_docs(args)
         if args.command == "init":
             return _init(args)
         if args.command == "doctor":

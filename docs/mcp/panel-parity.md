@@ -1,6 +1,6 @@
 # MCP and panel parity
 
-> Last updated: 2026-12-10 — P16.18 (gate live; `/connect/{link_id}` shell and `mia dev instructions` rows); 2026-12-10 — P16.13 (setup_status, setup_step); 2026-12-09 — P16.11 (credential link page); 2026-12-09 — P16.00 (plan, adversarial review r1)
+> Last updated: 2026-12-10 — P16.19 (`mia dev mcp-docs` row); 2026-12-10 — P16.18 (gate live; `/connect/{link_id}` shell and `mia dev instructions` rows); 2026-12-10 — P16.13 (setup_status, setup_step); 2026-12-09 — P16.11 (credential link page); 2026-12-09 — P16.00 (plan, adversarial review r1)
 
 Owner instruction 2026-12-09: everything the panel and the CLI can do must be doable over MCP, so a person installing MIA can set it up and use it together with an agent without being forced into the panel. This page maps every panel API operation, every setup wizard step and every CLI command to its MCP tool or resource. It is the input of the `mcp:parity` gate (`backend/tests/gates/test_mcp_parity.py`, built in [P16.18](../product/mcp-panel-parity-tasks.md#p1618); checks in [gates](../development/gates.md)) ([ADR-0046](../architecture/adr/0046-agent-first-setup-and-mcp-parity-rule.md)); the task specs are in [P16–P17 task specs](../product/mcp-panel-parity-tasks.md).
 
@@ -157,4 +157,5 @@ Counts at plan time (96 operations, 83 paths of `panel/openapi.json`): covered 8
 | `mia dev record` | CLI command | — | n/a | exception | — | shell only: developer tool ([ADR-0046](../architecture/adr/0046-agent-first-setup-and-mcp-parity-rule.md)); writes redacted fixtures to the repo. |
 | `mia dev live-check` | CLI command | `connection_test` | n/a | exception | — | shell only: developer tool ([ADR-0046](../architecture/adr/0046-agent-first-setup-and-mcp-parity-rule.md)) against real APIs; the production equivalent is `connection_test`. |
 | `mia dev instructions` | CLI command | — | n/a | exception | — | shell only: developer tool ([ADR-0046](../architecture/adr/0046-agent-first-setup-and-mcp-parity-rule.md)) that renders the server instructions snapshot from `instructions.md.j2` (P16.17); agents read the live instructions and `mia://guide/tools`. |
+| `mia dev mcp-docs` | CLI command | — | n/a | exception | — | shell only: developer tool ([ADR-0046](../architecture/adr/0046-agent-first-setup-and-mcp-parity-rule.md)) that renders every tool's JSON schemas into [tool schemas](tool-schemas.md) (P16.19); agents read the live `tools/list`. |
 | `mia dev site-reference` | CLI command | — | n/a | exception | — | shell only: developer tool ([ADR-0046](../architecture/adr/0046-agent-first-setup-and-mcp-parity-rule.md)) that generates website pages. |
