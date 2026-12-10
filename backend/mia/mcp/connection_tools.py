@@ -46,6 +46,18 @@ page tests like ``POST /api/github/connections``.
 - **U-08/S-01:** no argument carries a secret; the result says only whether a key is saved.
 - **S-08:** ``display_name`` is length-limited (200) and served back escaped and marked untrusted.
 
+``connection_update`` and ``stream_set`` (P17.05) are the connection page's settings for an agent: "Sync
+every" and the history import's pause and depth, and a stream's on/off and own interval. They run
+``mia.manage.connections.update_connection_settings`` and ``set_stream_settings``, the code of ``PATCH
+/api/connections/{id}`` and ``PATCH /api/connections/{id}/streams/{stream}``, so the ADR-0038 freshness floor
+and every refusal text are the panel's.
+
+- **Scope:** ``configure``. Idempotent (the same call leaves the same state), closed world: no source is
+  called; nothing is deleted (a stream turned off keeps its data, U-04).
+- **U-09:** the connection must be bound to or owned by the project, otherwise "not found"; never
+  ``portfolio``. A shared account-level connection's settings are the connection's, as in the panel.
+- **Result:** the connection as ``connection_get`` serves it for the project, after the change.
+
 ``connection_credential_link`` sends the human to MIA's single-use credential page (ADR-0043): the key is
 typed there, browser to MIA, and never passes through the agent or the LLM (U-08/S-01).
 
@@ -83,7 +95,13 @@ from mia.manage.connection_view import (
     connection_detail,
     connection_summaries,
 )
-from mia.manage.connections import load_credential, run_connection_test
+from mia.manage.connections import (
+    SettingsRefusedError,
+    load_credential,
+    run_connection_test,
+    set_stream_settings,
+    update_connection_settings,
+)
 from mia.manage.credentials import CredentialField
 from mia.manage.publish import Published
 from mia.manage.sources import (
@@ -108,6 +126,7 @@ from mia.vault import Vault
 
 __all__ = [
     "CONNECTION_READ_TOOLS",
+    "CONNECTION_SETTINGS_TOOLS",
     "CONNECTION_TOOLS",
     "ConnectionCreateResult",
     "ConnectionToolService",
@@ -119,8 +138,25 @@ CREDENTIAL_LINK: Final = "connection_credential_link"
 CONNECTIONS_LIST: Final = "connections_list"
 CONNECTION_GET: Final = "connection_get"
 CONNECTION_CREATE: Final = "connection_create"
+CONNECTION_UPDATE: Final = "connection_update"
+STREAM_SET: Final = "stream_set"
 CONNECTION_READ_TOOLS: Final = (CONNECTIONS_LIST, CONNECTION_GET)
-CONNECTION_TOOLS: Final = (CONNECTION_TEST, CREDENTIAL_LINK, *CONNECTION_READ_TOOLS, CONNECTION_CREATE)
+CONNECTION_SETTINGS_TOOLS: Final = (CONNECTION_UPDATE, STREAM_SET)
+CONNECTION_TOOLS: Final = (
+    CONNECTION_TEST,
+    CREDENTIAL_LINK,
+    *CONNECTION_READ_TOOLS,
+    CONNECTION_CREATE,
+    *CONNECTION_SETTINGS_TOOLS,
+)
+DEFAULT_EVERY: Final = "default"
+"""The value that restores a default: ``sync_every`` back to 3 hours, a stream's ``every`` back to "Sync
+every" (the panel's ``null``)."""
+SETTINGS_HINTS: Final = ToolAnnotations(
+    read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=False
+)
+"""Changes MIA's own schedule settings (not read-only), the same call gives the same state (idempotent);
+reaches no source and deletes nothing."""
 CONFIGURE_SCOPE: Final = "configure"
 CREATE_HINTS: Final = ToolAnnotations(
     read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=False
@@ -399,25 +435,7 @@ class ConnectionToolService:
         caller.require(READ_SCOPE, tool=tool)
         if not isinstance(project, str) or not project.strip():
             raise ReadError("project is required: a project ID (see project_resolve), or 'portfolio'")
-        engine = self._engine()
-        vault = self._vault()
-        if engine is None or vault is None:
-            raise ReadError("MIA is starting; try again in a moment")
-        connectors = self._connectors()
-        specs = (
-            self._specs()
-            if self._specs is not None
-            else {cid: c.spec for cid, c in connectors.items() if isinstance(c.spec, ConnectorSpec)}
-        )
-        view = ConnectionView(
-            engine=engine,
-            vault=vault,
-            specs=specs,
-            connectors=connectors,
-            published=self._published(),
-            clock=self._clock,
-        )
-        snapshot = ProjectStore(engine).snapshot()
+        view, snapshot = self._build_view()
         if project == PORTFOLIO:
             if caller.projects is not None:
                 raise ReadError("'portfolio' needs an all-projects token; give a project ID")
@@ -428,6 +446,27 @@ class ConnectionToolService:
         mine = {b.connection_id for b in snapshot.bindings if b.project_id == project}
         mine |= {c.connection_id for c in snapshot.connections if c.owner_project_id == project}
         return view, snapshot, mine
+
+    def _spec_map(self) -> Mapping[str, ConnectorSpec]:
+        if self._specs is not None:
+            return self._specs()
+        connectors = self._connectors()
+        return {cid: c.spec for cid, c in connectors.items() if isinstance(c.spec, ConnectorSpec)}
+
+    def _build_view(self) -> tuple[ConnectionView, ProjectSnapshot]:
+        engine = self._engine()
+        vault = self._vault()
+        if engine is None or vault is None:
+            raise ReadError("MIA is starting; try again in a moment")
+        view = ConnectionView(
+            engine=engine,
+            vault=vault,
+            specs=self._spec_map(),
+            connectors=self._connectors(),
+            published=self._published(),
+            clock=self._clock,
+        )
+        return view, ProjectStore(engine).snapshot()
 
     @staticmethod
     def _scoped(summary: ConnectionSummary, project: str) -> ConnectionSummary:
@@ -468,6 +507,12 @@ class ConnectionToolService:
         if mine is not None and connection not in mine:
             # U-09: a connection of another project is "not found", never "not yours"
             raise ReadError(f"connection {escape(connection[:64])!r} not found in this project")
+        return self._detail(view, snapshot, project, connection)
+
+    def _detail(
+        self, view: ConnectionView, snapshot: ProjectSnapshot, project: str, connection: str
+    ) -> ConnectionGetResult:
+        """``connection_get``'s result for a connection ``project`` may see (checked by the caller)."""
         try:
             detail: ConnectionDetail = connection_detail(view, connection)
         except ConnectionNotFoundError:
@@ -523,6 +568,40 @@ class ConnectionToolService:
             next_test_at=_iso(state.next_test_at),
             auth_strikes=state.strikes,
         )
+
+    # --- connection_update / stream_set (P17.05) -----------------------------------------------------------
+
+    def update(
+        self, caller: Caller, project: str, connection: str, sent: Mapping[str, object]
+    ) -> ConnectionGetResult:
+        """The panel's ``PATCH /api/connections/{id}`` (``update_connection_settings``), fields sent only."""
+        engine, found, _ = self._connection(
+            caller, project, connection, scope=CONFIGURE_SCOPE, tool=CONNECTION_UPDATE
+        )
+        if not sent:
+            raise ReadError("nothing to change: give sync_every, history_paused or history_depth_days")
+        try:
+            update_connection_settings(engine, self._spec_map(), found.connection_id, sent, now=self._clock())
+        except SettingsRefusedError as exc:
+            raise ReadError(escape(str(exc))) from None
+        view, snapshot = self._build_view()
+        return self._detail(view, snapshot, project, found.connection_id)
+
+    def set_stream(
+        self, caller: Caller, project: str, connection: str, stream: str, sent: Mapping[str, object]
+    ) -> ConnectionGetResult:
+        """The panel's ``PATCH /api/connections/{id}/streams/{stream}`` (``set_stream_settings``)."""
+        engine, found, _ = self._connection(
+            caller, project, connection, scope=CONFIGURE_SCOPE, tool=STREAM_SET
+        )
+        if not sent:
+            raise ReadError("nothing to change: give enabled or every")
+        try:
+            set_stream_settings(engine, self._spec_map(), found.connection_id, stream, sent)
+        except SettingsRefusedError as exc:
+            raise ReadError(escape(str(exc))) from None
+        view, snapshot = self._build_view()
+        return self._detail(view, snapshot, project, found.connection_id)
 
     async def test(self, caller: Caller, project: str, connection: str) -> ConnectionTestResult:
         engine, found, snapshot = self._connection(caller, project, connection)
@@ -978,5 +1057,112 @@ def register_connection_tools(server: MCPServer, service: ConnectionToolService)
         token = get_access_token()
         try:
             return service.create(Caller.of(token), project, source, display_name, ctx)
+        except ReadError as exc:
+            raise ToolError(str(exc)) from exc
+
+    @server.tool(
+        name=CONNECTION_UPDATE,
+        title="Connection settings",
+        description=(
+            "Change a connection's settings like its panel page: sync_every (how often its streams are "
+            "pulled, e.g. 6h; 'default' restores the default), history_paused (pause or resume the "
+            "history import) and history_depth_days (how far back it reaches; 0 restores the declared "
+            "depth). Only the fields given change; the same call twice gives the same state. "
+            "Refusals are the panel's texts. Returns the connection as connection_get shows it. Needs the "
+            "configure scope; the connection must be bound to or owned by the project."
+        ),
+        annotations=SETTINGS_HINTS,
+        structured_output=True,
+    )
+    async def connection_update(
+        project: Project,
+        connection: Annotated[
+            str,
+            Field(
+                min_length=1,
+                max_length=64,
+                description="A connection_id bound to or owned by the project (see connections_list).",
+            ),
+        ],
+        sync_every: Annotated[
+            str | None,
+            Field(
+                min_length=1,
+                max_length=8,
+                description="How often to pull, like 3h or 12h; 'default' restores the default.",
+            ),
+        ] = None,
+        history_paused: Annotated[
+            bool | None, Field(description="true pauses the history import, false resumes it.")
+        ] = None,
+        history_depth_days: Annotated[
+            int | None,
+            Field(
+                ge=0,
+                le=36500,
+                description="How many days back the history import reaches (1 to the source's deepest; see "
+                "connection_get's streams); 0 restores each stream's declared depth.",
+            ),
+        ] = None,
+    ) -> ConnectionGetResult:
+        sent: dict[str, object] = {}
+        if sync_every is not None:
+            sent["sync_every"] = None if sync_every == DEFAULT_EVERY else sync_every
+        if history_paused is not None:
+            sent["history_paused"] = history_paused
+        if history_depth_days is not None:
+            sent["history_depth_days"] = history_depth_days or None
+        token = get_access_token()
+        try:
+            return service.update(Caller.of(token), project, connection, sent)
+        except ReadError as exc:
+            raise ToolError(str(exc)) from exc
+
+    @server.tool(
+        name=STREAM_SET,
+        title="Stream settings",
+        description=(
+            "Turn one stream of a connection on or off, or give it its own interval, like the streams list "
+            "on the connection's panel page. every (e.g. 12h or 1d) is never shorter than the stream's "
+            "freshness floor (see connection_get); 'default' makes the stream follow the connection's "
+            "sync_every again. A stream turned off keeps the data already synced. Only the fields given "
+            "change; the same call twice gives the same state. Returns the connection as connection_get "
+            "shows it. Needs the configure scope; the connection must be bound to or owned by the project."
+        ),
+        annotations=SETTINGS_HINTS,
+        structured_output=True,
+    )
+    async def stream_set(
+        project: Project,
+        connection: Annotated[
+            str,
+            Field(
+                min_length=1,
+                max_length=64,
+                description="A connection_id bound to or owned by the project (see connections_list).",
+            ),
+        ],
+        stream: Annotated[
+            str,
+            Field(min_length=1, max_length=64, description="A stream name from connection_get's streams."),
+        ],
+        enabled: Annotated[bool | None, Field(description="true turns the stream on, false off.")] = None,
+        every: Annotated[
+            str | None,
+            Field(
+                min_length=1,
+                max_length=8,
+                description="The stream's own interval, like 12h or 1d; 'default' follows sync_every.",
+            ),
+        ] = None,
+    ) -> ConnectionGetResult:
+        sent: dict[str, object] = {}
+        if enabled is not None:
+            sent["enabled"] = enabled
+        if every is not None:
+            sent["every"] = None if every == DEFAULT_EVERY else every
+        token = get_access_token()
+        try:
+            return service.set_stream(Caller.of(token), project, connection, stream, sent)
         except ReadError as exc:
             raise ToolError(str(exc)) from exc

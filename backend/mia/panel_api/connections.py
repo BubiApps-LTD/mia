@@ -43,9 +43,8 @@ The streams come from the connector's ``connector.yaml`` (``app.state.connector_
 the shipped connectors that carry a ``spec``); a source whose connector has not shipped lists none.
 """
 
-import re
 from collections.abc import Mapping
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Request, status
@@ -64,13 +63,18 @@ from mia.manage.connection_view import (
     find_connection,
 )
 from mia.manage.connection_view import connection_detail as manage_connection_detail
-from mia.manage.connections import card_connectors, plan_first_sync
+from mia.manage.connections import (
+    SettingsRefusedError,
+    card_connectors,
+    plan_first_sync,
+    set_stream_settings,
+    update_connection_settings,
+)
 from mia.manage.connections import replace_credential as manage_replace_credential
 from mia.panel_api.auth import require_session
 from mia.panel_api.forms import CredentialField, validate_credential
 from mia.panel_api.publish import published_view
 from mia.scheduler import JobQueue
-from mia.scheduler.history import apply_history_depth, max_history_depth
 from mia.scheduler.manual import (
     SyncRefused,
     request_pulls,
@@ -78,13 +82,11 @@ from mia.scheduler.manual import (
 from mia.state import SqliteRecordStore
 from mia.state.builtin import is_builtin
 from mia.state.connections import (
-    ConnectionStreamStore,
     credential_record_id,
     write_credential_record_id,
 )
 from mia.state.projects import (
     Connection,
-    ProjectModelError,
     ProjectNotFoundError,
     ProjectSnapshot,
     ProjectStore,
@@ -104,9 +106,11 @@ __all__ = [
     "vault_of",
 ]
 
-_EVERY = re.compile(r"^([1-9][0-9]{0,4})(m|h|d)$")
-_UNITS = {"m": 60, "h": 3600, "d": 86400}
-_MAX_EVERY = timedelta(days=30)
+_REFUSAL_STATUS = {
+    "invalid": status.HTTP_422_UNPROCESSABLE_CONTENT,
+    "not_found": status.HTTP_404_NOT_FOUND,
+    "conflict": status.HTTP_409_CONFLICT,
+}
 
 
 # --- bodies ----------------------------------------------------------------------------------------------
@@ -185,18 +189,6 @@ def connection_view(request: Request) -> ConnectionView:
     )
 
 
-def _parse_every(text: str) -> timedelta:
-    match = _EVERY.fullmatch(text.strip())
-    if match is None:
-        raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_CONTENT, "the schedule must look like 30m, 6h or 1d"
-        )
-    every = timedelta(seconds=int(match.group(1)) * _UNITS[match.group(2)])
-    if every > _MAX_EVERY:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "the schedule can be at most 30d")
-    return every
-
-
 def _connection(snapshot: ProjectSnapshot, connection_id: str) -> Connection:
     try:
         return find_connection(snapshot, connection_id)
@@ -265,37 +257,18 @@ async def update_connection(
 
     Every field sent is validated before any is saved, and all are saved in one transaction (P11.63): a
     422 leaves the connection, and its queued history chunks, as they were. A changed depth then drops or
-    queues backfill chunks.
+    queues backfill chunks. The steps are ``mia.manage.connections.update_connection_settings``, shared with
+    the MCP tool ``connection_update`` (P17.05).
     """
     engine = state_engine(request)
-    c = _connection(ProjectStore(engine).snapshot(), connection_id)
-    fields = body.model_fields_set
-    spec = connector_specs(request).get(c.source)
-    depth_sent = "history_depth_days" in fields
-    if depth_sent and spec is None:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT, f"the connector for {c.source} has not shipped yet; no history to limit"
-        )
-    every_sent = "sync_every" in fields
-    every = _parse_every(body.sync_every) if every_sent and body.sync_every is not None else None
-    store = ConnectionStreamStore(engine)
-    before = store.history(connection_id)
+    _connection(ProjectStore(engine).snapshot(), connection_id)
+    sent = {name: getattr(body, name) for name in body.model_fields_set}
     try:
-        after = store.update_settings(
-            connection_id,
-            max_depth_days=max_history_depth(spec) if spec is not None else 0,
-            sync_every=every,
-            sync_every_sent=every_sent,
-            paused=body.history_paused if "history_paused" in fields else None,
-            depth_days=body.history_depth_days if depth_sent else None,
-            reset_depth=depth_sent and body.history_depth_days is None,
+        update_connection_settings(
+            engine, connector_specs(request), connection_id, sent, now=datetime.now(UTC)
         )
-    except ProjectNotFoundError as exc:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from None
-    except ProjectModelError as exc:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
-    if spec is not None and after.depth_days != before.depth_days:
-        apply_history_depth(engine, connection_id, spec, before, after, datetime.now(UTC))
+    except SettingsRefusedError as exc:
+        raise HTTPException(_REFUSAL_STATUS[exc.kind], str(exc)) from None
     return connection_detail(request, connection_id)
 
 
@@ -306,31 +279,15 @@ async def update_stream(
     body: StreamUpdate,
     request: Request,
 ) -> ConnectionDetail:
-    """Switch a stream on or off, or change its schedule (never shorter than its freshness floor)."""
+    """Switch a stream on or off, or change its schedule (never shorter than its freshness floor); the steps
+    are ``mia.manage.connections.set_stream_settings``, shared with the MCP tool ``stream_set`` (P17.05)."""
     engine = state_engine(request)
-    c = _connection(ProjectStore(engine).snapshot(), connection_id)
-    spec = connector_specs(request).get(c.source)
-    declared = next((s for s in spec.streams if s.name == stream), None) if spec is not None else None
-    if declared is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, f"connection {connection_id} has no stream {stream}")
-    sent = body.model_fields_set
-    if "enabled" in sent and body.enabled is None:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "enabled must be true or false")
-    reset = "every" in sent and body.every is None
-    every = _parse_every(body.every) if body.every is not None else None
+    _connection(ProjectStore(engine).snapshot(), connection_id)
+    sent = {name: getattr(body, name) for name in body.model_fields_set}
     try:
-        ConnectionStreamStore(engine).set_stream(
-            connection_id,
-            stream,
-            min_every=declared.plan(connection_id).freshness_floor(),
-            enabled=body.enabled,
-            every=every,
-            reset_every=reset,
-        )
-    except ProjectNotFoundError as exc:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from None
-    except ProjectModelError as exc:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
+        set_stream_settings(engine, connector_specs(request), connection_id, stream, sent)
+    except SettingsRefusedError as exc:
+        raise HTTPException(_REFUSAL_STATUS[exc.kind], str(exc)) from None
     return connection_detail(request, connection_id)
 
 

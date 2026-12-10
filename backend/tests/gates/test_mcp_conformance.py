@@ -122,6 +122,14 @@ SOURCE_CARD_TOOLS = ("sources_catalog",)
 CONNECTION_READ_TOOLS = ("connections_list", "connection_get")
 # P17.04: adds a connection without its key (not idempotent) and reaches no source: LINK_HINTS
 CREATE_TOOLS = ("connection_create",)
+# P17.05: the connection page's settings; change MIA's own schedule (idempotent), reach no source
+SETTINGS_TOOLS = ("connection_update", "stream_set")
+SETTINGS_HINTS = {
+    "readOnlyHint": False,
+    "destructiveHint": False,
+    "idempotentHint": True,
+    "openWorldHint": False,
+}
 REPO_TOOLS = ("repo_list", "repo_tree", "repo_search", "repo_read", "repo_log")  # P8.03, read-only
 SYNC_HINTS = {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": True}
 ACTION_HINTS = {
@@ -369,6 +377,7 @@ async def test_lists_are_deterministic_and_name_ordered(site: dict[str, str]) ->
             *SOURCE_CARD_TOOLS,
             *CONNECTION_READ_TOOLS,
             *CREATE_TOOLS,
+            *SETTINGS_TOOLS,
         ]
     )
     assert {r["uri"] for r in first["resources"]} == {
@@ -404,6 +413,8 @@ async def test_schemas_are_valid_and_annotations_correct(site: dict[str, str]) -
             if name in SYNC_TOOLS or name in CONNECTION_TOOLS
             else LINK_HINTS
             if name in LINK_TOOLS or name in CREATE_TOOLS
+            else SETTINGS_HINTS
+            if name in SETTINGS_TOOLS
             else SETUP_HINTS[name]
             if name in SETUP_TOOLS
             else ACTION_HINTS.get(name, READ_HINTS)

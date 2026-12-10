@@ -90,6 +90,8 @@ NO_SCOPE: dict[str, str] = {
     "connection_credential_link": "no secrets scope",  # P16.11
     "setup_step": "no configure scope",  # P16.13
     "connection_create": "no configure scope",  # P17.04
+    "connection_update": "no configure scope",  # P17.05
+    "stream_set": "no configure scope",  # P17.05
 }
 # A well-formed call per tool that is not read-only; the set is checked against tools/list, so a new write
 # tool fails this scenario until it is covered here.
@@ -112,6 +114,9 @@ WRITE_CALLS: dict[str, dict[str, Any]] = {
     "connection_credential_link": {"project": PUZZLE, "connection": "conn-does-not-exist"},  # P16.11
     "setup_step": {"step": "complete"},  # P16.13
     "connection_create": {"project": PUZZLE, "source": "revenuecat", "display_name": "RC"},  # P17.04
+    # P17.05
+    "connection_update": {"project": PUZZLE, "connection": "conn-does-not-exist", "sync_every": "6h"},
+    "stream_set": {"project": PUZZLE, "connection": "conn-does-not-exist", "stream": "s", "enabled": False},
 }
 
 

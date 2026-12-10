@@ -13,13 +13,21 @@ of every credential value (S-01).
 ``replace_credential`` is the body of ``PUT /api/connections/{id}/credential``, shared with the single-use
 credential page of ``connection_credential_link`` (P16.11, ADR-0043): the values are sealed in the vault, the
 status becomes ``untested`` in the same transaction, and only the field names are kept (U-08).
+
+``update_connection_settings`` and ``set_stream_settings`` are the bodies of ``PATCH /api/connections/{id}``
+(``updateConnection``) and ``PATCH /api/connections/{id}/streams/{stream}`` (``updateConnectionStream``),
+shared with the MCP tools ``connection_update`` and ``stream_set`` (P17.05, R-MCP): "Sync every" (1 to 24
+hours), the history import's pause and depth, and a stream's on/off and own interval, never shorter than its
+freshness floor (ADR-0038). Every refusal is a ``SettingsRefusedError`` whose text both surfaces show.
 """
 
 import asyncio
 import json
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from typing import Literal
 
 from sqlalchemy import Engine
 
@@ -30,6 +38,7 @@ from mia.connectors.registry import CONNECTORS
 from mia.connectors.stale_auth import AuthRecovery
 from mia.manage.credentials import credential_fields
 from mia.scheduler import JobQueue
+from mia.scheduler.history import apply_history_depth, max_history_depth
 from mia.scheduler.manual import unscheduled_streams
 from mia.state.connections import (
     ConnectionStreamStore,
@@ -39,21 +48,25 @@ from mia.state.connections import (
 )
 from mia.state.holds import StreamHoldStore
 from mia.state.identity import identity_hash, set_identity_hash
-from mia.state.projects import Connection, ProjectStore
+from mia.state.projects import Connection, ProjectModelError, ProjectNotFoundError, ProjectStore
 from mia.vault import REDACTOR, Secret, Vault
 
 __all__ = [
     "CALL_TIMEOUT_SECONDS",
     "ConnectionTestOutcome",
+    "SettingsRefusedError",
     "card_connectors",
     "identity_parts",
     "load_credential",
+    "parse_every",
     "plan_first_sync",
     "redacted_error",
     "replace_credential",
     "run_connection_test",
+    "set_stream_settings",
     "status_after",
     "timeout_error",
+    "update_connection_settings",
 ]
 
 CALL_TIMEOUT_SECONDS = 60.0
@@ -232,3 +245,121 @@ async def run_connection_test(
     return ConnectionTestOutcome(
         ok=False, message=None, error=error, status=status_after(store, connection, failure, now)
     )
+
+
+# --- connection and stream settings (P17.05) -------------------------------------------------------------
+
+_EVERY = re.compile(r"^([1-9][0-9]{0,4})(m|h|d)$")
+_UNITS = {"m": 60, "h": 3600, "d": 86400}
+_MAX_EVERY = timedelta(days=30)
+
+RefusalKind = Literal["invalid", "not_found", "conflict"]
+
+
+class SettingsRefusedError(Exception):
+    """A settings change was refused; ``kind`` maps to the panel's status (422, 404, 409) and the text is
+    the same on the panel and over MCP."""
+
+    def __init__(self, message: str, kind: RefusalKind = "invalid") -> None:
+        super().__init__(message)
+        self.kind: RefusalKind = kind
+
+
+def parse_every(text: str) -> timedelta:
+    """A schedule like ``30m``, ``6h`` or ``1d`` (at most 30 days)."""
+    match = _EVERY.fullmatch(text.strip())
+    if match is None:
+        raise SettingsRefusedError("the schedule must look like 30m, 6h or 1d")
+    every = timedelta(seconds=int(match.group(1)) * _UNITS[match.group(2)])
+    if every > _MAX_EVERY:
+        raise SettingsRefusedError("the schedule can be at most 30d")
+    return every
+
+
+def _connection_source(engine: Engine, connection_id: str) -> str:
+    found = next(
+        (c for c in ProjectStore(engine).snapshot().connections if c.connection_id == connection_id), None
+    )
+    if found is None:
+        raise SettingsRefusedError(f"connection {connection_id} does not exist", "not_found")
+    return found.source
+
+
+def update_connection_settings(
+    engine: Engine,
+    specs: Mapping[str, ConnectorSpec],
+    connection_id: str,
+    sent: Mapping[str, object],
+    *,
+    now: datetime,
+) -> None:
+    """Change the connection's "Sync every" and history import controls named in ``sent`` (only those).
+
+    ``sync_every: None`` restores the 3-hour default (ADR-0038) and ``history_depth_days: None`` the declared
+    depth (P11.55). Every field is validated before any is saved, and all are saved in one transaction
+    (P11.63); a changed depth then drops or queues backfill chunks (``mia.scheduler.history``)."""
+    source = _connection_source(engine, connection_id)
+    spec = specs.get(source)
+    depth_sent = "history_depth_days" in sent
+    if depth_sent and spec is None:
+        raise SettingsRefusedError(
+            f"the connector for {source} has not shipped yet; no history to limit", "conflict"
+        )
+    every_sent = "sync_every" in sent
+    raw_every = sent.get("sync_every")
+    every = parse_every(str(raw_every)) if every_sent and raw_every is not None else None
+    depth = sent.get("history_depth_days")
+    paused = sent.get("history_paused")
+    store = ConnectionStreamStore(engine)
+    before = store.history(connection_id)
+    try:
+        after = store.update_settings(
+            connection_id,
+            max_depth_days=max_history_depth(spec) if spec is not None else 0,
+            sync_every=every,
+            sync_every_sent=every_sent,
+            paused=bool(paused) if paused is not None else None,
+            depth_days=int(str(depth)) if depth_sent and depth is not None else None,
+            reset_depth=depth_sent and depth is None,
+        )
+    except ProjectNotFoundError as exc:
+        raise SettingsRefusedError(str(exc), "not_found") from None
+    except ProjectModelError as exc:
+        raise SettingsRefusedError(str(exc)) from None
+    if spec is not None and after.depth_days != before.depth_days:
+        apply_history_depth(engine, connection_id, spec, before, after, now)
+
+
+def set_stream_settings(
+    engine: Engine,
+    specs: Mapping[str, ConnectorSpec],
+    connection_id: str,
+    stream: str,
+    sent: Mapping[str, object],
+) -> None:
+    """Switch a stream on or off (``enabled``) or give it its own interval (``every``; ``None`` follows "Sync
+    every" again), only the fields named in ``sent``. The interval is never shorter than the stream's
+    freshness floor (ADR-0038)."""
+    spec = specs.get(_connection_source(engine, connection_id))
+    declared = next((s for s in spec.streams if s.name == stream), None) if spec is not None else None
+    if declared is None:
+        raise SettingsRefusedError(f"connection {connection_id} has no stream {stream}", "not_found")
+    enabled = sent.get("enabled")
+    if "enabled" in sent and not isinstance(enabled, bool):
+        raise SettingsRefusedError("enabled must be true or false")
+    raw_every = sent.get("every")
+    reset = "every" in sent and raw_every is None
+    every = parse_every(str(raw_every)) if raw_every is not None else None
+    try:
+        ConnectionStreamStore(engine).set_stream(
+            connection_id,
+            stream,
+            min_every=declared.plan(connection_id).freshness_floor(),
+            enabled=enabled if isinstance(enabled, bool) else None,
+            every=every,
+            reset_every=reset,
+        )
+    except ProjectNotFoundError as exc:
+        raise SettingsRefusedError(str(exc), "not_found") from None
+    except ProjectModelError as exc:
+        raise SettingsRefusedError(str(exc)) from None

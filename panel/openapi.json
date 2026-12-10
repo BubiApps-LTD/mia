@@ -8091,7 +8091,7 @@
         ]
       },
       "patch": {
-        "description": "Change the connection's \"Sync every\" (1 to 24 hours; ``null`` restores the 3-hour default) and its\nhistory import: pause or resume it, or set how many days back it reaches (P11.55).\n\nEvery field sent is validated before any is saved, and all are saved in one transaction (P11.63): a\n422 leaves the connection, and its queued history chunks, as they were. A changed depth then drops or\nqueues backfill chunks.",
+        "description": "Change the connection's \"Sync every\" (1 to 24 hours; ``null`` restores the 3-hour default) and its\nhistory import: pause or resume it, or set how many days back it reaches (P11.55).\n\nEvery field sent is validated before any is saved, and all are saved in one transaction (P11.63): a\n422 leaves the connection, and its queued history chunks, as they were. A changed depth then drops or\nqueues backfill chunks. The steps are ``mia.manage.connections.update_connection_settings``, shared with\nthe MCP tool ``connection_update`` (P17.05).",
         "operationId": "updateConnection",
         "parameters": [
           {
@@ -8305,7 +8305,7 @@
     },
     "/api/connections/{connection_id}/streams/{stream}": {
       "patch": {
-        "description": "Switch a stream on or off, or change its schedule (never shorter than its freshness floor).",
+        "description": "Switch a stream on or off, or change its schedule (never shorter than its freshness floor); the steps\nare ``mia.manage.connections.set_stream_settings``, shared with the MCP tool ``stream_set`` (P17.05).",
         "operationId": "updateConnectionStream",
         "parameters": [
           {

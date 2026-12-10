@@ -606,7 +606,8 @@ export interface paths {
          *
          *     Every field sent is validated before any is saved, and all are saved in one transaction (P11.63): a
          *     422 leaves the connection, and its queued history chunks, as they were. A changed depth then drops or
-         *     queues backfill chunks.
+         *     queues backfill chunks. The steps are ``mia.manage.connections.update_connection_settings``, shared with
+         *     the MCP tool ``connection_update`` (P17.05).
          */
         patch: operations["updateConnection"];
         trace?: never;
@@ -686,7 +687,8 @@ export interface paths {
         head?: never;
         /**
          * Update Stream
-         * @description Switch a stream on or off, or change its schedule (never shorter than its freshness floor).
+         * @description Switch a stream on or off, or change its schedule (never shorter than its freshness floor); the steps
+         *     are ``mia.manage.connections.set_stream_settings``, shared with the MCP tool ``stream_set`` (P17.05).
          */
         patch: operations["updateConnectionStream"];
         trace?: never;

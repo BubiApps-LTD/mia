@@ -379,6 +379,9 @@ def setup_markdown(status: SetupStatusResult | None, why_not: str | None = None)
         "- `connection_test` proves the saved key; `connections_list` and `connection_get` show each "
         "connection's status, streams and recovery state; `sync_status` shows what synced and why a "
         "connection stopped.",
+        '- `connection_update` ("Sync every", history import pause and depth) and `stream_set` (a stream '
+        "on or off, its own interval, never below its freshness floor) change the connection's settings "
+        "like its panel page (scope `configure`).",
         "- The `connect_source` prompt holds the method; `first_question` the first question once data "
         "synced.",
     ]
