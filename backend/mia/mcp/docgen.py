@@ -83,6 +83,7 @@ async def _list() -> list[Tool]:
         sources=unused,  # sources_catalog (P17.02)
         projects=unused,  # project_create, project_update (P17.11)
         unassigned=unused,  # unassigned_list, unassigned_assign (P17.17)
+        settings=unused,  # settings_get, settings_set (P17.18)
     )
     return list(await server.list_tools())
 

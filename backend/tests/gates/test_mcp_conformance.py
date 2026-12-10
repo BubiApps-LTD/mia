@@ -185,6 +185,10 @@ CV_SCHEMA_REMOVE_TOOLS = ("cv_schema_remove",)
 # (READ_HINTS), the assignment sets MIA's own binding idempotently (SETTINGS_HINTS). No source is called.
 UNASSIGNED_READ_TOOLS = ("unassigned_list",)
 UNASSIGNED_ASSIGN_TOOLS = ("unassigned_assign",)
+# P17.18: the Settings page, installation-wide (an all-projects token, U-09); settings_get is read-only
+# (READ_HINTS), settings_set applies only safe changes to MIA's own settings idempotently (SETTINGS_HINTS)
+ADMIN_GET_TOOLS = ("settings_get",)
+ADMIN_SET_TOOLS = ("settings_set",)
 REPO_TOOLS = ("repo_list", "repo_tree", "repo_search", "repo_read", "repo_log")  # P8.03, read-only
 SYNC_HINTS = {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": True}
 ACTION_HINTS = {
@@ -453,6 +457,8 @@ async def test_lists_are_deterministic_and_name_ordered(site: dict[str, str]) ->
             *CV_SCHEMA_REMOVE_TOOLS,
             *UNASSIGNED_READ_TOOLS,
             *UNASSIGNED_ASSIGN_TOOLS,
+            *ADMIN_GET_TOOLS,
+            *ADMIN_SET_TOOLS,
         ]
     )
     assert {r["uri"] for r in first["resources"]} == {
@@ -487,6 +493,8 @@ async def test_schemas_are_valid_and_annotations_correct(site: dict[str, str]) -
             *READ_DENY_GET_TOOLS,
             *READ_DENY_SET_TOOLS,
             *UNASSIGNED_READ_TOOLS,
+            *ADMIN_GET_TOOLS,
+            *ADMIN_SET_TOOLS,
         ):
             assert "project" in required, name  # U-09
         hints = {k: t["annotations"].get(k) for k in READ_HINTS}
@@ -516,6 +524,7 @@ async def test_schemas_are_valid_and_annotations_correct(site: dict[str, str]) -
             or name in REPO_EDIT_TOOLS
             or name in READ_DENY_SET_TOOLS
             or name in UNASSIGNED_ASSIGN_TOOLS
+            or name in ADMIN_SET_TOOLS
             else REDUCE_HINTS
             if name in REDUCE_TOOLS
             or name in APP_REMOVE_TOOLS

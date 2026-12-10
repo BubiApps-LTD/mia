@@ -41,6 +41,7 @@ from mia.manage.projects import refresh_after_delete
 from mia.manage.publish import published_of
 from mia.manage.setup import DemoLoader
 from mia.mcp.action_tools import ActionToolService
+from mia.mcp.admin_tools import SettingsToolService
 from mia.mcp.audit import AuditLog
 from mia.mcp.connection_tools import ConnectionToolService
 from mia.mcp.ga4_tool import REFRESH_LOCK, Ga4QueryService, refresh_warehouse
@@ -488,6 +489,13 @@ def create_app(
             lambda: app_state.get("engine"),
             query_worker=lambda: getter() if callable(getter := _app_attr("query_worker")) else None,
             clock=lambda: clock() if callable(clock := _app_attr("clock")) else datetime.now(UTC),
+        ),
+        # P17.18: the Settings page's read and its safe changes, through the panel's mia.manage.settings
+        settings=SettingsToolService(
+            lambda: app_state.get("engine"),
+            data_dir=lambda: _app_attr("data_dir"),
+            master_key=lambda: _app_attr("master_key"),
+            totp_enabled=lambda: None if (auth := _app_attr("panel_auth")) is None else auth.totp_enabled(),
         ),
         # P16.09: requestState is sealed under a key derived from the master key, so it survives a restart
         state_key=lambda: loaded.key.material() if (loaded := _app_attr("master_key")) is not None else None,

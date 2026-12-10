@@ -1,0 +1,415 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+"""The Settings page's shared logic (P2.09, P17.18, R-MCP): one code path for the panel and MCP.
+
+- ``settings_state`` is the body of ``GET /api/settings`` (``getSettings``) and of ``settings_get``: the
+  public URL, backups, retention, security (TOTP, the master key and the ``mia rotate-key`` command), the
+  update check and "about". No secret and no key material: only the key id, where the key comes from and the
+  rotation state (U-08, S-01).
+- ``public_url_settings``, ``backup_settings``, ``retention_settings`` and ``update_check_settings`` are the
+  answers of the four ``PUT /api/settings/*`` routes after their change.
+- ``classify_change`` sorts a change ``settings_set`` was asked for: what it may apply at once (a higher
+  backup keep, a longer deep mode retention, the update check off) and what only the human changes on the
+  Settings page (a public URL change: the OAuth audience, S-09; the update check on: an outbound call, U-05;
+  a lower backup keep or a shorter retention: irreversible deletions; a compaction change: a lake rewrite).
+
+The models keep their names and fields: ``panel/openapi.json`` does not change.
+"""
+
+import os
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from resource import RLIM_INFINITY
+from typing import Final, Literal
+
+from pydantic import BaseModel, ConfigDict
+from sqlalchemy import Engine
+
+from mia import __version__
+from mia.mcp.tokens import endpoint_url
+from mia.runtime import open_file_limit
+from mia.state import SqliteRecordStore
+from mia.state.generations import GenerationStore
+from mia.state.migrations import current_revision
+from mia.state.settings import (
+    LAST_UPGRADE_KEY,
+    MAX_BACKUP_KEEP,
+    UPDATE_LATEST_KEY,
+    backup_keep,
+    compaction_enabled,
+    deep_mode_retention_months,
+    get_setting,
+    normalize_public_url,
+    public_url,
+    set_backup_keep,
+    set_deep_mode_retention_months,
+    set_update_check_enabled,
+    update_check_enabled,
+)
+from mia.upgrade import LAKE_FORMAT_VERSION, lake_format
+from mia.vault.master import LoadedMasterKey, MasterKeySource
+
+__all__ = [
+    "BACKUPS_DIR",
+    "HUMAN_STEP",
+    "MAX_DEEP_MODE_MONTHS",
+    "AboutInfo",
+    "BackupFile",
+    "BackupSettings",
+    "MasterKeyInfo",
+    "PublicUrlSettings",
+    "RetentionSettings",
+    "SecuritySettings",
+    "SettingChange",
+    "SettingName",
+    "SettingsState",
+    "UpdateCheckSettings",
+    "apply_safe",
+    "backup_settings",
+    "classify_change",
+    "public_url_settings",
+    "retention_settings",
+    "settings_state",
+    "update_check_settings",
+]
+
+LICENSE: Final = "AGPL-3.0-only"
+BACKUPS_DIR: Final = "backups"
+MAX_BACKUP_FILES: Final = 200
+MAX_DEEP_MODE_MONTHS: Final = 120
+RotationState = Literal["ready", "rotating", "restart_required", "environment"]
+
+
+class _Body(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class PublicUrlSettings(_Body):
+    public_url: str | None
+    """``https://host[:port]``; ``None``: local use only."""
+    mcp_endpoint: str
+    """The MCP address agents use: ``<public URL>/mcp``, else the loopback address."""
+
+
+class BackupFile(_Body):
+    name: str
+    size_bytes: int
+    modified_at: str
+
+
+class BackupSettings(_Body):
+    keep: int
+    """Daily local backups kept in ``<data dir>/backups``."""
+    max_keep: int
+    directory: str
+    files: list[BackupFile]
+    """The files in the backup folder, newest first."""
+
+
+class RetentionSettings(_Body):
+    deep_mode_months: int
+    """Deep mode Firebase events older than this many whole months are deleted (logged, V-01 exception)."""
+    max_deep_mode_months: int
+    compaction: bool
+    """Closed months of the lake are merged into one file per month (V-08)."""
+
+
+class MasterKeyInfo(_Body):
+    key_id: str
+    source: Literal["file", "generated", "environment"]
+    path: str | None
+    rotation: RotationState
+    """``ready``; ``rotating``: a rotation started and has not finished; ``restart_required``: the key was
+    rotated and this service still holds the old one; ``environment``: a key from ``MIA_MASTER_KEY`` cannot
+    be rotated in place."""
+    rotate_command: str | None
+    """The command that rotates the key inside the container; ``None`` when it cannot be rotated."""
+
+
+class SecuritySettings(_Body):
+    totp_enabled: bool
+    master_key: MasterKeyInfo
+
+
+class UpdateCheckSettings(_Body):
+    enabled: bool
+    latest_version: str | None = None
+    """The newest release the last check saw (P10.06); ``None`` before the first answer."""
+    newer: bool | None = None
+    """Whether that release is newer than this version."""
+    release_url: str | None = None
+    checked_at: str | None = None
+    error: str | None = None
+    """Why the last check got no answer."""
+
+
+class AboutInfo(_Body):
+    name: str
+    version: str
+    license: str
+    data_dir: str
+    state_revision: str | None
+    generation: int | None
+    published_at: str | None
+    lake_format_version: int
+    last_upgrade: str | None = None
+    """The last version change at startup (P10.06): ``<from> -> <to>`` and the pre-upgrade backup's name."""
+    open_file_limit: int | None = None
+    """The service's soft ``nofile`` limit (P11.29); ``None`` when unlimited."""
+    open_file_warning: str | None = None
+    """Set when the hard ``nofile`` limit is below 65,536: a lake of many pull files may not open."""
+
+
+class SettingsState(_Body):
+    public_url: PublicUrlSettings
+    backups: BackupSettings
+    retention: RetentionSettings
+    security: SecuritySettings
+    update_check: UpdateCheckSettings
+    about: AboutInfo
+
+
+# --- reads -----------------------------------------------------------------------------------------------
+
+
+def _iso(moment: datetime) -> str:
+    return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _backups(folder: Path) -> list[BackupFile]:
+    directory = folder / BACKUPS_DIR
+    if not directory.is_dir():
+        return []
+    found: list[BackupFile] = []
+    for entry in directory.iterdir():
+        if entry.name.startswith(".") or entry.is_symlink() or not entry.is_file():
+            continue
+        info = entry.stat()
+        found.append(
+            BackupFile(
+                name=entry.name,
+                size_bytes=info.st_size,
+                modified_at=_iso(datetime.fromtimestamp(info.st_mtime, UTC)),
+            )
+        )
+    found.sort(key=lambda f: (f.modified_at, f.name), reverse=True)
+    return found[:MAX_BACKUP_FILES]
+
+
+def _master_key(engine: Engine, loaded: LoadedMasterKey, folder: Path) -> MasterKeyInfo:
+    key_id = loaded.key.key_id
+    path = loaded.path
+    command: str | None = None
+    if loaded.source is MasterKeySource.ENVIRONMENT or path is None:
+        rotation: RotationState = "environment"
+    else:
+        fence = SqliteRecordStore(engine).fence()
+        if fence is not None and fence.rotating_to is not None:
+            rotation = "rotating"
+        elif fence is not None and fence.active_key_id != key_id:
+            rotation = "restart_required"
+        else:
+            rotation = "ready"
+        command = "docker exec mia mia rotate-key --keep-old-key"
+        if not os.access(path.parent, os.W_OK):
+            # A read-only folder (a mounted Docker secret): stage the new key on the data volume instead.
+            command += f" --new-key-file {folder / 'mia_master_key.new'}"
+    return MasterKeyInfo(
+        key_id=key_id,
+        source=loaded.source.value,
+        path=None if path is None else str(path),
+        rotation=rotation,
+        rotate_command=command,
+    )
+
+
+def public_url_settings(engine: Engine) -> PublicUrlSettings:
+    """The answer of ``PUT /api/settings/public-url`` and the ``public_url`` part of the page."""
+    configured = public_url(engine)
+    return PublicUrlSettings(public_url=configured, mcp_endpoint=endpoint_url(configured))
+
+
+def backup_settings(engine: Engine, folder: Path) -> BackupSettings:
+    """The answer of ``PUT /api/settings/backups`` and the ``backups`` part of the page."""
+    return BackupSettings(
+        keep=backup_keep(engine),
+        max_keep=MAX_BACKUP_KEEP,
+        directory=str(folder / BACKUPS_DIR),
+        files=_backups(folder),
+    )
+
+
+def retention_settings(engine: Engine) -> RetentionSettings:
+    """The answer of ``PUT /api/settings/retention`` and the ``retention`` part of the page."""
+    return RetentionSettings(
+        deep_mode_months=deep_mode_retention_months(engine),
+        max_deep_mode_months=MAX_DEEP_MODE_MONTHS,
+        compaction=compaction_enabled(engine),
+    )
+
+
+def update_check_settings(engine: Engine) -> UpdateCheckSettings:
+    """The answer of ``PUT /api/settings/update-check`` and the ``update_check`` part of the page."""
+    latest = get_setting(engine, UPDATE_LATEST_KEY)
+    info = latest if isinstance(latest, dict) else {}
+
+    def text(key: str) -> str | None:
+        value = info.get(key)
+        return value if isinstance(value, str) and value else None
+
+    newer = info.get("newer")
+    return UpdateCheckSettings(
+        enabled=update_check_enabled(engine),
+        latest_version=text("version"),
+        newer=newer if isinstance(newer, bool) else None,
+        release_url=text("url"),
+        checked_at=text("checked_at"),
+        error=text("error"),
+    )
+
+
+def _last_upgrade(engine: Engine) -> str | None:
+    last = get_setting(engine, LAST_UPGRADE_KEY)
+    if not isinstance(last, dict):
+        return None
+    text = f"{last.get('from') or 'unknown'} -> {last.get('to')} at {last.get('at')}"
+    return f"{text}, pre-upgrade backup {last['backup']}" if last.get("backup") else text
+
+
+def settings_state(
+    engine: Engine, folder: Path, *, totp_enabled: bool, loaded: LoadedMasterKey
+) -> SettingsState:
+    """``GET /api/settings`` (``getSettings``) and ``settings_get``: every setting, no key material."""
+    generation = GenerationStore(engine).current()
+    nofile = open_file_limit()
+    return SettingsState(
+        public_url=public_url_settings(engine),
+        backups=backup_settings(engine, folder),
+        retention=retention_settings(engine),
+        security=SecuritySettings(totp_enabled=totp_enabled, master_key=_master_key(engine, loaded, folder)),
+        update_check=update_check_settings(engine),
+        about=AboutInfo(
+            name="MIA",
+            version=__version__,
+            license=LICENSE,
+            data_dir=str(folder),
+            state_revision=current_revision(engine),
+            generation=None if generation is None else generation.n,
+            published_at=None if generation is None else _iso(generation.published_at),
+            lake_format_version=lake_format(folder / "lake") or LAKE_FORMAT_VERSION,
+            last_upgrade=_last_upgrade(engine),
+            open_file_limit=None if nofile.soft == RLIM_INFINITY else nofile.soft,
+            open_file_warning=nofile.warning,
+        ),
+    )
+
+
+# --- the agent's changes (P17.18) ------------------------------------------------------------------------
+
+SettingName = Literal["public_url", "backups_keep", "deep_mode_months", "compaction", "update_check"]
+HUMAN_STEP: Final[dict[str, str]] = {
+    "public_url": "settings",
+    "update_check": "settings",
+    "backups_keep": "backups",
+    "deep_mode_months": "backups",
+    "compaction": "backups",
+}
+"""The ``human_step_link`` step whose page holds each setting."""
+
+
+@dataclass(frozen=True)
+class SettingChange:
+    """One asked change: ``apply`` (safe, applied at once), ``same`` (nothing to do) or ``human``."""
+
+    setting: SettingName
+    outcome: Literal["apply", "same", "human"]
+    reason: str
+
+
+def classify_change(
+    engine: Engine,
+    *,
+    public_url_value: str | None = None,
+    backups_keep: int | None = None,
+    deep_mode_months: int | None = None,
+    compaction: bool | None = None,
+    update_check: bool | None = None,
+) -> list[SettingChange]:
+    """Sort the asked changes; ``None`` means not asked. ``public_url_value`` ``""`` asks to clear it.
+
+    Raises ``SettingError`` for a malformed public URL (the panel's text); nothing is changed here."""
+    changes: list[SettingChange] = []
+    if public_url_value is not None:
+        wanted = normalize_public_url(public_url_value.strip()) if public_url_value.strip() else None
+        if wanted == public_url(engine):
+            changes.append(SettingChange("public_url", "same", "already set to this value"))
+        else:
+            changes.append(
+                SettingChange(
+                    "public_url",
+                    "human",
+                    "the public URL is the OAuth audience and the address remote agents reach (S-03, S-09)",
+                )
+            )
+    if backups_keep is not None:
+        current = backup_keep(engine)
+        changes.append(
+            SettingChange("backups_keep", "same", "already kept")
+            if backups_keep == current
+            else SettingChange("backups_keep", "apply", "keeping more backups deletes nothing")
+            if backups_keep > current
+            else SettingChange("backups_keep", "human", "keeping fewer backups deletes the oldest ones")
+        )
+    if deep_mode_months is not None:
+        current = deep_mode_retention_months(engine)
+        changes.append(
+            SettingChange("deep_mode_months", "same", "already kept")
+            if deep_mode_months == current
+            else SettingChange("deep_mode_months", "apply", "a longer retention deletes nothing")
+            if deep_mode_months > current
+            else SettingChange(
+                "deep_mode_months", "human", "a shorter retention deletes older deep mode events for good"
+            )
+        )
+    if compaction is not None:
+        changes.append(
+            SettingChange("compaction", "same", "already set")
+            if compaction == compaction_enabled(engine)
+            else SettingChange(
+                "compaction", "human", "compaction changes how the lake's closed months are stored"
+            )
+        )
+    if update_check is not None:
+        current_check = update_check_enabled(engine)
+        changes.append(
+            SettingChange("update_check", "same", "already set")
+            if update_check == current_check
+            else SettingChange(
+                "update_check", "apply", "turning the update check off removes an outbound call"
+            )
+            if not update_check
+            else SettingChange(
+                "update_check", "human", "turning the update check on adds an outbound call (U-05)"
+            )
+        )
+    return changes
+
+
+def apply_safe(
+    engine: Engine,
+    changes: list[SettingChange],
+    *,
+    backups_keep: int | None = None,
+    deep_mode_months: int | None = None,
+) -> None:
+    """Apply the ``apply`` changes of ``classify_change`` with the panel's setters; nothing else."""
+    for change in changes:
+        if change.outcome != "apply":
+            continue
+        if change.setting == "backups_keep" and backups_keep is not None:
+            set_backup_keep(engine, backups_keep)
+        elif change.setting == "deep_mode_months" and deep_mode_months is not None:
+            set_deep_mode_retention_months(engine, deep_mode_months)
+        elif change.setting == "update_check":
+            set_update_check_enabled(engine, False)

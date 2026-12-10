@@ -94,6 +94,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from mia import __version__
 from mia.mcp.action_tools import ActionToolService, register_action_tools
+from mia.mcp.admin_tools import SettingsToolService, register_admin_tools
 from mia.mcp.audit import AuditLog
 from mia.mcp.connection_tools import ConnectionToolService, register_connection_tools
 from mia.mcp.elicit import input_required_note, state_security
@@ -275,6 +276,7 @@ def build_server(
     sources: SourceToolService | None = None,
     projects: ProjectToolService | None = None,
     unassigned: UnassignedToolService | None = None,
+    settings: SettingsToolService | None = None,
     state_key: Callable[[], bytes | None] | None = None,
 ) -> MiaMCPServer:
     """The MIA MCP server with its instructions and the bearer hook on (no verifier = no token admitted).
@@ -320,6 +322,8 @@ def build_server(
         register_project_tools(server, projects)
     if unassigned is not None:
         register_unassigned_tools(server, unassigned)
+    if settings is not None:
+        register_admin_tools(server, settings)
     return server
 
 
