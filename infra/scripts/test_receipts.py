@@ -256,7 +256,7 @@ CORRECTED_RUNLOG_ROWS = {('P11.64', '2026-11-28T22:24Z'), ('P11.66', '2026-12-03
                          ('P14.05', '2026-12-07T19:20Z'), ('P14.06', '2026-12-07T20:10Z'),
                          ('P14.10', '2026-12-07T21:30Z'), ('P16.09', '2026-12-10T08:40Z'),
                          ('P16.16', '2026-12-10T10:05Z'),
-                         ('P17.16', '2026-12-10T21:30Z')}
+                         ('P17.16', '2026-12-10T21:30Z'), ('P17.19', '2026-12-10T23:59Z')}
 
 
 def runlog_rows_stamped_after_commit(blame_porcelain, since=RUNLOG_STAMP_RATCHET, corrected=CORRECTED_RUNLOG_ROWS):
@@ -310,7 +310,15 @@ def test_runlog_stamp_check_exempts_only_a_named_corrected_row():
 # Rows committed after 83a598a (P15 phase record, 2026-12-10T06:30:11Z) are checked for append order too
 RUNLOG_ORDER_RATCHET = 1796884211
 # Rows stamped before the row above them stay (append-only) only by name and with a correction row
-OUT_OF_ORDER_RUNLOG_ROWS = {('P16.04', '2026-12-09T07:10Z')}
+# P17.01-P17.14 (P17.19 review): a placeholder 2026-12-09T23:59Z stamp under the FAZ P16 row of 2026-12-10T12:00Z
+OUT_OF_ORDER_RUNLOG_ROWS = {('P16.04', '2026-12-09T07:10Z'), ('P17.01', '2026-12-09T23:59Z'),
+                            ('P17.02', '2026-12-09T23:59Z'), ('P17.03', '2026-12-09T23:59Z'),
+                            ('P17.04', '2026-12-09T23:59Z'), ('P17.05', '2026-12-09T23:59Z'),
+                            ('P17.06', '2026-12-09T23:59Z'), ('P17.07', '2026-12-09T23:59Z'),
+                            ('P17.08', '2026-12-09T23:59Z'), ('P17.09', '2026-12-09T23:59Z'),
+                            ('P17.10', '2026-12-09T23:59Z'), ('P17.11', '2026-12-09T23:59Z'),
+                            ('P17.12', '2026-12-09T23:59Z'), ('P17.13', '2026-12-09T23:59Z'),
+                            ('P17.14', '2026-12-09T23:59Z')}
 
 
 def runlog_rows_stamped_before_previous(blame_porcelain, since=RUNLOG_ORDER_RATCHET,
