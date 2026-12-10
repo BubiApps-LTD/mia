@@ -742,3 +742,46 @@ oauth_clients = Table(
     Column("revoked_at", Text),  # ISO 8601 UTC; a revoked client's grants are revoked with it
     CheckConstraint("kind IN ('registered', 'dynamic')", name="ck_oauth_clients_kind"),
 )
+
+# --- single-use human links (revision 0034, P16.08, U-08, S-01) -----------------------------------------
+# Every link MIA sends a human: credential entry, OAuth sign-in, admin setup, token reveal, action review and
+# irreversible-operation confirm (mia.state.human_links). Only the SHA-256 of the clear ID is stored; a vault
+# record sealed for a link is ``human_link.<link_hash>`` and goes when the expired link is swept.
+
+HUMAN_LINK_PURPOSES = ("credential", "oauth", "admin_setup", "token_reveal", "review", "confirm")
+HUMAN_LINK_OUTCOMES = (
+    "pending",
+    "saved_and_tested",
+    "saved_test_failed",
+    "approved_and_applied",
+    "rejected",
+    "failed",
+    "done",
+    "expired",
+)
+
+human_links = Table(
+    "human_links",
+    metadata,
+    Column("link_hash", Text, primary_key=True),  # hex SHA-256 of the random 256-bit clear ID
+    Column("purpose", Text, nullable=False),  # one of HUMAN_LINK_PURPOSES
+    Column("subject", Text),  # connection, action, token or operation ID; NULL for admin setup
+    Column("payload_digest", Text),  # review and confirm: the digest the human sees and decides on
+    Column("principal", Text, nullable=False),  # token ID, OAuth grant or ``setup`` that asked for it
+    Column("project_id", Text),  # NULL for installation-wide links
+    Column("created_at", Text, nullable=False),  # ISO 8601 UTC
+    Column("expires_at", Text, nullable=False),  # ISO 8601 UTC; 15 minutes, 60 for admin_setup
+    Column("used_at", Text),  # ISO 8601 UTC; set once, by the compare-and-set of ``consume``
+    Column("outcome", Text, nullable=False, server_default=text("'pending'")),  # one of HUMAN_LINK_OUTCOMES
+    Column("outcome_reason", Text),  # redacted; untrusted source text when a test failed
+    CheckConstraint(
+        "purpose IN ('credential', 'oauth', 'admin_setup', 'token_reveal', 'review', 'confirm')",
+        name="ck_human_links_purpose",
+    ),
+    CheckConstraint(
+        "outcome IN ('pending', 'saved_and_tested', 'saved_test_failed', 'approved_and_applied', "
+        "'rejected', 'failed', 'done', 'expired')",
+        name="ck_human_links_outcome",
+    ),
+    Index("ix_human_links_expires_at", "expires_at"),
+)
