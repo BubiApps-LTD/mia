@@ -411,6 +411,9 @@ def create_app(
             specs=sync_specs,
             connectors=pull_connectors,
             publisher=publisher,
+            # P16.21: the same clock as connection_test (``app.state.clock`` in tests), so a scenario's
+            # requested pull is due on the scenario's day
+            clock=lambda: clock() if callable(clock := _app_attr("clock")) else datetime.now(UTC),
         ),
         RepoToolService(repo_reader),
         ActionToolService(proposals, reader),
