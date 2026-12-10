@@ -21,8 +21,12 @@ pitfalls:
     always: true
   - text: "active_device_installs and total_user_installs are point counts (running totals as Google computes them): never sum them over days; take one day's value."
     columns: [active_device_installs, total_user_installs]
-  - text: "daily_average_rating and total_average_rating are Google's own averages: never average them again over days, breakdowns or apps, and they are not ratios of MIA rows. NULL where Google wrote NA (no rating that day)."
+  - text: "daily_average_rating and total_average_rating are Google's own averages: never average them again over days, breakdowns or apps, and they are not ratios of MIA rows."
     columns: [daily_average_rating, total_average_rating]
+  - text: "Google writes 0 (newer files) or NA (older files) for a day without ratings; both are NULL here. A star average lies in 1 to 5, so a 0 never is a rating (ADR-0055)."
+    columns: [daily_average_rating, total_average_rating]
+  - text: "Google no longer fills Total User Installs in its installs files (0 in every line): NULL here; use active_device_installs (devices) or the daily user installs and uninstalls. Every other 0 (installs, uninstalls, crashes, visitors) is a real 0 (ADR-0055)."
+    columns: [total_user_installs]
   - text: "store_listing_conversion_rate is Google's own text as written: a plain decimal fraction from 0 to 1 with no percent sign and up to 18 decimal places (e.g. '0.0123' means 1.23%); MIA never converts or recomputes it from visitors and acquisitions."
     columns: [store_listing_conversion_rate]
   - text: "breakdown_value is the file's breakdown value as Google writes it: the country (Country or Country / region; ZZ is Google's unknown country), the traffic source, the device (Device, also for the crashes device_name files), the carrier (Carrier), the language (Language), the Android OS version (Android OS Version) or the app version code (App Version Code); NULL only for overview files. Filter one breakdown and one value before reading a segment."
@@ -52,11 +56,11 @@ columns:
   - {name: update_events, source_field: Update events, additivity: sum_safe, description: "Update events that day (installs files)."}
   - {name: uninstall_events, source_field: Uninstall events, additivity: sum_safe, description: "Uninstall events that day (installs files)."}
   - {name: active_device_installs, source_field: Active Device Installs, additivity: not_additive, vendor_computed: true, description: "Devices with the app installed and active, a running total as Google computes it (installs files); not additive over days."}
-  - {name: total_user_installs, source_field: Total User Installs, additivity: not_additive, vendor_computed: true, description: "Users who have installed the app and still have it, a running total as Google computes it (installs files); not additive over days."}
+  - {name: total_user_installs, source_field: Total User Installs, additivity: not_additive, vendor_computed: true, description: "Users who have installed the app and still have it, a running total as Google computes it (installs files); not additive over days. NULL where Google wrote 0: Google no longer fills this legacy column."}
   - {name: daily_crashes, source_field: Daily Crashes, additivity: sum_safe, description: "Crashes that day as Play Console counts them (crashes files)."}
   - {name: daily_anrs, source_field: Daily ANRs, additivity: sum_safe, description: "Application Not Responding events that day as Play Console counts them (crashes files)."}
-  - {name: daily_average_rating, type: "DECIMAL(38,9)", source_field: Daily Average Rating, additivity: not_additive, vendor_computed: true, description: "Google's average of the ratings given that day (ratings files); NULL where Google wrote NA."}
-  - {name: total_average_rating, type: "DECIMAL(38,9)", source_field: Total Average Rating, additivity: not_additive, vendor_computed: true, description: "Google's average of all ratings up to that day (ratings files)."}
+  - {name: daily_average_rating, type: "DECIMAL(38,9)", source_field: Daily Average Rating, additivity: not_additive, vendor_computed: true, description: "Google's average of the ratings given that day (ratings files); NULL on a day without ratings (Google wrote NA or 0)."}
+  - {name: total_average_rating, type: "DECIMAL(38,9)", source_field: Total Average Rating, additivity: not_additive, vendor_computed: true, description: "Google's average of all ratings up to that day (ratings files); NULL where Google wrote NA or 0 (no rating yet)."}
   - {name: store_listing_visitors, source_field: Store listing visitors, additivity: not_additive, description: "Unique users who visited the store listing that day (store_performance files); not additive over days."}
   - {name: store_listing_acquisitions, source_field: Store listing acquisitions, additivity: sum_safe, description: "Store listing visitors who installed the app that day (store_performance files)."}
   - {name: store_listing_conversion_rate, source_field: Store listing conversion rate, additivity: not_additive, vendor_computed: true, description: "Google's conversion rate of visitors to acquisitions, the text as Google wrote it: a decimal fraction from 0 to 1 without a percent sign (store_performance files); never converted."}

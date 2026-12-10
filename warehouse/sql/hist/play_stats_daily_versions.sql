@@ -8,6 +8,7 @@
 -- valid_from is the pulled_at at which a version became the one core shows, valid_to the pulled_at of the
 -- next winner ('infinity' while current; both NULL for a version that never won). The open versions are
 -- core.play_stats_daily; retracted_at as in mia.lake.replacement.resolve. project_id is today's, as in core.
+-- Values are cast as in core (Google's no-value 0 averages and Total User Installs are NULL, ADR-0055).
 -- Nothing is computed (U-01).
 WITH pulls AS (
     -- every published bucket pull of the statistics files; the object is the part of the revision before "@"
@@ -143,11 +144,11 @@ stats AS (
         TRY_CAST(replace(update_events, ',', '') AS BIGINT) AS update_events,
         TRY_CAST(replace(uninstall_events, ',', '') AS BIGINT) AS uninstall_events,
         TRY_CAST(replace(active_device_installs, ',', '') AS BIGINT) AS active_device_installs,
-        TRY_CAST(replace(total_user_installs, ',', '') AS BIGINT) AS total_user_installs,
+        nullif(TRY_CAST(replace(total_user_installs, ',', '') AS BIGINT), 0) AS total_user_installs,
         TRY_CAST(replace(daily_crashes, ',', '') AS BIGINT) AS daily_crashes,
         TRY_CAST(replace(daily_anrs, ',', '') AS BIGINT) AS daily_anrs,
-        TRY_CAST(daily_average_rating AS DECIMAL(38, 9)) AS daily_average_rating,
-        TRY_CAST(total_average_rating AS DECIMAL(38, 9)) AS total_average_rating,
+        nullif(TRY_CAST(daily_average_rating AS DECIMAL(38, 9)), 0) AS daily_average_rating,
+        nullif(TRY_CAST(total_average_rating AS DECIMAL(38, 9)), 0) AS total_average_rating,
         TRY_CAST(replace(store_listing_visitors, ',', '') AS BIGINT) AS store_listing_visitors,
         TRY_CAST(replace(store_listing_acquisitions, ',', '') AS BIGINT) AS store_listing_acquisitions,
         store_listing_conversion_rate,

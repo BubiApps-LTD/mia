@@ -30,8 +30,8 @@ pitfalls:
 - text: 'Both ratings are Google''s own averages, not ratios of MIA rows: never average them again over days, dimensions or apps.
     Use dimension = ''overview'' for the app''s rating; total_average_rating of the newest day is the app''s current store rating.'
   always: true
-- text: daily_average_rating is NULL where Google wrote NA (no rating that day).
-  columns: [daily_average_rating]
+- text: Google writes 0 (newer files) or NA (older files) for a day without ratings; both are NULL here. A star average lies in 1 to 5, so a 0 never is a rating (ADR-0055).
+  columns: [daily_average_rating, total_average_rating]
 - text: 'dimension_value is the file''s breakdown value as Google writes it: the country (ZZ is Google''s unknown country), device, carrier, language, Android OS version or app version code; NULL only for overview files.'
   columns: [dimension, dimension_value]
 - text: Days are UTC days as the bucket files are read (P4.14).
@@ -69,13 +69,13 @@ columns:
   source_field: Daily Average Rating
   additivity: not_additive
   vendor_computed: true
-  description: Google's average of the ratings given that day; NULL where Google wrote NA.
+  description: Google's average of the ratings given that day; NULL on a day without ratings (Google wrote NA or 0).
 - name: total_average_rating
   type: DECIMAL(38,9)
   source_field: Total Average Rating
   additivity: not_additive
   vendor_computed: true
-  description: Google's average of all ratings up to that day.
+  description: Google's average of all ratings up to that day; NULL where Google wrote NA or 0 (no rating yet).
 - name: project_id
   description: The app's project from its store_app binding; NULL when unbound or bound to several projects.
 - name: pulled_at

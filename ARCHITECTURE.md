@@ -1,6 +1,6 @@
 # ARCHITECTURE.md — MIA architecture rules, ADR index, deferred decisions
 
-> Last updated: 2026-12-10 — P15.18 (ADR-0048); 2026-12-09 — P16 plan (proposed ADRs 0043–0047); 2026-12-09 — P18 plan (ADR-0050…0054 proposed); 2026-11-27 — P11.45 · Not auto-loaded. Details: [docs/architecture/overview.md](docs/architecture/overview.md), invariants: [docs/architecture/invariants.md](docs/architecture/invariants.md).
+> Last updated: 2026-12-10 — P15.20 (ADR-0055); 2026-12-10 — P15.18 (ADR-0048); 2026-12-09 — P16 plan (proposed ADRs 0043–0047); 2026-12-09 — P18 plan (ADR-0050…0054 proposed); 2026-11-27 — P11.45 · Not auto-loaded. Details: [docs/architecture/overview.md](docs/architecture/overview.md), invariants: [docs/architecture/invariants.md](docs/architecture/invariants.md).
 
 ## MUST
 - Pull, store, link, serve and apply approved changes — nothing else ([philosophy](docs/product/philosophy.md)).
@@ -93,6 +93,7 @@
 | [0052](docs/architecture/adr/0052-agent-memory-writes-direct-revisioned-labelled.md) | Proposed (owner decision M40): agent writes direct and labelled `unconfirmed`; changes to confirmed text held for panel review | U-02 |
 | [0053](docs/architecture/adr/0053-figures-in-project-memory.md) | Proposed (owner decision M41): figures in memory only with a date and a source | U-01 |
 | [0054](docs/architecture/adr/0054-memory-budgets-and-runlog-rotation.md) | Proposed: byte limits refused at write time (`memory:budget`), runlog rotation, staleness and duplicate checks | — |
+| [0055](docs/architecture/adr/0055-google-play-no-value-zeros-are-null.md) | Google Play statistics read Google's no-value 0 as NULL in the two star averages and total_user_installs; raw keeps the cell | U-01, U-04 |
 
 ## Deferred decisions and their triggers
 Source: blueprint §23.2. A deferred decision becomes an ADR when its trigger fires.

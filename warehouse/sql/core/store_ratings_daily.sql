@@ -7,8 +7,9 @@
 -- one row per data line of the newest generation of each file (the stream's declared replacement rule,
 -- applied by the shared builder of the raw __current views; pull_id and pulled_at name the winning pull).
 -- Both values are Google's computations kept as DECIMAL(38,9), vendor_computed; MIA never averages ratings
--- (U-01). A cell that is not a number (Google writes NA for a day without ratings) is NULL. project_id comes
--- from the store_app binding of the package (U-09).
+-- (U-01). A cell that is not a number (older files write NA for a day without ratings) is NULL, and so is a 0
+-- (newer files write 0 there; a star average lies in 1 to 5, ADR-0055). project_id comes from the store_app
+-- binding of the package (U-09).
 WITH lines AS (
     SELECT
         account_id,
@@ -53,8 +54,8 @@ SELECT
         WHEN l.dimension = 'app_version' THEN l.app_version
     END AS dimension_value,
     l.line_number AS line_number,
-    TRY_CAST(l.daily_average_rating AS DECIMAL(38, 9)) AS daily_average_rating,
-    TRY_CAST(l.total_average_rating AS DECIMAL(38, 9)) AS total_average_rating,
+    nullif(TRY_CAST(l.daily_average_rating AS DECIMAL(38, 9)), 0) AS daily_average_rating,
+    nullif(TRY_CAST(l.total_average_rating AS DECIMAL(38, 9)), 0) AS total_average_rating,
     p.project_id AS project_id,
     l.pulled_at AS pulled_at,
     l.pull_id AS pull_id

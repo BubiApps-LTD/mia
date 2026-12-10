@@ -1285,7 +1285,9 @@ Google Play console statistics exactly as the report bucket's statistics files s
 
 - Each breakdown restates the same app day split differently: never add rows of different breakdowns to each other. Use breakdown = 'overview' for app totals and filter one family and one breakdown before summing.
 - active_device_installs and total_user_installs are point counts (running totals as Google computes them): never sum them over days; take one day's value.
-- daily_average_rating and total_average_rating are Google's own averages: never average them again over days, breakdowns or apps, and they are not ratios of MIA rows. NULL where Google wrote NA (no rating that day).
+- daily_average_rating and total_average_rating are Google's own averages: never average them again over days, breakdowns or apps, and they are not ratios of MIA rows.
+- Google writes 0 (newer files) or NA (older files) for a day without ratings; both are NULL here. A star average lies in 1 to 5, so a 0 never is a rating (ADR-0055).
+- Google no longer fills Total User Installs in its installs files (0 in every line): NULL here; use active_device_installs (devices) or the daily user installs and uninstalls. Every other 0 (installs, uninstalls, crashes, visitors) is a real 0 (ADR-0055).
 - store_listing_conversion_rate is Google's own text as written: a plain decimal fraction from 0 to 1 with no percent sign and up to 18 decimal places (e.g. '0.0123' means 1.23%); MIA never converts or recomputes it from visitors and acquisitions.
 - breakdown_value is the file's breakdown value as Google writes it: the country (Country or Country / region; ZZ is Google's unknown country), the traffic source, the device (Device, also for the crashes device_name files), the carrier (Carrier), the language (Language), the Android OS version (Android OS Version) or the app version code (App Version Code); NULL only for overview files. Filter one breakdown and one value before reading a segment.
 - store_listing_visitors are unique users of one day as Google counts them: a user who visits on several days is counted once per day, so a sum over days is not a count of visitors; read one day's value.
@@ -1312,11 +1314,11 @@ Google Play console statistics exactly as the report bucket's statistics files s
 | `update_events` |  | Update events that day (installs files). | additivity sum_safe; source field Update events |
 | `uninstall_events` |  | Uninstall events that day (installs files). | additivity sum_safe; source field Uninstall events |
 | `active_device_installs` |  | Devices with the app installed and active, a running total as Google computes it (installs files); not additive over days. | vendor_computed (the source computed it; MIA keeps it raw); additivity not_additive; source field Active Device Installs |
-| `total_user_installs` |  | Users who have installed the app and still have it, a running total as Google computes it (installs files); not additive over days. | vendor_computed (the source computed it; MIA keeps it raw); additivity not_additive; source field Total User Installs |
+| `total_user_installs` |  | Users who have installed the app and still have it, a running total as Google computes it (installs files); not additive over days. NULL where Google wrote 0: Google no longer fills this legacy column. | vendor_computed (the source computed it; MIA keeps it raw); additivity not_additive; source field Total User Installs |
 | `daily_crashes` |  | Crashes that day as Play Console counts them (crashes files). | additivity sum_safe; source field Daily Crashes |
 | `daily_anrs` |  | Application Not Responding events that day as Play Console counts them (crashes files). | additivity sum_safe; source field Daily ANRs |
-| `daily_average_rating` | DECIMAL(38,9) | Google's average of the ratings given that day (ratings files); NULL where Google wrote NA. | vendor_computed (the source computed it; MIA keeps it raw); additivity not_additive; source field Daily Average Rating |
-| `total_average_rating` | DECIMAL(38,9) | Google's average of all ratings up to that day (ratings files). | vendor_computed (the source computed it; MIA keeps it raw); additivity not_additive; source field Total Average Rating |
+| `daily_average_rating` | DECIMAL(38,9) | Google's average of the ratings given that day (ratings files); NULL on a day without ratings (Google wrote NA or 0). | vendor_computed (the source computed it; MIA keeps it raw); additivity not_additive; source field Daily Average Rating |
+| `total_average_rating` | DECIMAL(38,9) | Google's average of all ratings up to that day (ratings files); NULL where Google wrote NA or 0 (no rating yet). | vendor_computed (the source computed it; MIA keeps it raw); additivity not_additive; source field Total Average Rating |
 | `store_listing_visitors` |  | Unique users who visited the store listing that day (store_performance files); not additive over days. | additivity not_additive; source field Store listing visitors |
 | `store_listing_acquisitions` |  | Store listing visitors who installed the app that day (store_performance files). | additivity sum_safe; source field Store listing acquisitions |
 | `store_listing_conversion_rate` |  | Google's conversion rate of visitors to acquisitions, the text as Google wrote it: a decimal fraction from 0 to 1 without a percent sign (store_performance files); never converted. | vendor_computed (the source computed it; MIA keeps it raw); additivity not_additive; source field Store listing conversion rate |
@@ -1629,7 +1631,7 @@ The store's own average ratings per app and day (P14.20): Google Play's Daily Av
 **Pitfalls**
 
 - Both ratings are Google's own averages, not ratios of MIA rows: never average them again over days, dimensions or apps. Use dimension = 'overview' for the app's rating; total_average_rating of the newest day is the app's current store rating.
-- daily_average_rating is NULL where Google wrote NA (no rating that day).
+- Google writes 0 (newer files) or NA (older files) for a day without ratings; both are NULL here. A star average lies in 1 to 5, so a 0 never is a rating (ADR-0055).
 - dimension_value is the file's breakdown value as Google writes it: the country (ZZ is Google's unknown country), device, carrier, language, Android OS version or app version code; NULL only for overview files.
 - Days are UTC days as the bucket files are read (P4.14).
 
@@ -1643,8 +1645,8 @@ The store's own average ratings per app and day (P14.20): Google Play's Daily Av
 | `dimension` |  | The rating file's breakdown from its name, e.g. overview, country, device, language, app_version. |  |
 | `dimension_value` |  | The file's breakdown value as Google writes it (country ISO 3166-1 alpha-2 with ZZ unknown, device, carrier, language, Android OS version or app version code); NULL for overview files. | source field Country / Device / Carrier / Language / Android OS Version / App Version Code |
 | `line_number` |  | The line's number in its file (header = 1). |  |
-| `daily_average_rating` | DECIMAL(38,9) | Google's average of the ratings given that day; NULL where Google wrote NA. | vendor_computed (the source computed it; MIA keeps it raw); additivity not_additive; source field Daily Average Rating |
-| `total_average_rating` | DECIMAL(38,9) | Google's average of all ratings up to that day. | vendor_computed (the source computed it; MIA keeps it raw); additivity not_additive; source field Total Average Rating |
+| `daily_average_rating` | DECIMAL(38,9) | Google's average of the ratings given that day; NULL on a day without ratings (Google wrote NA or 0). | vendor_computed (the source computed it; MIA keeps it raw); additivity not_additive; source field Daily Average Rating |
+| `total_average_rating` | DECIMAL(38,9) | Google's average of all ratings up to that day; NULL where Google wrote NA or 0 (no rating yet). | vendor_computed (the source computed it; MIA keeps it raw); additivity not_additive; source field Total Average Rating |
 | `project_id` |  | The app's project from its store_app binding; NULL when unbound or bound to several projects. |  |
 | `pulled_at` |  | When MIA pulled the winning generation of the file (UTC). |  |
 | `pull_id` |  | The pull of the winning generation of the file. If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
