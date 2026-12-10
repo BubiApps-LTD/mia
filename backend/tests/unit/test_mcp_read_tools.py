@@ -168,6 +168,7 @@ async def test_the_ten_read_tools_are_listed_with_schemas_and_read_only_hints(si
             "connection_create",
             "connection_update",
             "stream_set",
+            "stream_history_retry",
         ]
     )
     assert forbidden_tool_names(names) == []
@@ -186,6 +187,7 @@ async def test_the_ten_read_tools_are_listed_with_schemas_and_read_only_hints(si
             "connection_create",
             "connection_update",
             "stream_set",
+            "stream_history_retry",
         )
         assert t.annotations.read_only_hint is (not writes_state), t.name
         assert t.annotations.destructive_hint is False, t.name
@@ -201,6 +203,7 @@ async def test_the_ten_read_tools_are_listed_with_schemas_and_read_only_hints(si
             "connection_create",
             "connection_update",
             "stream_set",
+            "stream_history_retry",
         ):
             assert "project" in t.input_schema.get("required", []), t.name
     schema = next(t for t in tools if t.name == "sql_query").output_schema

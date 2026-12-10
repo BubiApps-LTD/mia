@@ -130,6 +130,8 @@ SETTINGS_HINTS = {
     "idempotentHint": True,
     "openWorldHint": False,
 }
+# P17.06: "Retry failed parts" re-queues failed history windows inside MIA, like sync_request: SYNC_HINTS
+HISTORY_RETRY_TOOLS = ("stream_history_retry",)
 REPO_TOOLS = ("repo_list", "repo_tree", "repo_search", "repo_read", "repo_log")  # P8.03, read-only
 SYNC_HINTS = {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": True}
 ACTION_HINTS = {
@@ -378,6 +380,7 @@ async def test_lists_are_deterministic_and_name_ordered(site: dict[str, str]) ->
             *CONNECTION_READ_TOOLS,
             *CREATE_TOOLS,
             *SETTINGS_TOOLS,
+            *HISTORY_RETRY_TOOLS,
         ]
     )
     assert {r["uri"] for r in first["resources"]} == {
@@ -410,7 +413,7 @@ async def test_schemas_are_valid_and_annotations_correct(site: dict[str, str]) -
             SOURCE_HINTS
             if name in SOURCE_TOOLS
             else SYNC_HINTS
-            if name in SYNC_TOOLS or name in CONNECTION_TOOLS
+            if name in SYNC_TOOLS or name in CONNECTION_TOOLS or name in HISTORY_RETRY_TOOLS
             else LINK_HINTS
             if name in LINK_TOOLS or name in CREATE_TOOLS
             else SETTINGS_HINTS

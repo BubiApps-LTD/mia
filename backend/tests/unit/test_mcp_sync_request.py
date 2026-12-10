@@ -28,7 +28,7 @@ Covers:
 
 import json
 from collections.abc import Iterator
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -56,7 +56,7 @@ from mia.mcp.sync_tool import (
 from mia.mcp.tokens import MiaAccessToken
 from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
 from mia.repos import RepoSync
-from mia.scheduler import JobKind, JobQueue, Priority
+from mia.scheduler import JobKind, JobQueue, JobStatus, Priority
 from mia.scheduler.model import RATE_LIMITED, from_text
 from mia.state import SqliteRecordStore, open_state
 from mia.state.connections import ConnectionStreamStore, credential_record_id
@@ -679,3 +679,140 @@ async def test_poll_with_only_points_a_read_token_at_sync_status(site: _Site) ->
     assert all(isinstance(i, int) for i in ids)
     assert data2["poll_with"] == f'sync_status(project="{PRJ_A}", job_ids={ids})'
     assert data2["poll_note"] is None
+
+
+# --- P17.06: connection-wide Sync now and "Retry failed parts" over MCP -------------------------------------
+
+CONN_MCP = "conn-ads-mcp"  # project A, synced over MCP
+CONN_PANEL = "conn-ads-panel"  # project A, synced with the panel's routes
+CONN_OTHER = "conn-ads-other"  # project B
+RETRY = "stream_history_retry"
+
+
+def _jobs(engine: Engine, connection: str) -> list[tuple[Any, ...]]:
+    """The connection's jobs as the queue holds them, without IDs and requester."""
+    return sorted(
+        (j.kind.value, j.stream, j.window_start, j.window_end, j.priority, j.attempts, j.status.value)
+        for j in JobQueue(engine).jobs(source_id=connection)
+    )
+
+
+def _failed_history(engine: Engine, connection: str) -> None:
+    """Six backfill days per feed; two of them failed on each feed."""
+    queue = JobQueue(engine)
+    now = datetime.now(UTC)
+    for stream in ("campaigns", "insights_daily_country"):
+        for d in range(1, 7):
+            day = date(2026, 11, d)
+            job_id = queue.enqueue(
+                JobKind.BACKFILL, connection, stream, priority=Priority.BACKFILL, now=now, window=(day, day)
+            )
+            assert job_id is not None
+            assert queue.claim(job_id, now)
+            if d in (2, 5):
+                queue.fail(job_id, now, "boom")
+            else:
+                queue.complete(job_id, now)
+
+
+async def test_connection_wide_sync_and_history_retry_match_the_panel(
+    tmp_path: Path, spec: ConnectorSpec
+) -> None:
+    app = create_app(master_key_path=tmp_path / "secrets" / "mia_master_key")
+    app.state.connector_specs = {spec.id: spec}
+    with TestClient(app) as client:
+        assert client.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        engine: Engine = client.app.state.state_engine  # type: ignore[attr-defined]
+        server = client.app.state.mcp_server  # type: ignore[attr-defined]
+        store = ProjectStore(engine)
+        store.create_project("Alpha", project_id=PRJ_A)
+        store.create_project("Bravo", project_id=PRJ_B)
+        vault = Vault(client.app.state.master_key.key, SqliteRecordStore(engine))  # type: ignore[attr-defined]
+        for cid, owner in ((CONN_MCP, PRJ_A), (CONN_PANEL, PRJ_A), (CONN_OTHER, PRJ_B)):
+            store.add_connection(
+                cid, source=spec.id, level="project", display_name=f"Ads {cid}", owner_project_id=owner
+            )
+            vault.put(credential_record_id(cid), Secret('{"token": "t"}'))
+        session = client.cookies.get(SESSION_COOKIE)
+        assert session is not None
+        headers = {CSRF_HEADER: csrf_token(session)}
+        sync_a = Caller("tok_sync_a", ("sync",), (PRJ_A,))
+
+        async def call(tool: str, args: dict[str, Any], caller: Caller = sync_a) -> dict[str, Any]:
+            marker = auth_context_var.set(AuthenticatedUser(caller.access_token()))
+            try:
+                result = await server.call_tool(tool, args)
+            finally:
+                auth_context_var.reset(marker)
+            assert not result.is_error, result.content
+            listed = next(t for t in await server.list_tools() if t.name == tool)
+            data = dict(result.structured_content)
+            Draft202012Validator(listed.model_dump(mode="json", by_alias=True)["outputSchema"]).validate(data)
+            assert list(data)[:2] == ["provenance", "untrusted"]  # U-03 first, S-08 marked
+            return data
+
+        async def refused(tool: str, args: dict[str, Any], match: str, caller: Caller = sync_a) -> None:
+            marker = auth_context_var.set(AuthenticatedUser(caller.access_token()))
+            try:
+                with pytest.raises(ToolError, match=match):
+                    await server.call_tool(tool, args)
+            finally:
+                auth_context_var.reset(marker)
+
+        # the retry tool is listed with the sync scope, idempotent, and takes the project (U-09)
+        retry_tool = next(t for t in await server.list_tools() if t.name == RETRY)
+        assert retry_tool.annotations is not None
+        assert retry_tool.annotations.read_only_hint is False
+        assert retry_tool.annotations.destructive_hint is False
+        assert retry_tool.annotations.idempotent_hint is True
+        assert {"project", "connection", "stream"} <= set(retry_tool.input_schema["required"])
+
+        # Sync now: the panel route and sync_request(connection=...) queue the same jobs
+        assert client.post(f"/api/connections/{CONN_PANEL}/sync", headers=headers).status_code == 200
+        first = await call(TOOL, {"project": PRJ_A, "connection": CONN_MCP})
+        assert _jobs(engine, CONN_MCP) == _jobs(engine, CONN_PANEL)
+        assert len(_jobs(engine, CONN_MCP)) == 2
+        assert {r["state"] for r in first["requests"]} == {"queued"}
+        assert {r["connection_id"] for r in first["requests"]} == {CONN_MCP}
+        # a second call queues nothing new
+        before = _pull_rows(engine, CONN_MCP)
+        second = await call(TOOL, {"project": PRJ_A, "connection": CONN_MCP})
+        assert _pull_rows(engine, CONN_MCP) == before
+        assert {r["state"] for r in second["requests"]} == {"already_queued"}
+        assert [r["job_id"] for r in second["requests"]] == [r["job_id"] for r in first["requests"]]
+        # a project-B connection is refused as not found (U-09), even by its connector id or with streams
+        await refused(TOOL, {"project": PRJ_A, "connection": CONN_OTHER}, "not found in this project")
+        await refused(TOOL, {"project": PRJ_A, "connection": spec.id}, "not found in this project")
+        await refused(
+            TOOL, {"project": PRJ_A, "connection": CONN_MCP, "source": CONN_MCP}, "exactly one target"
+        )
+        assert _pull_rows(engine, CONN_OTHER) == []
+
+        # Retry failed parts: the panel route and stream_history_retry queue the same windows again
+        for cid in (CONN_MCP, CONN_PANEL, CONN_OTHER):
+            _failed_history(engine, cid)
+        assert _jobs(engine, CONN_MCP) == _jobs(engine, CONN_PANEL)
+        url = f"/api/connections/{CONN_PANEL}/streams/campaigns/retry-history"
+        assert client.post(url, headers=headers).status_code == 200
+        args = {"project": PRJ_A, "connection": CONN_MCP, "stream": "campaigns"}
+        retried = await call(RETRY, args)
+        assert _jobs(engine, CONN_MCP) == _jobs(engine, CONN_PANEL)
+        assert len(retried["requeued_job_ids"]) == 2
+        queued = {j.job_id for j in JobQueue(engine).jobs(source_id=CONN_MCP, status=JobStatus.QUEUED)}
+        assert set(retried["requeued_job_ids"]) <= queued
+        assert (retried["connection_id"], retried["stream"]) == (CONN_MCP, "campaigns")
+        # a second call queues nothing new; the panel answers 409 there, the tool says why
+        state = _jobs(engine, CONN_MCP)
+        again = await call(RETRY, args)
+        assert again["requeued_job_ids"] == []
+        assert again["note"] == "this data feed has no failed history part to retry"
+        assert client.post(url, headers=headers).status_code == 409
+        assert _jobs(engine, CONN_MCP) == state
+        # the other feed is left alone; an unknown feed is the panel's 404 text
+        await refused(RETRY, {**args, "stream": "nope"}, f"connection {CONN_MCP} has no stream nope")
+        # a project-B connection is refused (U-09) and its failed parts stay failed
+        other = _jobs(engine, CONN_OTHER)
+        await refused(RETRY, {**args, "connection": CONN_OTHER}, "not found in this project")
+        assert _jobs(engine, CONN_OTHER) == other
+        # the sync scope is needed
+        await refused(RETRY, args, "no sync scope", Caller("tok_read", ("read",), (PRJ_A,)))

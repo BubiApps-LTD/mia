@@ -23,7 +23,8 @@
   that is on in the scheduler's own queue (``state.sqlite``), which the in-process scheduler of this writer
   process dispatches first (T-01, U-06: no other process or service). A pull already queued or running is
   not queued twice. Refused without a saved credential, while the source rejects it (J-09: renew it
-  first), for an expired credential and when every stream is off.
+  first), for an expired credential and when every stream is off. Over MCP: ``sync_request(connection=...)``
+  (P17.06).
 
 - ``DELETE /api/connections/{id}``: "Disconnect" (P13.19). MIA stops syncing the connection and deletes
   its saved credential and write credential; its queued pulls and schedule are dropped and the scheduler
@@ -64,9 +65,11 @@ from mia.manage.connection_view import (
 )
 from mia.manage.connection_view import connection_detail as manage_connection_detail
 from mia.manage.connections import (
+    NO_FAILED_HISTORY,
     SettingsRefusedError,
     card_connectors,
     plan_first_sync,
+    retry_stream_history,
     set_stream_settings,
     update_connection_settings,
 )
@@ -334,15 +337,20 @@ async def retry_history(
 
     Exactly the failed backfill and gap-fill windows of the feed go back to the queue, each as it was
     (same window and priority, attempts start over); a window already queued or running again is left as
-    it is. Pulls are idempotent (T-02). Refused with 409 when the feed has no failed part.
+    it is. Pulls are idempotent (T-02). Refused with 409 when the feed has no failed part. The steps are
+    ``mia.manage.connections.retry_stream_history``, shared with the MCP tool ``stream_history_retry``
+    (P17.06).
     """
     engine = state_engine(request)
-    c = _connection(ProjectStore(engine).snapshot(), connection_id)
-    spec = connector_specs(request).get(c.source)
-    if spec is None or all(s.name != stream for s in spec.streams):
-        raise HTTPException(status.HTTP_404_NOT_FOUND, f"connection {connection_id} has no stream {stream}")
-    if not JobQueue(engine).retry_failed_history(connection_id, stream, datetime.now(UTC)):
-        raise HTTPException(status.HTTP_409_CONFLICT, "this data feed has no failed history part to retry")
+    _connection(ProjectStore(engine).snapshot(), connection_id)
+    try:
+        requeued = retry_stream_history(
+            engine, connector_specs(request), connection_id, stream, now=datetime.now(UTC)
+        )
+    except SettingsRefusedError as exc:
+        raise HTTPException(_REFUSAL_STATUS[exc.kind], str(exc)) from None
+    if not requeued:
+        raise HTTPException(status.HTTP_409_CONFLICT, NO_FAILED_HISTORY)
     return connection_detail(request, connection_id)
 
 

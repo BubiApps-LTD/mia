@@ -19,6 +19,10 @@ status becomes ``untested`` in the same transaction, and only the field names ar
 shared with the MCP tools ``connection_update`` and ``stream_set`` (P17.05, R-MCP): "Sync every" (1 to 24
 hours), the history import's pause and depth, and a stream's on/off and own interval, never shorter than its
 freshness floor (ADR-0038). Every refusal is a ``SettingsRefusedError`` whose text both surfaces show.
+
+``retry_stream_history`` is the body of ``POST /api/connections/{id}/streams/{stream}/retry-history``
+(``retryConnectionStreamHistory``, "Retry failed parts"), shared with the MCP tool ``stream_history_retry``
+(P17.06): the feed's failed backfill and gap-fill windows go back to MIA's own queue (no source write).
 """
 
 import asyncio
@@ -53,6 +57,7 @@ from mia.vault import REDACTOR, Secret, Vault
 
 __all__ = [
     "CALL_TIMEOUT_SECONDS",
+    "NO_FAILED_HISTORY",
     "ConnectionTestOutcome",
     "SettingsRefusedError",
     "card_connectors",
@@ -62,6 +67,7 @@ __all__ = [
     "plan_first_sync",
     "redacted_error",
     "replace_credential",
+    "retry_stream_history",
     "run_connection_test",
     "set_stream_settings",
     "status_after",
@@ -363,3 +369,24 @@ def set_stream_settings(
         raise SettingsRefusedError(str(exc), "not_found") from None
     except ProjectModelError as exc:
         raise SettingsRefusedError(str(exc)) from None
+
+
+NO_FAILED_HISTORY = "this data feed has no failed history part to retry"
+"""The answer when a feed has no failed history part: the panel's 409 text, the MCP tool's note."""
+
+
+def retry_stream_history(
+    engine: Engine, specs: Mapping[str, ConnectorSpec], connection_id: str, stream: str, *, now: datetime
+) -> list[int]:
+    """Queue the feed's failed history-import parts again (P11.44); returns the job IDs queued again.
+
+    Exactly the failed backfill and gap-fill windows go back, each as it was (same window and priority,
+    attempts start over); a window already queued or running again stays as it is, so a repeat queues
+    nothing (``[]``; the panel answers that with ``NO_FAILED_HISTORY``). An unknown connection or feed is a
+    ``not_found`` refusal with the panel's text.
+    """
+    source = _connection_source(engine, connection_id)
+    spec = specs.get(source)
+    if spec is None or all(s.name != stream for s in spec.streams):
+        raise SettingsRefusedError(f"connection {connection_id} has no stream {stream}", "not_found")
+    return JobQueue(engine).retry_failed_history(connection_id, stream, now)

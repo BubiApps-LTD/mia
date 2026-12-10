@@ -8372,7 +8372,7 @@
     },
     "/api/connections/{connection_id}/streams/{stream}/retry-history": {
       "post": {
-        "description": "\"Retry failed parts\" (P11.44): queue the feed's failed history-import parts again.\n\nExactly the failed backfill and gap-fill windows of the feed go back to the queue, each as it was\n(same window and priority, attempts start over); a window already queued or running again is left as\nit is. Pulls are idempotent (T-02). Refused with 409 when the feed has no failed part.",
+        "description": "\"Retry failed parts\" (P11.44): queue the feed's failed history-import parts again.\n\nExactly the failed backfill and gap-fill windows of the feed go back to the queue, each as it was\n(same window and priority, attempts start over); a window already queued or running again is left as\nit is. Pulls are idempotent (T-02). Refused with 409 when the feed has no failed part. The steps are\n``mia.manage.connections.retry_stream_history``, shared with the MCP tool ``stream_history_retry``\n(P17.06).",
         "operationId": "retryConnectionStreamHistory",
         "parameters": [
           {

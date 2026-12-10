@@ -708,7 +708,9 @@ export interface paths {
          *
          *     Exactly the failed backfill and gap-fill windows of the feed go back to the queue, each as it was
          *     (same window and priority, attempts start over); a window already queued or running again is left as
-         *     it is. Pulls are idempotent (T-02). Refused with 409 when the feed has no failed part.
+         *     it is. Pulls are idempotent (T-02). Refused with 409 when the feed has no failed part. The steps are
+         *     ``mia.manage.connections.retry_stream_history``, shared with the MCP tool ``stream_history_retry``
+         *     (P17.06).
          */
         post: operations["retryConnectionStreamHistory"];
         delete?: never;
