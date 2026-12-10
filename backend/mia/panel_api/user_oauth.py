@@ -7,13 +7,18 @@ A source with ``auth.type: oauth2_user`` (Google Ads, later AdMob) keeps the use
 in the connection's credential; the refresh token comes from a browser sign-in:
 
 - ``POST /api/connections/{id}/oauth/start``: the panel names its callback (``<origin>/oauth/callback``);
-  MIA makes a PKCE pair (S256) and a one-time ``state``, keeps them in memory for ``PENDING_TTL`` and
-  answers the provider's consent URL. The callback must be on a loopback host over http (a local install)
-  or under the configured public URL over https (S-09).
+  MIA makes a PKCE pair (S256) and a one-time ``state`` and answers the provider's consent URL. The pending
+  sign-in is an ``oauth`` row of ``human_links`` with its verifier sealed in the vault
+  (``mia.manage.user_oauth``, P17.08), so a restart does not lose it; it is usable for 15 minutes. The
+  callback must be on a loopback host over http (a local install) or under the configured public URL over
+  https (S-09).
 - ``POST /api/oauth/complete``: the panel's callback page hands back ``state`` and ``code``; the pending
   sign-in is used once, the connector trades the code (with the verifier and the same redirect URI) for a
   refresh token, and the token joins the sealed credential (never shown again, U-08). The connection's
-  status becomes ``untested`` until the next test.
+  status becomes ``untested`` until the next test. A sign-in started from an agent's credential page
+  (``connection_credential_link``, P17.08) is then tested at once (the panel's Test) and its outcome
+  (``saved_and_tested`` or ``saved_test_failed``) is recorded on the agent's link; a refused code leaves the
+  agent's link open so the human can start again from the same page.
 
 **Enable writes (P9.05, D-13):** ``oauth/start`` with ``purpose: "write"`` (an ad network of the action
 catalog only) runs the same sign-in for a user that may change the account; its token is sealed as the
@@ -26,10 +31,6 @@ API call), and the page's same-site request carries the session and the CSRF tok
 
 import asyncio
 import json
-import secrets
-import time
-from collections.abc import Callable
-from dataclasses import dataclass
 from typing import Annotated, Final, Literal
 from urllib.parse import urlsplit
 
@@ -39,23 +40,30 @@ from pydantic import BaseModel, ConfigDict, Field
 from mia.actions.catalog import PLATFORMS
 from mia.connectors.base.card import UserOAuthConnector, readable_error
 from mia.connectors.base.errors import ConnectorError, TransientError
-from mia.connectors.base.pkce import pkce_pair
 from mia.connectors.base.spec import AuthType
-from mia.manage.connections import CALL_TIMEOUT_SECONDS
+from mia.manage import user_oauth
+from mia.manage.connections import CALL_TIMEOUT_SECONDS, load_credential, run_connection_test
 from mia.panel_api.auth import require_session
-from mia.panel_api.connections import source_connectors, state_engine, vault_of
+from mia.panel_api.connections import panel_now, source_connectors, state_engine, vault_of
 from mia.panel_api.sources import CardError
 from mia.state.connections import credential_record_id, record_credential_fields, write_credential_record_id
+from mia.state.human_links import DEFAULT_TTL, HumanLinkStore
 from mia.state.projects import ProjectStore
 from mia.state.settings import public_url
 from mia.vault import REDACTOR, Secret
 
-__all__ = ["CALLBACK_PATH", "PENDING_TTL", "router"]
+__all__ = [
+    "CALLBACK_PATH",
+    "PENDING_TTL",
+    "OAuthStartResult",
+    "check_redirect_uri",
+    "oauth_connector",
+    "router",
+]
 
 CALLBACK_PATH: Final = "/oauth/callback"
-PENDING_TTL: Final = 600.0
-"""Seconds a started sign-in stays usable."""
-MAX_PENDING: Final = 20
+PENDING_TTL: Final = DEFAULT_TTL
+"""How long a started sign-in stays usable (a ``human_links`` row)."""
 LOOPBACK_HOSTS: Final = frozenset({"127.0.0.1", "localhost", "::1"})
 
 
@@ -86,29 +94,7 @@ class OAuthCompleteResult(_Body):
     error: CardError | None
 
 
-@dataclass(frozen=True, slots=True)
-class Pending:
-    connection_id: str
-    verifier: str
-    redirect_uri: str
-    expires: float
-    purpose: Literal["read", "write"] = "read"
-
-
-def _pending(request: Request) -> dict[str, Pending]:
-    store = getattr(request.app.state, "oauth_pending", None)
-    if not isinstance(store, dict):
-        store = {}
-        request.app.state.oauth_pending = store
-    return store
-
-
-def _clock(request: Request) -> Callable[[], float]:
-    clock = getattr(request.app.state, "oauth_clock", None)
-    return clock if callable(clock) else time.monotonic
-
-
-def _connector(request: Request, source: str) -> UserOAuthConnector:
+def oauth_connector(request: Request, source: str) -> UserOAuthConnector:
     connector = source_connectors(request).get(source)
     if (
         connector is None
@@ -168,32 +154,33 @@ async def start_sign_in(connection_id: ConnectionId, body: OAuthStart, request: 
     connection = next((c for c in store.snapshot().connections if c.connection_id == connection_id), None)
     if connection is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"connection {connection_id} does not exist")
-    connector = _connector(request, connection.source)
+    connector = oauth_connector(request, connection.source)
     if body.purpose == "write" and connection.source not in PLATFORMS:
         raise HTTPException(status.HTTP_409_CONFLICT, f"{connection.source} has no write actions")
     redirect = check_redirect_uri(body.redirect_uri, public_url(state_engine(request)))
     credential = _credential(request, connection_id)
-    verifier, challenge = pkce_pair()
-    state = secrets.token_urlsafe(32)
     try:
-        url = connector.authorization_url(credential, redirect, state, challenge)
+        url = user_oauth.start(
+            state_engine(request),
+            vault_of(request),
+            connector,
+            connection_id,
+            credential,
+            redirect,
+            now=panel_now(request),
+            purpose=body.purpose,
+        )
     except ConnectorError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, REDACTOR.redact(str(exc))) from None
-    pending = _pending(request)
-    now = _clock(request)()
-    for key in [k for k, p in pending.items() if p.expires <= now]:
-        del pending[key]
-    while len(pending) >= MAX_PENDING:
-        del pending[min(pending, key=lambda k: pending[k].expires)]
-    pending[state] = Pending(connection_id, verifier, redirect, now + PENDING_TTL, body.purpose)
     return OAuthStartResult(authorization_url=url)
 
 
 @router.post("/oauth/complete", operation_id="completeOAuthSignIn")
 async def complete_sign_in(body: OAuthComplete, request: Request) -> OAuthCompleteResult:
     """Trade the code of a started sign-in (once) for the refresh token and seal it into the credential."""
-    pending = _pending(request).pop(body.state, None)
-    if pending is None or pending.expires <= _clock(request)():
+    REDACTOR.register(body.state)
+    pending = user_oauth.take(state_engine(request), vault_of(request), body.state, now=panel_now(request))
+    if pending is None:
         raise HTTPException(
             status.HTTP_400_BAD_REQUEST, "this sign-in is unknown, used or expired; start it again"
         )
@@ -203,7 +190,7 @@ async def complete_sign_in(body: OAuthComplete, request: Request) -> OAuthComple
     )
     if connection is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"connection {pending.connection_id} does not exist")
-    connector = _connector(request, connection.source)
+    connector = oauth_connector(request, connection.source)
     credential = _credential(request, connection.connection_id)
     REDACTOR.register(body.code)
     try:
@@ -232,6 +219,8 @@ async def complete_sign_in(body: OAuthComplete, request: Request) -> OAuthComple
         record_credential_fields(store.engine, connection.connection_id, merged)  # names only (P11.52)
         if connection.status != "untested":
             store.set_connection_status(connection.connection_id, "untested")
+        if pending.agent_link is not None:
+            await _test_for_agent(request, pending.agent_link, connection.connection_id)
         return OAuthCompleteResult(ok=True, connection_id=connection.connection_id, error=None)
     spec = source_connectors(request)[connection.source].spec
     readable = readable_error(failure, spec)
@@ -242,3 +231,35 @@ async def complete_sign_in(body: OAuthComplete, request: Request) -> OAuthComple
             kind=readable.kind, reason=REDACTOR.redact(readable.reason), fix_url=readable.fix_url
         ),
     )
+
+
+async def _test_for_agent(request: Request, agent_link: str, connection_id: str) -> None:
+    """P17.08: a sign-in started from an agent's credential page uses that link up, tests the new credential
+    (the panel's Test) and records the outcome the agent's retry reads; never the code or the token."""
+    engine = state_engine(request)
+    now = panel_now(request)
+    links = HumanLinkStore(engine)
+    if links.consume_hash(agent_link, purpose=user_oauth.OAUTH_PURPOSE, now=now) is None:
+        return  # the agent's link ran out or was used meanwhile: the credential is saved, nothing to record
+    saved = next(c for c in ProjectStore(engine).snapshot().connections if c.connection_id == connection_id)
+    connector = source_connectors(request).get(saved.source)
+    credential = load_credential(vault_of(request), connection_id)  # registers each value with the redactor
+    if connector is None or credential is None:
+        links.record_outcome_hash(
+            agent_link, "saved_test_failed", reason=f"MIA cannot test {saved.source} in this build"
+        )
+        return
+    outcome = await run_connection_test(
+        engine,
+        connector,
+        saved,
+        credential,
+        pulls_connectors=getattr(request.app.state, "pulls_connectors", False) is True,
+        now=now,
+        recovery=getattr(request.app.state, "auth_recovery", None),
+    )
+    if outcome.error is None:
+        links.record_outcome_hash(agent_link, "saved_and_tested")
+    else:
+        reason = f"{outcome.error.kind}: {outcome.error.reason}"
+        links.record_outcome_hash(agent_link, "saved_test_failed", reason=reason)

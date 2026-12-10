@@ -12,6 +12,7 @@ sign-in (``oauth``), admin setup (``admin_setup``), token reveal (``token_reveal
   one only while it is unused and unexpired, for its own purpose (a page shows its form, P16.11).
 - ``consume`` is a compare-and-set on ``used_at IS NULL AND expires_at > now`` for the link's own purpose:
   a link opens its one page once, and never the page of another purpose.
+- ``consume_hash`` and ``record_outcome_hash`` do the same for a link known by its hash only (P17.08).
 - ``record_outcome`` sets what the agent may learn about the step (``saved_and_tested``, ``rejected`` ...),
   once, on a used link; the reason is redacted (S-01). ``outcome`` reads it, ``expired`` for a link whose
   time ran out before the step finished, ``None`` for an unknown or swept link.
@@ -148,9 +149,13 @@ class HumanLinkStore:
 
     def consume(self, link_id: str, *, purpose: str, now: datetime | None = None) -> HumanLink | None:
         """Use the link once; ``None`` when it is unknown, of another purpose, used or expired."""
+        return self.consume_hash(link_hash(link_id), purpose=purpose, now=now)
+
+    def consume_hash(self, hashed: str, *, purpose: str, now: datetime | None = None) -> HumanLink | None:
+        """``consume`` for a link known by its hash only (an OAuth sign-in started from an agent's link,
+        P17.08, keeps the agent link's hash, never its clear ID)."""
         h = human_links.c
         at = _iso(_now(now))
-        hashed = link_hash(link_id)
         with self._engine.begin() as conn:
             won = conn.execute(
                 update(human_links)
@@ -182,6 +187,10 @@ class HumanLinkStore:
 
     def record_outcome(self, link_id: str, outcome: str, *, reason: str | None = None) -> bool:
         """Set the outcome of a used link once; False when the link is unused, unknown or already decided."""
+        return self.record_outcome_hash(link_hash(link_id), outcome, reason=reason)
+
+    def record_outcome_hash(self, hashed: str, outcome: str, *, reason: str | None = None) -> bool:
+        """``record_outcome`` for a link known by its hash only."""
         if outcome not in HUMAN_LINK_OUTCOMES or outcome in ("pending", "expired"):
             raise ValueError(f"not a recordable human link outcome {outcome!r}")
         h = human_links.c
@@ -190,7 +199,7 @@ class HumanLinkStore:
             return (
                 conn.execute(
                     update(human_links)
-                    .where(h.link_hash == link_hash(link_id), h.used_at.is_not(None), h.outcome == "pending")
+                    .where(h.link_hash == hashed, h.used_at.is_not(None), h.outcome == "pending")
                     .values(outcome=outcome, outcome_reason=clean)
                 ).rowcount
                 == 1
@@ -218,12 +227,18 @@ class HumanLinkStore:
             ).scalar_one_or_none()
         return None if reason is None else str(reason)
 
-    def sweep(self, *, now: datetime | None = None) -> int:
-        """Delete every expired link and the vault records sealed for them; returns the links removed."""
+    def sweep(self, *, now: datetime | None = None, principal_prefix: str | None = None) -> int:
+        """Delete every expired link and the vault records sealed for them; returns the links removed.
+
+        ``principal_prefix`` limits the sweep to the links of one kind of principal (P17.08: the pending
+        OAuth sign-ins, ``sign_in:...``), so an agent's decided link keeps its outcome."""
         h = human_links.c
         at = _iso(_now(now))
+        conditions = [h.expires_at <= at]
+        if principal_prefix is not None:
+            conditions.append(h.principal.startswith(principal_prefix, autoescape=True))
         with self._engine.begin() as conn:
-            expired = conn.execute(select(h.link_hash).where(h.expires_at <= at)).scalars().all()
+            expired = conn.execute(select(h.link_hash).where(*conditions)).scalars().all()
             if not expired:
                 return 0
             records = [sealed_record_id(str(hashed)) for hashed in expired]

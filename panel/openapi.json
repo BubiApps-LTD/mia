@@ -1631,6 +1631,11 @@
             "title": "Project Name",
             "type": "string"
           },
+          "sign_in": {
+            "default": false,
+            "title": "Sign In",
+            "type": "boolean"
+          },
           "source": {
             "title": "Source",
             "type": "string"
@@ -1696,6 +1701,30 @@
           "fix_url"
         ],
         "title": "ConnectOutcome",
+        "type": "object"
+      },
+      "ConnectSignInStart": {
+        "additionalProperties": false,
+        "properties": {
+          "redirect_uri": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Redirect Uri",
+            "type": "string"
+          },
+          "values": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "maxProperties": 32,
+            "title": "Values",
+            "type": "object"
+          }
+        },
+        "required": [
+          "redirect_uri"
+        ],
+        "title": "ConnectSignInStart",
         "type": "object"
       },
       "ConnectSubmit": {
@@ -7968,6 +7997,63 @@
           }
         },
         "summary": "Connect Submit",
+        "tags": [
+          "panel",
+          "connect"
+        ]
+      }
+    },
+    "/api/connect/{link_id}/oauth/start": {
+      "post": {
+        "description": "P17.08: save the OAuth client when given and start the provider sign-in for an ``oauth`` link; the\nlink stays open until the callback finishes the sign-in.",
+        "operationId": "startConnectSignIn",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "link_id",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 16,
+              "pattern": "^[A-Za-z0-9_-]+$",
+              "title": "Link Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectSignInStart"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthStartResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Connect Sign In",
         "tags": [
           "panel",
           "connect"

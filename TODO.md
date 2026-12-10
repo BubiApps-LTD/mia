@@ -28,7 +28,7 @@ NOT_STARTED · IN_PROGRESS (at least one task done) · BLOCKED (only manual task
 | P14 | DONE | Real-data chat readiness | — (P14.01–P14.29 done, phase recorded; P14.30 moved to P15.11) |
 | P15 | IN_PROGRESS | Chat readiness leftovers | P15.24, P15.25, P15.26 (P15.01–P15.23 done, phase recorded; P15.24–P15.26 from review) |
 | P16 | IN_PROGRESS | MCP parity infrastructure and agent-first setup | — (P16.04–P16.09, P16.11–P16.13, P16.16–P16.22 done, P16.23–P16.24 open from phase review; P16.10 waits for P16.02, P16.14 for P16.03; P16.01 ⏸M31, P16.02 ⏸M32, P16.03 ⏸M33 wait for owner decisions) |
-| P17 | IN_PROGRESS | MCP tools for every panel screen | P17.08 |
+| P17 | IN_PROGRESS | MCP tools for every panel screen | P17.09 |
 | P18 | NOT_STARTED | Project memory: store, budgets and agent access | P18.03 (P18.01 ⏸M40, P18.02 ⏸M41 owner decisions; P18.07 waits on P18.02) |
 | P19 | NOT_STARTED | Project memory: panel, curation and portability | P19.01 (after P18.16; P19.04 waits on P18.01 ⏸M40) |
 
@@ -330,7 +330,7 @@ infra/scripts/gate verify:smoke
 - [x] ⛓P16.04,P16.06 **P17.05 — Connection and stream settings over MCP: `connection_update` and `stream_set`.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1705). Kritik yol.
 - [x] ⛓P16.04,P16.06 **P17.06 — Sync now and retry failed history over MCP.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1706). Kritik yol.
 - [x] ⛓P16.04,P16.06 **P17.07 — Discover and bind connection parts over MCP: `connection_discover` and `bindings_set`.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1707). Kritik yol.
-- [ ] ⛓P16.11,P16.20 **P17.08 — OAuth sources sign in through the credential link, and the pending sign-in survives a restart.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1708). Kritik yol.
+- [x] ⛓P16.11,P16.20 **P17.08 — OAuth sources sign in through the credential link, and the pending sign-in survives a restart.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1708). Kritik yol.
 - [ ] ⛓P16.04,P16.09,P17.01 **P17.09 — Disconnect and write-key removal over MCP.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1709). Kritik yol.
 - [ ] ⛓P16.11 **P17.10 — The write key is entered by the human on the credential page (D-13).** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1710). Kritik yol.
 - [ ] ⛓P16.04,P16.06 **P17.11 — Projects over MCP: `project_create`, `project_update` and a fuller `project_overview`.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1711). Kritik yol.

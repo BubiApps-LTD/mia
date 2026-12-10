@@ -17,12 +17,16 @@ then retries with the returned ``requestState``.
   SPA does: the shell ``GET /<page>/<link>``, then the form ``GET /api/<page>/<link>`` (signing in on a 401)
   and the submit ``POST /api/<page>/<link>`` with the session's CSRF token. ``script`` is keyed by the
   request key (the link purpose, or ``confirm`` for a form request).
+- An ``oauth`` link (P17.08) is a provider sign-in: ``start_sign_in`` opens the page, enters the OAuth client
+  from the script and starts the sign-in (``POST /api/connect/<link>/oauth/start``), returning the provider's
+  consent URL; ``finish_sign_in`` is the provider's redirect back to ``/oauth/callback``, whose page hands
+  ``state`` and ``code`` to ``POST /api/oauth/complete``. A test may re-create the app in between.
 """
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Final
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from fastapi.testclient import TestClient
 from starlette.types import ASGIApp, Receive, Scope, Send
@@ -114,6 +118,55 @@ class HumanBrowser:
         )
         self.submitted.append((api, reply.status_code))
         assert reply.status_code == 200, reply.text
+
+    def _form(self, url: str) -> str:
+        """Open a page link's shell and its form (signing in when asked); the page's API path."""
+        parts = urlsplit(url)
+        assert f"{parts.scheme}://{parts.netloc}" == self.origin, f"not MIA's origin: {url}"
+        self.opened.append(url)
+        shell = self._http.get(parts.path)
+        assert shell.status_code == 200, shell.text
+        api = "/api" + parts.path
+        form = self._http.get(api)
+        if form.status_code == 401:
+            self._sign_in()
+            form = self._http.get(api)
+        assert form.status_code == 200, form.text
+        return api
+
+    def _csrf(self) -> str:
+        return str(self._http.get("/api/auth/status").json()["csrf_token"])
+
+    def start_sign_in(self, key: str, url: str) -> str:
+        """Open an ``oauth`` link's page, enter the OAuth client and start the provider sign-in; returns the
+        provider's consent URL the page redirects to."""
+        page = self.script[key]
+        api = self._form(url)
+        reply = self._http.post(
+            f"{api}/oauth/start",
+            json={"values": dict(page.values), "redirect_uri": f"{self.origin}/oauth/callback"},
+            headers={CSRF_HEADER: self._csrf()},
+        )
+        self.submitted.append((f"{api}/oauth/start", reply.status_code))
+        assert reply.status_code == 200, reply.text
+        return str(reply.json()["authorization_url"])
+
+    def finish_sign_in(self, callback: str, *, expect: int = 200) -> dict[str, Any] | None:
+        """The provider's redirect back: the callback page hands ``state`` and ``code`` to MIA."""
+        parts = urlsplit(callback)
+        assert f"{parts.scheme}://{parts.netloc}" == self.origin, f"not MIA's origin: {callback}"
+        self.opened.append(parts.path)  # the panel SPA's callback page (not built in tests) posts the pair
+        query = {k: v[0] for k, v in parse_qs(parts.query).items()}
+        if self._http.get("/api/auth/status").json().get("authenticated") is not True:
+            self._sign_in()
+        reply = self._http.post(
+            "/api/oauth/complete",
+            json={"state": query["state"], "code": query["code"]},
+            headers={CSRF_HEADER: self._csrf()},
+        )
+        self.submitted.append(("/api/oauth/complete", reply.status_code))
+        assert reply.status_code == expect, reply.text
+        return dict(reply.json()) if expect == 200 else None
 
     def answer_form(self, key: str, params: Mapping[str, Any]) -> dict[str, Any]:
         """Answer a form request (a reversible confirm) from the script; it never carries a secret."""

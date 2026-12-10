@@ -106,7 +106,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import Engine, select
 
 from mia.connectors.base.card import CardConnector
-from mia.connectors.base.spec import ConnectionLevel, ConnectorSpec
+from mia.connectors.base.spec import AuthType, ConnectionLevel, ConnectorSpec
 from mia.connectors.stale_auth import AuthRecovery
 from mia.manage.bindings import add_binding, remove_binding, run_discovery
 from mia.manage.connection_view import (
@@ -163,6 +163,8 @@ __all__ = [
 
 CONNECTION_TEST: Final = "connection_test"
 CREDENTIAL_LINK: Final = "connection_credential_link"
+KEY_LINK_PURPOSES: Final = ("credential", "oauth")
+"""A key link: a form for the key, or (an ``oauth2_user`` source, P17.08) the provider sign-in."""
 CONNECTIONS_LIST: Final = "connections_list"
 CONNECTION_GET: Final = "connection_get"
 CONNECTION_CREATE: Final = "connection_create"
@@ -1051,7 +1053,7 @@ class ConnectionToolService:
         link = links.find(link_id)
         if (
             link is None
-            or link.purpose != "credential"
+            or link.purpose not in KEY_LINK_PURPOSES
             or link.principal != principal
             or link.project_id not in (project, None)
             or link.subject is None
@@ -1116,23 +1118,35 @@ class ConnectionToolService:
         principal: str,
         at: datetime,
     ) -> InputRequiredResult:
-        """Make the connection's single-use credential link and ask the human to open it (URL elicitation)."""
+        """Make the connection's single-use credential link and ask the human to open it (URL elicitation).
+
+        An ``oauth2_user`` source gets an ``oauth`` link (P17.08): the page starts the provider sign-in."""
+        connector = self._connectors().get(found.source)
+        sign_in = connector is not None and connector.spec.auth.type is AuthType.OAUTH2_USER
+        purpose = "oauth" if sign_in else "credential"
         link = HumanLinkStore(engine).create(
-            "credential",
+            purpose,
             principal=principal,
             subject=found.connection_id,
             project_id=_link_project(snapshot, found, project),
             now=at,
         )
         name = self._source_name(found.source)
+        message = (
+            f"Open MIA's page to sign in with {name} for the connection {found.display_name!r}. You sign in "
+            f"to MIA there, enter your OAuth client and continue to {name}; the sign-in goes from your "
+            "browser to MIA and never through this chat. The link works once, for 15 minutes."
+            if sign_in
+            else f"Open MIA's page to enter the {name} key for the connection {found.display_name!r}. You "
+            "sign in to MIA there; the key goes from your browser to MIA and never through this chat. The "
+            "link works once, for 15 minutes."
+        )
         return need_url(
             context,
             f"{base.rstrip('/')}{CONNECT_PATH}{link.link_id}",
-            f"Open MIA's page to enter the {name} key for the connection {found.display_name!r}. You sign in "
-            "to MIA there; the key goes from your browser to MIA and never through this chat. The link works "
-            "once, for 15 minutes.",
+            message,
             link_id=link.link_id,
-            purpose="credential",
+            purpose=purpose,
             panel_page=f"/connections/{found.connection_id}",
         )
 
@@ -1155,7 +1169,7 @@ class ConnectionToolService:
     ) -> CredentialLinkResult:
         link = links.find(link_id)
         if link is not None and (
-            link.purpose != "credential"
+            link.purpose not in KEY_LINK_PURPOSES
             or link.subject != found.connection_id
             or link.project_id not in (project, None)
             or link.principal != principal
@@ -1227,8 +1241,9 @@ def register_connection_tools(server: MCPServer, service: ConnectionToolService)
         name=CREDENTIAL_LINK,
         title="Connection credential link",
         description=(
-            "Send the human to MIA's own single-use page to enter a connection's key: the key is typed in "
-            "the human's browser after signing in to MIA and never passes through the chat. Asks by URL "
+            "Send the human to MIA's own single-use page to enter a connection's key (for an OAuth source, "
+            "to sign in with the provider there): the key is typed in the human's browser after signing in "
+            "to MIA and never passes through the chat. Asks by URL "
             "elicitation; call again with the returned requestState to learn the outcome only (pending, "
             "saved_and_tested, saved_test_failed, expired). Needs the secrets scope; the connection must be "
             "bound to or owned by the project. Never ask for a key in chat."

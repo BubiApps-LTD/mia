@@ -553,6 +553,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/connect/{link_id}/oauth/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Connect Sign In
+         * @description P17.08: save the OAuth client when given and start the provider sign-in for an ``oauth`` link; the
+         *     link stays open until the callback finishes the sign-in.
+         */
+        post: operations["startConnectSignIn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/connections": {
         parameters: {
             query?: never;
@@ -2307,6 +2328,11 @@ export interface components {
             project_id: string;
             /** Project Name */
             project_name: string;
+            /**
+             * Sign In
+             * @default false
+             */
+            sign_in: boolean;
             /** Source */
             source: string;
             /** Source Name */
@@ -2325,6 +2351,15 @@ export interface components {
             reason: string | null;
             /** Status */
             status: string;
+        };
+        /** ConnectSignInStart */
+        ConnectSignInStart: {
+            /** Redirect Uri */
+            redirect_uri: string;
+            /** Values */
+            values?: {
+                [key: string]: string;
+            };
         };
         /** ConnectSubmit */
         ConnectSubmit: {
@@ -4797,6 +4832,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConnectOutcome"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    startConnectSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                link_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectSignInStart"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OAuthStartResult"];
                 };
             };
             /** @description Validation Error */

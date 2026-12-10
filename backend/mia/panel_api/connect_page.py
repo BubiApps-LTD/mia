@@ -27,6 +27,14 @@ the link; an accepted one uses the link up, is sealed, sets the token's expiry a
 ``active``. A link without a project is for a new account-level connection no project has claimed yet (MCP
 makes one only for an all-projects token); it opens only while the connection has no binding.
 
+An OAuth source (``auth.type: oauth2_user``, P17.08) gets an ``oauth`` link instead: the form offers the
+OAuth client fields (never the field the sign-in fills) and ``sign_in: true``, and
+``POST /api/connect/{link_id}/oauth/start`` saves the client fields when given (``replace_credential``), then
+starts the provider sign-in like the panel's ``startOAuthSignIn`` (``mia.manage.user_oauth.start``) and
+answers the consent URL the page redirects to. The link is not used up there: the provider returns to
+``/oauth/callback``, ``POST /api/oauth/complete`` finishes the sign-in under the human's session, uses the
+link up, tests the credential and records the outcome for the agent. The pending sign-in survives a restart.
+
 Every answer carries ``Cache-Control: no-store`` and ``Referrer-Policy: no-referrer``; no answer echoes a
 value. An unknown, used, expired or unbound link is a 404 with one message, so the page never says which.
 """
@@ -40,7 +48,9 @@ from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.responses import Response as StarletteResponse
 
+from mia.connectors.base.errors import ConnectorError
 from mia.connectors.github.api import PERMISSIONS as GITHUB_PERMISSIONS
+from mia.manage import user_oauth
 from mia.manage.connections import load_credential, replace_credential, run_connection_test
 from mia.manage.sources import GITHUB_SOURCE
 from mia.panel_api.auth import require_session
@@ -53,9 +63,12 @@ from mia.panel_api.connections import (
 )
 from mia.panel_api.forms import CredentialField, credential_fields, validate_credential
 from mia.panel_api.github import seal_token, tested_token
+from mia.panel_api.user_oauth import OAuthStartResult, check_redirect_uri, oauth_connector
 from mia.state.connections import credential_record_id
 from mia.state.human_links import HumanLink, HumanLinkStore
 from mia.state.projects import Connection, ProjectNotFoundError, ProjectSnapshot, ProjectStore
+from mia.state.settings import public_url
+from mia.vault import REDACTOR
 
 __all__ = ["CONNECT_HEADERS", "router", "shell_router"]
 
@@ -99,10 +112,19 @@ class ConnectForm(_Body):
     """Whether a key is saved already (the new one replaces it)."""
     fields: list[CredentialField]
     expires_at: str
+    sign_in: bool = False
+    """P17.08: an OAuth source; the page starts the provider sign-in instead of saving a key."""
 
 
 class ConnectSubmit(_Body):
     values: dict[str, str] = Field(max_length=32)
+
+
+class ConnectSignInStart(_Body):
+    values: dict[str, str] = Field(default_factory=dict, max_length=32)
+    """The OAuth client fields; empty to sign in with the saved ones."""
+    redirect_uri: str = Field(min_length=1, max_length=500)
+    """The panel's callback page: ``<origin>/oauth/callback``."""
 
 
 class ConnectOutcome(_Body):
@@ -166,9 +188,15 @@ def _bound(snapshot: ProjectSnapshot, link: HumanLink) -> Connection | None:
     )
 
 
-def _open(request: Request, link_id: str) -> tuple[HumanLink, Connection, ProjectSnapshot]:
-    link = HumanLinkStore(state_engine(request)).live(link_id, purpose="credential", now=panel_now(request))
-    if link is None:
+def _open(
+    request: Request, link_id: str, purposes: tuple[str, ...] = ("credential",)
+) -> tuple[HumanLink, Connection, ProjectSnapshot]:
+    links = HumanLinkStore(state_engine(request))
+    now = panel_now(request)
+    link = next(
+        (found for p in purposes if (found := links.live(link_id, purpose=p, now=now)) is not None), None
+    )
+    if link is None or link.principal.startswith(user_oauth.SIGN_IN_PREFIX):  # a started sign-in is no page
         raise HTTPException(status.HTTP_404_NOT_FOUND, _GONE)
     snapshot = ProjectStore(state_engine(request)).snapshot()
     connection = _bound(snapshot, link)
@@ -181,7 +209,8 @@ def _open(request: Request, link_id: str) -> tuple[HumanLink, Connection, Projec
 async def connect_form(link_id: LinkId, request: Request, response: Response) -> ConnectForm:
     """The connection and its credential form; the link is checked, not used up."""
     response.headers.update(CONNECT_HEADERS)
-    link, connection, snapshot = _open(request, link_id)
+    link, connection, snapshot = _open(request, link_id, ("credential", user_oauth.OAUTH_PURPOSE))
+    sign_in = link.purpose == user_oauth.OAUTH_PURPOSE
     if connection.source == GITHUB_SOURCE:
         source_name, fields = "GitHub", [GITHUB_TOKEN_FIELD]
     else:
@@ -191,6 +220,8 @@ async def connect_form(link_id: LinkId, request: Request, response: Response) ->
                 status.HTTP_409_CONFLICT, f"the connector for {connection.source} has not shipped"
             )
         source_name, fields = spec.display_name, credential_fields(spec)
+        if sign_in:
+            fields = [f for f in fields if f.name != spec.auth.sign_in_field]
     project = snapshot.project(link.project_id or "")
     return ConnectForm(
         connection_id=connection.connection_id,
@@ -202,7 +233,52 @@ async def connect_form(link_id: LinkId, request: Request, response: Response) ->
         credential_set=vault_of(request).exists(credential_record_id(connection.connection_id)),
         fields=fields,
         expires_at=link.expires_at,
+        sign_in=sign_in,
     )
+
+
+@router.post("/{link_id}/oauth/start", operation_id="startConnectSignIn")
+async def connect_sign_in(
+    link_id: LinkId, body: ConnectSignInStart, request: Request, response: Response
+) -> OAuthStartResult:
+    """P17.08: save the OAuth client when given and start the provider sign-in for an ``oauth`` link; the
+    link stays open until the callback finishes the sign-in."""
+    response.headers.update(CONNECT_HEADERS)
+    link, connection, _ = _open(request, link_id, (user_oauth.OAUTH_PURPOSE,))
+    connector = oauth_connector(request, connection.source)
+    spec = source_connectors(request)[connection.source].spec
+    engine = state_engine(request)
+    redirect = check_redirect_uri(body.redirect_uri, public_url(engine))
+    vault = vault_of(request)
+    if body.values:
+        if spec.auth.sign_in_field in body.values:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_CONTENT, f"{spec.auth.sign_in_field} is filled by the sign-in"
+            )
+        values = validate_credential(spec, body.values)  # a 422 names fields, keeps the link
+        try:
+            replace_credential(engine, vault, connection.connection_id, values)
+        except ProjectNotFoundError:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, _GONE) from None
+    credential = load_credential(vault, connection.connection_id)
+    if credential is None:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "enter the OAuth client ID and secret first"
+        )
+    try:
+        url = user_oauth.start(
+            engine,
+            vault,
+            connector,
+            connection.connection_id,
+            credential,
+            redirect,
+            now=panel_now(request),
+            agent_link=link,
+        )
+    except ConnectorError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, REDACTOR.redact(str(exc))) from None
+    return OAuthStartResult(authorization_url=url)
 
 
 @router.post("/{link_id}", operation_id="submitConnectForm")

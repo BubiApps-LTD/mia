@@ -24,7 +24,8 @@ const GONE = "This link is unknown, used or expired. Ask your agent for a new on
 /**
  * The single-use credential page an agent's `connection_credential_link` opens (P16.11, ADR-0043). The
  * link alone never shows the form: without a session the panel sign-in comes first. The key goes from this
- * browser to MIA only; the agent learns the outcome, never the key (U-08).
+ * browser to MIA only; the agent learns the outcome, never the key (U-08). For an OAuth source (P17.08,
+ * `sign_in`) the page starts the provider sign-in instead and the callback page finishes it.
  */
 export function ConnectPage({ linkId }: { linkId: string }) {
   const queryClient = useQueryClient();
@@ -86,9 +87,35 @@ function CredentialEntry({ linkId }: { linkId: string }) {
   if (form.data === undefined) return <QueryFallback query={form} label="the credential form" />;
   const detail = form.data;
 
+  const signIn = detail.sign_in;
+
+  async function startSignIn() {
+    // P17.08: an OAuth source; the client fields are saved (when typed) and the provider sign-in starts.
+    // The provider returns to /oauth/callback, which finishes it; the agent learns only the outcome.
+    const typed = Object.fromEntries(Object.entries(values).filter(([, v]) => v.trim() !== ""));
+    if (Object.keys(typed).length === 0 && !detail.credential_set) {
+      setError("Enter the OAuth client ID and secret.");
+      return;
+    }
+    const { data, error: failure } = await client.POST("/api/connect/{link_id}/oauth/start", {
+      params: { path: { link_id: linkId } },
+      body: { values: typed, redirect_uri: `${window.location.origin}/oauth/callback` },
+    });
+    if (data === undefined) {
+      setError(errorMessage(failure, "The sign-in could not start."));
+      return;
+    }
+    setValues({});
+    window.location.assign(data.authorization_url);
+  }
+
   async function submit(event: SyntheticEvent) {
     event.preventDefault();
     setError(null);
+    if (signIn) {
+      await startSignIn();
+      return;
+    }
     const missing = detail.fields.filter((f) => f.required && (values[f.name] ?? "").trim() === "");
     if (missing.length > 0) {
       setError(`Enter ${missing.map((f) => f.title).join(", ")}.`);
@@ -112,19 +139,27 @@ function CredentialEntry({ linkId }: { linkId: string }) {
       aria-labelledby="connect-heading"
     >
       <h1 id="connect-heading" className="text-xl font-semibold">
-        Enter the {detail.source_name} key
+        {signIn ? `Sign in with ${detail.source_name}` : `Enter the ${detail.source_name} key`}
       </h1>
       <p>
         For the connection <strong>{detail.display_name}</strong> of the project{" "}
         <strong>{detail.project_name}</strong>.{" "}
-        {detail.credential_set ? "The new key replaces the saved one. " : ""}
-        The key is saved in MIA and never shown again; your agent only learns whether it works.
+        {signIn
+          ? detail.credential_set
+            ? "Leave the fields empty to sign in with the saved OAuth client, or enter a new one. "
+            : "Enter the OAuth client from your own Google Cloud project, then continue to the sign-in. "
+          : detail.credential_set
+            ? "The new key replaces the saved one. "
+            : ""}
+        {signIn
+          ? "The sign-in is saved in MIA and never shown again; your agent only learns whether it works."
+          : "The key is saved in MIA and never shown again; your agent only learns whether it works."}
       </p>
       <form
         className="space-y-3 rounded-md border border-border p-4"
         onSubmit={(event) => void submit(event)}
         noValidate
-        aria-label="Enter the key"
+        aria-label={signIn ? "Sign in" : "Enter the key"}
       >
         {detail.fields.map((f) => (
           <Field
@@ -146,7 +181,9 @@ function CredentialEntry({ linkId }: { linkId: string }) {
           </Field>
         ))}
         {error === null ? null : <ErrorText>{error}</ErrorText>}
-        <Button type="submit">Save and test</Button>
+        <Button type="submit">
+          {signIn ? `Continue to ${detail.source_name}` : "Save and test"}
+        </Button>
       </form>
     </section>
   );

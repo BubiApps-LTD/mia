@@ -2863,7 +2863,7 @@ Annotations: read-only no, destructive no, idempotent no, open world no.
 
 ## connection_credential_link
 
-**Connection credential link.** Send the human to MIA's own single-use page to enter a connection's key: the key is typed in the human's browser after signing in to MIA and never passes through the chat. Asks by URL elicitation; call again with the returned requestState to learn the outcome only (pending, saved_and_tested, saved_test_failed, expired). Needs the secrets scope; the connection must be bound to or owned by the project. Never ask for a key in chat.
+**Connection credential link.** Send the human to MIA's own single-use page to enter a connection's key (for an OAuth source, to sign in with the provider there): the key is typed in the human's browser after signing in to MIA and never passes through the chat. Asks by URL elicitation; call again with the returned requestState to learn the outcome only (pending, saved_and_tested, saved_test_failed, expired). Needs the secrets scope; the connection must be bound to or owned by the project. Never ask for a key in chat.
 
 Annotations: read-only no, destructive no, idempotent no, open world no.
 

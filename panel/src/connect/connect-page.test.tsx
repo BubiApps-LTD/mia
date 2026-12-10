@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 
 import { createApiClient } from "@/api/client";
 import { App } from "@/app";
@@ -45,6 +45,9 @@ function signedIn(authenticated: boolean, posted: unknown[] = [], form: unknown 
         body = { detail: "login required" };
       } else if (path === `/api/connect/${LINK}` && request.method === "GET") {
         body = form;
+      } else if (path === `/api/connect/${LINK}/oauth/start` && request.method === "POST") {
+        posted.push(await request.json());
+        body = { authorization_url: "https://accounts.google.com/o/oauth2/v2/auth?state=s" };
       } else if (path === `/api/connect/${LINK}` && request.method === "POST") {
         posted.push(await request.json());
         body = { outcome: "saved_and_tested", status: "active", reason: null, fix_url: null };
@@ -132,5 +135,51 @@ describe("single-use credential page (P16.11)", () => {
       await screen.findByRole("heading", { level: 1, name: "Saved and tested" }),
     ).toBeInTheDocument();
     expect(posted).toEqual([{ values: { private_key: pem, export_type: "gcs" } }]);
+  });
+
+  it("starts the provider sign-in for an OAuth source and saves no key itself (P17.08)", async () => {
+    const form = {
+      ...FORM,
+      source: "google_ads",
+      source_name: "Google Ads",
+      sign_in: true,
+      fields: [
+        {
+          name: "client_id",
+          title: "OAuth client ID",
+          description: null,
+          required: false,
+          multiline: false,
+          secret: false,
+          options: null,
+        },
+      ],
+    };
+    const posted: unknown[] = [];
+    const assign = vi.fn();
+    vi.stubGlobal("location", { origin: "https://mia.example.test", assign });
+    try {
+      const router = createAppRouter({ initialPath: `/connect/${LINK}` });
+      render(<App router={router} client={signedIn(true, posted, form)} />);
+
+      expect(
+        await screen.findByRole("heading", { level: 1, name: "Sign in with Google Ads" }),
+      ).toBeInTheDocument();
+      fireEvent.change(screen.getByLabelText(/OAuth client ID/), {
+        target: { value: "1-abc.apps.googleusercontent.com" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Continue to Google Ads" }));
+      await waitFor(() => {
+        expect(assign).toHaveBeenCalledWith("https://accounts.google.com/o/oauth2/v2/auth?state=s");
+      });
+      expect(posted).toEqual([
+        {
+          values: { client_id: "1-abc.apps.googleusercontent.com" },
+          redirect_uri: "https://mia.example.test/oauth/callback",
+        },
+      ]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

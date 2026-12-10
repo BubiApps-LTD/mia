@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """PKCE (RFC 7636) for the user-OAuth sign-in of ``oauth2_user`` connectors: a fresh verifier and its S256
-challenge. The verifier stays in the panel's memory until the code comes back; it is never logged."""
+challenge. The verifier is sealed in the vault until the code comes back (``mia.manage.user_oauth``,
+P17.08); it is never logged."""
 
 import base64
 import hashlib
