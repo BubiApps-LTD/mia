@@ -505,6 +505,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/connect/{link_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Connect Form
+         * @description The connection and its credential form; the link is checked, not used up.
+         */
+        get: operations["getConnectForm"];
+        put?: never;
+        /**
+         * Connect Submit
+         * @description Save the typed key once and test it; the link is used up and its outcome kept for the agent.
+         */
+        post: operations["submitConnectForm"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/connections": {
         parameters: {
             query?: never;
@@ -2194,6 +2218,51 @@ export interface components {
             unit: string | null;
             /** Vendor Computed */
             vendor_computed: boolean | null;
+        };
+        /**
+         * ConnectForm
+         * @description What the page shows before the key is typed: never a saved value (U-08).
+         */
+        ConnectForm: {
+            /** Connection Id */
+            connection_id: string;
+            /** Credential Set */
+            credential_set: boolean;
+            /** Display Name */
+            display_name: string;
+            /** Expires At */
+            expires_at: string;
+            /** Fields */
+            fields: components["schemas"]["CredentialField"][];
+            /** Project Id */
+            project_id: string;
+            /** Project Name */
+            project_name: string;
+            /** Source */
+            source: string;
+            /** Source Name */
+            source_name: string;
+        };
+        /**
+         * ConnectOutcome
+         * @description What the human sees after the submit; the agent learns only ``outcome`` (and the reason).
+         */
+        ConnectOutcome: {
+            /** Fix Url */
+            fix_url: string | null;
+            /** Outcome */
+            outcome: string;
+            /** Reason */
+            reason: string | null;
+            /** Status */
+            status: string;
+        };
+        /** ConnectSubmit */
+        ConnectSubmit: {
+            /** Values */
+            values: {
+                [key: string]: string;
+            };
         };
         /** ConnectionBindingInfo */
         ConnectionBindingInfo: {
@@ -4527,6 +4596,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TotpEnrollmentInfo"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getConnectForm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                link_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectForm"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    submitConnectForm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                link_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectSubmit"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectOutcome"];
                 };
             };
             /** @description Validation Error */

@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import duckdb
+import httpx
 import pytest
 import uvicorn
 from mcp import Client
@@ -150,7 +151,15 @@ async def test_the_ten_read_tools_are_listed_with_schemas_and_read_only_hints(si
     assert names == sorted(tool_names())  # the read tools, source_query_ga4 (P5.02) and sync_request (P8.02)
     assert set(READ_TOOLS) <= set(names)
     assert sorted(tool_names()) == sorted(
-        [*READ_TOOLS, "source_query_ga4", "sync_request", *REPO_TOOLS, *ACTIONS_TOOLS, "connection_test"]
+        [
+            *READ_TOOLS,
+            "source_query_ga4",
+            "sync_request",
+            *REPO_TOOLS,
+            *ACTIONS_TOOLS,
+            "connection_test",
+            "connection_credential_link",
+        ]
     )
     assert forbidden_tool_names(names) == []
     for t in tools:
@@ -158,7 +167,13 @@ async def test_the_ten_read_tools_are_listed_with_schemas_and_read_only_hints(si
         assert t.output_schema is not None, t.name
         assert t.output_schema["type"] == "object", t.name
         assert t.annotations is not None, t.name
-        writes_state = t.name in ("sync_request", "actions_propose", "actions_cancel", "connection_test")
+        writes_state = t.name in (
+            "sync_request",
+            "actions_propose",
+            "actions_cancel",
+            "connection_test",
+            "connection_credential_link",
+        )
         assert t.annotations.read_only_hint is (not writes_state), t.name
         assert t.annotations.destructive_hint is False, t.name
         assert t.description, t.name
@@ -169,6 +184,7 @@ async def test_the_ten_read_tools_are_listed_with_schemas_and_read_only_hints(si
             *REPO_TOOLS,
             *ACTIONS_TOOLS,
             "connection_test",
+            "connection_credential_link",
         ):
             assert "project" in t.input_schema.get("required", []), t.name
     schema = next(t for t in tools if t.name == "sql_query").output_schema
@@ -502,7 +518,28 @@ async def test_scope_refusals(site: dict[str, str]) -> None:
     assert "may not read" in error(unknown)
     assert "project" in error(missing)
     assert "unknown project" in error(await call(site, "all", "project_overview", project="prj-nope"))
-    assert "read scope" in error(await call(site, "propose", "projects_list"))
+    # P16.07: a 2026-07-28 call without the tool's scope is answered 403 insufficient_scope before dispatch
+    async with httpx.AsyncClient() as raw:
+        refused = await raw.post(
+            site["url"],
+            json={
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {"name": "projects_list", "arguments": {}},
+            },
+            headers={
+                "Accept": "application/json, text/event-stream",
+                "Authorization": f"Bearer {site['propose']}",
+                "MCP-Protocol-Version": "2026-07-28",
+                "Mcp-Method": "tools/call",
+                "Mcp-Name": "projects_list",
+            },
+            timeout=10,
+        )
+    assert refused.status_code == 403
+    assert 'scope="read"' in refused.headers["www-authenticate"]
+    assert "read scope" in refused.json()["error_description"]
     assert "rejected" in error(
         await call(site, "all", "sql_query", project=PUZZLE, sql="DROP TABLE core.projects")
     )

@@ -8,6 +8,8 @@ sign-in (``oauth``), admin setup (``admin_setup``), token reveal (``token_reveal
 
 - ``create`` draws a random 256-bit ID and returns it in clear exactly once; only its SHA-256 is stored
   (U-08). A link expires after 15 minutes, an ``admin_setup`` link after 60.
+- ``find`` reads a link in any state (the tool that made it checks its binding on a retry); ``live`` reads
+  one only while it is unused and unexpired, for its own purpose (a page shows its form, P16.11).
 - ``consume`` is a compare-and-set on ``used_at IS NULL AND expires_at > now`` for the link's own purpose:
   a link opens its one page once, and never the page of another purpose.
 - ``record_outcome`` sets what the agent may learn about the step (``saved_and_tested``, ``rejected`` ...),
@@ -117,6 +119,32 @@ class HumanLinkStore:
                 )
             )
         return CreatedLink(link_id=link_id, link_hash=hashed, expires_at=expires)
+
+    def _read(self, link_id: str, *conditions: object) -> HumanLink | None:
+        h = human_links.c
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                select(
+                    h.link_hash,
+                    h.purpose,
+                    h.subject,
+                    h.payload_digest,
+                    h.principal,
+                    h.project_id,
+                    h.created_at,
+                    h.expires_at,
+                ).where(h.link_hash == link_hash(link_id), *conditions)  # type: ignore[arg-type]
+            ).one_or_none()
+        return None if row is None else HumanLink(*row)
+
+    def find(self, link_id: str) -> HumanLink | None:
+        """The link in any state (used, expired or open); ``None`` when unknown or swept."""
+        return self._read(link_id)
+
+    def live(self, link_id: str, *, purpose: str, now: datetime | None = None) -> HumanLink | None:
+        """The link while it can still be used for ``purpose``: unused and unexpired; it is not used up."""
+        h = human_links.c
+        return self._read(link_id, h.purpose == purpose, h.used_at.is_(None), h.expires_at > _iso(_now(now)))
 
     def consume(self, link_id: str, *, purpose: str, now: datetime | None = None) -> HumanLink | None:
         """Use the link once; ``None`` when it is unknown, of another purpose, used or expired."""

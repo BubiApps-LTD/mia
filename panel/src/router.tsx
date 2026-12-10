@@ -12,6 +12,7 @@ import {
 import { ActionsPage } from "@/actions/actions-page";
 import { ProposalPage } from "@/actions/proposal-page";
 import { GuardrailsPage } from "@/actions/write-settings";
+import { ConnectPage } from "@/connect/connect-page";
 import { ConnectionPage } from "@/connections/connection-page";
 import { ConnectionsList } from "@/connections/connections-list";
 import { DataPage } from "@/data/data-page";
@@ -85,6 +86,16 @@ const loginRoute = createRoute({
   getParentRoute: () => outsideRoute,
   path: "/login",
   component: LoginPage,
+});
+
+// P16.11 (ADR-0043): the single-use credential page an agent's link opens; it signs the human in first.
+const connectRoute = createRoute({
+  getParentRoute: () => outsideRoute,
+  path: "/connect/$linkId",
+  component: function ConnectRouteComponent() {
+    const { linkId } = connectRoute.useParams();
+    return <ConnectPage linkId={linkId} />;
+  },
 });
 
 const shellRoute = createRoute({
@@ -302,7 +313,7 @@ const oauthCallbackRoute = createRoute({
 });
 
 const routeTree = rootRoute.addChildren([
-  outsideRoute.addChildren([setupRoute, loginRoute]),
+  outsideRoute.addChildren([setupRoute, loginRoute, connectRoute]),
   shellRoute.addChildren([
     homeRoute,
     projectRoute.addChildren([

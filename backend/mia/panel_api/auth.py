@@ -39,6 +39,8 @@ PUBLIC_ROUTES: Final = frozenset(
         ("GET", "/api/auth/status"),
         ("POST", "/api/auth/setup"),
         ("POST", "/api/auth/login"),
+        # P16.11 (ADR-0043): the shell of the single-use credential page; its form and submit need a session
+        ("GET", "/connect/{link_id}"),
     }
 )
 

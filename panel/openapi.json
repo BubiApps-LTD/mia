@@ -1481,6 +1481,126 @@
         "title": "ColumnInfo",
         "type": "object"
       },
+      "ConnectForm": {
+        "additionalProperties": false,
+        "description": "What the page shows before the key is typed: never a saved value (U-08).",
+        "properties": {
+          "connection_id": {
+            "title": "Connection Id",
+            "type": "string"
+          },
+          "credential_set": {
+            "title": "Credential Set",
+            "type": "boolean"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "expires_at": {
+            "title": "Expires At",
+            "type": "string"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/CredentialField"
+            },
+            "title": "Fields",
+            "type": "array"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "project_name": {
+            "title": "Project Name",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "source_name": {
+            "title": "Source Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "connection_id",
+          "display_name",
+          "source",
+          "source_name",
+          "project_id",
+          "project_name",
+          "credential_set",
+          "fields",
+          "expires_at"
+        ],
+        "title": "ConnectForm",
+        "type": "object"
+      },
+      "ConnectOutcome": {
+        "additionalProperties": false,
+        "description": "What the human sees after the submit; the agent learns only ``outcome`` (and the reason).",
+        "properties": {
+          "fix_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fix Url"
+          },
+          "outcome": {
+            "title": "Outcome",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "outcome",
+          "status",
+          "reason",
+          "fix_url"
+        ],
+        "title": "ConnectOutcome",
+        "type": "object"
+      },
+      "ConnectSubmit": {
+        "additionalProperties": false,
+        "properties": {
+          "values": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "maxProperties": 32,
+            "title": "Values",
+            "type": "object"
+          }
+        },
+        "required": [
+          "values"
+        ],
+        "title": "ConnectSubmit",
+        "type": "object"
+      },
       "ConnectionBindingInfo": {
         "additionalProperties": false,
         "properties": {
@@ -7532,6 +7652,108 @@
         "tags": [
           "panel",
           "auth"
+        ]
+      }
+    },
+    "/api/connect/{link_id}": {
+      "get": {
+        "description": "The connection and its credential form; the link is checked, not used up.",
+        "operationId": "getConnectForm",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "link_id",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 16,
+              "pattern": "^[A-Za-z0-9_-]+$",
+              "title": "Link Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectForm"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Connect Form",
+        "tags": [
+          "panel",
+          "connect"
+        ]
+      },
+      "post": {
+        "description": "Save the typed key once and test it; the link is used up and its outcome kept for the agent.",
+        "operationId": "submitConnectForm",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "link_id",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 16,
+              "pattern": "^[A-Za-z0-9_-]+$",
+              "title": "Link Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectSubmit"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectOutcome"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Connect Submit",
+        "tags": [
+          "panel",
+          "connect"
         ]
       }
     },

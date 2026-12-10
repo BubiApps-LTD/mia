@@ -1,6 +1,6 @@
 # Panel
 
-> Last updated: 2026-12-10 — P16.06; 2026-12-09 — P15.06 · Source: blueprint §14.1, §14.2, §14.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-12-10 — P16.11 (single-use credential page), P16.06; 2026-12-09 — P15.06 · Source: blueprint §14.1, §14.2, §14.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Principles
 
@@ -148,6 +148,16 @@ P2.05; code in `backend/mia/panel_api/connections.py`, `backend/mia/state/connec
 - **Streams:** listed from the connector's `connector.yaml` ([framework](../connectors/framework.md)): on/off, effective and declared schedule, restatement window, history depth and source retention. A setting lives in `state.sqlite` → `connection_streams`; `ConnectionStreamStore.plans` drops a switched-off stream from the scheduler's plans and gives each feed its effective interval (`every`): the override, else the connection's "Sync every", never shorter than the feed's freshness floor ([ADR-0038](../architecture/adr/0038-per-connection-sync-interval.md)). P11.57: `StreamInfo` also carries `effective_every` (the scheduler's interval, same as `every`), `interval_reason` (`sync_every`, `freshness_floor`, `override`, or `publication` for a daily-published feed pulled once a day; `mia.state.connections.interval_reason`), `min_every` (the floor) and, for a daily-published feed, `publication_time` (publication time + grace, `HH:MM`) and `publication_tz` (IANA zone). A source whose connector has not shipped shows no streams and no credential form.
 - **Backfill progress, last success, errors:** read from the scheduler's `jobs` table, whose `source_id` is the connection ID (an account-level connection is pulled once): backfill windows done/failed/pending of total per stream, the newest finished pull, and failed jobs with their redacted error (S-01).
 - **Token expiry:** `connections.expires_at`, shown as a UTC date or "Expired on …".
+
+### Single-use credential page (P16.11)
+
+An agent's `connection_credential_link` ([tools](../mcp/tools.md#connection_credential_link-as-built-p1611), [ADR-0043](../architecture/adr/0043-secret-entry-through-url-elicitation.md)) sends the human to `/connect/<link>`; the key goes from the browser to MIA and never through the agent (U-08/S-01).
+
+- **Shell:** `GET /connect/{link_id}` is public (`PUBLIC_ROUTES`, covered by `panel:security`) and returns the SPA's `index.html` (a plain notice when the panel is not built). It carries nothing of the link. The SPA route `/connect/$linkId` (`panel/src/connect/connect-page.tsx`, outside the shell like login) shows the panel sign-in first (password, plus TOTP when on); the link alone never shows the form.
+- **Form:** `GET /api/connect/{link_id}` (session) checks that the link is unused, unexpired and a `credential` link, and that its connection is still bound to or owned by the link's project (U-09); it returns the connection, the project and the connector's credential fields from `connector.yaml`, never a value. The link is not used up.
+- **Submit:** `POST /api/connect/{link_id}` (session and `X-CSRF-Token`) validates the values first (a 422 keeps the link), then uses the link up (compare-and-set), saves with `mia.manage.connections.replace_credential` (the code of `PUT /api/connections/{id}/credential`) and runs the connection test (`run_connection_test`, P16.04). The outcome (`saved_and_tested`, or `saved_test_failed` with the redacted reason and the fix link) is shown and kept on the link for the agent's retry.
+- Every answer carries `Cache-Control: no-store` and `Referrer-Policy: no-referrer`. An unknown, used, expired or unbound link is one 404 ("ask your agent for a new one").
+- Tests: `backend/tests/gates/test_secrets.py::test_credential_link_keeps_the_secret_out_of_mcp`, `backend/tests/gates/test_panel_security.py`, `panel/src/connect/connect-page.test.tsx`.
 
 ## Source cards
 

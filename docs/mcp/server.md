@@ -1,6 +1,6 @@
 # MCP server: protocol, authentication, audit
 
-> Last updated: 2026-12-10 — P16.09, P16.06; 2026-12-03 — P11.08, P10.08 · Source: blueprint §11.1, §11.2, §11.7 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-12-10 — P16.11, P16.09, P16.06; 2026-12-03 — P11.08, P10.08 · Source: blueprint §11.1, §11.2, §11.7 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Protocol and connection
 
@@ -37,11 +37,11 @@
   | `sync` | `sync_request`, `connection_test` | nothing |
   | `propose` | proposals (`actions_propose`, `actions_cancel`) | `sync` (ADR-0039) |
   | `configure` | MIA configuration: projects, apps, bindings, streams, non-security settings; never credentials, tokens or write enablement (tools from P17) | nothing |
-  | `secrets` | credential-entry links only (ADR-0043); never reads a secret back (U-08) (tools from P16.10) | nothing |
+  | `secrets` | credential-entry links only (ADR-0043): `connection_credential_link` (P16.11); never reads a secret back (U-08) | nothing |
   | `admin` | MCP tokens, OAuth clients, auth settings, backups, retention (tools from P17) | nothing |
 
   There is no `approve` scope: no scope reaches `ApprovalService` (U-02).
-- **Step-up as built (P16.07, [ADR-0045](../architecture/adr/0045-mcp-bootstrap-and-admin-scopes.md)):** each tool's scope lives in one table, `mia.mcp.tools.TOOL_SCOPES` (`sync_request`, `connection_test`: `sync`; `actions_propose`, `actions_cancel`: `propose`; every other tool: `read`). A 2026-07-28 `tools/call` names its tool in `Mcp-Name`, so `ScopeStepUp` (after authentication and the Host/Origin check, before dispatch) answers a token without that scope (or one implying it) with HTTP 403, `WWW-Authenticate: Bearer error="insufficient_scope", scope="<scope>"` plus `resource_metadata="…"` when OAuth is on, and a JSON body `{"error": "insufficient_scope", "error_description": "<the tool error text>"}`; the call is audited. A 2025-era call (no `Mcp-Method`/`Mcp-Name`) and an unknown tool name go to the SDK as before: a missing scope stays the tool error.
+- **Step-up as built (P16.07, [ADR-0045](../architecture/adr/0045-mcp-bootstrap-and-admin-scopes.md)):** each tool's scope lives in one table, `mia.mcp.tools.TOOL_SCOPES` (`sync_request`, `connection_test`: `sync`; `actions_propose`, `actions_cancel`: `propose`; `connection_credential_link`: `secrets`; every other tool: `read`). A 2026-07-28 `tools/call` names its tool in `Mcp-Name`, so `ScopeStepUp` (after authentication and the Host/Origin check, before dispatch) answers a token without that scope (or one implying it) with HTTP 403, `WWW-Authenticate: Bearer error="insufficient_scope", scope="<scope>"` plus `resource_metadata="…"` when OAuth is on, and a JSON body `{"error": "insufficient_scope", "error_description": "<the tool error text>"}`; the call is audited. A 2025-era call (no `Mcp-Method`/`Mcp-Name`) and an unknown tool name go to the SDK as before: a missing scope stays the tool error.
 - Projects: all (default, portfolio included) or a non-empty set of existing projects (`mcp_token_projects`).
 - Table access (P3.09, S-10, revision `0006`): every table (default) or a non-empty allowlist of `<schema>.<table>` names (`mcp_tokens.tables`), and the "disable user-level tables" switch (`mcp_tokens.user_level_tables`, on = readable by default). The compiler enforces both ([exposure policy](sandbox.md)); `MiaAccessToken` carries `tables` and `user_level_tables`.
 - `StateTokenVerifier` (the default in `create_app`) checks the token shape, hashes it and compares it with every active hash with `hmac.compare_digest`; revocation sets `revoked_at` and takes effect on the next request. The tools read `MiaAccessToken` (`get_access_token()`): token ID, scopes and `projects` (`None` = all); the token itself never reaches a tool. Any other token type (a custom `token_verifier` returning a plain SDK `AccessToken`) fails closed (P3.18, U-09): no project, no portfolio and no table.

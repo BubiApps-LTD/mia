@@ -43,7 +43,6 @@ The streams come from the connector's ``connector.yaml`` (``app.state.connector_
 the shipped connectors that carry a ``spec``); a source whose connector has not shipped lists none.
 """
 
-import json
 import re
 from collections.abc import Mapping
 from datetime import UTC, date, datetime, timedelta
@@ -59,6 +58,7 @@ from mia.connectors.base.errors import hold_hint
 from mia.connectors.base.jobs import AUTH_ERROR, DISCONNECTED
 from mia.connectors.base.spec import AuthType, ConnectorSpec, StreamSpec
 from mia.manage.connections import card_connectors, plan_first_sync
+from mia.manage.connections import replace_credential as manage_replace_credential
 from mia.panel_api.auth import require_session
 from mia.panel_api.forms import CredentialField, credential_fields, validate_credential
 from mia.panel_api.publish import Published, WarehousePublish, published_view, warehouse_publish
@@ -88,7 +88,6 @@ from mia.state.connections import (
     effective_plan,
     interval_reason,
     publication_moment,
-    record_credential_fields,
     write_credential_record_id,
 )
 from mia.state.holds import StreamHold, StreamHoldStore
@@ -100,7 +99,7 @@ from mia.state.projects import (
     ProjectSnapshot,
     ProjectStore,
 )
-from mia.vault import Secret, Vault
+from mia.vault import Vault
 
 __all__ = [
     "CredentialField",
@@ -799,15 +798,12 @@ async def replace_credential(
             status.HTTP_409_CONFLICT, f"the connector for {c.source} has not shipped yet; no credential form"
         )
     values = validate_credential(spec, body.values)
-    credential = vault_of(request).sealed(
-        credential_record_id(connection_id), Secret(json.dumps(values, sort_keys=True))
-    )
     try:
-        # one transaction (review r2): never a saved credential behind a failed status write
-        store.set_connection_status(connection_id, "untested", credential=credential)
+        # one transaction (review r2): never a saved credential behind a failed status write; the same
+        # steps save a key typed on the single-use credential page (P16.11)
+        manage_replace_credential(store.engine, vault_of(request), connection_id, values)
     except ProjectNotFoundError as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from None
-    record_credential_fields(state_engine(request), connection_id, values)  # names only (P11.52, U-08)
     return connection_detail(request, connection_id)
 
 

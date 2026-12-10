@@ -51,6 +51,7 @@ from mia.oauth.server import OAuthTokenVerifier, protect_mcp
 from mia.oauth.server import router as oauth_router
 from mia.panel_api import router as panel_router
 from mia.panel_api import validation_error
+from mia.panel_api.connect_page import shell_router as connect_shell_router
 from mia.panel_api.logs import LogBuffer, configure_logging
 from mia.panel_api.proxy import parse_trusted_proxies, trust_proxies
 from mia.panel_api.proxy import trusted_proxies as configured_trusted_proxies
@@ -613,6 +614,9 @@ def create_app(
     app.include_router(oauth_router)
     app.router.routes.append(Route(MCP_PATH, endpoint=mcp_app))
     spa = panel_dir if panel_dir is not None else configured_panel_dir()
+    # P16.11: the single-use credential page's public shell (the SPA's index.html, never the form)
+    app.state.panel_dir = spa
+    app.include_router(connect_shell_router)
     if spa is not None:
         mount_spa(app, spa)  # last: the SPA only sees what no route above matched
     return app

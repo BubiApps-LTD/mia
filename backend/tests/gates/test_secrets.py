@@ -17,6 +17,7 @@ credential saved on the Connections page never comes back in any panel response,
 import base64
 import binascii
 import io
+import json
 import logging
 import os
 import secrets
@@ -26,6 +27,7 @@ import sys
 import traceback
 from collections.abc import Iterable
 from pathlib import Path
+from typing import Any
 from urllib.parse import quote, quote_plus
 
 import pytest
@@ -565,3 +567,193 @@ def test_rotate_key_never_shows_a_value_or_key_material(
         assert leaks(texts, [raw.hex()]) == []
         assert not any(form in "\n".join(texts) for form in _b64_forms(raw))
     assert [Vault(MasterKey(new_raw), store).get(f"conn-{i}/token").reveal() for i in range(3)] == canaries
+
+
+# --- credential entry on a single-use MIA page (P16.11, ADR-0043) ----------------------------------------
+
+
+def test_credential_link_keeps_the_secret_out_of_mcp(
+    canaries: list[str], caplog: pytest.LogCaptureFixture, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """An agent with the ``secrets`` scope sends the human to MIA's page; the key goes browser to MIA only.
+
+    The agent gets a URL request (never a form), the human signs in to the panel and types the key on the
+    page, and the agent's retry learns only the outcome. The key is in no tool result, ``requestState``,
+    ``mcp_calls`` row or log. The link alone never shows the form, and a reused, expired or unbound
+    project-B link is refused (U-08/S-01, U-09)."""
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy import select
+
+    from mia.connectors.revenuecat.connector import RevenueCatConnector
+    from mia.connectors.revenuecat.fake import FakeRevenueCatApi
+    from mia.manage.connections import load_credential
+    from mia.mcp.server import apply_public_url
+    from mia.mcp.tokens import TokenStore
+    from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
+    from mia.state import SqliteRecordStore
+    from mia.state.human_links import HumanLinkStore
+    from mia.state.projects import ProjectStore
+    from mia.state.schema import human_links, mcp_calls
+    from mia.state.settings import set_public_url
+
+    origin = "https://mia.example.test"
+    password = "a panel password for the gate"  # noqa: S105 - a test password
+    key = "sk_" + new_canary()
+    secrets_found = [*canaries, key]
+    tool = "connection_credential_link"
+    url_mode: dict[str, Any] = {"elicitation": {"url": {}}}
+    app = create_app()
+    app.state.source_connectors = {"revenuecat": RevenueCatConnector(transport=FakeRevenueCatApi())}
+    caplog.set_level(logging.DEBUG)
+    texts: list[str] = []
+    with TestClient(app, base_url=origin) as client:
+        engine = app.state.state_engine
+        assert client.post("/api/auth/setup", json={"password": password}).status_code == 201
+        client.cookies.clear()  # the human's browser starts signed out
+        set_public_url(engine, origin)
+        apply_public_url(app.state.mcp_server, origin)
+        store = ProjectStore(engine)
+        store.create_project("Alpha", project_id="prj-a")
+        store.create_project("Bravo", project_id="prj-b")
+        for project, connection in (("prj-a", "conn-rc-a"), ("prj-b", "conn-rc-b")):
+            store.add_connection(connection, source="revenuecat", level="account", display_name="RC")
+            store.bind(project, connection, "rc_project", f"proj-{project}")
+        agent = TokenStore(engine).create("setup agent", scopes=["secrets"], projects=["prj-a"]).token
+        reader = TokenStore(engine).create("reader", scopes=["read"], projects=["prj-a"]).token
+
+        def call(
+            arguments: dict[str, Any],
+            *,
+            capabilities: dict[str, Any] | None = None,
+            state: str | None = None,
+            token: str = agent,
+        ) -> dict[str, Any]:
+            meta = {
+                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                "io.modelcontextprotocol/clientInfo": {"name": "gate", "version": "0"},
+                "io.modelcontextprotocol/clientCapabilities": capabilities or url_mode,
+            }
+            params: dict[str, Any] = {"name": tool, "arguments": arguments, "_meta": meta}
+            if state is not None:
+                params["requestState"] = state
+                params["inputResponses"] = {"credential": {"action": "accept"}}
+            reply = client.post(
+                "/mcp",
+                json={"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params},
+                headers={
+                    "Accept": "application/json, text/event-stream",
+                    "Authorization": f"Bearer {token}",
+                    "MCP-Protocol-Version": "2026-07-28",
+                    "Mcp-Method": "tools/call",
+                    "Mcp-Name": tool,
+                },
+            )
+            texts.append(reply.text)
+            assert reply.status_code in (200, 403), reply.text
+            body: dict[str, Any] = reply.json()
+            result: dict[str, Any] = body.get("result", body)
+            return result
+
+        def error_text(result: dict[str, Any]) -> str:
+            assert result.get("isError") is True, result
+            return " ".join(c["text"] for c in result["content"])
+
+        mine = {"project": "prj-a", "connection": "conn-rc-a"}
+        # U-09 and scope: another project, another project's connection and a read token get no link
+        assert "may not use that project" in error_text(call({"project": "prj-b", "connection": "conn-rc-b"}))
+        assert "not found in this project" in error_text(
+            call({"project": "prj-a", "connection": "conn-rc-b"})
+        )
+        assert "secrets" in json.dumps(call(mine, token=reader))
+        assert "until" in error_text(call({**mine, "purpose": "write"}))  # write keys wait for P17.10
+        with engine.connect() as conn:
+            assert conn.execute(select(human_links)).fetchall() == []
+
+        # the agent gets exactly one URL request on MIA's origin; the requestState hides the link
+        asked = call(mine)
+        assert asked["resultType"] == "input_required", asked
+        [request] = asked["inputRequests"].values()
+        assert request["params"]["mode"] == "url"
+        link_url = request["params"]["url"]
+        assert link_url.startswith(f"{origin}/connect/")
+        link = link_url.rsplit("/", 1)[1]
+        state = asked["requestState"]
+        texts.append(state)
+        assert link not in state
+        pending = call(mine, state=state)
+        assert pending["structuredContent"]["outcome"] == "pending", pending
+
+        # the link alone never shows the form: the shell is public, the form and the submit need a session
+        shell = client.get(f"/connect/{link}")
+        assert shell.status_code == 200
+        assert shell.headers["cache-control"] == "no-store"
+        assert shell.headers["referrer-policy"] == "no-referrer"
+        assert "secret_key" not in shell.text
+        assert client.get(f"/api/connect/{link}").status_code == 401
+        assert client.post(f"/api/connect/{link}", json={"values": {"secret_key": key}}).status_code == 401
+
+        # the human signs in (password; TOTP when on), sees the connector's form and types the key
+        assert client.post("/api/auth/login", json={"password": password}).status_code == 200
+        session = client.cookies.get(SESSION_COOKIE)
+        assert session is not None
+        headers = {CSRF_HEADER: csrf_token(session)}
+        form = client.get(f"/api/connect/{link}")
+        assert form.status_code == 200, form.text
+        assert form.headers["cache-control"] == "no-store"
+        assert "secret_key" in [f["name"] for f in form.json()["fields"]]
+        assert client.post(f"/api/connect/{link}", json={"values": {"secret_key": key}}).status_code == 403
+        wrong = client.post(f"/api/connect/{link}", json={"values": {"secret_key": "no"}}, headers=headers)
+        assert wrong.status_code == 422  # a refused form does not use the link up
+        texts.append(wrong.text)
+        saved = client.post(f"/api/connect/{link}", json={"values": {"secret_key": key}}, headers=headers)
+        texts.append(saved.text)
+        assert saved.status_code == 200, saved.text
+        assert saved.json()["outcome"] == "saved_and_tested"
+        reused = client.post(f"/api/connect/{link}", json={"values": {"secret_key": key}}, headers=headers)
+        assert reused.status_code == 404
+        assert client.get(f"/api/connect/{link}").status_code == 404
+
+        # the agent's retry learns the outcome only
+        done = call(mine, state=state)
+        assert done["structuredContent"]["outcome"] == "saved_and_tested", done
+        assert done["structuredContent"]["status"] == "active"
+        assert [c.status for c in store.snapshot().connections if c.connection_id == "conn-rc-a"] == [
+            "active"
+        ]
+        vault = Vault(app.state.master_key.key, SqliteRecordStore(engine))
+        assert load_credential(vault, "conn-rc-a") == {"secret_key": key}
+
+        # an expired link: its page is refused and the agent hears "expired"
+        late = call(mine)
+        late_link = late["inputRequests"]["credential"]["params"]["url"].rsplit("/", 1)[1]
+        later = datetime.now(UTC) + timedelta(minutes=16)
+        app.state.clock = lambda: later
+        assert client.get(f"/api/connect/{late_link}").status_code == 404
+        assert (
+            client.post(
+                f"/api/connect/{late_link}", json={"values": {"secret_key": key}}, headers=headers
+            ).status_code
+            == 404
+        )
+        assert call(mine, state=late["requestState"])["structuredContent"]["outcome"] == "expired"
+        del app.state.clock
+
+        # a project-B link whose connection left project B is refused on the page (U-09)
+        b_link = HumanLinkStore(engine).create(
+            "credential", principal="tok-b", subject="conn-rc-b", project_id="prj-b"
+        )
+        store.unbind("prj-b", "conn-rc-b", "rc_project", "proj-prj-b")
+        assert client.get(f"/api/connect/{b_link.link_id}").status_code == 404
+        refused = client.post(
+            f"/api/connect/{b_link.link_id}", json={"values": {"secret_key": key}}, headers=headers
+        )
+        assert refused.status_code == 404
+
+        with engine.connect() as conn:
+            rows = conn.execute(select(mcp_calls)).fetchall()
+        assert {r.tool for r in rows} == {tool}
+        texts += [json.dumps([str(v) for v in r]) for r in rows]
+    texts += [r.getMessage() for r in caplog.records]
+    texts += list(capfd.readouterr())
+    assert leaks(texts, secrets_found) == []

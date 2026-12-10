@@ -92,6 +92,14 @@ SOURCE_HINTS = {
 SYNC_TOOLS = ("sync_request",)
 # P16.04: the panel's Test for an agent; sync_request's hints (changes MIA state, idempotent, open world)
 CONNECTION_TOOLS = ("connection_test",)
+# P16.11: makes a new single-use link per first call (not idempotent) and reaches no source
+LINK_TOOLS = ("connection_credential_link",)
+LINK_HINTS = {
+    "readOnlyHint": False,
+    "destructiveHint": False,
+    "idempotentHint": False,
+    "openWorldHint": False,
+}
 REPO_TOOLS = ("repo_list", "repo_tree", "repo_search", "repo_read", "repo_log")  # P8.03, read-only
 SYNC_HINTS = {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": True}
 ACTION_HINTS = {
@@ -326,7 +334,7 @@ async def test_lists_are_deterministic_and_name_ordered(site: dict[str, str]) ->
         assert names == sorted(names), kind
         assert len(set(names)) == len(names), kind
     assert [t["name"] for t in first["tools"]] == sorted(
-        [*READ_TOOLS, *SOURCE_TOOLS, *SYNC_TOOLS, *REPO_TOOLS, *ACTIONS_TOOLS, *CONNECTION_TOOLS]
+        [*READ_TOOLS, *SOURCE_TOOLS, *SYNC_TOOLS, *REPO_TOOLS, *ACTIONS_TOOLS, *CONNECTION_TOOLS, *LINK_TOOLS]
     )
     assert [p["name"] for p in first["prompts"]] == sorted(PROMPTS)
     assert {r["uri"] for r in first["resources"]} == {CATALOG_URI, CAVEATS_URI}
@@ -354,6 +362,8 @@ async def test_schemas_are_valid_and_annotations_correct(site: dict[str, str]) -
             if name in SOURCE_TOOLS
             else SYNC_HINTS
             if name in SYNC_TOOLS or name in CONNECTION_TOOLS
+            else LINK_HINTS
+            if name in LINK_TOOLS
             else ACTION_HINTS.get(name, READ_HINTS)
         )
         assert hints == expected, name

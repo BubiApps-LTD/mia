@@ -9,6 +9,10 @@ records the credential's field names (never values, P11.52, U-08), sets its iden
 its first sync where this process's scheduler pulls connectors (P13.31). A rejected credential marks the
 connection ``auth_error``; any other failure leaves its status as it was. The outcome's texts are redacted
 of every credential value (S-01).
+
+``replace_credential`` is the body of ``PUT /api/connections/{id}/credential``, shared with the single-use
+credential page of ``connection_credential_link`` (P16.11, ADR-0043): the values are sealed in the vault, the
+status becomes ``untested`` in the same transaction, and only the field names are kept (U-08).
 """
 
 import asyncio
@@ -36,7 +40,7 @@ from mia.state.connections import (
 from mia.state.holds import StreamHoldStore
 from mia.state.identity import identity_hash, set_identity_hash
 from mia.state.projects import Connection, ProjectStore
-from mia.vault import REDACTOR, Vault
+from mia.vault import REDACTOR, Secret, Vault
 
 __all__ = [
     "CALL_TIMEOUT_SECONDS",
@@ -46,6 +50,7 @@ __all__ = [
     "load_credential",
     "plan_first_sync",
     "redacted_error",
+    "replace_credential",
     "run_connection_test",
     "status_after",
     "timeout_error",
@@ -90,6 +95,19 @@ def load_credential(vault: Vault, connection_id: str) -> dict[str, str] | None:
     for value in credential.values():
         REDACTOR.register(value)  # each field, not only the whole record (S-01)
     return credential
+
+
+def replace_credential(engine: Engine, vault: Vault, connection_id: str, values: Mapping[str, str]) -> None:
+    """Seal validated ``values`` as the connection's credential and set it ``untested`` (one transaction).
+
+    The new credential is not proven yet, so a connection held by a rejected one (``auth_error``, J-09) is
+    pulled again once its test passes. Raises ``ProjectNotFoundError`` for an unknown connection; the old
+    credential and status then stay (review r2 of P11.17-P11.18)."""
+    credential = vault.sealed(
+        credential_record_id(connection_id), Secret(json.dumps(dict(values), sort_keys=True))
+    )
+    ProjectStore(engine).set_connection_status(connection_id, "untested", credential=credential)
+    record_credential_fields(engine, connection_id, values)  # names only (P11.52, U-08)
 
 
 def identity_parts(spec: ConnectorSpec, values: Mapping[str, str]) -> list[str]:
