@@ -2865,7 +2865,7 @@ Annotations: read-only no, destructive no, idempotent no, open world no.
 
 ## connection_credential_link
 
-**Connection credential link.** Send the human to MIA's own single-use page to enter a connection's key (for an OAuth source, to sign in with the provider there): the key is typed in the human's browser after signing in to MIA and never passes through the chat. Asks by URL elicitation; call again with the returned requestState to learn the outcome only (pending, saved_and_tested, saved_test_failed, expired). Needs the secrets scope; the connection must be bound to or owned by the project. Never ask for a key in chat.
+**Connection credential link.** Send the human to MIA's own single-use page to enter a connection's key (for an OAuth source, to sign in with the provider there): the key is typed in the human's browser after signing in to MIA and never passes through the chat. Asks by URL elicitation; call again with the returned requestState to learn the outcome only (pending, saved_and_tested, saved_test_failed, expired). Needs the secrets scope; the connection must be bound to or owned by the project. purpose write asks for an ad network's separate write key (Meta Ads, Apple Ads); enabling writes stays the human's act on that page. Never ask for a key in chat.
 
 Annotations: read-only no, destructive no, idempotent no, open world no.
 
@@ -2875,7 +2875,7 @@ Annotations: read-only no, destructive no, idempotent no, open world no.
 |---|---|---|---|
 | `project` | string | yes | Project ID (see project_resolve / projects_list), or 'portfolio' for a token for all projects. |
 | `connection` | string | yes | A connection_id bound to or owned by the project (see sync_status). |
-| `purpose` | "read" \| "write" | no | Which key: read (the connection's credential); write is not offered yet. Default: `"read"`. |
+| `purpose` | "read" \| "write" | no | Which key: read (the connection's credential) or write (an ad network's separate write key, typed by the human; the read key stays). Default: `"read"`. |
 
 **Result**
 
@@ -2910,7 +2910,7 @@ Annotations: read-only no, destructive no, idempotent no, open world no.
       },
       "purpose": {
         "default": "read",
-        "description": "Which key: read (the connection's credential); write is not offered yet.",
+        "description": "Which key: read (the connection's credential) or write (an ad network's separate write key, typed by the human; the read key stays).",
         "enum": [
           "read",
           "write"

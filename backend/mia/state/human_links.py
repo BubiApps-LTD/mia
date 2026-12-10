@@ -34,6 +34,7 @@ from mia.vault import REDACTOR
 __all__ = [
     "ADMIN_SETUP_TTL",
     "DEFAULT_TTL",
+    "WRITE_KEY_MARK",
     "CreatedLink",
     "HumanLink",
     "HumanLinkStore",
@@ -45,6 +46,9 @@ DEFAULT_TTL: Final = timedelta(minutes=15)
 ADMIN_SETUP_TTL: Final = timedelta(minutes=60)
 MAX_REASON_CHARS: Final = 500
 _SEALED_PREFIX: Final = "human_link."
+WRITE_KEY_MARK: Final = "write_key"
+"""``payload_digest`` of a ``credential`` link for a connection's write key (P17.10, D-13): its page stores
+the write record, never the read credential, and the read-key tool answer never matches it."""
 
 
 @dataclass(frozen=True)

@@ -103,7 +103,12 @@ through ``mia.manage.write_credentials`` (D-13, ``writes:guard``).
 ``connection_credential_link`` sends the human to MIA's single-use credential page (ADR-0043): the key is
 typed there, browser to MIA, and never passes through the agent or the LLM (U-08/S-01).
 
-- **Scope:** ``secrets`` (ADR-0045). ``purpose="write"`` is refused until P17.10 (D-13).
+- **Scope:** ``secrets`` (ADR-0045).
+- ``purpose="write"`` (P17.10, D-13) asks for an ad network connection's separate write key: only for a
+  source of the action catalog whose write key is typed like its read key (``write_key_refusal``); the link is
+  a ``credential`` link marked ``WRITE_KEY_MARK`` and its page saves the write record through
+  ``mia.manage.write_credentials``, never the read credential. Enabling writes stays a human act on MIA's
+  page; this module never names the write record (``writes:guard``).
 - **U-09:** the connection must be bound to or owned by the project, otherwise "not found".
 - The first call makes a ``credential`` link bound to the connection, the project and the token
   (``mia.state.human_links``) and asks by URL elicitation (``mia.mcp.elicit.need_url``); a client without URL
@@ -161,6 +166,7 @@ from mia.manage.sources import (
     create_connection,
     create_github_connection,
 )
+from mia.manage.write_credentials import write_key_refusal
 from mia.mcp.elicit import (
     asked_link,
     confirmation,
@@ -176,7 +182,7 @@ from mia.mcp.sync_tool import SYNC_HINTS, SYNC_SCOPE
 from mia.mcp.untrusted import escape, field_mark, scrub_foreign_parts
 from mia.state.builtin import is_builtin
 from mia.state.connections import credential_record_id
-from mia.state.human_links import HumanLinkStore
+from mia.state.human_links import WRITE_KEY_MARK, HumanLinkStore
 from mia.state.part_names import PartNameStore
 from mia.state.projects import Connection, ProjectModelError, ProjectSnapshot, ProjectStore
 from mia.state.schema import connections as connections_table
@@ -1169,22 +1175,31 @@ class ConnectionToolService:
         engine, found, snapshot = self._connection(
             caller, project, connection, scope=SECRETS_SCOPE, tool=CREDENTIAL_LINK
         )
-        if purpose != "read":
-            # D-13: a write key is entered only once writes are enabled, on a page P17.10 adds
-            raise ReadError("purpose 'write' is not offered until write keys can be entered on MIA's page")
+        if purpose not in ("read", "write"):
+            raise ReadError("purpose is 'read' or 'write'")
+        write = purpose == "write"
+        if write:
+            # D-13: the write key is typed by the human on MIA's page and saved as the write record only
+            connector = self._connectors().get(found.source)
+            refusal = write_key_refusal(found.source, None if connector is None else connector.spec)
+            if refusal is not None:
+                raise ReadError(
+                    f"no write key link for this connection: {refusal}; the human manages ad changes in "
+                    f"the MIA panel at /connections/{found.connection_id}"
+                )
         links = HumanLinkStore(engine)
         principal = caller.token_id
         at = self._clock()
         asked = asked_link(context)
         if asked is not None:
-            return self._outcome(engine, links, asked, found, snapshot, project, principal, at)
+            return self._outcome(engine, links, asked, found, snapshot, project, principal, at, write=write)
         base = public_url(engine)
         if base is None:
             raise ReadError(
                 "MIA has no public HTTPS URL yet, so it cannot build the page link; ask the human to set it "
                 f"in Settings, or to enter the key in the MIA panel at /connections/{found.connection_id}"
             )
-        return self._ask_key(context, engine, base, found, snapshot, project, principal, at)
+        return self._ask_key(context, engine, base, found, snapshot, project, principal, at, write=write)
 
     # --- connection_create (P17.04) ------------------------------------------------------------------------
 
@@ -1267,6 +1282,7 @@ class ConnectionToolService:
         if (
             link is None
             or link.purpose not in KEY_LINK_PURPOSES
+            or link.payload_digest == WRITE_KEY_MARK
             or link.principal != principal
             or link.project_id not in (project, None)
             or link.subject is None
@@ -1330,25 +1346,34 @@ class ConnectionToolService:
         project: str,
         principal: str,
         at: datetime,
+        *,
+        write: bool = False,
     ) -> InputRequiredResult:
         """Make the connection's single-use credential link and ask the human to open it (URL elicitation).
 
-        An ``oauth2_user`` source gets an ``oauth`` link (P17.08): the page starts the provider sign-in."""
+        An ``oauth2_user`` source gets an ``oauth`` link (P17.08): the page starts the provider sign-in. A
+        write key (P17.10) gets a ``credential`` link marked ``WRITE_KEY_MARK``."""
         connector = self._connectors().get(found.source)
-        sign_in = connector is not None and connector.spec.auth.type is AuthType.OAUTH2_USER
+        sign_in = not write and connector is not None and connector.spec.auth.type is AuthType.OAUTH2_USER
         purpose = "oauth" if sign_in else "credential"
         link = HumanLinkStore(engine).create(
             purpose,
             principal=principal,
             subject=found.connection_id,
+            payload_digest=WRITE_KEY_MARK if write else None,
             project_id=_link_project(snapshot, found, project),
             now=at,
         )
         name = self._source_name(found.source)
         message = (
-            f"Open MIA's page to sign in with {name} for the connection {found.display_name!r}. You sign in "
-            f"to MIA there, enter your OAuth client and continue to {name}; the sign-in goes from your "
-            "browser to MIA and never through this chat. The link works once, for 15 minutes."
+            f"Open MIA's page to enter a separate {name} write key for the connection "
+            f"{found.display_name!r}, which lets MIA send ad changes you approve one by one in the panel. "
+            "You sign in to MIA there; the key goes from your browser to MIA and never through this chat, "
+            "and the read key stays as it is. The link works once, for 15 minutes."
+            if write
+            else f"Open MIA's page to sign in with {name} for the connection {found.display_name!r}. You "
+            f"sign in to MIA there, enter your OAuth client and continue to {name}; the sign-in goes from "
+            "your browser to MIA and never through this chat. The link works once, for 15 minutes."
             if sign_in
             else f"Open MIA's page to enter the {name} key for the connection {found.display_name!r}. You "
             "sign in to MIA there; the key goes from your browser to MIA and never through this chat. The "
@@ -1379,10 +1404,13 @@ class ConnectionToolService:
         project: str,
         principal: str,
         at: datetime,
+        *,
+        write: bool = False,
     ) -> CredentialLinkResult:
         link = links.find(link_id)
         if link is not None and (
             link.purpose not in KEY_LINK_PURPOSES
+            or (link.payload_digest == WRITE_KEY_MARK) != write
             or link.subject != found.connection_id
             or link.project_id not in (project, None)
             or link.principal != principal
@@ -1459,7 +1487,9 @@ def register_connection_tools(server: MCPServer, service: ConnectionToolService)
             "to MIA and never passes through the chat. Asks by URL "
             "elicitation; call again with the returned requestState to learn the outcome only (pending, "
             "saved_and_tested, saved_test_failed, expired). Needs the secrets scope; the connection must be "
-            "bound to or owned by the project. Never ask for a key in chat."
+            "bound to or owned by the project. purpose write asks for an ad network's separate write key "
+            "(Meta Ads, Apple Ads); enabling writes stays the human's act on that page. Never ask for a key "
+            "in chat."
         ),
         annotations=LINK_HINTS,
         structured_output=True,
@@ -1477,7 +1507,12 @@ def register_connection_tools(server: MCPServer, service: ConnectionToolService)
         ctx: Context[Any, Any],
         purpose: Annotated[
             Literal["read", "write"],
-            Field(description="Which key: read (the connection's credential); write is not offered yet."),
+            Field(
+                description=(
+                    "Which key: read (the connection's credential) or write (an ad network's separate "
+                    "write key, typed by the human; the read key stays)."
+                )
+            ),
         ] = "read",
     ) -> CredentialLinkResult | InputRequiredResult:
         token = get_access_token()

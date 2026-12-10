@@ -2547,7 +2547,7 @@ Each tool's `inputSchema` and `outputSchema` as the MIA MCP server lists them. T
       },
       "purpose": {
         "default": "read",
-        "description": "Which key: read (the connection's credential); write is not offered yet.",
+        "description": "Which key: read (the connection's credential) or write (an ad network's separate write key, typed by the human; the read key stays).",
         "enum": [
           "read",
           "write"

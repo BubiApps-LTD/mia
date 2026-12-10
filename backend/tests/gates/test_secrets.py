@@ -666,7 +666,7 @@ def test_credential_link_keeps_the_secret_out_of_mcp(
             call({"project": "prj-a", "connection": "conn-rc-b"})
         )
         assert "secrets" in json.dumps(call(mine, token=reader))
-        assert "until" in error_text(call({**mine, "purpose": "write"}))  # write keys wait for P17.10
+        assert "no write actions" in error_text(call({**mine, "purpose": "write"}))  # ad networks only
         with engine.connect() as conn:
             assert conn.execute(select(human_links)).fetchall() == []
 

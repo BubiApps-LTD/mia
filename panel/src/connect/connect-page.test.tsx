@@ -182,4 +182,42 @@ describe("single-use credential page (P16.11)", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it("asks for a write key and posts it to the same link (P17.10)", async () => {
+    const form = {
+      ...FORM,
+      source: "meta_ads",
+      source_name: "Meta Ads",
+      write_key: true,
+      fields: [
+        {
+          name: "access_token",
+          title: "Access token",
+          description: null,
+          required: true,
+          multiline: false,
+          secret: true,
+          options: null,
+        },
+      ],
+    };
+    const posted: unknown[] = [];
+    const router = createAppRouter({ initialPath: `/connect/${LINK}` });
+    render(<App router={router} client={signedIn(true, posted, form)} />);
+
+    expect(
+      await screen.findByRole("heading", {
+        level: 1,
+        name: "Enable writes with a Meta Ads write key",
+      }),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/the read key stays as it is/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/Access token/), { target: { value: "EAAwrite" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save and test" }));
+
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Saved and tested" }),
+    ).toBeInTheDocument();
+    expect(posted).toEqual([{ values: { access_token: "EAAwrite" } }]);
+  });
 });

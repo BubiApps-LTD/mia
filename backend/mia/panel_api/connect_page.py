@@ -35,6 +35,13 @@ answers the consent URL the page redirects to. The link is not used up there: th
 ``/oauth/callback``, ``POST /api/oauth/complete`` finishes the sign-in under the human's session, uses the
 link up, tests the credential and records the outcome for the agent. The pending sign-in survives a restart.
 
+A write-key link (P17.10, D-13) is a ``credential`` link marked ``WRITE_KEY_MARK``, made by MCP
+``connection_credential_link(purpose="write")`` for an ad network of the action catalog. Its form is the
+connector's credential form with ``write_key: true``; the submit runs the panel's "Enable writes" steps
+(``mia.manage.write_credentials``): the key is tested first (a refusal is a 422 that keeps the link), then the
+link is used up and the key sealed as the write record ``connection_write.<id>``; the read credential is never
+touched. Enabling writes stays a human act on this page and never reaches MCP.
+
 Every answer carries ``Cache-Control: no-store`` and ``Referrer-Policy: no-referrer``; no answer echoes a
 value. An unknown, used, expired or unbound link is a 404 with one message, so the page never says which.
 """
@@ -53,6 +60,12 @@ from mia.connectors.github.api import PERMISSIONS as GITHUB_PERMISSIONS
 from mia.manage import user_oauth
 from mia.manage.connections import load_credential, replace_credential, run_connection_test
 from mia.manage.sources import GITHUB_SOURCE
+from mia.manage.write_credentials import (
+    WriteCredentialRefusedError,
+    check_write_credential,
+    store_write_credential,
+    write_key_refusal,
+)
 from mia.panel_api.auth import require_session
 from mia.panel_api.connections import (
     connector_specs,
@@ -65,7 +78,7 @@ from mia.panel_api.forms import CredentialField, credential_fields, validate_cre
 from mia.panel_api.github import seal_token, tested_token
 from mia.panel_api.user_oauth import OAuthStartResult, check_redirect_uri, oauth_connector
 from mia.state.connections import credential_record_id
-from mia.state.human_links import HumanLink, HumanLinkStore
+from mia.state.human_links import WRITE_KEY_MARK, HumanLink, HumanLinkStore
 from mia.state.projects import Connection, ProjectNotFoundError, ProjectSnapshot, ProjectStore
 from mia.state.settings import public_url
 from mia.vault import REDACTOR
@@ -114,6 +127,8 @@ class ConnectForm(_Body):
     expires_at: str
     sign_in: bool = False
     """P17.08: an OAuth source; the page starts the provider sign-in instead of saving a key."""
+    write_key: bool = False
+    """P17.10: the connection's write key (D-13); it is saved as the write record, the read key stays."""
 
 
 class ConnectSubmit(_Body):
@@ -211,6 +226,11 @@ async def connect_form(link_id: LinkId, request: Request, response: Response) ->
     response.headers.update(CONNECT_HEADERS)
     link, connection, snapshot = _open(request, link_id, ("credential", user_oauth.OAUTH_PURPOSE))
     sign_in = link.purpose == user_oauth.OAUTH_PURPOSE
+    write_key = link.payload_digest == WRITE_KEY_MARK
+    if write_key:
+        refusal = write_key_refusal(connection.source, connector_specs(request).get(connection.source))
+        if refusal is not None:
+            raise HTTPException(status.HTTP_409_CONFLICT, refusal)
     if connection.source == GITHUB_SOURCE:
         source_name, fields = "GitHub", [GITHUB_TOKEN_FIELD]
     else:
@@ -230,10 +250,13 @@ async def connect_form(link_id: LinkId, request: Request, response: Response) ->
         source_name=source_name,
         project_id=link.project_id or "",
         project_name=project.name if project is not None else "",
-        credential_set=vault_of(request).exists(credential_record_id(connection.connection_id)),
+        credential_set=False
+        if write_key
+        else vault_of(request).exists(credential_record_id(connection.connection_id)),
         fields=fields,
         expires_at=link.expires_at,
         sign_in=sign_in,
+        write_key=write_key,
     )
 
 
@@ -287,7 +310,9 @@ async def connect_submit(
 ) -> ConnectOutcome:
     """Save the typed key once and test it; the link is used up and its outcome kept for the agent."""
     response.headers.update(CONNECT_HEADERS)
-    _, connection, _ = _open(request, link_id)
+    link, connection, _ = _open(request, link_id)
+    if link.payload_digest == WRITE_KEY_MARK:
+        return await _submit_write_key(request, link_id, connection, body)
     if connection.source == GITHUB_SOURCE:
         return await _submit_github(request, link_id, connection, body)
     spec = connector_specs(request).get(connection.source)
@@ -332,6 +357,29 @@ async def connect_submit(
     return ConnectOutcome(
         outcome="saved_test_failed", status=outcome.status, reason=reason, fix_url=error.fix_url
     )
+
+
+async def _submit_write_key(
+    request: Request, link_id: str, connection: Connection, body: ConnectSubmit
+) -> ConnectOutcome:
+    """The write key (P17.10, D-13), like the panel's "Enable writes": tested before anything is saved, a
+    refused key is a 422 with the readable reason and keeps the link; an accepted one uses the link up and
+    is sealed as the write record only (``mia.manage.write_credentials``). The read credential stays."""
+    spec = connector_specs(request).get(connection.source)
+    refusal = write_key_refusal(connection.source, spec)
+    if refusal is not None or spec is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, refusal or connection.source)
+    values = validate_credential(spec, body.values)  # a 422 names fields, never values, and keeps the link
+    try:
+        await check_write_credential(source_connectors(request).get(connection.source), spec, values)
+    except WriteCredentialRefusedError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
+    links = HumanLinkStore(state_engine(request))
+    if links.consume(link_id, purpose="credential", now=panel_now(request)) is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, _GONE)  # used in between: single use
+    store_write_credential(vault_of(request), connection.connection_id, values)
+    links.record_outcome(link_id, "saved_and_tested")
+    return ConnectOutcome(outcome="saved_and_tested", status=connection.status, reason=None, fix_url=None)
 
 
 async def _submit_github(

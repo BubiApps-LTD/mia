@@ -766,7 +766,7 @@ human_links = Table(
     Column("link_hash", Text, primary_key=True),  # hex SHA-256 of the random 256-bit clear ID
     Column("purpose", Text, nullable=False),  # one of HUMAN_LINK_PURPOSES
     Column("subject", Text),  # connection, action, token or operation ID; NULL for admin setup
-    Column("payload_digest", Text),  # review and confirm: the digest the human sees and decides on
+    Column("payload_digest", Text),  # review and confirm: the digest; credential: WRITE_KEY_MARK (P17.10)
     Column("principal", Text, nullable=False),  # token ID, OAuth grant or ``setup`` that asked for it
     Column("project_id", Text),  # NULL for installation-wide links
     Column("created_at", Text, nullable=False),  # ISO 8601 UTC

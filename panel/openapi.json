@@ -1643,6 +1643,11 @@
           "source_name": {
             "title": "Source Name",
             "type": "string"
+          },
+          "write_key": {
+            "default": false,
+            "title": "Write Key",
+            "type": "boolean"
           }
         },
         "required": [

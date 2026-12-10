@@ -2339,6 +2339,11 @@ export interface components {
             source: string;
             /** Source Name */
             source_name: string;
+            /**
+             * Write Key
+             * @default false
+             */
+            write_key: boolean;
         };
         /**
          * ConnectOutcome

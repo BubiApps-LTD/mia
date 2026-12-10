@@ -88,6 +88,8 @@ function CredentialEntry({ linkId }: { linkId: string }) {
   const detail = form.data;
 
   const signIn = detail.sign_in;
+  // P17.10 (D-13): the connection's separate write key; it is saved as the write record, the read key stays.
+  const writeKey = detail.write_key;
 
   async function startSignIn() {
     // P17.08: an OAuth source; the client fields are saved (when typed) and the provider sign-in starts.
@@ -139,7 +141,11 @@ function CredentialEntry({ linkId }: { linkId: string }) {
       aria-labelledby="connect-heading"
     >
       <h1 id="connect-heading" className="text-xl font-semibold">
-        {signIn ? `Sign in with ${detail.source_name}` : `Enter the ${detail.source_name} key`}
+        {signIn
+          ? `Sign in with ${detail.source_name}`
+          : writeKey
+            ? `Enable writes with a ${detail.source_name} write key`
+            : `Enter the ${detail.source_name} key`}
       </h1>
       <p>
         For the connection <strong>{detail.display_name}</strong> of the project{" "}
@@ -151,6 +157,10 @@ function CredentialEntry({ linkId }: { linkId: string }) {
           : detail.credential_set
             ? "The new key replaces the saved one. "
             : ""}
+        {writeKey
+          ? "Enter a key with the write role. It is tested first and saved only when the source accepts it; " +
+            "the read key stays as it is. MIA sends an ad change only after you approve it in the panel. "
+          : null}
         {signIn
           ? "The sign-in is saved in MIA and never shown again; your agent only learns whether it works."
           : "The key is saved in MIA and never shown again; your agent only learns whether it works."}

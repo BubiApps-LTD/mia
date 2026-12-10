@@ -12,8 +12,9 @@ Two checks, each proven to turn red on a planted violation:
    approve/execute word (P16.06, ADR-0045: there is never an ``approve`` scope).
 3. Inside ``mia.actions.approval`` the executor is used only by ``ApprovalService.execute`` (P9.03), which
    runs after the signed, single-use approval was verified and consumed.
-4. D-13 (P9.05): the write credential record is named only where it belongs: stored by the panel's
-   "Enable writes" step (``write_credentials``, the OAuth write sign-in), read only by the app's dispatcher,
+4. D-13 (P9.05, P17.10): the write credential record is named only where it belongs: stored by the
+   "Enable writes" step (``mia.manage.write_credentials``, which the panel and MIA's single-use credential
+   page run; the OAuth write sign-in), read only by the app's dispatcher,
    checked by the state helper; the gate harnesses that stand in for the step are listed by name.
 """
 
@@ -192,8 +193,12 @@ MIA_PACKAGE = BACKEND / "mia"
 WRITE_RECORD_NAME = "write_credential_record_id"
 WRITE_RECORD_USERS = {
     "mia.state.connections": "defines the record and the writes_enabled check",
-    "mia.panel_api.write_credentials": "the Enable/Disable writes step stores and deletes it",
-    "mia.manage.write_credentials": "Disable writes and Disconnect delete it, panel and MCP (P17.09)",
+    "mia.panel_api.write_credentials": "the panel's Enable/Disable writes (mia.manage.write_credentials)",
+    "mia.panel_api.connect_page": "MIA's credential page saves a write key there (P17.10)",
+    "mia.manage.write_credentials": (
+        "stores it for Enable writes and MIA's credential page (P17.10); Disable writes and Disconnect "
+        "delete it, panel and MCP (P17.09)"
+    ),
     "mia.panel_api.user_oauth": "the OAuth write sign-in stores its token there",
     "mia.panel_api.connections": "shows whether writes are enabled, never the value",
     "mia.state.project_deletion": "a project delete removes its own connections' records (P12.17)",
@@ -233,7 +238,7 @@ def _mia_modules() -> dict[str, str]:
 
 def test_the_write_credential_is_named_only_by_its_owners() -> None:
     users = write_record_users(_mia_modules())
-    assert {"mia.panel_api.write_credentials", "mia.app"} <= users
+    assert {"mia.manage.write_credentials", "mia.app"} <= users
     assert users <= set(WRITE_RECORD_USERS), sorted(users - set(WRITE_RECORD_USERS))
 
 
@@ -248,3 +253,168 @@ def test_the_write_credential_is_named_only_by_its_owners() -> None:
 def test_write_credential_check_fails_on_a_planted_user(module: str, planted: str) -> None:
     modules = {**_mia_modules(), module: planted}
     assert module in write_record_users(modules) - set(WRITE_RECORD_USERS)
+
+
+# --- 5. the write key comes only from the human on MIA's credential page (P17.10, D-13) --------------------
+
+
+def test_write_key_link_stores_only_the_write_record(
+    caplog: pytest.LogCaptureFixture, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """``connection_credential_link(purpose="write")`` sends the human to MIA's page for the write key.
+
+    The page stores ``connection_write.<id>`` only (the read credential stays as it was), a non-ad source
+    is refused, the write key is in no tool result, audit row or log, and a planted reference to the write
+    record in ``mia.mcp.connection_tools`` fails the users check."""
+    import logging
+
+    from fastapi.testclient import TestClient
+    from sqlalchemy import select
+
+    from mia.app import create_app
+    from mia.connectors.meta_ads import MetaAdsConnector
+    from mia.connectors.meta_ads.fake import DOCS_ACCOUNT, FakeMetaApi
+    from mia.connectors.revenuecat.connector import RevenueCatConnector
+    from mia.connectors.revenuecat.fake import FakeRevenueCatApi
+    from mia.manage.connections import load_credential, replace_credential
+    from mia.mcp.server import apply_public_url
+    from mia.mcp.tokens import TokenStore
+    from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
+    from mia.state import SqliteRecordStore
+    from mia.state.connections import writes_enabled
+    from mia.state.projects import ProjectStore
+    from mia.state.schema import mcp_calls
+    from mia.state.settings import set_public_url
+    from mia.vault import Vault
+    from tests.gates.test_secrets import leaks, new_canary
+
+    origin = "https://mia.example.test"
+    password = "a panel password for the gate"  # noqa: S105 - a test password
+    read_key = "READ" + new_canary()
+    write_key = "WRITE" + new_canary()
+    account = f"act_{DOCS_ACCOUNT}"
+    tool = "connection_credential_link"
+    app = create_app()
+    app.state.source_connectors = {
+        "meta_ads": MetaAdsConnector(transport=FakeMetaApi(token=write_key)),
+        "revenuecat": RevenueCatConnector(transport=FakeRevenueCatApi()),
+    }
+    caplog.set_level(logging.DEBUG)
+    texts: list[str] = []
+    with TestClient(app, base_url=origin) as client:
+        engine = app.state.state_engine
+        assert client.post("/api/auth/setup", json={"password": password}).status_code == 201
+        client.cookies.clear()
+        set_public_url(engine, origin)
+        apply_public_url(app.state.mcp_server, origin)
+        vault = Vault(app.state.master_key.key, SqliteRecordStore(engine))
+        store = ProjectStore(engine)
+        store.create_project("Alpha", project_id="prj-a")
+        store.add_connection("conn-meta", source="meta_ads", level="account", display_name="Meta")
+        store.bind("prj-a", "conn-meta", "ad_account", account)
+        store.add_connection("conn-rc", source="revenuecat", level="account", display_name="RC")
+        store.bind("prj-a", "conn-rc", "rc_project", "proj-a")
+        read_credential = {"access_token": read_key, "ad_account_id": account}
+        replace_credential(engine, vault, "conn-meta", read_credential)
+        agent = TokenStore(engine).create("setup agent", scopes=["secrets"], projects=["prj-a"]).token
+
+        def call(
+            arguments: dict[str, object], state: str | None = None, *, refused: bool = False
+        ) -> dict[str, object]:
+            meta = {
+                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                "io.modelcontextprotocol/clientInfo": {"name": "gate", "version": "0"},
+                "io.modelcontextprotocol/clientCapabilities": {"elicitation": {"url": {}}},
+            }
+            params: dict[str, object] = {"name": tool, "arguments": arguments, "_meta": meta}
+            if state is not None:
+                params["requestState"] = state
+                params["inputResponses"] = {"credential": {"action": "accept"}}
+            reply = client.post(
+                "/mcp",
+                json={"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params},
+                headers={
+                    "Accept": "application/json, text/event-stream",
+                    "Authorization": f"Bearer {agent}",
+                    "MCP-Protocol-Version": "2026-07-28",
+                    "Mcp-Method": "tools/call",
+                    "Mcp-Name": tool,
+                },
+            )
+            texts.append(reply.text)
+            if refused and reply.status_code == 400:
+                return {"isError": True}  # the request state is bound to the arguments it was made for
+            assert reply.status_code == 200, reply.text
+            result: dict[str, object] = reply.json()["result"]
+            return result
+
+        # a source without write actions gets no write-key link
+        refused = call({"project": "prj-a", "connection": "conn-rc", "purpose": "write"})
+        assert refused.get("isError") is True, refused
+        assert "write" in json.dumps(refused["content"])
+
+        # the agent asks for the write key: one URL request on MIA's origin
+        mine: dict[str, object] = {"project": "prj-a", "connection": "conn-meta", "purpose": "write"}
+        asked = call(mine)
+        assert asked["resultType"] == "input_required", asked
+        [request] = asked["inputRequests"].values()  # type: ignore[attr-defined]
+        link = request["params"]["url"].rsplit("/", 1)[1]
+        state = str(asked["requestState"])
+        assert call(mine, state)["structuredContent"]["outcome"] == "pending"  # type: ignore[index]
+        # the read-key purpose cannot answer for the write link
+        assert call({**mine, "purpose": "read"}, state, refused=True).get("isError") is True
+
+        # the human signs in and the page asks for the write key
+        assert client.post("/api/auth/login", json={"password": password}).status_code == 200
+        session = client.cookies.get(SESSION_COOKIE)
+        assert session is not None
+        headers = {CSRF_HEADER: csrf_token(session)}
+        form = client.get(f"/api/connect/{link}")
+        assert form.status_code == 200, form.text
+        assert form.json()["write_key"] is True
+        assert "access_token" in [f["name"] for f in form.json()["fields"]]
+        # a key the source refuses is not saved and keeps the link
+        wrong = client.post(
+            f"/api/connect/{link}",
+            json={"values": {"access_token": "NOPE" + new_canary(), "ad_account_id": account}},
+            headers=headers,
+        )
+        texts.append(wrong.text)
+        assert wrong.status_code == 422, wrong.text
+        assert not writes_enabled(engine, "conn-meta")
+        saved = client.post(
+            f"/api/connect/{link}",
+            json={"values": {"access_token": write_key, "ad_account_id": account}},
+            headers=headers,
+        )
+        texts.append(saved.text)
+        assert saved.status_code == 200, saved.text
+        assert saved.json()["outcome"] == "saved_and_tested"
+        assert (
+            client.post(
+                f"/api/connect/{link}",
+                json={"values": {"access_token": write_key, "ad_account_id": account}},
+                headers=headers,
+            ).status_code
+            == 404
+        )  # single use
+
+        # the write record holds the write key; the read credential is unchanged
+        assert writes_enabled(engine, "conn-meta")
+        assert load_credential(vault, "conn-meta") == read_credential
+        done = call(mine, state)
+        assert done["structuredContent"]["outcome"] == "saved_and_tested", done  # type: ignore[index]
+
+        with engine.connect() as conn:
+            rows = conn.execute(select(mcp_calls)).fetchall()
+        assert rows
+        texts += [json.dumps([str(v) for v in r]) for r in rows]
+    texts += [r.getMessage() for r in caplog.records]
+    texts += list(capfd.readouterr())
+    assert leaks(texts, [write_key]) == []
+
+    # a planted reference to the write record in the MCP tools fails the users check
+    planted = "from mia.state.connections import write_credential_record_id\n"
+    modules = _mia_modules()
+    modules["mia.mcp.connection_tools"] += "\n" + planted
+    assert "mia.mcp.connection_tools" in write_record_users(modules) - set(WRITE_RECORD_USERS)
