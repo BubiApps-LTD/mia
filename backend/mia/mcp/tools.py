@@ -45,6 +45,8 @@ TOOLS: tuple[str, ...] = (
     "connection_update",
     "stream_set",
     "stream_history_retry",
+    "connection_discover",
+    "bindings_set",
 )
 """Registered tool names: the read tools (P3.07, ``mia.mcp.read_tools.READ_TOOLS``),
 ``source_query_ga4`` (P5.02, ``mia.mcp.ga4_tool``), ``sync_request`` (P8.02, ``mia.mcp.sync_tool``) and the
@@ -53,7 +55,8 @@ repo tools (P8.03, ``mia.mcp.repo_tools.REPO_TOOLS``) and the proposal tools (P9
 ``mia.mcp.connection_tools``) with ``connection_credential_link`` (P16.11) and the setup tools (P16.13,
 ``mia.mcp.setup_tools``), ``human_step_link`` (P17.01), ``sources_catalog`` (P17.02) and
 ``connections_list`` with ``connection_get`` (P17.03), ``connection_create`` (P17.04) and
-``connection_update`` with ``stream_set`` (P17.05) and ``stream_history_retry`` (P17.06)."""
+``connection_update`` with ``stream_set`` (P17.05), ``stream_history_retry`` (P17.06) and
+``connection_discover`` with ``bindings_set`` (P17.07)."""
 
 TOOL_SCOPES: dict[str, str] = {
     **dict.fromkeys(TOOLS, "read"),
@@ -65,6 +68,8 @@ TOOL_SCOPES: dict[str, str] = {
     "connection_update": "configure",
     "stream_set": "configure",
     "stream_history_retry": "sync",
+    "connection_discover": "configure",
+    "bindings_set": "configure",
     "actions_propose": "propose",
     "actions_cancel": "propose",
 }

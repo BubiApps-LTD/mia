@@ -8203,7 +8203,7 @@
     },
     "/api/connections/{connection_id}/discover": {
       "post": {
-        "description": "What the credential sees, each part with the project it is bound to (if any).",
+        "description": "What the credential sees, each part with the project it is bound to (if any).\n\nThe steps live in ``mia.manage.bindings.run_discovery``, which MCP ``connection_discover`` runs too\n(P17.07, R-MCP).",
         "operationId": "discoverConnection",
         "parameters": [
           {

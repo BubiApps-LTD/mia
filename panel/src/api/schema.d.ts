@@ -644,6 +644,9 @@ export interface paths {
         /**
          * Discover Connection
          * @description What the credential sees, each part with the project it is bound to (if any).
+         *
+         *     The steps live in ``mia.manage.bindings.run_discovery``, which MCP ``connection_discover`` runs too
+         *     (P17.07, R-MCP).
          */
         post: operations["discoverConnection"];
         delete?: never;

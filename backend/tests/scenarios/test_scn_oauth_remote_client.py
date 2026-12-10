@@ -93,6 +93,8 @@ NO_SCOPE: dict[str, str] = {
     "connection_update": "no configure scope",  # P17.05
     "stream_set": "no configure scope",  # P17.05
     "stream_history_retry": "no sync scope",  # P17.06
+    "connection_discover": "no configure scope",  # P17.07
+    "bindings_set": "no configure scope",  # P17.07
 }
 # A well-formed call per tool that is not read-only; the set is checked against tools/list, so a new write
 # tool fails this scenario until it is covered here.
@@ -119,6 +121,14 @@ WRITE_CALLS: dict[str, dict[str, Any]] = {
     "connection_update": {"project": PUZZLE, "connection": "conn-does-not-exist", "sync_every": "6h"},
     "stream_set": {"project": PUZZLE, "connection": "conn-does-not-exist", "stream": "s", "enabled": False},
     "stream_history_retry": {"project": PUZZLE, "connection": "conn-does-not-exist", "stream": "s"},  # P17.06
+    "connection_discover": {"project": PUZZLE, "connection": "conn-does-not-exist"},  # P17.07
+    "bindings_set": {  # P17.07
+        "project": PUZZLE,
+        "op": "remove",
+        "connection": "conn-does-not-exist",
+        "selector_type": "ad_account",
+        "selector_value": "act_1",
+    },
 }
 
 

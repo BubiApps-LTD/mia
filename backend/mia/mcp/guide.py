@@ -382,6 +382,8 @@ def setup_markdown(status: SetupStatusResult | None, why_not: str | None = None)
         '- `connection_update` ("Sync every", history import pause and depth) and `stream_set` (a stream '
         "on or off, its own interval, never below its freshness floor) change the connection's settings "
         "like its panel page (scope `configure`).",
+        "- `connection_discover` lists what the key sees (ad accounts, apps, properties); `bindings_set` "
+        "marks (or unmarks) the project's parts, like the panel's part picker (scope `configure`).",
         "- `sync_request(connection=...)` queues every stream that is on, like the panel's Sync now; "
         "`stream_history_retry` queues a stream's failed history parts again (scope `sync`).",
         "- The `connect_source` prompt holds the method; `first_question` the first question once data "

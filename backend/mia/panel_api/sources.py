@@ -57,6 +57,7 @@ from mia.connectors.base.card import (
 )
 from mia.connectors.base.errors import ConnectorError, TransientError
 from mia.connectors.base.spec import ConnectorSpec
+from mia.manage.bindings import run_discovery
 from mia.manage.connections import (
     CALL_TIMEOUT_SECONDS,
     identity_parts,
@@ -90,9 +91,7 @@ from mia.panel_api.connections import (
 from mia.panel_api.forms import validate_credential
 from mia.state.connections import credential_record_id, record_credential_fields
 from mia.state.identity import identity_hash, same_identity, set_identity_hash
-from mia.state.part_names import PartNameStore
 from mia.state.projects import (
-    SELECTOR_TYPES,
     Connection,
     ProjectModelError,
     ProjectNotFoundError,
@@ -455,44 +454,34 @@ async def test_connection(connection_id: ConnectionId, request: Request) -> Conn
 
 @router.post("/connections/{connection_id}/discover", operation_id="discoverConnection")
 async def discover_connection(connection_id: ConnectionId, request: Request) -> DiscoveryResult:
-    """What the credential sees, each part with the project it is bound to (if any)."""
+    """What the credential sees, each part with the project it is bound to (if any).
+
+    The steps live in ``mia.manage.bindings.run_discovery``, which MCP ``connection_discover`` runs too
+    (P17.07, R-MCP)."""
     store = ProjectStore(state_engine(request))
     connection = _connection(store, connection_id)
     connector = _card_connector(request, connection.source)
     credential = _credential(request, connection)
-    try:
-        found = await asyncio.wait_for(connector.discover(credential), CALL_TIMEOUT_SECONDS)
-    except TimeoutError:
-        failure: ConnectorError = _timeout(connector.spec)
-    except ConnectorError as exc:
-        failure = exc
-    else:
-        snapshot = store.snapshot()
-        names = {p.project_id: p.name for p in snapshot.projects}
-        owners = {
-            (b.selector_type, b.selector_value): b.project_id
-            for b in snapshot.bindings
-            if b.connection_id == connection_id
-        }
-        parts: dict[tuple[str, str], DiscoveredPartInfo] = {}
-        for part in found:
-            key = (part.selector_type, part.selector_value)
-            if part.selector_type not in SELECTOR_TYPES or key in parts:
-                continue  # a binding type the project model does not know cannot be marked
-            owner = owners.get(key)
-            parts[key] = DiscoveredPartInfo(
-                selector_type=part.selector_type,
-                selector_value=part.selector_value,
-                label=REDACTOR.redact(part.label),
-                name=None if part.name is None else REDACTOR.redact(part.name),
-                detail=None if part.detail is None else REDACTOR.redact(part.detail),
-                project_id=owner,
-                project_name=names.get(owner) if owner is not None else None,
-            )
-        PartNameStore(state_engine(request)).save(
-            connection_id, ((p.selector_type, p.selector_value, p.name, p.detail) for p in parts.values())
+    outcome = await run_discovery(store.engine, connector, connection, credential, now=panel_now(request))
+    if outcome.error is not None:
+        error = outcome.error
+        return DiscoveryResult(
+            ok=False, parts=[], error=CardError(kind=error.kind, reason=error.reason, fix_url=error.fix_url)
         )
-        _status_after(store, connection, None, panel_now(request))
-        return DiscoveryResult(ok=True, parts=[parts[k] for k in sorted(parts)], error=None)
-    _status_after(store, connection, failure, panel_now(request))
-    return DiscoveryResult(ok=False, parts=[], error=_card_error(failure, connector.spec))
+    names = {p.project_id: p.name for p in store.snapshot().projects}
+    return DiscoveryResult(
+        ok=True,
+        parts=[
+            DiscoveredPartInfo(
+                selector_type=p.selector_type,
+                selector_value=p.selector_value,
+                label=p.label,
+                name=p.name,
+                detail=p.detail,
+                project_id=p.project_id,
+                project_name=names.get(p.project_id) if p.project_id is not None else None,
+            )
+            for p in outcome.parts
+        ],
+        error=None,
+    )

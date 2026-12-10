@@ -12,20 +12,20 @@ Scopes:
 - read: `mia_overview`, `projects_list`, `project_resolve`, `project_overview`, `catalog_list`, `catalog_describe`, `sql_query`, `sql_page`, `sync_status`, `entity_history`, `source_query_ga4`, `repo_list`, `repo_tree`, `repo_search`, `repo_read`, `repo_log`, `actions_capabilities`, `actions_list`, `actions_get`, `live_entity_get`, `setup_status`, `human_step_link`, `sources_catalog`, `connections_list`, `connection_get`
 - sync: `sync_request`, `connection_test`, `stream_history_retry`
 - propose: `actions_propose`, `actions_cancel`
-- configure: `setup_step`, `connection_create`, `connection_update`, `stream_set`
+- configure: `setup_step`, `connection_create`, `connection_update`, `stream_set`, `connection_discover`, `bindings_set`
 - secrets: `connection_credential_link`
 
 ## Provenance discipline
 
-Every result starts with a provenance line; `provenance` lists tables (`last_pull`, `restatement_days`) and `caveats`. Name the tables, each last pull and every applicable warning; say first if a source is stale or failed. If stale, call `sync_request`, then check `sync_status` a bounded number of times. On `auth_error`, give its `connections` row's cause; `connection_test` re-tests, `connection_credential_link` gets a new key typed on MIA's page.
+Every result starts with a provenance line; `provenance` lists tables (`last_pull`, `restatement_days`) and `caveats`. Name the tables, each last pull and every applicable warning; say first if a source is stale or failed. If stale, call `sync_request`, then poll `sync_status` a bounded number of times. On `auth_error`, give its `connections` row's cause; `connection_test` re-tests, `connection_credential_link` gets a new key typed on MIA's page.
 
 ## Time and money
 
-Align days by `source_date`/`source_tz` and name your time zone. App revenue is RevenueCat (`core.transactions`, `core.revenue_events`) plus `core.ad_revenue_daily`; store reports are for reconciliation. A large RevenueCat project's revenue is partial until `scan_coverage` on the `customers` row of `sync_status` shows every customer read (`raw.revenuecat__customers` holds `details_read` with `customer_id`, the `user_key` of the core tables): say so, do not estimate. An empty `core.ad_revenue_daily` means ad revenue is not connected. Currencies may be mixed: join `core.fx_rates` on `source_date` (ECB business days) and `quote` matching the fact's `currency` (`rate` is `quote` per EUR) and state the date used. MIA converts nothing.
+Align days by `source_date`/`source_tz` and name your time zone. App revenue is RevenueCat (`core.transactions`, `core.revenue_events`) plus `core.ad_revenue_daily`; store reports are for reconciliation. A large RevenueCat project's revenue is partial until `scan_coverage` on the `customers` row of `sync_status` shows every customer read (`raw.revenuecat__customers` holds `details_read` with `customer_id`, the `user_key` of the core tables): say so, do not estimate. Empty `core.ad_revenue_daily`: ad revenue not connected. Currencies may be mixed: join `core.fx_rates` on `source_date` (ECB business days) and `quote` matching the fact's `currency` (`rate` is `quote` per EUR); state the date used. MIA converts nothing.
 
 ## Restatement and maturity
 
-Days within a table's `restatement_window` are provisional. In `hist` the current version has valid_to = 'infinity', never NULL: filter `valid_to = 'infinity'`. Flag young cohorts.
+Days within a table's `restatement_window` are provisional. In `hist` the current version has valid_to = 'infinity' (never NULL): filter on it. Flag young cohorts.
 
 ## Attribution and capabilities
 
@@ -37,11 +37,11 @@ Show weak matching, read the repo (`repo_*`) and official platform docs; MIA has
 
 ## Writes
 
-Read `live_entity_get`, respect `actions_capabilities`, then `actions_propose` with rationale and evidence queries; check its before/after values. Never call a proposal approved or applied unless MIA reports it.
+Read `live_entity_get`, respect `actions_capabilities`, then `actions_propose` with rationale and evidence queries; check before/after values. Never call a proposal approved or applied unless MIA reports it.
 
 ## Code
 
-For funnel or paywall questions, cite file and line (`repo_search`, `repo_read`).
+For funnel/paywall questions cite file and line (`repo_search`, `repo_read`).
 
 ## Limits
 

@@ -39,6 +39,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, R
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import Engine
 
+from mia.manage import bindings as shared_bindings
 from mia.panel_api.auth import require_session
 from mia.panel_api.publish import WarehousePublish, published_view, warehouse_publish
 from mia.state.part_names import PartName, PartNameStore
@@ -504,7 +505,10 @@ async def add_binding(project_id: str, body: BindingCreate, request: Request) ->
     """Mark one part of a connection (an ad account, a RevenueCat project...) as this project's."""
     store = _store(request)
     try:
-        store.bind(project_id, body.connection_id, body.selector_type, body.selector_value, method="manual")
+        # the same steps as MCP bindings_set(add) (P17.07, R-MCP)
+        shared_bindings.add_binding(
+            store, project_id, body.connection_id, body.selector_type, body.selector_value
+        )
     except ProjectModelError as exc:
         raise _refused(exc) from None
     return _detail(store, project_id, request)
@@ -520,7 +524,8 @@ async def remove_binding(
 ) -> ProjectDetail:
     """Unmark a part of a connection; 404 when the project has no such binding."""
     store = _store(request)
-    if not store.unbind(project_id, connection_id, selector_type, selector_value):
+    # the same steps as MCP bindings_set(remove) (P17.07, R-MCP)
+    if not shared_bindings.remove_binding(store, project_id, connection_id, selector_type, selector_value):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "the project has no such binding")
     return _detail(store, project_id, request)
 
