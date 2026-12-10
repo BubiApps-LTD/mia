@@ -39,6 +39,10 @@
   form request when the call declares that elicitation mode; ``requestState`` carries only the link ID,
   sealed under a key derived from the master key (``state_key``). The audit row records ``input_required``
   with the request key (the link purpose), never the link.
+- Pasted secrets (P16.12, ``mia.mcp.secret_guard``): before dispatch every string argument is scanned for
+  a connector's ``secret_pattern``, a PEM private key and MIA's own token shapes; a match refuses the call
+  (the tool never runs), audits each holding argument as ``[redacted]`` and registers the value with the
+  log redactor.
 - Audit (P3.12, ``mia.mcp.audit``): every ``tools/call``, refused or failed calls included, is written to
   ``mcp_calls`` with its token ID, argument summary, duration, row count and error. The row is written off
   the event loop after the call; a failing audit write is logged and never changes the agent's result.
@@ -86,6 +90,7 @@ from mia.mcp.read_tools import register_read_tools
 from mia.mcp.reader import Caller, ReadError, ReadService
 from mia.mcp.repo_tools import RepoToolService, register_repo_tools
 from mia.mcp.resources import register_prompts, register_resources
+from mia.mcp.secret_guard import SECRET_REFUSAL, redact_arguments
 from mia.mcp.sync_tool import SyncRequestService, register_sync_tool
 from mia.mcp.tokens import LOCAL_ENDPOINT, endpoint_url
 from mia.mcp.tools import TOOL_SCOPES
@@ -158,6 +163,11 @@ class MiaMCPServer(MCPServer):
     ) -> CallToolResult | InputRequiredResult:
         started = time.perf_counter()
         token_id = _token_id()
+        redacted = redact_arguments(arguments)
+        if redacted is not None:  # a pasted secret: refused before dispatch, audited as [redacted] (P16.12)
+            refusal = CallToolResult(content=[TextContent(type="text", text=SECRET_REFUSAL)], is_error=True)
+            await self._audit(name, redacted, token_id, started, None, SECRET_REFUSAL)
+            return refusal
         try:
             result = await super().call_tool(name, arguments, context)
         except Exception as exc:

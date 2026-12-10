@@ -757,3 +757,151 @@ def test_credential_link_keeps_the_secret_out_of_mcp(
     texts += [r.getMessage() for r in caplog.records]
     texts += list(capfd.readouterr())
     assert leaks(texts, secrets_found) == []
+
+
+# --- a secret pasted into a tool argument (P16.12, ADR-0043) -------------------------------------------
+
+
+def _fake_private_key() -> str:
+    """A PEM-shaped block around a canary body (built in pieces so no key block sits in the source)."""
+    dashes = "-" * 5
+    body = base64.b64encode(new_canary().encode() * 4).decode()
+    lines = [body[i : i + 64] for i in range(0, len(body), 64)]
+    return "\n".join([f"{dashes}BEGIN PRIVATE KEY{dashes}", *lines, f"{dashes}END PRIVATE KEY{dashes}"])
+
+
+def test_a_pasted_secret_is_refused_and_never_audited(
+    caplog: pytest.LogCaptureFixture, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A key the agent passes on in a tool argument is refused before the tool runs; the ``mcp_calls`` row
+    holds ``[redacted]`` and no log carries the value (U-08/S-01). An ordinary call is not refused."""
+    from sqlalchemy import select
+
+    from mia.mcp.secret_guard import SECRET_REFUSAL
+    from mia.mcp.tokens import TokenStore
+    from mia.state.projects import ProjectStore
+    from mia.state.schema import mcp_calls
+
+    pem = _fake_private_key()
+    app = create_app()
+    caplog.set_level(logging.DEBUG)
+    texts: list[str] = []
+    try:
+        with TestClient(app, base_url="http://127.0.0.1:8790") as client:
+            engine = app.state.state_engine
+            ProjectStore(engine).create_project("Alpha", project_id="prj-a")
+            agent = TokenStore(engine).create("agent", scopes=["read"], projects=["prj-a"]).token
+            other = TokenStore(engine).create("other", scopes=["read"], projects=["prj-a"]).token
+            pasted = [pem, other, "sk_" + new_canary()]
+
+            def call(tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
+                reply = client.post(
+                    "/mcp",
+                    json={
+                        "jsonrpc": "2.0",
+                        "id": 1,
+                        "method": "tools/call",
+                        "params": {"name": tool, "arguments": arguments},
+                    },
+                    headers={
+                        "Accept": "application/json, text/event-stream",
+                        "Authorization": f"Bearer {agent}",
+                    },
+                )
+                texts.append(reply.text)
+                assert reply.status_code == 200, reply.text
+                result: dict[str, Any] = reply.json()["result"]
+                return result
+
+            refused = [
+                call("sql_query", {"project": "prj-a", "sql": f"SELECT '{pem}' AS k"}),
+                call("sql_query", {"project": "prj-a", "sql": f"SELECT 1 -- {other}"}),
+                call("sql_query", {"project": "prj-a", "sql": f"SELECT '{pasted[2]}'", "params": [1]}),
+            ]
+            for result in refused:
+                assert result["isError"] is True, result
+                assert [c["text"] for c in result["content"]] == [SECRET_REFUSAL]
+            ordinary = call("project_overview", {"project": "prj-a"})
+            assert SECRET_REFUSAL not in json.dumps(ordinary)
+
+            with engine.connect() as conn:
+                rows = conn.execute(select(mcp_calls).order_by(mcp_calls.c.call_id)).fetchall()
+            assert [r.tool for r in rows] == ["sql_query"] * 3 + ["project_overview"]
+            for row in rows[:3]:
+                assert json.loads(row.arguments)["sql"] == "[redacted]"
+                assert json.loads(row.arguments)["project"] == "prj-a"
+                assert row.error == SECRET_REFUSAL
+            texts += [json.dumps([str(v) for v in r]) for r in rows]
+            logging.getLogger("mia.test").warning("a later log line that quotes %s", pem)
+        texts += [r.getMessage() for r in caplog.records]
+        texts += list(capfd.readouterr())
+        assert leaks(texts, pasted) == []
+    finally:
+        REDACTOR.clear()
+
+
+def test_the_secret_shapes_ignore_ordinary_arguments() -> None:
+    """The guard reads nested values and leaves ordinary SQL, names and IDs alone (no false refusal)."""
+    from mia.mcp.secret_guard import find_secrets, redact_arguments
+    from mia.vault.redact import Redactor
+
+    token = "mia_" + secrets.token_urlsafe(32)
+    nested = {"steps": [{"label": "x", "params": {"note": f"use {token}"}}], "project": "prj-a"}
+    redactor = Redactor()
+    assert redact_arguments(nested, redactor=redactor) == {"steps": "[redacted]", "project": "prj-a"}
+    assert redactor.redact(f"a {token} b") == "a [REDACTED] b"
+    for ordinary in (
+        "SELECT campaign_name FROM mia_core.fct_ad_daily_performance_by_campaign_country_and_platform",
+        "mia_client_" + secrets.token_urlsafe(18),
+        "task_" + "a" * 30,
+        "ask_me_about_the_revenue_reconciliation_view_for_last_quarter",
+        "EAA",
+        "conn-rc-a",
+    ):
+        assert find_secrets(ordinary) == [], ordinary
+    for pasted in (
+        "sk_" + secrets.token_hex(16),
+        "EAA" + secrets.token_hex(30),
+        "GOCSPX-" + secrets.token_urlsafe(21),
+        "secret_live_" + secrets.token_urlsafe(24),
+        *(p + secrets.token_urlsafe(32) for p in ("mia_at_", "mia_rt_", "mia_ac_", "mia_cs_", "mia_setup_")),
+        _fake_private_key(),
+        _fake_private_key().split("\n")[0] + "\nMIIEvQIBADAN",  # a block cut short
+    ):
+        assert find_secrets({"sql": f"SELECT '{pasted}'"}) != [], pasted[:12]
+
+
+def test_mia_secret_prefixes_match_the_token_stores() -> None:
+    from mia.mcp.secret_guard import MIA_SECRET_PREFIXES
+    from mia.mcp.tokens import TOKEN_PREFIX
+    from mia.oauth.registry import SECRET_PREFIX
+    from mia.oauth.store import ACCESS_PREFIX, CODE_PREFIX, REFRESH_PREFIX
+
+    assert {TOKEN_PREFIX, SECRET_PREFIX, ACCESS_PREFIX, CODE_PREFIX, REFRESH_PREFIX} <= set(
+        MIA_SECRET_PREFIXES
+    )
+
+
+@pytest.mark.parametrize(
+    ("pattern", "problem"),
+    [
+        ("^sk_[A-Za-z0-9]{20,}", "must not be anchored"),
+        ("sk_(", "is not a valid regular expression"),
+        ("x*", "must not match an empty string"),
+        ("", "must be a non-empty regular expression"),
+    ],
+)
+def test_a_connector_secret_pattern_is_validated(pattern: str, problem: str) -> None:
+    import copy
+
+    import yaml
+
+    from mia.connectors.base import SpecError, parse_spec
+
+    path = REPO / "backend" / "mia" / "connectors" / "revenuecat" / "connector.yaml"
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    parse_spec(copy.deepcopy(raw))  # the shipped declaration is valid
+    raw["auth"]["credential_schema"]["properties"]["secret_key"]["secret_pattern"] = pattern
+    with pytest.raises(SpecError) as caught:
+        parse_spec(raw)
+    assert any("secret_key.secret_pattern" in p and problem in p for p in caught.value.problems)

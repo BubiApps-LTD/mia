@@ -36,6 +36,7 @@ the query worker, panel-issued bearer tokens):
 
 import json
 import os
+import re
 import secrets
 import shutil
 import socket
@@ -370,6 +371,47 @@ async def test_schemas_are_valid_and_annotations_correct(site: dict[str, str]) -
     assert all(
         next(t for t in tools if t["name"] == n)["annotations"]["readOnlyHint"] for n in ACTION_READ_TOOLS
     )
+
+
+_SECRET_FIELD = re.compile(
+    r"secret|password|passphrase|private_key|api_key|apikey|access_token|refresh_token|credential|^token$"
+)
+
+
+def secret_fields(schema: Any, path: str = "") -> list[str]:
+    """Input fields that would carry a secret: a secret-like name, ``writeOnly`` or ``format: password``."""
+    found: list[str] = []
+    if isinstance(schema, dict):
+        for name, prop in (schema.get("properties") or {}).items():
+            here = f"{path}.{name}"
+            if _SECRET_FIELD.search(name.lower()) or (
+                isinstance(prop, dict) and (prop.get("writeOnly") is True or prop.get("format") == "password")
+            ):
+                found.append(here)
+            found += secret_fields(prop, here)
+        for key in ("items", "additionalProperties", "anyOf", "oneOf", "allOf", "$defs"):
+            sub = schema.get(key)
+            subs = (
+                sub.values()
+                if key == "$defs" and isinstance(sub, dict)
+                else sub
+                if isinstance(sub, list)
+                else [sub]
+            )
+            for item in subs:
+                found += secret_fields(item, path)
+    return found
+
+
+async def test_no_input_schema_has_a_secret_field(site: dict[str, str]) -> None:
+    """Secrets never pass through the LLM (P16.12, U-08/S-01): no tool asks for one in its arguments."""
+    tools = (await _lists(site, "all"))["tools"]
+    assert {
+        t["name"]: secret_fields(t["inputSchema"]) for t in tools if secret_fields(t["inputSchema"])
+    } == {}
+    probe = {"type": "object", "properties": {"opts": {"type": "object", "properties": {"api_key": {}}}}}
+    assert secret_fields(probe) == [".opts.api_key"]
+    assert secret_fields({"properties": {"value": {"type": "string", "writeOnly": True}}}) == [".value"]
 
 
 # --- 401 ---------------------------------------------------------------------------------------------------
