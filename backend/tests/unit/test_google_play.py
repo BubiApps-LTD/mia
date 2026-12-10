@@ -316,8 +316,10 @@ async def test_each_object_generation_is_one_pull_and_only_changed_content_is_do
     developer = api.developer
     assert developer is not None
     assert len(first.records) == len(developer.objects) == 7
+    # the finance families carry their parse revision (P15.21)
     assert {r.source_revision for r in first.records} == {
-        f"{name}@{str(obj.generation).zfill(20)}" for name, obj in developer.objects.items()
+        f"{name}@{str(obj.generation).zfill(20)}" + ("#p2" if name.startswith("sales/") else "")
+        for name, obj in developer.objects.items()
     }
     installs = next(r for r in first.records if r.source_revision.startswith(INSTALLS_COUNTRY))  # type: ignore[union-attr]
     assert (

@@ -19,7 +19,7 @@ pitfalls:
   columns: [fields_json]
 - text: 'source_date is the file month''s first day, not the transaction''s day: use Transaction Date (''Nov 3, 2026'').'
   columns: [source_date]
-- text: 'A fee line names no package: package_name is NULL and it reaches portfolio scope only.'
+- text: 'A fee line names no package: package_name is NULL and it reaches portfolio scope only. Every other line carries its own package cell; pulls read before P14.01 hold it NULL and are kept as superseded pulls, the re-read of each such file (P15.21) is the current pull, so read raw.google_play__earnings_reports__current to filter or group by app.'
   columns: [package_name]
 json_fields:
 - key: Description

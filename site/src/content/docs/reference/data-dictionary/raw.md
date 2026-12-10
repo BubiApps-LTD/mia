@@ -190,7 +190,7 @@ Google Play monthly earnings report archives (earnings/earnings_&lt;YYYYMM&gt;_*
 
 - Every fields_json value is text as the source wrote it: read a key with json_extract_string(fields_json, '&lt;json_path&gt;') and cast it with the type and format json_fields gives; catalog_describe with a project also lists keys seen in the newest pull that are not documented (documented: false).
 - source_date is the file month's first day, not the transaction's day: use Transaction Date ('Nov 3, 2026').
-- A fee line names no package: package_name is NULL and it reaches portfolio scope only.
+- A fee line names no package: package_name is NULL and it reaches portfolio scope only. Every other line carries its own package cell; pulls read before P14.01 hold it NULL and are kept as superseded pulls, the re-read of each such file (P15.21) is the current pull, so read raw.google_play__earnings_reports__current to filter or group by app.
 
 | Column | Type | Description | Notes |
 |---|---|---|---|
@@ -206,6 +206,7 @@ Google Play monthly sales report archives (sales/salesreport_&lt;YYYYMM&gt;.zip,
 
 **Pitfalls**
 
+- package_name is the line's own package cell. Pulls read before P14.01 hold it NULL and are kept as superseded pulls; the re-read of each such file (P15.21) is the current pull, so read raw.google_play__sales_reports__current (or store_item_ref) to filter or group by app.
 - Every fields_json value is text as the source wrote it: read a key with json_extract_string(fields_json, '&lt;json_path&gt;') and cast it with the type and format json_fields gives; catalog_describe with a project also lists keys seen in the newest pull that are not documented (documented: false).
 - source_date is the file month's first day, not the order's day: use Order Charged Date.
 - Amounts are in each line's Currency of Sale: never sum across currencies.
@@ -312,6 +313,7 @@ Google Play subscription statistics files (financial-stats/subscriptions/subscri
 
 **Pitfalls**
 
+- package_name is the line's own package cell. Pulls read before P14.01 hold it NULL and are kept as superseded pulls; the re-read of each such file (P15.21) is the current pull, so read raw.google_play__subscriptions_financial__current (or store_item_ref) to filter or group by app.
 - Every fields_json value is text as the source wrote it: read a key with json_extract_string(fields_json, '&lt;json_path&gt;') and cast it with the type and format json_fields gives; catalog_describe with a project also lists keys seen in the newest pull that are not documented (documented: false).
 - Only the keys a recorded file in the repository shows are documented; catalog_describe with a project lists the other keys of the newest pull with documented: false.
 
