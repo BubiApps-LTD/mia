@@ -41,6 +41,8 @@ PUBLIC_ROUTES: Final = frozenset(
         ("POST", "/api/auth/login"),
         # P16.11 (ADR-0043): the shell of the single-use credential page; its form and submit need a session
         ("GET", "/connect/{link_id}"),
+        # P16.22: the shell of the single-use confirm page; its request and submit need a session
+        ("GET", "/confirm/{link_id}"),
     }
 )
 

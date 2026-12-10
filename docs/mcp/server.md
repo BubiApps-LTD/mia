@@ -1,6 +1,6 @@
 # MCP server: protocol, authentication, audit
 
-> Last updated: 2026-12-10 — P16.12, P16.11, P16.09, P16.06; 2026-12-03 — P11.08, P10.08 · Source: blueprint §11.1, §11.2, §11.7 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-12-10 — P16.22, P16.12, P16.11, P16.09, P16.06; 2026-12-03 — P11.08, P10.08 · Source: blueprint §11.1, §11.2, §11.7 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Protocol and connection
 
@@ -87,7 +87,8 @@ P16.09 ([ADR-0043](../architecture/adr/0043-secret-entry-through-url-elicitation
 - **No mode declared** (or a 2025-era call): a tool error that says the client cannot open MIA's secure page and names the panel page; no link is made or shown. P16.10 replaces this with a printed link if M32 allows it.
 - **claude.ai limits:** one request per result, a link under 8 KiB, and a tool error instead of asking again with the link the human was already sent (the tool reports the outcome or makes a new link).
 - **Audit:** the `mcp_calls` row of an asking call has `error` = `input_required: <request key>` (the link purpose or `confirm`); the link never reaches the row.
-- Acceptance: `backend/tests/unit/test_mcp_elicit.py`.
+- **Irreversible jobs (P16.22):** `need_human_confirm(context, operation, summary, payload, engine=, vault=, principal=, base_url=)` is for a CLI job that loses data for good and has no panel screen (erasure, version-drop compaction). `operation` must be in `mia.manage.confirm.CONFIRMED_OPERATIONS` (name → title, CLI command, writer job; only names in it are accepted). It makes a `confirm` link bound to the operation, the token and the SHA-256 digest of the canonical request (operation, summary, payload; at most 4 KiB), seals the request in the vault under the link (`human_link.<hash>`, swept with it, so a payload such as a user key never sits in clear) and asks by `need_url` for `/confirm/<link>`. Nothing runs from the call. The retry gets `ConfirmStatus`: `pending`, `done`, `failed` (redacted, untrusted reason) or `expired`. A client without URL mode, or MIA without a public URL, gets a tool error naming the CLI command, and no link is made. The page is `mia.panel_api.confirm_page` ([panel](../panel/panel.md#single-use-confirm-page-p1622)).
+- Acceptance: `backend/tests/unit/test_mcp_elicit.py`, `backend/tests/unit/test_mcp_confirm_page.py`.
 
 ## Untrusted data
 

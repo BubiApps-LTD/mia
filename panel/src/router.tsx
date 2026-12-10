@@ -12,6 +12,7 @@ import {
 import { ActionsPage } from "@/actions/actions-page";
 import { ProposalPage } from "@/actions/proposal-page";
 import { GuardrailsPage } from "@/actions/write-settings";
+import { ConfirmPage } from "@/confirm/confirm-page";
 import { ConnectPage } from "@/connect/connect-page";
 import { ConnectionPage } from "@/connections/connection-page";
 import { ConnectionsList } from "@/connections/connections-list";
@@ -95,6 +96,16 @@ const connectRoute = createRoute({
   component: function ConnectRouteComponent() {
     const { linkId } = connectRoute.useParams();
     return <ConnectPage linkId={linkId} />;
+  },
+});
+
+// P16.22: the single-use page where the human confirms an irreversible job an agent asked for.
+const confirmRoute = createRoute({
+  getParentRoute: () => outsideRoute,
+  path: "/confirm/$linkId",
+  component: function ConfirmRouteComponent() {
+    const { linkId } = confirmRoute.useParams();
+    return <ConfirmPage linkId={linkId} />;
   },
 });
 
@@ -313,7 +324,7 @@ const oauthCallbackRoute = createRoute({
 });
 
 const routeTree = rootRoute.addChildren([
-  outsideRoute.addChildren([setupRoute, loginRoute, connectRoute]),
+  outsideRoute.addChildren([setupRoute, loginRoute, connectRoute, confirmRoute]),
   shellRoute.addChildren([
     homeRoute,
     projectRoute.addChildren([

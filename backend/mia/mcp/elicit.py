@@ -24,11 +24,18 @@ agent. A tool asks for it with one helper and returns its result in place of the
   asking again with the link the human was already sent.
 - The audit row (``mia.mcp.server``) records ``input_required`` with the request key, which is the link's
   purpose (``credential``, ``oauth`` ...) or ``confirm``; never the link (``input_required_note``).
+- ``need_human_confirm(context, operation, summary, payload, ...)`` (P16.22) is for an irreversible CLI job
+  with no panel screen (``mia.manage.confirm.CONFIRMED_OPERATIONS``): it makes a ``confirm`` link bound to
+  the operation, the token and the request digest, seals the request in the vault under the link and asks
+  by ``need_url``. Nothing runs from the call; the job runs only from the confirm page
+  (``mia.panel_api.confirm_page``). The retry with the returned ``requestState`` gets a ``ConfirmStatus``:
+  ``pending``, ``done``, ``failed`` (redacted reason) or ``expired``.
 """
 
 import hashlib
 import re
 from collections.abc import Callable, Mapping
+from datetime import UTC, datetime
 from typing import Any, Final
 
 from cryptography.hazmat.primitives.hashes import SHA256
@@ -44,13 +51,20 @@ from mcp.types import (
     InputRequiredResult,
 )
 from mcp_types.version import is_version_at_least
+from pydantic import BaseModel, Field
+from sqlalchemy import Engine
 
-from mia.state.human_links import DEFAULT_TTL
+from mia.manage.confirm import CONFIRMED_OPERATIONS, check_request, seal_request
+from mia.mcp.untrusted import escape, field_mark
+from mia.state.human_links import DEFAULT_TTL, HumanLinkStore
 from mia.state.schema import HUMAN_LINK_PURPOSES
+from mia.vault import Vault
 
 __all__ = [
     "CONFIRM",
+    "CONFIRM_PATH",
     "MAX_LINK_BYTES",
+    "ConfirmStatus",
     "MasterKeyStateCodec",
     "asked_link",
     "confirmation",
@@ -58,6 +72,7 @@ __all__ = [
     "declares_url",
     "input_required_note",
     "need_confirm",
+    "need_human_confirm",
     "need_url",
     "state_security",
 ]
@@ -68,6 +83,8 @@ MAX_LINK_BYTES: Final = 8 * 1024
 CONFIRM: Final = "confirm"
 """The request key and ``requestState`` of a form confirm."""
 _LINK_STATE: Final = "link:"
+CONFIRM_PATH: Final = "/confirm/"
+"""The single-use confirm page of an irreversible job (``mia.panel_api.confirm_page``)."""
 _STATE_KDF_INFO: Final = b"mia/mcp/request-state/v1"
 _ORIGIN = re.compile(r"^(?:https://[^/\s]+|http://(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?)/\S*$")
 _SECRET_NAME = re.compile(r"secret|password|passwd|token|api.?key|private.?key|credential|totp|otp", re.I)
@@ -172,6 +189,97 @@ def confirmation(context: Context[Any, Any]) -> ElicitResult | None:
         return None
     answer = (context.input_responses or {}).get(CONFIRM)
     return answer if isinstance(answer, ElicitResult) else None
+
+
+class ConfirmStatus(BaseModel):
+    """What the agent learns about a confirm it asked for: the outcome, never the human's answer."""
+
+    provenance: str = Field(description="Where this answer comes from (U-03).")
+    untrusted: dict[str, object] = Field(
+        default_factory=lambda: field_mark(["reason"]), description="Fields holding untrusted text (S-08)."
+    )
+    operation: str = Field(description="The operation the human was asked to confirm.")
+    outcome: str = Field(description="pending, done, failed or expired.")
+    reason: str | None = Field(description="Why the job failed (redacted, untrusted); null otherwise.")
+
+
+def _status_of(
+    links: HumanLinkStore, link_id: str, operation: str, principal: str, now: datetime
+) -> ConfirmStatus:
+    link = links.find(link_id)
+    if link is not None and (
+        link.purpose != "confirm" or link.subject != operation or link.principal != principal
+    ):
+        raise ToolError("that link was not made for this operation and token")
+    outcome = links.outcome(link_id, now=now) if link is not None else "expired"
+    if outcome not in ("pending", "done", "failed", "expired"):
+        outcome = "expired"
+    reason = links.outcome_reason(link_id) if outcome == "failed" else None
+    return ConfirmStatus(
+        provenance=(
+            "provenance: the state of MIA's single-use confirm link for this operation, read by MIA at "
+            f"{now.astimezone(UTC).strftime('%Y-%m-%dT%H:%M:%SZ')}"
+        ),
+        operation=operation,
+        outcome=outcome,
+        reason=None if reason is None else escape(reason),
+    )
+
+
+def need_human_confirm(
+    context: Context[Any, Any],
+    operation: str,
+    summary: str,
+    payload: Mapping[str, Any],
+    *,
+    engine: Engine,
+    vault: Vault,
+    principal: str,
+    base_url: str | None,
+    project_id: str | None = None,
+    now: datetime | None = None,
+) -> InputRequiredResult | ConfirmStatus:
+    """Ask the human to confirm an irreversible job on MIA's single-use page; nothing runs from the call.
+
+    ``operation`` must be in ``CONFIRMED_OPERATIONS``; ``summary`` and ``payload`` are what the page shows
+    (marked as written by the agent, S-08) and what the job gets. On the retry this returns the link's
+    ``ConfirmStatus``. A client without URL mode, or MIA without a public URL, gets a tool error naming the
+    CLI command and no link is made."""
+    at = datetime.now(UTC) if now is None else now
+    links = HumanLinkStore(engine)
+    asked = asked_link(context)
+    if asked is not None:
+        return _status_of(links, asked, operation, principal, at)
+    digest = check_request(operation, summary, payload)
+    job = CONFIRMED_OPERATIONS[operation]
+    if not declares_url(context):
+        raise ToolError(
+            "This client cannot open MIA's secure page: it declares no URL elicitation. Ask the human to "
+            f"run `{job.cli}` on the MIA server instead."
+        )
+    if base_url is None:
+        raise ToolError(
+            "MIA has no public HTTPS URL yet, so it cannot build the confirm page link; ask the human to set "
+            f"it in Settings, or to run `{job.cli}` on the MIA server."
+        )
+    link = links.create(
+        "confirm",
+        principal=principal,
+        subject=operation,
+        payload_digest=digest,
+        project_id=project_id,
+        now=at,
+    )
+    seal_request(vault, link.link_hash, operation, summary, payload)
+    return need_url(
+        context,
+        f"{base_url.rstrip('/')}{CONFIRM_PATH}{link.link_id}",
+        f"Open MIA's page to confirm: {job.title}. You sign in to MIA there and enter your password or "
+        "code again; nothing runs until you confirm. The link works once, for 15 minutes.",
+        link_id=link.link_id,
+        purpose="confirm",
+        panel_page=CONFIRM_PATH,
+    )
 
 
 def input_required_note(result: InputRequiredResult) -> str:

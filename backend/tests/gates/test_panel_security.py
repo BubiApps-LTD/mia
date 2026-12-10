@@ -178,12 +178,12 @@ def test_session_cookie_is_secure_at_the_public_url(clock: Clock) -> None:
 
 
 def _panel_routes(client: TestClient) -> list[tuple[str, str]]:
-    """Every (method, path) under /api, and the credential page shell (P16.11), from FastAPI's route walk."""
+    """Every (method, path) under /api, and the credential (P16.11) and confirm (P16.22) page shells."""
     document = get_openapi(title="probe", version="0", routes=client.app.routes)  # type: ignore[attr-defined]
     return sorted(
         (method.upper(), path)
         for path, operations in document["paths"].items()
-        if path.startswith(("/api/", "/connect/"))
+        if path.startswith(("/api/", "/connect/", "/confirm/"))
         for method in operations
     )
 

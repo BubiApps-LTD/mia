@@ -1481,6 +1481,121 @@
         "title": "ColumnInfo",
         "type": "object"
       },
+      "ConfirmForm": {
+        "additionalProperties": false,
+        "description": "What the human decides on. ``summary`` and ``payload`` come from the agent's arguments (S-08).",
+        "properties": {
+          "digest": {
+            "title": "Digest",
+            "type": "string"
+          },
+          "expires_at": {
+            "title": "Expires At",
+            "type": "string"
+          },
+          "operation": {
+            "title": "Operation",
+            "type": "string"
+          },
+          "payload": {
+            "additionalProperties": true,
+            "title": "Payload",
+            "type": "object"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "untrusted": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Untrusted",
+            "type": "array"
+          }
+        },
+        "required": [
+          "operation",
+          "title",
+          "summary",
+          "payload",
+          "untrusted",
+          "digest",
+          "expires_at"
+        ],
+        "title": "ConfirmForm",
+        "type": "object"
+      },
+      "ConfirmOutcome": {
+        "additionalProperties": false,
+        "properties": {
+          "outcome": {
+            "title": "Outcome",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "outcome",
+          "reason"
+        ],
+        "title": "ConfirmOutcome",
+        "type": "object"
+      },
+      "ConfirmSubmit": {
+        "additionalProperties": false,
+        "properties": {
+          "digest": {
+            "maxLength": 64,
+            "minLength": 64,
+            "title": "Digest",
+            "type": "string"
+          },
+          "password": {
+            "anyOf": [
+              {
+                "maxLength": 1024,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password"
+          },
+          "totp_code": {
+            "anyOf": [
+              {
+                "maxLength": 16,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Totp Code"
+          }
+        },
+        "required": [
+          "digest"
+        ],
+        "title": "ConfirmSubmit",
+        "type": "object"
+      },
       "ConnectForm": {
         "additionalProperties": false,
         "description": "What the page shows before the key is typed: never a saved value (U-08).",
@@ -7652,6 +7767,108 @@
         "tags": [
           "panel",
           "auth"
+        ]
+      }
+    },
+    "/api/confirm/{link_id}": {
+      "get": {
+        "description": "The operation and what the agent asked for; the link is checked, not used up.",
+        "operationId": "getConfirmForm",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "link_id",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 16,
+              "pattern": "^[A-Za-z0-9_-]+$",
+              "title": "Link Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfirmForm"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Confirm Form",
+        "tags": [
+          "panel",
+          "confirm"
+        ]
+      },
+      "post": {
+        "description": "Run the job once after the re-authentication; the outcome is kept for the agent's retry.",
+        "operationId": "submitConfirmForm",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "link_id",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 16,
+              "pattern": "^[A-Za-z0-9_-]+$",
+              "title": "Link Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmSubmit"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfirmOutcome"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Confirm Submit",
+        "tags": [
+          "panel",
+          "confirm"
         ]
       }
     },

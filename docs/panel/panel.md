@@ -1,6 +1,6 @@
 # Panel
 
-> Last updated: 2026-12-10 — P16.13 (wizard over MCP), P16.11 (single-use credential page), P16.06; 2026-12-09 — P15.06 · Source: blueprint §14.1, §14.2, §14.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-12-10 — P16.22 (single-use confirm page), P16.13 (wizard over MCP), P16.11 (single-use credential page), P16.06; 2026-12-09 — P15.06 · Source: blueprint §14.1, §14.2, §14.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Principles
 
@@ -160,6 +160,15 @@ An agent's `connection_credential_link` ([tools](../mcp/tools.md#connection_cred
 - **Submit:** `POST /api/connect/{link_id}` (session and `X-CSRF-Token`) validates the values first (a 422 keeps the link), then uses the link up (compare-and-set), saves with `mia.manage.connections.replace_credential` (the code of `PUT /api/connections/{id}/credential`) and runs the connection test (`run_connection_test`, P16.04). The outcome (`saved_and_tested`, or `saved_test_failed` with the redacted reason and the fix link) is shown and kept on the link for the agent's retry.
 - Every answer carries `Cache-Control: no-store` and `Referrer-Policy: no-referrer`. An unknown, used, expired or unbound link is one 404 ("ask your agent for a new one").
 - Tests: `backend/tests/gates/test_secrets.py::test_credential_link_keeps_the_secret_out_of_mcp`, `backend/tests/gates/test_panel_security.py`, `panel/src/connect/connect-page.test.tsx`.
+
+### Single-use confirm page (P16.22)
+
+An irreversible CLI job with no panel screen (erasure, version-drop compaction) that an agent asks for through `need_human_confirm` ([server](../mcp/server.md#asking-the-human)) runs only after the human confirms on `/confirm/<link>`. Code: `backend/mia/panel_api/confirm_page.py`, `backend/mia/manage/confirm.py`, `panel/src/confirm/confirm-page.tsx`.
+
+- **Shell:** `GET /confirm/{link_id}` is public (`PUBLIC_ROUTES`, covered by `panel:security`) and returns the SPA's `index.html`; it carries nothing of the link. The SPA route `/confirm/$linkId` (outside the shell like login) signs the human in first.
+- **Request:** `GET /api/confirm/{link_id}` (session) checks that the link is an unused, unexpired `confirm` link of an operation in `CONFIRMED_OPERATIONS` and that the sealed request still matches its digest (else 409). It returns the operation's title (written by MIA), the summary and payload (written from the agent's arguments, listed in `untrusted` and shown under "Written by your agent"), the digest and the expiry. The link is not used up.
+- **Submit:** `POST /api/confirm/{link_id}` (session and `X-CSRF-Token`) takes the digest the human saw and the password (or a TOTP code when TOTP is on). A changed request (409) or a missing or wrong re-authentication (403) runs nothing and keeps the link. Then the link is used up, the job runs once in the writer and the page shows `done` or `failed` with the redacted reason; the agent's retry learns the same outcome.
+- An unknown, used or expired link is one 404 ("ask your agent for a new one"). Tests: `backend/tests/unit/test_mcp_confirm_page.py`, `panel/src/confirm/confirm-page.test.tsx`.
 
 ## Source cards
 

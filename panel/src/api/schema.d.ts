@@ -505,6 +505,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/confirm/{link_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Confirm Form
+         * @description The operation and what the agent asked for; the link is checked, not used up.
+         */
+        get: operations["getConfirmForm"];
+        put?: never;
+        /**
+         * Confirm Submit
+         * @description Run the job once after the re-authentication; the outcome is kept for the agent's retry.
+         */
+        post: operations["submitConfirmForm"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/connect/{link_id}": {
         parameters: {
             query?: never;
@@ -2218,6 +2242,44 @@ export interface components {
             unit: string | null;
             /** Vendor Computed */
             vendor_computed: boolean | null;
+        };
+        /**
+         * ConfirmForm
+         * @description What the human decides on. ``summary`` and ``payload`` come from the agent's arguments (S-08).
+         */
+        ConfirmForm: {
+            /** Digest */
+            digest: string;
+            /** Expires At */
+            expires_at: string;
+            /** Operation */
+            operation: string;
+            /** Payload */
+            payload: {
+                [key: string]: unknown;
+            };
+            /** Summary */
+            summary: string;
+            /** Title */
+            title: string;
+            /** Untrusted */
+            untrusted: string[];
+        };
+        /** ConfirmOutcome */
+        ConfirmOutcome: {
+            /** Outcome */
+            outcome: string;
+            /** Reason */
+            reason: string | null;
+        };
+        /** ConfirmSubmit */
+        ConfirmSubmit: {
+            /** Digest */
+            digest: string;
+            /** Password */
+            password?: string | null;
+            /** Totp Code */
+            totp_code?: string | null;
         };
         /**
          * ConnectForm
@@ -4596,6 +4658,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TotpEnrollmentInfo"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getConfirmForm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                link_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfirmForm"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    submitConfirmForm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                link_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfirmSubmit"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfirmOutcome"];
                 };
             };
             /** @description Validation Error */

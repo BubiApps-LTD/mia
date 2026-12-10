@@ -17,6 +17,7 @@ from mia.panel_api import (
     actions,
     agents,
     auth,
+    confirm_page,
     connect_page,
     connections,
     data,
@@ -84,6 +85,8 @@ router.include_router(actions.router)
 router.include_router(write_credentials.router)
 # P16.11 (ADR-0043): the single-use credential page an agent's connection_credential_link opens.
 router.include_router(connect_page.router)
+# P16.22: the single-use page where the human confirms an irreversible job an agent asked for.
+router.include_router(confirm_page.router)
 
 
 async def validation_error(request: Request, exc: Exception) -> JSONResponse:

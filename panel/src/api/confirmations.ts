@@ -52,6 +52,8 @@ export const CONFIRMATIONS: Readonly<Record<string, string | null>> = {
   "POST /api/oauth/complete": null,
   // P16.11: the single-use credential page shows the saved-and-tested outcome itself
   "POST /api/connect/{link_id}": null,
+  // P16.22: the single-use confirm page shows the job outcome itself
+  "POST /api/confirm/{link_id}": null,
   "POST /api/auth/password": "Password changed",
   "POST /api/auth/totp/enable": "Two-factor sign-in turned on",
   "POST /api/auth/totp/disable": "Two-factor sign-in turned off",
