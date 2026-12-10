@@ -23,6 +23,13 @@ a Google Play link the package name; the link is parsed, never fetched (U-05). A
 of one project (U-09); an app picked through a connection binds that connection's ``store_app`` part, the
 binding follows a key change and goes with the app.
 
+``cv_schemas``, ``add_cv_schema`` and ``remove_cv_schema`` are the bodies of the Project SKAN tab's
+``GET`` and ``POST /api/projects/{id}/cv-schemas`` (``listCvSchemas``, ``addCvSchema``) and ``DELETE
+/api/projects/{id}/cv-schemas/{schema_id}`` (``removeCvSchema``), shared with the MCP tools
+``cv_schemas_list``, ``cv_schema_add`` and ``cv_schema_remove`` (P17.16). A version holds from
+``valid_from`` (00:00 UTC) until the app's next version; the meanings are stored as given and MIA computes
+nothing from them (U-01); they are untrusted text (S-08).
+
 ``project_bindings`` and ``usable_connections`` are the Overview's bindings (with selector, method and the
 name the source reported at the last discovery) and the connections the project may use (account-level ones
 and its own project-level ones, never a credential, U-08); ``GET /api/projects/{id}`` and MCP
@@ -33,6 +40,7 @@ import logging
 import re
 from collections.abc import Collection, Iterable
 from dataclasses import dataclass
+from datetime import UTC, date, datetime, time
 from pathlib import Path
 from typing import Final, Literal
 from urllib.parse import parse_qsl, urlsplit
@@ -42,7 +50,13 @@ from sqlalchemy import Engine
 from mia.state.part_names import PartNameStore
 from mia.state.project_deletion import DeletedProject, NamedAccounts
 from mia.state.project_deletion import delete_project as delete_project_rows
-from mia.state.projects import ProjectModelError, ProjectNotFoundError, ProjectSnapshot, ProjectStore
+from mia.state.projects import (
+    CvEntry,
+    ProjectModelError,
+    ProjectNotFoundError,
+    ProjectSnapshot,
+    ProjectStore,
+)
 from mia.warehouse.publisher import Publisher
 
 __all__ = [
@@ -50,16 +64,20 @@ __all__ = [
     "DESCRIPTION_MAX",
     "NAME_MAX",
     "BoundPart",
+    "CvSchemaVersion",
     "StoreLink",
     "UsableConnection",
     "add_app",
+    "add_cv_schema",
     "create_project",
+    "cv_schemas",
     "delete_project",
     "link_update",
     "parse_store_link",
     "project_bindings",
     "refresh_after_delete",
     "remove_app",
+    "remove_cv_schema",
     "update_app",
     "update_project",
     "usable_connections",
@@ -105,6 +123,21 @@ class UsableConnection:
     level: str
     display_name: str
     status: str
+
+
+@dataclass(frozen=True)
+class CvSchemaVersion:
+    """One conversion value schema version of an iOS app, with the start of the app's next version."""
+
+    schema_id: str
+    app_id: str
+    valid_from: datetime
+    valid_to: datetime | None
+    """The start of the app's next version; ``None`` while this one is current."""
+    note: str | None
+    entries: tuple[CvEntry, ...]
+    """Meanings in the owner's words (untrusted text, S-08)."""
+    created_at: datetime
 
 
 @dataclass(frozen=True)
@@ -248,6 +281,54 @@ def link_update(snapshot: ProjectSnapshot, project_id: str, app_id: str, store_l
 def remove_app(store: ProjectStore, project_id: str, app_id: str) -> None:
     """Remove the app with its schemas; the ``store_app`` binding it created through a connection goes."""
     store.remove_app(project_id, app_id)
+
+
+def cv_schemas(snapshot: ProjectSnapshot, project_id: str) -> list[CvSchemaVersion]:
+    """The project's schema versions in the store's order; each ends where its app's next version starts."""
+    mine = [v for v in snapshot.cv_schemas if v.project_id == project_id]
+
+    def next_start(app_id: str, start: datetime) -> datetime | None:
+        later = [w.valid_from for w in mine if w.app_id == app_id and w.valid_from > start]
+        return min(later) if later else None
+
+    return [
+        CvSchemaVersion(
+            schema_id=v.schema_id,
+            app_id=v.app_id,
+            valid_from=v.valid_from,
+            valid_to=next_start(v.app_id, v.valid_from),
+            note=v.note,
+            entries=v.entries,
+            created_at=v.created_at,
+        )
+        for v in mine
+    ]
+
+
+def add_cv_schema(
+    store: ProjectStore,
+    project_id: str,
+    app_id: str,
+    *,
+    valid_from: date,
+    entries: Iterable[CvEntry],
+    note: str | None = None,
+) -> str:
+    """Enter a schema version of an iOS app from ``valid_from`` (00:00 UTC); returns its ID. Raises
+    ``ProjectModelError`` with the panel's text (an unknown app, a non-iOS app, a start already taken)."""
+    return store.add_cv_schema(
+        project_id,
+        app_id,
+        valid_from=datetime.combine(valid_from, time(0), tzinfo=UTC),
+        entries=entries,
+        note=note,
+    )
+
+
+def remove_cv_schema(store: ProjectStore, project_id: str, schema_id: str) -> None:
+    """Remove an entered version (the previous one then holds until the next); ``ProjectNotFoundError`` when
+    the project has no such version."""
+    store.remove_cv_schema(project_id, schema_id)
 
 
 def _check_limits(name: str | None, aliases: Collection[str] | None, description: str | None) -> None:

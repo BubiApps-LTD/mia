@@ -185,6 +185,9 @@ async def test_the_ten_read_tools_are_listed_with_schemas_and_read_only_hints(si
             "project_repo_remove",
             "repo_read_deny_get",
             "repo_read_deny_set",
+            "cv_schemas_list",
+            "cv_schema_add",
+            "cv_schema_remove",
         ]
     )
     assert forbidden_tool_names(names) == []
@@ -218,6 +221,8 @@ async def test_the_ten_read_tools_are_listed_with_schemas_and_read_only_hints(si
             "project_repo_update",
             "project_repo_remove",
             "repo_read_deny_set",  # P17.15
+            "cv_schema_add",  # P17.16
+            "cv_schema_remove",  # P17.16
         )
         assert t.annotations.read_only_hint is (not writes_state), t.name
         # P17.09: disconnect and "Disable writes" delete saved keys; P17.12: project_delete
@@ -227,6 +232,7 @@ async def test_the_ten_read_tools_are_listed_with_schemas_and_read_only_hints(si
             "project_delete",
             "app_remove",  # P17.13
             "project_repo_remove",  # P17.14
+            "cv_schema_remove",  # P17.16
         )
         assert t.annotations.destructive_hint is destructive, t.name
         assert t.description, t.name
@@ -254,6 +260,9 @@ async def test_the_ten_read_tools_are_listed_with_schemas_and_read_only_hints(si
             "project_repo_add",
             "project_repo_update",
             "project_repo_remove",
+            "cv_schemas_list",
+            "cv_schema_add",
+            "cv_schema_remove",
         ):
             assert "project" in t.input_schema.get("required", []), t.name
     schema = next(t for t in tools if t.name == "sql_query").output_schema

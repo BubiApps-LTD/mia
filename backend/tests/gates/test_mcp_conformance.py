@@ -176,6 +176,11 @@ REPO_REMOVE_TOOLS = ("project_repo_remove",)
 # read-only (READ_HINTS), the set only adds patterns to MIA's own setting (SETTINGS_HINTS)
 READ_DENY_GET_TOOLS = ("repo_read_deny_get",)
 READ_DENY_SET_TOOLS = ("repo_read_deny_set",)
+# P17.16: the SKAN tab; cv_schemas_list is read-only (READ_HINTS), cv_schema_add adds a version each call
+# (LINK_HINTS), cv_schema_remove removes one (REDUCE_HINTS). MIA's own record: no source is called.
+CV_SCHEMA_READ_TOOLS = ("cv_schemas_list",)
+CV_SCHEMA_ADD_TOOLS = ("cv_schema_add",)
+CV_SCHEMA_REMOVE_TOOLS = ("cv_schema_remove",)
 REPO_TOOLS = ("repo_list", "repo_tree", "repo_search", "repo_read", "repo_log")  # P8.03, read-only
 SYNC_HINTS = {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": True}
 ACTION_HINTS = {
@@ -439,6 +444,9 @@ async def test_lists_are_deterministic_and_name_ordered(site: dict[str, str]) ->
             *REPO_REMOVE_TOOLS,
             *READ_DENY_GET_TOOLS,
             *READ_DENY_SET_TOOLS,
+            *CV_SCHEMA_READ_TOOLS,
+            *CV_SCHEMA_ADD_TOOLS,
+            *CV_SCHEMA_REMOVE_TOOLS,
         ]
     )
     assert {r["uri"] for r in first["resources"]} == {
@@ -492,6 +500,7 @@ async def test_schemas_are_valid_and_annotations_correct(site: dict[str, str]) -
             or name in CREATE_TOOLS
             or name in PROJECT_CREATE_TOOLS
             or name in APP_ADD_TOOLS
+            or name in CV_SCHEMA_ADD_TOOLS
             else SETTINGS_HINTS
             if name in SETTINGS_TOOLS
             or name in BINDING_TOOLS
@@ -500,7 +509,10 @@ async def test_schemas_are_valid_and_annotations_correct(site: dict[str, str]) -
             or name in REPO_EDIT_TOOLS
             or name in READ_DENY_SET_TOOLS
             else REDUCE_HINTS
-            if name in REDUCE_TOOLS or name in APP_REMOVE_TOOLS or name in REPO_REMOVE_TOOLS
+            if name in REDUCE_TOOLS
+            or name in APP_REMOVE_TOOLS
+            or name in REPO_REMOVE_TOOLS
+            or name in CV_SCHEMA_REMOVE_TOOLS
             else SETUP_HINTS[name]
             if name in SETUP_TOOLS
             else ACTION_HINTS.get(name, READ_HINTS)

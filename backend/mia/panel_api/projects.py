@@ -30,7 +30,7 @@ project-level connection of another project cannot be bound, and a store key bel
 """
 
 import logging
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -45,7 +45,6 @@ from mia.panel_api.publish import WarehousePublish, published_view, warehouse_pu
 from mia.state.projects import (
     App,
     CvEntry,
-    CvSchema,
     Project,
     ProjectConflictError,
     ProjectModelError,
@@ -294,18 +293,13 @@ def _schemas(store: ProjectStore, project_id: str) -> list[CvSchemaInfo]:
     snapshot = store.snapshot()
     if snapshot.project(project_id) is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"project {project_id} does not exist")
-    mine = [v for v in snapshot.cv_schemas if v.project_id == project_id]
-
-    def next_start(v: CvSchema) -> str | None:
-        later = [w.valid_from for w in mine if w.app_id == v.app_id and w.valid_from > v.valid_from]
-        return _iso(min(later)) if later else None
-
+    # the same rows as MCP cv_schemas_list (P17.16, R-MCP)
     return [
         CvSchemaInfo(
             schema_id=v.schema_id,
             app_id=v.app_id,
             valid_from=_iso(v.valid_from),
-            valid_to=next_start(v),
+            valid_to=None if v.valid_to is None else _iso(v.valid_to),
             note=v.note,
             entries=[
                 CvEntryBody(
@@ -318,7 +312,7 @@ def _schemas(store: ProjectStore, project_id: str) -> list[CvSchemaInfo]:
             ],
             created_at=_iso(v.created_at),
         )
-        for v in mine
+        for v in shared_projects.cv_schemas(snapshot, project_id)
     ]
 
 
@@ -516,10 +510,12 @@ async def add_cv_schema(project_id: str, body: CvSchemaCreate, request: Request)
     """Enter a schema version of an iOS app: from ``valid_from`` (00:00 UTC) until its next version."""
     store = _store(request)
     try:
-        store.add_cv_schema(
+        # the same steps as MCP cv_schema_add (P17.16, R-MCP)
+        shared_projects.add_cv_schema(
+            store,
             project_id,
             body.app_id,
-            valid_from=datetime.combine(body.valid_from, time(0), tzinfo=UTC),
+            valid_from=body.valid_from,
             entries=[
                 CvEntry(e.postback_window, e.fine_value, e.coarse_value, e.meaning) for e in body.entries
             ],
@@ -535,7 +531,8 @@ async def remove_cv_schema(project_id: str, schema_id: str, request: Request) ->
     """Remove an entered schema version (the previous version then holds until the next one)."""
     store = _store(request)
     try:
-        store.remove_cv_schema(project_id, schema_id)
+        # the same steps as MCP cv_schema_remove (P17.16, R-MCP)
+        shared_projects.remove_cv_schema(store, project_id, schema_id)
     except ProjectModelError as exc:
         raise _refused(exc) from None
     return _schemas(store, project_id)
