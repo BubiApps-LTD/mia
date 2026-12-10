@@ -62,6 +62,7 @@ from mia.app import create_app
 from mia.demo.generator import write_demo
 from mia.mcp.action_tools import ACTIONS_TOOLS
 from mia.mcp.action_tools import READ_TOOLS as ACTION_READ_TOOLS
+from mia.mcp.guide import SETUP_GUIDE_URI, SETUP_PROMPTS, TOOLS_GUIDE_URI
 from mia.mcp.read_tools import READ_TOOLS
 from mia.mcp.resources import CATALOG_URI, CAVEATS_URI, PROMPTS
 from mia.mcp.server import MCP_PATH
@@ -358,8 +359,13 @@ async def test_lists_are_deterministic_and_name_ordered(site: dict[str, str]) ->
             *SETUP_TOOLS,
         ]
     )
-    assert [p["name"] for p in first["prompts"]] == sorted(PROMPTS)
-    assert {r["uri"] for r in first["resources"]} == {CATALOG_URI, CAVEATS_URI}
+    assert {r["uri"] for r in first["resources"]} == {
+        CATALOG_URI,
+        CAVEATS_URI,
+        SETUP_GUIDE_URI,
+        TOOLS_GUIDE_URI,
+    }
+    assert [p["name"] for p in first["prompts"]] == sorted([*PROMPTS, *SETUP_PROMPTS])
 
 
 async def test_schemas_are_valid_and_annotations_correct(site: dict[str, str]) -> None:
@@ -512,7 +518,14 @@ async def test_every_result_starts_with_provenance_and_matches_its_schema(site: 
             assert json.loads(text) == data, name
     http, client = _client(site, "puzzle")
     async with http, client:
-        for uri in (CATALOG_URI, CAVEATS_URI, f"mia://projects/{PUZZLE}"):
+        for uri in (
+            CATALOG_URI,
+            CAVEATS_URI,
+            f"mia://projects/{PUZZLE}",
+            SETUP_GUIDE_URI,
+            TOOLS_GUIDE_URI,
+            "mia://guide/source/revenuecat",
+        ):
             contents = (await client.read_resource(uri)).contents
             assert contents, uri
             for c in contents:
@@ -708,7 +721,14 @@ async def test_source_text_in_json_tools_is_marked(site: dict[str, str]) -> None
 async def test_resources_carry_no_raw_payload(site: dict[str, str]) -> None:
     http, client = _client(site, "puzzle")
     async with http, client:
-        for uri in (CATALOG_URI, CAVEATS_URI, f"mia://projects/{PUZZLE}"):
+        for uri in (
+            CATALOG_URI,
+            CAVEATS_URI,
+            f"mia://projects/{PUZZLE}",
+            SETUP_GUIDE_URI,
+            TOOLS_GUIDE_URI,
+            "mia://guide/source/revenuecat",
+        ):
             texts = []
             for c in (await client.read_resource(uri)).contents:
                 assert isinstance(c, TextResourceContents)

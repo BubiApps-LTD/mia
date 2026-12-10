@@ -8050,7 +8050,9 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
 |---|---|---|
 | `adset_triage` | Method for reviewing a project's ad sets, their history and caveats before any proposal. | `project` (optional) |
 | `attribution_health` | Method for checking how installs, users and revenue link across sources, and how to fix setup. | `project` (optional) |
+| `connect_source` | Method for connecting one source: read its guide page, send the human to MIA's key page, test. | `source` (optional), `project` (optional) |
 | `country_expansion` | Method for a per-country view of store, revenue and ad data with their caveats. | `project` (optional) |
+| `first_question` | Method for a first factual question about a project once data has synced. | `project` (optional) |
 | `funnel_investigation` | Method for finding where users leave an in-app flow, using events, revenue and the app's code. | `project` (optional) |
 | `growth_review` | Method for a factual review of installs, revenue and paid acquisition over a period. | `project` (optional) |
 | `keyword_opportunities` | Method for reviewing search keywords and search terms, their history and caveats. | `project` (optional) |
@@ -8061,4 +8063,7 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
 |---|---|
 | `mia://catalog` | Catalog summary: every table by layer with grain, sources and freshness (Markdown). |
 | `mia://caveats` | Every documented caveat of the catalog, per table (Markdown). |
+| `mia://guide/setup` | How to set MIA up: the current wizard step and which tool or MIA page does each step. |
+| `mia://guide/tools` | Every live MCP tool with its scope, project rule and one-line purpose (Markdown). |
+| `mia://guide/source/{source_id}` | How to connect one source: credential fields, where to get them, streams, writes. |
 | `mia://projects/{project_id}` | One project's card: apps, IDs, bound sources, campaigns and repos (Markdown). |

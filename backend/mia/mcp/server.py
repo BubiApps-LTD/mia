@@ -35,6 +35,10 @@
   the tool's scope (``mia.mcp.tools.TOOL_SCOPES``); ``mia.oauth.server.protect_mcp`` adds
   ``resource_metadata`` when OAuth is on. A call without the headers (2025 era) is not classified from its
   body: the tool's own ``Caller.require`` answers with the same text as a tool error.
+- The guide resources ``mia://guide/setup``, ``mia://guide/tools``, ``mia://guide/source/{source_id}`` and
+  the setup prompts ``connect_source`` and ``first_question`` (P16.16, ``mia.mcp.guide``) are always
+  registered; their text is generated from the live tool registry, ``TOOL_SCOPES``, the setup wizard and
+  each ``connector.yaml`` when read.
 - ``setup_status`` and ``setup_step`` (P16.13, ``mia.mcp.setup_tools``) are registered when a
   ``SetupToolService`` is given; ``mia.app.create_app`` always gives one. They run the wizard's shared steps
   (``mia.manage.setup``).
@@ -89,6 +93,7 @@ from mia.mcp.audit import AuditLog
 from mia.mcp.connection_tools import ConnectionToolService, register_connection_tools
 from mia.mcp.elicit import input_required_note, state_security
 from mia.mcp.ga4_tool import Ga4QueryService, register_ga4_tool
+from mia.mcp.guide import register_guide
 from mia.mcp.read_tools import register_read_tools
 from mia.mcp.reader import Caller, ReadError, ReadService
 from mia.mcp.repo_tools import RepoToolService, register_repo_tools
@@ -252,6 +257,7 @@ def build_server(
     )
     server.audit = audit
     register_prompts(server)
+    register_guide(server, setup)  # P16.16: with or without a ReadService, scope read
     if reader is not None:
         register_read_tools(server, reader)
         register_resources(server, reader)

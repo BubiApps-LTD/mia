@@ -1,6 +1,6 @@
 # MCP server instructions, prompts and resources
 
-> Last updated: 2026-12-09 — P15.11 (revenue coverage from scan_coverage); 2026-12-09 — P9.18 (live_entity_get built); 2026-12-09 — P14 review r1 (partial REST revenue); 2026-12-08 — P14.23 (real names only, revenue path); 2026-12-07 — P14.07 (unbuilt tables, restatement window); 2026-11-27 — P11.46 · Source: blueprint §11.3, §11.6 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-12-10 — P16.16 (guide resources, setup prompts); 2026-12-09 — P15.11 (revenue coverage from scan_coverage); 2026-12-09 — P9.18 (live_entity_get built); 2026-12-09 — P14 review r1 (partial REST revenue); 2026-12-08 — P14.23 (real names only, revenue path); 2026-12-07 — P14.07 (unbuilt tables, restatement window); 2026-11-27 — P11.46 · Source: blueprint §11.3, §11.6 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Server instructions (`instructions`)
 
@@ -27,6 +27,15 @@ The instruction text contains no rule tables, no threshold values and no fixed d
   - `mia://catalog` (catalog summary, Markdown)
   - `mia://caveats` (all source caveats)
   - `mia://projects/{project_id}` (project card: apps, IDs, bound sources, repos)
+  - `mia://guide/setup`, `mia://guide/tools`, `mia://guide/source/{source_id}` (agent guide, generated from the code; P16.16)
 - **Prompts (optional starter templates; D-11):** `growth_review`, `adset_triage`, `funnel_investigation`, `country_expansion`, `keyword_opportunities`, `attribution_health`. Each prompt gives the agent a **method**: which tables to look at, which warnings to check, when to do code review, reading the live state before creating a proposal. **They contain no formulas, thresholds or ready-made decisions** ([§3.3](../product/philosophy.md)). `instructions:lint` checks these too.
 
 **As built (P3.08):** `mia.mcp.resources` registers the three resources as Markdown (`text/markdown`), each starting with its provenance line (U-03) and requiring the token's `read` scope. `mia://catalog` renders `catalog_list` grouped by layer; `mia://caveats` lists the catalog pitfalls of every table; `mia://projects/{project_id}` renders `project_overview` and follows U-09 (a restricted token reads only its own projects; `portfolio` is refused). The six prompts are packaged text files `mia/mcp/prompts/<name>.md` with one optional `project` argument; the rendered user message names the project or asks the agent to resolve it first. `prompts/list`, `resources/list` and `resources/templates/list` are ordered by name. Acceptance: `backend/tests/unit/test_mcp_resources.py`.
+
+**As built (P16.16, agent guide):** `mia.mcp.guide` registers three more Markdown resources, outside the reader block of `build_server` (always present), each with its provenance line first (U-03) and the `read` scope. Their text is generated when read, so it cannot drift from the code:
+
+- `mia://guide/setup`: the setup wizard's steps from `setup_status` (`mia.mcp.setup_tools`, over `setup_progress`): the current step, what is missing, and the tool (`setup_step`) or MIA page (only the human: password, key backup) that does each step, plus the "Finish setting up" list and how to connect sources. A token restricted to projects gets the step map without the installation's state (setup is installation-wide, U-09).
+- `mia://guide/source/{source_id}`: one page per shipped `connector.yaml`: credential field names with their titles and descriptions (never a value or pattern, U-08), where to get them (the manifest's steps, which name the permissions), the vendor guide links (marked untrusted, S-08), each stream's schedule, restatement and caveats, the D-13 write split (read only, or Enable writes plus the action catalog's types and constraints for the four ad platforms) and the egress domains. Every manifest text is escaped onto one line. An unknown source is refused.
+- `mia://guide/tools`: every tool registered on this server at read time with its scope (`TOOL_SCOPES`), whether it takes `project`, and the first sentence of its description; then each scope with its tools. A newly registered tool appears without a docs edit.
+
+The setup prompts `connect_source` (optional `source` and `project`) and `first_question` (optional `project`) are packaged under `mia/mcp/prompts/` like the six D-11 prompts and kept method-only by `instructions:lint`. Acceptance: `backend/tests/unit/test_mcp_guide.py`.
