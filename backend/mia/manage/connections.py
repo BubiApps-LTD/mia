@@ -23,6 +23,12 @@ freshness floor (ADR-0038). Every refusal is a ``SettingsRefusedError`` whose te
 ``retry_stream_history`` is the body of ``POST /api/connections/{id}/streams/{stream}/retry-history``
 (``retryConnectionStreamHistory``, "Retry failed parts"), shared with the MCP tool ``stream_history_retry``
 (P17.06): the feed's failed backfill and gap-fill windows go back to MIA's own queue (no source write).
+
+``disconnect_connection`` and ``disable_writes`` are the bodies of ``DELETE /api/connections/{id}``
+(``disconnectConnection``, "Disconnect") and ``DELETE /api/connections/{id}/writes``
+(``disableConnectionWrites``), shared with the MCP tools ``connection_disconnect`` and
+``connection_writes_disable`` (P17.09). Both only reduce what can happen: credentials leave the vault, synced
+data stays (U-04). The write record is deleted through ``mia.manage.write_credentials`` (D-13).
 """
 
 import asyncio
@@ -35,15 +41,19 @@ from typing import Literal
 
 from sqlalchemy import Engine
 
+from mia.actions.catalog import PLATFORMS
 from mia.connectors.base.card import CardConnector, ReadableError, readable_error
 from mia.connectors.base.errors import AuthError, ConnectorError, TransientError
+from mia.connectors.base.jobs import DISCONNECTED
 from mia.connectors.base.spec import ConnectorSpec
 from mia.connectors.registry import CONNECTORS
 from mia.connectors.stale_auth import AuthRecovery
 from mia.manage.credentials import credential_fields
+from mia.manage.write_credentials import delete_write_credential
 from mia.scheduler import JobQueue
 from mia.scheduler.history import apply_history_depth, max_history_depth
 from mia.scheduler.manual import unscheduled_streams
+from mia.state.builtin import is_builtin
 from mia.state.connections import (
     ConnectionStreamStore,
     StreamSetting,
@@ -59,8 +69,11 @@ __all__ = [
     "CALL_TIMEOUT_SECONDS",
     "NO_FAILED_HISTORY",
     "ConnectionTestOutcome",
+    "DisconnectOutcome",
     "SettingsRefusedError",
     "card_connectors",
+    "disable_writes",
+    "disconnect_connection",
     "identity_parts",
     "load_credential",
     "parse_every",
@@ -390,3 +403,55 @@ def retry_stream_history(
     if spec is None or all(s.name != stream for s in spec.streams):
         raise SettingsRefusedError(f"connection {connection_id} has no stream {stream}", "not_found")
     return JobQueue(engine).retry_failed_history(connection_id, stream, now)
+
+
+# --- disconnect and disable writes (P17.09) ---------------------------------------------------------------
+
+BUILTIN_DISCONNECT = "a built-in source is always on; it cannot be disconnected"
+"""The panel's 409 text for the built-in ECB connection (P14.06)."""
+
+
+@dataclass(frozen=True)
+class DisconnectOutcome:
+    """What "Disconnect" removed: whether a read and a write credential were saved, and whether the status
+    changed (``False`` on a repeat: nothing changed)."""
+
+    credential_removed: bool
+    write_credential_removed: bool
+    status_changed: bool
+
+
+def disconnect_connection(engine: Engine, vault: Vault, connection_id: str) -> DisconnectOutcome:
+    """ "Disconnect" (P13.19): stop syncing and delete the saved credentials; synced data stays (U-04).
+
+    The read and write credentials leave the vault (never shown, U-08), queued pulls and the stream schedule
+    are dropped and the status ``disconnected`` holds the connection in the scheduler. The connection, its
+    assignments and every raw file and job record stay. Repeating it changes nothing. A built-in connection
+    is refused (``conflict``), an unknown one is ``not_found``, with the panel's texts."""
+    store = ProjectStore(engine)
+    _connection_source(engine, connection_id)
+    if is_builtin(connection_id):
+        raise SettingsRefusedError(BUILTIN_DISCONNECT, "conflict")
+    record = credential_record_id(connection_id)
+    had_credential = vault.exists(record)
+    vault.delete(record)
+    had_write = delete_write_credential(vault, connection_id)
+    changed = store.connection_status(connection_id) != DISCONNECTED
+    if changed:
+        store.set_connection_status(connection_id, DISCONNECTED)
+    JobQueue(engine).stop_source(connection_id)
+    return DisconnectOutcome(
+        credential_removed=had_credential, write_credential_removed=had_write, status_changed=changed
+    )
+
+
+def disable_writes(engine: Engine, vault: Vault, connection_id: str) -> bool:
+    """ "Disable writes" (P9.05, D-13): the write credential is deleted and the connection is read-only again;
+    the read credential stays. ``True`` when a write credential was saved; a repeat changes nothing.
+
+    Only an ad network of the action catalog has the step: any other source is refused (``conflict``), an
+    unknown connection is ``not_found``, with the panel's texts."""
+    source = _connection_source(engine, connection_id)
+    if source not in PLATFORMS:
+        raise SettingsRefusedError(f"{source} has no write actions", "conflict")
+    return delete_write_credential(vault, connection_id)

@@ -14,7 +14,8 @@ session.
   separate sign-in: ``POST /api/connections/{id}/oauth/start`` with ``purpose: "write"``
   (``mia.panel_api.user_oauth``); its token becomes the write record, never the read credential.
 - ``DELETE /api/connections/{id}/writes``: disable writes; the write credential is deleted. Approved actions
-  that were not sent yet then fail at execution with nothing sent.
+  that were not sent yet then fail at execution with nothing sent. The step is
+  ``mia.manage.connections.disable_writes``, shared with the MCP tool ``connection_writes_disable`` (P17.09).
 
 Only the ad networks of the action catalog have the step. The read credential is never used for a write.
 """
@@ -30,6 +31,8 @@ from mia.actions.catalog import PLATFORMS
 from mia.connectors.base.card import CardConnector, readable_error
 from mia.connectors.base.errors import ConnectorError, TransientError
 from mia.connectors.base.spec import AuthType
+from mia.manage.connections import SettingsRefusedError
+from mia.manage.connections import disable_writes as manage_disable_writes
 from mia.panel_api.auth import require_session
 from mia.panel_api.connections import (
     ConnectionDetail,
@@ -122,5 +125,8 @@ async def enable_writes(
 async def disable_writes(connection_id: ConnectionId, request: Request) -> ConnectionDetail:
     """Delete the write credential: the connection is read-only again and no approved action is sent."""
     write_source(request, connection_id)
-    vault_of(request).delete(write_credential_record_id(connection_id))
+    try:
+        manage_disable_writes(state_engine(request), vault_of(request), connection_id)
+    except SettingsRefusedError as exc:  # pragma: no cover - write_source refused it first
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
     return connection_detail(request, connection_id)

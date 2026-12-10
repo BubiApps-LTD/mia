@@ -53,7 +53,6 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import Engine
 
 from mia.connectors.base.card import CardConnector
-from mia.connectors.base.jobs import DISCONNECTED
 from mia.connectors.base.spec import ConnectorSpec
 from mia.manage.connection_view import (
     ConnectionDetail,
@@ -68,6 +67,7 @@ from mia.manage.connections import (
     NO_FAILED_HISTORY,
     SettingsRefusedError,
     card_connectors,
+    disconnect_connection,
     plan_first_sync,
     retry_stream_history,
     set_stream_settings,
@@ -77,17 +77,11 @@ from mia.manage.connections import replace_credential as manage_replace_credenti
 from mia.panel_api.auth import require_session
 from mia.panel_api.forms import CredentialField, validate_credential
 from mia.panel_api.publish import published_view
-from mia.scheduler import JobQueue
 from mia.scheduler.manual import (
     SyncRefused,
     request_pulls,
 )
 from mia.state import SqliteRecordStore
-from mia.state.builtin import is_builtin
-from mia.state.connections import (
-    credential_record_id,
-    write_credential_record_id,
-)
 from mia.state.projects import (
     Connection,
     ProjectNotFoundError,
@@ -361,19 +355,14 @@ async def disconnect(connection_id: ConnectionId, request: Request) -> Connectio
     The read and write credentials leave the vault (never shown, U-08), queued pulls and the stream
     schedule are dropped and the status ``disconnected`` holds the connection in the scheduler. The
     connection, its assignments and every raw file and job record stay. Repeating it changes nothing. A
-    built-in connection (ECB rates, P14.06) is always on and cannot be disconnected (409).
+    built-in connection (ECB rates, P14.06) is always on and cannot be disconnected (409). The steps are
+    ``mia.manage.connections.disconnect_connection``, shared with the MCP tool ``connection_disconnect``
+    (P17.09).
     """
     engine = state_engine(request)
-    store = ProjectStore(engine)
-    _connection(store.snapshot(), connection_id)
-    if is_builtin(connection_id):
-        raise HTTPException(
-            status.HTTP_409_CONFLICT, "a built-in source is always on; it cannot be disconnected"
-        )
-    vault = vault_of(request)
-    vault.delete(credential_record_id(connection_id))
-    vault.delete(write_credential_record_id(connection_id))
-    if store.connection_status(connection_id) != DISCONNECTED:
-        store.set_connection_status(connection_id, DISCONNECTED)
-    JobQueue(engine).stop_source(connection_id)
+    _connection(ProjectStore(engine).snapshot(), connection_id)
+    try:
+        disconnect_connection(engine, vault_of(request), connection_id)
+    except SettingsRefusedError as exc:
+        raise HTTPException(_REFUSAL_STATUS[exc.kind], str(exc)) from None
     return connection_detail(request, connection_id)

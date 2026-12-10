@@ -193,6 +193,7 @@ WRITE_RECORD_NAME = "write_credential_record_id"
 WRITE_RECORD_USERS = {
     "mia.state.connections": "defines the record and the writes_enabled check",
     "mia.panel_api.write_credentials": "the Enable/Disable writes step stores and deletes it",
+    "mia.manage.write_credentials": "Disable writes and Disconnect delete it, panel and MCP (P17.09)",
     "mia.panel_api.user_oauth": "the OAuth write sign-in stores its token there",
     "mia.panel_api.connections": "shows whether writes are enabled, never the value",
     "mia.state.project_deletion": "a project delete removes its own connections' records (P12.17)",

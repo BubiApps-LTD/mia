@@ -386,6 +386,9 @@ def setup_markdown(status: SetupStatusResult | None, why_not: str | None = None)
         "marks (or unmarks) the project's parts, like the panel's part picker (scope `configure`).",
         "- `sync_request(connection=...)` queues every stream that is on, like the panel's Sync now; "
         "`stream_history_retry` queues a stream's failed history parts again (scope `sync`).",
+        "- `connection_writes_disable` (scope `configure`) deletes an ad connection's write key; "
+        "`connection_disconnect` (scope `admin`) stops a connection after the human confirms, or hands you "
+        "its panel page. Synced data stays.",
         "- The `connect_source` prompt holds the method; `first_question` the first question once data "
         "synced.",
     ]
