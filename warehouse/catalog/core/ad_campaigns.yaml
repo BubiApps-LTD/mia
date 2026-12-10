@@ -28,7 +28,7 @@ columns:
   - {name: platform, description: "Connector id of the ad network, e.g. meta_ads."}
   - {name: account_id, description: Ad account id as the network reports it.}
   - {name: campaign_id, description: Campaign id as the network reports it.}
-  - {name: name, description: Campaign name as the network reports it.}
+  - {name: name, aliases: [campaign_name], description: Campaign name as the network reports it.}
   - {name: status, description: "Campaign status as the network reports it, e.g. active or paused."}
   - {name: objective, source_field: objective, description: "The campaign objective as the network names it (Meta objective, TikTok objective_type), e.g. OUTCOME_APP_PROMOTION or APP_PROMOTION; NULL for networks without one."}
   - {name: bid_strategy, description: "The bid strategy as the network names it: Google campaign.bidding_strategy_type (e.g. TARGET_CPA), Meta bid_strategy (e.g. LOWEST_COST_WITHOUT_CAP); NULL when the network reports none on the campaign."}

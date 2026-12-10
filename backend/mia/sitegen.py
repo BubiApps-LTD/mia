@@ -121,6 +121,8 @@ def _column_notes(column: CatalogColumn) -> str:
         notes.append(f"MCP exposure: {column.mcp_exposure}")
     if column.example:
         notes.append(f"example {column.example}")
+    if column.aliases:
+        notes.append(f"also written as {', '.join(column.aliases)}")
     return "; ".join(notes)
 
 

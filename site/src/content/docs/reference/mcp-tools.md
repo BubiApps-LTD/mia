@@ -1766,6 +1766,14 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
               }
             ],
             "title": "Example"
+          },
+          "aliases": {
+            "description": "Also written as: names agents use for this column because another table names the same concept so; sql_query points from them to this column.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Aliases",
+            "type": "array"
           }
         },
         "required": [

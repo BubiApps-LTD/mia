@@ -487,7 +487,7 @@ Every RevenueCat customer of the project as the nightly scan listed them (C-01 R
 
 | Column | Type | Description | Notes |
 |---|---|---|---|
-| `customer_id` |  | The RevenueCat customer id (the app user id). | source field customer.id; personal data: pseudonymous_id |
+| `customer_id` |  | The RevenueCat customer id (the app user id). | source field customer.id; personal data: pseudonymous_id; also written as user_key, app_user_id |
 | `first_seen_at` |  | RevenueCat's earliest date for the customer (UTC): when the SDK first saw them, their first purchase, the App Store install date from the receipt, or when the record was created. | source field customer.first_seen_at |
 | `last_seen_at` |  | When RevenueCat last saw the customer (UTC). | source field customer.last_seen_at |
 | `last_seen_app_version` |  | The app version the customer last used, as reported. | source field customer.last_seen_app_version |

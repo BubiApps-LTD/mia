@@ -36,3 +36,9 @@ columns:
     description: >-
       For a fields_json key: how the source writes the value as text (e.g. YYYY-MM-DD, MMM d, yyyy, comma thousands
       separators); data_type is the type it casts to. NULL for a real column.
+  - name: aliases
+    type: VARCHAR[]
+    description: >-
+      Other names agents write for the column because MIA names the same concept differently in another table
+      (e.g. event_at for occurred_at); never a column of the same table. sql_query names the column first when a
+      query uses one of them, and catalog_list search finds them (P15.17). Empty when none is declared.

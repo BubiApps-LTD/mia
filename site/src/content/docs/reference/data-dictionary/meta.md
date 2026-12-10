@@ -85,6 +85,7 @@ Column dictionary of the warehouse, one row per documented column, with the docu
 | `mcp_exposure` | VARCHAR | How MCP serves the column: show, hash (consistent) or hide (S-10). |  |
 | `json_path` | VARCHAR | For a documented key of a raw view's fields_json (column_name fields_json.&lt;key&gt;, source_field the key): the json_extract path to read it with, e.g. $."Daily User Installs". NULL for a real column (P14.19). |  |
 | `value_format` | VARCHAR | For a fields_json key: how the source writes the value as text (e.g. YYYY-MM-DD, MMM d, yyyy, comma thousands separators); data_type is the type it casts to. NULL for a real column. |  |
+| `aliases` | VARCHAR[] | Other names agents write for the column because MIA names the same concept differently in another table (e.g. event_at for occurred_at); never a column of the same table. sql_query names the column first when a query uses one of them, and catalog_list search finds them (P15.17). Empty when none is declared. |  |
 
 ## meta.datasets
 

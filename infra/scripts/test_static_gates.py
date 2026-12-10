@@ -142,6 +142,24 @@ columns:
 """
 
 
+def test_catalog_check_checks_column_aliases(root):
+    """P15.17: an alias is a lower-case identifier, never a column of its table, never shared by two columns."""
+    write(root, 'warehouse/sql/core/ad_spend.sql', MODEL)
+    ok = CATALOG.replace('{name: source_date, description: Source-local date}',
+                         '{name: source_date, aliases: [day, report_date], description: Source-local date}')
+    write(root, 'warehouse/catalog/core/ad_spend.yaml', ok)
+    assert catalog_check.check(root) == [], catalog_check.check(root)
+    for text, needle in (
+        (ok.replace('[day, report_date]', '[day, spend]'), 'alias `spend` of core.ad_spend.source_date is a column'),
+        (ok.replace('{name: currency, description', '{name: currency, aliases: [day], description'),
+         'alias `day` of core.ad_spend is declared by more than one column'),
+        (ok.replace('[day, report_date]', '[Day]'), 'aliases must be a list of lower-case identifiers'),
+    ):
+        write(root, 'warehouse/catalog/core/ad_spend.yaml', text)
+        hits = catalog_check.check(root)
+        assert any(needle in h for h in hits), (needle, hits)
+
+
 def test_catalog_check_requires_pull_id_lineage(root):
     """P14.23: core pull_id names the winning (often unchanged) pull, whose raw rows sit under meta.pulls.same_as;
     every core, hist and link catalog with a pull_id column states that and carries the shared raw recipe."""

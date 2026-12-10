@@ -166,9 +166,10 @@ nothing (U-01, D-11)."""
 WARNING_CHARS: Final = 300
 _CATALOG_COLUMNS_SQL: Final = (
     "SELECT dataset, column_name, data_type, description, unit, example, vendor_computed, source_field, "
-    "additivity, pii_class, mcp_exposure{json} FROM meta.columns ORDER BY dataset, ordinal"
+    "additivity, pii_class, mcp_exposure{json}{aliases} FROM meta.columns ORDER BY dataset, ordinal"
 )
-"""``json_path``/``value_format`` exist from P14.19 on (the documented ``fields_json`` keys of raw views)."""
+"""``json_path``/``value_format`` exist from P14.19 on (the documented ``fields_json`` keys of raw views),
+``aliases`` from P15.17 on (an older generation's columns have none)."""
 JSON_KEY_ROWS: Final = 500
 ROWS_CHUNK: Final = 40
 """Relations one ``has_rows`` probe query asks about (``catalog_list`` with ``project``, P14.21)."""
@@ -673,10 +674,15 @@ class ReadService:
         json_fields: dict[str, list[dict[str, Any]]] = {}
         if "meta.columns" in columns:
             has_json = any(c == "json_path" for c, _ in columns["meta.columns"])
-            sql = _CATALOG_COLUMNS_SQL.format(json=", json_path, value_format" if has_json else "")
+            has_aliases = any(c == "aliases" for c, _ in columns["meta.columns"])
+            sql = _CATALOG_COLUMNS_SQL.format(
+                json=", json_path, value_format" if has_json else "",
+                aliases=", aliases" if has_aliases else "",
+            )
             names, crow = self._run(sql, max_rows=MAX_ROWS)
             for r in crow:
                 entry = dict(zip(names[1:], r[1:], strict=True))
+                entry["aliases"] = list(_strings(entry.get("aliases")))
                 target = json_fields if entry.get("json_path") else catalog_columns
                 target.setdefault(str(r[0]), []).append(entry)
         exposure = Exposure.from_catalog(
@@ -689,12 +695,22 @@ class ReadService:
         unbuilt = {
             name: d.not_built_reason or NOT_BUILT for name, d in datasets.items() if name not in columns
         }
+        aliases = {
+            dataset: {
+                alias: str(c["column_name"])
+                for c in entries
+                if exposure.of(dataset, str(c["column_name"])) != HIDE  # never name a hidden column (S-10)
+                for alias in c["aliases"]
+            }
+            for dataset, entries in catalog_columns.items()
+        }
         relations = Relations.from_columns(
             {k: [c for c, _ in v] for k, v in columns.items()},
             exposure,
             as_of,
             unbuilt=unbuilt,
             generation=generation.n,
+            aliases=aliases,
         )
         account_pulls: list[StreamPulls] = []
         accounts: set[tuple[str, str]] = set()
@@ -1040,7 +1056,8 @@ class ReadService:
             if layer is not None and schema != layer.lower():
                 continue
             d = meta.datasets.get(name)
-            if search and not any(_norm(search) in _norm(t) for t in (name, d.description if d else "")):
+            texts = (name, d.description if d else "", *_aliases(meta, name))
+            if search and not any(_norm(search) in _norm(t) for t in texts):
                 continue
             fresh = lookup.freshness(name)
             tables.append(
@@ -1229,6 +1246,7 @@ class ReadService:
                     "pii_class": doc.get("pii_class"),
                     "mcp_exposure": doc.get("mcp_exposure"),
                     "example": doc.get("example"),
+                    "aliases": list(doc.get("aliases") or []),
                 }
             )
         fresh = lookup.freshness(name)
@@ -2314,6 +2332,17 @@ def _first(columns: Sequence[str], names: Sequence[str], *, required: bool = Tru
 
 def _entity_column(columns: Sequence[str]) -> str:
     return _first(columns, ("entity_id", "object_id", "campaign_id"))
+
+
+def _aliases(meta: GenerationMeta, name: str) -> list[str]:
+    """The column aliases the catalog declares for ``name`` (P15.17), also of a table the generation did not
+    build, without those of ``hide`` columns (S-10): ``catalog_list`` search finds a table by them."""
+    return [
+        alias
+        for c in meta.catalog_columns.get(name, ())
+        if meta.relations.exposure.of(name, str(c["column_name"])) != HIDE
+        for alias in c.get("aliases") or ()
+    ]
 
 
 def _catalog_columns(meta: GenerationMeta, name: str) -> list[str]:

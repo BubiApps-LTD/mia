@@ -37,7 +37,7 @@ columns:
   - {name: report, description: "The AppsFlyer report: in_app_events_report, organic_in_app_events_report, uninstall_events_report or ad_revenue_raw."}
   - {name: source_date, description: "The UTC day of event_at."}
   - {name: source_tz, description: "The IANA time zone of source_date: UTC."}
-  - {name: event_at, source_field: Event Time, description: "When the event happened (UTC)."}
+  - {name: event_at, aliases: [occurred_at, event_time], source_field: Event Time, description: "When the event happened (UTC)."}
   - {name: event_name, source_field: Event Name, description: "The event name the app sent, e.g. af_purchase (untrusted text)."}
   - {name: event_value, source_field: Event Value, description: "The event value JSON the app sent (untrusted text)."}
   - {name: event_revenue, source_field: Event Revenue, description: "The revenue the app sent with the event, in event_revenue_currency.", type: "DECIMAL(38,9)", unit: currency}
@@ -47,7 +47,7 @@ columns:
   - {name: media_source, source_field: Media Source, description: "AppsFlyer's media source, e.g. googleadwords_int, Facebook Ads or organic."}
   - {name: agency, source_field: Partner, description: "The agency or PMD of the attribution, when any."}
   - {name: channel, source_field: Channel, description: "The media source's channel, when it reports one."}
-  - {name: campaign, source_field: Campaign, description: "The campaign name (untrusted text); NULL for Meta-attributed rows (meta_amm_fields)."}
+  - {name: campaign, aliases: [campaign_name], source_field: Campaign, description: "The campaign name (untrusted text); NULL for Meta-attributed rows (meta_amm_fields)."}
   - {name: campaign_id, source_field: Campaign ID, description: "The campaign ID; NULL for Meta-attributed rows."}
   - {name: adset, source_field: Adset, description: "The ad set name (untrusted text); NULL for Meta-attributed rows."}
   - {name: adset_id, source_field: Adset ID, description: "The ad set ID; NULL for Meta-attributed rows."}

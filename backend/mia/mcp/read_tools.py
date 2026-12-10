@@ -458,6 +458,11 @@ class Column(BaseModel):
     pii_class: str | None
     mcp_exposure: str | None
     example: str | None
+    aliases: list[str] = Field(
+        default_factory=list,
+        description="Also written as: names agents use for this column because another table names the same "
+        "concept so; sql_query points from them to this column.",
+    )
 
 
 class JsonKey(BaseModel):

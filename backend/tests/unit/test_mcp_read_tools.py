@@ -364,6 +364,26 @@ async def test_catalog_list_and_describe(site: dict[str, str]) -> None:
     )
 
 
+async def test_column_aliases_are_described_searched_and_named_in_the_refusal(site: dict[str, str]) -> None:
+    """P15.17: catalog_describe lists a column's aliases, catalog_list search finds a table by an alias
+    (also one the generation did not build) and sql_query's refusal of an alias names the documented column
+    first."""
+    described = ok(await call(site, "all", "catalog_describe", table="core.revenue_events"))
+    occurred = next(c for c in described["columns"] if c["name"] == "occurred_at")
+    assert occurred["aliases"] == ["event_at", "event_time"]
+    assert next(c for c in described["columns"] if c["name"] == "event_type")["aliases"] == []
+    found = [t["table"] for t in ok(await call(site, "all", "catalog_list", search="rate_date"))["tables"]]
+    assert found == ["core.fx_rates"], found
+    refused = error(
+        await call(
+            site, "puzzle", "sql_query", project=PUZZLE, sql="SELECT max(event_at) FROM core.revenue_events"
+        )
+    )
+    assert "core.revenue_events has no column event_at" in refused, refused
+    assert "closest: occurred_at" in refused, refused
+    assert "did you mean occurred_at" in refused, refused
+
+
 # --- SQL ---------------------------------------------------------------------------------------------------
 
 

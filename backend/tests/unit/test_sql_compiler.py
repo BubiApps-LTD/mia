@@ -850,6 +850,71 @@ def test_valid_queries_pass_the_column_check(sql: str) -> None:
         c.execute(compile_query(sql, P1, known).sql).fetchall()
 
 
+# --- P15.17: an unknown column name points to the documented column of the same meaning --------------------
+
+ALIASED_TABLES = {
+    "core.revenue_events": (
+        "provider", "account_id", "event_id", "event_type", "raw_event_type", "occurred_at", "source_date",
+        "source_tz", "user_key", "product_id", "price", "currency", "pulled_at", "pull_id",
+    ),
+    "core.fx_rates": ("source_date", "source_tz", "base", "quote", "rate", "pulled_at", "pull_id"),
+    "raw.revenuecat__customers": (
+        "customer_id", "first_seen_at", "last_seen_at", "details_read", "source", "stream", "account_id",
+        "pulled_at", "pull_id",
+    ),
+}  # fmt: skip
+CATALOG_ALIASES = {
+    "core.revenue_events": {"event_at": "occurred_at"},
+    "core.fx_rates": {"rate_date": "source_date"},
+    "raw.revenuecat__customers": {"user_key": "customer_id"},
+}
+
+
+@pytest.mark.parametrize(
+    ("sql", "column"),
+    [
+        ("select max(event_at) from core.revenue_events", "occurred_at"),
+        ("select max(rate_date) from core.fx_rates", "source_date"),
+        ("select user_key from raw.revenuecat__customers", "customer_id"),
+        ("select r.EVENT_AT from core.revenue_events r", "occurred_at"),
+    ],
+)
+def test_unknown_column_names_the_aliased_column_first(sql: str, column: str) -> None:
+    """A column name the catalog declares as an alias of another column (MIA names the same concept
+    differently in another table) is refused with that column first and `did you mean <column>`, before
+    the spelling neighbours (P15.17)."""
+    aliased = Relations.from_columns(ALIASED_TABLES, aliases=CATALOG_ALIASES)
+    for scope in (P1, PORTFOLIO):
+        with pytest.raises(SandboxRejected) as refused:
+            compile_query(sql, scope, aliased)
+        message = str(refused.value)
+        assert f"did you mean {column}" in message, message
+        assert message.split("closest: ", 1)[1].split(",")[0].split(";")[0] == column, message
+
+
+def test_an_alias_of_a_hidden_column_is_never_named() -> None:
+    """An alias of a ``hide`` column is not served (S-10): the refusal does not name the hidden column."""
+    from mia.mcp.sandbox.exposure import Exposure
+
+    exposure = Exposure.from_catalog([("raw.revenuecat__customers", "customer_id", "direct", "hide")])
+    aliased = Relations.from_columns(ALIASED_TABLES, exposure, aliases=CATALOG_ALIASES)
+    with pytest.raises(SandboxRejected) as refused:
+        compile_query("select user_key from raw.revenuecat__customers", PORTFOLIO, aliased)
+    assert "customer_id" not in str(refused.value)
+
+
+def test_an_alias_without_its_column_is_left_out() -> None:
+    """An alias whose column the relation does not have (or that is itself a column) is never served."""
+    aliased = Relations.from_columns(
+        ALIASED_TABLES,
+        aliases={
+            "core.fx_rates": {"rate_date": "no_such_column", "rate": "source_date"},
+            "core.nope": {"a": "b"},
+        },
+    )
+    assert aliased.aliases == {}
+
+
 @pytest.mark.parametrize(
     "sql",
     [

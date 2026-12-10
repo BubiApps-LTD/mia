@@ -36,6 +36,8 @@ Every core, hist or link catalog with a `pull_id` column (P14.23, V-08) ends tha
 pull is unchanged its raw rows carry meta.pulls.same_as.
 Every core catalog whose grain names an event, a day or a review (P14.27, V-03) documents source_date and
 source_tz (`day_problems`); a source_date described as a UTC day needs no source_tz.
+A column may list `aliases` (P15.17): lower-case identifiers, never a column of the same table and never
+declared by two of its columns.
 Every join recipe (P7.07, U-01, V-07) names keys only:
   - every `<layer>.<table>[.<column>]` it names (layer core, hist, link or meta) is a documented table and
     column, and it names its own table;
@@ -53,6 +55,7 @@ import sys
 from metrics_guard import CATALOG_DIR, SQL_DIR, _walk, catalog_columns, catalog_table, sql_table
 
 DOCUMENTED_LAYERS = {'core', 'hist', 'link', 'meta'}
+_IDENT_RE = re.compile(r'[a-z_][a-z0-9_]*')
 # Keep in step with backend/mia/warehouse/catalog.py (a backend test compares them).
 ADDITIVITY = ('sum_safe', 'not_additive')
 OVERLAPS_PREFIX = 'overlaps_with:'
@@ -62,7 +65,7 @@ TABLE_KEYS = {'table', 'description', 'grain', 'keys', 'key', 'columns', 'source
               'restatement_window', 'json_fields'}
 JSON_FIELD_KEYS = {'key', 'type', 'format', 'unit', 'additivity', 'vendor_computed', 'description', 'example'}
 COLUMN_KEYS = {'name', 'description', 'type', 'unit', 'example', 'vendor_computed', 'source_field', 'additivity',
-               'pii_class', 'mcp_exposure'}
+               'pii_class', 'mcp_exposure', 'aliases'}
 # Keep in step with backend/mia/mcp/reader.py STATE_SOURCES and the demo's raw streams (a backend test
 # compares them).
 INTERNAL_SOURCES = ('state/', 'lake/', 'warehouse/', 'connectors/')
@@ -263,6 +266,26 @@ def column_attribute_problems(spec):
     for key, allowed in (('pii_class', PII_CLASSES), ('mcp_exposure', MCP_EXPOSURES)):
         if spec.get(key) is not None and str(spec[key]) not in allowed:
             out.append(f'{key} `{spec[key]}` is not one of {", ".join(allowed)}')
+    aliases = spec.get('aliases', [])
+    if not isinstance(aliases, list) or not all(isinstance(a, str) and _IDENT_RE.fullmatch(a) for a in aliases):
+        out.append('aliases must be a list of lower-case identifiers')
+    return out
+
+
+def alias_problems(table, cols):
+    """P15.17: an alias is never a column of the same table and never declared by two of its columns."""
+    names = {n.lower() for n, _ in cols}
+    owners = {}
+    out = []
+    for name, spec in cols:
+        aliases = spec.get('aliases') or []
+        for alias in aliases if isinstance(aliases, list) else []:
+            if alias in names:
+                out.append(f'alias `{alias}` of {table}.{name} is a column of {table}')
+            owners.setdefault(alias, []).append(name)
+    for alias, owner in sorted(owners.items()):
+        if len(owner) > 1:
+            out.append(f'alias `{alias}` of {table} is declared by more than one column: {", ".join(owner)}')
     return out
 
 
@@ -408,6 +431,7 @@ def check(root):
         problems += [f'{rel}: {p}' for p in pitfall_problems(table, data.get('pitfalls'), set(names))]
         problems += [f'{rel}: {p}' for p in lineage_problems(table, cols, data.get('join_recipes'))]
         problems += [f'{rel}: {p}' for p in day_problems(table, cols, data.get('grain'))]
+        problems += [f'{rel}: {p}' for p in alias_problems(table, cols)]
 
     problems += source_problems(root, catalog)
     documented = {t: {n.lower() for n, _ in catalog_columns(d)} for t, (_r, d) in catalog.items()}

@@ -147,7 +147,7 @@ Ad campaigns of the ad networks in their newest observed state, with the app key
 | `platform` |  | Connector id of the ad network, e.g. meta_ads. |  |
 | `account_id` |  | Ad account id as the network reports it. |  |
 | `campaign_id` |  | Campaign id as the network reports it. |  |
-| `name` |  | Campaign name as the network reports it. |  |
+| `name` |  | Campaign name as the network reports it. | also written as campaign_name |
 | `status` |  | Campaign status as the network reports it, e.g. active or paused. |  |
 | `objective` |  | The campaign objective as the network names it (Meta objective, TikTok objective_type), e.g. OUTCOME_APP_PROMOTION or APP_PROMOTION; NULL for networks without one. | source field objective |
 | `bid_strategy` |  | The bid strategy as the network names it: Google campaign.bidding_strategy_type (e.g. TARGET_CPA), Meta bid_strategy (e.g. LOWEST_COST_WITHOUT_CAP); NULL when the network reports none on the campaign. |  |
@@ -385,7 +385,7 @@ Ad sets (Meta Ads, C-09) and ad groups (Apple Ads, C-10; TikTok Ads, C-11) in th
 | `account_id` |  | The ad account ID (digits only): Meta ad account, Apple Ads org or TikTok advertiser. |  |
 | `adset_id` |  | The ad set id. | source field id |
 | `campaign_id` |  | The ad set's campaign. | source field campaign_id |
-| `name` |  | The ad set name (untrusted free text). | source field name |
+| `name` |  | The ad set name (untrusted free text). | source field name; also written as adset_name, ad_set_name |
 | `status` |  | The configured status, e.g. ACTIVE or PAUSED. | source field status |
 | `effective_status` |  | The network's effective status, e.g. Meta CAMPAIGN_PAUSED or TikTok secondary_status ADGROUP_STATUS_DELIVERY_OK. | source field effective_status |
 | `daily_budget` | DECIMAL(38,9) | Daily budget in currency (Meta's integer in the smallest unit divided by the currency offset); NULL when the budget is on the campaign. | source field daily_budget |
@@ -831,10 +831,10 @@ European Central Bank daily euro foreign exchange reference rates as published (
 
 | Column | Type | Description | Notes |
 |---|---|---|---|
-| `source_date` |  | The business day the ECB fixed the rate for. |  |
+| `source_date` |  | The business day the ECB fixed the rate for. | also written as rate_date, date |
 | `source_tz` |  | Time zone of source_date: Europe/Berlin (rates are fixed in Frankfurt around 16:00). |  |
 | `base` |  | ISO 4217 code of the base currency; always EUR. |  |
-| `quote` |  | ISO 4217 code of the quoted currency. |  |
+| `quote` |  | ISO 4217 code of the quoted currency. | also written as currency, quote_currency |
 | `rate` | DECIMAL(38,9) | Units of quote for one unit of base, exactly as the ECB published it. | vendor_computed (the source computed it; MIA keeps it raw); additivity not_additive |
 | `pulled_at` |  | When MIA pulled the rate (UTC). |  |
 | `pull_id` |  | The newest complete pull that delivered this row (meta.pulls.pull_id). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as. |  |
@@ -1116,7 +1116,7 @@ In-app events, uninstalls and ad revenue events as the MMP's raw data reports th
 | `report` |  | The AppsFlyer report: in_app_events_report, organic_in_app_events_report, uninstall_events_report or ad_revenue_raw. |  |
 | `source_date` |  | The UTC day of event_at. |  |
 | `source_tz` |  | The IANA time zone of source_date: UTC. |  |
-| `event_at` |  | When the event happened (UTC). | source field Event Time |
+| `event_at` |  | When the event happened (UTC). | source field Event Time; also written as occurred_at, event_time |
 | `event_name` |  | The event name the app sent, e.g. af_purchase (untrusted text). | source field Event Name |
 | `event_value` |  | The event value JSON the app sent (untrusted text). | source field Event Value |
 | `event_revenue` | DECIMAL(38,9) | The revenue the app sent with the event, in event_revenue_currency. | unit currency; source field Event Revenue |
@@ -1126,7 +1126,7 @@ In-app events, uninstalls and ad revenue events as the MMP's raw data reports th
 | `media_source` |  | AppsFlyer's media source, e.g. googleadwords_int, Facebook Ads or organic. | source field Media Source |
 | `agency` |  | The agency or PMD of the attribution, when any. | source field Partner |
 | `channel` |  | The media source's channel, when it reports one. | source field Channel |
-| `campaign` |  | The campaign name (untrusted text); NULL for Meta-attributed rows (meta_amm_fields). | source field Campaign |
+| `campaign` |  | The campaign name (untrusted text); NULL for Meta-attributed rows (meta_amm_fields). | source field Campaign; also written as campaign_name |
 | `campaign_id` |  | The campaign ID; NULL for Meta-attributed rows. | source field Campaign ID |
 | `adset` |  | The ad set name (untrusted text); NULL for Meta-attributed rows. | source field Adset |
 | `adset_id` |  | The ad set ID; NULL for Meta-attributed rows. | source field Adset ID |
@@ -1250,7 +1250,7 @@ Paywall events as the revenue provider reports them: the paywall visits of the A
 | `account_id` |  | The Adapty app id or the Superwall application id. |  |
 | `event_id` |  | h:&lt;hash&gt;: Adapty of profile, showing time, placement and paywall revision; Superwall of application, user, event name, time and properties. |  |
 | `event_type` |  | paywall_view (Adapty visit, Superwall paywall_open), paywall_close or paywall_decline (Superwall). |  |
-| `occurred_at` |  | When the paywall was shown (UTC). | source field paywall_showed_at |
+| `occurred_at` |  | When the paywall was shown (UTC). | source field paywall_showed_at; also written as event_at, event_time, shown_at |
 | `source_date` |  | The UTC day of occurred_at. |  |
 | `user_key` |  | Adapty's profile id or Superwall's appUserId. | source field profile_id; personal data: pseudonymous_id |
 | `store` |  | The store of the app, e.g. app_store or play_store; NULL for Superwall. |  |
@@ -1487,7 +1487,7 @@ Immutable subscription lifecycle events as the revenue provider reports them: Re
 | `event_id` |  | The provider's event id; RevenueCat export events are export:&lt;store transaction id&gt;:purchase or :refund; Adapty events are the profile_event_id or h:&lt;hash&gt; of profile, type, time and transaction. |  |
 | `event_type` |  | trial_start, trial_convert, initial_purchase, renewal, cancellation, uncancellation, expiration, billing_issue, refund, product_change, non_renewing_purchase or other. |  |
 | `raw_event_type` |  | The provider's own event type (e.g. INITIAL_PURCHASE, subscription_renewed); NULL for RevenueCat export events. |  |
-| `occurred_at` |  | When the event happened (UTC). |  |
+| `occurred_at` |  | When the event happened (UTC). | also written as event_at, event_time |
 | `source_date` |  | The UTC day of occurred_at. |  |
 | `user_key` |  | The provider's app user id (Adapty: profile_id); NULL when the provider did not report one. | personal data: pseudonymous_id |
 | `store_app_ref` |  | The store app key (bundle id or package name) of the purchase, when reported. |  |

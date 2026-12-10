@@ -22,7 +22,7 @@ pitfalls:
     columns: [first_seen_at]
 restatement_window: "every pull is a full snapshot of the customer list; the newest pull of the project replaces the older ones (replace_scope [account])"
 columns:
-  - {name: customer_id, pii_class: "pseudonymous_id", source_field: "customer.id", description: "The RevenueCat customer id (the app user id)."}
+  - {name: customer_id, aliases: [user_key, app_user_id], pii_class: "pseudonymous_id", source_field: "customer.id", description: "The RevenueCat customer id (the app user id)."}
   - {name: first_seen_at, source_field: "customer.first_seen_at", description: "RevenueCat's earliest date for the customer (UTC): when the SDK first saw them, their first purchase, the App Store install date from the receipt, or when the record was created."}
   - {name: last_seen_at, source_field: "customer.last_seen_at", description: "When RevenueCat last saw the customer (UTC)."}
   - {name: last_seen_app_version, source_field: "customer.last_seen_app_version", description: "The app version the customer last used, as reported."}

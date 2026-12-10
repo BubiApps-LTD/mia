@@ -234,6 +234,8 @@ class Relations:
     """Relations the catalog documents but the generation does not hold, with the reason (P14.07)."""
     generation: int | None = None
     """The generation's number, named in the refusal of an unbuilt relation."""
+    aliases: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
+    """relation -> {alias: column}: the other names the catalog declares for a column (P15.17)."""
 
     @classmethod
     def from_columns(
@@ -244,10 +246,13 @@ class Relations:
         *,
         unbuilt: Mapping[str, str] | None = None,
         generation: int | None = None,
+        aliases: Mapping[str, Mapping[str, str]] | None = None,
     ) -> "Relations":
         """Build the rules from ``{"<schema>.<table>": [column, ...]}`` of the generation; ``as_of`` names the
         ``core`` tables (bare table names) that have an ``as_of`` macro. ``unbuilt`` maps the documented
-        relations the generation lacks (``meta.datasets.not_built_reason``) to why."""
+        relations the generation lacks (``meta.datasets.not_built_reason``) to why. ``aliases`` maps a
+        relation to ``{alias: column}`` from ``meta.columns.aliases`` (P15.17); an alias of a column the
+        relation lacks, or one that is itself a column, is left out."""
         rules: dict[str, Rule] = {}
         ordered: dict[str, tuple[str, ...]] = {}
         for relation, columns in tables.items():
@@ -264,7 +269,13 @@ class Relations:
                 raise ValueError(f"an as_of macro without its core table: {table}")
             macros.add(name)
         missing = {k.lower(): v for k, v in (unbuilt or {}).items() if k.lower() not in rules}
-        return cls(rules, ordered, exposure or Exposure(), frozenset(macros), missing, generation)
+        named: dict[str, dict[str, str]] = {}
+        for relation, pairs in (aliases or {}).items():
+            cols = {c.lower() for c in ordered.get(relation.lower(), ())}
+            for alias, column in pairs.items():
+                if column.lower() in cols and alias.lower() not in cols:
+                    named.setdefault(relation.lower(), {})[alias.lower()] = column.lower()
+        return cls(rules, ordered, exposure or Exposure(), frozenset(macros), missing, generation, named)
 
     def get(self, relation: str) -> Rule | None:
         return self.rules.get(relation.lower())
@@ -473,14 +484,23 @@ def _visible_columns(relation: str, relations: Relations) -> list[str]:
 
 def unknown_column(relation: str, column: str, relations: Relations) -> SandboxRejected:
     """The refusal of a column ``relation`` does not have, in MIA's words (P14.21): the table's columns, the
-    closest names and where their meanings are."""
+    closest names and where their meanings are. A name the catalog declares as an alias of a visible column
+    puts that column first with ``did you mean`` (P15.17); the spelling neighbours follow."""
     visible = _visible_columns(relation, relations)
     wanted = column.lower()
-    closest = [c for c in visible if len(c) >= 3 and (c.lower() in wanted or wanted in c.lower())]
+    meant = relations.aliases.get(relation, {}).get(wanted)
+    closest = [c for c in visible if c.lower() == meant]
+    closest += [
+        c
+        for c in visible
+        if len(c) >= 3 and (c.lower() in wanted or wanted in c.lower()) and c not in closest
+    ]
     for c in difflib.get_close_matches(column, visible, n=CLOSEST, cutoff=0.5):
         if c not in closest:
             closest.append(c)
     hint = f"; closest: {', '.join(closest[:CLOSEST])}" if closest else ""
+    if closest and closest[0].lower() == meant:
+        hint += f"; did you mean {closest[0]}"
     return SandboxRejected(
         "column",
         f"{relation} has no column {column}; columns: {', '.join(visible)}{hint}; "

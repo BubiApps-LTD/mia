@@ -264,6 +264,44 @@ def test_load_rejects_invalid_files(tmp_path: Path, change: tuple[str, str], nee
     assert any(needle in p for p in exc.value.problems), exc.value.problems
 
 
+def test_column_aliases_load_and_are_checked(tmp_path: Path) -> None:
+    """A column may declare ``aliases`` (P15.17): the other names agents write for it. An alias that is a
+    real column of the same table, that two columns share, or that is not a lower-case identifier is
+    refused."""
+    aliased = DAYS_CATALOG.replace(
+        "description: Source-local day., type: DATE}",
+        "description: Source-local day., type: DATE, aliases: [day, report_date]}",
+    )
+    root = write_catalog(tmp_path / "ok", {"core/days.yaml": aliased})
+    column = load_catalog(root)["core.days"].column("source_date")
+    assert column is not None
+    assert column.aliases == ("day", "report_date")
+    plain = load_catalog(write_catalog(tmp_path / "plain", {"core/days.yaml": DAYS_CATALOG}))["core.days"]
+    assert all(c.aliases == () for c in plain.columns)
+
+    for text, needle in (
+        (
+            aliased.replace("[day, report_date]", "[day, value]"),
+            "alias `value` of core.days.source_date is a column",
+        ),
+        (
+            aliased.replace(
+                "    source_field: campaign_id", "    source_field: campaign_id\n    aliases: [day]"
+            ),
+            "alias `day` of core.days is declared by more than one column",
+        ),
+        (
+            aliased.replace("[day, report_date]", "[Report Date]"),
+            "aliases must be a list of lower-case identifiers",
+        ),
+        (aliased.replace("[day, report_date]", "day"), "aliases must be a list of lower-case identifiers"),
+    ):
+        bad = write_catalog(tmp_path / str(abs(hash(text))), {"core/days.yaml": text})
+        with pytest.raises(CatalogError) as exc:
+            load_catalog(bad)
+        assert any(needle in p for p in exc.value.problems), exc.value.problems
+
+
 def test_load_reports_every_problem_and_duplicates(tmp_path: Path) -> None:
     root = write_catalog(
         tmp_path,

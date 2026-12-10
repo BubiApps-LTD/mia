@@ -44,7 +44,7 @@ columns:
   - {name: event_id, description: "The provider's event id; RevenueCat export events are export:<store transaction id>:purchase or :refund; Adapty events are the profile_event_id or h:<hash> of profile, type, time and transaction."}
   - {name: event_type, description: "trial_start, trial_convert, initial_purchase, renewal, cancellation, uncancellation, expiration, billing_issue, refund, product_change, non_renewing_purchase or other."}
   - {name: raw_event_type, description: "The provider's own event type (e.g. INITIAL_PURCHASE, subscription_renewed); NULL for RevenueCat export events."}
-  - {name: occurred_at, description: When the event happened (UTC).}
+  - {name: occurred_at, aliases: [event_at, event_time], description: When the event happened (UTC).}
   - {name: source_date, description: The UTC day of occurred_at.}
   - {name: user_key, pii_class: pseudonymous_id, description: "The provider's app user id (Adapty: profile_id); NULL when the provider did not report one."}
   - {name: store_app_ref, description: "The store app key (bundle id or package name) of the purchase, when reported."}

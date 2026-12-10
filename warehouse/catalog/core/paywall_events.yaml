@@ -27,7 +27,7 @@ columns:
   - {name: account_id, description: "The Adapty app id or the Superwall application id."}
   - {name: event_id, description: "h:<hash>: Adapty of profile, showing time, placement and paywall revision; Superwall of application, user, event name, time and properties."}
   - {name: event_type, description: "paywall_view (Adapty visit, Superwall paywall_open), paywall_close or paywall_decline (Superwall)."}
-  - {name: occurred_at, source_field: paywall_showed_at, description: When the paywall was shown (UTC).}
+  - {name: occurred_at, aliases: [event_at, event_time, shown_at], source_field: paywall_showed_at, description: When the paywall was shown (UTC).}
   - {name: source_date, description: The UTC day of occurred_at.}
   - {name: user_key, pii_class: pseudonymous_id, source_field: profile_id, description: "Adapty's profile id or Superwall's appUserId."}
   - {name: store, description: "The store of the app, e.g. app_store or play_store; NULL for Superwall."}
