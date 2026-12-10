@@ -1,6 +1,6 @@
 # MCP server: protocol, authentication, audit
 
-> Last updated: 2026-12-10 — P16.06; 2026-12-03 — P11.08, P10.08 · Source: blueprint §11.1, §11.2, §11.7 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-12-10 — P16.09, P16.06; 2026-12-03 — P11.08, P10.08 · Source: blueprint §11.1, §11.2, §11.7 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Protocol and connection
 
@@ -76,6 +76,18 @@ Local demo install (`mia init` → `mia demo` → `mia rebuild-warehouse` → `m
 | Cursor | `.cursor/mcp.json` | not installed on this machine → MV-03 (with screenshots of all three clients) |
 
 `claude mcp add … -s project` from the printed line writes the same `.mcp.json` shape; a project-scope server waits for the interactive trust prompt. `test_mcp_tokens.py` checks that the printed snippets parse to these shapes (shell line, Codex TOML without the token).
+
+## Asking the human
+
+P16.09 ([ADR-0043](../architecture/adr/0043-secret-entry-through-url-elicitation.md)): a step that must stay with the human (a secret, a sign-in, an approval, a confirm) never passes through the agent. A tool asks for it through `mia.mcp.elicit` and returns that in place of its result.
+
+- **URL mode:** `need_url(context, link_url, message, link_id=, purpose=, panel_page=)` returns an MCP 2026-07-28 `InputRequiredResult` with one `elicitation/create` URL request, keyed by the link's purpose (`credential`, `oauth` …), when the call is 2026-07-28 and its `_meta` client capabilities declare `elicitation.url`. The URL is MIA's single-use page ([P16.08](../data/storage.md) `human_links`), absolute and under 8 KiB.
+- **Form mode:** `need_confirm(context, schema, message, panel_page=)` asks one flat form (key `confirm`) when the call declares `elicitation.form` or a bare `elicitation: {}`. The schema is refused if a field looks like a secret (name, `format: password`, `writeOnly`, non-primitive type). It is used only for reversible changes that lose no synced data ([who confirms what](../product/mcp-panel-parity-tasks.md#defaults-taken-where-docs-and-adrs-were-silent)); a form answer is not proof that a human answered. `confirmation(context)` gives the answer on the retry.
+- **requestState** holds only the link ID (or `confirm`), never data. The SDK's `RequestStateBoundary` seals it with AES-256-GCM and binds it to the tool, its arguments and the token's principal, valid 15 minutes like a link. The key is derived (HKDF) from the master key, so state survives a restart; a tampered, foreign or expired state is refused with the JSON-RPC error `Invalid or expired requestState` before the tool runs. `asked_link(context)` gives the tool its link ID back.
+- **No mode declared** (or a 2025-era call): a tool error that says the client cannot open MIA's secure page and names the panel page; no link is made or shown. P16.10 replaces this with a printed link if M32 allows it.
+- **claude.ai limits:** one request per result, a link under 8 KiB, and a tool error instead of asking again with the link the human was already sent (the tool reports the outcome or makes a new link).
+- **Audit:** the `mcp_calls` row of an asking call has `error` = `input_required: <request key>` (the link purpose or `confirm`); the link never reaches the row.
+- Acceptance: `backend/tests/unit/test_mcp_elicit.py`.
 
 ## Untrusted data
 

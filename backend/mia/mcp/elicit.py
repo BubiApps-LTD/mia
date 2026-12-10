@@ -1,0 +1,221 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+"""Asking the human from a tool: URL and form elicitation (P16.09, ADR-0043, docs/mcp/server.md).
+
+A step that must stay with the human (a secret, a sign-in, an approval, a confirm) never passes through the
+agent. A tool asks for it with one helper and returns its result in place of the tool result:
+
+- ``need_url(context, link_url, message, link_id=..., purpose=..., panel_page=...)`` returns an MCP
+  2026-07-28 ``InputRequiredResult`` with one URL request (the single-use page of P16.08) when the call
+  declares ``elicitation.url``. ``need_confirm(context, schema, message, panel_page=...)`` returns one form
+  request when the call declares form mode (``elicitation.form``, or a bare ``elicitation: {}``). A form never
+  carries a secret field (the spec forbids secrets in form mode) and is used only for the reversible changes
+  of docs/product/mcp-panel-parity-tasks.md "Who confirms what".
+- ``requestState`` holds only the link ID (or the ``confirm`` marker), never data. The SDK's
+  ``RequestStateBoundary`` seals it (AES-256-GCM, bound to the tool, its arguments and the token's principal);
+  ``state_security`` derives the sealing key from the master key, so state minted before a restart stays
+  valid and a tampered or foreign state is refused with "Invalid or expired requestState".
+- On the retry ``asked_link(context)`` gives the tool its link ID back, and ``confirmation(context)`` the
+  human's form answer.
+- A client that declares neither mode (or a 2025-era call) gets a tool error that names the panel page and
+  says the client cannot open MIA's secure page; no link is made or shown. P16.10 replaces this with the
+  printed link if M32 allows it.
+- claude.ai limits (ADR-0043): one request per result, a link under 8 KiB, and a tool error instead of
+  asking again with the link the human was already sent.
+- The audit row (``mia.mcp.server``) records ``input_required`` with the request key, which is the link's
+  purpose (``credential``, ``oauth`` ...) or ``confirm``; never the link (``input_required_note``).
+"""
+
+import hashlib
+import re
+from collections.abc import Callable, Mapping
+from typing import Any, Final
+
+from cryptography.hazmat.primitives.hashes import SHA256
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+from mcp.server.mcpserver import Context
+from mcp.server.mcpserver.exceptions import ToolError
+from mcp.server.request_state import AESGCMRequestStateCodec, InvalidRequestState, RequestStateSecurity
+from mcp.types import (
+    ElicitRequest,
+    ElicitRequestFormParams,
+    ElicitRequestURLParams,
+    ElicitResult,
+    InputRequiredResult,
+)
+from mcp_types.version import is_version_at_least
+
+from mia.state.human_links import DEFAULT_TTL
+from mia.state.schema import HUMAN_LINK_PURPOSES
+
+__all__ = [
+    "CONFIRM",
+    "MAX_LINK_BYTES",
+    "MasterKeyStateCodec",
+    "asked_link",
+    "confirmation",
+    "declares_form",
+    "declares_url",
+    "input_required_note",
+    "need_confirm",
+    "need_url",
+    "state_security",
+]
+
+INPUT_REQUIRED_VERSION: Final = "2026-07-28"
+MAX_LINK_BYTES: Final = 8 * 1024
+"""claude.ai refuses longer URL requests (ADR-0043)."""
+CONFIRM: Final = "confirm"
+"""The request key and ``requestState`` of a form confirm."""
+_LINK_STATE: Final = "link:"
+_STATE_KDF_INFO: Final = b"mia/mcp/request-state/v1"
+_ORIGIN = re.compile(r"^(?:https://[^/\s]+|http://(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?)/\S*$")
+_SECRET_NAME = re.compile(r"secret|password|passwd|token|api.?key|private.?key|credential|totp|otp", re.I)
+_FORM_TYPES: Final = frozenset({"string", "number", "integer", "boolean"})
+
+
+def _modern(context: Context[Any, Any]) -> bool:
+    version = context.protocol_version
+    return version is not None and is_version_at_least(version, INPUT_REQUIRED_VERSION)
+
+
+def declares_url(context: Context[Any, Any]) -> bool:
+    """The call is 2026-07-28 or later and its client capabilities declare ``elicitation.url``."""
+    capabilities = context.client_capabilities
+    elicitation = capabilities.elicitation if capabilities is not None else None
+    return _modern(context) and elicitation is not None and elicitation.url is not None
+
+
+def declares_form(context: Context[Any, Any]) -> bool:
+    """The call is 2026-07-28 or later and declares form mode (``form``, or a bare ``elicitation: {}``)."""
+    capabilities = context.client_capabilities
+    elicitation = capabilities.elicitation if capabilities is not None else None
+    if not _modern(context) or elicitation is None:
+        return False
+    return elicitation.form is not None or elicitation.url is None
+
+
+def _cannot_open(panel_page: str, what: str) -> ToolError:
+    return ToolError(
+        f"This client cannot open MIA's secure page: it declares no {what} elicitation. "
+        f"Ask the human to open the MIA panel at {panel_page} and finish the step there."
+    )
+
+
+def asked_link(context: Context[Any, Any]) -> str | None:
+    """The link ID this call asked the human with on an earlier round (unsealed by the SDK), or ``None``."""
+    state = context.request_state
+    if isinstance(state, str) and state.startswith(_LINK_STATE):
+        return state.removeprefix(_LINK_STATE) or None
+    return None
+
+
+def need_url(
+    context: Context[Any, Any],
+    link_url: str,
+    message: str,
+    *,
+    link_id: str,
+    purpose: str,
+    panel_page: str,
+) -> InputRequiredResult:
+    """Ask the human to open ``link_url`` (MIA's single-use page) through the client's URL elicitation.
+
+    Raises ``ToolError`` when the call declares no URL mode (naming ``panel_page``), when the link is not an
+    absolute MIA URL under 8 KiB, and when this round already carries the same link (the human was sent it:
+    the tool reports the outcome or makes a new link, it never repeats one).
+    """
+    if purpose not in HUMAN_LINK_PURPOSES:
+        raise ValueError(f"unknown link purpose {purpose!r}")
+    if not declares_url(context):
+        raise _cannot_open(panel_page, "URL")
+    if not _ORIGIN.match(link_url) or len(link_url.encode()) >= MAX_LINK_BYTES:
+        raise ToolError("MIA could not build a valid link for this step; check the public URL in Settings")
+    if not link_id or link_id not in link_url:
+        raise ValueError("the link URL must carry its link ID")
+    if asked_link(context) == link_id:
+        raise ToolError(
+            "The human was already sent this link and has not finished the step; "
+            "call the tool again without requestState for a new link."
+        )
+    request = ElicitRequest(params=ElicitRequestURLParams(message=message, url=link_url))
+    return InputRequiredResult(input_requests={purpose: request}, request_state=_LINK_STATE + link_id)
+
+
+def _check_form_schema(schema: Mapping[str, Any]) -> None:
+    if schema.get("type") != "object" or not isinstance(schema.get("properties"), Mapping):
+        raise ValueError("a confirm form is a flat object schema")
+    for name, prop in schema["properties"].items():
+        if _SECRET_NAME.search(str(name)) or not isinstance(prop, Mapping):
+            raise ValueError(f"a confirm form never asks for a secret ({name!r}); use a URL page")
+        if prop.get("type") not in _FORM_TYPES or prop.get("format") == "password" or prop.get("writeOnly"):
+            raise ValueError(f"a confirm form field is a plain value, never a secret ({name!r})")
+
+
+def need_confirm(
+    context: Context[Any, Any], schema: Mapping[str, Any], message: str, *, panel_page: str
+) -> InputRequiredResult:
+    """Ask the human to confirm a reversible change through the client's form elicitation.
+
+    Raises ``ToolError`` naming ``panel_page`` when the call declares no form mode, and ``ValueError``
+    when the schema could carry a secret (form mode never does, U-08)."""
+    _check_form_schema(schema)
+    if not declares_form(context):
+        raise _cannot_open(panel_page, "form")
+    request = ElicitRequest(params=ElicitRequestFormParams(message=message, requested_schema=dict(schema)))
+    return InputRequiredResult(input_requests={CONFIRM: request}, request_state=CONFIRM)
+
+
+def confirmation(context: Context[Any, Any]) -> ElicitResult | None:
+    """The human's answer to this call's form confirm, or ``None`` when none was asked or answered."""
+    if context.request_state != CONFIRM:
+        return None
+    answer = (context.input_responses or {}).get(CONFIRM)
+    return answer if isinstance(answer, ElicitResult) else None
+
+
+def input_required_note(result: InputRequiredResult) -> str:
+    """The audit text of an asking result: the request keys (link purpose or ``confirm``), never the link."""
+    keys = sorted((result.input_requests or {}).keys())
+    return "input_required: " + (", ".join(keys) if keys else "state only")
+
+
+def _derive_state_key(master: bytes) -> bytes:
+    return HKDF(algorithm=SHA256(), length=32, salt=None, info=_STATE_KDF_INFO).derive(master)
+
+
+class MasterKeyStateCodec:
+    """``RequestStateCodec`` under a key derived from the master key, read when first needed.
+
+    The master key is loaded in the app's lifespan, after the server is built, so the codec reads it
+    through ``key``. While no key is loaded nothing is sealed (an internal error) and nothing unseals."""
+
+    def __init__(self, key: Callable[[], bytes | None]) -> None:
+        self._key = key
+        self._cached: tuple[bytes, AESGCMRequestStateCodec] | None = None
+
+    def _codec(self) -> AESGCMRequestStateCodec | None:
+        master = self._key()
+        if master is None:
+            return None
+        fingerprint = hashlib.sha256(master).digest()
+        if self._cached is None or self._cached[0] != fingerprint:
+            self._cached = (fingerprint, AESGCMRequestStateCodec([_derive_state_key(master)]))
+        return self._cached[1]
+
+    def seal(self, payload: bytes) -> str:
+        codec = self._codec()
+        if codec is None:
+            raise RuntimeError("the master key is not loaded")
+        return codec.seal(payload)
+
+    def unseal(self, token: str) -> bytes:
+        codec = self._codec()
+        if codec is None:
+            raise InvalidRequestState("no key")
+        return codec.unseal(token)
+
+
+def state_security(key: Callable[[], bytes | None]) -> RequestStateSecurity:
+    """The server's ``requestState`` policy: master-key-derived sealing, valid as long as a link (15 min)."""
+    return RequestStateSecurity(codec=MasterKeyStateCodec(key), ttl=DEFAULT_TTL.total_seconds())

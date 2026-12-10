@@ -420,6 +420,8 @@ def create_app(
             recovery=lambda: recovery,
             clock=lambda: clock() if callable(clock := _app_attr("clock")) else datetime.now(UTC),
         ),
+        # P16.09: requestState is sealed under a key derived from the master key, so it survives a restart
+        state_key=lambda: loaded.key.material() if (loaded := _app_attr("master_key")) is not None else None,
     )
     # P10.01: a 401 from /mcp names the RFC 9728 metadata once the public HTTPS URL is set.
     mcp_app = protect_mcp(mount_app(mcp_server), lambda: app_state.get("engine"))

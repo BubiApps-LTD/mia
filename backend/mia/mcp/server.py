@@ -35,6 +35,10 @@
   the tool's scope (``mia.mcp.tools.TOOL_SCOPES``); ``mia.oauth.server.protect_mcp`` adds
   ``resource_metadata`` when OAuth is on. A call without the headers (2025 era) is not classified from its
   body: the tool's own ``Caller.require`` answers with the same text as a tool error.
+- Asking the human (P16.09, ``mia.mcp.elicit``): a tool may return an ``InputRequiredResult`` with one URL or
+  form request when the call declares that elicitation mode; ``requestState`` carries only the link ID,
+  sealed under a key derived from the master key (``state_key``). The audit row records ``input_required``
+  with the request key (the link purpose), never the link.
 - Audit (P3.12, ``mia.mcp.audit``): every ``tools/call``, refused or failed calls included, is written to
   ``mcp_calls`` with its token ID, argument summary, duration, row count and error. The row is written off
   the event loop after the call; a failing audit write is logged and never changes the agent's result.
@@ -76,6 +80,7 @@ from mia import __version__
 from mia.mcp.action_tools import ActionToolService, register_action_tools
 from mia.mcp.audit import AuditLog
 from mia.mcp.connection_tools import ConnectionToolService, register_connection_tools
+from mia.mcp.elicit import input_required_note, state_security
 from mia.mcp.ga4_tool import Ga4QueryService, register_ga4_tool
 from mia.mcp.read_tools import register_read_tools
 from mia.mcp.reader import Caller, ReadError, ReadService
@@ -135,7 +140,9 @@ def _row_count(result: CallToolResult | InputRequiredResult) -> int | None:
 
 
 def _error_text(result: CallToolResult | InputRequiredResult) -> str | None:
-    if not isinstance(result, CallToolResult) or not result.is_error:
+    if isinstance(result, InputRequiredResult):
+        return input_required_note(result)  # the request key (link purpose), never the link (P16.09)
+    if not result.is_error:
         return None
     text = " ".join(c.text for c in result.content if isinstance(c, TextContent))
     return text or "error"
@@ -209,10 +216,13 @@ def build_server(
     repos: RepoToolService | None = None,
     actions: ActionToolService | None = None,
     connections: ConnectionToolService | None = None,
+    state_key: Callable[[], bytes | None] | None = None,
 ) -> MiaMCPServer:
     """The MIA MCP server with its instructions and the bearer hook on (no verifier = no token admitted).
 
-    ``audit`` gives the ``mcp_calls`` log (P3.12); ``mia.app.create_app`` always passes one.
+    ``audit`` gives the ``mcp_calls`` log (P3.12); ``mia.app.create_app`` always passes one. ``state_key``
+    gives the master key the ``requestState`` sealing key is derived from (P16.09, ``mia.mcp.elicit``), so
+    state survives a restart; without it the SDK's process-local key seals it.
     """
     server = MiaMCPServer(
         SERVER_NAME,
@@ -223,6 +233,7 @@ def build_server(
         # protected resource metadata for an authorization server MIA does not have until P10 (ADR-0018).
         auth=AuthSettings(issuer_url=AnyHttpUrl(LOCAL_ISSUER_URL), resource_server_url=None),
         cache_hints=LIST_CACHE_HINTS,
+        request_state_security=state_security(state_key) if state_key is not None else None,
     )
     server.audit = audit
     register_prompts(server)
