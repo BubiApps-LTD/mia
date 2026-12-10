@@ -196,6 +196,14 @@ AUDIT_TOOLS = ("logs_get", "mcp_calls_list")
 # (READ_HINTS), token_revoke only reduces access, irreversibly and idempotently (REDUCE_HINTS)
 TOKEN_READ_TOOLS = ("tokens_list", "mcp_bundle_get")
 TOKEN_REVOKE_TOOLS = ("token_revoke",)
+# P17.22: the Agents > OAuth section, installation-wide (no project): oauth_clients_list is read-only
+# (READ_HINTS), oauth_client_create adds a public client each call (LINK_HINTS), the revokes only reduce
+# access, irreversibly and idempotently (REDUCE_HINTS), oauth_dcr_set only turns DCR off (SETTINGS_HINTS)
+OAUTH_READ_TOOLS = ("oauth_clients_list",)
+OAUTH_CREATE_TOOLS = ("oauth_client_create",)
+OAUTH_REVOKE_TOOLS = ("oauth_client_revoke", "oauth_grant_revoke")
+OAUTH_SET_TOOLS = ("oauth_dcr_set",)
+OAUTH_TOOLS = (*OAUTH_READ_TOOLS, *OAUTH_CREATE_TOOLS, *OAUTH_REVOKE_TOOLS, *OAUTH_SET_TOOLS)
 REPO_TOOLS = ("repo_list", "repo_tree", "repo_search", "repo_read", "repo_log")  # P8.03, read-only
 SYNC_HINTS = {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": True}
 ACTION_HINTS = {
@@ -469,6 +477,7 @@ async def test_lists_are_deterministic_and_name_ordered(site: dict[str, str]) ->
             *AUDIT_TOOLS,
             *TOKEN_READ_TOOLS,
             *TOKEN_REVOKE_TOOLS,
+            *OAUTH_TOOLS,
         ]
     )
     assert {r["uri"] for r in first["resources"]} == {
@@ -508,6 +517,7 @@ async def test_schemas_are_valid_and_annotations_correct(site: dict[str, str]) -
             *AUDIT_TOOLS,
             *TOKEN_READ_TOOLS,
             *TOKEN_REVOKE_TOOLS,
+            *OAUTH_TOOLS,
         ):
             assert "project" in required, name  # U-09
         hints = {k: t["annotations"].get(k) for k in READ_HINTS}
@@ -529,6 +539,7 @@ async def test_schemas_are_valid_and_annotations_correct(site: dict[str, str]) -
             or name in PROJECT_CREATE_TOOLS
             or name in APP_ADD_TOOLS
             or name in CV_SCHEMA_ADD_TOOLS
+            or name in OAUTH_CREATE_TOOLS
             else SETTINGS_HINTS
             if name in SETTINGS_TOOLS
             or name in BINDING_TOOLS
@@ -538,12 +549,14 @@ async def test_schemas_are_valid_and_annotations_correct(site: dict[str, str]) -
             or name in READ_DENY_SET_TOOLS
             or name in UNASSIGNED_ASSIGN_TOOLS
             or name in ADMIN_SET_TOOLS
+            or name in OAUTH_SET_TOOLS
             else REDUCE_HINTS
             if name in REDUCE_TOOLS
             or name in APP_REMOVE_TOOLS
             or name in REPO_REMOVE_TOOLS
             or name in CV_SCHEMA_REMOVE_TOOLS
             or name in TOKEN_REVOKE_TOOLS
+            or name in OAUTH_REVOKE_TOOLS
             else SETUP_HINTS[name]
             if name in SETUP_TOOLS
             else ACTION_HINTS.get(name, READ_HINTS)

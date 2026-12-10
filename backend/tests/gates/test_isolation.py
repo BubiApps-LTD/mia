@@ -701,3 +701,41 @@ def test_token_tools_refuse_a_project_restricted_token(tmp_path: Path) -> None:
     listed = service.list(Caller("tok-all", ("read", "admin"), None))
     assert [t.token_id for t in listed.tokens] == [other.token_id]
     engine.dispose()
+
+
+def test_oauth_tools_refuse_a_project_restricted_token(tmp_path: Path) -> None:
+    """P17.22 (U-09): an OAuth client or grant serves every project, so the five OAuth tools refuse a token
+    restricted to projects before reading or changing ``oauth_clients``/``oauth_grants``."""
+    from sqlalchemy import Engine
+
+    from mia.mcp.admin_tools import OAuthToolService
+    from mia.mcp.reader import Caller, ReadError
+    from mia.oauth.registry import ClientRegistry
+    from mia.state.migrations import open_state
+
+    engine = open_state(tmp_path / "state.sqlite")
+    stored, _ = ClientRegistry(engine).register(
+        name="p2 connector", redirect_uris=["https://p2.example.test/cb"], confidential=False
+    )
+    opened: list[str] = []
+
+    def source() -> Engine:
+        opened.append("engine")
+        return engine
+
+    service = OAuthToolService(source)
+    p1 = Caller("tok-p1", ("read", "admin"), ("p1",))
+    for call in (
+        lambda: service.section(p1),
+        lambda: service.create(p1, "x", ["https://p1.example.test/cb"], False),
+        lambda: service.revoke_client(p1, stored.client_id),
+        lambda: service.revoke_grant(p1, "grant-x"),
+        lambda: service.set_dcr(p1, False),
+    ):
+        with pytest.raises(ReadError, match="all-projects token"):
+            call()
+    assert opened == []
+    assert [c.active for c in ClientRegistry(engine).clients()] == [True]
+    listed = service.section(Caller("tok-all", ("read", "admin"), None))
+    assert [c.client_id for c in listed.clients] == [stored.client_id]
+    engine.dispose()

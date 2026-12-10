@@ -197,6 +197,11 @@ async def test_the_ten_read_tools_are_listed_with_schemas_and_read_only_hints(si
             "tokens_list",
             "token_revoke",
             "mcp_bundle_get",
+            "oauth_clients_list",
+            "oauth_client_create",
+            "oauth_client_revoke",
+            "oauth_grant_revoke",
+            "oauth_dcr_set",
         ]
     )
     assert forbidden_tool_names(names) == []
@@ -235,6 +240,10 @@ async def test_the_ten_read_tools_are_listed_with_schemas_and_read_only_hints(si
             "unassigned_assign",  # P17.17
             "settings_set",  # P17.18
             "token_revoke",  # P17.20
+            "oauth_client_create",  # P17.22
+            "oauth_client_revoke",  # P17.22
+            "oauth_grant_revoke",  # P17.22
+            "oauth_dcr_set",  # P17.22
         )
         assert t.annotations.read_only_hint is (not writes_state), t.name
         # P17.09: disconnect and "Disable writes" delete saved keys; P17.12: project_delete
@@ -246,6 +255,8 @@ async def test_the_ten_read_tools_are_listed_with_schemas_and_read_only_hints(si
             "project_repo_remove",  # P17.14
             "cv_schema_remove",  # P17.16
             "token_revoke",  # P17.20
+            "oauth_client_revoke",  # P17.22
+            "oauth_grant_revoke",  # P17.22
         )
         assert t.annotations.destructive_hint is destructive, t.name
         assert t.description, t.name

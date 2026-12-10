@@ -41,7 +41,7 @@ from mia.manage.projects import refresh_after_delete
 from mia.manage.publish import published_of
 from mia.manage.setup import DemoLoader
 from mia.mcp.action_tools import ActionToolService
-from mia.mcp.admin_tools import AuditToolService, SettingsToolService, TokenToolService
+from mia.mcp.admin_tools import AuditToolService, OAuthToolService, SettingsToolService, TokenToolService
 from mia.mcp.audit import AuditLog
 from mia.mcp.connection_tools import ConnectionToolService
 from mia.mcp.ga4_tool import REFRESH_LOCK, Ga4QueryService, refresh_warehouse
@@ -501,6 +501,8 @@ def create_app(
         audit_tools=AuditToolService(lambda: app_state.get("engine"), logs=lambda: log_buffer),
         # P17.20: the Agents page's token list, revoke and bundle, through mia.manage.tokens
         token_tools=TokenToolService(lambda: app_state.get("engine")),
+        # P17.22: the Agents page's OAuth section, through mia.manage.oauth_clients
+        oauth_tools=OAuthToolService(lambda: app_state.get("engine")),
         # P16.09: requestState is sealed under a key derived from the master key, so it survives a restart
         state_key=lambda: loaded.key.material() if (loaded := _app_attr("master_key")) is not None else None,
     )

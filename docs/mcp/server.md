@@ -1,6 +1,6 @@
 # MCP server: protocol, authentication, audit
 
-> Last updated: 2026-12-10 — P17.20 (tokens_list, token_revoke, mcp_bundle_get), P16.22, P16.12, P16.11, P16.09, P16.06; 2026-12-03 — P11.08, P10.08 · Source: blueprint §11.1, §11.2, §11.7 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-12-10 — P17.22 (OAuth clients, grants and DCR over MCP), P17.20 (tokens_list, token_revoke, mcp_bundle_get), P16.22, P16.12, P16.11, P16.09, P16.06; 2026-12-03 — P11.08, P10.08 · Source: blueprint §11.1, §11.2, §11.7 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Protocol and connection
 
@@ -62,6 +62,7 @@
   - **Pre-registration:** the owner adds a client in the panel's MCP tab (name, redirect URIs, public or confidential). MIA generates `mia_client_…` and, for a confidential client, a `mia_cs_…` secret shown once; only its SHA-256 is stored (U-08).
   - **DCR (opt-in):** `POST /oauth/register` (RFC 7591) answers 404 unless the `oauth.dcr` setting is on (off by default); only then is `registration_endpoint` published. It takes a JSON body (at most 16 KB) with 1-10 allowed `redirect_uris`, an optional `client_name`, `token_endpoint_auth_method` `none`, `client_secret_basic` (the RFC default) or `client_secret_post`, `grant_types` within `authorization_code`/`refresh_token`, `response_types` `code` and known scopes. A confidential client gets a secret that never expires. At most 100 live dynamic clients. A dynamic client keeps working after DCR is turned off, until it is revoked.
   - Revoking a stored client revokes its grants. The panel also lists every live grant (CIMD clients included) and revokes any one of them.
+  - **Over MCP (P17.22):** the same code (`mia.manage.oauth_clients`) serves `oauth_clients_list`, `oauth_client_create`, `oauth_client_revoke`, `oauth_grant_revoke` and `oauth_dcr_set` (scope `admin`, all-projects token). Only changes that create no secret and widen no registration apply: public clients, revokes and DCR off. A confidential client and DCR on change nothing and return the Agents page (`human_step_link(step=oauth)`), so a client secret is only ever shown to the human (U-08) and self-registration stays the human's opt-in (S-03). See [tools](tools.md#oauth-clients-grants-and-dcr-as-built-p1722).
 - Acceptance: `backend/tests/gates/test_oauth.py` (`oauth:test`, [gates](../development/gates.md)); the restricted fetcher and download URLs under `ssrf:test`. The end-to-end remote client flow (MCP SDK OAuth client with CIMD; read-only tokens never reach a write tool: every tool without `readOnlyHint` needs the `propose` scope, `sync_request` the `sync` or `propose` scope) is `scn_oauth_remote_client` (P10.03).
 
 **Rule (S-03):** The MCP endpoint is never exposed without authentication, in any configuration. This includes local installations.

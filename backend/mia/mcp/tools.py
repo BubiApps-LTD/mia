@@ -73,6 +73,11 @@ TOOLS: tuple[str, ...] = (
     "tokens_list",
     "token_revoke",
     "mcp_bundle_get",
+    "oauth_clients_list",
+    "oauth_client_create",
+    "oauth_client_revoke",
+    "oauth_grant_revoke",
+    "oauth_dcr_set",
 )
 """Registered tool names: the read tools (P3.07, ``mia.mcp.read_tools.READ_TOOLS``),
 ``source_query_ga4`` (P5.02, ``mia.mcp.ga4_tool``), ``sync_request`` (P8.02, ``mia.mcp.sync_tool``) and the
@@ -94,7 +99,9 @@ repo tools (P8.03, ``mia.mcp.repo_tools.REPO_TOOLS``) and the proposal tools (P9
 ``settings_get`` and ``settings_set`` (P17.18, ``mia.mcp.admin_tools.ADMIN_TOOLS``) and the logs and call
 audit tools ``logs_get`` and ``mcp_calls_list`` (P17.19, ``mia.mcp.admin_tools.AUDIT_TOOLS``) and the Agents
 page tools ``tokens_list``, ``token_revoke`` and ``mcp_bundle_get`` (P17.20,
-``mia.mcp.admin_tools.TOKEN_TOOLS``)."""
+``mia.mcp.admin_tools.TOKEN_TOOLS``) and the OAuth tools ``oauth_clients_list``, ``oauth_client_create``,
+``oauth_client_revoke``, ``oauth_grant_revoke`` and ``oauth_dcr_set`` (P17.22,
+``mia.mcp.admin_tools.OAUTH_TOOLS``)."""
 
 TOOL_SCOPES: dict[str, str] = {
     **dict.fromkeys(TOOLS, "read"),
@@ -129,6 +136,11 @@ TOOL_SCOPES: dict[str, str] = {
     "mcp_calls_list": "admin",
     "tokens_list": "admin",
     "token_revoke": "admin",
+    "oauth_clients_list": "admin",
+    "oauth_client_create": "admin",
+    "oauth_client_revoke": "admin",
+    "oauth_grant_revoke": "admin",
+    "oauth_dcr_set": "admin",
     "actions_propose": "propose",
     "actions_cancel": "propose",
 }

@@ -412,6 +412,10 @@ def setup_markdown(status: SetupStatusResult | None, why_not: str | None = None)
         "- `tokens_list` (scope `admin`, all-projects token) shows the agent tokens' metadata, never a "
         "token; `token_revoke` revokes one (its next request gets 401). `mcp_bundle_get` (scope `read`) "
         "returns the Claude Desktop extension for the human to open; it holds no token.",
+        "- OAuth clients (scope `admin`, all-projects token): `oauth_clients_list` shows clients and grants, "
+        "never a secret; `oauth_client_create` adds a public client; `oauth_client_revoke` and "
+        "`oauth_grant_revoke` cut access; `oauth_dcr_set(enabled=false)` turns registration off. A "
+        "confidential client or registration on is the human's step: the tool returns the Agents page.",
         "- `sync_request(connection=...)` queues every stream that is on, like the panel's Sync now; "
         "`stream_history_retry` queues a stream's failed history parts again (scope `sync`).",
         "- `connection_writes_disable` (scope `configure`) deletes an ad connection's write key; "

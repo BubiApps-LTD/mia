@@ -86,6 +86,7 @@ async def _list() -> list[Tool]:
         settings=unused,  # settings_get, settings_set (P17.18)
         audit_tools=unused,  # logs_get, mcp_calls_list (P17.19)
         token_tools=unused,  # tokens_list, token_revoke, mcp_bundle_get (P17.20)
+        oauth_tools=unused,  # oauth_clients_list, oauth_client_create, ... (P17.22)
     )
     return list(await server.list_tools())
 

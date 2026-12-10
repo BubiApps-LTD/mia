@@ -978,3 +978,139 @@ def test_dcr_live_clients_are_capped(registry_client: TestClient) -> None:
     refused = registry_client.post(REGISTER_PATH, json={"redirect_uris": [REDIRECT]})
     assert refused.status_code == 400
     assert refused.json()["error"] == "invalid_client_metadata"
+
+
+# --- P17.22: OAuth clients, grants and DCR over MCP --------------------------------------------------------
+
+
+def _admin_call(client: TestClient, token: str, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    """``tools/call`` with an agent token; returns the JSON-RPC result (``isError`` on a tool error)."""
+    answer = client.post(
+        "/mcp",
+        json={
+            "jsonrpc": "2.0",
+            "id": 9,
+            "method": "tools/call",
+            "params": {"name": name, "arguments": arguments},
+        },
+        headers={**MCP_HEADERS, "Authorization": f"Bearer {token}", "MCP-Protocol-Version": "2025-11-25"},
+    )
+    assert answer.status_code == 200, answer.text
+    result = dict(answer.json()["result"])
+    assert "client_secret" not in json.dumps(result)  # U-08: never a secret field, never a secret
+    assert "mia_cs_" not in json.dumps(result)
+    assert "secret_hash" not in json.dumps(result)
+    return result
+
+
+def _admin_data(client: TestClient, token: str, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    result = _admin_call(client, token, name, arguments)
+    assert result.get("isError") is not True, result
+    data = dict(result["structuredContent"])
+    assert next(iter(data)) == "provenance"  # U-03
+    return data
+
+
+def _admin_error(client: TestClient, token: str, name: str, arguments: dict[str, Any]) -> str:
+    result = _admin_call(client, token, name, arguments)
+    assert result.get("isError") is True, result
+    return " ".join(c["text"] for c in result["content"])
+
+
+def test_oauth_admin_over_mcp_is_tighten_only(registry_client: TestClient, data_dir: Path) -> None:
+    """P17.22 (R-MCP, U-08, S-03): an admin agent lists OAuth clients and grants, creates public clients and
+    revokes clients and grants over MCP with the panel's code; a confidential client and turning DCR on are
+    the human's steps: the tool changes nothing and returns the Agents page link."""
+    engine = _engine(registry_client)
+    admin = TokenStore(engine).create("admin agent", scopes=["read", "admin"]).token
+    reader = TokenStore(engine).create("read agent", scopes=["read"]).token
+
+    # a public client created over MCP runs the authorization flow (no secret exists for it)
+    created = _admin_data(
+        registry_client,
+        admin,
+        "oauth_client_create",
+        {"name": "Agent made client", "redirect_uris": [REDIRECT]},
+    )
+    assert created["created"] is True
+    public = created["client"]
+    assert public["client_id"].startswith(CLIENT_ID_PREFIX)
+    assert (public["kind"], public["confidential"], public["active"]) == ("registered", False, True)
+    tokens = _flow(registry_client, public["client_id"], REDIRECT)
+    assert tokens.status_code == 200, tokens.text
+    access = tokens.json()["access_token"]
+    assert _mcp(registry_client, access).status_code == 200
+
+    # a confidential client is the human's step: nothing is stored, the Agents page link comes back
+    confidential = _admin_data(
+        registry_client,
+        admin,
+        "oauth_client_create",
+        {"name": "Secret client", "redirect_uris": [REDIRECT], "confidential": True},
+    )
+    assert confidential["created"] is False
+    assert confidential["client"] is None
+    assert confidential["human_step"]["url"] == f"{ISSUER}/agents"
+    assert confidential["human_step"]["step"] == "oauth"
+
+    # the list is the panel's section (U-08: no secret, no hash)
+    listed = _admin_data(registry_client, admin, "oauth_clients_list", {})
+    registry_client.cookies.clear()
+    _panel(registry_client)
+    panel = registry_client.get("/api/mcp/oauth").json()
+    registry_client.cookies.clear()
+    assert [c["client_id"] for c in listed["clients"]] == [c["client_id"] for c in panel["clients"]]
+    assert [c["client_id"] for c in listed["clients"]] == [public["client_id"]]
+    assert [g["grant_id"] for g in listed["grants"]] == [g["grant_id"] for g in panel["grants"]]
+    assert (listed["enabled"], listed["issuer"], listed["dcr_enabled"]) == (True, ISSUER, False)
+    [grant] = listed["grants"]
+    assert grant["client_id"] == public["client_id"]
+    assert "clients[].name" in listed["untrusted"]["fields"]
+
+    # a revoked grant's token gets 401; a repeat changes nothing; an unknown grant is a tool error
+    revoked = _admin_data(registry_client, admin, "oauth_grant_revoke", {"grant_id": grant["grant_id"]})
+    assert revoked["changed"] is True
+    assert _mcp(registry_client, access).status_code == 401
+    again = _admin_data(registry_client, admin, "oauth_grant_revoke", {"grant_id": grant["grant_id"]})
+    assert again["changed"] is False
+    assert "unknown grant" in _admin_error(registry_client, admin, "oauth_grant_revoke", {"grant_id": "nope"})
+
+    # DCR on is the human's step: /oauth/register stays 404 and the link comes back; off applies at once
+    request = {"redirect_uris": [REDIRECT], "token_endpoint_auth_method": "none"}
+    switched = _admin_data(registry_client, admin, "oauth_dcr_set", {"enabled": True})
+    assert (switched["changed"], switched["dcr_enabled"]) == (False, False)
+    assert switched["human_step"]["url"] == f"{ISSUER}/agents"
+    assert registry_client.post(REGISTER_PATH, json=request).status_code == 404
+    set_oauth_dcr_enabled(engine, True)  # the human turned it on in the panel
+    assert registry_client.post(REGISTER_PATH, json=request).status_code == 201
+    off = _admin_data(registry_client, admin, "oauth_dcr_set", {"enabled": False})
+    assert (off["changed"], off["dcr_enabled"], off["human_step"]) == (True, False, None)
+    assert registry_client.post(REGISTER_PATH, json=request).status_code == 404
+
+    # revoking the client stops it at the authorization endpoint; a repeat changes nothing
+    gone = _admin_data(registry_client, admin, "oauth_client_revoke", {"client_id": public["client_id"]})
+    assert (gone["changed"], gone["client"]["active"]) == (True, False)
+    _, challenge = _pkce()
+    refused = registry_client.get(
+        AUTHORIZE_PATH, params=_auth_params(challenge, client_id=public["client_id"], redirect_uri=REDIRECT)
+    )
+    assert refused.status_code == 400
+    assert (
+        _admin_data(registry_client, admin, "oauth_client_revoke", {"client_id": public["client_id"]})[
+            "changed"
+        ]
+        is False
+    )
+    assert "unknown client" in _admin_error(
+        registry_client, admin, "oauth_client_revoke", {"client_id": "mia_client_nobody"}
+    )
+
+    # a token without the admin scope changes nothing; no secret was ever stored for the public client
+    for name, arguments in (
+        ("oauth_clients_list", {}),
+        ("oauth_client_create", {"name": "x", "redirect_uris": [REDIRECT]}),
+        ("oauth_dcr_set", {"enabled": False}),
+    ):
+        assert "no admin scope" in _admin_error(registry_client, reader, name, arguments)
+    dump = "\n".join(sqlite3.connect(data_dir / "state.sqlite").iterdump())
+    assert "mia_cs_" not in dump
