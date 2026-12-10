@@ -9,6 +9,7 @@ after an earlier failure clears it. Backfill and gap-fill parts are the stream's
 the stream and never clear a pull failure (P11.37).
 """
 
+import json
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -18,10 +19,19 @@ import pytest
 from sqlalchemy import insert
 from sqlalchemy.engine import Engine
 
-from mia.mcp.reader import Caller, ReadService
-from mia.scheduler.model import to_text
+from mia.connectors.base.errors import AuthError
+from mia.connectors.base.jobs import AuthStrikes
+from mia.connectors.stale_auth import AuthRecovery, RecheckBackoff, recheck_stale_auth_errors
+from mia.mcp.read_tools import SyncStatus
+from mia.mcp.reader import Caller, ReadError, ReadService
+from mia.scheduler import JobKind, JobQueue, Priority
+from mia.scheduler.model import Job, JobStatus, to_text
 from mia.state import open_state, state_path
+from mia.state.connections import credential_record_id
+from mia.state.projects import ProjectStore
+from mia.state.records import SqliteRecordStore
 from mia.state.schema import jobs
+from mia.vault import REDACTOR, Secret, Vault, load_master_key
 
 READER = Caller("tok-agent", ("read",), None)
 T0 = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
@@ -249,3 +259,123 @@ def test_streams_of_a_rejected_connection_are_stopped_in_every_status_tool(engin
     assert check.status is Status.WARN
     assert "connection conn-asc: auth_error, 2 stream(s) stopped" in check.detail
     assert "0 stream(s) ok" in check.detail
+
+
+# --- P16.05: why a connection stopped and when MIA tests it next ------------------------------------------
+
+PROJECT_A = "pilot"
+PROJECT_B = "other"
+ASC = "conn-asc"
+PLAY = "conn-play"
+METRICS = "conn-rc"
+FAKE_KEY = "PLANTED-CREDENTIAL-TEXT"
+ROUND = datetime(2026, 12, 9, 0, 30, tzinfo=UTC)
+
+
+class _RejectingAsc:
+    """Like App Store Connect: its connection test still gets a 401, whose text quotes the key."""
+
+    tested = 0
+
+    async def test_connection(self, values: Any) -> None:
+        type(self).tested += 1
+        raise AuthError(f"HTTP 401 from api.appstoreconnect.apple.com for key {FAKE_KEY}")
+
+
+class _Play:
+    optional_permission_streams = frozenset({"releases"})
+
+    async def test_connection(self, values: Any) -> None:
+        raise AssertionError("a required 403 is never re-tested")
+
+
+def _stopped(engine: Engine, connection_id: str, stream: str, error: str, kind: str) -> None:
+    queue = JobQueue(engine)
+    job_id = queue.enqueue(
+        JobKind.PULL, connection_id, stream, priority=Priority.PULL, now=ROUND - timedelta(minutes=6)
+    )
+    assert job_id is not None
+    queue.claim(job_id, ROUND - timedelta(minutes=6))
+    queue.fail(job_id, ROUND - timedelta(minutes=5), error, error_kind=kind)
+
+
+async def test_sync_status_names_the_stop_cause_and_the_next_test(
+    engine: Engine, master_key_file: Path
+) -> None:
+    store = ProjectStore(engine)
+    store.create_project("Pilot", project_id=PROJECT_A)
+    store.create_project("Other", project_id=PROJECT_B)
+    vault = Vault(load_master_key(master_key_file).key, SqliteRecordStore(engine))
+    for cid, source in ((ASC, "app_store_connect"), (PLAY, "google_play")):
+        store.add_connection(
+            cid, source=source, level="project", display_name=source, owner_project_id=PROJECT_A
+        )
+        store.set_connection_status(cid, "auth_error")
+        vault.put(credential_record_id(cid), Secret(json.dumps({"key": FAKE_KEY})))
+    store.add_connection(
+        METRICS, source="revenuecat", level="project", display_name="RC", owner_project_id=PROJECT_A
+    )
+    REDACTOR.register(FAKE_KEY)  # the writer registers every saved credential value (S-01)
+    _stopped(engine, ASC, "customer_reviews", "stopped: AuthError: HTTP 401", "auth")
+    _stopped(engine, PLAY, "vitals_daily", "stopped: PermissionMissing: HTTP 403", "permission")
+    connectors: dict[str, Any] = {"app_store_connect": _RejectingAsc(), "google_play": _Play()}
+    strikes = AuthStrikes(clock=lambda: ROUND)
+    strikes.strike(METRICS, Job(99, JobKind.PULL, METRICS, "charts", None, None, 10, 1, JobStatus.RUNNING))
+    recovery = AuthRecovery(strikes=strikes)
+
+    # one failed round of the P15.03 loop at ROUND (manual clock)
+    cleared = await recheck_stale_auth_errors(
+        engine,
+        lambda _: {"key": FAKE_KEY},
+        lambda: connectors,
+        lambda c, _v: c,
+        recovery.backoff,
+        ROUND,
+    )
+    assert cleared == []
+    assert _RejectingAsc.tested == 1
+
+    service = ReadService(lambda: engine, lambda: None, clock=lambda: ROUND + timedelta(minutes=1))
+    service.configure_sources(dict, lambda: connectors)
+    service.configure_recovery(lambda: recovery)
+    caller_a = Caller("tok-a", ("read",), (PROJECT_A,))
+    status = service.sync_status(caller_a, PROJECT_A)
+    rows = {r["connection_id"]: r for r in status["connections"]}
+    assert set(rows) == {ASC, PLAY, METRICS}
+
+    asc = rows[ASC]
+    assert asc["auth_error_cause"] == "rejected_401"
+    assert asc["last_test_at"] == "2026-12-09T00:30:00Z"
+    assert asc["last_test_result"].startswith("failed: AuthError: HTTP 401")
+    assert asc["next_test_at"] == "2026-12-09T00:45:00Z"  # 15 minutes after the failed round
+    assert asc["auth_strikes"] == 0
+    assert "by itself" in asc["next_step"]
+
+    play = rows[PLAY]
+    assert play["auth_error_cause"] == "permission_403"
+    assert play["next_test_at"] is None  # a required 403: only a human clears it
+    assert play["last_test_at"] is None
+    assert "needs a human" in play["next_step"]
+    assert "connection_test" in play["next_step"]
+
+    metrics = rows[METRICS]  # active, one 401 strike below the P15.02 threshold
+    assert (metrics["connection_status"], metrics["auth_strikes"]) == ("active", 1)
+    assert metrics["auth_error_cause"] is None
+    assert metrics["next_test_at"] is None
+
+    assert "connections[].last_test_result" in json.dumps(status["untrusted"])
+    assert FAKE_KEY not in json.dumps(status)  # no credential text (U-08, S-01)
+    SyncStatus.model_validate(status)  # the tool's output schema holds the new fields
+
+    # U-09: a project-B token sees neither connection
+    caller_b = Caller("tok-b", ("read",), (PROJECT_B,))
+    assert service.sync_status(caller_b, PROJECT_B)["connections"] == []
+    with pytest.raises(ReadError):
+        service.sync_status(caller_b, PROJECT_A)
+
+
+def test_the_loop_reports_its_next_round_for_a_connection_without_a_wait() -> None:
+    backoff = RecheckBackoff()
+    assert backoff.next_test("conn") is None  # no loop yet
+    backoff.next_round = ROUND
+    assert backoff.next_test("conn") == ROUND

@@ -23,6 +23,7 @@ from mia.connectors.base.card import CardConnector, ReadableError, readable_erro
 from mia.connectors.base.errors import AuthError, ConnectorError, TransientError
 from mia.connectors.base.spec import ConnectorSpec
 from mia.connectors.registry import CONNECTORS
+from mia.connectors.stale_auth import AuthRecovery
 from mia.manage.credentials import credential_fields
 from mia.scheduler import JobQueue
 from mia.scheduler.manual import unscheduled_streams
@@ -174,11 +175,13 @@ async def run_connection_test(
     *,
     pulls_connectors: bool,
     now: datetime,
+    recovery: AuthRecovery | None = None,
 ) -> ConnectionTestOutcome:
     """Test ``connection``'s saved ``credential`` with ``connector`` (the panel's Test, see the module doc).
 
     ``now`` is the caller's clock for the check time; ``pulls_connectors`` says whether this process's
     scheduler pulls connectors, so a passed test plans the first sync only where something consumes it.
+    ``recovery`` (the app's) records the outcome, redacted, for ``sync_status`` (P16.05).
     """
     store = ProjectStore(engine)
     connection_id = connection.connection_id
@@ -200,12 +203,14 @@ async def run_connection_test(
         # starts (P11.13, P13 review r1)
         if pulls_connectors:
             plan_first_sync(engine, connection_id, connector.spec, datetime.now(UTC), connector)
+        if recovery is not None:
+            recovery.tested(connection_id, now, None)
         return ConnectionTestOutcome(
             ok=True, message=REDACTOR.redact(check.message), error=None, status=new_status
         )
+    error = redacted_error(failure, connector.spec)
+    if recovery is not None:
+        recovery.tested(connection_id, now, f"{error.kind}: {error.reason}")
     return ConnectionTestOutcome(
-        ok=False,
-        message=None,
-        error=redacted_error(failure, connector.spec),
-        status=status_after(store, connection, failure, now),
+        ok=False, message=None, error=error, status=status_after(store, connection, failure, now)
     )

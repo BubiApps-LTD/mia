@@ -43,6 +43,7 @@ from sqlglot import exp
 from mia import __version__
 from mia.actions.store import pending_counts
 from mia.build import build_id
+from mia.connectors.stale_auth import AuthRecovery
 from mia.mcp.budget import (
     BYTES_PER_TOKEN,
     Binding,
@@ -99,6 +100,7 @@ from mia.state.generations import Generation, GenerationStore
 from mia.state.holds import StreamHoldStore
 from mia.state.part_names import PartNameStore
 from mia.state.projects import ProjectSnapshot, ProjectStore
+from mia.state.schema import connections as connections_table
 from mia.state.schema import gaps, jobs
 from mia.state.settings import mcp_hash_key
 from mia.supervisor import QueryError
@@ -602,6 +604,11 @@ class ReadService:
         self._hash_key: str | None = None
         self._specs: Callable[[], Mapping[str, Any]] | None = None
         self._connectors: Callable[[], Mapping[str, object]] | None = None
+        self._recovery: Callable[[], AuthRecovery | None] = lambda: None
+
+    def configure_recovery(self, recovery: Callable[[], AuthRecovery | None]) -> None:
+        """The writer's credential recovery memory ``sync_status`` lists per connection (P16.05)."""
+        self._recovery = recovery
 
     def configure_sources(
         self, specs: Callable[[], Mapping[str, Any]], connectors: Callable[[], Mapping[str, object]]
@@ -1700,10 +1707,12 @@ class ReadService:
                     "streams[].open_gaps[].last_fill_error",
                     "jobs[].error",
                     "jobs[].waiting_for",
+                    "connections[].last_test_result",
                 ]
             ),
             "scope": PORTFOLIO if scope.portfolio else scope.project,
             "streams": rows,
+            "connections": self._recovery_rows(snapshot, connection_ids, project_id),
             "jobs": tracked,
             "warehouse": self._warehouse(generation),
             "warnings": self._connection_warnings(
@@ -1718,6 +1727,69 @@ class ReadService:
             + self._publish_warnings(generation)
             + filter_warnings,
         }
+
+    def _recovery_rows(
+        self, snapshot: ProjectSnapshot, connection_ids: set[str] | None, project_id: str | None
+    ) -> list[dict[str, Any]]:
+        """P16.05: per connection of the scope (U-09) on ``auth_error``, or with 401 strikes below the P15.02
+        threshold: why it stopped, its last test and its next automatic test (``mia.connectors.stale_auth``).
+        The test result is redacted (S-01), scrubbed of other projects' parts (U-09) and escaped (S-08)."""
+        recovery = self._recovery() or AuthRecovery()
+        engine = self._engine()
+        connectors = self._connectors() if self._connectors is not None else {}
+        with engine.connect() as conn:
+            checked = {
+                str(r.connection_id): r.credential_checked_at
+                for r in conn.execute(
+                    select(connections_table.c.connection_id, connections_table.c.credential_checked_at)
+                ).all()
+            }
+        part_names = PartNameStore(engine).all() if project_id is not None else None
+        out: list[dict[str, Any]] = []
+        for c in sorted(snapshot.connections, key=lambda c: c.connection_id):
+            if connection_ids is not None and c.connection_id not in connection_ids:
+                continue
+            if c.status != AUTH_ERROR and recovery.strike_count(c.connection_id) == 0:
+                continue
+            stamp = checked.get(c.connection_id)
+            state = recovery.of(
+                engine,
+                c.connection_id,
+                status=c.status,
+                connector=connectors.get(c.source),
+                checked_at=datetime.fromisoformat(str(stamp)) if stamp else None,
+            )
+            result = None
+            if state.last_test is not None:
+                text = state.last_test.result
+                if project_id is not None:
+                    text = scrub_foreign_parts(text, snapshot, project_id, part_names)
+                result = escape(text)
+            if c.status != AUTH_ERROR:
+                step = "MIA retries the rejected pulls by itself; the status is unchanged"
+            elif state.next_test_at is not None:
+                step = (
+                    "MIA tests the saved credential again by itself at next_test_at and resumes on a pass; "
+                    "run connection_test to test it now"
+                )
+            elif state.cause == "permission_403":
+                step = "needs a human: grant the missing permission at the source, then run connection_test"
+            else:
+                step = "needs a human: renew the credential on MIA's own page or run connection_test"
+            out.append(
+                {
+                    "connection_id": c.connection_id,
+                    "source": c.source,
+                    "connection_status": c.status,
+                    "auth_error_cause": state.cause,
+                    "last_test_at": _iso(state.last_test.at) if state.last_test is not None else None,
+                    "last_test_result": result,
+                    "next_test_at": _iso(state.next_test_at),
+                    "auth_strikes": state.strikes,
+                    "next_step": step,
+                }
+            )
+        return out
 
     def _attach_scan_coverage(
         self, snapshot: ProjectSnapshot, meta: GenerationMeta | None, streams: dict[StatusKey, dict[str, Any]]

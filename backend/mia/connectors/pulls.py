@@ -296,6 +296,11 @@ class ConnectionPulls:
         self._held: set[tuple[str, str]] = set()  # streams held at the last plan (P11.39)
         self._auth_strikes = AuthStrikes(clock)  # 401s per connection, before auth_error (P15.02)
 
+    @property
+    def auth_strikes(self) -> AuthStrikes:
+        """The 401 strikes of each connection (P15.02), which ``sync_status`` shows (P16.05)."""
+        return self._auth_strikes
+
     # --- planning ---------------------------------------------------------------------------------------
 
     def plans(self) -> list[StreamPlan]:

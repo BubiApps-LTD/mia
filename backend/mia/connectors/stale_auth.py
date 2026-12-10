@@ -20,6 +20,12 @@ Test connection. Each connection has its own backoff (``RecheckBackoff``, in the
 failed test the next one waits ``RECHECK_FIRST_GAP`` (15 minutes), doubling up to ``RECHECK_MAX_GAP`` (6
 hours); a pass, or a different saved credential record, resets it.
 
+P16.05: ``AuthRecovery`` is what ``sync_status`` shows of that memory (the MCP server runs in the writer's
+process): per ``auth_error`` connection its cause (``rejected_401`` or ``permission_403`` from
+``last_stopping_job``), its last test (the loop's, or a Test from the panel or ``connection_test``, with a
+redacted result) and its next automatic test (``None`` when only a human can clear it: a required 403, no
+stop on record, no saved credential), and per connection below the P15.02 threshold its 401 strikes.
+
 A passed test sets the status ``active`` only while it is still ``auth_error`` and its saved credential is
 still the sealed record that was tested, checked and set in one statement (P11 review r1: a key replaced in
 the panel during the test, and rejected by its own test, never becomes ``active`` on the old key's pass); a
@@ -42,21 +48,27 @@ from typing import Any, Final
 from sqlalchemy import Engine, and_, exists, or_, select, update
 
 from mia.connectors.base.errors import AUTH, PERMISSION, ConnectorError
-from mia.connectors.base.jobs import AUTH_ERROR
+from mia.connectors.base.jobs import AUTH_ERROR, AuthStrikes
 from mia.connectors.pulls import PULL_KINDS
 from mia.scheduler.model import JobStatus, utc_now
 from mia.state.connections import credential_record_id
 from mia.state.projects import ProjectStore, checked_text
 from mia.state.records import SqliteRecordStore
 from mia.state.schema import connections, jobs, vault_records
-from mia.vault import SealedRecord
+from mia.vault import REDACTOR, SealedRecord
 
 __all__ = [
+    "PERMISSION_403",
     "RECHECK_FIRST_GAP",
     "RECHECK_MAX_GAP",
     "RECHECK_POLL",
     "RECHECK_TIMEOUT_SECONDS",
+    "REJECTED_401",
+    "TEST_RESULT_CHARS",
+    "AuthRecovery",
+    "LastTest",
     "RecheckBackoff",
+    "Recovery",
     "last_stopping_job",
     "recheck_auth_errors_loop",
     "recheck_stale_auth_errors",
@@ -74,6 +86,11 @@ RECHECK_MAX_GAP: Final = timedelta(hours=6)
 LEGACY_PERMISSION: Final = "stopped: PermissionMissing:"
 LEGACY_AUTH: Final = "stopped: AuthError:"
 """How a version before revision 0025 recorded a credential stop (no ``error_kind``)."""
+REJECTED_401: Final = "rejected_401"
+PERMISSION_403: Final = "permission_403"
+"""``sync_status``'s ``auth_error_cause``: the last stop was a 401 (``auth``) or a 403 (``permission``)."""
+TEST_RESULT_CHARS: Final = 300
+"""The longest test result kept (redacted of every credential value, S-01)."""
 
 
 def last_stopping_job(engine: Engine, connection_id: str) -> tuple[str, str] | None:
@@ -105,6 +122,25 @@ def last_stopping_job(engine: Engine, connection_id: str) -> tuple[str, str] | N
     return str(row.stream), PERMISSION if str(row.error).startswith(LEGACY_PERMISSION) else AUTH
 
 
+@dataclass(frozen=True)
+class LastTest:
+    """One connection test: when, whether it passed, and its redacted result (``passed`` or the error)."""
+
+    at: datetime
+    ok: bool
+    result: str
+
+
+@dataclass(frozen=True)
+class Recovery:
+    """What ``sync_status`` shows of one connection's way back from ``auth_error`` (P16.05)."""
+
+    cause: str | None
+    last_test: LastTest | None
+    next_test_at: datetime | None
+    strikes: int
+
+
 @dataclass
 class _Wait:
     credential: tuple[str, str, bytes, bytes]
@@ -121,6 +157,9 @@ class RecheckBackoff:
 
     def __init__(self) -> None:
         self._waits: dict[str, _Wait] = {}
+        self._tests: dict[str, LastTest] = {}
+        self.next_round: datetime | None = None
+        """When the loop's next round starts (``None`` before its first round, or without a loop)."""
 
     def due(self, connection_id: str, sealed: SealedRecord, now: datetime) -> bool:
         """``True`` when a test may run now; a different saved credential record resets the wait."""
@@ -142,6 +181,25 @@ class RecheckBackoff:
 
     def forget(self, connection_id: str) -> None:
         self._waits.pop(connection_id, None)
+
+    def tested(self, connection_id: str, at: datetime, error: BaseException | str | None) -> None:
+        """Record a connection test at ``at``: ``error`` ``None`` passed; its text is redacted (S-01)."""
+        if error is None:
+            result = "passed"
+        else:
+            text = error if isinstance(error, str) else f"{type(error).__name__}: {error}"
+            result = REDACTOR.redact(f"failed: {text}")[:TEST_RESULT_CHARS]
+        self._tests[connection_id] = LastTest(at, error is None, result)
+
+    def last_test(self, connection_id: str) -> LastTest | None:
+        return self._tests.get(connection_id)
+
+    def next_test(self, connection_id: str) -> datetime | None:
+        """The earliest automatic test of a connection the loop tests: after its wait, else the next round."""
+        wait = self._waits.get(connection_id)
+        if wait is not None:
+            return wait.next_at if self.next_round is None else max(wait.next_at, self.next_round)
+        return self.next_round
 
 
 async def recheck_stale_auth_errors(
@@ -184,6 +242,7 @@ async def recheck_stale_auth_errors(
                 await build(connector, values).test_connection(values)
         except (LookupError, ConnectorError, TimeoutError) as exc:
             waits.failed(c.connection_id, sealed, at)
+            waits.tested(c.connection_id, at, exc)
             log.info(
                 "connection %s stays on auth_error: its connection test failed (%s)",
                 c.connection_id,
@@ -191,6 +250,7 @@ async def recheck_stale_auth_errors(
             )
             continue
         waits.forget(c.connection_id)
+        waits.tested(c.connection_id, at, None)
         if _activate_if_unchanged(
             engine, c.connection_id, sealed, at
         ):  # a panel action may have run meanwhile
@@ -212,15 +272,19 @@ async def recheck_auth_errors_loop(
     stop: asyncio.Event,
     clock: Callable[[], datetime] = utc_now,
     poll: timedelta = RECHECK_POLL,
+    backoff: RecheckBackoff | None = None,
 ) -> None:
-    """Run ``recheck_stale_auth_errors`` every ``poll`` until ``stop`` is set, with one backoff."""
-    backoff = RecheckBackoff()
+    """Run ``recheck_stale_auth_errors`` every ``poll`` until ``stop`` is set, with one backoff (``backoff``:
+    the app's, which ``sync_status`` reads through ``AuthRecovery``)."""
+    waits = backoff if backoff is not None else RecheckBackoff()
     while not stop.is_set():
+        at = clock()
         try:
-            await recheck_stale_auth_errors(engine, credential, connectors, build, backoff, clock())
+            await recheck_stale_auth_errors(engine, credential, connectors, build, waits, at)
         except Exception:
             # a failing round (state busy) is logged; the next round, or the panel's Test, is the way out
             log.exception("re-testing the connections on auth_error failed")
+        waits.next_round = at + poll
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(stop.wait(), poll.total_seconds())
 
@@ -241,3 +305,49 @@ def _activate_if_unchanged(engine: Engine, connection_id: str, tested: SealedRec
             .values(status="active", credential_checked_at=checked_text(at))
         )
     return result.rowcount > 0
+
+
+class AuthRecovery:
+    """The writer's memory of credential recovery, read by ``sync_status`` (P16.05): the loop's backoff and
+    test log, and the pulls' 401 strikes (``AuthStrikes``, P15.02). ``strikes`` is set once the pulls run."""
+
+    def __init__(self, backoff: RecheckBackoff | None = None, strikes: AuthStrikes | None = None) -> None:
+        self.backoff = backoff if backoff is not None else RecheckBackoff()
+        self.strikes = strikes
+
+    def tested(self, connection_id: str, at: datetime, error: BaseException | str | None) -> None:
+        """A Test from the panel or ``connection_test`` (``error`` ``None`` passed)."""
+        self.backoff.tested(connection_id, at, error)
+
+    def strike_count(self, connection_id: str) -> int:
+        return 0 if self.strikes is None else self.strikes.count(connection_id)
+
+    def of(
+        self,
+        engine: Engine,
+        connection_id: str,
+        *,
+        status: str,
+        connector: Any | None,
+        checked_at: datetime | None,
+    ) -> Recovery:
+        """The recovery state of one connection with ``status`` and its shipped ``connector`` (``None``: not
+        shipped); ``checked_at`` is its last passed test (``credential_checked_at``, P15.05)."""
+        strikes = 0 if status == AUTH_ERROR else self.strike_count(connection_id)
+        last = self.backoff.last_test(connection_id)
+        if checked_at is not None and (last is None or checked_at > last.at):
+            last = LastTest(checked_at, True, "passed")
+        if status != AUTH_ERROR:
+            return Recovery(None, last, None, strikes)
+        stop = last_stopping_job(engine, connection_id)
+        cause = None if stop is None else (REJECTED_401 if stop[1] == AUTH else PERMISSION_403)
+        retested = (
+            stop is not None
+            and connector is not None
+            and (
+                stop[1] == AUTH
+                or stop[0] in frozenset(getattr(connector, "optional_permission_streams", frozenset()))
+            )
+            and SqliteRecordStore(engine).load(credential_record_id(connection_id)) is not None
+        )
+        return Recovery(cause, last, self.backoff.next_test(connection_id) if retested else None, strikes)

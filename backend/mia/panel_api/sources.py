@@ -531,6 +531,7 @@ async def test_connection(connection_id: ConnectionId, request: Request) -> Conn
         credential,
         pulls_connectors=getattr(request.app.state, "pulls_connectors", False) is True,
         now=panel_now(request),
+        recovery=getattr(request.app.state, "auth_recovery", None),  # sync_status shows it (P16.05)
     )
     error = outcome.error
     return ConnectionTestResult(

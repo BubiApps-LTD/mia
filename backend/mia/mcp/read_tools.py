@@ -522,9 +522,43 @@ class WarehouseState(BaseModel):
     reason: str | None = Field(description="open_file_limit, disk_full, model_error or other; null when ok.")
 
 
+class ConnectionRecovery(BaseModel):
+    """One connection's way back from auth_error (P16.05)."""
+
+    connection_id: str
+    source: str
+    connection_status: str
+    auth_error_cause: Literal["rejected_401", "permission_403"] | None = Field(
+        description="Why the connection stopped: its newest credential stop was a 401 (the source rejected "
+        "the key) or a 403 (a missing permission); null when no stop is on record (a failed Test) or the "
+        "connection is not on auth_error."
+    )
+    last_test_at: str | None = Field(
+        description="The last connection test (MIA's own re-test, the panel's Test or connection_test), UTC."
+    )
+    last_test_result: str | None = Field(
+        description="passed, or failed: <error> (untrusted source text, credential values removed)."
+    )
+    next_test_at: str | None = Field(
+        description="The earliest time MIA tests the saved credential again by itself, UTC; null when only "
+        "a human can clear it (a required 403, no stop on record, no saved credential): fix the cause, then "
+        "run connection_test."
+    )
+    auth_strikes: int = Field(
+        description="401s within the last hour of a connection not yet on auth_error (3 from two jobs set "
+        "it); 0 on auth_error."
+    )
+    next_step: str = Field(description="What happens next and who acts (MIA's text).")
+
+
 class SyncStatus(_Out):
     scope: str | None
     streams: list[SyncStream]
+    connections: list[ConnectionRecovery] = Field(
+        default_factory=list,
+        description="The scope's connections on auth_error or with recent 401 strikes: why they stopped, "
+        "their last test and when MIA tests them next (P16.05).",
+    )
     jobs: list[JobState] | None = Field(
         default=None, description="The jobs asked for with job_ids, in that order; null when none were asked."
     )

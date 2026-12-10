@@ -562,6 +562,7 @@ async def test_source_text_in_json_tools_is_marked(site: dict[str, str]) -> None
         "streams[].open_gaps[].last_fill_error",
         "jobs[].error",
         "jobs[].waiting_for",
+        "connections[].last_test_result",  # P16.05: a connection test's redacted error
     ]
     planted = next(s for s in sync["streams"] if s["stream"] == "planted")
     assert planted["last_error"] == escape(JOB_ERROR)

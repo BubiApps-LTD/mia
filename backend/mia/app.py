@@ -33,7 +33,7 @@ from mia.connectors.base.live import LiveEntity
 from mia.connectors.base.spec import ConnectorSpec
 from mia.connectors.pulls import ConnectionPulls, named_lake_accounts, shipped_connectors
 from mia.connectors.registry import connector_by_id
-from mia.connectors.stale_auth import recheck_auth_errors_loop
+from mia.connectors.stale_auth import AuthRecovery, RecheckBackoff, recheck_auth_errors_loop
 from mia.datadir import ensure_layout, service_lock
 from mia.lake.maintenance import close_windows, maintenance_handler
 from mia.manage.connections import card_connectors
@@ -177,6 +177,10 @@ def create_app(
     login_limiter = LoginRateLimiter()
     log_buffer = LogBuffer()
     reader = ReadService(lambda: app_state.get("engine"), worker)
+    # P16.05: the writer's credential recovery memory (re-test backoff, test log, 401 strikes), which the
+    # panel's Test and connection_test record into and sync_status reads (one process, ADR-0004)
+    recovery = AuthRecovery()
+    reader.configure_recovery(lambda: recovery)
     # P11 review r1: the demo load starts the query worker and caches the new generation's metadata
     # before it says "done", so the panel's first reads after the wizard do not wait on either
     demo_loader = DemoLoader(folder, warm=reader.generation_meta)
@@ -413,6 +417,7 @@ def create_app(
             vault=sync_vault,
             connectors=lambda: card_connectors(_app_attr("source_connectors")),
             pulls_connectors=lambda: _app_attr("pulls_connectors") is True,
+            recovery=lambda: recovery,
             clock=lambda: clock() if callable(clock := _app_attr("clock")) else datetime.now(UTC),
         ),
     )
@@ -518,9 +523,17 @@ def create_app(
             loop_task = asyncio.create_task(run_scheduler_loop(repo_scheduler, stop))
             # P11.66, P15.03: an auth_error connection whose last stop is a 401 or an optional 403 is tested
             # again with its saved credential (on start, then with backoff) and pulled again once it passes
+            # P16.05: sync_status shows this loop's backoff and the pulls' 401 strikes
+            recovery.backoff = RecheckBackoff()
+            recovery.strikes = pulls.auth_strikes
             recheck_task = asyncio.create_task(
                 recheck_auth_errors_loop(
-                    app.state.state_engine, credential, pull_connectors, pulls.build, stop
+                    app.state.state_engine,
+                    credential,
+                    pull_connectors,
+                    pulls.build,
+                    stop,
+                    backoff=recovery.backoff,
                 )
             )
             # P11.33: the pulls only mark the lake dirty; the publisher publishes the coalesced writes when
@@ -573,6 +586,7 @@ def create_app(
     app.state.query_worker = worker
     # P2.08: the Data page reads through the MCP read service: the same compiler and sandbox (S-02, U-09).
     app.state.read_service = reader
+    app.state.auth_recovery = recovery  # P16.05: the panel's Test records its outcome for sync_status
     app.state.repo_sync = repo_sync
     # P2.09: the Settings page (backups folder, about, logs).
     app.state.data_dir = folder

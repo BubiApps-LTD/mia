@@ -29,6 +29,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import Engine
 
 from mia.connectors.base.card import CardConnector
+from mia.connectors.stale_auth import AuthRecovery
 from mia.manage.connections import load_credential, run_connection_test
 from mia.mcp.read_tools import Project, UntrustedFields
 from mia.mcp.reader import PORTFOLIO, Caller, ReadError
@@ -83,12 +84,14 @@ class ConnectionToolService:
         vault: Callable[[], Vault | None],
         connectors: Callable[[], Mapping[str, CardConnector]],
         pulls_connectors: Callable[[], bool],
+        recovery: Callable[[], AuthRecovery | None] = lambda: None,
         clock: Callable[[], datetime] | None = None,
     ) -> None:
         self._engine = engine
         self._vault = vault
         self._connectors = connectors
         self._pulls_connectors = pulls_connectors
+        self._recovery = recovery
         self._clock = clock or (lambda: datetime.now(UTC))
 
     def _connection(
@@ -135,7 +138,13 @@ class ConnectionToolService:
             )
         at = self._clock()
         outcome = await run_connection_test(
-            engine, connector, found, credential, pulls_connectors=self._pulls_connectors(), now=at
+            engine,
+            connector,
+            found,
+            credential,
+            pulls_connectors=self._pulls_connectors(),
+            now=at,
+            recovery=self._recovery(),
         )
         part_names = PartNameStore(engine).all()
 
