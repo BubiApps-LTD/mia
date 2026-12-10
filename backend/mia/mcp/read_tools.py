@@ -242,6 +242,16 @@ class SyncStream(Stream):
     typical_seconds: int | None = Field(
         default=None, description="Typical run time of this stream's recent finished pulls, in seconds."
     )
+    scan_coverage: dict[str, Any] | None = Field(
+        default=None,
+        description="RevenueCat customers row only: the REST scan's coverage in the published generation, "
+        "counted by MIA over this connection's accounts (counts of MIA's own reads, not a metric): "
+        "customers_listed (newest list), read_newest_scan, read_at_least_once and never_read, "
+        "read_at_least_once_by_stream and never_read_by_stream (per per-customer stream: a read before that "
+        "stream existed counts as never read), known_subscribers, subscribers_not_read_newest_scan, "
+        "oldest_last_read_at, newest_scan_at (UTC) and meaning (which counts answer 'history complete' and "
+        "'state fresh'). Use these instead of counting details_read yourself.",
+    )
 
 
 class JobState(BaseModel):

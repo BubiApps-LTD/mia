@@ -19,7 +19,7 @@ pitfalls:
     columns: [price, purchase_price, price_usd, purchase_price_usd]
   - text: Transactions overlap with core.revenue_events (built from the same rows) and with core.subscriptions totals; they are not summed together.
     always: true
-  - text: "REST rows (observation_source rest) come from each customer's last complete read. Above a 6-hour estimate the nightly scan is bounded and reads only part of the customers each night, so a large project needs several nights before every customer was read once; until then these rows hold partial revenue. raw.revenuecat__customers shows the coverage: a customers row counts as read where details_read IS DISTINCT FROM false (true, or NULL in a pull from before the flag, which read every customer); a customer of the newest customers pull with no such row has not been read yet. Say the revenue is partial and never estimate the rest; export rows (observation_source export) are not bounded."
+  - text: "REST rows (observation_source rest) come from each customer's last complete read. Above a 6-hour estimate the nightly scan is bounded and reads only part of the customers each night, so a large project needs several nights before every customer was read once. Coverage of the REST scan is in sync_status (scan_coverage on the RevenueCat customers stream) and in this table's provenance. Revenue history is partial while never_read for subscription_transactions is above 0; say so and never estimate the rest. details_read in one pull is that night's reads only, not the coverage. Export rows (observation_source export) are not bounded."
     always: true
   - text: A project uses either the export (observation_source export) or the REST scan (observation_source rest), never both.
     always: true

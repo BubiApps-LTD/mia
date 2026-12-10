@@ -66,6 +66,15 @@ from mia.mcp.sandbox.compiler import (
 from mia.mcp.sandbox.exposure import HIDE, Exposure, Policy
 from mia.mcp.sandbox.precheck import AS_OF_SCHEMA, DIALECT, SCHEMAS, SandboxRejected, precheck
 from mia.mcp.sandbox.runner import QuerySandbox, Worker
+from mia.mcp.scan_coverage import (
+    STATUS_STREAM,
+    ScanCoverage,
+    coverage_sql,
+    coverage_streams,
+    parse_rows,
+    table_stream,
+)
+from mia.mcp.scan_coverage import merge as merge_coverage
 from mia.mcp.status import (
     STOPPED_STATUSES,
     OwnAccounts,
@@ -319,6 +328,9 @@ class GenerationMeta:
     """``pulls`` per lake account (P11.47): a project scope merges only its own accounts' rows (U-09)."""
     json_fields: Mapping[str, tuple[dict[str, Any], ...]] = field(default_factory=dict)
     """relation → its documented ``fields_json`` keys (``meta.columns`` rows with a ``json_path``, P14.19)."""
+    scan_coverage: Mapping[tuple[str, str], ScanCoverage] = field(default_factory=dict)
+    """(source, lake account) → the RevenueCat REST scan's coverage (P15.11); served only through
+    ``sync_status`` and provenance, per the scope's own accounts (U-09), never raw."""
 
 
 NOT_BUILT: Final = "not built in this generation"
@@ -410,6 +422,29 @@ class FreshnessLookup:
         return self._streams_freshness(streams, dataset.restatement_days)
 
     def caveats(self, table: str) -> Sequence[Caveat]:
+        coverage = self._coverage_caveat(table)
+        return (*coverage, *self._table_caveats(table))
+
+    def _coverage_caveat(self, table: str) -> tuple[Caveat, ...]:
+        """P15.11: the scan coverage of the scope's own RevenueCat accounts, as one generated line."""
+        quotes, stream = table_stream(table)
+        if not quotes:
+            return ()
+        own = self._own
+        merged = merge_coverage(
+            [
+                c
+                for (source, account), c in sorted(self._meta.scan_coverage.items())
+                if own is None or own.holds(source, account)
+            ]
+        )
+        if merged is None:
+            return ()
+        return (
+            Caveat(f"MIA {table}", merged.caveat_text(stream), untrusted=False, id=f"{table}#scan_coverage"),
+        )
+
+    def _table_caveats(self, table: str) -> Sequence[Caveat]:
         dataset = self._dataset(table)
         if dataset is not None:
             caveats = tuple(_catalog_caveat(table, dataset, i) for i in range(len(dataset.pitfalls)))
@@ -689,7 +724,20 @@ class ReadService:
             frozenset(accounts),
             tuple(account_pulls),
             {k: tuple(v) for k, v in json_fields.items()},
+            self._scan_coverage(columns),
         )
+
+    def _scan_coverage(self, relations: Collection[str]) -> dict[tuple[str, str], ScanCoverage]:
+        """The RevenueCat REST scan's coverage per lake account (P15.11): one read-only query over the
+        generation's raw views; empty when the generation has none or the query fails (status still works)."""
+        sql = coverage_sql(relations)
+        if sql is None:
+            return {}
+        try:
+            rows = self._run(sql, max_rows=MAX_ROWS)[1]
+        except ReadError:
+            return {}
+        return parse_rows(rows, coverage_streams(relations), _ms)
 
     # --- scope -------------------------------------------------------------------------------------------
 
@@ -1559,6 +1607,7 @@ class ReadService:
                 entry["health"] = NOT_SCHEDULED
         self._fold_builtin(snapshot, streams)
         self._connection_states(snapshot, streams)
+        self._attach_scan_coverage(snapshot, meta, streams)
         writers = self._writers()
         for (_, src, stream), e in streams.items():
             e["written_by"] = writers.get((src, stream))
@@ -1637,6 +1686,24 @@ class ReadService:
             + self._publish_warnings(generation)
             + filter_warnings,
         }
+
+    def _attach_scan_coverage(
+        self, snapshot: ProjectSnapshot, meta: GenerationMeta | None, streams: dict[StatusKey, dict[str, Any]]
+    ) -> None:
+        """P15.11: ``scan_coverage`` on the scan stream's row of each connection, over the lake accounts that
+        connection owns (the attribution of the pull summary, U-09)."""
+        if meta is None or not meta.scan_coverage:
+            return
+        recorded = ConnectionStreamStore(self._engine()).lake_accounts()
+        for (cid, src, stream), entry in streams.items():
+            if cid is None or stream != STATUS_STREAM:
+                continue
+            own = OwnAccounts.of(snapshot, {cid}, recorded)
+            merged = merge_coverage(
+                [c for (s, a), c in sorted(meta.scan_coverage.items()) if s == src and own.holds(s, a)]
+            )
+            if merged is not None:
+                entry["scan_coverage"] = merged.as_dict()
 
     @staticmethod
     def _source_filter_warning(

@@ -158,8 +158,10 @@ def test_instructions_route_revenue_to_revenuecat() -> None:
 def test_instructions_say_rest_revenue_is_partial_until_every_customer_was_read() -> None:
     """P14 review r1 (orchestrator concern): a large RevenueCat project's nightly REST scan is bounded and
     needs several nights before every customer was read once, so core.transactions and core.revenue_events
-    can hold only part of the revenue. The agent checks details_read and says so; it never fills the gap."""
+    can hold only part of the revenue. The agent reads the coverage MIA counts (sync_status scan_coverage,
+    P15.11; no longer details_read) and says so; it never fills the gap."""
     money = _section("Time and money")
-    assert "details_read" in money
-    assert "raw.revenuecat__customers" in money
+    assert "scan_coverage" in money
+    assert "sync_status" in money
     assert "partial" in money
+    assert "check `details_read`" not in money

@@ -59,11 +59,9 @@ def test_products_document_test_store(catalog: dict[str, Dataset]) -> None:
 @pytest.mark.parametrize("table", ["core.transactions", "core.revenue_events"])
 def test_rest_revenue_names_the_bounded_scan_coverage(catalog: dict[str, Dataset], table: str) -> None:
     """P14 review r1: until every customer of a bounded REST scan was read once, the REST rows hold only part
-    of the revenue. An always pitfall says so and names where the agent sees the coverage (details_read)."""
-    found = [
-        p for p in catalog[table].pitfalls
-        if "details_read" in p and "raw.revenuecat__customers" in p and "partial" in p
-    ]  # fmt: skip
+    of the revenue. An always pitfall says so and names where the agent sees the coverage: since P15.11 the
+    scan_coverage MIA counts (sync_status and provenance), no longer a SQL rule over details_read."""
+    found = [p for p in catalog[table].pitfalls if "scan_coverage" in p and "partial" in p]
     assert found, table
     assert catalog[table].tags_of(found[0]) == ("*",), "the coverage note is table-wide (always)"
 
@@ -84,14 +82,12 @@ def test_only_effective_end_time_holds_the_rest_effective_expiry(
 def test_rest_coverage_pitfall_uses_the_scan_budgets_read_rule(
     catalog: dict[str, Dataset], table: str
 ) -> None:
-    """P14 review r2: the coverage pitfall states the same "read" rule the scan budget uses
-    (``budget.READ_CONDITION``): a customers row counts as read unless details_read is false, so a legacy pull
-    without the flag (NULL, every customer read) never reads as "not read yet"."""
-    from mia.connectors.revenuecat import budget
-
-    [coverage] = [p for p in catalog[table].pitfalls if "raw.revenuecat__customers" in p and "partial" in p]
-    assert budget.READ_CONDITION in coverage, table
-    assert "details_read is true" not in coverage, table
+    """P14 review r2, changed by P15.11: the agent no longer applies the read rule itself (two readings of
+    details_read gave opposite answers); the pitfall sends it to scan_coverage, which MIA counts with
+    ``budget.READ_CONDITION``, and says one pull's details_read is not the coverage."""
+    [coverage] = [p for p in catalog[table].pitfalls if "scan_coverage" in p and "partial" in p]
+    assert "newest customers pull" not in coverage, table
+    assert "that night's reads only, not the coverage" in coverage, table
 
 
 def test_the_read_rule_matches_the_scan_budget() -> None:

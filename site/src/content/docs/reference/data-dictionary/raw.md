@@ -475,7 +475,7 @@ Every RevenueCat customer of the project as the nightly scan listed them (C-01 R
 
 - Rows of superseded pulls are kept; use raw.revenuecat__customers__current for the rows the stream's replacement rule leaves current.
 - Raw keeps every nightly snapshot: one customer appears once per pull. The replacement rule is replace_scope [account]: the newest published pull of the project is the current list. Use core.customers for the current list.
-- details_read marks the customers whose subscriptions, purchases and attributes were read in full that night; a bounded scan of a large project reads only some customers each night.
+- details_read marks the customers whose per-customer streams were read in full that night; a bounded scan of a large project reads only some customers each night. Coverage of the REST scan is in sync_status (scan_coverage on the RevenueCat customers stream) and in this view's provenance. details_read in one pull is that night's reads only, not the coverage; do not count it yourself.
 - An anonymous RevenueCat id ($RCAnonymousID:...) and the identified id of the same person can both appear; aliases are not merged here.
 - first_seen_at can be an App Store install date from the receipt: Apple sandbox and TestFlight receipts carry the placeholder 2013-08-01 07:00 UTC, so such customers are test devices (their purchases have raw.revenuecat__subscriptions.environment = sandbox). MIA keeps the value as reported.
 
