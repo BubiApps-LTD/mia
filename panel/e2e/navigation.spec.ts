@@ -137,6 +137,9 @@ const API: Record<string, unknown> = {
         window_end: null,
         failed_at: "2026-10-31T12:00:00Z",
         error: "401 key rejected",
+        // P15.05: the API names the kind of error and when a later success resolved it (still open)
+        error_kind: "auth",
+        resolved_at: null,
       },
     ],
   },
