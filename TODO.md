@@ -26,7 +26,7 @@ NOT_STARTED · IN_PROGRESS (at least one task done) · BLOCKED (only manual task
 | P12 | BLOCKED | Open source launch preparation | P12.12 (⏸M21 waits on the first scheduled routine run; P12.09 ⏸M20 needs a person; P12.07 ⏸M12, P12.08 ⏸M02,M08, P12.10 ⏸M07,M08,M13,M14; P12.01–P12.06, P12.11, P12.13–P12.17 done, phase recorded after P12.14, after P12.15–P12.16 and after P12.17 (decision task), K2 PASS) |
 | P13 | DONE | Panel UX round | — (P13.01–P13.35 done; G-JUDGE waived by the owner, M25 done; phase recorded) |
 | P14 | DONE | Real-data chat readiness | — (P14.01–P14.29 done, phase recorded; P14.30 moved to P15.11) |
-| P15 | IN_PROGRESS | Chat readiness leftovers | — (P15.01–P15.23 done) |
+| P15 | IN_PROGRESS | Chat readiness leftovers | P15.24, P15.25, P15.26 (P15.01–P15.23 done, phase recorded; P15.24–P15.26 from review) |
 | P16 | NOT_STARTED | MCP parity infrastructure and agent-first setup | P16.04 (P16.01 ⏸M31, P16.02 ⏸M32, P16.03 ⏸M33 wait for owner decisions) |
 | P17 | NOT_STARTED | MCP tools for every panel screen | P17.01 |
 | P18 | NOT_STARTED | Project memory: store, budgets and agent access | P18.03 (P18.01 ⏸M40, P18.02 ⏸M41 owner decisions; P18.07 waits on P18.02) |
@@ -260,6 +260,9 @@ infra/scripts/gate verify:smoke
 - [x] ⛓P14.01 **P15.21 — Play sales, earnings and subscription report lines pulled before P14.01 get their package.** Spec: [P15](docs/product/pilot-leftovers-tasks.md#p1521).
 - [x] ⛓P15.14 **P15.22 — Store prices state when each scheduled price ends and join RevenueCat products by key.** Spec: [P15](docs/product/pilot-leftovers-tasks.md#p1522). Kritik yol.
 - [x] ⛓P15.22 **P15.23 — Every core and hist country column is ISO 3166-1 alpha-2.** Spec: [P15](docs/product/pilot-leftovers-tasks.md#p1523). Kritik yol.
+- [ ] **P15.24 — source_query_ga4 answers its first call on a data folder with no published generation.** `backend/mia/mcp/reader.py:1480`: `ReadService.rows_page` starts with `_require_meta()`, which raises "no warehouse generation has been published yet" when `generation_meta()` is None; on a fresh folder the first call pulls from GA4, writes the lake pull, spends quota and then fails, and a retry spends quota again (P15.18 left only the "generation exists but lacks the pull" path). Kaynak: P15 faz review (P15-R0-1).
+- [ ] **P15.25 — A credential error stays open while the connection is still on auth_error.** `backend/mia/state/connections.py:770`: `_resolved_at` resolves an `auth` or `permission` error by any later DONE job (repo_sync or an in-flight pull included), so `ErrorsSection` hides the red section and the "Replace key" button while `connection.status` is still auth_error. Only a passed test (`credential_checked_at`) or a status change may resolve it. Kaynak: P15 faz review (P15-R0-2).
+- [ ] **P15.26 — Connection detail activity() is bounded as the job history grows.** `backend/mia/state/connections.py:706`: P15.05 dropped the `LIMIT recent_errors` and loads every failed job plus every later DONE job per `GET /api/connections/{id}` (jobs are never pruned), with a linear `later` scan per failure (O(failures x successes)); bound it by a time window or by limiting failed rows before resolution. Kaynak: P15 faz review (P15-R0-3).
 
 ### Kabul kriterleri
 - Every spec regression test was red before its fix and is green; the ASC auth fake shows one stray 401 absorbed and auth_error recovering without the panel.
