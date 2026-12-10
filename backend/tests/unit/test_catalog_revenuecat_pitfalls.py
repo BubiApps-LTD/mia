@@ -100,3 +100,64 @@ def test_the_read_rule_matches_the_scan_budget() -> None:
     with duckdb.connect() as con:
         kept = con.execute(f"SELECT k FROM {rows} WHERE {budget.READ_CONDITION} ORDER BY k").fetchall()  # noqa: S608
     assert kept == [(1,), (3,)]
+
+
+def test_subscription_status_is_served_as_of_the_read(catalog: dict[str, Dataset]) -> None:
+    """P15.12: status, gives_access and the period columns are RevenueCat's values at pulled_at (the
+    customer's last complete read), never recomputed by MIA (U-01). A pitfall tagged with status names
+    pulled_at and current_period_ends_at, sql_query's targeted footer quotes it for a status count, and no
+    pitfall claims the state is 'at most a day old' without pointing at scan_coverage."""
+    from datetime import UTC, datetime
+
+    from mia.mcp import reader
+    from mia.mcp.provenance import build_provenance
+    from mia.mcp.sandbox.compiler import Relations, Scope, compile_query
+
+    table = "core.subscriptions"
+    shipped = catalog[table]
+    tagged = [p for p in shipped.pitfalls if "status" in shipped.tags_of(p)]
+    assert tagged, "no core.subscriptions pitfall is tagged with status"
+    [status_note] = [
+        p for p in tagged if "pulled_at" in p and "current_period_ends_at" in p and "report those rows" in p
+    ]
+    assert any("SELECT status" in p and "pulled_at" in p for p in tagged), "no status-count recipe"
+    assert {"gives_access", "current_period_ends_at"} <= set(shipped.tags_of(status_note))
+    for pitfall in shipped.pitfalls:
+        assert "at most a day old" not in pitfall or "scan_coverage" in pitfall, pitfall
+
+    columns = [c.name for c in shipped.columns]
+    meta_dataset = reader.Dataset(
+        table,
+        "core",
+        shipped.description,
+        shipped.grain,
+        tuple(shipped.keys),
+        tuple(shipped.sources),
+        tuple(shipped.join_recipes),
+        tuple(shipped.pitfalls),
+        None,
+        pitfall_tags=tuple(",".join(shipped.tags_of(p)) for p in shipped.pitfalls),
+    )
+    relations = Relations.from_columns({table: columns})
+    meta = reader.GenerationMeta(
+        n=1,
+        published_at=datetime(2026, 12, 9, 12, tzinfo=UTC),
+        columns={table: tuple((c, "VARCHAR") for c in columns)},
+        relations=relations,
+        datasets={table: meta_dataset},
+        catalog_columns={},
+        pulls=(),
+        account_pulls=(),
+    )
+    for sql in (
+        "SELECT status, count(*) FROM core.subscriptions GROUP BY status",
+        "SELECT gives_access, count(*) FROM core.subscriptions GROUP BY gives_access",
+    ):
+        compiled = compile_query(sql, Scope(None, portfolio=True), relations)
+        provenance = build_provenance(
+            compiled.relations, reader.FreshnessLookup(meta, None), referenced=compiled.columns_of()
+        )
+        assert provenance.quoted is not None
+        quoted = [c.text for c, q in zip(provenance.caveats, provenance.quoted, strict=True) if q]
+        assert status_note in quoted, sql
+        assert "pulled_at" in provenance.footer()

@@ -26,7 +26,7 @@ NOT_STARTED · IN_PROGRESS (at least one task done) · BLOCKED (only manual task
 | P12 | BLOCKED | Open source launch preparation | P12.12 (⏸M21 waits on the first scheduled routine run; P12.09 ⏸M20 needs a person; P12.07 ⏸M12, P12.08 ⏸M02,M08, P12.10 ⏸M07,M08,M13,M14; P12.01–P12.06, P12.11, P12.13–P12.17 done, phase recorded after P12.14, after P12.15–P12.16 and after P12.17 (decision task), K2 PASS) |
 | P13 | DONE | Panel UX round | — (P13.01–P13.35 done; G-JUDGE waived by the owner, M25 done; phase recorded) |
 | P14 | DONE | Real-data chat readiness | — (P14.01–P14.29 done, phase recorded; P14.30 moved to P15.11) |
-| P15 | IN_PROGRESS | Chat readiness leftovers | P15.12 (P15.01–P15.11 done) |
+| P15 | IN_PROGRESS | Chat readiness leftovers | P15.13 (P15.01–P15.12 done) |
 | P16 | NOT_STARTED | MCP parity infrastructure and agent-first setup | P16.04 (P16.01 ⏸M31, P16.02 ⏸M32, P16.03 ⏸M33 wait for owner decisions) |
 | P17 | NOT_STARTED | MCP tools for every panel screen | P17.01 |
 | P18 | NOT_STARTED | Project memory: store, budgets and agent access | P18.03 (P18.01 ⏸M40, P18.02 ⏸M41 owner decisions; P18.07 waits on P18.02) |
@@ -248,7 +248,7 @@ infra/scripts/gate verify:smoke
 - [x] ⛓P15.07 **P15.09 — sync_status job and pull counters can be read together.** Spec: [P15](docs/product/pilot-leftovers-tasks.md#p1509). Kritik yol.
 - [x] ⛓P14.14 **P15.10 — meta.capabilities never says available for a table its feeding stream has not filled yet.** Spec: [P15](docs/product/pilot-leftovers-tasks.md#p1510).
 - [x] ⛓P14.10,P14.11 **P15.11 — RevenueCat scan coverage is one unambiguous answer in sync_status and provenance.** Spec: [P15](docs/product/pilot-leftovers-tasks.md#p1511). Kritik yol.
-- [ ] ⛓P15.11 **P15.12 — RevenueCat subscription status is always served with its read time.** Spec: [P15](docs/product/pilot-leftovers-tasks.md#p1512).
+- [x] ⛓P15.11 **P15.12 — RevenueCat subscription status is always served with its read time.** Spec: [P15](docs/product/pilot-leftovers-tasks.md#p1512).
 - [ ] **P15.13 — Query results show an open validity end as 'infinity'.** Spec: [P15](docs/product/pilot-leftovers-tasks.md#p1513).
 - [ ] **P15.14 — The catalog and the instructions state that an open validity end is 'infinity', never NULL.** Spec: [P15](docs/product/pilot-leftovers-tasks.md#p1514). Kritik yol.
 - [ ] ⛓P15.11,P15.14 **P15.15 — The currency instruction names the exact core.fx_rates join columns.** Spec: [P15](docs/product/pilot-leftovers-tasks.md#p1515). Kritik yol.
