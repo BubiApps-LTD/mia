@@ -173,3 +173,35 @@ def test_instructions_state_the_open_validity_convention() -> None:
     restatement = _section("Restatement and maturity")
     assert "valid_to = 'infinity'" in restatement
     assert "never NULL" in restatement
+
+
+JOINED_TABLE = re.compile(r"\bjoin `((?:core|hist|link|meta|raw)\.[a-z_][a-z0-9_]*)`", re.IGNORECASE)
+BARE_COLUMN = re.compile(r"(the fact's )?`([a-z_][a-z0-9_]*)`")
+
+
+def test_instructions_name_real_columns() -> None:
+    """P15.15 regression: the currency sentence told the agent to join core.fx_rates "on the rate day and
+    currency", and two sessions wrote `rate_date` and `currency` on core.fx_rates, which has neither. Every
+    backticked ``schema.table.column`` is checked by the test above; here every bare backticked column
+    named in a sentence that joins a backticked table must be a column of that table (a column marked
+    "the fact's" belongs to the other side of the join), and the fx sentence names the real join columns."""
+    catalog = load_catalog(catalog_dir())
+    problems: list[str] = []
+    joins = 0
+    for name, text in _texts().items():
+        for sentence in re.split(r"(?<=[.;])\s+", text):
+            for relation in JOINED_TABLE.findall(sentence):
+                joins += 1
+                dataset = catalog.datasets.get(relation)
+                assert dataset is not None, relation
+                columns = {c.name for c in dataset.columns}
+                tail = sentence.split(f"`{relation}`", 1)[1]
+                for fact_side, column in BARE_COLUMN.findall(tail):
+                    if not fact_side and column not in columns and not TOOL_SHAPE.match(column):
+                        problems.append(f"{name}: `{column}` is no column of `{relation}`")
+    assert problems == [], "\n".join(problems)
+    assert joins >= 1
+    fx = next(s for s in re.split(r"(?<=[.;])\s+", _section("Time and money")) if "join `core.fx_rates`" in s)
+    for column in ("`source_date`", "`quote`"):
+        assert column in fx, column
+    assert "rate day" not in _section("Time and money")
