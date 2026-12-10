@@ -21,7 +21,7 @@ columns:
   - {name: provider, description: "Connector id of the catalog's provider: revenuecat."}
   - {name: account_id, description: "The RevenueCat project id."}
   - {name: product_id, source_field: product.id, description: "RevenueCat's product id."}
-  - {name: store_product_id, source_field: product.store_identifier, description: "The store's product id (SKU, Play product:base plan)."}
+  - {name: store_product_id, source_field: product.store_identifier, description: "The store's product id (SKU, Play product:base plan); hist.product_prices.store_product_ref holds the same key for store prices."}
   - {name: store, source_field: app.type, description: "The type of the product's RevenueCat app: app_store, play_store, stripe, amazon, test_store (RevenueCat Test Store: development purchases, no store and no money), ..."}
   - {name: rc_app_id, source_field: product.app_id, description: "RevenueCat's id of the app the product belongs to."}
   - {name: type, source_field: product.type, description: "subscription, one_time, consumable, non_consumable or non_renewing_subscription, as reported."}

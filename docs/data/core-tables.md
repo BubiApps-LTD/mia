@@ -1,6 +1,6 @@
 # `core` tables and common columns
 
-> Last updated: 2026-12-08 — P14.24 (core.ga4_agent_report_defs); 2026-12-08 — P14.23 (pull_id lineage); 2026-12-08 — P14.20; 2026-12-07 — P14.02 · Source: blueprint §8.4, §8.5 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-12-10 — P15.22 (product prices join key); 2026-12-08 — P14.24 (core.ga4_agent_report_defs); 2026-12-08 — P14.23 (pull_id lineage); 2026-12-08 — P14.20; 2026-12-07 — P14.02 · Source: blueprint §8.4, §8.5 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Common columns (in every fact table)
 
@@ -44,7 +44,7 @@ The grain and natural key of each table are defined in the catalog. The list bel
 | `core.conversion_actions` | conversion action (versioned) | Google `ConversionAction` settings (counting, lookback window, attribution model, value rule, primary/secondary), the App campaign's `selective_optimization` list; Meta ad set `promoted_object.custom_event_type` and `attribution_spec` |
 | `core.asa_keywords` | Apple Ads keyword | `keyword_id`, `adgroup_id`, `text`, `match_type`, `status`, `bid` |
 | `core.asa_negative_keywords` | Negative keyword | Campaign or ad group level |
-| `core.products` | Subscription and product | `provider`, `store`, `product_id`, `period`, `type`, `price` + `currency` (from the store catalog; if available) |
+| `core.products` | Subscription and product | `provider`, `store`, `product_id`, `period`, `type`, `price` + `currency` (from the store catalog; if available). Store prices are in `hist.product_prices` (P15.22, [ADR-0056](../architecture/adr/0056-product-price-effective-end-and-rc-key.md)): join on `hist.product_prices.store_product_ref = core.products.store_product_id` and `project_id`; `store_product_ref` is `<productId>:<basePlanId>` for a Play subscription base plan (RevenueCat's store identifier), else `product_id`; `effective_end_date` says when a scheduled App Store price stops applying |
 
 **Ad performance (values reported by sources)**
 

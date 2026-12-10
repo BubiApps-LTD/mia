@@ -1316,7 +1316,7 @@ Store price history of in-app purchases and subscriptions: App Store Connect pri
 **Join recipes**
 
 - `hist.product_prices.source = link.store_app.source AND hist.product_prices.store_app_ref = link.store_app.store_app_ref`
-- `hist.product_prices.product_id = core.products.store_product_id AND hist.product_prices.valid_from <= <instant> AND hist.product_prices.valid_to > <instant>`
+- `hist.product_prices.store_product_ref = core.products.store_product_id AND hist.product_prices.project_id = core.products.project_id`
 - `hist.product_prices.pull_id = meta.pulls.pull_id; raw.<source>__<stream>.pull_id = coalesce(meta.pulls.same_as, meta.pulls.pull_id)`
 
 **Pitfalls**
@@ -1328,7 +1328,9 @@ Store price history of in-app purchases and subscriptions: App Store Connect pri
 - An App Store introductory offer is one row per territory with offer_phase 0: phase_pricing 'free' for a free trial (price, proceeds and currency NULL) and 'price' for pay-as-you-go or pay-up-front (Apple's price point). phase_duration is Apple's duration as an ISO 8601 period (ONE_WEEK is P1W); a duration Apple adds later stays as Apple names it. For pay-as-you-go the price is charged every period, phase_recurrence_count times; for pay-up-front once for the whole duration.
 - App Store Connect lists both manually set and automatically equalized prices (manual = false); a product has one entry per territory and scheduled start.
 - A version is known from the first snapshot that showed it, so valid_from can be up to a snapshot interval after the real change.
-- App Store Connect schedules carry their own start and end dates (source_start_date, source_end_date), which may lie in the future; valid_from/valid_to say when MIA saw the schedule entry, not when the price applies.
+- App Store Connect schedules carry their own start and end dates (source_start_date, source_end_date), which may lie in the future; valid_from/valid_to say when MIA saw the schedule entry, not when the price applies. Apple lists every scheduled entry of a territory, past ones included, so the current versions (valid_to = 'infinity') of one product and territory can hold several prices; effective_end_date says when each one stops applying.
+- The price in effect on a day &lt;day&gt; (newest knowledge, one row per product, offer and country): filter `valid_to = 'infinity' AND coalesce(source_start_date, DATE '0001-01-01') &lt;= &lt;day&gt; AND (effective_end_date IS NULL OR effective_end_date &gt; &lt;day&gt;)`. For what MIA knew at an instant T, replace the first condition with valid_from &lt;= T AND valid_to &gt; T.
+- Join RevenueCat products on store_product_ref (= core.products.store_product_id) and project_id, never on product_id: a Play subscription's RevenueCat store identifier is '&lt;productId&gt;:&lt;basePlanId&gt;'. A Play product RevenueCat imported before base plans (store identifier without ':') matches only its backward-compatible base plan, which Google does not flag; such rows find no match.
 - Prices are the store's amounts in the country's currency; MIA converts nothing.
 - The current version has valid_to = 'infinity' (results show infinity); it is never NULL. Filter valid_to = 'infinity' for current rows, or valid_from &lt;= T AND valid_to &gt; T for the state at T.
 
@@ -1338,6 +1340,7 @@ Store price history of in-app purchases and subscriptions: App Store Connect pri
 | `account_id` |  | The store account (App Store Connect team or Play developer account). |  |
 | `store_app_ref` |  | The store's app key: App Store Apple ID or Play package name. |  |
 | `product_id` |  | The store product id (App Store product id, Play product id). |  |
+| `store_product_ref` |  | RevenueCat's store identifier of the product (core.products.store_product_id): '&lt;productId&gt;:&lt;basePlanId&gt;' for a Play subscription base plan and its offer phases, else product_id (App Store products, Play one-time products). Built by MIA from the store's ids, never matched by pattern. |  |
 | `product_kind` |  | The product type: App Store in-app purchase type (CONSUMABLE, NON_CONSUMABLE, NON_RENEWING_SUBSCRIPTION) or AUTO_RENEWABLE_SUBSCRIPTION; Play subscription or one_time. |  |
 | `base_plan_id` |  | The Play subscription base plan; NULL for App Store and one-time products. |  |
 | `purchase_option_id` |  | The Play one-time product purchase option; NULL otherwise. |  |
@@ -1355,6 +1358,7 @@ Store price history of in-app purchases and subscriptions: App Store Connect pri
 | `currency` |  | ISO 4217 code of price, proceeds and absolute_discount; NULL for relative-discount and free Play offer phases and App Store free trials. |  |
 | `source_start_date` |  | The day the store schedules the price to start; NULL when the store gives none. |  |
 | `source_end_date` |  | The day the store schedules the price to end; NULL when open-ended or not given. |  |
+| `effective_end_date` |  | When the scheduled price stops applying: the store's own end date, else the start of the next scheduled price of the same product, territory and offer in the same snapshot; NULL while no later price is scheduled (always NULL for Play, which gives no dates). A newly scheduled price gives the previous entry a new version. |  |
 | `manual` |  | App Store Connect: whether the price was set manually (not equalized automatically). |  |
 | `state` |  | Play: the base plan, offer or purchase option state (e.g. ACTIVE, INACTIVE). |  |
 | `valid_from` |  | When MIA first saw this version (UTC, the pulled_at of the first snapshot that showed it). |  |

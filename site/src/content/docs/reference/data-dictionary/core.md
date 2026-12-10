@@ -1355,7 +1355,7 @@ Subscription and one-time products as RevenueCat's product catalog lists them, w
 | `provider` |  | Connector id of the catalog's provider: revenuecat. |  |
 | `account_id` |  | The RevenueCat project id. |  |
 | `product_id` |  | RevenueCat's product id. | source field product.id |
-| `store_product_id` |  | The store's product id (SKU, Play product:base plan). | source field product.store_identifier |
+| `store_product_id` |  | The store's product id (SKU, Play product:base plan); hist.product_prices.store_product_ref holds the same key for store prices. | source field product.store_identifier |
 | `store` |  | The type of the product's RevenueCat app: app_store, play_store, stripe, amazon, test_store (RevenueCat Test Store: development purchases, no store and no money), ... | source field app.type |
 | `rc_app_id` |  | RevenueCat's id of the app the product belongs to. | source field product.app_id |
 | `type` |  | subscription, one_time, consumable, non_consumable or non_renewing_subscription, as reported. | source field product.type |
