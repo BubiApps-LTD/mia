@@ -106,6 +106,7 @@ NO_SCOPE: dict[str, str] = {
     "project_repo_add": "no configure scope",  # P17.14
     "project_repo_update": "no configure scope",  # P17.14
     "project_repo_remove": "no configure scope",  # P17.14
+    "repo_read_deny_set": "no admin scope",  # P17.15
 }
 # A well-formed call per tool that is not read-only; the set is checked against tools/list, so a new write
 # tool fails this scenario until it is covered here.
@@ -161,6 +162,7 @@ WRITE_CALLS: dict[str, dict[str, Any]] = {
     },  # P17.14
     "project_repo_update": {"project": PUZZLE, "repo": "acme/none", "role": "app"},  # P17.14
     "project_repo_remove": {"project": PUZZLE, "repo": "acme/none"},  # P17.14
+    "repo_read_deny_set": {"add": ["*.not-added"]},  # P17.15
 }
 
 

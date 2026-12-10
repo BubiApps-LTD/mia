@@ -172,6 +172,10 @@ REPO_ADD_HINTS = {
 }
 REPO_EDIT_TOOLS = ("project_repo_update",)
 REPO_REMOVE_TOOLS = ("project_repo_remove",)
+# P17.15: the read deny list, installation-wide (no project: an all-projects token, U-09); the get is
+# read-only (READ_HINTS), the set only adds patterns to MIA's own setting (SETTINGS_HINTS)
+READ_DENY_GET_TOOLS = ("repo_read_deny_get",)
+READ_DENY_SET_TOOLS = ("repo_read_deny_set",)
 REPO_TOOLS = ("repo_list", "repo_tree", "repo_search", "repo_read", "repo_log")  # P8.03, read-only
 SYNC_HINTS = {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": True}
 ACTION_HINTS = {
@@ -433,6 +437,8 @@ async def test_lists_are_deterministic_and_name_ordered(site: dict[str, str]) ->
             *REPO_ADD_TOOLS,
             *REPO_EDIT_TOOLS,
             *REPO_REMOVE_TOOLS,
+            *READ_DENY_GET_TOOLS,
+            *READ_DENY_SET_TOOLS,
         ]
     )
     assert {r["uri"] for r in first["resources"]} == {
@@ -458,7 +464,15 @@ async def test_schemas_are_valid_and_annotations_correct(site: dict[str, str]) -
         assert out["required"][0] == "provenance", name  # U-03
         assert "untrusted" in out["properties"], name  # S-08
         required = t["inputSchema"].get("required", [])
-        if name not in (*GLOBAL_TOOLS, *SETUP_TOOLS, *HUMAN_TOOLS, *SOURCE_CARD_TOOLS, *PROJECT_CREATE_TOOLS):
+        if name not in (
+            *GLOBAL_TOOLS,
+            *SETUP_TOOLS,
+            *HUMAN_TOOLS,
+            *SOURCE_CARD_TOOLS,
+            *PROJECT_CREATE_TOOLS,
+            *READ_DENY_GET_TOOLS,
+            *READ_DENY_SET_TOOLS,
+        ):
             assert "project" in required, name  # U-09
         hints = {k: t["annotations"].get(k) for k in READ_HINTS}
         expected = (
@@ -484,6 +498,7 @@ async def test_schemas_are_valid_and_annotations_correct(site: dict[str, str]) -
             or name in PROJECT_EDIT_TOOLS
             or name in APP_EDIT_TOOLS
             or name in REPO_EDIT_TOOLS
+            or name in READ_DENY_SET_TOOLS
             else REDUCE_HINTS
             if name in REDUCE_TOOLS or name in APP_REMOVE_TOOLS or name in REPO_REMOVE_TOOLS
             else SETUP_HINTS[name]

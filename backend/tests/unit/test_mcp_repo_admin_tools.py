@@ -239,3 +239,79 @@ async def test_project_repos_over_mcp_match_the_panel(
         "GET /repos/acme/mono",
         "GET /repos/acme/hidden",
     }
+
+
+ADMIN_ALL = Caller("tok-admin", ("read", "admin"), None)
+ADMIN_A = Caller("tok-admin-a", ("read", "admin"), (PROJECT_A,))
+READ_ALL = Caller("tok-read-all", ("read",), None)
+
+
+async def test_read_deny_is_tighten_only_over_mcp(site: TestClient, tmp_path: Path) -> None:
+    """P17.15: the agent reads the deny list and adds patterns; a removal goes to the human (S-04)."""
+    assert (TOOL_SCOPES["repo_read_deny_get"], TOOL_SCOPES["repo_read_deny_set"]) == ("read", "admin")
+    connected = _send(site, "POST", "/api/github/connections", {"token": TOKEN})
+    assert connected.status_code == 201, connected.text
+    bound = _send(
+        site,
+        "POST",
+        f"/api/projects/{PROJECT_A}/repos",
+        {"connection_id": connected.json()["connection_id"], "repo": NOTES, "role": "app"},
+    )
+    assert bound.status_code == 201, bound.text
+    _clone(site, tmp_path, NOTES, {"lib/main.dart": "void main() {}\n", "lib/secrets.yaml": "pin: 1\n"})
+    read_args = {"project": PROJECT_A, "repo": NOTES, "path": "lib/secrets.yaml"}
+    assert (await _data(site, READ_A, "repo_read", read_args))["lines"] == ["pin: 1"]
+
+    # repo_read_deny_get equals the panel's Settings > Repos
+    got = await _data(site, READ_ALL, "repo_read_deny_get", {})
+    panel = _send(site, "GET", "/api/github/read-deny").json()
+    assert (got["built_in"], got["extra"]) == (panel["built_in"], panel["extra"]) == (panel["built_in"], [])
+    assert ".env" in got["built_in"]
+    assert "extra" in got["untrusted"]["fields"]
+
+    # adding a pattern applies at once: repo_read refuses the file
+    added = await _data(site, ADMIN_ALL, "repo_read_deny_set", {"add": ["Secrets.yaml", " docs/private/ "]})
+    assert (added["changed"], added["added"], added["extra"]) == (
+        True,
+        ["Secrets.yaml", "docs/private"],
+        ["Secrets.yaml", "docs/private"],
+    )
+    assert (added["not_removed"], added["url"]) == ([], None)
+    assert _send(site, "GET", "/api/github/read-deny").json()["extra"] == ["Secrets.yaml", "docs/private"]
+    assert "read deny list" in await _refused(site, READ_A, "repo_read", read_args)
+    # the same add again changes nothing
+    again = await _data(site, ADMIN_ALL, "repo_read_deny_set", {"add": ["Secrets.yaml"]})
+    assert (again["changed"], again["added"]) == (False, [])
+
+    # a removal widens the agent's own access: nothing changes, the human gets the panel page
+    asked = await _data(
+        site, ADMIN_ALL, "repo_read_deny_set", {"add": ["*.sqlite"], "remove": ["Secrets.yaml", "nope"]}
+    )
+    assert (asked["changed"], asked["added"], asked["not_removed"]) == (
+        True,
+        ["*.sqlite"],
+        ["Secrets.yaml", "nope"],
+    )
+    assert asked["url"] == "http://127.0.0.1:8790/settings/repos"
+    assert asked["panel_page"] == "/settings/repos"
+    assert asked["extra"] == ["*.sqlite", "Secrets.yaml", "docs/private"]
+    only_remove = await _data(site, ADMIN_ALL, "repo_read_deny_set", {"remove": ["docs/private"]})
+    assert (only_remove["changed"], only_remove["url"]) == (False, "http://127.0.0.1:8790/settings/repos")
+    assert _send(site, "GET", "/api/github/read-deny").json()["extra"] == [
+        "*.sqlite",
+        "Secrets.yaml",
+        "docs/private",
+    ]
+    assert "read deny list" in await _refused(site, READ_A, "repo_read", read_args)
+
+    # a malformed pattern is refused with the panel's text; nothing changes
+    assert "no '..'" in await _refused(site, ADMIN_ALL, "repo_read_deny_set", {"add": ["../x"]})
+    # a restricted token is refused for both tools; a read-only token cannot add
+    assert "all-projects token" in await _refused(site, ADMIN_A, "repo_read_deny_set", {"add": ["*.db"]})
+    assert "all-projects token" in await _refused(site, READ_A, "repo_read_deny_get", {})
+    assert "no admin scope" in await _refused(site, READ_ALL, "repo_read_deny_set", {"add": ["*.db"]})
+    assert _send(site, "GET", "/api/github/read-deny").json()["extra"] == [
+        "*.sqlite",
+        "Secrets.yaml",
+        "docs/private",
+    ]

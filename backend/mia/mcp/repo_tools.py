@@ -26,6 +26,14 @@ GitHub API. The connection must be one the project may use (an account-level Git
 of a project outside the token's set is never shown (U-09). Repository names, default branches, paths and
 project and connection names are untrusted text (S-08). Binding a repository never widens what can be read
 in it: the read deny list still applies (S-04). The token stays in the vault (U-08).
+
+**The read deny list, tighten-only (P17.15, S-04):** ``repo_read_deny_get`` (scope ``read``, read-only) and
+``repo_read_deny_set`` (scope ``admin``) are installation-wide: an all-projects token only (U-09), as the list
+covers every project's repositories. They run ``mia.manage.repos``, the code of Settings > Repos, and are
+registered with the Repos tab tools.
+``repo_read_deny_set`` applies ``add`` at once; it never removes a pattern, because a removal widens what the
+agent itself can read: any ``remove`` changes nothing and the answer carries the panel page of
+``human_step_link(step=repos)`` for the human. The owner's patterns are typed text (S-08).
 """
 
 import inspect
@@ -47,13 +55,17 @@ from mia.manage.projects import usable_connections
 from mia.manage.repos import (
     GitHubCallError,
     ProjectRepoView,
+    ReadDenyView,
+    add_read_deny,
     add_repo,
     project_repos,
+    read_deny_view,
     readable_repos,
     remove_repo,
     update_repo,
 )
 from mia.mcp.budget import BYTES_PER_TOKEN, resolve_budget
+from mia.mcp.human_tools import LOOPBACK_ORIGIN, STEP_PAGES
 from mia.mcp.read_tools import READ_ONLY, Budget, Project, UntrustedFields
 from mia.mcp.reader import PORTFOLIO, Caller, ReadError
 from mia.mcp.untrusted import escape, field_mark
@@ -71,6 +83,7 @@ from mia.repos.read import (
 )
 from mia.repos.sync import RepoSyncError
 from mia.state.projects import ProjectModelError, ProjectStore
+from mia.state.settings import SettingError, public_url
 from mia.vault import Vault
 
 REPO_TOOLS: Final = ("repo_list", "repo_tree", "repo_search", "repo_read", "repo_log")
@@ -79,7 +92,16 @@ PROJECT_REPO_ADD: Final = "project_repo_add"
 PROJECT_REPO_UPDATE: Final = "project_repo_update"
 PROJECT_REPO_REMOVE: Final = "project_repo_remove"
 REPO_ADMIN_TOOLS: Final = (GITHUB_REPOS_LIST, PROJECT_REPO_ADD, PROJECT_REPO_UPDATE, PROJECT_REPO_REMOVE)
+REPO_READ_DENY_GET: Final = "repo_read_deny_get"
+REPO_READ_DENY_SET: Final = "repo_read_deny_set"
+READ_DENY_TOOLS: Final = (REPO_READ_DENY_GET, REPO_READ_DENY_SET)
 CONFIGURE_SCOPE: Final = "configure"
+ADMIN_SCOPE: Final = "admin"
+READ_SCOPE: Final = "read"
+READ_DENY_SET_HINTS: Final = ToolAnnotations(
+    read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=False
+)
+"""Adds patterns to MIA's own setting (never removes one); the same call again changes nothing."""
 GITHUB_READ_HINTS: Final = ToolAnnotations(
     read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=True
 )
@@ -278,6 +300,27 @@ class ProjectRepos(_AdminOut):
     project_id: str
     changed: bool = Field(description="False when the call left the project's repositories as they were.")
     repos: list[ProjectRepoInfo] = Field(description="The project's repositories after the call, by name.")
+
+
+class ReadDeny(_AdminOut):
+    built_in: list[str] = Field(
+        description="Always denied: environment files, keys, certificates, keystores."
+    )
+    extra: list[str] = Field(
+        description="The owner's additions, sorted: a name glob (any depth), or a path glob with '/'."
+    )
+
+
+class ReadDenyChange(ReadDeny):
+    changed: bool = Field(description="True when patterns were added.")
+    added: list[str] = Field(description="Patterns of add that were not in the list before, as stored.")
+    not_removed: list[str] = Field(
+        description="Patterns of remove, left in place: only the human removes a pattern, on the url page."
+    )
+    url: str | None = Field(
+        description="The panel's Settings > Repos page to give the human when remove was asked; else null."
+    )
+    panel_page: str | None = Field(description="The panel path of that page; null without remove.")
 
 
 # --- results ----------------------------------------------------------------------------------------------
@@ -575,6 +618,57 @@ class RepoToolService:
             ],
         }
 
+    # --- the read deny list (P17.15) ------------------------------------------------------------------------
+
+    def _deny_engine(self, caller: Caller, scope: str, tool: str) -> Any:
+        caller.require(scope, tool=tool)
+        if caller.projects is not None:
+            # U-09: the list covers every project's repositories, so it is installation-wide
+            raise ReadError(
+                f"{tool} needs an all-projects token: the read deny list covers every project's repositories"
+            )
+        try:
+            return self._reader.engine()
+        except RepoSyncError as exc:
+            raise ReadError(str(exc)) from exc
+
+    @staticmethod
+    def _deny(view: ReadDenyView) -> dict[str, Any]:
+        return {
+            "provenance": "provenance: MIA's repo read deny list (built-in patterns and the owner's "
+            "repos.read_deny setting), read now",
+            "untrusted": field_mark(["extra"]),
+            "built_in": list(view.built_in),
+            "extra": list(view.extra),
+        }
+
+    def repo_read_deny_get(self, caller: Caller) -> dict[str, Any]:
+        """Settings > Repos (``getRepoReadDeny``)."""
+        return self._deny(read_deny_view(self._deny_engine(caller, READ_SCOPE, REPO_READ_DENY_GET)))
+
+    def repo_read_deny_set(
+        self, caller: Caller, add: list[str] | None, remove: list[str] | None
+    ) -> dict[str, Any]:
+        """Tighten-only ``setRepoReadDeny``: ``add`` applies, ``remove`` goes to the human (S-04)."""
+        engine = self._deny_engine(caller, ADMIN_SCOPE, REPO_READ_DENY_SET)
+        try:
+            view, added = add_read_deny(engine, add or [])
+        except SettingError as exc:
+            raise ReadError(escape(str(exc))) from None
+        asked = list(dict.fromkeys(remove or []))
+        page = STEP_PAGES["repos"][0] if asked else None
+        url = None if page is None else f"{(public_url(engine) or LOOPBACK_ORIGIN).rstrip('/')}{page}"
+        data = self._deny(view)
+        data["untrusted"] = field_mark(["extra", "added", "not_removed"])
+        return {
+            **data,
+            "changed": bool(added),
+            "added": added,
+            "not_removed": asked,
+            "url": url,
+            "panel_page": page,
+        }
+
     def _project(self, caller: Caller, project: object, *, portfolio: bool = False) -> list[str]:
         caller.require_read()
         if not isinstance(project, str) or not project.strip():
@@ -831,6 +925,7 @@ def register_repo_tools(server: MCPServer, service: RepoToolService) -> None:
 
     if getattr(service, "manages_repos", True):  # a docgen stand-in lists every tool
         _register_repo_admin_tools(server, service)
+        _register_read_deny_tools(server, service)  # P17.15: registered with the Repos tab tools
 
     @tool(
         "repo_list",
@@ -1068,3 +1163,60 @@ def _register_repo_admin_tools(server: MCPServer, service: RepoToolService) -> N
         project: ProjectArg, repo: BoundRepo
     ) -> Annotated[CallToolResult, ProjectRepos]:
         return await run(service.project_repo_remove, project, repo)
+
+
+Pattern = Annotated[str, Field(min_length=1, max_length=200)]
+
+
+def _register_read_deny_tools(server: MCPServer, service: RepoToolService) -> None:
+    """Register the read deny list tools (P17.15) on ``server``."""
+
+    async def run(fn: Callable[..., dict[str, Any]], *args: Any) -> CallToolResult:
+        token = get_access_token()
+        try:
+            caller = Caller.of(token)
+            data = await anyio.to_thread.run_sync(partial(fn, caller, *args))
+        except ReadError as exc:
+            raise ToolError(str(exc)) from exc
+        return _result(data)
+
+    @server.tool(
+        name=REPO_READ_DENY_GET,
+        title="Repository read deny list",
+        description=(
+            "The files the repo_* tools never read, as Settings > Repos shows them: the built-in patterns "
+            "(environment files, keys, certificates, keystores) and the owner's additions. A pattern "
+            "without '/' matches a file or folder name at any depth, one with '/' the path; case is ignored. "
+            "Needs an all-projects token."
+        ),
+        annotations=READ_ONLY,
+        structured_output=True,
+    )
+    async def repo_read_deny_get() -> Annotated[CallToolResult, ReadDeny]:
+        return await run(service.repo_read_deny_get)
+
+    @server.tool(
+        name=REPO_READ_DENY_SET,
+        title="Add to the repository read deny list",
+        description=(
+            "Add glob patterns to the read deny list; they apply to every repo_* read at once. Tighten-only: "
+            "remove changes nothing, because a removal widens your own access; the answer's url is the panel "
+            "page where the human removes a pattern. Needs the admin scope and an all-projects token."
+        ),
+        annotations=READ_DENY_SET_HINTS,
+        structured_output=True,
+    )
+    async def repo_read_deny_set(
+        add: Annotated[
+            list[Pattern] | None,
+            Field(max_length=100, description="Patterns to add, e.g. ['*.sqlite', 'config/private']."),
+        ] = None,
+        remove: Annotated[
+            list[Pattern] | None,
+            Field(
+                max_length=100,
+                description="Patterns the human should remove: nothing changes, the answer gives the page.",
+            ),
+        ] = None,
+    ) -> Annotated[CallToolResult, ReadDenyChange]:
+        return await run(service.repo_read_deny_set, add, remove)

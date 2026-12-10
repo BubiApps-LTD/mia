@@ -183,6 +183,8 @@ async def test_the_ten_read_tools_are_listed_with_schemas_and_read_only_hints(si
             "project_repo_add",
             "project_repo_update",
             "project_repo_remove",
+            "repo_read_deny_get",
+            "repo_read_deny_set",
         ]
     )
     assert forbidden_tool_names(names) == []
@@ -215,6 +217,7 @@ async def test_the_ten_read_tools_are_listed_with_schemas_and_read_only_hints(si
             "project_repo_add",
             "project_repo_update",
             "project_repo_remove",
+            "repo_read_deny_set",  # P17.15
         )
         assert t.annotations.read_only_hint is (not writes_state), t.name
         # P17.09: disconnect and "Disable writes" delete saved keys; P17.12: project_delete

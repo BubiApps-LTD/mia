@@ -46,13 +46,14 @@ from mia.manage.repos import (
     github_call,
     github_connection,
     project_repos,
+    read_deny_view,
     readable_repos,
     remove_repo,
+    replace_read_deny,
     update_repo,
 )
 from mia.panel_api.auth import require_session
 from mia.panel_api.connections import state_engine, vault_of
-from mia.repos.read import DENY
 from mia.state.connections import credential_record_id
 from mia.state.projects import (
     Connection,
@@ -61,7 +62,7 @@ from mia.state.projects import (
     ProjectNotFoundError,
     ProjectStore,
 )
-from mia.state.settings import SettingError, read_deny, set_read_deny
+from mia.state.settings import SettingError
 from mia.vault import REDACTOR, Secret
 
 __all__ = ["router", "seal_token", "tested_token"]
@@ -367,15 +368,15 @@ class ReadDenyUpdate(_Body):
 @router.get("/github/read-deny", operation_id="getRepoReadDeny")
 async def get_repo_read_deny(request: Request) -> ReadDenyInfo:
     """The repo read deny list the repo tools apply: built-in patterns plus the owner's additions."""
-    return ReadDenyInfo(built_in=list(DENY), extra=read_deny(state_engine(request)))
+    view = read_deny_view(state_engine(request))
+    return ReadDenyInfo(built_in=list(view.built_in), extra=list(view.extra))
 
 
 @router.put("/github/read-deny", operation_id="setRepoReadDeny")
 async def set_repo_read_deny(body: ReadDenyUpdate, request: Request) -> ReadDenyInfo:
     """Replace the owner's additions to the deny list (the built-in list stays)."""
-    engine = state_engine(request)
     try:
-        extra = set_read_deny(engine, body.extra)
+        view = replace_read_deny(state_engine(request), body.extra)
     except SettingError as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
-    return ReadDenyInfo(built_in=list(DENY), extra=extra)
+    return ReadDenyInfo(built_in=list(view.built_in), extra=list(view.extra))

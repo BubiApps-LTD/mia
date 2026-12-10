@@ -19,6 +19,12 @@ vault and registered with the redactor before every call (S-01); it is never ret
 reached only through ``mia.connectors.github`` (T-07, U-05). Repository names come from GitHub and paths are
 typed by people or agents: untrusted text (S-08). Reading a bound repository still applies the read deny
 list (``mia.repos.read``, S-04): binding a repository never widens what can be read inside it.
+
+**The read deny list (P17.15, S-04):** ``read_deny_view`` is ``GET /api/github/read-deny``
+(``getRepoReadDeny``) and ``repo_read_deny_get``; ``replace_read_deny`` is ``PUT /api/github/read-deny``
+(``setRepoReadDeny``, the human may also remove); ``add_read_deny`` is what ``repo_read_deny_set`` runs: it
+only adds patterns, so an agent can tighten the list but never widen its own access. A malformed pattern is a
+``SettingError`` with the text both surfaces show.
 """
 
 import asyncio
@@ -28,8 +34,11 @@ from dataclasses import dataclass
 from datetime import UTC
 from typing import Final
 
+from sqlalchemy import Engine
+
 from mia.connectors.base.errors import ConnectorError, TransientError
 from mia.connectors.github import SOURCE, GitHubApi, readable
+from mia.repos.read import DENY
 from mia.state.connections import credential_record_id
 from mia.state.projects import (
     Connection,
@@ -39,6 +48,7 @@ from mia.state.projects import (
     ProjectStore,
     normalize_repo_paths,
 )
+from mia.state.settings import read_deny, set_read_deny
 from mia.vault import REDACTOR, Vault
 
 __all__ = [
@@ -46,14 +56,18 @@ __all__ = [
     "BoundProject",
     "GitHubCallError",
     "ProjectRepoView",
+    "ReadDenyView",
     "ReadableRepo",
+    "add_read_deny",
     "add_repo",
     "connection_token",
     "github_call",
     "github_connection",
     "project_repos",
+    "read_deny_view",
     "readable_repos",
     "remove_repo",
+    "replace_read_deny",
     "update_repo",
 ]
 
@@ -224,3 +238,37 @@ def update_repo(
 def remove_repo(store: ProjectStore, project_id: str, repo: str) -> None:
     """Unbind the repository from the project, with the connection's ``repo`` part it bound."""
     store.unbind_repo(project_id, repo)
+
+
+# --- the repo read deny list (P8.03, P17.15, S-04) ----------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ReadDenyView:
+    """The deny list the repo tools apply: the built-in patterns and the owner's additions (sorted)."""
+
+    built_in: tuple[str, ...]
+    extra: tuple[str, ...]
+
+
+def read_deny_view(engine: Engine) -> ReadDenyView:
+    """``GET /api/github/read-deny`` (``getRepoReadDeny``) and ``repo_read_deny_get``."""
+    return ReadDenyView(built_in=tuple(DENY), extra=tuple(read_deny(engine)))
+
+
+def replace_read_deny(engine: Engine, extra: object) -> ReadDenyView:
+    """``PUT /api/github/read-deny`` (``setRepoReadDeny``): the human's whole list of additions.
+
+    Raises ``SettingError`` for a malformed pattern; nothing is stored then."""
+    return ReadDenyView(built_in=tuple(DENY), extra=tuple(set_read_deny(engine, extra)))
+
+
+def add_read_deny(engine: Engine, patterns: Iterable[str]) -> tuple[ReadDenyView, list[str]]:
+    """Add ``patterns`` to the owner's additions, never removing one (``repo_read_deny_set``, tighten-only).
+
+    Returns the list after the call and the normalized patterns that were not in it before. Raises
+    ``SettingError`` for a malformed pattern or too many; nothing is stored then."""
+    before = read_deny(engine)
+    after = before if not (wanted := list(patterns)) else set_read_deny(engine, [*before, *wanted])
+    known = set(before)
+    return ReadDenyView(built_in=tuple(DENY), extra=tuple(after)), [p for p in after if p not in known]

@@ -1,6 +1,6 @@
 # GitHub integration
 
-> Last updated: 2026-12-10 — P17.14 (repositories over MCP); 2026-11-01 — P8.02 · Source: blueprint §13 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-12-10 — P17.15 (read deny list over MCP, tighten-only); 2026-12-10 — P17.14 (repositories over MCP); 2026-11-01 — P8.02 · Source: blueprint §13 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 - **Connection:** Fine-grained PAT (Contents: read, Metadata: read). It is scoped to a single owner or organization; multiple tokens can be added for multiple organizations. The expiry date is shown in the panel.
 - **GitHub App** (for longer-lived and multi-organization use): Deferred decision.
@@ -9,7 +9,7 @@
 - **Read tools:** [§11.5](../mcp/tools.md), as built in P8.03: [repo tools](../mcp/tools.md#repo-tools-as-built-p803). Search is done with ripgrep; the GitHub code search API is not used (10 requests per minute, default branch only, 384 KB file limit).
 - **Security (S-04):**
   - Only registered repos are read. Paths are normalized, and `..`/symlink escapes are blocked.
-  - A read deny list is applied to `.env`, key and certificate files (the user can extend it: Settings → Repo read deny list, `repos.read_deny`).
+  - A read deny list is applied to `.env`, key and certificate files (the user can extend it: Settings → Repo read deny list, `repos.read_deny`; an agent reads it with `repo_read_deny_get` and can only add patterns with `repo_read_deny_set`, a removal goes to the human, P17.15).
   - Code is not sent anywhere outside MCP.
   - MIA **does not write** to the repo: it does not create commits, PRs or issues. Proposing code changes is the agent's own job.
 
