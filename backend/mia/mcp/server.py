@@ -35,6 +35,9 @@
   the tool's scope (``mia.mcp.tools.TOOL_SCOPES``); ``mia.oauth.server.protect_mcp`` adds
   ``resource_metadata`` when OAuth is on. A call without the headers (2025 era) is not classified from its
   body: the tool's own ``Caller.require`` answers with the same text as a tool error.
+- ``setup_status`` and ``setup_step`` (P16.13, ``mia.mcp.setup_tools``) are registered when a
+  ``SetupToolService`` is given; ``mia.app.create_app`` always gives one. They run the wizard's shared steps
+  (``mia.manage.setup``).
 - Asking the human (P16.09, ``mia.mcp.elicit``): a tool may return an ``InputRequiredResult`` with one URL or
   form request when the call declares that elicitation mode; ``requestState`` carries only the link ID,
   sealed under a key derived from the master key (``state_key``). The audit row records ``input_required``
@@ -91,6 +94,7 @@ from mia.mcp.reader import Caller, ReadError, ReadService
 from mia.mcp.repo_tools import RepoToolService, register_repo_tools
 from mia.mcp.resources import register_prompts, register_resources
 from mia.mcp.secret_guard import SECRET_REFUSAL, redact_arguments
+from mia.mcp.setup_tools import SetupToolService, register_setup_tools
 from mia.mcp.sync_tool import SyncRequestService, register_sync_tool
 from mia.mcp.tokens import LOCAL_ENDPOINT, endpoint_url
 from mia.mcp.tools import TOOL_SCOPES
@@ -226,6 +230,7 @@ def build_server(
     repos: RepoToolService | None = None,
     actions: ActionToolService | None = None,
     connections: ConnectionToolService | None = None,
+    setup: SetupToolService | None = None,
     state_key: Callable[[], bytes | None] | None = None,
 ) -> MiaMCPServer:
     """The MIA MCP server with its instructions and the bearer hook on (no verifier = no token admitted).
@@ -260,6 +265,8 @@ def build_server(
         register_action_tools(server, actions)
     if connections is not None:
         register_connection_tools(server, connections)
+    if setup is not None:
+        register_setup_tools(server, setup)
     return server
 
 

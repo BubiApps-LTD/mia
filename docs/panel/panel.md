@@ -1,6 +1,6 @@
 # Panel
 
-> Last updated: 2026-12-10 — P16.11 (single-use credential page), P16.06; 2026-12-09 — P15.06 · Source: blueprint §14.1, §14.2, §14.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-12-10 — P16.13 (wizard over MCP), P16.11 (single-use credential page), P16.06; 2026-12-09 — P15.06 · Source: blueprint §14.1, §14.2, §14.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Principles
 
@@ -41,6 +41,8 @@ S-06, P2.02; code in `backend/mia/panel_api/auth.py` (routes, guard) and `securi
 - **Guard:** only `GET /api/system`, `GET /api/auth/status`, `POST /api/auth/setup` and `POST /api/auth/login` (`auth.PUBLIC_ROUTES`) answer without a session; every new panel router declares `dependencies=[Depends(require_session)]`.
 
 ## Setup wizard (first launch)
+
+**MCP equivalent (P16.13):** `setup_status` reports the wizard state and the "Finish setting up" checklist, and `setup_step` does steps 4, 5 (first project) and 9 through the same shared code (`mia.manage.setup`), with the same preconditions and refusal reasons ([tools](../mcp/tools.md#setup-tools-as-built-p1613)). The password, TOTP and key backup stay on MIA's own pages.
 
 1. **Welcome:** What MIA does and does not do, in 3 points.
 2. **Admin password** (+ optional TOTP).

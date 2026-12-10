@@ -159,6 +159,8 @@ async def test_the_ten_read_tools_are_listed_with_schemas_and_read_only_hints(si
             *ACTIONS_TOOLS,
             "connection_test",
             "connection_credential_link",
+            "setup_status",
+            "setup_step",
         ]
     )
     assert forbidden_tool_names(names) == []
@@ -173,6 +175,7 @@ async def test_the_ten_read_tools_are_listed_with_schemas_and_read_only_hints(si
             "actions_cancel",
             "connection_test",
             "connection_credential_link",
+            "setup_step",
         )
         assert t.annotations.read_only_hint is (not writes_state), t.name
         assert t.annotations.destructive_hint is False, t.name

@@ -101,6 +101,18 @@ LINK_HINTS = {
     "idempotentHint": False,
     "openWorldHint": False,
 }
+# P16.13: installation-wide setup tools (no project: an all-projects token, U-09); setup_step changes MIA's
+# own setup state, idempotently, and reaches no source
+SETUP_TOOLS = ("setup_status", "setup_step")
+SETUP_HINTS = {
+    "setup_status": READ_HINTS,
+    "setup_step": {
+        "readOnlyHint": False,
+        "destructiveHint": False,
+        "idempotentHint": True,
+        "openWorldHint": False,
+    },
+}
 REPO_TOOLS = ("repo_list", "repo_tree", "repo_search", "repo_read", "repo_log")  # P8.03, read-only
 SYNC_HINTS = {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": True}
 ACTION_HINTS = {
@@ -335,7 +347,16 @@ async def test_lists_are_deterministic_and_name_ordered(site: dict[str, str]) ->
         assert names == sorted(names), kind
         assert len(set(names)) == len(names), kind
     assert [t["name"] for t in first["tools"]] == sorted(
-        [*READ_TOOLS, *SOURCE_TOOLS, *SYNC_TOOLS, *REPO_TOOLS, *ACTIONS_TOOLS, *CONNECTION_TOOLS, *LINK_TOOLS]
+        [
+            *READ_TOOLS,
+            *SOURCE_TOOLS,
+            *SYNC_TOOLS,
+            *REPO_TOOLS,
+            *ACTIONS_TOOLS,
+            *CONNECTION_TOOLS,
+            *LINK_TOOLS,
+            *SETUP_TOOLS,
+        ]
     )
     assert [p["name"] for p in first["prompts"]] == sorted(PROMPTS)
     assert {r["uri"] for r in first["resources"]} == {CATALOG_URI, CAVEATS_URI}
@@ -355,7 +376,7 @@ async def test_schemas_are_valid_and_annotations_correct(site: dict[str, str]) -
         assert out["required"][0] == "provenance", name  # U-03
         assert "untrusted" in out["properties"], name  # S-08
         required = t["inputSchema"].get("required", [])
-        if name not in GLOBAL_TOOLS:
+        if name not in GLOBAL_TOOLS and name not in SETUP_TOOLS:
             assert "project" in required, name  # U-09
         hints = {k: t["annotations"].get(k) for k in READ_HINTS}
         expected = (
@@ -365,6 +386,8 @@ async def test_schemas_are_valid_and_annotations_correct(site: dict[str, str]) -
             if name in SYNC_TOOLS or name in CONNECTION_TOOLS
             else LINK_HINTS
             if name in LINK_TOOLS
+            else SETUP_HINTS[name]
+            if name in SETUP_TOOLS
             else ACTION_HINTS.get(name, READ_HINTS)
         )
         assert hints == expected, name

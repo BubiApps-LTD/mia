@@ -37,6 +37,7 @@ from mia.connectors.stale_auth import AuthRecovery, RecheckBackoff, recheck_auth
 from mia.datadir import ensure_layout, service_lock
 from mia.lake.maintenance import close_windows, maintenance_handler
 from mia.manage.connections import card_connectors
+from mia.manage.setup import DemoLoader
 from mia.mcp.action_tools import ActionToolService
 from mia.mcp.audit import AuditLog
 from mia.mcp.connection_tools import ConnectionToolService
@@ -44,6 +45,7 @@ from mia.mcp.ga4_tool import REFRESH_LOCK, Ga4QueryService, refresh_warehouse
 from mia.mcp.reader import ReadService, generation_path
 from mia.mcp.repo_tools import RepoToolService
 from mia.mcp.server import MCP_PATH, apply_public_url, build_server, mount_app
+from mia.mcp.setup_tools import SetupToolService
 from mia.mcp.sync_tool import SyncRequestService
 from mia.mcp.tokens import StateTokenVerifier
 from mia.oauth.registry import client_lookup
@@ -56,7 +58,6 @@ from mia.panel_api.logs import LogBuffer, configure_logging
 from mia.panel_api.proxy import parse_trusted_proxies, trust_proxies
 from mia.panel_api.proxy import trusted_proxies as configured_trusted_proxies
 from mia.panel_api.security import LoginRateLimiter, PanelAuth
-from mia.panel_api.setup import DemoLoader
 from mia.panel_api.spa import mount_spa
 from mia.panel_api.spa import panel_dir as configured_panel_dir
 from mia.repos import REPO_BUCKET, RepoSync
@@ -419,6 +420,13 @@ def create_app(
             connectors=lambda: card_connectors(_app_attr("source_connectors")),
             pulls_connectors=lambda: _app_attr("pulls_connectors") is True,
             recovery=lambda: recovery,
+            clock=lambda: clock() if callable(clock := _app_attr("clock")) else datetime.now(UTC),
+        ),
+        # P16.13: the setup wizard's steps without a secret, through the same loader the panel uses
+        setup=SetupToolService(
+            lambda: app_state.get("engine"),
+            master_key=lambda: loaded.key if (loaded := _app_attr("master_key")) is not None else None,
+            loader=lambda: loader if isinstance(loader := _app_attr("demo_loader"), DemoLoader) else None,
             clock=lambda: clock() if callable(clock := _app_attr("clock")) else datetime.now(UTC),
         ),
         # P16.09: requestState is sealed under a key derived from the master key, so it survives a restart

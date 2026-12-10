@@ -10,7 +10,9 @@ MIA is a data layer. It pulls the user's ad, revenue, store, analytics and code 
 2. Read `project_overview`, then `catalog_list` with `project`: it gives each table's column names (use those exact names in SQL) and leaves out tables with no rows in that project; follow `next_cursor` or narrow with `layer` or `search`. Read `catalog_describe` for what the columns of the tables you plan to use mean. A table with `in_generation: false` cannot be queried yet; `not_built_reason` says why, so tell the user instead of working around it.
 3. Query with `sql_query`.
 
-Pass `project` in every call. To compare several projects, pass `project: "portfolio"` (only a token for all projects may) and tell the user that you are looking across projects.
+If MIA is not set up yet, read `setup_status`: it lists each open step with the tool that does it or the MIA page where only the user can; `setup_step` does the steps that carry no secret. Never ask for a password or key in chat.
+
+Pass `project` in every call (the setup tools excepted). To compare several projects, pass `project: "portfolio"` (only a token for all projects may) and tell the user that you are looking across projects.
 
 ## Provenance discipline
 
