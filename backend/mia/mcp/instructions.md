@@ -12,7 +12,7 @@ Scopes:
 - read: `mia_overview`, `projects_list`, `project_resolve`, `project_overview`, `catalog_list`, `catalog_describe`, `sql_query`, `sql_page`, `sync_status`, `entity_history`, `source_query_ga4`, `repo_list`, `repo_tree`, `repo_search`, `repo_read`, `repo_log`, `actions_capabilities`, `actions_list`, `actions_get`, `live_entity_get`, `setup_status`, `human_step_link`, `sources_catalog`, `connections_list`, `connection_get`
 - sync: `sync_request`, `connection_test`
 - propose: `actions_propose`, `actions_cancel`
-- configure: `setup_step`
+- configure: `setup_step`, `connection_create`
 - secrets: `connection_credential_link`
 
 ## Provenance discipline

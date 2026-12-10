@@ -1,6 +1,6 @@
 # Panel
 
-> Last updated: 2026-12-10 — P16.22 (single-use confirm page), P16.13 (wizard over MCP), P16.11 (single-use credential page), P16.06; 2026-12-09 — P15.06 · Source: blueprint §14.1, §14.2, §14.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-12-10 — P17.04 (provider dialog over MCP: connection_create, GitHub on the credential page), P16.22 (single-use confirm page), P16.13 (wizard over MCP), P16.11 (single-use credential page), P16.06; 2026-12-09 — P15.06 · Source: blueprint §14.1, §14.2, §14.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Principles
 
@@ -158,8 +158,11 @@ An agent's `connection_credential_link` ([tools](../mcp/tools.md#connection_cred
 - **Shell:** `GET /connect/{link_id}` is public (`PUBLIC_ROUTES`, covered by `panel:security`) and returns the SPA's `index.html` (a plain notice when the panel is not built). It carries nothing of the link. The SPA route `/connect/$linkId` (`panel/src/connect/connect-page.tsx`, outside the shell like login) shows the panel sign-in first (password, plus TOTP when on); the link alone never shows the form.
 - **Form:** `GET /api/connect/{link_id}` (session) checks that the link is unused, unexpired and a `credential` link, and that its connection is still bound to or owned by the link's project (U-09); it returns the connection, the project and the connector's credential fields from `connector.yaml`, never a value. The link is not used up.
 - **Submit:** `POST /api/connect/{link_id}` (session and `X-CSRF-Token`) validates the values first (a 422 keeps the link), then uses the link up (compare-and-set), saves with `mia.manage.connections.replace_credential` (the code of `PUT /api/connections/{id}/credential`) and runs the connection test (`run_connection_test`, P16.04). The outcome (`saved_and_tested`, or `saved_test_failed` with the redacted reason and the fix link) is shown and kept on the link for the agent's retry.
+- **GitHub (P17.04):** GitHub has no `connector.yaml`, so the form is one PAT field (`token`), and the submit tests it on GitHub before anything is saved (`tested_token`, the code of `POST /api/github/connections` and `PUT /api/github/connections/{id}/token`): a refused token is a 422 with the readable reason and keeps the link; an accepted one uses the link up, is sealed, sets the token's expiry and makes the connection `active`.
+- **Unclaimed account-level connections (P17.04):** a link without a project, made by `connection_create` or `connection_credential_link` for an all-projects token, opens only while its account-level connection has no binding in any project.
 - Every answer carries `Cache-Control: no-store` and `Referrer-Policy: no-referrer`. An unknown, used, expired or unbound link is one 404 ("ask your agent for a new one").
-- Tests: `backend/tests/gates/test_secrets.py::test_credential_link_keeps_the_secret_out_of_mcp`, `backend/tests/gates/test_panel_security.py`, `panel/src/connect/connect-page.test.tsx`.
+- **MCP path of the provider dialog (P17.04):** an agent's `connection_create` ([tools](../mcp/tools.md#connection_create-as-built-p1704)) adds the connection without its key through the dialog's own create logic (`mia.manage.sources.create_connection`) and sends the human to this page for the key in the same call; the human never opens the dialog.
+- Tests: `backend/tests/gates/test_secrets.py::test_credential_link_keeps_the_secret_out_of_mcp`, `backend/tests/scenarios/test_mcp_connection_create.py`, `backend/tests/gates/test_panel_security.py`, `panel/src/connect/connect-page.test.tsx`.
 
 ### Single-use confirm page (P16.22)
 

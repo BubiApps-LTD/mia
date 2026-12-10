@@ -20,6 +20,13 @@ passes through the agent or the LLM (U-08/S-01).
   outcome (``saved_and_tested`` or ``saved_test_failed`` with the redacted reason) is recorded on the link for
   the agent's retry.
 
+GitHub (P17.04) has no ``connector.yaml``: its form is one PAT field, and the submit tests the token on GitHub
+before anything is saved (``mia.panel_api.github.tested_token``, the code of ``POST /api/github/connections``
+and ``PUT /api/github/connections/{id}/token``). A refused token is a 422 with the readable reason and keeps
+the link; an accepted one uses the link up, is sealed, sets the token's expiry and makes the connection
+``active``. A link without a project is for a new account-level connection no project has claimed yet (MCP
+makes one only for an all-projects token); it opens only while the connection has no binding.
+
 Every answer carries ``Cache-Control: no-store`` and ``Referrer-Policy: no-referrer``; no answer echoes a
 value. An unknown, used, expired or unbound link is a 404 with one message, so the page never says which.
 """
@@ -33,7 +40,9 @@ from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.responses import Response as StarletteResponse
 
+from mia.connectors.github.api import PERMISSIONS as GITHUB_PERMISSIONS
 from mia.manage.connections import load_credential, replace_credential, run_connection_test
+from mia.manage.sources import GITHUB_SOURCE
 from mia.panel_api.auth import require_session
 from mia.panel_api.connections import (
     connector_specs,
@@ -43,6 +52,7 @@ from mia.panel_api.connections import (
     vault_of,
 )
 from mia.panel_api.forms import CredentialField, credential_fields, validate_credential
+from mia.panel_api.github import seal_token, tested_token
 from mia.state.connections import credential_record_id
 from mia.state.human_links import HumanLink, HumanLinkStore
 from mia.state.projects import Connection, ProjectNotFoundError, ProjectSnapshot, ProjectStore
@@ -56,6 +66,18 @@ _NOT_BUILT: Final = (
     "<p>The MIA panel is not built on this server, so this page cannot open. Enter the key in the MIA panel "
     "instead.</p></body></html>"
 )
+
+MAX_GITHUB_TOKEN: Final = 300
+GITHUB_TOKEN_FIELD: Final = CredentialField(
+    name="token",
+    title="Fine-grained personal access token",
+    description=f"Starts with github_pat_. Repository access: the app's repositories; {GITHUB_PERMISSIONS}.",
+    required=True,
+    multiline=False,
+    secret=True,
+    options=None,
+)
+"""GitHub's form (P17.04): GitHub has no connector.yaml, so the page offers the panel's PAT field."""
 
 LinkId = Annotated[str, PathParam(min_length=16, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")]
 
@@ -116,9 +138,25 @@ router = APIRouter(prefix="/connect", tags=["connect"], dependencies=[Depends(re
 
 
 def _bound(snapshot: ProjectSnapshot, link: HumanLink) -> Connection | None:
-    """The link's connection while it is still bound to or owned by the link's project (U-09)."""
+    """The link's connection while it is still bound to or owned by the link's project (U-09).
+
+    A link without a project (P17.04) is for a new account-level connection no project has claimed yet; MCP
+    makes it only for an all-projects token, and it opens only while the connection has no binding."""
     project = link.project_id
-    if project is None or link.subject is None or snapshot.project(project) is None:
+    if link.subject is None:
+        return None
+    if project is None:
+        return next(
+            (
+                c
+                for c in snapshot.connections
+                if c.connection_id == link.subject
+                and c.level == "account"
+                and all(b.connection_id != c.connection_id for b in snapshot.bindings)
+            ),
+            None,
+        )
+    if snapshot.project(project) is None:
         return None
     bound = {b.connection_id for b in snapshot.bindings if b.project_id == project}
     bound |= {c.connection_id for c in snapshot.connections if c.owner_project_id == project}
@@ -144,21 +182,25 @@ async def connect_form(link_id: LinkId, request: Request, response: Response) ->
     """The connection and its credential form; the link is checked, not used up."""
     response.headers.update(CONNECT_HEADERS)
     link, connection, snapshot = _open(request, link_id)
-    spec = connector_specs(request).get(connection.source)
-    if spec is None:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT, f"the connector for {connection.source} has not shipped"
-        )
+    if connection.source == GITHUB_SOURCE:
+        source_name, fields = "GitHub", [GITHUB_TOKEN_FIELD]
+    else:
+        spec = connector_specs(request).get(connection.source)
+        if spec is None:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, f"the connector for {connection.source} has not shipped"
+            )
+        source_name, fields = spec.display_name, credential_fields(spec)
     project = snapshot.project(link.project_id or "")
     return ConnectForm(
         connection_id=connection.connection_id,
         display_name=connection.display_name,
         source=connection.source,
-        source_name=spec.display_name,
+        source_name=source_name,
         project_id=link.project_id or "",
         project_name=project.name if project is not None else "",
         credential_set=vault_of(request).exists(credential_record_id(connection.connection_id)),
-        fields=credential_fields(spec),
+        fields=fields,
         expires_at=link.expires_at,
     )
 
@@ -170,6 +212,8 @@ async def connect_submit(
     """Save the typed key once and test it; the link is used up and its outcome kept for the agent."""
     response.headers.update(CONNECT_HEADERS)
     _, connection, _ = _open(request, link_id)
+    if connection.source == GITHUB_SOURCE:
+        return await _submit_github(request, link_id, connection, body)
     spec = connector_specs(request).get(connection.source)
     if spec is None:
         raise HTTPException(
@@ -212,3 +256,32 @@ async def connect_submit(
     return ConnectOutcome(
         outcome="saved_test_failed", status=outcome.status, reason=reason, fix_url=error.fix_url
     )
+
+
+async def _submit_github(
+    request: Request, link_id: str, connection: Connection, body: ConnectSubmit
+) -> ConnectOutcome:
+    """The PAT form (P17.04): tested on GitHub before anything is saved, like ``POST
+    /api/github/connections``; a refused token is a 422 with the readable reason and keeps the link."""
+    unknown = sorted(set(body.values) - {GITHUB_TOKEN_FIELD.name})
+    if unknown:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, f"unknown credential fields: {', '.join(unknown)}"
+        )
+    token = body.values.get(GITHUB_TOKEN_FIELD.name, "").strip()
+    if not token or len(token) > MAX_GITHUB_TOKEN:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "the token field is required")
+    check = await tested_token(request, token)
+    engine = state_engine(request)
+    links = HumanLinkStore(engine)
+    if links.consume(link_id, purpose="credential", now=panel_now(request)) is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, _GONE)  # used in between: single use
+    try:
+        ProjectStore(engine).renew_connection(
+            connection.connection_id, status="active", expires_at=check.expires_at
+        )
+    except ProjectNotFoundError:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, _GONE) from None
+    seal_token(request, connection.connection_id, token)
+    links.record_outcome(link_id, "saved_and_tested")
+    return ConnectOutcome(outcome="saved_and_tested", status="active", reason=None, fix_url=None)

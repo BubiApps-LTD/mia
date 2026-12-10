@@ -120,6 +120,8 @@ HUMAN_TOOLS = ("human_step_link",)
 SOURCE_CARD_TOOLS = ("sources_catalog",)
 # P17.03: the panel's Connections page; read-only, project required (portfolio for all-projects tokens)
 CONNECTION_READ_TOOLS = ("connections_list", "connection_get")
+# P17.04: adds a connection without its key (not idempotent) and reaches no source: LINK_HINTS
+CREATE_TOOLS = ("connection_create",)
 REPO_TOOLS = ("repo_list", "repo_tree", "repo_search", "repo_read", "repo_log")  # P8.03, read-only
 SYNC_HINTS = {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": True}
 ACTION_HINTS = {
@@ -366,6 +368,7 @@ async def test_lists_are_deterministic_and_name_ordered(site: dict[str, str]) ->
             *HUMAN_TOOLS,
             *SOURCE_CARD_TOOLS,
             *CONNECTION_READ_TOOLS,
+            *CREATE_TOOLS,
         ]
     )
     assert {r["uri"] for r in first["resources"]} == {
@@ -400,7 +403,7 @@ async def test_schemas_are_valid_and_annotations_correct(site: dict[str, str]) -
             else SYNC_HINTS
             if name in SYNC_TOOLS or name in CONNECTION_TOOLS
             else LINK_HINTS
-            if name in LINK_TOOLS
+            if name in LINK_TOOLS or name in CREATE_TOOLS
             else SETUP_HINTS[name]
             if name in SETUP_TOOLS
             else ACTION_HINTS.get(name, READ_HINTS)

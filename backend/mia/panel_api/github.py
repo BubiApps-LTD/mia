@@ -8,6 +8,9 @@ session.
 - ``POST /api/github/connections``: test a token against GitHub, then save it as an account-level connection.
   A fine-grained PAT reaches one owner or organization; several organizations take several connections.
 - ``PUT /api/github/connections/{id}/token``: replace an expiring token; the new one is tested first.
+  An agent's ``connection_create(source=github)`` makes the connection without a token, and the human pastes
+  it on MIA's single-use page (``mia.panel_api.connect_page``), which tests it with ``tested_token`` and saves
+  it like this renewal (P17.04, ADR-0043); later renewals go through the same page.
 - ``GET /api/github/connections/{id}/repos``: the repositories the token can read, each with the projects it
   is bound to.
 - ``GET /api/projects/{id}/repos``: the project's repositories.
@@ -34,7 +37,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import Engine
 
 from mia.connectors.base.errors import ConnectorError, TransientError
-from mia.connectors.github import SOURCE, GitHubApi, readable
+from mia.connectors.github import SOURCE, GitHubApi, TokenCheck, readable
 from mia.panel_api.auth import require_session
 from mia.panel_api.connections import state_engine, vault_of
 from mia.repos.read import DENY
@@ -51,7 +54,7 @@ from mia.state.projects import (
 from mia.state.settings import SettingError, read_deny, set_read_deny
 from mia.vault import REDACTOR, Secret
 
-__all__ = ["router"]
+__all__ = ["router", "seal_token", "tested_token"]
 
 CALL_TIMEOUT_SECONDS = 60.0
 _TOKEN_FIELD = "token"  # noqa: S105 - the vault record's field name, not a secret
@@ -157,6 +160,18 @@ async def _github[T](awaitable: Awaitable[T]) -> T:
         raise _github_failure(exc) from None
 
 
+async def tested_token(request: Request, token: str) -> TokenCheck:
+    """Prove a pasted PAT on GitHub (registered with the redactor first); a refusal is the panel's 422 with
+    the readable, redacted reason. Shared by the routes below and the single-use page (P17.04)."""
+    REDACTOR.register(token)
+    return await _github(_api(request).check_token(token))
+
+
+def seal_token(request: Request, connection_id: str, token: str) -> None:
+    """Seal a tested PAT as the connection's credential (never shown again, U-08)."""
+    _seal(request, connection_id, token)
+
+
 def _github_connection(store: ProjectStore, connection_id: str) -> Connection:
     found = next(
         (c for c in store.snapshot().connections if c.connection_id == connection_id and c.source == SOURCE),
@@ -239,8 +254,7 @@ async def list_github_connections(request: Request) -> list[GitHubConnectionInfo
 async def create_github_connection(body: GitHubConnect, request: Request) -> GitHubConnectionInfo:
     """Test the token on GitHub, then save it (sealed in the vault, never shown again)."""
     token = body.token.strip()
-    REDACTOR.register(token)
-    check = await _github(_api(request).check_token(token))
+    check = await tested_token(request, token)
     store = _store(request)
     connection_id = f"github-{secrets.token_hex(4)}"
     name = (body.display_name or "").strip() or f"GitHub ({check.login})"
@@ -267,8 +281,7 @@ async def renew_github_token(
     store = _store(request)
     _github_connection(store, connection_id)
     token = body.token.strip()
-    REDACTOR.register(token)
-    check = await _github(_api(request).check_token(token))
+    check = await tested_token(request, token)
     store.renew_connection(connection_id, status="active", expires_at=check.expires_at)
     _seal(request, connection_id, token)
     return _connection_info(request, _github_connection(store, connection_id))

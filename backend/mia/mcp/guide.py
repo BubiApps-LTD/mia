@@ -371,9 +371,11 @@ def setup_markdown(status: SetupStatusResult | None, why_not: str | None = None)
         "",
         "- `sources_catalog` lists the sources, what each needs and the existing connections; read "
         "`mia://guide/source/<source_id>` for the source; `mia://guide/tools` lists every tool.",
-        "- The human adds the connection on the project's sources page in MIA's panel.",
-        f"- `{CREDENTIAL_TOOL}` (scope `secrets`) sends the human to MIA's single-use page to type the key; "
-        "the key never passes through you (U-08).",
+        "- `connection_create` (scope `configure`) adds the connection without its key (`source=github` "
+        "for a GitHub token; an account-level source needs an all-projects token); with the `secrets` scope "
+        "it sends the human to MIA's single-use page for the key in the same call.",
+        f"- `{CREDENTIAL_TOOL}` (scope `secrets`) sends the human to MIA's single-use page to type or "
+        "replace the key; the key never passes through you (U-08).",
         "- `connection_test` proves the saved key; `connections_list` and `connection_get` show each "
         "connection's status, streams and recovery state; `sync_status` shows what synced and why a "
         "connection stopped.",

@@ -7,7 +7,9 @@
   generated from ``auth.credential_schema``, the source's constraint notice and its existing connections.
   Built by ``mia.manage.sources.cards``, the same cards MCP's ``sources_catalog`` serves (P17.02, R-MCP).
 - ``POST /api/sources/{source}/connections``: create a connection with its credential (sealed in the
-  vault, never shown again, U-08). A project-level connection names its owner project.
+  vault, never shown again, U-08). A project-level connection names its owner project. The logic is
+  ``mia.manage.sources.create_connection``, shared with MCP's ``connection_create`` (P17.04), which creates
+  the connection without a key for MIA's single-use credential page.
 - ``POST /api/sources/{source}/connect``: "Test and save" (P11.17 review): test the typed credential first
   and persist it only once the source accepts it, as a new connection or over the named connection's key.
   A failed key leaves nothing behind (no connection, no vault record, the old key and status untouched), so
@@ -54,7 +56,7 @@ from mia.connectors.base.card import (
     syncs_on_schedule,
 )
 from mia.connectors.base.errors import ConnectorError, TransientError
-from mia.connectors.base.spec import ConnectionLevel, ConnectorSpec
+from mia.connectors.base.spec import ConnectorSpec
 from mia.manage.connections import (
     CALL_TIMEOUT_SECONDS,
     identity_parts,
@@ -67,7 +69,11 @@ from mia.manage.connections import (
 from mia.manage.sources import (
     CARD_CATEGORIES,
     SourceCard,
+    SourceRefusedError,
+    card_source,
     cards,
+    check_owner,
+    create_connection,
     is_card,
     panel_visible,
 )
@@ -192,6 +198,17 @@ def _is_card(spec: ConnectorSpec) -> bool:
     return is_card(spec)
 
 
+_REFUSED_STATUS: dict[str, int] = {
+    "not_found": status.HTTP_404_NOT_FOUND,
+    "conflict": status.HTTP_409_CONFLICT,
+    "invalid": status.HTTP_422_UNPROCESSABLE_CONTENT,
+}
+
+
+def _refused(exc: SourceRefusedError) -> HTTPException:
+    return HTTPException(_REFUSED_STATUS[exc.kind], str(exc))
+
+
 def _check_syncs(connector: CardConnector) -> None:
     """A source the scheduler cannot pull yet saves no key (P14.08): its connection would never sync."""
     if not syncs_on_schedule(connector):
@@ -238,19 +255,10 @@ def _status_after(
 
 def _check_owner(store: ProjectStore, spec: ConnectorSpec, project_id: str | None) -> None:
     """A project-level source names an existing owner project; an account-level one names none."""
-    if spec.connection_level is ConnectionLevel.PROJECT:
-        if project_id is None:
-            raise HTTPException(
-                status.HTTP_422_UNPROCESSABLE_CONTENT, f"{spec.display_name} is connected per project"
-            )
-        if store.snapshot().project(project_id) is None:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, f"project {project_id} does not exist")
-    elif project_id is not None:
-        raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_CONTENT,
-            f"{spec.display_name} is connected once for every project; mark this project's part after"
-            " discovery",
-        )
+    try:
+        check_owner(store, spec, project_id)
+    except SourceRefusedError as exc:
+        raise _refused(exc) from None
 
 
 def _replaced(
@@ -312,28 +320,22 @@ async def create_source_connection(
     source: Annotated[str, Path(min_length=1, max_length=41)], body: SourceConnect, request: Request
 ) -> ConnectionDetail:
     """A new connection with its credential; test and discovery follow on the card."""
-    connector = _card_connector(request, source)
-    spec = connector.spec
-    if not _is_card(spec):
-        raise HTTPException(status.HTTP_404_NOT_FOUND, f"{source} has no source card")
-    _check_syncs(connector)
     store = ProjectStore(state_engine(request))
-    _check_owner(store, spec, body.project_id)
-    values = validate_credential(spec, body.values)
-    connection_id = f"{spec.id.replace('_', '-')}-{secrets.token_hex(4)}"
     try:
-        # the row and its key in one transaction: a refused key leaves no connection without one (review r2)
-        store.add_connection(
-            connection_id,
-            source=spec.id,
-            level=spec.connection_level.value,
+        connector = card_source(source_connectors(request), source)
+        spec = connector.spec
+        check_owner(store, spec, body.project_id)
+        values = validate_credential(spec, body.values)
+        # the shared logic of MCP's connection_create (P17.04); the row and its key in one transaction
+        connection_id = create_connection(
+            store,
+            connector,
             display_name=body.display_name,
-            owner_project_id=body.project_id,
-            status="untested",
-            credential=_sealed(request, connection_id, values),
+            project_id=body.project_id,
+            credential=lambda cid: _sealed(request, cid, values),
         )
-    except ProjectModelError as exc:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
+    except SourceRefusedError as exc:
+        raise _refused(exc) from None
     record_credential_fields(store.engine, connection_id, values)  # names only (P11.52, U-08)
     return connection_detail(request, connection_id)
 
