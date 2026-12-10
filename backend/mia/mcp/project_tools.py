@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""``project_create`` and ``project_update`` (P17.11) and ``project_delete`` (P17.12), docs/mcp/tools.md
-(R-MCP): the panel's new-project dialog and Project Settings, with its danger zone, over MCP.
+"""``project_create`` and ``project_update`` (P17.11), ``project_delete`` (P17.12) and ``app_add``,
+``app_update`` and ``app_remove`` (P17.13), docs/mcp/tools.md (R-MCP): the panel's new-project dialog,
+Project Settings with its danger zone, and the project's Apps tab over MCP.
 
 Both run ``mia.manage.projects`` (``create_project``, ``update_project``), the code of ``POST /api/projects``
 and ``PATCH /api/projects/{id}``, so a project made here equals one made in the panel and a refusal carries
@@ -24,6 +25,15 @@ the panel's text.
   (the ``human_step_link(step=project_settings)`` URL) and nothing changes. The name is typed by the human,
   never sent by the agent. After the delete the warehouse publishes without the project in the background,
   like the panel. A project outside the token's set, or one already deleted, is "unknown project" (U-09).
+- **app_add(project, name, store_link?, platform?, bundle_id?, package_name?, apple_adam_id?, connection?)**,
+  **app_update(project, app, name?, store_link?, store_key?, apple_adam_id?)** and **app_remove(project,
+  app)** (P17.13): scope ``configure``, closed world. They run ``mia.manage.projects`` (``add_app``,
+  ``update_app``, ``remove_app``), the code of the panel's Apps routes. A store link is parsed like the
+  panel's app dialog (``parse_store_link``), never fetched (U-05): an App Store link gives the App Store ID
+  (the bundle ID is not in it), a Google Play link the package name. A store key of any project's app is
+  refused (U-09); an app picked through ``connection`` binds the connection's ``store_app`` part, the binding
+  follows a key change and goes with the app. A connection another project owns is "not found" (U-09).
+  ``app_add`` is not idempotent; ``app_update`` is (``changed``); ``app_remove`` is destructive.
 - **S-08:** names, aliases and the description are typed by people or agents, connection names too: marked
   untrusted and served escaped (a control character cannot start a line of its own). Names are at most
   ``NAME_MAX`` characters (the input schema says so).
@@ -45,9 +55,14 @@ from mia.manage.projects import (
     ALIASES_MAX,
     DESCRIPTION_MAX,
     NAME_MAX,
+    STORE_KEY_MAX,
+    add_app,
     create_project,
     delete_project,
+    link_update,
     project_bindings,
+    remove_app,
+    update_app,
     update_project,
     usable_connections,
 )
@@ -60,12 +75,23 @@ from mia.state.project_deletion import NamedAccounts
 from mia.state.projects import ProjectModelError, ProjectNotFoundError, ProjectSnapshot, ProjectStore
 from mia.state.settings import public_url
 
-__all__ = ["PROJECT_TOOLS", "ProjectDeleteResult", "ProjectToolService", "register_project_tools"]
+__all__ = [
+    "APP_TOOLS",
+    "PROJECT_TOOLS",
+    "AppResult",
+    "ProjectDeleteResult",
+    "ProjectToolService",
+    "register_project_tools",
+]
 
 PROJECT_CREATE: Final = "project_create"
 PROJECT_UPDATE: Final = "project_update"
 PROJECT_DELETE: Final = "project_delete"
-PROJECT_TOOLS: Final = (PROJECT_CREATE, PROJECT_UPDATE, PROJECT_DELETE)
+APP_ADD: Final = "app_add"
+APP_UPDATE: Final = "app_update"
+APP_REMOVE: Final = "app_remove"
+APP_TOOLS: Final = (APP_ADD, APP_UPDATE, APP_REMOVE)
+PROJECT_TOOLS: Final = (PROJECT_CREATE, PROJECT_UPDATE, PROJECT_DELETE, *APP_TOOLS)
 CONFIGURE_SCOPE: Final = "configure"
 ADMIN_SCOPE: Final = "admin"
 NAME_FIELD: Final = "project_name"
@@ -95,6 +121,14 @@ UPDATE_HINTS: Final = ToolAnnotations(
 )
 """Edits MIA's own project record; the same call gives the same state."""
 _CURRENCY: Final = r"^([A-Z]{3})?$"
+APP_ADD_HINTS: Final = ToolAnnotations(
+    read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=False
+)
+"""Adds an app on each call (a repeat is refused: the key is taken); parses links, fetches nothing (U-05)."""
+APP_REMOVE_HINTS: Final = ToolAnnotations(
+    read_only_hint=False, destructive_hint=True, idempotent_hint=True, open_world_hint=False
+)
+"""Removes the app with its schemas and store binding; a repeat leaves the same state; reaches no source."""
 
 
 class ProjectApp(BaseModel):
@@ -125,6 +159,10 @@ class ProjectResult(BaseModel):
     usable_connections: list[UsableConnection] = Field(
         description="Every account-level connection and the project's own project-level ones; never a key."
     )
+
+
+class AppResult(ProjectResult):
+    app_id: str = Field(description="The app the call added, edited or removed.")
 
 
 class ProjectDeleteResult(BaseModel):
@@ -337,6 +375,111 @@ class ProjectToolService:
         after = store.snapshot().project(project)
         return self._result(store, project, changed=after != before)
 
+    def _own_project(self, caller: Caller, project: str, tool: str) -> ProjectStore:
+        """The store, after the scope check and U-09: a project outside the token's set is unknown."""
+        caller.require(CONFIGURE_SCOPE, tool=tool)
+        if not isinstance(project, str) or not project.strip():
+            raise ReadError("project is required: a project ID (see project_resolve)")
+        if project == PORTFOLIO:
+            raise ReadError("this tool runs for one project: give a project ID, not 'portfolio'")
+        store = self._store()
+        if not caller.may_read(project) or store.snapshot().project(project) is None:
+            raise ReadError("unknown project; use project_resolve or projects_list")
+        return store
+
+    @staticmethod
+    def _refusal(exc: ProjectModelError) -> ReadError:
+        """The panel's text; an unknown app reads the same for every project (U-09)."""
+        if isinstance(exc, ProjectNotFoundError) and str(exc).startswith("app "):
+            return ReadError("unknown app in this project; project_overview lists its apps")
+        return ReadError(escape(str(exc)))
+
+    def add_app(
+        self,
+        caller: Caller,
+        project: str,
+        name: str,
+        *,
+        store_link: str | None = None,
+        platform: str | None = None,
+        bundle_id: str | None = None,
+        package_name: str | None = None,
+        apple_adam_id: str | None = None,
+        connection: str | None = None,
+    ) -> AppResult:
+        """The panel's Add app (``addProjectApp``): a store link is parsed, never fetched (U-05)."""
+        store = self._own_project(caller, project, APP_ADD)
+        if connection:
+            usable = {c.connection_id for c in usable_connections(store.snapshot(), project)}
+            if connection not in usable:
+                # U-09: a connection of another project is "not found", never "not yours"
+                raise ReadError(f"connection {escape(connection[:64])!r} not found in this project")
+        try:
+            app_id = add_app(
+                store,
+                project,
+                name=name,
+                platform=platform or None,
+                bundle_id=bundle_id or None,
+                package_name=package_name or None,
+                apple_adam_id=apple_adam_id or None,
+                connection_id=connection or None,
+                store_link=store_link or None,
+            )
+        except ProjectModelError as exc:
+            raise self._refusal(exc) from None
+        return self._app_result(store, project, app_id, changed=True)
+
+    def update_app(
+        self,
+        caller: Caller,
+        project: str,
+        app: str,
+        *,
+        name: str | None = None,
+        store_link: str | None = None,
+        store_key: str | None = None,
+        apple_adam_id: str | None = None,
+    ) -> AppResult:
+        """The panel's app edit (``updateProjectApp``); only the fields given change, '' clears the ID."""
+        store = self._own_project(caller, project, APP_UPDATE)
+        before = store.snapshot()
+        values: dict[str, str | None] = {}
+        try:
+            if store_link:
+                field, value = link_update(before, project, app, store_link)
+                values[field] = value
+            for field, given in (("name", name), ("store_key", store_key), ("apple_adam_id", apple_adam_id)):
+                if given is None:
+                    continue
+                if field in values and given.strip() != values[field]:
+                    raise ProjectModelError(f"{field} differs from the one in the store link")
+                values[field] = given
+            if values:
+                update_app(store, project, app, set(values), **values)
+            elif not any(a.app_id == app and a.project_id == project for a in before.apps):
+                raise ProjectNotFoundError(f"app {app} does not exist in project {project}")
+        except ProjectModelError as exc:
+            raise self._refusal(exc) from None
+        after = store.snapshot()
+        changed = [a for a in after.apps if a.app_id == app] != [
+            a for a in before.apps if a.app_id == app
+        ] or after.bindings != before.bindings
+        return self._app_result(store, project, app, changed=changed)
+
+    def remove_app(self, caller: Caller, project: str, app: str) -> AppResult:
+        """The panel's app removal (``removeProjectApp``): its schemas and store binding go too."""
+        store = self._own_project(caller, project, APP_REMOVE)
+        try:
+            remove_app(store, project, app)
+        except ProjectModelError as exc:
+            raise self._refusal(exc) from None
+        return self._app_result(store, project, app, changed=True)
+
+    def _app_result(self, store: ProjectStore, project: str, app_id: str, *, changed: bool) -> AppResult:
+        base = self._result(store, project, changed=changed)
+        return AppResult(**base.model_dump(), app_id=app_id)
+
     def delete(
         self, caller: Caller, project: str, context: Context[Any, Any] | None = None
     ) -> ProjectDeleteResult | InputRequiredResult:
@@ -453,8 +596,28 @@ Currency = Annotated[
 ]
 
 
+ProjectArg = Annotated[
+    str,
+    Field(min_length=1, max_length=64, description="Project ID (see project_resolve / projects_list)."),
+]
+AppArg = Annotated[
+    str, Field(min_length=1, max_length=64, description="The app's ID (project_overview lists apps).")
+]
+StoreLinkArg = Annotated[
+    str | None,
+    Field(
+        max_length=2048,
+        description=(
+            "An App Store or Google Play app link the human gave, e.g. "
+            "https://apps.apple.com/us/app/x/id6450000001 or "
+            "https://play.google.com/store/apps/details?id=com.acme.x. Parsed, never fetched."
+        ),
+    ),
+]
+
+
 def register_project_tools(server: MCPServer, service: ProjectToolService) -> None:
-    """Register ``project_create``, ``project_update`` and ``project_delete`` on ``server``."""
+    """Register ``project_create``, ``project_update``, ``project_delete`` and the app tools on ``server``."""
 
     @server.tool(
         name=PROJECT_CREATE,
@@ -545,5 +708,124 @@ def register_project_tools(server: MCPServer, service: ProjectToolService) -> No
         token = get_access_token()
         try:
             return service.delete(Caller.of(token), project, ctx)
+        except ReadError as exc:
+            raise ToolError(str(exc)) from exc
+
+    @server.tool(
+        name=APP_ADD,
+        title="Add an app to a project",
+        description=(
+            "Add an app to a project like the panel's Apps tab. Give a store link (App Store or Google Play; "
+            "MIA reads the App Store ID or package name from it and fetches nothing) or the platform with "
+            "the IDs. An iOS app also needs its bundle ID, which is not in its link: ask the human. With "
+            "connection, the app is picked through that connection and its store_app part is bound to the "
+            "project. A store key another app already has is refused. Needs the configure scope."
+        ),
+        annotations=APP_ADD_HINTS,
+        structured_output=True,
+    )
+    async def app_add(
+        project: ProjectArg,
+        name: Annotated[
+            str, Field(min_length=1, max_length=NAME_MAX, description="The app's name, e.g. 'Snap Notes'.")
+        ],
+        store_link: StoreLinkArg = None,
+        platform: Annotated[
+            Literal["ios", "android"] | None, Field(description="Needed without a store link.")
+        ] = None,
+        bundle_id: Annotated[
+            str | None, Field(max_length=STORE_KEY_MAX, description="iOS bundle ID, e.g. com.acme.snap.")
+        ] = None,
+        package_name: Annotated[
+            str | None, Field(max_length=STORE_KEY_MAX, description="Android package name.")
+        ] = None,
+        apple_adam_id: Annotated[
+            str | None, Field(max_length=20, description="The numeric App Store ID (iOS).")
+        ] = None,
+        connection: Annotated[
+            str | None,
+            Field(
+                max_length=64,
+                description="Pick the app through this connection (e.g. App Store Connect): binds its "
+                "store_app part to the project. An iOS app then needs its App Store ID.",
+            ),
+        ] = None,
+    ) -> AppResult:
+        token = get_access_token()
+        try:
+            return service.add_app(
+                Caller.of(token),
+                project,
+                name,
+                store_link=store_link,
+                platform=platform,
+                bundle_id=bundle_id,
+                package_name=package_name,
+                apple_adam_id=apple_adam_id,
+                connection=connection,
+            )
+        except ReadError as exc:
+            raise ToolError(str(exc)) from exc
+
+    @server.tool(
+        name=APP_UPDATE,
+        title="Edit a project's app",
+        description=(
+            "Edit an app like the panel's app dialog: name, store key (bundle ID or package name) or App "
+            "Store ID; a store link fills the App Store ID (iOS) or the package name (Android) and is never "
+            "fetched. The platform and the connection stay; a connection's store_app binding follows the new "
+            "key. '' clears the App Store ID. The same call twice gives the same state. Needs the configure "
+            "scope."
+        ),
+        annotations=UPDATE_HINTS,
+        structured_output=True,
+    )
+    async def app_update(
+        project: ProjectArg,
+        app: AppArg,
+        name: Annotated[
+            str | None, Field(min_length=1, max_length=NAME_MAX, description="The new name.")
+        ] = None,
+        store_link: StoreLinkArg = None,
+        store_key: Annotated[
+            str | None,
+            Field(
+                min_length=1,
+                max_length=STORE_KEY_MAX,
+                description="The bundle ID (iOS) or package name (Android).",
+            ),
+        ] = None,
+        apple_adam_id: Annotated[
+            str | None, Field(max_length=20, description="The numeric App Store ID; '' clears it.")
+        ] = None,
+    ) -> AppResult:
+        token = get_access_token()
+        try:
+            return service.update_app(
+                Caller.of(token),
+                project,
+                app,
+                name=name,
+                store_link=store_link,
+                store_key=store_key,
+                apple_adam_id=apple_adam_id,
+            )
+        except ReadError as exc:
+            raise ToolError(str(exc)) from exc
+
+    @server.tool(
+        name=APP_REMOVE,
+        title="Remove an app from a project",
+        description=(
+            "Remove an app like the panel's Apps tab: its conversion value schemas and the store_app binding "
+            "it created through a connection go; synced data stays. Needs the configure scope."
+        ),
+        annotations=APP_REMOVE_HINTS,
+        structured_output=True,
+    )
+    async def app_remove(project: ProjectArg, app: AppArg) -> AppResult:
+        token = get_access_token()
+        try:
+            return service.remove_app(Caller.of(token), project, app)
         except ReadError as exc:
             raise ToolError(str(exc)) from exc

@@ -414,7 +414,9 @@ async def add_app(project_id: str, body: AppCreate, request: Request) -> Project
     """An app by bundle ID/package name, or picked through a connection (binds its ``store_app`` part)."""
     store = _store(request)
     try:
-        store.add_app(
+        # the same steps as MCP app_add (P17.13, R-MCP)
+        shared_projects.add_app(
+            store,
             project_id,
             platform=body.platform,
             name=body.name,
@@ -432,19 +434,16 @@ async def add_app(project_id: str, body: AppCreate, request: Request) -> Project
 async def update_app(project_id: str, app_id: str, body: AppUpdate, request: Request) -> ProjectDetail:
     """Edit the app's name, store key or App Store ID; 409 when the key belongs to another app (U-09)."""
     store = _store(request)
-    sent = body.model_fields_set
-    for field in ("name", "store_key"):
-        if field in sent and getattr(body, field) is None:
-            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"{field} must not be empty")
-    adam = body.apple_adam_id.strip() if body.apple_adam_id is not None else None
     try:
-        store.update_app(
+        # the same steps as MCP app_update (P17.13, R-MCP)
+        shared_projects.update_app(
+            store,
             project_id,
             app_id,
+            body.model_fields_set,
             name=body.name,
             store_key=body.store_key,
-            apple_adam_id=adam or None,
-            clear_adam_id="apple_adam_id" in sent and not adam,
+            apple_adam_id=body.apple_adam_id,
         )
     except ProjectModelError as exc:
         raise _refused(exc) from None
@@ -469,7 +468,8 @@ async def remove_app(project_id: str, app_id: str, request: Request) -> ProjectD
     """Remove the app; a store binding it created through a connection goes with it."""
     store = _store(request)
     try:
-        store.remove_app(project_id, app_id)
+        # the same steps as MCP app_remove (P17.13, R-MCP)
+        shared_projects.remove_app(store, project_id, app_id)
     except ProjectModelError as exc:
         raise _refused(exc) from None
     return _detail(store, project_id, request)

@@ -148,6 +148,11 @@ REDUCE_HINTS = {
 # project_update edits MIA's own record idempotently. Neither reaches a source.
 PROJECT_CREATE_TOOLS = ("project_create",)
 PROJECT_EDIT_TOOLS = ("project_update",)
+# P17.13: app_add adds an app each call (LINK_HINTS); app_update edits it idempotently (SETTINGS_HINTS);
+# app_remove removes it with its store binding (REDUCE_HINTS). Store links are parsed, never fetched.
+APP_ADD_TOOLS = ("app_add",)
+APP_EDIT_TOOLS = ("app_update",)
+APP_REMOVE_TOOLS = ("app_remove",)
 REPO_TOOLS = ("repo_list", "repo_tree", "repo_search", "repo_read", "repo_log")  # P8.03, read-only
 SYNC_HINTS = {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": True}
 ACTION_HINTS = {
@@ -402,6 +407,9 @@ async def test_lists_are_deterministic_and_name_ordered(site: dict[str, str]) ->
             *REDUCE_TOOLS,
             *PROJECT_CREATE_TOOLS,
             *PROJECT_EDIT_TOOLS,
+            *APP_ADD_TOOLS,
+            *APP_EDIT_TOOLS,
+            *APP_REMOVE_TOOLS,
         ]
     )
     assert {r["uri"] for r in first["resources"]} == {
@@ -439,11 +447,17 @@ async def test_schemas_are_valid_and_annotations_correct(site: dict[str, str]) -
             or name in HISTORY_RETRY_TOOLS
             or name in DISCOVER_TOOLS
             else LINK_HINTS
-            if name in LINK_TOOLS or name in CREATE_TOOLS or name in PROJECT_CREATE_TOOLS
+            if name in LINK_TOOLS
+            or name in CREATE_TOOLS
+            or name in PROJECT_CREATE_TOOLS
+            or name in APP_ADD_TOOLS
             else SETTINGS_HINTS
-            if name in SETTINGS_TOOLS or name in BINDING_TOOLS or name in PROJECT_EDIT_TOOLS
+            if name in SETTINGS_TOOLS
+            or name in BINDING_TOOLS
+            or name in PROJECT_EDIT_TOOLS
+            or name in APP_EDIT_TOOLS
             else REDUCE_HINTS
-            if name in REDUCE_TOOLS
+            if name in REDUCE_TOOLS or name in APP_REMOVE_TOOLS
             else SETUP_HINTS[name]
             if name in SETUP_TOOLS
             else ACTION_HINTS.get(name, READ_HINTS)

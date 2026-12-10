@@ -14,6 +14,15 @@ MCP tool ``project_delete`` (P17.12): ``mia.state.project_deletion`` removes the
 raw lake files stay (U-04). ``refresh_after_delete`` then publishes a generation without the project; both
 surfaces run it in the background after the delete.
 
+``add_app``, ``update_app`` and ``remove_app`` are the bodies of ``POST /api/projects/{id}/apps``
+(``addProjectApp``), ``PATCH /api/projects/{id}/apps/{app_id}`` (``updateProjectApp``) and ``DELETE
+/api/projects/{id}/apps/{app_id}`` (``removeProjectApp``), shared with the MCP tools ``app_add``,
+``app_update`` and ``app_remove`` (P17.13). ``parse_store_link`` is the panel's app dialog link reader
+(``panel/src/projects/store-link.ts``, P13.09) in Python: an App Store link gives the numeric App Store ID,
+a Google Play link the package name; the link is parsed, never fetched (U-05). A store key belongs to one app
+of one project (U-09); an app picked through a connection binds that connection's ``store_app`` part, the
+binding follows a key change and goes with the app.
+
 ``project_bindings`` and ``usable_connections`` are the Overview's bindings (with selector, method and the
 name the source reported at the last discovery) and the connections the project may use (account-level ones
 and its own project-level ones, never a credential, U-08); ``GET /api/projects/{id}`` and MCP
@@ -21,16 +30,19 @@ and its own project-level ones, never a credential, U-08); ``GET /api/projects/{
 """
 
 import logging
+import re
 from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Final, Literal
+from urllib.parse import parse_qsl, urlsplit
 
 from sqlalchemy import Engine
 
 from mia.state.part_names import PartNameStore
 from mia.state.project_deletion import DeletedProject, NamedAccounts
 from mia.state.project_deletion import delete_project as delete_project_rows
-from mia.state.projects import ProjectModelError, ProjectSnapshot, ProjectStore
+from mia.state.projects import ProjectModelError, ProjectNotFoundError, ProjectSnapshot, ProjectStore
 from mia.warehouse.publisher import Publisher
 
 __all__ = [
@@ -38,11 +50,17 @@ __all__ = [
     "DESCRIPTION_MAX",
     "NAME_MAX",
     "BoundPart",
+    "StoreLink",
     "UsableConnection",
+    "add_app",
     "create_project",
     "delete_project",
+    "link_update",
+    "parse_store_link",
     "project_bindings",
     "refresh_after_delete",
+    "remove_app",
+    "update_app",
     "update_project",
     "usable_connections",
 ]
@@ -52,6 +70,14 @@ NAME_MAX = 200
 ALIASES_MAX = 50
 DESCRIPTION_MAX = 2000
 UPDATABLE = frozenset({"name", "aliases", "description", "reporting_currency_hint"})
+APP_UPDATABLE = frozenset({"name", "store_key", "apple_adam_id"})
+STORE_KEY_MAX = 255
+_APPLE_HOSTS: Final = frozenset({"apps.apple.com", "itunes.apple.com"})
+_LINK_ADAM_ID: Final = re.compile(r"/id([1-9][0-9]{0,19})(?:[/?#]|$)")
+_BARE_ADAM_ID: Final = re.compile(r"[1-9][0-9]{0,19}")
+_LINK_PACKAGE: Final = re.compile(r"[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+")
+_HAS_SCHEME: Final = re.compile(r"^[a-z][a-z0-9+.-]*://", re.IGNORECASE)
+_PLATFORM_LABEL: Final = {"ios": "iOS", "android": "Android"}
 
 log = logging.getLogger(__name__)
 
@@ -79,6 +105,149 @@ class UsableConnection:
     level: str
     display_name: str
     status: str
+
+
+@dataclass(frozen=True)
+class StoreLink:
+    """The IDs a store link holds: an App Store ID (iOS) or a package name (Android)."""
+
+    platform: Literal["ios", "android"]
+    apple_adam_id: str | None = None
+    package_name: str | None = None
+
+
+def parse_store_link(text: str) -> StoreLink | None:
+    """The IDs in an App Store or Google Play app link, or ``None`` for any other text (P13.09).
+
+    The same rules as the panel's ``parseStoreLink``; a bare App Store ID is read as the panel's link field
+    reads it. Parsed locally: nothing is fetched (U-05). The bundle ID of an iOS app is not in its link."""
+    trimmed = text.strip() if isinstance(text, str) else ""
+    if not trimmed or any(ch.isspace() or ord(ch) < 0x20 for ch in trimmed):
+        return None
+    if _BARE_ADAM_ID.fullmatch(trimmed):
+        return StoreLink("ios", apple_adam_id=trimmed)
+    try:
+        parts = urlsplit(trimmed if _HAS_SCHEME.match(trimmed) else f"https://{trimmed}")
+        host = (parts.hostname or "").lower()
+        parts.port  # noqa: B018 - a malformed port makes the link invalid, as in the browser
+    except ValueError:
+        return None
+    if parts.scheme.lower() not in ("http", "https"):
+        return None
+    if host in _APPLE_HOSTS:
+        match = _LINK_ADAM_ID.search(parts.path)
+        return None if match is None else StoreLink("ios", apple_adam_id=match.group(1))
+    if host == "play.google.com" and parts.path.rstrip("/") == "/store/apps/details":
+        ids = [v for k, v in parse_qsl(parts.query, keep_blank_values=True) if k == "id"]
+        found = ids[0] if ids else ""
+        if _LINK_PACKAGE.fullmatch(found) and len(found) <= STORE_KEY_MAX:
+            return StoreLink("android", package_name=found)
+    return None
+
+
+def _link_ids(
+    store_link: str, platform: str | None, apple_adam_id: str | None, package_name: str | None
+) -> StoreLink:
+    """The link's IDs, refused with the panel dialog's texts when they disagree with the other fields."""
+    parsed = parse_store_link(store_link)
+    if parsed is None:
+        raise ProjectModelError("This is not an App Store or Google Play app link, or an App Store ID.")
+    if platform is not None and platform != parsed.platform:
+        raise ProjectModelError(
+            f"This link is for {_PLATFORM_LABEL[parsed.platform]}; "
+            f"this app is {_PLATFORM_LABEL.get(platform, platform)}."
+        )
+    if apple_adam_id and parsed.apple_adam_id and apple_adam_id.strip() != parsed.apple_adam_id:
+        raise ProjectModelError("the App Store ID differs from the one in the store link")
+    if package_name and parsed.package_name and package_name.strip() != parsed.package_name:
+        raise ProjectModelError("the package name differs from the one in the store link")
+    return parsed
+
+
+def add_app(
+    store: ProjectStore,
+    project_id: str,
+    *,
+    name: str,
+    platform: str | None = None,
+    bundle_id: str | None = None,
+    package_name: str | None = None,
+    apple_adam_id: str | None = None,
+    connection_id: str | None = None,
+    store_link: str | None = None,
+) -> str:
+    """Register an app of the project; returns its ID. Raises ``ProjectModelError`` with the panel's text.
+
+    ``store_link`` fills the platform and the App Store ID or package name as the panel's dialog does. An
+    iOS app still needs its bundle ID (not in the link). Through ``connection_id`` the connection's
+    ``store_app`` part is bound to the project too; a store key of any project's app is refused (U-09)."""
+    if store_link is not None and store_link.strip():
+        parsed = _link_ids(store_link, platform, apple_adam_id, package_name)
+        platform = parsed.platform
+        apple_adam_id = parsed.apple_adam_id or apple_adam_id
+        package_name = parsed.package_name or package_name
+        if platform == "ios" and not (bundle_id or "").strip():
+            raise ProjectModelError("Enter the bundle ID: it is not in the App Store link.")
+    if platform is None:
+        raise ProjectModelError("give the platform (ios or android) or a store link")
+    return store.add_app(
+        project_id,
+        platform=platform,
+        name=name,
+        bundle_id=bundle_id or None,
+        package_name=package_name or None,
+        apple_adam_id=apple_adam_id or None,
+        connection_id=connection_id or None,
+    )
+
+
+def update_app(
+    store: ProjectStore,
+    project_id: str,
+    app_id: str,
+    sent: Iterable[str],
+    *,
+    name: str | None = None,
+    store_key: str | None = None,
+    apple_adam_id: str | None = None,
+) -> None:
+    """Change the fields named in ``sent`` (P13.09); ``None`` or a blank ``apple_adam_id`` clears it.
+
+    The platform and the connection stay; a connection's ``store_app`` binding follows the new key. A key
+    of another app is refused (U-09). The same call twice gives the same state (idempotent)."""
+    fields = set(sent)
+    if fields - APP_UPDATABLE:
+        raise ProjectModelError(f"unknown app field: {sorted(fields - APP_UPDATABLE)[0]}")
+    for field, value in (("name", name), ("store_key", store_key)):
+        if field in fields and value is None:
+            raise ProjectModelError(f"{field} must not be empty")
+    adam = apple_adam_id.strip() if apple_adam_id is not None else None
+    store.update_app(
+        project_id,
+        app_id,
+        name=name if "name" in fields else None,
+        store_key=store_key if "store_key" in fields else None,
+        apple_adam_id=adam or None if "apple_adam_id" in fields else None,
+        clear_adam_id="apple_adam_id" in fields and not adam,
+    )
+
+
+def link_update(snapshot: ProjectSnapshot, project_id: str, app_id: str, store_link: str) -> tuple[str, str]:
+    """The field (``apple_adam_id`` or ``store_key``) and value an edit's store link sets, as the panel's
+    edit dialog fills them; refused when the link is for the other platform."""
+    found = next((a for a in snapshot.apps if a.app_id == app_id and a.project_id == project_id), None)
+    if found is None:
+        raise ProjectNotFoundError(f"app {app_id} does not exist in project {project_id}")
+    parsed = _link_ids(store_link, found.platform, None, None)
+    if parsed.apple_adam_id is not None:
+        return "apple_adam_id", parsed.apple_adam_id
+    assert parsed.package_name is not None  # noqa: S101 - parse_store_link sets one of the two
+    return "store_key", parsed.package_name
+
+
+def remove_app(store: ProjectStore, project_id: str, app_id: str) -> None:
+    """Remove the app with its schemas; the ``store_app`` binding it created through a connection goes."""
+    store.remove_app(project_id, app_id)
 
 
 def _check_limits(name: str | None, aliases: Collection[str] | None, description: str | None) -> None:

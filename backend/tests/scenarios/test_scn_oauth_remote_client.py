@@ -100,6 +100,9 @@ NO_SCOPE: dict[str, str] = {
     "project_create": "no configure scope",  # P17.11
     "project_update": "no configure scope",  # P17.11
     "project_delete": "no admin scope",  # P17.12
+    "app_add": "no configure scope",  # P17.13
+    "app_update": "no configure scope",  # P17.13
+    "app_remove": "no configure scope",  # P17.13
 }
 # A well-formed call per tool that is not read-only; the set is checked against tools/list, so a new write
 # tool fails this scenario until it is covered here.
@@ -139,6 +142,14 @@ WRITE_CALLS: dict[str, dict[str, Any]] = {
     "project_create": {"name": "Not created"},  # P17.11
     "project_update": {"project": PUZZLE, "name": "Not renamed"},  # P17.11
     "project_delete": {"project": PUZZLE},  # P17.12
+    "app_add": {
+        "project": PUZZLE,
+        "name": "Not added",
+        "platform": "android",
+        "package_name": "com.x.y",
+    },  # P17.13
+    "app_update": {"project": PUZZLE, "app": "a-does-not-exist", "name": "Not renamed"},  # P17.13
+    "app_remove": {"project": PUZZLE, "app": "a-does-not-exist"},  # P17.13
 }
 
 
