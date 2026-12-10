@@ -167,6 +167,14 @@ def test_instructions_say_rest_revenue_is_partial_until_every_customer_was_read(
     assert "check `details_read`" not in money
 
 
+def test_instructions_name_the_customer_key_next_to_details_read() -> None:
+    """P15.16 regression: the per-customer coverage pointer named details_read but not the raw view's key,
+    so an agent wrote user_key on raw.revenuecat__customers. details_read and customer_id are written
+    together."""
+    money = _section("Time and money")
+    assert "`details_read` with `customer_id`, the `user_key` of the core tables" in money
+
+
 def test_instructions_state_the_open_validity_convention() -> None:
     """P15.14 regression: the instructions never mentioned hist versions or valid_to, so an agent that skipped
     catalog_describe filtered `valid_to IS NULL` for current rows. The convention is stated once."""

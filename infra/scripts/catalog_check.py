@@ -80,7 +80,7 @@ CONNECTORS_DIR = os.path.join('backend', 'mia', 'connectors')
 _TARGET = re.compile(r'[a-z_][a-z0-9_]*(\.[a-z_][a-z0-9_]*){0,2}')
 _RECIPE_PLACEHOLDER = re.compile(r'<[A-Za-z][^<>=]*>')
 _RECIPE_LITERAL = re.compile(r"'(?:[^']|'')*'")
-_RECIPE_REF = re.compile(r'(?<![\w.])(core|hist|link|meta)\.([a-z_][a-z0-9_]*)(?:\.([a-z_][a-z0-9_]*))?')
+_RECIPE_REF = re.compile(r'(?<![\w.])(core|hist|link|meta|raw)\.([a-z_][a-z0-9_]*)(?:\.([a-z_][a-z0-9_]*))?')
 _RECIPE_ARITHMETIC = re.compile(r'[+*/%]|\|\||(?<=\s)-(?=\s)')
 _RECIPE_CALL = re.compile(r'([A-Za-z_][A-Za-z0-9_]*)\(')
 _RECIPE_FUNCTIONS = {'list_contains', 'coalesce'}
@@ -274,6 +274,8 @@ def recipe_problems(table, recipe, documented):
     for m in _RECIPE_REF.finditer(text):
         ref, column = f'{m.group(1)}.{m.group(2)}', m.group(3)
         named.add(ref)
+        if m.group(1) == 'raw' and not documented.get(ref):
+            continue  # a raw view without a column file is documented by its connector (raw_catalog, P14.09)
         if ref not in documented:
             out.append(f'names the undocumented table {ref}')
         elif column and column not in documented[ref]:

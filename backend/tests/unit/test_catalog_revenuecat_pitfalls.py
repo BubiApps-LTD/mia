@@ -10,8 +10,14 @@
   core.subscriptions.
 """
 
+import hashlib
+import re
+
+import duckdb
 import pytest
 
+from mia.mcp.sandbox.compiler import Relations, Scope, compile_query
+from mia.mcp.sandbox.exposure import Exposure, Policy
 from mia.warehouse import catalog_dir, load_catalog
 from mia.warehouse.catalog import Dataset
 
@@ -161,3 +167,67 @@ def test_subscription_status_is_served_as_of_the_read(catalog: dict[str, Dataset
         quoted = [c.text for c, q in zip(provenance.caveats, provenance.quoted, strict=True) if q]
         assert status_note in quoted, sql
         assert "pulled_at" in provenance.footer()
+
+
+_CUSTOMER_KEY = "raw.revenuecat__customers.customer_id (the user_key of the core tables)"
+
+
+@pytest.mark.parametrize("table", ["core.transactions", "core.revenue_events"])
+def test_coverage_caveat_names_the_customer_key(catalog: dict[str, Dataset], table: str) -> None:
+    """P15.16: the coverage caveat sends agents to raw.revenuecat__customers per customer; it names that
+    view's key (customer_id) as the core tables' user_key, so an agent never writes user_key on the raw view,
+    and the raw view carries the join recipe to the core RevenueCat tables."""
+    found = [p for p in catalog[table].pitfalls if "scan_coverage" in p and "partial" in p]
+    assert found, table
+    assert _CUSTOMER_KEY in found[0], table
+    recipes = catalog["raw.revenuecat__customers"].join_recipes
+    assert any(
+        "raw.revenuecat__customers.customer_id = core.revenue_events.user_key" in r
+        and "raw.revenuecat__customers.account_id = core.revenue_events.account_id" in r
+        for r in recipes
+    ), recipes
+    assert any(
+        "raw.revenuecat__customers.customer_id = core.transactions.rc_last_seen_app_user_id_alias" in r
+        and "raw.revenuecat__customers.account_id = core.transactions.account_id" in r
+        for r in recipes
+    ), recipes
+
+
+def test_the_customer_key_join_holds_under_a_hashing_policy(catalog: dict[str, Dataset]) -> None:
+    """P15.16: both sides are pseudonymous ids; an installation that hashes them gives the same keyed hash in
+    every table (exposure.py), so the join recipe still holds in agent SQL. Asserted through the compiler."""
+    key = "5e" * 32
+    tables = {
+        name: [c.name for c in catalog[name].columns]
+        for name in ("raw.revenuecat__customers", "core.revenue_events")
+    }
+    for name, column in (("raw.revenuecat__customers", "customer_id"), ("core.revenue_events", "user_key")):
+        documented = catalog[name].column(column)
+        assert documented is not None, (name, column)
+        assert documented.pii_class == "pseudonymous_id", (name, column)
+    entries = [
+        (name, c.name, c.pii_class, "hash" if c.pii_class != "none" else c.mcp_exposure)
+        for name in tables
+        for c in catalog[name].columns
+    ]
+    relations = Relations.from_columns(tables, Exposure.from_catalog(entries))
+    sql = (
+        "select r.customer_id from raw.revenuecat__customers r "
+        "join core.revenue_events e on e.user_key = r.customer_id"
+    )
+    compiled = compile_query(sql, Scope(None, portfolio=True), relations, Policy.of(key, None, True))
+    text = compiled.sql
+    for column in ("customer_id", "user_key"):
+        wrapped = rf"sha256\('{key}' \|\| CAST\({column} AS (?:TEXT|VARCHAR)\)\) AS {column}"
+        assert re.search(wrapped, text, re.I), (column, text)
+    db = duckdb.connect()
+    try:
+        db.execute("CREATE SCHEMA raw; CREATE SCHEMA core")
+        for name, columns in tables.items():
+            db.execute(f"CREATE TABLE {name} ({', '.join(f'{c} VARCHAR' for c in columns)})")
+        db.execute("INSERT INTO raw.revenuecat__customers (customer_id, account_id) VALUES ('u-1', 'rc-1')")
+        db.execute("INSERT INTO core.revenue_events (user_key, account_id) VALUES ('u-1', 'rc-1')")
+        rows = db.execute(text).fetchall()
+    finally:
+        db.close()
+    assert rows == [(hashlib.sha256((key + "u-1").encode("utf-8")).hexdigest(),)]

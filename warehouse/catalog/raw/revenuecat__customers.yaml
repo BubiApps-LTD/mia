@@ -5,6 +5,10 @@ description: >-
 grain: one row per pull and customer
 keys: [account_id, pull_id, customer_id]
 sources: [revenuecat/customers]
+join_recipes:
+  - "raw.revenuecat__customers.account_id = core.revenue_events.account_id AND raw.revenuecat__customers.customer_id = core.revenue_events.user_key (customer_id is the user_key of the core RevenueCat tables; the raw view has no user_key column)"
+  - "raw.revenuecat__customers.account_id = core.transactions.account_id AND raw.revenuecat__customers.customer_id = core.transactions.rc_last_seen_app_user_id_alias (rest rows: the customer whose read holds the transaction)"
+  - "raw.revenuecat__customers.account_id = core.customers.account_id AND raw.revenuecat__customers.customer_id = core.customers.user_key"
 pitfalls:
   - text: "Rows of superseded pulls are kept; use raw.revenuecat__customers__current for the rows the stream's replacement rule leaves current."
     always: true

@@ -94,6 +94,16 @@ def test_catalog(root):
     fails(cat, CATALOG + 'join_recipes: ["core.ad_spend.spend / core.ad_spend.campaign_id"]\n', 'arithmetic')
     fails(cat, CATALOG + 'join_recipes: ["core.ad_spend.campaign_id LIKE link.x.y"]\n', 'fuzzy')
     fails(cat, CATALOG + 'join_recipes: ["core.ad_spend.campaign_id LIKE link.x.y"]\n', 'undocumented table link.x')
+    # P15.16: a raw catalog file's recipe names its own raw view; a documented raw view's columns are checked
+    raw = ('table: raw.rc__customers\ndescription: d\ngrain: g\nkeys: [customer_id]\nsources: []\n'
+           'columns:\n  - {name: customer_id, description: c}\njoin_recipes: ["raw.rc__customers.%s = '
+           'core.ad_spend.campaign_id"]\n')
+    write(root, 'warehouse/catalog/raw/rc__customers.yaml', raw % 'customer_id')
+    assert not [p for p in catalog_check.check(root) if 'rc__customers' in p], catalog_check.check(root)
+    write(root, 'warehouse/catalog/raw/rc__customers.yaml', raw % 'user_key')
+    hits = catalog_check.check(root)
+    assert any('raw.rc__customers.user_key, which is not a documented column' in p for p in hits), hits
+    os.remove(os.path.join(root, 'warehouse/catalog/raw/rc__customers.yaml'))
     ok = CATALOG.replace(spend, spend[:-2] + ', additivity: "overlaps_with:core.transactions", pii_class: none,'
                          ' mcp_exposure: show, vendor_computed: false}\n')
     # P14.17: a `<source>/<stream>` source is a declared connector stream, a demo stream or an internal input
