@@ -34,6 +34,7 @@ import os
 import sys
 import threading
 from dataclasses import dataclass
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Final
 
@@ -133,8 +134,31 @@ def open_generation(
 # --- the worker process --------------------------------------------------------------------------------
 
 
+def _cell(value: Any) -> str:
+    """JSON fallback for a result cell (P15.13).
+
+    The DuckDB Python client turns an infinite TIMESTAMPTZ/TIMESTAMP into ``datetime.max``/``datetime.min``
+    and an infinite DATE into ``date.max``/``date.min``. Those sentinels are written back as ``infinity`` /
+    ``-infinity``, the stored value the catalog and the hist layer use (ADR-0026); a literal 9999-12-31
+    23:59:59.999999 is indistinguishable after the client conversion and reads ``infinity`` too. Every
+    other value keeps its ``str()`` form.
+    """
+    if isinstance(value, datetime):
+        naive = value.replace(tzinfo=None)
+        if naive == datetime.max:  # noqa: DTZ901 - the client's naive sentinel, compared without zone
+            return "infinity"
+        if naive == datetime.min:  # noqa: DTZ901 - the client's naive sentinel, compared without zone
+            return "-infinity"
+    elif isinstance(value, date):
+        if value == date.max:
+            return "infinity"
+        if value == date.min:
+            return "-infinity"
+    return str(value)
+
+
 def _emit(out: dict[str, Any]) -> None:
-    sys.stdout.write(json.dumps(out, default=str) + "\n")
+    sys.stdout.write(json.dumps(out, default=_cell) + "\n")
     sys.stdout.flush()
 
 

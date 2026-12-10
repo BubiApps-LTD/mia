@@ -15,6 +15,7 @@
 
 import contextlib
 import os
+import re
 import signal
 import threading
 import time
@@ -325,6 +326,28 @@ def test_worker_follows_the_pointer(writer: Writer, supervisor: QueryWorkerSuper
     second = supervisor.query("SELECT count(*) FROM core.events")
     assert second.rows == ((ROWS + 10,),)
     assert second.generation.name == "gen-2.duckdb"
+
+
+def test_worker_writes_open_interval_ends_as_infinity(
+    writer: Writer, supervisor: QueryWorkerSupervisor
+) -> None:
+    """P15.13: an infinite TIMESTAMPTZ/DATE cell reads 'infinity', not the client's 9999-12-31 sentinel."""
+    writer.publisher.publish()
+    result = supervisor.query(
+        "SELECT CAST('infinity' AS TIMESTAMPTZ) AS a, CAST('-infinity' AS TIMESTAMPTZ) AS b, "
+        "CAST('infinity' AS DATE) AS d, TIMESTAMPTZ '2026-12-09 12:00:00+00' AS t, "
+        "CAST('-infinity' AS DATE) AS e, CAST('infinity' AS TIMESTAMP) AS n"
+    )
+    (row,) = result.rows
+    assert row[0] == "infinity"
+    assert row[1] == "-infinity"
+    assert row[2] == "infinity"
+    finite = row[3]
+    assert isinstance(finite, str)
+    assert finite.startswith("2026-12-09")
+    assert re.search(r"[+-]\d{2}:\d{2}$", finite), finite  # a finite value keeps its UTC offset
+    assert row[4] == "-infinity"
+    assert row[5] == "infinity"
 
 
 def test_no_generation_yet_is_an_error_not_a_crash(supervisor: QueryWorkerSupervisor) -> None:
