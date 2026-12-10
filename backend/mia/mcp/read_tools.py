@@ -24,6 +24,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import CallToolResult, TextContent, ToolAnnotations
 from pydantic import BaseModel, Field
 
+from mia.manage.publish import WarehousePublish
 from mia.mcp.budget import Page
 from mia.mcp.reader import MAX_JOB_IDS, Caller, ReadError, ReadService
 from mia.mcp.untrusted import NOTICE
@@ -368,6 +369,32 @@ class Resolution(_Out):
     candidates: list[Candidate]
 
 
+class BoundPart(BaseModel):
+    """One binding of the project, as the panel's Overview shows it (P17.11)."""
+
+    connection_id: str
+    source: str
+    selector_type: str = Field(description="The kind of part: store_app, ad_account, rc_project, repo...")
+    selector_value: str = Field(description="The part's ID at the source (untrusted text, S-08).")
+    method: Literal["auto", "manual"] = Field(
+        description="auto: bound when an app was added through the connection; manual: bound by a person or "
+        "bindings_set."
+    )
+    name: str | None = Field(
+        default=None, description="The name the source reported at the last discovery (untrusted text)."
+    )
+
+
+class UsableConnection(BaseModel):
+    """A connection the project may use: account-level ones and its own project-level ones (never a key)."""
+
+    connection_id: str
+    source: str
+    level: Literal["account", "project"]
+    display_name: str = Field(description="Typed by a person or an agent (untrusted text, S-08).")
+    status: str
+
+
 class ProjectOverview(_Out):
     project_id: str
     name: str
@@ -378,6 +405,21 @@ class ProjectOverview(_Out):
     connections: list[Connection]
     campaigns: dict[str, int] = Field(description="Campaigns bound to the project, per source.")
     repos: list[str]
+    bindings: list[BoundPart] = Field(
+        default_factory=list,
+        description="The project's bindings with selector and method, like the panel's Overview; campaign "
+        "bindings are counted in campaigns instead.",
+    )
+    usable_connections: list[UsableConnection] = Field(
+        default_factory=list,
+        description="Connections the project may bind parts of (bindings_set): every account-level "
+        "connection and the project's own project-level ones.",
+    )
+    publish: WarehousePublish | None = Field(
+        default=None,
+        description="The warehouse publish state the panel's Overview banner shows; error is panel-only "
+        "(always null here), reason is the classified cause.",
+    )
     pending_proposals: int
     warnings: list[str]
     failed_jobs: int = Field(
@@ -652,7 +694,8 @@ def register_read_tools(server: MCPServer, service: ReadService) -> None:
     @tool(
         "project_overview",
         "Project overview",
-        "One project's apps, bound sources and their freshness, bound campaign counts, repos and warnings.",
+        "One project's apps, bound sources and their freshness, bindings with selector and method, the "
+        "connections it may use, bound campaign counts, repos, the warehouse publish state and warnings.",
     )
     async def project_overview(project: Project) -> ProjectOverview:
         return ProjectOverview.model_validate(await call(service.project_overview, project))

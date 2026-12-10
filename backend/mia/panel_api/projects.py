@@ -30,7 +30,6 @@ project-level connection of another project cannot be bound, and a store key bel
 """
 
 import logging
-from collections.abc import Mapping
 from datetime import UTC, date, datetime, time
 from pathlib import Path
 from typing import Annotated, Literal
@@ -40,14 +39,12 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import Engine
 
 from mia.manage import bindings as shared_bindings
+from mia.manage import projects as shared_projects
 from mia.panel_api.auth import require_session
 from mia.panel_api.publish import WarehousePublish, published_view, warehouse_publish
-from mia.state.part_names import PartName, PartNameStore
 from mia.state.project_deletion import delete_project as delete_project_rows
 from mia.state.projects import (
     App,
-    Binding,
-    Connection,
     CvEntry,
     CvSchema,
     Project,
@@ -256,19 +253,18 @@ def _project(p: Project, snapshot: ProjectSnapshot) -> ProjectInfo:
     )
 
 
-def _binding(b: Binding, names: Mapping[tuple[str, str, str], PartName]) -> BindingInfo:
-    named = names.get((b.connection_id, b.selector_type, b.selector_value))
+def _binding(b: shared_projects.BoundPart) -> BindingInfo:
     return BindingInfo(
         connection_id=b.connection_id,
         source=b.source,
         selector_type=b.selector_type,
         selector_value=b.selector_value,
         method=b.method,  # type: ignore[arg-type]  # the store admits only METHODS
-        name=None if named is None else named.name,
+        name=b.name,
     )
 
 
-def _connection(c: Connection) -> ConnectionInfo:
+def _connection(c: shared_projects.UsableConnection) -> ConnectionInfo:
     return ConnectionInfo(
         connection_id=c.connection_id,
         source=c.source,
@@ -283,15 +279,11 @@ def _detail(store: ProjectStore, project_id: str, request: Request) -> ProjectDe
     project = snapshot.project(project_id)
     if project is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"project {project_id} does not exist")
-    names = PartNameStore(store.engine).all()
+    # the same parts as MCP project_overview (P17.11, R-MCP)
     return ProjectDetail(
         project=_project(project, snapshot),
-        bindings=[_binding(b, names) for b in snapshot.bindings if b.project_id == project_id],
-        connections=[
-            _connection(c)
-            for c in snapshot.connections
-            if c.level == "account" or c.owner_project_id == project_id
-        ],
+        bindings=[_binding(b) for b in shared_projects.project_bindings(store, snapshot, project_id)],
+        connections=[_connection(c) for c in shared_projects.usable_connections(snapshot, project_id)],
         warehouse=warehouse_publish(store.engine, published_view(request)),
     )
 
@@ -349,7 +341,9 @@ async def create_project(body: ProjectCreate, request: Request) -> ProjectDetail
     """A new project; its apps and sources are added next."""
     store = _store(request)
     try:
-        project_id = store.create_project(
+        # the same steps as MCP project_create (P17.11, R-MCP)
+        project_id = shared_projects.create_project(
+            store,
             body.name,
             aliases=body.aliases,
             description=body.description,
@@ -370,22 +364,16 @@ async def get_project(project_id: str, request: Request) -> ProjectDetail:
 async def update_project(project_id: str, body: ProjectUpdate, request: Request) -> ProjectDetail:
     """Edit the name, aliases, description or reporting currency hint."""
     store = _store(request)
-    sent = body.model_fields_set
-    if "name" in sent and body.name is None:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "the project name must not be empty")
-    if "aliases" in sent and body.aliases is None:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "aliases must be a list")
-    clear = [f for f in ("description", "reporting_currency_hint") if f in sent and getattr(body, f) is None]
-    if body.description is not None and not body.description.strip():
-        clear.append("description")
     try:
-        store.update_project(
+        # the same steps as MCP project_update (P17.11, R-MCP)
+        shared_projects.update_project(
+            store,
             project_id,
+            body.model_fields_set,
             name=body.name,
             aliases=body.aliases,
-            description=body.description if body.description and body.description.strip() else None,
+            description=body.description,
             reporting_currency_hint=body.reporting_currency_hint,
-            clear=clear,
         )
     except ProjectModelError as exc:
         raise _refused(exc) from None

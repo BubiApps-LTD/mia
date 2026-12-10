@@ -44,6 +44,8 @@ from mia import __version__
 from mia.actions.store import pending_counts
 from mia.build import build_id
 from mia.connectors.stale_auth import AuthRecovery
+from mia.manage.projects import project_bindings, usable_connections
+from mia.manage.publish import published_of, warehouse_publish
 from mia.mcp.budget import (
     BYTES_PER_TOKEN,
     Binding,
@@ -134,6 +136,16 @@ RESOLVE_MARGIN: Final = 0.15
 """How far the best match must lead the next project to be resolved; closer matches are ambiguous."""
 CANDIDATE_AT: Final = 0.3
 APP_SELECTORS: Final = ("store_app", "mmp_app")
+PROJECT_UNTRUSTED: Final = (
+    "name",
+    "aliases[]",
+    "description",
+    "bindings[].selector_value",
+    "bindings[].name",
+    "usable_connections[].display_name",
+    "warnings[]",
+)
+"""``project_overview`` fields typed by people or reported by sources (S-08, P17.11)."""
 PUBLIC_SOURCES: Final = frozenset({"ecb_fx"})
 """Public reference sources (the ECB rates of ``core.fx_rates``, a ``GLOBAL_RELATIONS`` table): no account
 and no project data, so every scope sees their freshness (U-03; found by ``eval_agent_pack``, P11.02)."""
@@ -1029,19 +1041,50 @@ class ReadService:
             )
             connections.append(self._with_last_pull(item, attributed))
         state = self._state_rows(sources, connection_ids, snapshot=snapshot, project_id=pid)
+        engine = self._engine()
+        store = ProjectStore(engine)
+        # P17.11: the panel Overview's bindings, usable connections and publish state (mia.manage, R-MCP);
+        # campaign bindings stay counted in ``campaigns`` (a project can hold hundreds of them)
+        bound = [
+            {
+                "connection_id": b.connection_id,
+                "source": b.source,
+                "selector_type": b.selector_type,
+                "selector_value": escape(b.selector_value),
+                "method": b.method,
+                "name": None if b.name is None else escape(b.name),
+            }
+            for b in project_bindings(store, snapshot, pid)
+            if b.selector_type != "campaign"
+        ]
+        usable = [
+            {
+                "connection_id": c.connection_id,
+                "source": c.source,
+                "level": c.level,
+                "display_name": escape(c.display_name),
+                "status": c.status,
+            }
+            for c in usable_connections(snapshot, pid)
+        ]
+        # the publish error text stays in the panel; an agent gets the classified reason only (U-09)
+        publish = warehouse_publish(engine, published_of(self)).model_copy(update={"error": None})
         return {
             "provenance": self._state_provenance(generation),
             "project_id": pid,
-            "name": p.name,
-            "aliases": list(p.aliases),
-            "description": p.description,
+            "name": escape(p.name),
+            "aliases": [escape(a) for a in p.aliases],
+            "description": None if p.description is None else escape(p.description),
             "reporting_currency_hint": p.reporting_currency_hint,
             "apps": self._apps(snapshot, pid),
             "connections": connections,
             "campaigns": _count(b.source for b in bindings if b.selector_type == "campaign"),
             "repos": [b.selector_value for b in bindings if b.selector_type == "repo"],
-            "pending_proposals": pending_counts(self._engine(), [pid], now).get(pid, 0),
-            "untrusted": field_mark(["warnings[]"]),
+            "bindings": bound,
+            "usable_connections": usable,
+            "publish": publish.model_dump(),
+            "pending_proposals": pending_counts(engine, [pid], now).get(pid, 0),
+            "untrusted": field_mark(PROJECT_UNTRUSTED),
             "warnings": self._warnings(
                 connections, state, self._binding_waits(snapshot, connection_ids, state)
             )

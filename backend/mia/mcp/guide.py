@@ -369,6 +369,9 @@ def setup_markdown(status: SetupStatusResult | None, why_not: str | None = None)
         "",
         "## Connect the sources",
         "",
+        "- `project_create` (scope `configure`, an all-projects token) adds a project like the panel's New "
+        "project dialog; `project_update` edits its name, aliases, description or currency hint; "
+        "`project_overview` shows its bindings, the connections it may use and the publish state.",
         "- `sources_catalog` lists the sources, what each needs and the existing connections; read "
         "`mia://guide/source/<source_id>` for the source; `mia://guide/tools` lists every tool.",
         "- `connection_create` (scope `configure`) adds the connection without its key (`source=github` "

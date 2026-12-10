@@ -143,6 +143,10 @@ REDUCE_HINTS = {
     "idempotentHint": True,
     "openWorldHint": False,
 }
+# P17.11: project_create adds a project each call (installation-wide: an all-projects token, U-09);
+# project_update edits MIA's own record idempotently. Neither reaches a source.
+PROJECT_CREATE_TOOLS = ("project_create",)
+PROJECT_EDIT_TOOLS = ("project_update",)
 REPO_TOOLS = ("repo_list", "repo_tree", "repo_search", "repo_read", "repo_log")  # P8.03, read-only
 SYNC_HINTS = {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": True}
 ACTION_HINTS = {
@@ -395,6 +399,8 @@ async def test_lists_are_deterministic_and_name_ordered(site: dict[str, str]) ->
             *DISCOVER_TOOLS,
             *BINDING_TOOLS,
             *REDUCE_TOOLS,
+            *PROJECT_CREATE_TOOLS,
+            *PROJECT_EDIT_TOOLS,
         ]
     )
     assert {r["uri"] for r in first["resources"]} == {
@@ -420,7 +426,7 @@ async def test_schemas_are_valid_and_annotations_correct(site: dict[str, str]) -
         assert out["required"][0] == "provenance", name  # U-03
         assert "untrusted" in out["properties"], name  # S-08
         required = t["inputSchema"].get("required", [])
-        if name not in (*GLOBAL_TOOLS, *SETUP_TOOLS, *HUMAN_TOOLS, *SOURCE_CARD_TOOLS):
+        if name not in (*GLOBAL_TOOLS, *SETUP_TOOLS, *HUMAN_TOOLS, *SOURCE_CARD_TOOLS, *PROJECT_CREATE_TOOLS):
             assert "project" in required, name  # U-09
         hints = {k: t["annotations"].get(k) for k in READ_HINTS}
         expected = (
@@ -432,9 +438,9 @@ async def test_schemas_are_valid_and_annotations_correct(site: dict[str, str]) -
             or name in HISTORY_RETRY_TOOLS
             or name in DISCOVER_TOOLS
             else LINK_HINTS
-            if name in LINK_TOOLS or name in CREATE_TOOLS
+            if name in LINK_TOOLS or name in CREATE_TOOLS or name in PROJECT_CREATE_TOOLS
             else SETTINGS_HINTS
-            if name in SETTINGS_TOOLS or name in BINDING_TOOLS
+            if name in SETTINGS_TOOLS or name in BINDING_TOOLS or name in PROJECT_EDIT_TOOLS
             else REDUCE_HINTS
             if name in REDUCE_TOOLS
             else SETUP_HINTS[name]
@@ -759,8 +765,22 @@ async def test_source_text_in_json_tools_is_marked(site: dict[str, str]) -> None
         result = (await _calls(site, "puzzle", [(name, args)]))[0]
         _assert_not_forged(_text(result))
         assert JOB_ERROR not in _text(result)  # warnings name the failed stream, never its pull error text
-        # P14.16: a hold's reason can be quoted in a warning, so the warnings are marked as source text
-        assert _ok(result)["untrusted"]["fields"] == ["warnings[]"]
+        # P14.16: a hold's reason can be quoted in a warning, so the warnings are marked as source text;
+        # P17.11: project_overview also serves typed names and the Overview's bindings and connections
+        expected = (
+            ["warnings[]"]
+            if name == "mia_overview"
+            else [
+                "name",
+                "aliases[]",
+                "description",
+                "bindings[].selector_value",
+                "bindings[].name",
+                "usable_connections[].display_name",
+                "warnings[]",
+            ]
+        )
+        assert _ok(result)["untrusted"]["fields"] == expected
 
 
 async def test_resources_carry_no_raw_payload(site: dict[str, str]) -> None:

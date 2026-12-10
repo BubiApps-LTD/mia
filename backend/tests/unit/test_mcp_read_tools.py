@@ -173,6 +173,8 @@ async def test_the_ten_read_tools_are_listed_with_schemas_and_read_only_hints(si
             "bindings_set",
             "connection_disconnect",
             "connection_writes_disable",
+            "project_create",
+            "project_update",
         ]
     )
     assert forbidden_tool_names(names) == []
@@ -196,6 +198,8 @@ async def test_the_ten_read_tools_are_listed_with_schemas_and_read_only_hints(si
             "bindings_set",
             "connection_disconnect",
             "connection_writes_disable",
+            "project_create",
+            "project_update",
         )
         assert t.annotations.read_only_hint is (not writes_state), t.name
         # P17.09: disconnect and "Disable writes" delete saved keys

@@ -100,6 +100,7 @@ from mia.mcp.elicit import input_required_note, state_security
 from mia.mcp.ga4_tool import Ga4QueryService, register_ga4_tool
 from mia.mcp.guide import register_guide
 from mia.mcp.human_tools import HumanStepService, register_human_tools
+from mia.mcp.project_tools import ProjectToolService, register_project_tools
 from mia.mcp.read_tools import register_read_tools
 from mia.mcp.reader import Caller, ReadError, ReadService
 from mia.mcp.repo_tools import RepoToolService, register_repo_tools
@@ -271,6 +272,7 @@ def build_server(
     setup: SetupToolService | None = None,
     human: HumanStepService | None = None,
     sources: SourceToolService | None = None,
+    projects: ProjectToolService | None = None,
     state_key: Callable[[], bytes | None] | None = None,
 ) -> MiaMCPServer:
     """The MIA MCP server with its instructions and the bearer hook on (no verifier = no token admitted).
@@ -312,6 +314,8 @@ def build_server(
         register_human_tools(server, human)
     if sources is not None:
         register_source_tools(server, sources)
+    if projects is not None:
+        register_project_tools(server, projects)
     return server
 
 

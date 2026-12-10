@@ -44,6 +44,7 @@ from mia.mcp.audit import AuditLog
 from mia.mcp.connection_tools import ConnectionToolService
 from mia.mcp.ga4_tool import REFRESH_LOCK, Ga4QueryService, refresh_warehouse
 from mia.mcp.human_tools import HumanStepService
+from mia.mcp.project_tools import ProjectToolService
 from mia.mcp.reader import ReadService, generation_path
 from mia.mcp.repo_tools import RepoToolService
 from mia.mcp.server import MCP_PATH, apply_public_url, build_server, mount_app
@@ -456,6 +457,11 @@ def create_app(
             lambda: app_state.get("engine"),
             vault=sync_vault,
             connectors=lambda: card_connectors(_app_attr("source_connectors")),
+            clock=lambda: clock() if callable(clock := _app_attr("clock")) else datetime.now(UTC),
+        ),
+        # P17.11: project_create / project_update, through the panel's mia.manage.projects
+        projects=ProjectToolService(
+            lambda: app_state.get("engine"),
             clock=lambda: clock() if callable(clock := _app_attr("clock")) else datetime.now(UTC),
         ),
         # P16.09: requestState is sealed under a key derived from the master key, so it survives a restart
