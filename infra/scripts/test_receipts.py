@@ -254,7 +254,7 @@ CORRECTED_RUNLOG_ROWS = {('P11.64', '2026-11-28T22:24Z'), ('P11.66', '2026-12-03
                          ('P11.72', '2026-12-04T16:30Z'), ('P11.73', '2026-12-04T17:40Z'),
                          ('P11.77', '2026-12-07T00:00Z'), ('P14.04', '2026-12-07T19:30Z'),
                          ('P14.05', '2026-12-07T19:20Z'), ('P14.06', '2026-12-07T20:10Z'),
-                         ('P14.10', '2026-12-07T21:30Z')}
+                         ('P14.10', '2026-12-07T21:30Z'), ('P16.09', '2026-12-10T08:40Z')}
 
 
 def runlog_rows_stamped_after_commit(blame_porcelain, since=RUNLOG_STAMP_RATCHET, corrected=CORRECTED_RUNLOG_ROWS):
@@ -312,8 +312,10 @@ OUT_OF_ORDER_RUNLOG_ROWS = {('P16.04', '2026-12-09T07:10Z')}
 
 
 def runlog_rows_stamped_before_previous(blame_porcelain, since=RUNLOG_ORDER_RATCHET,
-                                        corrected=OUT_OF_ORDER_RUNLOG_ROWS):
-    """RUNLOG rows stamped earlier than the row above them (append-only means chronological)."""
+                                        corrected=OUT_OF_ORDER_RUNLOG_ROWS, late=None):
+    """RUNLOG rows stamped earlier than the row above them (append-only means chronological). An exempted row
+    stamped after its commit (``late``, default ``CORRECTED_RUNLOG_ROWS``) does not raise the floor for later rows."""
+    late = CORRECTED_RUNLOG_ROWS if late is None else late
     problems, committed, previous = [], None, None
     for line in blame_porcelain.splitlines():
         if line.startswith('committer-time '):
@@ -326,7 +328,8 @@ def runlog_rows_stamped_before_previous(blame_porcelain, since=RUNLOG_ORDER_RATC
             if (committed > since and previous is not None and m.group(1) < previous
                     and (cells[2], m.group(1) + 'Z') not in corrected):
                 problems.append(f'{cells[2]} row stamped {m.group(1)}Z before the row above it ({previous}Z)')
-            previous = max(previous or m.group(1), m.group(1))
+            if (cells[2], m.group(1) + 'Z') not in late:
+                previous = max(previous or m.group(1), m.group(1))
     return problems
 
 
@@ -352,6 +355,19 @@ def test_runlog_order_check_catches_a_row_dated_a_day_early():
         runlog_rows_stamped_before_previous(blame, corrected=set())
     assert runlog_rows_stamped_before_previous(blame, corrected={('P16.04', '2026-12-09T07:10Z')}) == []
     assert runlog_rows_stamped_before_previous(blame, since=1796885315, corrected=set()) == []
+
+
+def test_runlog_order_check_skips_an_exempted_future_stamp():
+    # P16.09 review regression: the DONE row was stamped 2026-12-10T08:40Z although its commit 36643e3 is
+    # 2026-12-10T08:28:57Z; the correction row written right after it (08:31Z) must not read as out of order
+    blame = ('abc 1 1 1\ncommitter-time 1796891337\n\t| 2026-12-10T08:40Z | s | P16.09 | DONE |\n'
+             'abd 2 2 1\ncommitter-time 1796891500\n\t| 2026-12-10T08:31Z | s | P16.09 | DONE |\n'
+             'abe 3 3 1\ncommitter-time 1796891600\n\t| 2026-12-10T08:30Z | s | P16.10 | DONE |\n')
+    late = {('P16.09', '2026-12-10T08:40Z')}
+    assert runlog_rows_stamped_before_previous(blame, since=0, corrected=set(), late=late) == [
+        'P16.10 row stamped 2026-12-10T08:30Z before the row above it (2026-12-10T08:31Z)'], \
+        runlog_rows_stamped_before_previous(blame, since=0, corrected=set(), late=late)
+    assert len(runlog_rows_stamped_before_previous(blame, since=0, corrected=set(), late=set())) == 2
 
 
 def uncorrected_exemptions(runlog, corrected=None):
