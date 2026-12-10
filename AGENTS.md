@@ -1,6 +1,6 @@
 # AGENTS.md — MIA binding working contract
 
-> System: blueprint-system v3 · Last updated: 2026-12-09 — P16 plan (R-MCP parity rule); 2026-10-30 — P0.01
+> System: blueprint-system v3 · Last updated: 2026-12-10 — P16.18 (`mcp:parity`); 2026-12-09 — P16 plan (R-MCP parity rule); 2026-10-30 — P0.01
 
 **Product in one sentence:** MIA is a self-hosted, open source data layer that pulls a mobile developer's ad, revenue, store, analytics and code data into one versioned DuckDB + Parquet store on their own server, serves it to any AI agent through one MCP server, and applies agent-proposed ad changes only after per-action human approval. **MIA does not compute metrics.**
 
@@ -33,7 +33,7 @@ Full text and enforcement: [docs/architecture/invariants.md](docs/architecture/i
 | S-03/S-09 | MCP and panel always authenticated; remote access only over HTTPS | `mcp:conformance`, config test | [0018](docs/architecture/adr/0018-mcp-auth-bearer-then-oauth.md) |
 | S-05 | Writes pass guardrails, staleness check and read-back before "applied"; master switch off by default | `writes:guard`, `writes:recovery` | — |
 | S-08/S-10 | Source and repo free text is untrusted data; per-column `mcp_exposure` | `mcp:conformance`, `isolation:test` | [0023](docs/architecture/adr/0023-honest-privacy-promise.md) |
-| R-MCP | MCP ⇄ panel parity: a panel route, setup step or system change merges only with its MCP tool (or a documented human-page exception), [panel-parity](docs/mcp/panel-parity.md) row, MCP docs and instructions | review now; `mcp:parity` (P16.18) | [0046](docs/architecture/adr/0046-agent-first-setup-and-mcp-parity-rule.md) |
+| R-MCP | MCP ⇄ panel parity: a panel route, setup step or system change merges only with its MCP tool (or a documented human-page exception), [panel-parity](docs/mcp/panel-parity.md) row, MCP docs and instructions | `mcp:parity` | [0046](docs/architecture/adr/0046-agent-first-setup-and-mcp-parity-rule.md) |
 | D-16 | CI only on `[self-hosted, linux, mia-ci]`, triggers only `workflow_dispatch`/`workflow_call` | `ci:guard`, `invariants:check` | [0016](docs/architecture/adr/0016-self-hosted-ci-dispatch-only.md) |
 
 ## Critical paths

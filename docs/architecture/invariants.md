@@ -1,6 +1,6 @@
 # Invariants
 
-> Last updated: 2026-12-08 — P14.22 (U-03 text form, ADR-0042); 2026-10-31 — P10.04 · Source: blueprint §22, §6.3, §7.7, §8.3, §15.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-12-10 — P16.18 (`mcp:parity` on U-02 and S-03); 2026-12-08 — P14.22 (U-03 text form, ADR-0042); 2026-10-31 — P10.04 · Source: blueprint §22, §6.3, §7.7, §8.3, §15.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Invariants index
 
@@ -26,7 +26,7 @@
 | # | Invariant | Enforcement |
 |---|---|---|
 | U-01 | MIA does **not compute** business metrics, scores, signals or forecasts. The `core`, `link` and `hist` layers have no derived business metric columns. Values that the source computes itself are presented raw, with the `vendor_computed` label. | `metrics:guard` (forbidden column name and expression patterns, warehouse SQL scan) + review checklist |
-| U-02 | Nothing is written to any ad account without a human approval that is recorded in the panel and given per action. MCP has no approval tool. | `writes:guard` (the executor can only be called from the approval service; static import check) + scenario test |
+| U-02 | Nothing is written to any ad account without a human approval that is recorded in the panel and given per action. MCP has no approval tool. | `writes:guard` (the executor can only be called from the approval service; static import check) + scenario test + `mcp:parity` (every approval route stays a `panel-only: approval` exception row; `TOOLS`, which `writes:guard` checks, equals the live list) |
 | U-03 | Every result given to the agent carries provenance: tables used, last pull time, restatement window, source caveats. The structured form lists every caveat; the text form quotes the table-wide caveats and those of the columns a query references and counts the rest ([ADR-0042](adr/0042-targeted-caveat-footer.md)). | `mcp:conformance` (output schema) |
 | U-04 | Raw data is never modified or deleted (except under the retention policy). The normalized layer can always be rebuilt from raw. | `warehouse:rebuild` test |
 | U-05 | There is no telemetry and no "phone home". Every outbound HTTP request passes through the domain allowlist that the connector declares. Update checks are off by default and opt-in. OAuth Client ID Metadata Documents are the one fetch outside a connector allowlist, through the restricted fetcher ([ADR-0031](adr/0031-cimd-restricted-fetcher-outside-the-connector-allowlist.md)). | `egress:test` |
@@ -67,7 +67,7 @@
 |---|---|---|
 | S-01 | All credentials are stored in `state.sqlite` with envelope encryption (a data key per record, AES-256-GCM, wrapped with the master key; rotatable via `key_id`). The master key is in a file separate from the data (`0400`). Secrets are not logged and are not read back through MCP or the panel. | `secrets:test` (log redaction, API response scan) + gitleaks |
 | S-02 | Agent SQL cannot be run through any path other than the [§11.4](../mcp/sandbox.md) sandbox. | `sandbox:test` |
-| S-03 | MCP and the panel always require authentication. The panel binds to `127.0.0.1` by default. | `verify:smoke` + configuration test |
+| S-03 | MCP and the panel always require authentication. The panel binds to `127.0.0.1` by default. | `verify:smoke` + configuration test + `mcp:parity` (sign-in and session routes stay `panel-only: session` exception rows) |
 | S-04 | Repo reads happen only on registered repos and with protection against path escapes; denied file patterns are not read. | `repo:test` |
 | S-05 | Write actions do not count as "applied" until they have passed the guardrails, the staleness check and read-back. The write master switch is off by default. | `writes:guard` + scenario tests |
 | S-06 | The panel password is stored with argon2id. Sessions are server-side, time-limited and revocable. Login attempts are rate-limited. CSRF protection is in place. | `panel:security` tests |

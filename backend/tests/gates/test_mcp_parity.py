@@ -1,0 +1,364 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+"""mcp:parity gate (P16.18, R-MCP, ADR-0046): the panel ⇄ MCP parity table is checked against the real tree.
+
+``docs/mcp/panel-parity.md`` maps every panel API operation, setup wizard step and ``mia`` CLI command to
+its MCP tool, a planned task or a documented exception. This suite fails when:
+
+1. the first table's (method, path) set differs from the app's OpenAPI (live and the committed
+   ``panel/openapi.json``), a route is listed twice, or a Note does not start with its ``operationId``;
+2. a row's status breaks its rule: ``covered`` names a tool that is not live, ``planned`` links no open
+   P16/P17 task (a checked task with a ``planned`` row is stale), ``exception`` lacks ``panel-only:`` /
+   ``shell only:`` with a reason from the closed list and an ADR link;
+3. the second table misses a ``mia`` subcommand of ``mia.cli._parser`` or a wizard step of
+   ``docs/panel/panel.md``, or names a command that does not exist (unless ``(new)`` with an open task);
+4. a live tool has no row in the ``docs/mcp/tools.md`` tool table or is missing from ``mia://guide/tools``;
+5. ``mia.mcp.tools.TOOLS`` differs from the live ``tools/list`` names (``writes:guard`` reads ``TOOLS``).
+"""
+
+import argparse
+import json
+import re
+from collections import Counter
+from collections.abc import Iterator
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import anyio
+import pytest
+from fastapi.openapi.utils import get_openapi
+from mcp.types import Tool
+
+from mia.app import create_app
+from mia.cli import _parser
+from mia.mcp.guide import tools_markdown
+from mia.mcp.tools import TOOLS
+
+ROOT = Path(__file__).resolve().parents[3]
+PARITY = ROOT / "docs" / "mcp" / "panel-parity.md"
+TOOLS_DOC = ROOT / "docs" / "mcp" / "tools.md"
+PANEL_DOC = ROOT / "docs" / "panel" / "panel.md"
+TODO = ROOT / "TODO.md"
+COMMITTED_OPENAPI = ROOT / "panel" / "openapi.json"
+
+STATUSES = frozenset({"covered", "planned", "exception"})
+REASONS = ("approval", "session", "secret-entry page", "static asset", "host authority", "developer tool")
+METHODS = frozenset({"get", "post", "put", "patch", "delete"})
+_EXCEPTION = re.compile(r"(panel-only|shell only): (" + "|".join(map(re.escape, REASONS)) + r")\b")
+_TASK = re.compile(r"\[(P1[67]\.\d{2})\]")
+_TICKED = re.compile(r"^- \[([ x])\] .*?\*\*(P\d+\.\d{2}) —", re.MULTILINE)
+_CODE = re.compile(r"`([^`]+)`")
+
+
+@dataclass(frozen=True)
+class Row:
+    cells: dict[str, str]
+    line: int
+
+    def __getitem__(self, column: str) -> str:
+        return self.cells[column]
+
+
+@dataclass(frozen=True)
+class Tree:
+    """The facts the gate compares the docs with (paths overridable so a test can plant a drift)."""
+
+    parity: str
+    tools_doc: str
+    panel_doc: str
+    todo: str
+
+
+def _split(line: str) -> list[str]:
+    return [cell.strip() for cell in line.strip().strip("|").split("|")]
+
+
+def tables(markdown: str) -> list[list[Row]]:
+    """Every pipe table of a Markdown page, as rows keyed by the header cells."""
+    found: list[list[Row]] = []
+    lines = markdown.splitlines()
+    i = 0
+    while i < len(lines):
+        if (
+            lines[i].startswith("|")
+            and i + 1 < len(lines)
+            and re.fullmatch(r"\|(\s*:?-+:?\s*\|)+", lines[i + 1])
+        ):
+            header = _split(lines[i])
+            rows: list[Row] = []
+            i += 2
+            while i < len(lines) and lines[i].startswith("|"):
+                cells = _split(lines[i])
+                assert len(cells) == len(header), (
+                    f"line {i + 1}: {len(cells)} cells, header has {len(header)}"
+                )
+                rows.append(Row(dict(zip(header, cells, strict=True)), i + 1))
+                i += 1
+            found.append(rows)
+        else:
+            i += 1
+    return found
+
+
+def ticked(todo: str) -> dict[str, bool]:
+    return {task: mark == "x" for mark, task in _TICKED.findall(todo)}
+
+
+def _code(cell: str) -> list[str]:
+    return _CODE.findall(cell)
+
+
+def _tool_names(cell: str) -> list[str]:
+    """Backticked tool names of an MCP column: ``name``, ``name(arg=…)``; resource URIs are skipped."""
+    return [
+        token.split("(")[0] for token in _code(cell) if "://" not in token and re.match(r"^[a-z_]+", token)
+    ]
+
+
+def live_operations() -> dict[tuple[str, str], str]:
+    """(METHOD, path) → operationId of the app's panel API, from FastAPI's own route walk."""
+    app = create_app()
+    document = get_openapi(title="probe", version="0", routes=app.routes)
+    return _operations(document)
+
+
+def _operations(document: dict[str, Any]) -> dict[tuple[str, str], str]:
+    return {
+        (method.upper(), path): operation.get("operationId", "")
+        for path, item in document["paths"].items()
+        if path.startswith(("/api/", "/connect/"))
+        for method, operation in item.items()
+        if method in METHODS
+    }
+
+
+def live_tools(tmp: Path) -> list[Tool]:
+    """The tools ``tools/list`` serves, from the server the app mounts at /mcp."""
+    app = create_app(data_dir=tmp)
+    server = app.state.mcp_server
+
+    async def listing() -> list[Tool]:
+        return list(await server.list_tools())
+
+    return anyio.run(listing)
+
+
+def cli_commands() -> set[str]:
+    """Every ``mia`` subcommand, nested ones as ``group sub`` (``mcp-token create``)."""
+
+    def walk(parser: argparse.ArgumentParser, prefix: str) -> Iterator[str]:
+        for action in parser._actions:
+            if isinstance(action, argparse._SubParsersAction):
+                for name, sub in action.choices.items():
+                    nested = list(walk(sub, f"{prefix}{name} "))
+                    yield from nested or [f"{prefix}{name}"]
+
+    return set(walk(_parser(), ""))
+
+
+def wizard_steps(panel_doc: str) -> dict[int, str]:
+    section = panel_doc.split("## Setup wizard", 1)[1].split("\n## ", 1)[0]
+    return {int(n): name for n, name in re.findall(r"^(\d+)\. \*\*([^*]+?):?\*\*", section, re.MULTILINE)}
+
+
+# --- the checks -------------------------------------------------------------------------------------------
+
+
+def check_operations(
+    rows: list[Row], live: dict[tuple[str, str], str], committed: dict[tuple[str, str], str]
+) -> list[str]:
+    problems: list[str] = []
+    listed = Counter((r["Method"], r["Route"].strip("`")) for r in rows)
+    problems += [f"route listed {n} times: {m} {p}" for (m, p), n in sorted(listed.items()) if n > 1]
+    problems += [f"unmapped operation (no parity row): {m} {p}" for m, p in sorted(set(live) - set(listed))]
+    problems += [
+        f"parity row for a route the app does not serve: {m} {p}" for m, p in sorted(set(listed) - set(live))
+    ]
+    problems += [
+        f"panel/openapi.json differs from the app at: {m} {p}"
+        for m, p in sorted({k for k in live if k[1].startswith("/api/")} ^ set(committed))
+    ]  # the committed document is the panel router only; the /connect/ page shell is not in the client
+    for row in rows:
+        key = (row["Method"], row["Route"].strip("`"))
+        if key in live and not row["Note"].startswith(f"`{live[key]}`:"):
+            problems.append(f"line {row.line}: Note must start with `{live[key]}`:")
+    return problems
+
+
+def check_status(rows: list[Row], tool_column: str, live: set[str], tasks: dict[str, bool]) -> list[str]:
+    problems: list[str] = []
+    for row in rows:
+        status, where = row["Status"], f"line {row.line}"
+        linked = _TASK.findall(row["Task"])
+        if status not in STATUSES:
+            problems.append(f"{where}: status {status!r} is not one of {sorted(STATUSES)}")
+        elif status == "covered":
+            names = _tool_names(row[tool_column])
+            missing = [n for n in names if n not in live]
+            if missing:
+                problems.append(f"{where}: covered row names tools that are not live: {missing}")
+            if not names and "mia://" not in row[tool_column]:
+                problems.append(f"{where}: covered row names no live tool or resource")
+        elif status == "planned":
+            if not linked:
+                problems.append(f"{where}: planned row links no P16/P17 task")
+            elif unknown := [t for t in linked if t not in tasks]:
+                problems.append(f"{where}: planned row links tasks missing from TODO.md: {unknown}")
+            elif all(tasks[t] for t in linked):
+                problems.append(f"{where}: stale planned row: {', '.join(linked)} checked in TODO.md")
+        else:
+            note = row["Note"]
+            if not _EXCEPTION.search(note):
+                problems.append(
+                    f"{where}: exception Note needs `panel-only:`/`shell only:` + one of {REASONS}"
+                )
+            if "architecture/adr/" not in note:
+                problems.append(f"{where}: exception Note needs an ADR link")
+    return problems
+
+
+def check_second_table(
+    rows: list[Row], commands: set[str], steps: dict[int, str], tasks: dict[str, bool]
+) -> list[str]:
+    problems: list[str] = []
+    named: set[str] = set()
+    wizard: set[int] = set()
+    for row in rows:
+        item = row["Item"]
+        if row["Kind"] == "CLI command":
+            words = [w for w in _code(item)[0].split() if not w.startswith("-")]
+            assert words[0] == "mia", f"line {row.line}: CLI item must start with `mia`"
+            command = " ".join(words[1:])
+            named.add(command)
+            linked = _TASK.findall(row["Task"])
+            if command not in commands and not (
+                "(new)" in item and any(not tasks.get(t, True) for t in linked)
+            ):
+                problems.append(f"line {row.line}: `mia {command}` is not a subcommand of mia.cli._parser")
+        elif row["Kind"] == "wizard step":
+            match = re.match(r"Wizard (\d+) ", item)
+            assert match, f"line {row.line}: wizard item must read 'Wizard N …'"
+            wizard.add(int(match[1]))
+        else:
+            problems.append(f"line {row.line}: unknown kind {row['Kind']!r}")
+    problems += [f"CLI command without a parity row: mia {c}" for c in sorted(commands - named)]
+    problems += [f"wizard step without a parity row: {n} {steps[n]}" for n in sorted(set(steps) - wizard)]
+    problems += [
+        f"parity row for a wizard step panel.md does not have: {n}" for n in sorted(wizard - set(steps))
+    ]
+    return problems
+
+
+def check_tool_docs(live: list[Tool], tools_doc: str) -> list[str]:
+    documented = {name for row in tables(tools_doc)[0] for name in _code(row["Tool"])}
+    guide = tools_markdown(live)
+    problems = [
+        f"undocumented tool (no docs/mcp/tools.md row): {t.name}" for t in live if t.name not in documented
+    ]
+    problems += [
+        f"tool missing from mia://guide/tools: {t.name}" for t in live if f"- `{t.name}`:" not in guide
+    ]
+    return problems
+
+
+def check_registry(live: list[Tool]) -> list[str]:
+    names = [t.name for t in live]
+    problems = [f"mia.mcp.tools.TOOLS lists {n} twice" for n, c in Counter(TOOLS).items() if c > 1]
+    problems += [f"live tool missing from mia.mcp.tools.TOOLS: {n}" for n in sorted(set(names) - set(TOOLS))]
+    problems += [
+        f"mia.mcp.tools.TOOLS names a tool that is not live: {n}" for n in sorted(set(TOOLS) - set(names))
+    ]
+    return problems
+
+
+def parity_problems(
+    tree: Tree,
+    tools: list[Tool],
+    operations: dict[tuple[str, str], str],
+    committed: dict[tuple[str, str], str],
+) -> list[str]:
+    first, second = tables(tree.parity)
+    tasks = ticked(tree.todo)
+    live = {t.name for t in tools}
+    return [
+        *check_operations(first, operations, committed),
+        *check_status(first, "MCP tool", live, tasks),
+        *check_status(second, "MCP path", live, tasks),
+        *check_second_table(second, cli_commands(), wizard_steps(tree.panel_doc), tasks),
+        *check_tool_docs(tools, tree.tools_doc),
+        *check_registry(tools),
+    ]
+
+
+# --- tests ------------------------------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def facts(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
+    return {
+        "tools": live_tools(tmp_path_factory.mktemp("parity")),
+        "operations": live_operations(),
+        "committed": _operations(json.loads(COMMITTED_OPENAPI.read_text(encoding="utf-8"))),
+        "tree": Tree(
+            parity=PARITY.read_text(encoding="utf-8"),
+            tools_doc=TOOLS_DOC.read_text(encoding="utf-8"),
+            panel_doc=PANEL_DOC.read_text(encoding="utf-8"),
+            todo=TODO.read_text(encoding="utf-8"),
+        ),
+    }
+
+
+def _problems(facts: dict[str, Any], tree: Tree | None = None) -> list[str]:
+    return parity_problems(tree or facts["tree"], facts["tools"], facts["operations"], facts["committed"])
+
+
+def test_every_operation_and_tool_is_mapped(facts: dict[str, Any]) -> None:
+    assert _problems(facts) == []
+
+
+def test_a_deleted_operation_row_fails(facts: dict[str, Any]) -> None:
+    tree: Tree = facts["tree"]
+    parity = re.sub(r"^\| POST \| `/api/projects` \|.*\n", "", tree.parity, count=1, flags=re.MULTILINE)
+    assert parity != tree.parity
+    problems = _problems(facts, Tree(parity, tree.tools_doc, tree.panel_doc, tree.todo))
+    assert "unmapped operation (no parity row): POST /api/projects" in problems
+
+
+def test_an_undocumented_tool_fails(facts: dict[str, Any]) -> None:
+    tree: Tree = facts["tree"]
+    tools_doc = re.sub(r"^\| `connection_test` \|.*\n", "", tree.tools_doc, count=1, flags=re.MULTILINE)
+    assert tools_doc != tree.tools_doc
+    problems = _problems(facts, Tree(tree.parity, tools_doc, tree.panel_doc, tree.todo))
+    assert "undocumented tool (no docs/mcp/tools.md row): connection_test" in problems
+
+
+def test_a_planned_row_whose_task_is_checked_fails(facts: dict[str, Any]) -> None:
+    tree: Tree = facts["tree"]
+    todo = re.sub(r"^- \[ \] (.*?\*\*P17\.24 —)", r"- [x] \1", tree.todo, count=1, flags=re.MULTILINE)
+    assert todo != tree.todo
+    problems = _problems(facts, Tree(tree.parity, tree.tools_doc, tree.panel_doc, todo))
+    assert any("stale planned row: P17.24" in p for p in problems), problems
+
+
+def test_a_drifted_tool_registry_fails(facts: dict[str, Any]) -> None:
+    live = [t for t in facts["tools"] if t.name != "setup_step"]
+    assert "mia.mcp.tools.TOOLS names a tool that is not live: setup_step" in check_registry(live)
+
+
+def test_an_exception_without_reason_or_adr_fails(facts: dict[str, Any]) -> None:
+    tree: Tree = facts["tree"]
+    parity = tree.parity.replace(
+        "`logout`: panel-only: session ([ADR-0046](../architecture/adr/", "`logout`: no reason (", 1
+    )
+    assert parity != tree.parity
+    problems = _problems(facts, Tree(parity, tree.tools_doc, tree.panel_doc, tree.todo))
+    assert sum("exception Note needs" in p for p in problems) == 2, problems
+
+
+def test_a_missing_cli_command_row_fails(facts: dict[str, Any]) -> None:
+    tree: Tree = facts["tree"]
+    parity = re.sub(r"^\| `mia restore` \|.*\n", "", tree.parity, count=1, flags=re.MULTILINE)
+    assert parity != tree.parity
+    problems = _problems(facts, Tree(parity, tree.tools_doc, tree.panel_doc, tree.todo))
+    assert "CLI command without a parity row: mia restore" in problems

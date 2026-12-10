@@ -1,6 +1,6 @@
 # ADR-0046: Agents learn MIA from generated MCP instructions, resources and prompts, and no panel or system change merges without its MCP counterpart (`mcp:parity`)
 
-> Last updated: 2026-12-09 — P16 plan (review r1) · Status: Proposed · Touches U-03, S-08 and the MCP contract ([MCP server](../../mcp/server.md), [MCP tools](../../mcp/tools.md), [MCP instructions](../../mcp/instructions.md)); extends [ADR-0011](0011-mcp-prompts-are-method-templates.md) (D-11) and [ADR-0007](0007-chat-only-through-mcp.md) (D-07)
+> Last updated: 2026-12-10 — P16.18 (accepted, `mcp:parity` built); 2026-12-09 — P16 plan (review r1) · Status: Accepted (owner instruction 2026-12-09) · Touches U-03, S-08 and the MCP contract ([MCP server](../../mcp/server.md), [MCP tools](../../mcp/tools.md), [MCP instructions](../../mcp/instructions.md)); extends [ADR-0011](0011-mcp-prompts-are-method-templates.md) (D-11) and [ADR-0007](0007-chat-only-through-mcp.md) (D-07)
 
 ## Context
 The owner's goal for P16–P17 ([task specs](../../product/mcp-panel-parity-tasks.md)) is that an agent can set MIA up and run it through MCP alone. Today an agent knows MIA only from:
@@ -39,7 +39,7 @@ The owner's goal for P16–P17 ([task specs](../../product/mcp-panel-parity-task
 - The first run of the gate will be red on the current tree (unmapped operations); the implementing phase maps them before turning the gate on.
 
 ## Enforcement
-Planned: `mcp:parity` (deliberate-red proof: an unmapped operation, an undocumented tool and a schema drift each fail; recorded in RUNLOG), `instructions:lint` (4,000-character cap, first 512 characters), `mcp:conformance` (new resources carry the provenance line; guide resources respect U-09), `scn_mcp_only_setup`, `site:check` (tool reference still generated from the live list).
+`mcp:parity` (built in P16.18, `backend/tests/gates/test_mcp_parity.py`; deliberate-red proof: an unmapped operation, an undocumented tool, a stale planned row and a registry drift each fail, recorded in RUNLOG; the schema-drift check follows in P16.19), `instructions:lint` (4,000-character cap, first 512 characters), `mcp:conformance` (new resources carry the provenance line; guide resources respect U-09), `scn_mcp_only_setup`, `site:check` (tool reference still generated from the live list).
 
 ## Sources
 - [Claude Code MCP docs](https://code.claude.com/docs/en/mcp) (4,096-character instruction cap, resources via `@`, prompts as commands), [OpenAI MCP server guide](https://developers.openai.com/plugins/build/mcp-server) and [Codex MCP docs](https://learn.chatgpt.com/docs/extend/mcp.md) (first 512 characters), [claude.ai connector building](https://claude.com/docs/connectors/building/index) (tools, prompts and resources supported).
