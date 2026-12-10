@@ -162,7 +162,7 @@ def test_all_projects_is_the_default_and_bad_requests_are_refused(client: TestCl
     bad = [
         {"name": ""},
         {"name": "x", "scopes": []},
-        {"name": "x", "scopes": ["admin"]},
+        {"name": "x", "scopes": ["approve"]},  # admin is a scope since P16.06 (ADR-0045); approve never is
         {"name": "x", "projects": []},
         {"name": "x", "projects": ["p-missing"]},
         {"name": "x", "tables": ["not a table"]},
