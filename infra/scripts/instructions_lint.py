@@ -23,6 +23,11 @@ also stay within its token budget (≤ 2,500 tokens, one token per three UTF-8 b
 Since P3.03 the instruction file is required: a missing file fails, and its `## ` headings must be exactly
 the ten headings of docs/mcp/instructions.md, in order (HEADINGS).
 
+Since P16.17 the file is the committed render of `instructions.md.j2` (`mia dev instructions --write`) and
+must fit every client's cap: fewer than CHAR_CAP characters, and its first paragraph (the first one under a
+heading) must end within the first FIRST_CAP characters and say what a capped client needs on its own:
+that MIA does not compute, that a human approves, and the two guide resources (FIRST_NEEDS).
+
 Usage: instructions_lint.py [--root .] [files...]   Exit: 0 clean · 1 violation
 """
 import argparse
@@ -35,6 +40,9 @@ PROMPTS_DIR = 'backend/mia/mcp/prompts'
 TEXT_EXTS = ('.md', '.txt', '.yaml', '.yml', '.j2', '.jinja')
 TOKEN_BUDGET = 2500
 BYTES_PER_TOKEN = 3
+CHAR_CAP = 4000
+FIRST_CAP = 512
+FIRST_NEEDS = ('does not compute', 'approv', 'mia://guide/setup', 'mia://guide/tools')
 HEADINGS = ('What MIA is and is not', 'How to start', 'Provenance discipline', 'Time and money',
             'Restatement and maturity', 'Attribution and capabilities', 'Matching problems', 'Writes', 'Code',
             'Limits')
@@ -103,6 +111,33 @@ def headings(text):
     return [line[3:].strip() for line in text.splitlines() if line.startswith('## ')]
 
 
+def first_paragraph(text):
+    """(end offset, text) of the first paragraph that is not a heading, or (len(text), '') when none."""
+    offset, lines = 0, []
+    for line in text.splitlines(keepends=True):
+        body = line.strip()
+        if lines and (not body or body.startswith('#')):
+            break
+        offset += len(line)
+        if body and not body.startswith('#'):
+            lines.append(body)
+    return (offset, ' '.join(lines)) if lines else (len(text), '')
+
+
+def cap_problems(text):
+    """The P16.17 character cap and self-contained first paragraph."""
+    problems = []
+    if len(text) >= CHAR_CAP:
+        problems.append(f'{len(text)} characters, not under the {CHAR_CAP}-character cap')
+    end, para = first_paragraph(text)
+    if end > FIRST_CAP:
+        problems.append(f'the first paragraph ends at character {end}, after the first {FIRST_CAP}')
+    missing = [need for need in FIRST_NEEDS if need not in para.replace('`', '')]
+    if missing:
+        problems.append(f'the first paragraph does not name {missing}')
+    return problems
+
+
 def check(root, files=None):
     problems = []
     for rel in files if files is not None else targets(root):
@@ -119,6 +154,7 @@ def check(root, files=None):
             tokens = -(-len(text.encode('utf-8')) // BYTES_PER_TOKEN)
             if tokens > TOKEN_BUDGET:
                 problems.append(f'{rel}: about {tokens} tokens, over the {TOKEN_BUDGET}-token budget')
+            problems.extend(f'{rel}: {p}' for p in cap_problems(text))
             found = headings(text)
             if tuple(found) != HEADINGS:
                 problems.append(f'{rel}: headings {found} are not the ten headings {list(HEADINGS)} in order')

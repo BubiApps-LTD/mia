@@ -182,7 +182,8 @@ def test_catalog_check_requires_pull_id_lineage(root):
 INSTRUCTIONS_OK = """# MIA
 
 ## What MIA is and is not
-MIA is a data layer; it does not compute metrics. All computation is done by you.
+MIA is a data layer; it does not compute metrics. All computation is done by you. A human approves every
+change. Read `mia://guide/setup` or `mia://guide/tools` first.
 
 ## How to start
 Find the project with `project_resolve`, then `catalog_list` and `sql_query`.
@@ -238,7 +239,18 @@ def test_instructions(root):
     os.remove(os.path.join(root, instructions_lint.PROMPTS_DIR + '/adset_triage.md'))
     write(root, instructions_lint.INSTRUCTIONS, INSTRUCTIONS_OK + 'Read the catalog first. ' * 600)
     hits = instructions_lint.check(root)
-    assert len(hits) == 1 and 'token budget' in hits[0], hits
+    assert len(hits) == 2 and 'token budget' in hits[0] and 'character cap' in hits[1], hits
+    # P16.17: a capped client keeps the rules: under 4,000 characters, first paragraph self-contained.
+    write(root, instructions_lint.INSTRUCTIONS, INSTRUCTIONS_OK + 'Read the catalog first. ' * 160)
+    hits = instructions_lint.check(root)
+    assert len(hits) == 1 and 'character cap' in hits[0], hits
+    write(root, instructions_lint.INSTRUCTIONS, INSTRUCTIONS_OK.replace(' Read `mia://guide/setup` or', ' Read'))
+    hits = instructions_lint.check(root)
+    assert len(hits) == 1 and "['mia://guide/setup']" in hits[0], hits
+    write(root, instructions_lint.INSTRUCTIONS,
+          INSTRUCTIONS_OK.replace('All computation is done by you.', 'All computation is done by you. ' * 16))
+    hits = instructions_lint.check(root)
+    assert len(hits) == 1 and 'first paragraph ends' in hits[0], hits
     # P3.03: the ten headings, in order, are required.
     write(root, instructions_lint.INSTRUCTIONS, INSTRUCTIONS_OK.replace('## Writes', '## Changes'))
     hits = instructions_lint.check(root)

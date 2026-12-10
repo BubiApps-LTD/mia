@@ -213,3 +213,64 @@ def test_instructions_name_real_columns() -> None:
     for column in ("`source_date`", "`quote`"):
         assert column in fx, column
     assert "rate day" not in _section("Time and money")
+
+
+# --- P16.17: short, generated, pointing to the guide -------------------------------------------------------
+
+CHAR_CAP = 4000
+FIRST = 512
+SNAPSHOT = Path(__file__).resolve().parents[2] / "mia/mcp/instructions.md"
+TEMPLATE = Path(__file__).resolve().parents[2] / "mia/mcp/instructions.md.j2"
+TOOL_LIKE = re.compile(
+    r"^(?:mia|projects?|catalog|sql|sync|repo|actions|entity|live|source_query|connection|setup)_[a-z0-9_]+$"
+)
+
+
+async def test_instructions_fit_the_cap_and_match_the_render(data_dir: Path) -> None:
+    """P16.17 regression: the hand-written instructions were 5,918+ bytes, over Claude Code's 4,096-character
+    cap, so a capped client lost the rules at the end, and nothing pointed to the guide resources. Now the
+    text is rendered from ``instructions.md.j2`` with the live tool names per scope, stays under 4,000
+    characters, its first 512 characters stand alone (what MIA is, U-01, U-02, the guide URIs), and the
+    committed snapshot the lint reads equals the render."""
+    from mia.mcp.server import render_instructions
+    from mia.mcp.tokens import SCOPES
+    from mia.mcp.tools import TOOL_SCOPES
+
+    rendered = render_instructions()
+    assert load_instructions() == rendered
+    assert len(rendered) < CHAR_CAP, len(rendered)
+    head = rendered[:FIRST]
+    assert "mia://guide/setup" in head
+    assert "mia://guide/tools" in head
+    assert "does not compute" in head
+    assert "human" in head
+    assert "approv" in head
+    assert SNAPSHOT.read_text(encoding="utf-8") == rendered, "run `uv run mia dev instructions --write`"
+    assert TEMPLATE.is_file()
+    # Every backticked tool exists on the live server, and every registered tool is listed under its scope.
+    live = await _tools(data_dir)
+    named = {c for c in re.findall(r"`([^`]+)`", rendered) if TOOL_LIKE.match(c)}
+    assert named - set(live) == set()
+    assert set(TOOL_SCOPES) <= named
+    for scope in SCOPES:
+        tools = [n for n, s in TOOL_SCOPES.items() if s == scope]
+        if tools:
+            assert f"{scope}: " + ", ".join(f"`{n}`" for n in tools) in rendered, scope
+    # The lint enforces the character cap and the first-paragraph check.
+    lint = _lint()
+    assert lint.CHAR_CAP == CHAR_CAP
+    assert lint.check(str(REPO), [lint.INSTRUCTIONS]) == []
+
+
+def test_dev_instructions_writes_and_checks_the_snapshot(tmp_path: Path) -> None:
+    """``mia dev instructions --write`` refreshes a snapshot; ``--check`` exits 1 on a stale one."""
+    from mia.cli import main
+    from mia.mcp.server import render_instructions
+
+    out = tmp_path / "instructions.md"
+    out.write_text("# stale\n", encoding="utf-8")
+    assert main(["dev", "instructions", "--check", "--out", str(out)]) == 1
+    assert main(["dev", "instructions", "--write", "--out", str(out)]) == 0
+    assert out.read_text(encoding="utf-8") == render_instructions()
+    assert main(["dev", "instructions", "--check", "--out", str(out)]) == 0
+    assert main(["dev", "instructions", "--check"]) == 0  # the committed snapshot is current

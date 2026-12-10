@@ -12,9 +12,10 @@
   verifier admits nothing: the endpoint answers 401 to every request.
 - ``tools/list`` is ordered by tool name whatever the registration order, and the list methods carry a
   ``ttlMs`` cache hint with a private scope (a token may see a different list).
-- The server instructions (P3.03, docs/mcp/instructions.md) are the packaged ``instructions.md``; the SDK
-  returns them in the ``initialize`` result and in ``server/discover``. ``instructions:lint`` keeps them
-  method-only, within 2,500 tokens and under the ten fixed headings.
+- The server instructions (P3.03, docs/mcp/instructions.md) are rendered from the packaged
+  ``instructions.md.j2`` with the registered tool names per scope (P16.17); the SDK returns them in the
+  ``initialize`` result and in ``server/discover``. ``instructions:lint`` keeps the committed snapshot
+  ``instructions.md`` method-only, under 4,000 characters (first 512 self-contained) and the ten headings.
 - The read tools (P3.07, ``mia.mcp.read_tools``) and the resources (P3.08, ``mia.mcp.resources``) are
   registered when a ``ReadService`` is given; ``mia.app.create_app`` always gives one. The six method prompts
   (P3.08, D-11) are always registered. ``prompts/list``, ``resources/list`` and ``resources/templates/list``
@@ -101,7 +102,7 @@ from mia.mcp.resources import register_prompts, register_resources
 from mia.mcp.secret_guard import SECRET_REFUSAL, redact_arguments
 from mia.mcp.setup_tools import SetupToolService, register_setup_tools
 from mia.mcp.sync_tool import SyncRequestService, register_sync_tool
-from mia.mcp.tokens import LOCAL_ENDPOINT, endpoint_url
+from mia.mcp.tokens import LOCAL_ENDPOINT, SCOPES, endpoint_url
 from mia.mcp.tools import TOOL_SCOPES
 
 MCP_PATH = "/mcp"
@@ -120,12 +121,38 @@ LIST_CACHE_HINTS: dict[CacheableMethod, CacheHint] = {
 
 
 INSTRUCTIONS_FILE = "instructions.md"
+INSTRUCTIONS_TEMPLATE = "instructions.md.j2"
+TOOLS_BY_SCOPE = "{{ tools_by_scope }}"
+"""The one placeholder of the template (P16.17): the registered tool names, one line per scope."""
+
+
+def tools_by_scope() -> str:
+    """One Markdown line per scope that has tools (``- <scope>: `tool`, ...``), in ``SCOPES`` order."""
+    lines = []
+    for scope in SCOPES:
+        names = [name for name, needed in TOOL_SCOPES.items() if needed == scope]
+        if names:
+            lines.append(f"- {scope}: " + ", ".join(f"`{name}`" for name in names))
+    return "\n".join(lines)
+
+
+def render_instructions() -> str:
+    """The server instructions rendered from ``mia/mcp/instructions.md.j2`` with the live tool names (P16.17).
+
+    ``mia dev instructions --write`` writes the result to the committed ``instructions.md`` snapshot that
+    ``instructions:lint`` reads; ``test_mcp_instructions.py`` checks that the two are equal.
+    """
+    template = files("mia.mcp").joinpath(INSTRUCTIONS_TEMPLATE).read_text(encoding="utf-8")
+    text = template.replace(TOOLS_BY_SCOPE, tools_by_scope())
+    if "{{" in text or "}}" in text:
+        raise ValueError(f"{INSTRUCTIONS_TEMPLATE}: unknown placeholder left after rendering")
+    return text
 
 
 @cache
 def load_instructions() -> str:
-    """The server instructions shipped inside the package (``mia/mcp/instructions.md``)."""
-    return files("mia.mcp").joinpath(INSTRUCTIONS_FILE).read_text(encoding="utf-8")
+    """The server instructions the agent receives: the render of the packaged template (P16.17)."""
+    return render_instructions()
 
 
 class NoTokens:

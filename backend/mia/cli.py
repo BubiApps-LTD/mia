@@ -10,7 +10,9 @@ connector from the real API with the maintainer's credential, stores nothing and
 ``connector-health`` report (JSON and Markdown) with the ``docs/deprecations.yaml`` dates
 (``mia.connectors.livecheck``). ``dev site-reference`` (P12.05) writes the generated pages of the getmia.dev
 site (data dictionary, MCP tool reference, source guides, client snippets; ``mia.sitegen``); ``--check``
-only compares and exits 1 on drift. ``demo`` (P1.13) writes the synthetic demo world into the lake
+only compares and exits 1 on drift. ``dev instructions`` (P16.17) prints the MCP server instructions rendered
+from ``mia/mcp/instructions.md.j2``; ``--write`` refreshes the committed ``instructions.md`` snapshot and
+``--check`` exits 1 when it is out of date. ``demo`` (P1.13) writes the synthetic demo world into the lake
 and the project model, plus the seeded known-truths file. ``reset-password`` (P12.16, R-22) sets a new panel
 admin password from inside the container (``docker exec -it mia mia reset-password``): it prompts twice
 without echo, applies the panel's password policy, revokes every panel session and leaves TOTP as it was.
@@ -691,7 +693,41 @@ def _parser() -> argparse.ArgumentParser:
     )
     site.add_argument("--out", help="site docs folder (default: site/src/content/docs of the source tree)")
     site.add_argument("--check", action="store_true", help="only compare; exit 1 when a page is out of date")
+    instr = dev_commands.add_parser(
+        "instructions",
+        help="render the MCP server instructions from instructions.md.j2 (prints them by default)",
+    )
+    mode = instr.add_mutually_exclusive_group()
+    mode.add_argument("--write", action="store_true", help="refresh the committed instructions.md snapshot")
+    mode.add_argument("--check", action="store_true", help="only compare; exit 1 when the snapshot is stale")
+    instr.add_argument("--out", help="snapshot file (default: mia/mcp/instructions.md of the source tree)")
     return parser
+
+
+INSTRUCTIONS_SNAPSHOT = Path(__file__).resolve().parent / "mcp" / "instructions.md"
+
+
+def _dev_instructions(args: argparse.Namespace) -> int:
+    from mia.mcp.server import render_instructions
+
+    text = render_instructions()
+    target = Path(args.out) if args.out else INSTRUCTIONS_SNAPSHOT
+    if args.check:
+        current = target.read_text(encoding="utf-8") if target.is_file() else None
+        if current != text:
+            print(
+                f"instructions: {target} is out of date; run `uv run mia dev instructions --write`",
+                file=sys.stderr,
+            )
+            return 1
+        print(f"instructions: {target} matches the render ({len(text)} characters)")
+        return 0
+    if args.write:
+        target.write_text(text, encoding="utf-8")
+        print(f"instructions: wrote {target} ({len(text)} characters)")
+        return 0
+    sys.stdout.write(text)
+    return 0
 
 
 def _dev_site_reference(args: argparse.Namespace, connectors: Sequence[ConnectorFactory]) -> int:
@@ -724,6 +760,8 @@ def main(
             return _dev_live_check(args, connectors, transport)
         if args.command == "dev" and args.dev_command == "site-reference":
             return _dev_site_reference(args, connectors)
+        if args.command == "dev" and args.dev_command == "instructions":
+            return _dev_instructions(args)
         if args.command == "init":
             return _init(args)
         if args.command == "doctor":
