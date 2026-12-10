@@ -8,6 +8,10 @@
   table) and Play rows alike; ``country_reported`` keeps the store's own code.
 - ``core.store_reviews`` and ``hist.store_reviews_versions`` keep ``territory`` as Apple reports it and gain
   ``country`` (alpha-2; NULL for Google Play and for a territory the table does not list, never guessed).
+- ``core.store_engagement_daily`` and ``hist.store_engagement_daily_versions`` keep Apple's Analytics Reports
+  ``Territory`` as reported in ``territory`` and carry ``country`` as alpha-2: a two-letter Territory that the
+  table lists stays as is, a three-letter one (should Apple write ISO alpha-3 there, unconfirmed on live
+  files) is looked up like the API territories, an unlisted code is NULL.
 - A scan of every ``country`` column of the built core and hist tables finds no value that is not two
   letters (GA4's country names in the firebase events tables are documented as names and left out).
 """
@@ -70,12 +74,22 @@ async def _pull_all(lake: Path) -> None:
     team = asc_fake.docs_sample()
     # newest first: a Kosovo storefront (Apple's XKS) and a code ISO does not list, then the docs reviews
     team.reviews[ASC_APP] = [_review(2, "XKS"), _review(1, "ZZZ"), *team.reviews[ASC_APP]]
+    # engagement: the docs instances write US and DE; one more day with three-letter and unlisted territories
+    team.analytics_instances["rep-eng-on"] = [
+        *team.analytics_instances["rep-eng-on"],
+        {"id": "inst-eng-0108", "granularity": "DAILY", "processingDate": "2026-01-08", "segments": [
+            asc_fake.tsv(asc_fake.ENGAGEMENT_COLUMNS, [
+                asc_fake.engagement_line("2026-01-07", "GBR", "Impression", "30", "25"),
+                asc_fake.engagement_line("2026-01-07", "XKS", "Impression", "12", "10"),
+                asc_fake.engagement_line("2026-01-07", "ZZZ", "Impression", "8", "8")])]},
+    ]  # fmt: skip
     key = asc_fake.docs_key()
     api = asc_fake.FakeAppStoreConnectApi(team=team, public_key=key.public_key())
     asc = AppStoreConnectConnector(asc_fake.docs_credential(key), transport=api, now=lambda: NOW)
     asc_client = make_client(asc.egress_domains, api)
     await asc.pull_price_schedules_to_lake(asc_client, writer)
     await asc.pull_reviews_to_lake(asc_client, writer, ASC_APP)
+    await asc.pull_analytics_to_lake(asc_client, writer, ASC_APP)
 
     play_key = play_fake.docs_key()
     play_api = play_fake.FakeGooglePlayApi(
@@ -129,6 +143,18 @@ async def test_core_and_hist_country_columns_are_alpha2(tmp_path: Path) -> None:
                 == expected
             ), table
 
+        # engagement: Territory as reported, country alpha-2 (two letters kept, three letters looked up)
+        expected = [
+            ("DE", "DE"), ("GBR", "GB"), ("US", "US"), ("XKS", "XK"), ("ZZZ", None),
+        ]  # fmt: skip
+        for table in ("core.store_engagement_daily", "hist.store_engagement_daily_versions"):
+            assert (
+                conn.execute(
+                    f"SELECT DISTINCT territory, country FROM {table} ORDER BY territory"  # noqa: S608 - fixed names
+                ).fetchall()
+                == expected
+            ), table
+
         # every country column of the built core and hist tables holds two-letter codes only
         columns = conn.execute(
             "SELECT schema_name || '.' || table_name FROM duckdb_columns()"
@@ -138,6 +164,8 @@ async def test_core_and_hist_country_columns_are_alpha2(tmp_path: Path) -> None:
         assert "hist.product_prices" in relations
         assert "core.store_reviews" in relations
         assert "hist.store_reviews_versions" in relations
+        assert "core.store_engagement_daily" in relations
+        assert "hist.store_engagement_daily_versions" in relations
         for relation in relations:
             bad = conn.execute(
                 f"SELECT count(*) FROM {relation} WHERE length(country) <> 2"  # noqa: S608 - catalog names

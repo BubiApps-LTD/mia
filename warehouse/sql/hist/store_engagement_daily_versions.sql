@@ -77,7 +77,7 @@ parsed AS (
         r.line_number,
         r.processing_date,
         r.privacy_note,
-        nullif(json_extract_string(r.fields_json, '$."Territory"'), '') AS country,
+        nullif(json_extract_string(r.fields_json, '$."Territory"'), '') AS territory,
         nullif(json_extract_string(r.fields_json, '$."Event"'), '') AS event,
         nullif(json_extract_string(r.fields_json, '$."Page Type"'), '') AS page_type,
         nullif(json_extract_string(r.fields_json, '$."Source Type"'), '') AS source_type,
@@ -111,7 +111,8 @@ versioned AS (
         l.app_id AS store_app_ref,
         l.source_date AS source_date,
         l.source_tz AS source_tz,
-        l.country AS country,
+        cc.alpha2 AS country,
+        l.territory AS territory,
         l.event AS event,
         l.page_type AS page_type,
         l.source_type AS source_type,
@@ -130,6 +131,9 @@ versioned AS (
         l.valid_to AS valid_to
     FROM parsed AS l
     LEFT JOIN app_projects AS p ON p.source = 'app_store_connect' AND p.app_ref = l.app_id
+    -- P15.23: country is Apple's Territory as ISO 3166-1 alpha-2 by exact lookup (V-07): a listed two-letter
+    -- code stays, a three-letter one (XKS for Kosovo included) maps to its alpha-2; an unlisted code gives NULL
+    LEFT JOIN link.country_codes AS cc ON l.territory IN (cc.alpha2, cc.alpha3)
 ),
 keyed AS (
     -- per key (the core keys): is it still in core, and when did the last version that held it there end
@@ -153,7 +157,7 @@ retracted AS (
             greatest(coalesce(k.key_left_core_at, k.pulled_at), k.pulled_at)
         ) OVER (
             PARTITION BY
-            k.source, k.account_id, k.store_app_ref, k.source_date, k.source_tz, k.country, k.event,
+            k.source, k.account_id, k.store_app_ref, k.source_date, k.source_tz, k.country, k.territory, k.event,
             k.page_type, k.source_type, k.engagement_type, k.device, k.platform_version, k.counts,
             k.unique_counts, k.line_number, k.processing_date, k.privacy_note, k.project_id
         ) END AS retracted_at
@@ -166,6 +170,7 @@ SELECT
     r.source_date AS source_date,
     r.source_tz AS source_tz,
     r.country AS country,
+    r.territory AS territory,
     r.event AS event,
     r.page_type AS page_type,
     r.source_type AS source_type,

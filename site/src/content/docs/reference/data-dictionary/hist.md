@@ -1455,6 +1455,7 @@ Every pull version of core.store_engagement_daily: the rows of every complete pu
 - unique_counts are unique devices or users within one line; they cannot be added across lines or days.
 - Each line is one combination of event, page type, source type, device, platform version and territory; filter by event before adding counts (an impression and a page view are different events).
 - Data starts when the ONGOING request starts; the one-time snapshot brings what Apple still keeps (documented from 2024-01-01, not yet measured). Days while Apple had stopped the request for inactivity can be missing.
+- country is ISO 3166-1 alpha-2 in every core and hist table; Apple's own territory code is in territory. Whether live Analytics Reports write two or three letters is unconfirmed; both map to the same alpha-2 country.
 - There is no custom product page breakdown (Apple names the page only in the Detailed report, MIA reads the Standard one) and no Product Page Optimization result; page_type 'Product page' covers the default and the custom pages together (SP-16).
 - A version with NULL valid_from never was in core.
 - The rows with valid_to = infinity are exactly core.store_engagement_daily.
@@ -1467,7 +1468,8 @@ Every pull version of core.store_engagement_daily: the rows of every complete pu
 | `store_app_ref` |  | Apple ID of the app the report belongs to. |  |
 | `source_date` |  | The report day (Apple's Date column). | source field Date |
 | `source_tz` |  | Time zone of source_date as MIA reads Apple's Date column (UTC; confirmed by the live check, SP-06). |  |
-| `country` |  | The territory as Apple reports it. | source field Territory |
+| `country` |  | ISO 3166-1 alpha-2 country of the line: Apple's Territory when it is a listed two-letter code, a three-letter code (XKS for Kosovo included) looked up in link.country_codes; NULL for a code the table does not list. | source field Territory |
+| `territory` |  | The territory exactly as Apple's report writes it. | source field Territory |
 | `event` |  | The engagement event as Apple names it (Impression, Page view, Tap...). | source field Event |
 | `page_type` |  | The App Store page type of the event. | source field Page Type |
 | `source_type` |  | How the user reached the page (App Store search, browse, web referrer...). | source field Source Type |
