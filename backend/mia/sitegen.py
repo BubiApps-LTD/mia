@@ -246,6 +246,7 @@ async def _lists() -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dic
         connections=unused,
         setup=unused,  # setup_status and setup_step are registered only with a setup service (P16.13)
         human=unused,  # human_step_link (P17.01)
+        sources=unused,  # sources_catalog (P17.02)
     )
     dump: dict[str, Any] = {"mode": "json", "by_alias": True, "exclude_none": True}
     tools = [t.model_dump(**dump) for t in await server.list_tools()]

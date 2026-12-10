@@ -5,6 +5,7 @@
 - ``GET /api/sources``: one card per shipped connector in the wizard's category order (revenue, store,
   ads, analytics, ad revenue, MMP): the step-by-step guide to the official console, the credential form
   generated from ``auth.credential_schema``, the source's constraint notice and its existing connections.
+  Built by ``mia.manage.sources.cards``, the same cards MCP's ``sources_catalog`` serves (P17.02, R-MCP).
 - ``POST /api/sources/{source}/connections``: create a connection with its credential (sealed in the
   vault, never shown again, U-08). A project-level connection names its owner project.
 - ``POST /api/sources/{source}/connect``: "Test and save" (P11.17 review): test the typed credential first
@@ -41,7 +42,7 @@ import json
 import secrets
 from collections.abc import Mapping
 from datetime import UTC, datetime
-from typing import Annotated, Literal
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, status
 from pydantic import BaseModel, ConfigDict, Field
@@ -53,7 +54,7 @@ from mia.connectors.base.card import (
     syncs_on_schedule,
 )
 from mia.connectors.base.errors import ConnectorError, TransientError
-from mia.connectors.base.spec import AuthType, Category, ConnectionLevel, ConnectorSpec
+from mia.connectors.base.spec import ConnectionLevel, ConnectorSpec
 from mia.manage.connections import (
     CALL_TIMEOUT_SECONDS,
     identity_parts,
@@ -62,6 +63,13 @@ from mia.manage.connections import (
     run_connection_test,
     status_after,
     timeout_error,
+)
+from mia.manage.sources import (
+    CARD_CATEGORIES,
+    SourceCard,
+    cards,
+    is_card,
+    panel_visible,
 )
 from mia.panel_api.auth import require_session
 from mia.panel_api.connections import (
@@ -73,8 +81,7 @@ from mia.panel_api.connections import (
     state_engine,
     vault_of,
 )
-from mia.panel_api.forms import CredentialField, credential_fields, validate_credential
-from mia.scheduler.manual import needs_sign_in
+from mia.panel_api.forms import validate_credential
 from mia.state.connections import credential_record_id, record_credential_fields
 from mia.state.identity import identity_hash, same_identity, set_identity_hash
 from mia.state.part_names import PartNameStore
@@ -89,68 +96,9 @@ from mia.vault import REDACTOR, SealedRecord, Secret
 
 __all__ = ["CARD_CATEGORIES", "router"]
 
-CARD_CATEGORIES: tuple[Category, ...] = (
-    Category.REVENUE,
-    Category.STORE,
-    Category.ADS,
-    Category.ANALYTICS,
-    Category.AD_REVENUE,
-    Category.MMP,
-)
-"""The order of wizard step 6; ``reference`` sources (ECB FX) need no card."""
-
 
 class _Body(BaseModel):
     model_config = ConfigDict(extra="forbid")
-
-
-class GuideStepInfo(_Body):
-    text: str
-    url: str | None
-    """The official console page for this step, if it has one."""
-
-
-class GuideLinkInfo(_Body):
-    title: str
-    """The link text: where the guide leads (P13.14), e.g. "Adapty docs: S3 export"."""
-    url: str
-
-
-class CardConnection(_Body):
-    """An existing connection of the source the card can reuse; never a credential (U-08)."""
-
-    connection_id: str
-    display_name: str
-    level: Literal["account", "project"]
-    owner_project_id: str | None
-    status: str
-    credential_set: bool
-    needs_sign_in: bool
-    """An OAuth-user source whose saved client still waits for the browser sign-in (P13.25)."""
-    expires_at: str | None
-    """When the saved token expires, if the source reports it (the catalog tile says "expires in N days")."""
-
-
-class SourceCard(_Body):
-    source: str
-    display_name: str
-    category: Literal["revenue", "store", "ads", "analytics", "ad_revenue", "mmp"]
-    connection_level: Literal["account", "project"]
-    verification: Literal["account", "docs"]
-    """``docs``: checked only against the official API documentation, not yet on a real account (ADR-0033)."""
-    auth_type: Literal["oauth2_user", "service_account", "api_key", "jwt_es256"]
-    notice: str | None
-    """A constraint stated before anything is entered (e.g. TikTok accepts companies only, R-03)."""
-    setup_minutes: int | None
-    """About how long getting the required fields takes (``auth.setup_minutes``); the tile says "~N min"."""
-    guide: list[GuideStepInfo]
-    guides: list[GuideLinkInfo]
-    """The official setup guides (https), each named by its destination."""
-    credential_fields: list[CredentialField]
-    connections: list[CardConnection]
-    syncs: bool
-    """``false``: MIA cannot pull this source on a schedule yet; the card says "Not syncing in this version"
-    and saving a key is refused (P14.08)."""
 
 
 class SourceConnect(_Body):
@@ -241,7 +189,7 @@ def _card_connector(request: Request, source: str) -> CardConnector:
 
 
 def _is_card(spec: ConnectorSpec) -> bool:
-    return spec.category in CARD_CATEGORIES and spec.auth.type is not AuthType.NONE
+    return is_card(spec)
 
 
 def _check_syncs(connector: CardConnector) -> None:
@@ -347,53 +295,12 @@ async def list_source_cards(
     request: Request, project_id: Annotated[str | None, Query(max_length=64)] = None
 ) -> list[SourceCard]:
     """One card per shipped connector in category order; ``project_id`` limits project-level connections."""
-    store = ProjectStore(state_engine(request))
-    snapshot = store.snapshot()
-    if project_id is not None and snapshot.project(project_id) is None:
+    if project_id is not None and ProjectStore(state_engine(request)).snapshot().project(project_id) is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"project {project_id} does not exist")
-    vault = vault_of(request)
-    shipped = [c for c in source_connectors(request).values() if _is_card(c.spec)]
-    shipped.sort(
-        key=lambda c: (CARD_CATEGORIES.index(c.spec.category), c.spec.display_name.lower(), c.spec.id)
+    # the same cards as MCP's sources_catalog (P17.02, mia.manage.sources)
+    return cards(
+        state_engine(request), vault_of(request), source_connectors(request), panel_visible(project_id)
     )
-    cards = []
-    for connector in shipped:
-        spec = connector.spec
-        connections = [
-            CardConnection(
-                connection_id=c.connection_id,
-                display_name=c.display_name,
-                level=c.level,  # type: ignore[arg-type]  # the store admits only LEVELS
-                owner_project_id=c.owner_project_id,
-                status=c.status,
-                credential_set=vault.exists(credential_record_id(c.connection_id)),
-                needs_sign_in=needs_sign_in(vault, spec, c.connection_id),
-                expires_at=(
-                    c.expires_at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ") if c.expires_at else None
-                ),
-            )
-            for c in snapshot.connections
-            if c.source == spec.id
-            and (c.level == "account" or project_id is None or c.owner_project_id == project_id)
-        ]
-        cards.append(
-            SourceCard(
-                source=spec.id,
-                display_name=spec.display_name,
-                category=spec.category.value,  # type: ignore[arg-type]  # filtered by _is_card
-                connection_level=spec.connection_level.value,
-                verification=spec.verification.value,
-                auth_type=spec.auth.type.value,  # type: ignore[arg-type]  # NONE is filtered out
-                notice=spec.auth.notice,
-                setup_minutes=spec.auth.setup_minutes,
-                guide=[GuideStepInfo(text=s.text, url=s.url) for s in spec.auth.steps],
-                guides=[GuideLinkInfo(title=g.title, url=g.url) for g in spec.auth.guides],
-                credential_fields=credential_fields(spec),
-                connections=connections,
-                syncs=syncs_on_schedule(connector),
-            )
-        )
-    return cards
 
 
 @router.post(

@@ -369,7 +369,8 @@ def setup_markdown(status: SetupStatusResult | None, why_not: str | None = None)
         "",
         "## Connect the sources",
         "",
-        "- Read `mia://guide/source/<source_id>` for the source; `mia://guide/tools` lists every tool.",
+        "- `sources_catalog` lists the sources, what each needs and the existing connections; read "
+        "`mia://guide/source/<source_id>` for the source; `mia://guide/tools` lists every tool.",
         "- The human adds the connection on the project's sources page in MIA's panel.",
         f"- `{CREDENTIAL_TOOL}` (scope `secrets`) sends the human to MIA's single-use page to type the key; "
         "the key never passes through you (U-08).",

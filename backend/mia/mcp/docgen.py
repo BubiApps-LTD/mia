@@ -80,6 +80,7 @@ async def _list() -> list[Tool]:
         connections=unused,
         setup=unused,
         human=unused,  # human_step_link (P17.01)
+        sources=unused,  # sources_catalog (P17.02)
     )
     return list(await server.list_tools())
 

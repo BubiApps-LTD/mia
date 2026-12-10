@@ -47,6 +47,7 @@ from mia.mcp.reader import ReadService, generation_path
 from mia.mcp.repo_tools import RepoToolService
 from mia.mcp.server import MCP_PATH, apply_public_url, build_server, mount_app
 from mia.mcp.setup_tools import SetupToolService
+from mia.mcp.source_tools import SourceToolService
 from mia.mcp.sync_tool import SyncRequestService
 from mia.mcp.tokens import StateTokenVerifier
 from mia.oauth.registry import client_lookup
@@ -437,6 +438,13 @@ def create_app(
         # P17.01: the panel page of a human-only step; performs nothing
         human=HumanStepService(
             lambda: app_state.get("engine"),
+            clock=lambda: clock() if callable(clock := _app_attr("clock")) else datetime.now(UTC),
+        ),
+        # P17.02: the panel's source cards, through the same mia.manage.sources.cards
+        sources=SourceToolService(
+            lambda: app_state.get("engine"),
+            vault=sync_vault,
+            connectors=lambda: card_connectors(_app_attr("source_connectors")),
             clock=lambda: clock() if callable(clock := _app_attr("clock")) else datetime.now(UTC),
         ),
         # P16.09: requestState is sealed under a key derived from the master key, so it survives a restart
