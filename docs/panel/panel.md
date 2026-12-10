@@ -1,6 +1,6 @@
 # Panel
 
-> Last updated: 2026-12-09 — P15.06 · Source: blueprint §14.1, §14.2, §14.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-12-10 — P16.06; 2026-12-09 — P15.06 · Source: blueprint §14.1, §14.2, §14.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Principles
 
@@ -235,7 +235,7 @@ P2.12; code in `backend/mia/panel_api/agents.py` and `panel/src/mcp/`; every rou
 | Endpoint | Behaviour |
 |---|---|
 | `GET /api/mcp` | The MCP endpoint (`<public URL>/mcp` or the loopback URL), every token (ID, name, scopes, projects or all, table allowlist, user-level tables switch, created/revoked, active) and the projects a token can be limited to; never a token or its hash (U-08) |
-| `POST /api/mcp/tokens` | `name` (1-80), `scopes` (non-empty subset of `read`/`sync`/`propose`, default `read`; the form labels them "Read data", "Request syncs", "Suggest ad changes"), `projects` (`null` = all, else a non-empty list of existing projects), optional `tables` and `user_level_tables`; 201 with the token, the endpoint and the client snippets **once** (`no-store`); a refused request is a 422 that names the problem |
+| `POST /api/mcp/tokens` | `name` (1-80), `scopes` (non-empty subset of `read`/`sync`/`propose`/`configure`/`secrets`/`admin`, default `read`; the form shows one checkbox each with a plain line, and the token list names them "Read data", "Request syncs", "Suggest ad changes", "Change setup", "Key entry pages", "Administer"; P16.06), `projects` (`null` = all, else a non-empty list of existing projects), optional `tables` and `user_level_tables`; 201 with the token, the endpoint and the client snippets **once** (`no-store`); a refused request is a 422 that names the problem |
 | `POST /api/mcp/tokens/{token_id}/revoke` | Revokes (idempotent, 404 unknown) and answers the tab; the next `/mcp` request with the token gets 401 |
 | `GET /api/mcp/bundle` | P13.21: the Claude Desktop extension `mia.mcpb` (`application/zip`, attachment), the same bytes as `mia mcp-bundle` (`mia.mcp.mcpb.build_mcpb`); no token or user data inside |
 | `GET /api/mcp/calls` | `limit` (1-500, default 50) and optional `token_id`: the audited tool calls newest first with the token's name, arguments summary, duration, rows and error |

@@ -387,8 +387,7 @@ class ActionToolService:
 
     @staticmethod
     def _proposer(caller: Caller, scope: str) -> Proposer:
-        if scope not in caller.scopes:
-            raise ReadError(f"this token has no {scope} scope")
+        caller.require(scope)
         return Proposer(caller.token_id, caller.projects)
 
     @staticmethod

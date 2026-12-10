@@ -210,7 +210,8 @@ def test_protected_resource_metadata_rfc9728(client: TestClient) -> None:
     body = response.json()
     assert body["resource"] == RESOURCE
     assert body["authorization_servers"] == [ISSUER]
-    assert body["scopes_supported"] == ["read", "sync", "propose"]  # sync: ADR-0039 (P11.58)
+    # ADR-0039 (sync), ADR-0045 (configure, secrets, admin; P16.06)
+    assert body["scopes_supported"] == ["read", "sync", "propose", "configure", "secrets", "admin"]
     assert body["bearer_methods_supported"] == ["header"]
     assert (
         client.get("/.well-known/oauth-protected-resource").status_code == 404
@@ -227,7 +228,7 @@ def test_authorization_server_metadata_rfc8414(client: TestClient) -> None:
     assert body["authorization_response_iss_parameter_supported"] is True
     assert set(body["grant_types_supported"]) == {"authorization_code", "refresh_token"}
     assert "none" in body["token_endpoint_auth_methods_supported"]
-    assert body["scopes_supported"] == ["read", "sync", "propose"]
+    assert body["scopes_supported"] == ["read", "sync", "propose", "configure", "secrets", "admin"]  # P16.06
 
 
 def test_mcp_401_names_the_resource_metadata(client: TestClient) -> None:
@@ -355,7 +356,7 @@ def test_untrusted_client_or_redirect_is_never_redirected(
         ({"code_challenge": None}, "invalid_request"),
         ({"code_challenge_method": "plain"}, "invalid_request"),
         ({"code_challenge_method": None}, "invalid_request"),
-        ({"scope": "read admin"}, "invalid_scope"),
+        ({"scope": "read approve"}, "invalid_scope"),  # admin is a scope since P16.06; approve never
         ({"resource": "https://other.example.test/mcp"}, "invalid_target"),
         ({"resource": f"{ISSUER}/api"}, "invalid_target"),
     ],
@@ -889,7 +890,7 @@ def test_dcr_is_off_by_default_and_opt_in(registry_client: TestClient, data_dir:
         ),
         ({"redirect_uris": [REDIRECT], "grant_types": ["client_credentials"]}, "invalid_client_metadata"),
         ({"redirect_uris": [REDIRECT], "response_types": ["token"]}, "invalid_client_metadata"),
-        ({"redirect_uris": [REDIRECT], "scope": "admin"}, "invalid_client_metadata"),
+        ({"redirect_uris": [REDIRECT], "scope": "approve"}, "invalid_client_metadata"),  # never a scope
     ):
         refused = registry_client.post(REGISTER_PATH, json=bad)
         assert refused.status_code == 400, bad

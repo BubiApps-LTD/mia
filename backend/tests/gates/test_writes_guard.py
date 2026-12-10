@@ -8,7 +8,8 @@ Two checks, each proven to turn red on a planted violation:
    import ``mia.actions.executor``, and ``mia.mcp`` may not reach the approval service or the executor.
    The real tree is checked by ``lint-imports``; here the same contracts run against a throwaway package
    tree that contains a forbidden import, and must fail.
-2. The MCP tool list contains no approve/execute tool.
+2. The MCP tool list contains no approve/execute tool, and no MCP or OAuth scope is named with an
+   approve/execute word (P16.06, ADR-0045: there is never an ``approve`` scope).
 3. Inside ``mia.actions.approval`` the executor is used only by ``ApprovalService.execute`` (P9.03), which
    runs after the signed, single-use approval was verified and consumed.
 4. D-13 (P9.05): the write credential record is named only where it belongs: stored by the panel's
@@ -25,7 +26,10 @@ from pathlib import Path
 
 import pytest
 
+from mia.mcp.reader import SCOPE_IMPLIED_BY
+from mia.mcp.tokens import SCOPES as TOKEN_SCOPES
 from mia.mcp.tools import forbidden_tool_names, tool_names
+from mia.oauth.store import SCOPES as OAUTH_SCOPES
 
 BACKEND = Path(__file__).resolve().parents[2]
 WRITES_CONTRACTS = ("writes-executor-only-from-approval", "writes-mcp-no-approval")
@@ -104,6 +108,14 @@ def test_contracts_fail_on_a_planted_import(tmp_path: Path, module: str, source:
 
 def test_mcp_tool_list_has_no_approve_or_execute_tool() -> None:
     assert forbidden_tool_names(tool_names()) == []
+
+
+def test_no_scope_is_named_for_approval_or_execution() -> None:
+    """P16.06: a scope named with a ``FORBIDDEN_WORDS`` token would be an approval channel over MCP (U-02)."""
+    implied = [s for wider in SCOPE_IMPLIED_BY.values() for s in wider]
+    scopes = [*TOKEN_SCOPES, *OAUTH_SCOPES, *SCOPE_IMPLIED_BY, *implied]
+    assert forbidden_tool_names(scopes) == []
+    assert forbidden_tool_names([*scopes, "approve"]) == ["approve"]  # the check sees a planted scope
 
 
 @pytest.mark.parametrize(

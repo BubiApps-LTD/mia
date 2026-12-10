@@ -365,7 +365,7 @@ mcp_tokens = Table(
     Column("token_id", Text, primary_key=True),
     Column("name", Text, nullable=False),
     Column("token_hash", Text, nullable=False),  # hex SHA-256 of the token
-    Column("scopes", Text, nullable=False),  # JSON list, subset of read/propose
+    Column("scopes", Text, nullable=False),  # JSON list, subset of mia.mcp.tokens.SCOPES
     Column("all_projects", Integer, nullable=False),  # 1 = all projects (portfolio included), 0 = restricted
     Column("created_at", Text, nullable=False),  # ISO 8601 UTC
     Column("revoked_at", Text),  # ISO 8601 UTC; set once, a revoked token never authenticates again
@@ -693,7 +693,7 @@ oauth_grants = Table(
     metadata,
     Column("grant_id", Text, primary_key=True),
     Column("client_id", Text, nullable=False),
-    Column("scopes", Text, nullable=False),  # JSON list, subset of read/propose
+    Column("scopes", Text, nullable=False),  # JSON list, subset of mia.mcp.tokens.SCOPES
     Column("resource", Text, nullable=False),  # RFC 8707 resource the tokens are bound to
     Column("created_at", Text, nullable=False),  # ISO 8601 UTC
     Column("revoked_at", Text),  # ISO 8601 UTC; a revoked grant's tokens never authenticate again

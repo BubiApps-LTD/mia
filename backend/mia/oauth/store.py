@@ -38,7 +38,7 @@ __all__ = [
     "pkce_matches",
 ]
 
-SCOPES: Final = ("read", "sync", "propose")
+SCOPES: Final = ("read", "sync", "propose", "configure", "secrets", "admin")
 DEFAULT_SCOPES: Final = ("read",)
 CODE_PREFIX: Final = "mia_ac_"
 ACCESS_PREFIX: Final = "mia_at_"

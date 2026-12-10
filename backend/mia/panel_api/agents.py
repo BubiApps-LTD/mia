@@ -4,9 +4,9 @@
 
 - ``GET /api/mcp``: the MCP endpoint (public URL or loopback), every token (active and revoked) and the
   projects a token can be restricted to. Never a token or its hash (U-08).
-- ``POST /api/mcp/tokens``: create a token (name, scopes ``read``/``sync``/``propose``, all or selected
-  projects, optional table allowlist and the user-level tables switch). The answer carries the token and the
-  client snippets **once** (``Cache-Control: no-store``); only the SHA-256 is stored
+- ``POST /api/mcp/tokens``: create a token (name, any non-empty subset of ``mia.mcp.tokens.SCOPES``, all or
+  selected projects, optional table allowlist and the user-level tables switch). The answer carries the token
+  and the client snippets **once** (``Cache-Control: no-store``); only the SHA-256 is stored
   (``mia.mcp.tokens.TokenStore``). The setup wizard's step 8 uses this same route.
 - ``POST /api/mcp/tokens/{token_id}/revoke``: revoke; it takes effect on the next MCP request.
 - ``GET /api/mcp/bundle``: the Claude Desktop extension ``mia.mcpb``, the same bytes ``mia mcp-bundle``
@@ -36,7 +36,7 @@ __all__ = ["BUNDLE_FILE_NAME", "router"]
 
 BUNDLE_FILE_NAME = "mia.mcpb"
 
-Scope = Literal["read", "sync", "propose"]
+Scope = Literal["read", "sync", "propose", "configure", "secrets", "admin"]
 
 
 def _read_only() -> list[Scope]:
@@ -77,7 +77,7 @@ class McpTab(_Body):
 
 class McpTokenRequest(_Body):
     name: str = Field(min_length=1, max_length=80)
-    scopes: list[Scope] = Field(default_factory=_read_only, min_length=1, max_length=3)
+    scopes: list[Scope] = Field(default_factory=_read_only, min_length=1, max_length=6)
     projects: list[str] | None = Field(default=None, max_length=500)
     """``None``: all projects; else a non-empty list of project IDs."""
     tables: list[str] | None = Field(default=None, max_length=500)

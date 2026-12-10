@@ -707,6 +707,9 @@ export interface paths {
         /**
          * Test Connection
          * @description Prove the saved credential with the connector's smallest call; a failure says why and where to fix.
+         *
+         *     The steps live in ``mia.manage.connections.run_connection_test``, which MCP ``connection_test`` runs too
+         *     (P16.04, R-MCP).
          */
         post: operations["testConnection"];
         delete?: never;
@@ -2882,7 +2885,7 @@ export interface components {
             /** Revoked At */
             revoked_at: string | null;
             /** Scopes */
-            scopes: ("read" | "sync" | "propose")[];
+            scopes: ("read" | "sync" | "propose" | "configure" | "secrets" | "admin")[];
             /** Tables */
             tables: string[] | null;
             /** Token Id */
@@ -2897,7 +2900,7 @@ export interface components {
             /** Projects */
             projects?: string[] | null;
             /** Scopes */
-            scopes?: ("read" | "sync" | "propose")[];
+            scopes?: ("read" | "sync" | "propose" | "configure" | "secrets" | "admin")[];
             /** Tables */
             tables?: string[] | null;
             /**

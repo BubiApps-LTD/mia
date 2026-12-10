@@ -68,9 +68,7 @@ from mia.vault import Vault
 
 TOOL: Final = "sync_request"
 SYNC_SCOPE: Final = "sync"
-PROPOSE_SCOPE: Final = "propose"
-SYNC_SCOPES: Final = frozenset({SYNC_SCOPE, PROPOSE_SCOPE})
-"""Scopes that allow ``sync_request``: ``sync`` alone, or ``propose``, which implies it (ADR-0039)."""
+"""The scope ``sync_request`` needs; ``propose`` implies it (ADR-0039, ``Caller.require``)."""
 SYNC_HINTS: Final = ToolAnnotations(
     read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=True
 )
@@ -286,8 +284,7 @@ class SyncRequestService:
         self._hourly_jobs: dict[str, dict[int, datetime]] = {}
 
     def _project(self, caller: Caller, project: str) -> tuple[str, ProjectSnapshot]:
-        if not SYNC_SCOPES & set(caller.scopes):
-            raise ReadError("this token has no sync scope; sync_request needs sync (or propose)")
+        caller.require(SYNC_SCOPE, tool="sync_request")
         if not isinstance(project, str) or not project.strip():
             raise ReadError("project is required: a project ID (see project_resolve)")
         if project == PORTFOLIO:

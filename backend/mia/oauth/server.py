@@ -145,6 +145,17 @@ def prm_metadata(iss: str) -> dict[str, Any]:
     }
 
 
+SCOPE_LINES: Final = {
+    "read": "read your data: browse tables and run queries",
+    "sync": "request syncs and test connections; never changes anything at a source",
+    "propose": "suggest ad changes (each waits for your approval in the panel) and request syncs",
+    "configure": "change MIA's setup: projects, apps, bindings and streams; never keys or tokens",
+    "secrets": "send you MIA pages where you type a source key; it never sees the key",
+    "admin": "manage agent tokens, OAuth clients, backups and retention",
+}
+"""One plain line per scope on the consent page (ADR-0045); a key for every scope in ``SCOPES``."""
+
+
 @router.get(AS_METADATA_PATH)
 async def authorization_server_metadata(request: Request) -> Response:
     iss = _issuer_or_404(request)
@@ -293,7 +304,10 @@ def _consent(
         if checked.client.kind == METADATA_DOCUMENT
         else ""
     )
-    scopes = ", ".join(checked.scopes)
+    scopes = "".join(
+        f"<li><strong>{html.escape(scope)}</strong>: {html.escape(SCOPE_LINES[scope])}</li>"
+        for scope in checked.scopes
+    )
     totp = (
         '<label for="totp_code">Authenticator code</label>'
         '<input id="totp_code" name="totp_code" inputmode="numeric" autocomplete="one-time-code" '
@@ -303,8 +317,8 @@ def _consent(
     )
     problem = f'<p class="error">{html.escape(error)}</p>' if error else ""
     body = (
-        f"<p><strong>{html.escape(checked.client.name)}</strong>{origin} asks to use MIA with the scopes "
-        f"<strong>{html.escape(scopes)}</strong>. After you allow it, you are sent back to "
+        f"<p><strong>{html.escape(checked.client.name)}</strong>{origin} asks to use MIA with these "
+        f"scopes:</p><ul>{scopes}</ul><p>After you allow it, you are sent back to "
         f"<strong>{html.escape(host)}</strong>.</p>"
         "<p>Enter the panel password to allow it.</p>"
         f'{problem}<form method="post" action="{AUTHORIZE_PATH}">{hidden}'

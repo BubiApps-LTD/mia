@@ -338,7 +338,8 @@ async def test_remote_client_flow_and_read_only_tokens_never_reach_write_tools(
     assert storage.client.client_id == AGENT_ID
     assert storage.tokens is not None
     assert storage.tokens.access_token.startswith(ACCESS_PREFIX)
-    assert storage.tokens.scope == "read sync propose"
+    # the SDK asks for every scope the metadata lists (P16.06: six); consent grants what was asked
+    assert storage.tokens.scope == "read sync propose configure secrets admin"
     assert storage.tokens.refresh_token
 
     async with owner.web() as web:

@@ -91,7 +91,7 @@ from mia.mcp.status import (
     stream_health,
     writers_of,
 )
-from mia.mcp.tokens import MiaAccessToken
+from mia.mcp.tokens import SCOPES, MiaAccessToken
 from mia.mcp.untrusted import escape, field_mark, scrub_foreign_parts
 from mia.scheduler.model import RATE_LIMITED
 from mia.state.builtin import is_builtin
@@ -114,6 +114,10 @@ from mia.warehouse.raw_current import (
 )
 
 READ_SCOPE: Final = "read"
+SCOPE_IMPLIED_BY: Final = {"sync": ("propose",)}
+"""The one scope implication (ADR-0039): ``propose`` also allows what ``sync`` allows. The scopes
+``configure``, ``secrets`` and ``admin`` (ADR-0045) imply nothing and are implied by nothing; there is never
+an ``approve`` scope (U-02)."""
 PORTFOLIO: Final = "portfolio"
 AUTH_ERROR: Final = "auth_error"  # a connection whose credential the source rejected (J-09)
 NOT_SCHEDULED: Final = "not_scheduled"
@@ -255,9 +259,26 @@ class Caller:
         # restriction we can trust: fail closed with no project, no portfolio and no table (U-09).
         return cls(token.client_id or "", tuple(token.scopes), (), (), False)
 
+    def has(self, scope: str) -> bool:
+        """Whether the token holds ``scope`` itself or a scope that implies it (``SCOPE_IMPLIED_BY``)."""
+        if scope not in SCOPES:
+            raise ValueError(f"unknown scope: {scope}")
+        return scope in self.scopes or any(s in self.scopes for s in SCOPE_IMPLIED_BY.get(scope, ()))
+
+    def require(self, scope: str, *, tool: str | None = None) -> None:
+        """The one scope check every tool runs (P16.06); the message names the missing scope.
+
+        ``tool`` adds what the tool needs (``…; sync_request needs sync (or propose)``)."""
+        if self.has(scope):
+            return
+        message = f"this token has no {scope} scope"
+        if tool is not None:
+            wider = " or ".join(SCOPE_IMPLIED_BY.get(scope, ()))
+            message += f"; {tool} needs {scope}" + (f" (or {wider})" if wider else "")
+        raise ReadError(message)
+
     def require_read(self) -> None:
-        if READ_SCOPE not in self.scopes:
-            raise ReadError("this token has no read scope")
+        self.require(READ_SCOPE)
 
     def may_read(self, project_id: str) -> bool:
         return self.projects is None or project_id in self.projects

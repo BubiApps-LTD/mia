@@ -1,6 +1,6 @@
 # ADR-0045: A fresh install is bootstrapped through a one-time setup token, and MCP gains `configure`, `secrets` and `admin` scopes
 
-> Last updated: 2026-12-09 — P16 plan (review r1) · Status: Proposed · Touches S-03, U-08, U-09, S-08/S-10 ([invariants](../invariants.md)); amends the scope set of [ADR-0018](0018-mcp-auth-bearer-then-oauth.md) and [ADR-0039](0039-mcp-sync-scope.md); keeps [ADR-0013](0013-separate-read-write-credentials.md) (D-13), [ADR-0034](0034-master-key-backup-confirm-to-close.md) and [ADR-0006](0006-single-user.md)
+> Last updated: 2026-12-10 — P16.06 (scopes built); 2026-12-09 — P16 plan (review r1) · Status: Proposed · Touches S-03, U-08, U-09, S-08/S-10 ([invariants](../invariants.md)); amends the scope set of [ADR-0018](0018-mcp-auth-bearer-then-oauth.md) and [ADR-0039](0039-mcp-sync-scope.md); keeps [ADR-0013](0013-separate-read-write-credentials.md) (D-13), [ADR-0034](0034-master-key-backup-confirm-to-close.md) and [ADR-0006](0006-single-user.md)
 
 ## Context
 An agent-first setup (P16–P17 parity, [task specs](../../product/mcp-panel-parity-tasks.md)) needs MCP access before any MCP token exists, and tools that change MIA's configuration. Today:
@@ -41,6 +41,7 @@ An agent-first setup (P16–P17 parity, [task specs](../../product/mcp-panel-par
 - The OAuth consent page gains a scope and project display.
 
 ## Enforcement
+Built (P16.06): the six scopes in `mia.mcp.tokens.SCOPES` and `mia.oauth.store.SCOPES`, one check `Caller.require` with only `propose ⇒ sync`, OAuth metadata and the consent page list them (`backend/tests/unit/test_mcp_scopes.py`), and `writes:guard` refuses a scope named with an approve/execute word.
 Planned: `oauth:test` (metadata lists the new scopes; default request stays `read`; insufficient_scope 403 with the full scope list), `mcp:conformance` (scope matrix: each scope reaches only its tools; a bootstrap token reaches only setup tools and dies after setup; no tool result contains a token or secret), `secrets:test` (token create returns a link, not a token), `isolation:test` (new tools refuse other projects), `panel:security` (`/api/auth/setup` no longer first-come), `writes:guard` (no scope reaches approval).
 
 ## Owner decision needed (KR)

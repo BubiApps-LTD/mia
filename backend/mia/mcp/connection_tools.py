@@ -8,7 +8,7 @@ saved credential with the connector's smallest call and, on a pass, makes an ``a
 ``active`` again and plans its first sync. So one stray 401 that left a connection on ``auth_error`` can be
 cleared from chat, without opening the panel.
 
-- **Scope:** ``sync``, or ``propose``, which implies it (ADR-0039, ADR-0047; ``SYNC_SCOPES``).
+- **Scope:** ``sync``, or ``propose``, which implies it (ADR-0039, ADR-0047; ``Caller.require``).
 - **U-09:** the connection must be bound to the project or owned by it, otherwise "not found"; never
   ``portfolio``. A shared account-level connection is tested as a whole, like in the panel.
 - **U-08/S-01:** the credential is read from the vault inside MIA and never leaves it; no argument carries a
@@ -33,7 +33,7 @@ from mia.connectors.stale_auth import AuthRecovery
 from mia.manage.connections import load_credential, run_connection_test
 from mia.mcp.read_tools import Project, UntrustedFields
 from mia.mcp.reader import PORTFOLIO, Caller, ReadError
-from mia.mcp.sync_tool import SYNC_SCOPES
+from mia.mcp.sync_tool import SYNC_SCOPE
 from mia.mcp.untrusted import escape, field_mark, scrub_foreign_parts
 from mia.state.part_names import PartNameStore
 from mia.state.projects import Connection, ProjectSnapshot, ProjectStore
@@ -97,8 +97,7 @@ class ConnectionToolService:
     def _connection(
         self, caller: Caller, project: str, connection: str
     ) -> tuple[Engine, Connection, ProjectSnapshot]:
-        if not SYNC_SCOPES & set(caller.scopes):
-            raise ReadError("this token has no sync scope; connection_test needs sync (or propose)")
+        caller.require(SYNC_SCOPE, tool="connection_test")
         if not isinstance(project, str) or not project.strip():
             raise ReadError("project is required: a project ID (see project_resolve)")
         if project == PORTFOLIO:
