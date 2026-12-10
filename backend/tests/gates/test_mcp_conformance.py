@@ -135,8 +135,9 @@ HISTORY_RETRY_TOOLS = ("stream_history_retry",)
 # P17.07: discovery calls the source like connection_test (SYNC_HINTS); bindings_set marks parts inside MIA
 DISCOVER_TOOLS = ("connection_discover",)
 BINDING_TOOLS = ("bindings_set",)
-# P17.09: disconnect and "Disable writes" delete saved keys (destructive) idempotently and reach no source
-REDUCE_TOOLS = ("connection_disconnect", "connection_writes_disable")
+# P17.09: disconnect and "Disable writes" delete saved keys (destructive) idempotently and reach no source;
+# P17.12: project_delete removes the project's rows (raw lake stays) after a typed-name confirm, the same way
+REDUCE_TOOLS = ("connection_disconnect", "connection_writes_disable", "project_delete")
 REDUCE_HINTS = {
     "readOnlyHint": False,
     "destructiveHint": True,

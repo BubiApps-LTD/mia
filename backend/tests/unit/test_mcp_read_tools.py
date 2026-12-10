@@ -175,6 +175,7 @@ async def test_the_ten_read_tools_are_listed_with_schemas_and_read_only_hints(si
             "connection_writes_disable",
             "project_create",
             "project_update",
+            "project_delete",
         ]
     )
     assert forbidden_tool_names(names) == []
@@ -200,10 +201,11 @@ async def test_the_ten_read_tools_are_listed_with_schemas_and_read_only_hints(si
             "connection_writes_disable",
             "project_create",
             "project_update",
+            "project_delete",
         )
         assert t.annotations.read_only_hint is (not writes_state), t.name
-        # P17.09: disconnect and "Disable writes" delete saved keys
-        destructive = t.name in ("connection_disconnect", "connection_writes_disable")
+        # P17.09: disconnect and "Disable writes" delete saved keys; P17.12: project_delete
+        destructive = t.name in ("connection_disconnect", "connection_writes_disable", "project_delete")
         assert t.annotations.destructive_hint is destructive, t.name
         assert t.description, t.name
         if t.name in (
@@ -222,6 +224,7 @@ async def test_the_ten_read_tools_are_listed_with_schemas_and_read_only_hints(si
             "bindings_set",
             "connection_disconnect",
             "connection_writes_disable",
+            "project_delete",
         ):
             assert "project" in t.input_schema.get("required", []), t.name
     schema = next(t for t in tools if t.name == "sql_query").output_schema

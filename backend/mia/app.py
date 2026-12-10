@@ -37,6 +37,7 @@ from mia.connectors.stale_auth import AuthRecovery, RecheckBackoff, recheck_auth
 from mia.datadir import ensure_layout, service_lock
 from mia.lake.maintenance import close_windows, maintenance_handler
 from mia.manage.connections import card_connectors
+from mia.manage.projects import refresh_after_delete
 from mia.manage.publish import published_of
 from mia.manage.setup import DemoLoader
 from mia.mcp.action_tools import ActionToolService
@@ -410,6 +411,18 @@ def create_app(
             return dict(configured)
         return {cid: c.spec for cid, c in card_connectors(_app_attr("source_connectors")).items()}
 
+    def _publish_after_delete(engine: Engine) -> None:
+        """The panel's background publish after a project deletion, in a worker thread (P17.12)."""
+        data = _app_attr("data_dir")
+        if not isinstance(data, Path):
+            return
+        threading.Thread(
+            target=refresh_after_delete,
+            args=(data, engine, _app_attr("publisher")),
+            name="mia-publish-after-delete",
+            daemon=True,
+        ).start()
+
     # P11.47: sync_status names the streams that never sync (binding wait, no-op stream) from these
     reader.configure_sources(sync_specs, pull_connectors)
     mcp_server = build_server(
@@ -463,6 +476,9 @@ def create_app(
         projects=ProjectToolService(
             lambda: app_state.get("engine"),
             clock=lambda: clock() if callable(clock := _app_attr("clock")) else datetime.now(UTC),
+            # P17.12: project_delete reads the same accounts and publishes without the project like the panel
+            named_accounts=lambda: _app_attr("named_lake_accounts"),
+            after_delete=lambda engine: _publish_after_delete(engine),
         ),
         # P16.09: requestState is sealed under a key derived from the master key, so it survives a restart
         state_key=lambda: loaded.key.material() if (loaded := _app_attr("master_key")) is not None else None,

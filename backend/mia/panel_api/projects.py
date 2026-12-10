@@ -42,7 +42,6 @@ from mia.manage import bindings as shared_bindings
 from mia.manage import projects as shared_projects
 from mia.panel_api.auth import require_session
 from mia.panel_api.publish import WarehousePublish, published_view, warehouse_publish
-from mia.state.project_deletion import delete_project as delete_project_rows
 from mia.state.projects import (
     App,
     CvEntry,
@@ -54,7 +53,6 @@ from mia.state.projects import (
     ProjectSnapshot,
     ProjectStore,
 )
-from mia.warehouse.publisher import Publisher
 
 __all__ = ["router"]
 
@@ -380,20 +378,8 @@ async def update_project(project_id: str, body: ProjectUpdate, request: Request)
     return _detail(store, project_id, request)
 
 
-def _refresh_after_delete(folder: Path, engine: Engine, publisher: Publisher | None = None) -> None:
-    """Publish a generation without the deleted project (the writer process, T-01) through the writer's
-    publisher (P11.33). The publish is owed until it succeeds: a failure leaves the lake dirty and the
-    publisher's loop publishes it, so the deletion never stays in the served generation (U-09)."""
-    from mia.datadir import WAREHOUSE_FILE
-    from mia.mcp.ga4_tool import refresh_warehouse
-
-    if not (folder / WAREHOUSE_FILE).exists():
-        return  # nothing is published yet, so nothing serves the project's data
-    path = publisher or Publisher(lambda e: refresh_warehouse(folder, e), folder / "lake")
-    try:
-        path.publish(engine)
-    except Exception:
-        log.exception("the warehouse run after a project deletion failed; the publisher retries it")
+_refresh_after_delete = shared_projects.refresh_after_delete
+"""The publish after a deletion, shared with MCP ``project_delete`` (P17.12)."""
 
 
 @router.delete("/{project_id}", operation_id="deleteProject")
@@ -408,7 +394,8 @@ async def delete_project(project_id: str, request: Request, background: Backgrou
     try:
         # the accounts the project's connections' credentials name, read before the credentials go
         named = getattr(request.app.state, "named_lake_accounts", None)
-        deleted = delete_project_rows(store.engine, project_id, named_accounts=named)
+        # the same steps as MCP project_delete (P17.12, R-MCP)
+        deleted = shared_projects.delete_project(store.engine, project_id, named_accounts=named)
     except ProjectModelError as exc:
         raise _refused(exc) from None
     folder = getattr(request.app.state, "data_dir", None)

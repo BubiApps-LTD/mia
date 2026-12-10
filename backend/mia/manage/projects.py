@@ -9,17 +9,29 @@ aliases, a description up to ``DESCRIPTION_MAX``, an ISO 4217 currency hint) and
 with the text both surfaces show. ``update_project`` changes only the fields named in ``sent``; ``None`` for
 the description or the currency hint clears it, as does a blank description.
 
+``delete_project`` is the body of ``DELETE /api/projects/{id}`` (``deleteProject``, P12.17), shared with the
+MCP tool ``project_delete`` (P17.12): ``mia.state.project_deletion`` removes the project and every row of it,
+raw lake files stay (U-04). ``refresh_after_delete`` then publishes a generation without the project; both
+surfaces run it in the background after the delete.
+
 ``project_bindings`` and ``usable_connections`` are the Overview's bindings (with selector, method and the
 name the source reported at the last discovery) and the connections the project may use (account-level ones
 and its own project-level ones, never a credential, U-08); ``GET /api/projects/{id}`` and MCP
 ``project_overview`` both read them. Names are typed by people or reported by sources: untrusted (S-08).
 """
 
+import logging
 from collections.abc import Collection, Iterable
 from dataclasses import dataclass
+from pathlib import Path
+
+from sqlalchemy import Engine
 
 from mia.state.part_names import PartNameStore
+from mia.state.project_deletion import DeletedProject, NamedAccounts
+from mia.state.project_deletion import delete_project as delete_project_rows
 from mia.state.projects import ProjectModelError, ProjectSnapshot, ProjectStore
+from mia.warehouse.publisher import Publisher
 
 __all__ = [
     "ALIASES_MAX",
@@ -28,7 +40,9 @@ __all__ = [
     "BoundPart",
     "UsableConnection",
     "create_project",
+    "delete_project",
     "project_bindings",
+    "refresh_after_delete",
     "update_project",
     "usable_connections",
 ]
@@ -38,6 +52,8 @@ NAME_MAX = 200
 ALIASES_MAX = 50
 DESCRIPTION_MAX = 2000
 UPDATABLE = frozenset({"name", "aliases", "description", "reporting_currency_hint"})
+
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -125,6 +141,33 @@ def update_project(
         reporting_currency_hint=reporting_currency_hint if "reporting_currency_hint" in fields else None,
         clear=clear,
     )
+
+
+def delete_project(
+    engine: Engine, project_id: str, *, named_accounts: NamedAccounts | None = None
+) -> DeletedProject:
+    """Delete the project and every row of it (P12.17, KR9); raw lake files stay (U-04).
+
+    ``named_accounts`` gives the lake accounts its connections' credentials name, read before they go.
+    Raises ``ProjectNotFoundError`` for an unknown project and ``ProjectConflictError`` while one of its ad
+    changes is running or has an unknown outcome (S-05), each with the panel's text."""
+    return delete_project_rows(engine, project_id, named_accounts=named_accounts)
+
+
+def refresh_after_delete(folder: Path, engine: Engine, publisher: Publisher | None = None) -> None:
+    """Publish a generation without the deleted project (the writer process, T-01) through the writer's
+    publisher (P11.33). The publish is owed until it succeeds: a failure leaves the lake dirty and the
+    publisher's loop publishes it, so the deletion never stays in the served generation (U-09)."""
+    from mia.datadir import WAREHOUSE_FILE
+    from mia.mcp.ga4_tool import refresh_warehouse
+
+    if not (folder / WAREHOUSE_FILE).exists():
+        return  # nothing is published yet, so nothing serves the project's data
+    path = publisher or Publisher(lambda e: refresh_warehouse(folder, e), folder / "lake")
+    try:
+        path.publish(engine)
+    except Exception:
+        log.exception("the warehouse run after a project deletion failed; the publisher retries it")
 
 
 def project_bindings(store: ProjectStore, snapshot: ProjectSnapshot, project_id: str) -> list[BoundPart]:

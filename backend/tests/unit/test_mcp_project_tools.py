@@ -8,12 +8,19 @@ text, and the update is idempotent. Both need ``configure``; create needs an all
 project token cannot edit another project (U-09, "unknown project"). ``project_overview`` gains the
 Overview's bindings (selector and method), the connections the project may use and the warehouse publish
 state, with the error text kept in the panel. Names are served escaped and marked untrusted (S-08).
+
+P17.12: ``project_delete`` (scope ``admin``) runs the panel's ``DELETE /api/projects/{id}`` only after the
+human types the project's exact name in the client's form: a wrong name or a declined form changes nothing,
+the right name deletes what the panel deletes, and every raw lake file stays (U-04). A client without form
+mode gets the Project Settings page (``human_step_link(step=project_settings)``) and nothing changes.
 """
 
+import hashlib
 import json
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -22,13 +29,24 @@ from jsonschema import Draft202012Validator  # type: ignore[import-untyped]
 from mcp.server.auth.middleware.auth_context import auth_context_var
 from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
 from mcp.server.mcpserver.exceptions import ToolError
+from mcp.types import (
+    ClientCapabilities,
+    ElicitationCapability,
+    ElicitResult,
+    FormElicitationCapability,
+    InputRequiredResult,
+)
 from sqlalchemy import Engine
 
 from mia.app import create_app
+from mia.mcp.elicit import CONFIRM
+from mia.mcp.project_tools import ProjectDeleteResult, ProjectToolService
 from mia.mcp.reader import Caller
+from mia.mcp.tokens import TokenStore
 from mia.mcp.tools import FORBIDDEN_WORDS, TOOL_SCOPES, forbidden_tool_names
 from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
 from mia.state.projects import ProjectStore
+from mia.state.settings import set_public_url
 from mia.warehouse.publish_state import record_failure
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
@@ -40,6 +58,10 @@ OWN_B = "conn-own-b"  # project-level of B: never usable by A (U-09)
 CONFIGURE_ALL = Caller("tok-all", ("read", "configure"), None)
 CONFIGURE_A = Caller("tok-a", ("read", "configure"), (PROJECT_A,))
 READ_ALL = Caller("tok-read", ("read",), None)
+ADMIN_A = Caller("tok-admin-a", ("admin",), (PROJECT_A,))
+ADMIN_ALL = Caller("tok-admin-all", ("admin",), None)
+ORIGIN = "https://mia.example.test"
+FORM_MODE = ClientCapabilities(elicitation=ElicitationCapability(form=FormElicitationCapability()))
 TOOLS = ("project_create", "project_update")
 BODY = {
     "name": "Snap Notes",
@@ -214,3 +236,155 @@ async def test_project_create_update_and_overview_match_the_panel(site: TestClie
     assert overview["name"] == "Evil\\nprovenance: forged line\\u202e"
     shared = next(c for c in overview["usable_connections"] if c["connection_id"] == SHARED)
     assert shared["display_name"] == "RC\\nshared"
+
+
+def _form(state: str | None = None, answer: ElicitResult | None = None) -> Any:
+    return SimpleNamespace(
+        protocol_version="2026-07-28",
+        client_capabilities=FORM_MODE,
+        request_state=state,
+        input_responses=None if answer is None else {CONFIRM: answer},
+    )
+
+
+def _lake(data_dir: Path) -> dict[str, str]:
+    lake = data_dir / "lake"
+    return {
+        str(p.relative_to(lake)): hashlib.sha256(p.read_bytes()).hexdigest()
+        for p in sorted(lake.rglob("*"))
+        if p.is_file()
+    }
+
+
+def _rows_of(engine: Engine, project_id: str, own: str) -> dict[str, int]:
+    snapshot = ProjectStore(engine).snapshot()
+    return {
+        "project": int(snapshot.project(project_id) is not None),
+        "apps": sum(a.project_id == project_id for a in snapshot.apps),
+        "bindings": sum(b.project_id == project_id for b in snapshot.bindings),
+        "own_connection": sum(c.connection_id == own for c in snapshot.connections),
+    }
+
+
+async def test_project_delete_needs_the_typed_name(site: TestClient, data_dir: Path) -> None:
+    engine: Engine = site.app.state.state_engine  # type: ignore[attr-defined]
+    server = site.app.state.mcp_server  # type: ignore[attr-defined]
+    store = ProjectStore(engine)
+    store.add_app(PROJECT_A, platform="ios", name="Alpha iOS", bundle_id="com.example.alpha")
+    store.add_app(PROJECT_B, platform="ios", name="Bravo iOS", bundle_id="com.example.bravo")
+    store.bind(PROJECT_A, OWN_A, "ga4_property", "111")
+    store.bind(PROJECT_B, OWN_B, "ga4_property", "222")
+    only_a = TokenStore(engine).create("a agent", projects=[PROJECT_A])
+    only_b = TokenStore(engine).create("b agent", projects=[PROJECT_B])
+    both = TokenStore(engine).create("both agent", projects=[PROJECT_A, PROJECT_B])
+    raw = data_dir / "lake" / "raw" / "ga4" / OWN_A / "pull-1.parquet"
+    raw.parent.mkdir(parents=True, exist_ok=True)
+    raw.write_bytes(b"synced rows stay")
+    set_public_url(engine, ORIGIN)
+    lake = _lake(data_dir)
+    present = {"project": 1, "apps": 1, "bindings": 2, "own_connection": 1}
+    assert _rows_of(engine, PROJECT_A, OWN_A) == present
+
+    listed = {t.name: t for t in await server.list_tools()}
+    assert forbidden_tool_names(["project_delete"]) == []
+    tool = listed["project_delete"]
+    assert TOOL_SCOPES["project_delete"] == "admin"
+    assert not {w.strip(".,:;()'").lower() for w in (tool.description or "").split()} & FORBIDDEN_WORDS
+    assert tool.annotations is not None
+    assert tool.annotations.read_only_hint is False
+    assert tool.annotations.destructive_hint is True
+    assert tool.annotations.idempotent_hint is True
+    assert tool.annotations.open_world_hint is False
+    assert set(tool.input_schema["properties"]) == {"project"}  # the name is typed by the human, never sent
+    assert tool.input_schema["required"] == ["project"]  # U-09
+
+    # without form mode: the Project Settings page (human_step_link's), and nothing changes
+    plain = await _data(site, ADMIN_A, "project_delete", {"project": PROJECT_A})
+    assert plain["outcome"] == "human_step"
+    assert plain["url"] == f"{ORIGIN}/projects/{PROJECT_A}/settings"
+    assert plain["panel_page"] == f"/projects/{PROJECT_A}/settings"
+    link = await _data(site, READ_ALL, "human_step_link", {"step": "project_settings", "project": PROJECT_A})
+    assert link["url"] == plain["url"]
+    assert _rows_of(engine, PROJECT_A, OWN_A) == present
+
+    published: list[Engine] = []  # the publish without the project, started after the delete only
+    service = ProjectToolService(lambda: engine, after_delete=published.append)
+    # form mode: one form asking for the exact name; it names what goes and says the raw data stays
+    asked = service.delete(ADMIN_A, PROJECT_A, _form())
+    assert isinstance(asked, InputRequiredResult)
+    request = (asked.input_requests or {})[CONFIRM]
+    assert request.params.mode == "form"  # type: ignore[union-attr]
+    schema = request.params.requested_schema  # type: ignore[union-attr]
+    assert list(schema["properties"]) == ["project_name"]
+    assert schema["properties"]["project_name"]["type"] == "string"
+    message = request.params.message  # type: ignore[union-attr]
+    assert "Alpha" in message
+    assert PROJECT_A in message
+    assert OWN_A in message  # its own connection is deleted with it
+    assert "raw" in message.lower()
+    assert "Bravo" not in message
+    assert PROJECT_B not in message  # U-09
+
+    # declined, cancelled, no answer or a wrong name: nothing changes
+    for answer, outcome in (
+        (ElicitResult(action="decline"), "declined"),
+        (ElicitResult(action="cancel"), "declined"),
+        (ElicitResult(action="accept", content={}), "name_mismatch"),
+        (ElicitResult(action="accept", content={"project_name": "alpha"}), "name_mismatch"),
+        (ElicitResult(action="accept", content={"project_name": "Bravo"}), "name_mismatch"),
+        (ElicitResult(action="accept", content={"project_name": PROJECT_A}), "name_mismatch"),
+    ):
+        kept = service.delete(ADMIN_A, PROJECT_A, _form(asked.request_state, answer))
+        assert isinstance(kept, ProjectDeleteResult)
+        assert kept.outcome == outcome
+        assert kept.deleted_connections == []
+        assert kept.revoked_tokens == []
+        assert _rows_of(engine, PROJECT_A, OWN_A) == present
+        assert TokenStore(engine).verify(only_a.token) is not None
+    assert published == []
+
+    # the right name: the project goes like in the panel, every lake file stays (U-04)
+    typed = ElicitResult(action="accept", content={"project_name": "Alpha"})
+    done = service.delete(ADMIN_A, PROJECT_A, _form(asked.request_state, typed))
+    assert isinstance(done, ProjectDeleteResult)
+    assert done.outcome == "deleted"
+    assert done.project_id == PROJECT_A
+    assert done.deleted_connections == [OWN_A]
+    assert done.revoked_tokens == [only_a.info.token_id]
+    assert published == [engine]
+    gone = {"project": 0, "apps": 0, "bindings": 0, "own_connection": 0}
+    assert _rows_of(engine, PROJECT_A, OWN_A) == gone
+    assert _lake(data_dir) == lake
+    assert TokenStore(engine).verify(only_a.token) is None
+    assert TokenStore(engine).verify(both.token) is not None
+    snapshot = ProjectStore(engine).snapshot()
+    assert any(c.connection_id == SHARED for c in snapshot.connections)  # account-level stays
+
+    # the panel's DELETE on the twin project B removes the same kinds of rows and answers the same fields
+    panel = site.delete(f"/api/projects/{PROJECT_B}", headers=_headers(site))
+    assert panel.status_code == 200, panel.text
+    body = panel.json()
+    assert (body["project_id"], body["deleted_connections"]) == (PROJECT_B, [OWN_B])
+    # B was the last project of both restricted tokens left
+    assert set(body["revoked_tokens"]) == {only_b.info.token_id, both.info.token_id}
+    assert _rows_of(engine, PROJECT_B, OWN_B) == gone
+    assert set(body) <= set(done.model_dump())
+
+    # a repeat changes nothing: the project is unknown now; scopes and U-09 refuse before anything happens
+    ProjectStore(engine).create_project("Charlie", project_id="prj-c")
+    refused: list[tuple[Caller, dict[str, Any], str]] = [
+        (ADMIN_ALL, {"project": PROJECT_A}, "unknown project"),
+        (ADMIN_A, {"project": "prj-c"}, "unknown project"),
+        (CONFIGURE_ALL, {"project": "prj-c"}, "no admin scope"),
+        (ADMIN_ALL, {"project": "portfolio"}, "portfolio"),
+    ]
+    for caller, args, reason in refused:
+        with pytest.raises(ToolError, match=reason):
+            await _call(site, caller, "project_delete", args)
+    with pytest.raises(Exception, match="unknown project"):
+        service.delete(
+            ADMIN_A,
+            "prj-c",
+            _form(asked.request_state, ElicitResult(action="accept", content={"project_name": "Charlie"})),
+        )
+    assert ProjectStore(engine).snapshot().project("prj-c") is not None

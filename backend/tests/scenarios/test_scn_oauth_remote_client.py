@@ -99,6 +99,7 @@ NO_SCOPE: dict[str, str] = {
     "connection_writes_disable": "no configure scope",  # P17.09
     "project_create": "no configure scope",  # P17.11
     "project_update": "no configure scope",  # P17.11
+    "project_delete": "no admin scope",  # P17.12
 }
 # A well-formed call per tool that is not read-only; the set is checked against tools/list, so a new write
 # tool fails this scenario until it is covered here.
@@ -137,6 +138,7 @@ WRITE_CALLS: dict[str, dict[str, Any]] = {
     "connection_writes_disable": {"project": PUZZLE, "connection": "conn-does-not-exist"},  # P17.09
     "project_create": {"name": "Not created"},  # P17.11
     "project_update": {"project": PUZZLE, "name": "Not renamed"},  # P17.11
+    "project_delete": {"project": PUZZLE},  # P17.12
 }
 
 
