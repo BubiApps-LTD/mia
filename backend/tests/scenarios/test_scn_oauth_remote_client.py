@@ -109,6 +109,7 @@ NO_SCOPE: dict[str, str] = {
     "repo_read_deny_set": "no admin scope",  # P17.15
     "cv_schema_add": "no configure scope",  # P17.16
     "cv_schema_remove": "no configure scope",  # P17.16
+    "unassigned_assign": "no configure scope",  # P17.17
 }
 # A well-formed call per tool that is not read-only; the set is checked against tools/list, so a new write
 # tool fails this scenario until it is covered here.
@@ -172,6 +173,12 @@ WRITE_CALLS: dict[str, dict[str, Any]] = {
         "entries": [{"postback_window": 1, "fine_value": 1, "meaning": "x"}],
     },  # P17.16
     "cv_schema_remove": {"project": PUZZLE, "schema": "does-not-exist"},  # P17.16
+    "unassigned_assign": {
+        "project": PUZZLE,
+        "kind": "campaign",
+        "connection": "conn-does-not-exist",
+        "value": "1",
+    },  # P17.17
 }
 
 

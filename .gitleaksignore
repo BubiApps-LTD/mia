@@ -40,3 +40,10 @@ f18a864805a79090075d69fc457d8af1f511de5b:backend/tests/fixtures/connectors/googl
 # P14.29: the Play store performance column name 'Country/Region' in the P14.19 raw catalog read as a generic API
 # key; marked gitleaks:allow in the working tree.
 bf59ee8cb92973fb480cb9b963b1da54c4b614a3:warehouse/catalog/raw/google_play__stats_store_performance.yaml:generic-api-key:33
+# P17.17: the P17.15 read deny test added the pattern "Secrets.yaml" in commit 3411f45 (generic-api-key on a
+# file pattern, not a credential); the working tree now uses "Vault.yaml".
+3411f45cb8078c1de2f7b8adbc2489880012d5b3:backend/tests/unit/test_mcp_repo_admin_tools.py:generic-api-key:273
+3411f45cb8078c1de2f7b8adbc2489880012d5b3:backend/tests/unit/test_mcp_repo_admin_tools.py:generic-api-key:276
+3411f45cb8078c1de2f7b8adbc2489880012d5b3:backend/tests/unit/test_mcp_repo_admin_tools.py:generic-api-key:277
+3411f45cb8078c1de2f7b8adbc2489880012d5b3:backend/tests/unit/test_mcp_repo_admin_tools.py:generic-api-key:280
+3411f45cb8078c1de2f7b8adbc2489880012d5b3:backend/tests/unit/test_mcp_repo_admin_tools.py:generic-api-key:297

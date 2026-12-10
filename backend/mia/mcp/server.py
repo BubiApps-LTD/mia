@@ -111,6 +111,7 @@ from mia.mcp.source_tools import SourceToolService, register_source_tools
 from mia.mcp.sync_tool import SyncRequestService, register_sync_tool
 from mia.mcp.tokens import LOCAL_ENDPOINT, SCOPES, endpoint_url
 from mia.mcp.tools import TOOL_SCOPES
+from mia.mcp.unassigned_tools import UnassignedToolService, register_unassigned_tools
 
 MCP_PATH = "/mcp"
 SERVER_NAME = "mia"
@@ -273,6 +274,7 @@ def build_server(
     human: HumanStepService | None = None,
     sources: SourceToolService | None = None,
     projects: ProjectToolService | None = None,
+    unassigned: UnassignedToolService | None = None,
     state_key: Callable[[], bytes | None] | None = None,
 ) -> MiaMCPServer:
     """The MIA MCP server with its instructions and the bearer hook on (no verifier = no token admitted).
@@ -316,6 +318,8 @@ def build_server(
         register_source_tools(server, sources)
     if projects is not None:
         register_project_tools(server, projects)
+    if unassigned is not None:
+        register_unassigned_tools(server, unassigned)
     return server
 
 

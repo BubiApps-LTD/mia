@@ -53,6 +53,7 @@ from mia.mcp.setup_tools import SetupToolService
 from mia.mcp.source_tools import SourceToolService
 from mia.mcp.sync_tool import SyncRequestService
 from mia.mcp.tokens import StateTokenVerifier
+from mia.mcp.unassigned_tools import UnassignedToolService
 from mia.oauth.registry import client_lookup
 from mia.oauth.server import OAuthTokenVerifier, protect_mcp
 from mia.oauth.server import router as oauth_router
@@ -480,6 +481,13 @@ def create_app(
             # P17.12: project_delete reads the same accounts and publishes without the project like the panel
             named_accounts=lambda: _app_attr("named_lake_accounts"),
             after_delete=lambda engine: _publish_after_delete(engine),
+        ),
+        # P17.17: the Unassigned page's list and assignment, through the panel's mia.manage.unassigned and
+        # the same query worker (T-01)
+        unassigned=UnassignedToolService(
+            lambda: app_state.get("engine"),
+            query_worker=lambda: getter() if callable(getter := _app_attr("query_worker")) else None,
+            clock=lambda: clock() if callable(clock := _app_attr("clock")) else datetime.now(UTC),
         ),
         # P16.09: requestState is sealed under a key derived from the master key, so it survives a restart
         state_key=lambda: loaded.key.material() if (loaded := _app_attr("master_key")) is not None else None,

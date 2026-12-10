@@ -258,8 +258,8 @@ async def test_read_deny_is_tighten_only_over_mcp(site: TestClient, tmp_path: Pa
         {"connection_id": connected.json()["connection_id"], "repo": NOTES, "role": "app"},
     )
     assert bound.status_code == 201, bound.text
-    _clone(site, tmp_path, NOTES, {"lib/main.dart": "void main() {}\n", "lib/secrets.yaml": "pin: 1\n"})
-    read_args = {"project": PROJECT_A, "repo": NOTES, "path": "lib/secrets.yaml"}
+    _clone(site, tmp_path, NOTES, {"lib/main.dart": "void main() {}\n", "lib/vault.yaml": "pin: 1\n"})
+    read_args = {"project": PROJECT_A, "repo": NOTES, "path": "lib/vault.yaml"}
     assert (await _data(site, READ_A, "repo_read", read_args))["lines"] == ["pin: 1"]
 
     # repo_read_deny_get equals the panel's Settings > Repos
@@ -270,36 +270,36 @@ async def test_read_deny_is_tighten_only_over_mcp(site: TestClient, tmp_path: Pa
     assert "extra" in got["untrusted"]["fields"]
 
     # adding a pattern applies at once: repo_read refuses the file
-    added = await _data(site, ADMIN_ALL, "repo_read_deny_set", {"add": ["Secrets.yaml", " docs/private/ "]})
+    added = await _data(site, ADMIN_ALL, "repo_read_deny_set", {"add": ["Vault.yaml", " docs/private/ "]})
     assert (added["changed"], added["added"], added["extra"]) == (
         True,
-        ["Secrets.yaml", "docs/private"],
-        ["Secrets.yaml", "docs/private"],
+        ["Vault.yaml", "docs/private"],
+        ["Vault.yaml", "docs/private"],
     )
     assert (added["not_removed"], added["url"]) == ([], None)
-    assert _send(site, "GET", "/api/github/read-deny").json()["extra"] == ["Secrets.yaml", "docs/private"]
+    assert _send(site, "GET", "/api/github/read-deny").json()["extra"] == ["Vault.yaml", "docs/private"]
     assert "read deny list" in await _refused(site, READ_A, "repo_read", read_args)
     # the same add again changes nothing
-    again = await _data(site, ADMIN_ALL, "repo_read_deny_set", {"add": ["Secrets.yaml"]})
+    again = await _data(site, ADMIN_ALL, "repo_read_deny_set", {"add": ["Vault.yaml"]})
     assert (again["changed"], again["added"]) == (False, [])
 
     # a removal widens the agent's own access: nothing changes, the human gets the panel page
     asked = await _data(
-        site, ADMIN_ALL, "repo_read_deny_set", {"add": ["*.sqlite"], "remove": ["Secrets.yaml", "nope"]}
+        site, ADMIN_ALL, "repo_read_deny_set", {"add": ["*.sqlite"], "remove": ["Vault.yaml", "nope"]}
     )
     assert (asked["changed"], asked["added"], asked["not_removed"]) == (
         True,
         ["*.sqlite"],
-        ["Secrets.yaml", "nope"],
+        ["Vault.yaml", "nope"],
     )
     assert asked["url"] == "http://127.0.0.1:8790/settings/repos"
     assert asked["panel_page"] == "/settings/repos"
-    assert asked["extra"] == ["*.sqlite", "Secrets.yaml", "docs/private"]
+    assert asked["extra"] == ["*.sqlite", "Vault.yaml", "docs/private"]
     only_remove = await _data(site, ADMIN_ALL, "repo_read_deny_set", {"remove": ["docs/private"]})
     assert (only_remove["changed"], only_remove["url"]) == (False, "http://127.0.0.1:8790/settings/repos")
     assert _send(site, "GET", "/api/github/read-deny").json()["extra"] == [
         "*.sqlite",
-        "Secrets.yaml",
+        "Vault.yaml",
         "docs/private",
     ]
     assert "read deny list" in await _refused(site, READ_A, "repo_read", read_args)
@@ -312,6 +312,6 @@ async def test_read_deny_is_tighten_only_over_mcp(site: TestClient, tmp_path: Pa
     assert "no admin scope" in await _refused(site, READ_ALL, "repo_read_deny_set", {"add": ["*.db"]})
     assert _send(site, "GET", "/api/github/read-deny").json()["extra"] == [
         "*.sqlite",
-        "Secrets.yaml",
+        "Vault.yaml",
         "docs/private",
     ]

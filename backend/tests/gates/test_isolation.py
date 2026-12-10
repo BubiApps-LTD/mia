@@ -593,3 +593,35 @@ def test_store_raw_rows_follow_store_app_bindings_in_a_built_warehouse(tmp_path:
             hidden = f"SELECT count(*) FROM {table} WHERE source_revision LIKE '%pkg.c%'"  # noqa: S608
             assert run(hidden, p1) == run(hidden, p2) == [(0,)], table
             assert run(hidden, portfolio) == [(1,)], table
+
+
+def test_unassigned_tools_refuse_a_project_restricted_token(tmp_path: Path) -> None:
+    """P17.17 (U-09): unassigned data belongs to no project and the page lists every project, so
+    ``unassigned_list`` and ``unassigned_assign`` refuse a token restricted to projects before reading or
+    binding anything; an all-projects token reads the same (empty) page."""
+    from mia.mcp.reader import Caller, ReadError
+    from mia.mcp.unassigned_tools import UnassignedToolService
+    from mia.state.migrations import open_state
+    from mia.state.projects import ProjectStore
+
+    engine = open_state(tmp_path / "state.sqlite")
+    store = ProjectStore(engine)
+    store.create_project("One", project_id="p1")
+    store.create_project("Two", project_id="p2")
+    store.add_connection("conn-g", source="google_ads", level="account", display_name="G")
+    reads: list[str] = []
+
+    def worker() -> None:
+        reads.append("worker")
+
+    service = UnassignedToolService(lambda: engine, query_worker=worker)
+    restricted = Caller("tok-p1", ("read", "configure"), ("p1",))
+    with pytest.raises(ReadError, match="all-projects token"):
+        service.list(restricted)
+    with pytest.raises(ReadError, match="all-projects token"):
+        service.assign(restricted, "p1", "campaign", "conn-g", "c-1")
+    assert reads == []
+    assert ProjectStore(engine).snapshot().bindings == ()
+    page = service.list(Caller("tok-all", ("read",), None))
+    assert [p.project_id for p in page.projects] == ["p1", "p2"]
+    engine.dispose()

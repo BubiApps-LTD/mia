@@ -401,6 +401,8 @@ def setup_markdown(status: SetupStatusResult | None, why_not: str | None = None)
         "and environment files stay unreadable.",
         "- `repo_read_deny_get` shows the files no repo tool reads; `repo_read_deny_set` (scope `admin`, "
         "all-projects token) only adds patterns: removing one is the human's step on the page it returns.",
+        "- After a warehouse run, `unassigned_list` shows data of no project with the reason (all-projects "
+        "token); `unassigned_assign` (scope `configure`) gives a part to a project for the next run.",
         "- `sync_request(connection=...)` queues every stream that is on, like the panel's Sync now; "
         "`stream_history_retry` queues a stream's failed history parts again (scope `sync`).",
         "- `connection_writes_disable` (scope `configure`) deletes an ad connection's write key; "
