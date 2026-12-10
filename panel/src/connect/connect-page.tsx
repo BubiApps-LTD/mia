@@ -11,8 +11,8 @@ import { ErrorText, Field } from "@/components/form";
 import { LoginForm } from "@/components/login-form";
 import { QueryFallback } from "@/components/states";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { credentialLabel } from "@/sources/field-label";
+import { CredentialInput } from "@/sources/provider-dialog";
 import { useResolvedTheme } from "@/theme/theme";
 
 type ConnectForm = components["schemas"]["ConnectForm"];
@@ -133,15 +133,13 @@ function CredentialEntry({ linkId }: { linkId: string }) {
             {...(f.description === null ? {} : { hint: f.description })}
           >
             {(id, hintId) => (
-              <Input
+              <CredentialInput
+                field={f}
                 id={id}
-                type={f.secret ? "password" : "text"}
-                aria-describedby={hintId}
-                autoComplete="off"
-                spellCheck={false}
+                hintId={hintId}
                 value={values[f.name] ?? ""}
-                onChange={(event) => {
-                  setValues({ ...values, [f.name]: event.target.value });
+                onChange={(value) => {
+                  setValues({ ...values, [f.name]: value });
                 }}
               />
             )}
