@@ -79,6 +79,7 @@ async def _list() -> list[Tool]:
         actions=unused,
         connections=unused,
         setup=unused,
+        human=unused,  # human_step_link (P17.01)
     )
     return list(await server.list_tools())
 

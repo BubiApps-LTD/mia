@@ -43,6 +43,8 @@
 - ``setup_status`` and ``setup_step`` (P16.13, ``mia.mcp.setup_tools``) are registered when a
   ``SetupToolService`` is given; ``mia.app.create_app`` always gives one. They run the wizard's shared steps
   (``mia.manage.setup``).
+- ``human_step_link`` (P17.01, ``mia.mcp.human_tools``) is registered when a ``HumanStepService`` is given;
+  ``mia.app.create_app`` always gives one. It returns a human-only step's panel page and performs nothing.
 - Asking the human (P16.09, ``mia.mcp.elicit``): a tool may return an ``InputRequiredResult`` with one URL or
   form request when the call declares that elicitation mode; ``requestState`` carries only the link ID,
   sealed under a key derived from the master key (``state_key``). The audit row records ``input_required``
@@ -95,6 +97,7 @@ from mia.mcp.connection_tools import ConnectionToolService, register_connection_
 from mia.mcp.elicit import input_required_note, state_security
 from mia.mcp.ga4_tool import Ga4QueryService, register_ga4_tool
 from mia.mcp.guide import register_guide
+from mia.mcp.human_tools import HumanStepService, register_human_tools
 from mia.mcp.read_tools import register_read_tools
 from mia.mcp.reader import Caller, ReadError, ReadService
 from mia.mcp.repo_tools import RepoToolService, register_repo_tools
@@ -263,6 +266,7 @@ def build_server(
     actions: ActionToolService | None = None,
     connections: ConnectionToolService | None = None,
     setup: SetupToolService | None = None,
+    human: HumanStepService | None = None,
     state_key: Callable[[], bytes | None] | None = None,
 ) -> MiaMCPServer:
     """The MIA MCP server with its instructions and the bearer hook on (no verifier = no token admitted).
@@ -300,6 +304,8 @@ def build_server(
         register_connection_tools(server, connections)
     if setup is not None:
         register_setup_tools(server, setup)
+    if human is not None:
+        register_human_tools(server, human)
     return server
 
 

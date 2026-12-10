@@ -161,6 +161,7 @@ async def test_the_ten_read_tools_are_listed_with_schemas_and_read_only_hints(si
             "connection_credential_link",
             "setup_status",
             "setup_step",
+            "human_step_link",
         ]
     )
     assert forbidden_tool_names(names) == []

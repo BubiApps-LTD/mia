@@ -42,6 +42,7 @@ from mia.mcp.action_tools import ActionToolService
 from mia.mcp.audit import AuditLog
 from mia.mcp.connection_tools import ConnectionToolService
 from mia.mcp.ga4_tool import REFRESH_LOCK, Ga4QueryService, refresh_warehouse
+from mia.mcp.human_tools import HumanStepService
 from mia.mcp.reader import ReadService, generation_path
 from mia.mcp.repo_tools import RepoToolService
 from mia.mcp.server import MCP_PATH, apply_public_url, build_server, mount_app
@@ -431,6 +432,11 @@ def create_app(
             lambda: app_state.get("engine"),
             master_key=lambda: loaded.key if (loaded := _app_attr("master_key")) is not None else None,
             loader=lambda: loader if isinstance(loader := _app_attr("demo_loader"), DemoLoader) else None,
+            clock=lambda: clock() if callable(clock := _app_attr("clock")) else datetime.now(UTC),
+        ),
+        # P17.01: the panel page of a human-only step; performs nothing
+        human=HumanStepService(
+            lambda: app_state.get("engine"),
             clock=lambda: clock() if callable(clock := _app_attr("clock")) else datetime.now(UTC),
         ),
         # P16.09: requestState is sealed under a key derived from the master key, so it survives a restart

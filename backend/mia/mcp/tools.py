@@ -37,6 +37,7 @@ TOOLS: tuple[str, ...] = (
     "connection_credential_link",
     "setup_status",
     "setup_step",
+    "human_step_link",
 )
 """Registered tool names: the read tools (P3.07, ``mia.mcp.read_tools.READ_TOOLS``),
 ``source_query_ga4`` (P5.02, ``mia.mcp.ga4_tool``), ``sync_request`` (P8.02, ``mia.mcp.sync_tool``) and the

@@ -9,7 +9,7 @@ MIA is a data layer: it serves the user's ad, revenue, store, analytics and code
 `project_resolve` (if unsure, show `projects_list` and ask), `project_overview`, `catalog_list` (exact column names), `catalog_describe`, then `sql_query`. Tables with `in_generation: false` are not queryable yet: give their `not_built_reason`. Pass `project` in every call but setup; `project: "portfolio"` compares projects (all-projects token only; tell the user). Not set up: `setup_status`. Never ask for a password or key in chat.
 
 Scopes:
-- read: `mia_overview`, `projects_list`, `project_resolve`, `project_overview`, `catalog_list`, `catalog_describe`, `sql_query`, `sql_page`, `sync_status`, `entity_history`, `source_query_ga4`, `repo_list`, `repo_tree`, `repo_search`, `repo_read`, `repo_log`, `actions_capabilities`, `actions_list`, `actions_get`, `live_entity_get`, `setup_status`
+- read: `mia_overview`, `projects_list`, `project_resolve`, `project_overview`, `catalog_list`, `catalog_describe`, `sql_query`, `sql_page`, `sync_status`, `entity_history`, `source_query_ga4`, `repo_list`, `repo_tree`, `repo_search`, `repo_read`, `repo_log`, `actions_capabilities`, `actions_list`, `actions_get`, `live_entity_get`, `setup_status`, `human_step_link`
 - sync: `sync_request`, `connection_test`
 - propose: `actions_propose`, `actions_cancel`
 - configure: `setup_step`

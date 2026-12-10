@@ -114,6 +114,8 @@ SETUP_HINTS = {
         "openWorldHint": False,
     },
 }
+# P17.01: the panel page of a human-only step; read-only, project optional (installation pages need none)
+HUMAN_TOOLS = ("human_step_link",)
 REPO_TOOLS = ("repo_list", "repo_tree", "repo_search", "repo_read", "repo_log")  # P8.03, read-only
 SYNC_HINTS = {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": True}
 ACTION_HINTS = {
@@ -357,6 +359,7 @@ async def test_lists_are_deterministic_and_name_ordered(site: dict[str, str]) ->
             *CONNECTION_TOOLS,
             *LINK_TOOLS,
             *SETUP_TOOLS,
+            *HUMAN_TOOLS,
         ]
     )
     assert {r["uri"] for r in first["resources"]} == {
@@ -382,7 +385,7 @@ async def test_schemas_are_valid_and_annotations_correct(site: dict[str, str]) -
         assert out["required"][0] == "provenance", name  # U-03
         assert "untrusted" in out["properties"], name  # S-08
         required = t["inputSchema"].get("required", [])
-        if name not in GLOBAL_TOOLS and name not in SETUP_TOOLS:
+        if name not in (*GLOBAL_TOOLS, *SETUP_TOOLS, *HUMAN_TOOLS):
             assert "project" in required, name  # U-09
         hints = {k: t["annotations"].get(k) for k in READ_HINTS}
         expected = (
