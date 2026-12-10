@@ -9,7 +9,8 @@ only panel bearer tokens reach ``/mcp``.
 - RFC 9728: ``GET /.well-known/oauth-protected-resource/mcp`` (resource, authorization server, scopes).
 - RFC 8414: ``GET /.well-known/oauth-authorization-server`` with ``code_challenge_methods_supported``
   ``["S256"]`` and ``authorization_response_iss_parameter_supported`` (RFC 9207).
-- ``401`` from ``/mcp`` carries ``WWW-Authenticate: Bearer resource_metadata="…"`` (``protect_mcp``).
+- ``401`` from ``/mcp`` carries ``WWW-Authenticate: Bearer resource_metadata="…"`` (``protect_mcp``), and so
+  does a step-up ``403 insufficient_scope`` (P16.07).
 - ``GET /oauth/authorize`` validates the request (known client, exact redirect URI, ``response_type=code``,
   PKCE ``S256``, scopes, RFC 8707 ``resource``) and shows the consent page; consent is the panel login: the
   ``POST`` needs the admin password (and the TOTP code when TOTP is on) and counts toward the login rate
@@ -674,10 +675,20 @@ class protect_mcp:  # noqa: N801 - used like a function: protect_mcp(app, engine
         challenge.append(f'resource_metadata="{iss}{PRM_PATH}"')
         value = ("Bearer " + ", ".join(challenge)).encode("ascii")
 
+        metadata = f', resource_metadata="{iss}{PRM_PATH}"'.encode("ascii")
+
         async def send_with_challenge(message: Message) -> None:
             if message["type"] == "http.response.start" and message["status"] == 401:
                 headers = [(k, v) for k, v in message.get("headers", []) if k.lower() != b"www-authenticate"]
                 headers.append((b"www-authenticate", value))
+                message = {**message, "headers": headers}
+            elif message["type"] == "http.response.start" and message["status"] == 403:
+                # a step-up answer (P16.07, ``mia.mcp.server.ScopeStepUp``) also names the metadata
+                step_up = (b"www-authenticate", b"insufficient_scope")
+                headers = [
+                    (k, v + metadata if k.lower() == step_up[0] and step_up[1] in v else v)
+                    for k, v in message.get("headers", [])
+                ]
                 message = {**message, "headers": headers}
             await send(message)
 

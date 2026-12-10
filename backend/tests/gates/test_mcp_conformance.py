@@ -220,17 +220,53 @@ def site(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[str, str]]:
         thread.join(timeout=10)
 
 
-def _client(site: dict[str, str], who: str) -> tuple[Any, Client]:
+def _client(site: dict[str, str], who: str, mode: str = "auto") -> tuple[Any, Client]:
     http = create_mcp_http_client(headers={"Authorization": f"Bearer {site[who]}"})
-    return http, Client(streamable_http_client(site["url"], http_client=http))
+    return http, Client(streamable_http_client(site["url"], http_client=http), mode=mode)
 
 
 async def _calls(
-    site: dict[str, str], who: str, calls: list[tuple[str, dict[str, Any]]]
+    site: dict[str, str], who: str, calls: list[tuple[str, dict[str, Any]]], mode: str = "auto"
 ) -> list[CallToolResult]:
-    http, client = _client(site, who)
+    """Tool calls in one session. A call the token lacks the scope for is refused with HTTP 403 before
+    dispatch in a 2026-07-28 session (P16.07), so tests that read the scope refusal's text use ``legacy``."""
+    http, client = _client(site, who, mode)
     async with http, client:
         return [await client.call_tool(name, args) for name, args in calls]
+
+
+def _step_up(site: dict[str, str], who: str, name: str, arguments: dict[str, Any]) -> httpx.Response:
+    """A 2026-07-28 ``tools/call`` over plain HTTP, ``Mcp-Method``/``Mcp-Name`` set (ADR-0045 step-up)."""
+    meta = {
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientInfo": {"name": "conformance", "version": "0"},
+        "io.modelcontextprotocol/clientCapabilities": {},
+    }
+    return httpx.post(
+        site["url"],
+        json={
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": name, "arguments": arguments, "_meta": meta},
+        },
+        headers={
+            "Accept": "application/json, text/event-stream",
+            "Authorization": f"Bearer {site[who]}",
+            "MCP-Protocol-Version": "2026-07-28",
+            "Mcp-Method": "tools/call",
+            "Mcp-Name": name,
+        },
+        timeout=10,
+    )
+
+
+def _assert_step_up(response: httpx.Response, scope: str) -> None:
+    assert response.status_code == 403, response.text
+    challenge = response.headers["www-authenticate"]
+    assert 'error="insufficient_scope"' in challenge, challenge
+    assert f'scope="{scope}"' in challenge, challenge
+    assert f"no {scope} scope" in response.json()["error_description"]
 
 
 def _text(result: CallToolResult) -> str:
@@ -437,10 +473,18 @@ async def test_proposal_tools_answer_with_provenance_and_refuse_what_they_cannot
             ("actions_list", {"project": "portfolio"}),
             ("actions_capabilities", {"project": "portfolio"}),
             ("actions_get", {"project": PUZZLE, "proposal_id": "prop_missing"}),
+        ],
+    )
+    results += await _calls(
+        site,
+        "all",
+        [
             ("actions_propose", propose),
             ("actions_cancel", {"project": PUZZLE, "proposal_id": "prop_missing"}),
         ],
+        mode="legacy",  # the tool error text a 2025-era session gets (P16.07)
     )
+    _assert_step_up(_step_up(site, "all", "actions_propose", propose), "propose")
     for name, result in zip(("actions_capabilities", "actions_list", "actions_list"), results, strict=False):
         data = _ok(result)
         Draft202012Validator(schemas[name]).validate(data)
@@ -466,25 +510,25 @@ async def test_proposal_tools_answer_with_provenance_and_refuse_what_they_cannot
 async def test_the_sync_scope_allows_sync_request_only(site: dict[str, str]) -> None:
     """ADR-0039 (P11.58): ``sync`` reaches ``sync_request`` and nothing else; ``read`` reaches neither."""
     action = {"source": "tiktok_ads", "entity": "campaign/1", "action_type": "set_status", "params": {}}
-    sync = ("sync_request", {"project": PUZZLE, "repo": "acme/not-bound"})
-    syncer = await _calls(
-        site,
-        "syncer",
-        [
-            sync,
-            ("actions_propose", {"project": PUZZLE, "actions": [action], "rationale": "test"}),
-            ("actions_cancel", {"project": PUZZLE, "proposal_id": "prop_missing"}),
-            ("project_overview", {"project": PUZZLE}),
-        ],
-    )
+    sync: tuple[str, dict[str, Any]] = ("sync_request", {"project": PUZZLE, "repo": "acme/not-bound"})
+    refused: list[tuple[str, dict[str, Any]]] = [
+        ("actions_propose", {"project": PUZZLE, "actions": [action], "rationale": "test"}),
+        ("actions_cancel", {"project": PUZZLE, "proposal_id": "prop_missing"}),
+        ("project_overview", {"project": PUZZLE}),
+    ]
+    syncer = await _calls(site, "syncer", [sync, *refused], mode="legacy")
     assert all(r.is_error for r in syncer)
     assert "scope" not in _text(syncer[0])  # past the scope check: the repository is simply not bound
     assert "no propose scope" in _text(syncer[1])
     assert "no propose scope" in _text(syncer[2])
     assert "no read scope" in _text(syncer[3])
-    reader = await _calls(site, "all", [sync])
+    assert "scope" not in _text((await _calls(site, "syncer", [sync]))[0])  # 2026-07-28: dispatched too
+    for (name, arguments), scope in zip(refused, ("propose", "propose", "read"), strict=True):
+        _assert_step_up(_step_up(site, "syncer", name, arguments), scope)  # P16.07
+    reader = await _calls(site, "all", [sync], mode="legacy")
     assert reader[0].is_error
     assert "no sync scope" in _text(reader[0])
+    _assert_step_up(_step_up(site, "all", *sync), "sync")
     proposer = await _calls(site, "proposer", [sync])
     assert "scope" not in _text(proposer[0])  # propose implies sync
 

@@ -41,6 +41,18 @@ repo tools (P8.03, ``mia.mcp.repo_tools.REPO_TOOLS``) and the proposal tools (P9
 ``mia.mcp.action_tools.ACTIONS_TOOLS``, with ``live_entity_get``, P9.18) and ``connection_test`` (P16.04,
 ``mia.mcp.connection_tools``)."""
 
+TOOL_SCOPES: dict[str, str] = {
+    **dict.fromkeys(TOOLS, "read"),
+    "sync_request": "sync",
+    "connection_test": "sync",
+    "actions_propose": "propose",
+    "actions_cancel": "propose",
+}
+"""The scope each tool needs (P16.07): the one table the pre-dispatch step-up check (``mia.mcp.server``)
+and the guide (P16.16) read. The tools run the same check themselves (``Caller.require``), so a call that
+reaches a tool without its scope still gets a tool error naming it. ``propose`` implies ``sync``
+(``mia.mcp.reader.SCOPE_IMPLIED_BY``)."""
+
 FORBIDDEN_WORDS = frozenset(
     {
         "approve",

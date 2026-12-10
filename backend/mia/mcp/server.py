@@ -29,11 +29,18 @@
   given; ``mia.app.create_app`` always gives one. None of them approves or executes (U-02).
 - Host/Origin validation (DNS rebinding) is always on: loopback hosts plus the configured public URL
   (``server.public_url``, https only, S-09).
+- Step-up (P16.07, ADR-0045): a 2026-07-28 ``tools/call`` names its tool in the ``Mcp-Name`` header, so
+  ``ScopeStepUp`` (inside the SDK's authentication, before dispatch and after the Host/Origin check) answers
+  HTTP 403 ``WWW-Authenticate: Bearer error="insufficient_scope", scope="<needed>"`` when the token lacks
+  the tool's scope (``mia.mcp.tools.TOOL_SCOPES``); ``mia.oauth.server.protect_mcp`` adds
+  ``resource_metadata`` when OAuth is on. A call without the headers (2025 era) is not classified from its
+  body: the tool's own ``Caller.require`` answers with the same text as a tool error.
 - Audit (P3.12, ``mia.mcp.audit``): every ``tools/call``, refused or failed calls included, is written to
   ``mcp_calls`` with its token ID, argument summary, duration, row count and error. The row is written off
   the event loop after the call; a failing audit write is logged and never changes the agent's result.
 """
 
+import json
 import logging
 import re
 import time
@@ -44,11 +51,12 @@ from typing import Any
 
 import anyio.to_thread
 from mcp.server.auth.middleware.auth_context import get_access_token
+from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
 from mcp.server.auth.provider import AccessToken, TokenVerifier
 from mcp.server.auth.settings import AuthSettings
 from mcp.server.caching import CacheableMethod, CacheHint
 from mcp.server.mcpserver import Context, MCPServer
-from mcp.server.transport_security import TransportSecuritySettings
+from mcp.server.transport_security import TransportSecurityMiddleware, TransportSecuritySettings
 from mcp.types import (
     CallToolResult,
     InputRequiredResult,
@@ -60,6 +68,8 @@ from mcp.types import (
 )
 from pydantic import AnyHttpUrl
 from starlette.applications import Starlette
+from starlette.middleware import Middleware
+from starlette.requests import Request
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from mia import __version__
@@ -68,11 +78,12 @@ from mia.mcp.audit import AuditLog
 from mia.mcp.connection_tools import ConnectionToolService, register_connection_tools
 from mia.mcp.ga4_tool import Ga4QueryService, register_ga4_tool
 from mia.mcp.read_tools import register_read_tools
-from mia.mcp.reader import ReadService
+from mia.mcp.reader import Caller, ReadError, ReadService
 from mia.mcp.repo_tools import RepoToolService, register_repo_tools
 from mia.mcp.resources import register_prompts, register_resources
 from mia.mcp.sync_tool import SyncRequestService, register_sync_tool
 from mia.mcp.tokens import LOCAL_ENDPOINT, endpoint_url
+from mia.mcp.tools import TOOL_SCOPES
 
 MCP_PATH = "/mcp"
 SERVER_NAME = "mia"
@@ -316,16 +327,84 @@ class HostRefusalHint:
         await self._app(scope, receive, send_with_hint)
 
 
+def _header(scope: Scope, name: bytes) -> str | None:
+    for key, value in scope.get("headers", []):
+        if key.lower() == name:
+            return str(value.decode("latin-1")).strip()
+    return None
+
+
+def insufficient_scope_challenge(needed: str) -> str:
+    """The ``WWW-Authenticate`` value of a step-up 403 (RFC 6750 §3.1); ``protect_mcp`` adds the metadata."""
+    return f'Bearer error="insufficient_scope", scope="{needed}"'
+
+
+class ScopeStepUp:
+    """Pre-dispatch scope check of a 2026-07-28 ``tools/call`` (P16.07, ADR-0045).
+
+    Runs after the SDK's authentication middleware (``scope["user"]``) and before the transport. Anything it
+    cannot classify (no ``Mcp-Method``/``Mcp-Name``, another method, an unknown tool, no authenticated user,
+    a request the Host/Origin check refuses) passes through unchanged: it only ever refuses earlier what
+    the tool itself would refuse."""
+
+    def __init__(self, app: ASGIApp, server: MCPServer) -> None:
+        self._app = app
+        self._server = server
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        refusal = await self._refusal(scope) if scope["type"] == "http" else None
+        if refusal is None:
+            await self._app(scope, receive, send)
+            return
+        tool, needed, message, user = refusal
+        started = time.perf_counter()
+        body = json.dumps({"error": "insufficient_scope", "error_description": message}).encode("utf-8")
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 403,
+                "headers": [
+                    (b"content-type", b"application/json"),
+                    (b"content-length", str(len(body)).encode("ascii")),
+                    (b"www-authenticate", insufficient_scope_challenge(needed).encode("ascii")),
+                ],
+            }
+        )
+        await send({"type": "http.response.body", "body": body, "more_body": False})
+        if isinstance(self._server, MiaMCPServer):  # the refused call is audited like any other (P3.12)
+            token_id = getattr(user.access_token, "token_id", None)
+            await self._server._audit(tool, {}, token_id, started, None, message)
+
+    async def _refusal(self, scope: Scope) -> tuple[str, str, str, AuthenticatedUser] | None:
+        if scope.get("method") != "POST" or _header(scope, b"mcp-method") != "tools/call":
+            return None
+        tool = _header(scope, b"mcp-name")
+        needed = TOOL_SCOPES.get(tool) if tool is not None else None
+        user = scope.get("user")
+        if tool is None or needed is None or not isinstance(user, AuthenticatedUser):
+            return None
+        settings = self._server.session_manager.security_settings
+        if await TransportSecurityMiddleware(settings).validate_request(Request(scope), is_post=True):
+            return None  # the transport answers it (421/403/400) as before
+        try:
+            Caller.of(user.access_token).require(needed, tool=tool)
+        except ReadError as exc:
+            return tool, needed, str(exc), user
+        return None
+
+
 def mount_app(server: MCPServer, public_url: str | None = None) -> ASGIApp:
     """The ASGI app serving ``/mcp``; the FastAPI app routes the exact path ``/mcp`` to it (ADR-0027).
 
-    A refused host name answers 421 with the fix in words (``HostRefusalHint``, P11.08)."""
+    A refused host name answers 421 with the fix in words (``HostRefusalHint``, P11.08). ``ScopeStepUp``
+    sits innermost in the Starlette middleware, after authentication (P16.07)."""
     app: Starlette = server.streamable_http_app(
         streamable_http_path=MCP_PATH,
         stateless_http=True,
         json_response=True,
         transport_security=transport_security(public_url),
     )
+    app.user_middleware.append(Middleware(ScopeStepUp, server=server))
     return HostRefusalHint(app, partial(allowed_public_url, server))
 
 

@@ -41,6 +41,7 @@ from mia.connectors.base.http import Response as FetchResponse
 from mia.mcp import tokens as tokens_module
 from mia.mcp.server import apply_public_url
 from mia.mcp.tokens import StateTokenVerifier, TokenStore
+from mia.mcp.tools import TOOL_SCOPES
 from mia.oauth.cimd import CACHE_TTL, CimdResolver
 from mia.oauth.clients import OAuthClient, hash_secret
 from mia.oauth.registry import CLIENT_ID_PREFIX, MAX_DYNAMIC_CLIENTS, ClientRegistry, client_lookup
@@ -52,7 +53,7 @@ from mia.oauth.server import (
     TOKEN_PATH,
     OAuthTokenVerifier,
 )
-from mia.oauth.store import ACCESS_LIFETIME, ACCESS_PREFIX, CODE_LIFETIME, GrantError, OAuthStore
+from mia.oauth.store import ACCESS_LIFETIME, ACCESS_PREFIX, CODE_LIFETIME, SCOPES, GrantError, OAuthStore
 from mia.panel_api.security import (
     CLIENT_FAILURES,
     CSRF_HEADER,
@@ -395,6 +396,67 @@ def test_full_flow_reaches_mcp_with_the_granted_scope(client: TestClient) -> Non
     # ADR-0039: a client can ask for sync alone, and the scopes come back in canonical order
     assert _tokens(client, scope="sync")["scope"] == "sync"
     assert _tokens(client, scope="propose sync read")["scope"] == "read sync propose"
+
+
+META_2026 = {
+    "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+    "io.modelcontextprotocol/clientInfo": {"name": "oauth", "version": "0"},
+    "io.modelcontextprotocol/clientCapabilities": {},
+}
+
+
+def _tool_call(client: TestClient, token: str, name: str, *, headers: bool) -> Response:
+    """``tools/call`` as a 2026-07-28 client sends it (``Mcp-Method``/``Mcp-Name``) or a 2025-11-25 one."""
+    arguments = {"project": "acme", "repo": "acme/app"}
+    if headers:
+        version = "2026-07-28"
+        params: dict[str, Any] = {"name": name, "arguments": arguments, "_meta": META_2026}
+        extra = {"Mcp-Method": "tools/call", "Mcp-Name": name}
+    else:
+        version = "2025-11-25"
+        params = {"name": name, "arguments": arguments}
+        extra = {}
+    return client.post(
+        "/mcp",
+        json={"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": params},
+        headers={**MCP_HEADERS, "Authorization": f"Bearer {token}", "MCP-Protocol-Version": version, **extra},
+    )
+
+
+def test_a_call_without_its_scope_gets_insufficient_scope(client: TestClient) -> None:
+    """P16.07 (ADR-0045 step-up): a 2026-07-28 ``tools/call`` names its tool in ``Mcp-Name``, so a token
+    without the tool's scope gets HTTP 403 ``insufficient_scope`` naming the scope before dispatch; a
+    2025-era call without the headers gets the same text as a tool error."""
+    read = _tokens(client)["access_token"]
+    refused = _tool_call(client, read, "sync_request", headers=True)
+    assert refused.status_code == 403, refused.text
+    challenge = refused.headers["www-authenticate"]
+    assert challenge.startswith("Bearer ")
+    assert 'error="insufficient_scope"' in challenge
+    assert 'scope="sync"' in challenge
+    assert f'resource_metadata="{ISSUER}{PRM_PATH}"' in challenge
+    assert refused.json()["error"] == "insufficient_scope"
+    assert "sync_request needs sync" in refused.json()["error_description"]
+
+    legacy = _tool_call(client, read, "sync_request", headers=False)
+    assert legacy.status_code == 200, legacy.text
+    result = legacy.json()["result"]
+    assert result["isError"] is True
+    text = " ".join(c["text"] for c in result["content"])
+    assert "this token has no sync scope; sync_request needs sync" in text
+
+    # a scope that implies the needed one passes the check (propose implies sync, ADR-0039), and a tool
+    # the token's scope covers is dispatched as before
+    propose = _tokens(client, scope="propose")["access_token"]
+    assert _tool_call(client, propose, "sync_request", headers=True).status_code == 200
+    assert _tool_call(client, read, "projects_list", headers=True).status_code == 200
+    # an unknown tool name is left to the SDK (its own error), never a 403
+    assert _tool_call(client, read, "no_such_tool", headers=True).status_code == 200
+
+    # one table for every live tool, each scope a real one
+    live = {t.name for t in anyio.run(client.app.state.mcp_server.list_tools)}  # type: ignore[attr-defined]
+    assert set(TOOL_SCOPES) == live
+    assert set(TOOL_SCOPES.values()) <= set(SCOPES)
 
 
 def test_pkce_is_enforced(client: TestClient) -> None:

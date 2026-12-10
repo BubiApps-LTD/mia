@@ -16,6 +16,7 @@ and keeps the ``Host`` header), and CIMD documents come from a fixture network b
 
 A read-only token reads the demo data, but **every** tool that is not read-only (the propose and sync
 scopes' tools, checked against ``tools/list``) is refused with nothing changed: no proposal, no sync job.
+A 2026-07-28 call is refused with HTTP 403 ``insufficient_scope`` before dispatch (P16.07, ADR-0045).
 The token with the propose scope gets past that check. No approve or execute tool is ever listed (U-02).
 Revoking the grant in the panel ends the remote client's access.
 """
@@ -45,6 +46,7 @@ from mcp.shared.auth import (
     OAuthClientMetadata,
     OAuthToken,
 )
+from mcp.shared.exceptions import MCPError
 from mcp.types import CallToolResult
 
 from mia.app import create_app
@@ -261,6 +263,46 @@ def _counts(data_dir: Path) -> dict[str, int]:
         db.close()
 
 
+async def _refusal(client: Client, http: httpx2.AsyncClient, name: str, arguments: dict[str, Any]) -> str:
+    """The text a read-only token's refused call carries (ADR-0045 step-up, P16.07).
+
+    A 2026-07-28 session names the tool in ``Mcp-Name``, so MIA answers HTTP 403 ``insufficient_scope``
+    before dispatch and the SDK client raises; the same request over plain HTTP shows the challenge and the
+    text. A 2025-era session gets the tool error."""
+    try:
+        refused = await client.call_tool(name, arguments)
+    except MCPError:
+        pass
+    else:
+        assert refused.is_error, f"{name} ran with a read-only token"
+        return _text(refused)
+    meta = {
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientInfo": {"name": "scn", "version": "0"},
+        "io.modelcontextprotocol/clientCapabilities": {},
+    }
+    raw = await http.post(
+        RESOURCE,
+        json={
+            "jsonrpc": "2.0",
+            "id": 9,
+            "method": "tools/call",
+            "params": {"name": name, "arguments": arguments, "_meta": meta},
+        },
+        headers={
+            "Accept": "application/json, text/event-stream",
+            "MCP-Protocol-Version": "2026-07-28",
+            "Mcp-Method": "tools/call",
+            "Mcp-Name": name,
+        },
+    )
+    assert raw.status_code == 403, (name, raw.status_code, raw.text)
+    challenge = raw.headers["www-authenticate"]
+    assert 'error="insufficient_scope"' in challenge, challenge
+    assert f'resource_metadata="{ISSUER}{PRM_PATH}"' in challenge, challenge
+    return str(raw.json()["error_description"])
+
+
 async def _read_only_session(port: int, token: str, data_dir: Path) -> set[str]:
     """A read-only token: reads work, every non-read-only tool is refused and changes nothing."""
     http = _bearer(port, token)
@@ -280,13 +322,10 @@ async def _read_only_session(port: int, token: str, data_dir: Path) -> set[str]:
 
         before = _counts(data_dir)
         for name, arguments in WRITE_CALLS.items():
-            refused = await client.call_tool(name, arguments)
-            assert refused.is_error, f"{name} ran with a read-only token"
-            assert NO_SCOPE[name] in _text(refused), (name, _text(refused))
+            assert NO_SCOPE[name] in await _refusal(client, http, name, arguments), name
         # P11.46: data-source mode of sync_request is also refused to a read-only token and creates no job
-        source_refused = await client.call_tool("sync_request", {"project": PUZZLE, "source": "google_ads"})
-        assert source_refused.is_error, "sync_request(source=...) ran with a read-only token"
-        assert NO_SCOPE["sync_request"] in _text(source_refused), _text(source_refused)
+        source = {"project": PUZZLE, "source": "google_ads"}
+        assert NO_SCOPE["sync_request"] in await _refusal(client, http, "sync_request", source)
         assert _counts(data_dir) == before  # nothing reached the proposal store or the sync queue
     return writes
 
