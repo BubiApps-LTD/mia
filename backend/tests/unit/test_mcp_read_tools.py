@@ -179,6 +179,10 @@ async def test_the_ten_read_tools_are_listed_with_schemas_and_read_only_hints(si
             "app_add",
             "app_update",
             "app_remove",
+            "github_repos_list",
+            "project_repo_add",
+            "project_repo_update",
+            "project_repo_remove",
         ]
     )
     assert forbidden_tool_names(names) == []
@@ -208,6 +212,9 @@ async def test_the_ten_read_tools_are_listed_with_schemas_and_read_only_hints(si
             "app_add",
             "app_update",
             "app_remove",
+            "project_repo_add",
+            "project_repo_update",
+            "project_repo_remove",
         )
         assert t.annotations.read_only_hint is (not writes_state), t.name
         # P17.09: disconnect and "Disable writes" delete saved keys; P17.12: project_delete
@@ -216,6 +223,7 @@ async def test_the_ten_read_tools_are_listed_with_schemas_and_read_only_hints(si
             "connection_writes_disable",
             "project_delete",
             "app_remove",  # P17.13
+            "project_repo_remove",  # P17.14
         )
         assert t.annotations.destructive_hint is destructive, t.name
         assert t.description, t.name
@@ -239,6 +247,10 @@ async def test_the_ten_read_tools_are_listed_with_schemas_and_read_only_hints(si
             "app_add",
             "app_update",
             "app_remove",
+            "github_repos_list",
+            "project_repo_add",
+            "project_repo_update",
+            "project_repo_remove",
         ):
             assert "project" in t.input_schema.get("required", []), t.name
     schema = next(t for t in tools if t.name == "sql_query").output_schema

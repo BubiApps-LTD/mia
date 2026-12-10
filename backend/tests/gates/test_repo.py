@@ -590,6 +590,7 @@ async def test_every_result_validates_starts_with_provenance_and_marks_repo_text
     mono = next(r for r in portfolio["repos"] if r["repo"] == MONO)
     assert mono["paths"] == ["apps/x"]
     assert mono["sync_status"] == "ok"
+    assert (mono["role"], mono["connection_id"]) == ("shared", CONN)  # P17.14: the panel's Repos tab columns
 
 
 async def test_answers_fit_the_token_budget_and_say_how_to_continue(site: Site) -> None:

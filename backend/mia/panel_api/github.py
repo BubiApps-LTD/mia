@@ -18,6 +18,9 @@ session.
   canonical name and default branch) with its role and monorepo ``paths``.
 - ``PATCH /api/projects/{id}/repos/{owner}/{name}``: change the role or the paths.
 - ``DELETE /api/projects/{id}/repos/{owner}/{name}``: unbind it.
+
+The repository routes run ``mia.manage.repos``, shared with the MCP tools ``github_repos_list``,
+``repo_list``, ``project_repo_add``, ``project_repo_update`` and ``project_repo_remove`` (P17.14, R-MCP).
 - ``GET /api/github/read-deny``: the built-in repo read deny list and the owner's additions (P8.03, S-04).
 - ``PUT /api/github/read-deny``: replace the owner's additions; the built-in list cannot be shortened.
 
@@ -25,10 +28,9 @@ The setup wizard's step 7 uses these same routes (skippable). GitHub is reached 
 ``mia.connectors.github`` (T-07, U-05); the token is registered with the redactor before every call (S-01).
 """
 
-import asyncio
 import json
 import secrets
-from collections.abc import Awaitable, Mapping
+from collections.abc import Awaitable
 from datetime import UTC, datetime
 from typing import Annotated, Literal
 
@@ -36,8 +38,18 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Request, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import Engine
 
-from mia.connectors.base.errors import ConnectorError, TransientError
-from mia.connectors.github import SOURCE, GitHubApi, TokenCheck, readable
+from mia.connectors.github import SOURCE, GitHubApi, TokenCheck
+from mia.manage.repos import (
+    GitHubCallError,
+    ProjectRepoView,
+    add_repo,
+    github_call,
+    github_connection,
+    project_repos,
+    readable_repos,
+    remove_repo,
+    update_repo,
+)
 from mia.panel_api.auth import require_session
 from mia.panel_api.connections import state_engine, vault_of
 from mia.repos.read import DENY
@@ -47,16 +59,13 @@ from mia.state.projects import (
     ProjectConflictError,
     ProjectModelError,
     ProjectNotFoundError,
-    ProjectRepo,
     ProjectStore,
-    normalize_repo_paths,
 )
 from mia.state.settings import SettingError, read_deny, set_read_deny
 from mia.vault import REDACTOR, Secret
 
 __all__ = ["router", "seal_token", "tested_token"]
 
-CALL_TIMEOUT_SECONDS = 60.0
 _TOKEN_FIELD = "token"  # noqa: S105 - the vault record's field name, not a secret
 
 
@@ -144,20 +153,12 @@ def _refused(exc: ProjectModelError) -> HTTPException:
     return HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc))
 
 
-def _github_failure(error: ConnectorError) -> HTTPException:
-    """A failed GitHub call as the panel shows it: 422 with the readable, redacted reason."""
-    return HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, REDACTOR.redact(readable(error)))
-
-
 async def _github[T](awaitable: Awaitable[T]) -> T:
+    """A GitHub call; a failure is the panel's 422 with the readable, redacted reason."""
     try:
-        return await asyncio.wait_for(awaitable, CALL_TIMEOUT_SECONDS)
-    except TimeoutError:
-        raise _github_failure(
-            TransientError(f"no answer from GitHub within {int(CALL_TIMEOUT_SECONDS)} seconds")
-        ) from None
-    except ConnectorError as exc:
-        raise _github_failure(exc) from None
+        return await github_call(awaitable)
+    except GitHubCallError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
 
 
 async def tested_token(request: Request, token: str) -> TokenCheck:
@@ -173,24 +174,10 @@ def seal_token(request: Request, connection_id: str, token: str) -> None:
 
 
 def _github_connection(store: ProjectStore, connection_id: str) -> Connection:
-    found = next(
-        (c for c in store.snapshot().connections if c.connection_id == connection_id and c.source == SOURCE),
-        None,
-    )
-    if found is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, f"GitHub connection {connection_id} does not exist")
-    return found
-
-
-def _token(request: Request, connection: Connection) -> str:
-    vault = vault_of(request)
-    record = credential_record_id(connection.connection_id)
-    if not vault.exists(record):
-        raise HTTPException(status.HTTP_409_CONFLICT, "no token is saved for this connection; save one first")
-    values = json.loads(vault.get(record).reveal())
-    token = str(values.get(_TOKEN_FIELD, "")) if isinstance(values, Mapping) else ""
-    REDACTOR.register(token)
-    return token
+    try:
+        return github_connection(store.snapshot(), connection_id)
+    except ProjectModelError as exc:
+        raise _refused(exc) from None
 
 
 def _seal(request: Request, connection_id: str, token: str) -> None:
@@ -211,24 +198,23 @@ def _connection_info(request: Request, c: Connection) -> GitHubConnectionInfo:
     )
 
 
-def _repo_info(r: ProjectRepo, names: Mapping[str, str]) -> ProjectRepoInfo:
+def _repo_info(r: ProjectRepoView) -> ProjectRepoInfo:
     return ProjectRepoInfo(
         repo=r.repo,
         connection_id=r.connection_id,
-        connection_name=names.get(r.connection_id, r.connection_id),
+        connection_name=r.connection_name,
         default_branch=r.default_branch,
         paths=list(r.paths),
         role=r.role,  # type: ignore[arg-type]  # the store admits only REPO_ROLES
-        created_at=r.created_at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        created_at=r.created_at,
     )
 
 
 def _project_repos(store: ProjectStore, project_id: str) -> list[ProjectRepoInfo]:
-    snapshot = store.snapshot()
-    if snapshot.project(project_id) is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, f"project {project_id} does not exist")
-    names = {c.connection_id: c.display_name for c in snapshot.connections}
-    return [_repo_info(r, names) for r in snapshot.repos if r.project_id == project_id]
+    try:
+        return [_repo_info(r) for r in project_repos(store.snapshot(), project_id)]
+    except ProjectModelError as exc:
+        raise _refused(exc) from None
 
 
 # --- routes ----------------------------------------------------------------------------------------------
@@ -290,23 +276,19 @@ async def renew_github_token(
 @router.get("/github/connections/{connection_id}/repos", operation_id="listGitHubRepos")
 async def list_github_repos(connection_id: ConnectionId, request: Request) -> list[GitHubRepoInfo]:
     """The repositories the connection's token can read, each with the projects it is bound to."""
-    store = _store(request)
-    connection = _github_connection(store, connection_id)
-    found = await _github(_api(request).list_repos(_token(request, connection)))
-    snapshot = store.snapshot()
-    names = {p.project_id: p.name for p in snapshot.projects}
-    bound: dict[str, list[GitHubRepoProject]] = {}
-    for r in snapshot.repos:
-        bound.setdefault(r.repo.lower(), []).append(
-            GitHubRepoProject(project_id=r.project_id, name=names.get(r.project_id, r.project_id))
-        )
+    try:
+        found = await readable_repos(_api(request), _store(request), vault_of(request), connection_id)
+    except ProjectModelError as exc:
+        raise _refused(exc) from None
+    except GitHubCallError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
     return [
         GitHubRepoInfo(
             full_name=r.full_name,
             default_branch=r.default_branch,
             private=r.private,
             archived=r.archived,
-            projects=bound.get(r.full_name.lower(), []),
+            projects=[GitHubRepoProject(project_id=p.project_id, name=p.name) for p in r.projects],
         )
         for r in found
     ]
@@ -326,25 +308,21 @@ async def add_project_repo(
 ) -> list[ProjectRepoInfo]:
     """Bind a repository the connection's token can read, with its role and monorepo paths."""
     store = _store(request)
-    if store.snapshot().project(project_id) is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, f"project {project_id} does not exist")
-    connection = _github_connection(store, body.connection_id)
-    try:  # refuse a malformed path before asking GitHub
-        normalize_repo_paths(body.paths)
-    except ProjectModelError as exc:
-        raise _refused(exc) from None
-    found = await _github(_api(request).get_repo(_token(request, connection), body.repo.strip()))
     try:
-        store.bind_repo(
+        await add_repo(
+            _api(request),
+            store,
+            vault_of(request),
             project_id,
-            connection.connection_id,
-            found.full_name,
-            default_branch=found.default_branch,
+            connection_id=body.connection_id,
+            repo=body.repo,
             role=body.role,
             paths=body.paths,
         )
     except ProjectModelError as exc:
         raise _refused(exc) from None
+    except GitHubCallError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
     return _project_repos(store, project_id)
 
 
@@ -355,7 +333,7 @@ async def update_project_repo(
     """Change the repository's role or its monorepo paths."""
     store = _store(request)
     try:
-        store.update_repo(project_id, f"{owner}/{name}", role=body.role, paths=body.paths)
+        update_repo(store, project_id, f"{owner}/{name}", role=body.role, paths=body.paths)
     except ProjectModelError as exc:
         raise _refused(exc) from None
     return _project_repos(store, project_id)
@@ -368,7 +346,7 @@ async def remove_project_repo(
     """Unbind the repository from the project."""
     store = _store(request)
     try:
-        store.unbind_repo(project_id, f"{owner}/{name}")
+        remove_repo(store, project_id, f"{owner}/{name}")
     except ProjectModelError as exc:
         raise _refused(exc) from None
     return _project_repos(store, project_id)

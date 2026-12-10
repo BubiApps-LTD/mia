@@ -222,7 +222,7 @@ FIRST = 512
 SNAPSHOT = Path(__file__).resolve().parents[2] / "mia/mcp/instructions.md"
 TEMPLATE = Path(__file__).resolve().parents[2] / "mia/mcp/instructions.md.j2"
 TOOL_LIKE = re.compile(
-    r"^(?:mia|projects?|catalog|sql|sync|repo|actions|entity|live|source_query|connections?|setup|human|sources|stream|bindings|app)_[a-z0-9_]+$"
+    r"^(?:mia|projects?|catalog|sql|sync|repo|actions|entity|live|source_query|connections?|setup|human|sources|stream|bindings|app|github)_[a-z0-9_]+$"
 )
 
 

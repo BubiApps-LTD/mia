@@ -440,7 +440,8 @@ def create_app(
             # requested pull is due on the scenario's day
             clock=lambda: clock() if callable(clock := _app_attr("clock")) else datetime.now(UTC),
         ),
-        RepoToolService(repo_reader),
+        # P17.14: the Repos tab tools read the GitHub token from the vault and ask GitHub like the panel
+        RepoToolService(repo_reader, vault=sync_vault, github=lambda: _app_attr("github_api")),
         ActionToolService(proposals, reader),
         ConnectionToolService(
             lambda: app_state.get("engine"),

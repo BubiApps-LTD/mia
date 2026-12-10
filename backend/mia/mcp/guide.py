@@ -392,6 +392,10 @@ def setup_markdown(status: SetupStatusResult | None, why_not: str | None = None)
         "like its panel page (scope `configure`).",
         "- `connection_discover` lists what the key sees (ad accounts, apps, properties); `bindings_set` "
         "marks (or unmarks) the project's parts, like the panel's part picker (scope `configure`).",
+        "- After a GitHub connection has its token, `github_repos_list` lists the repositories it can read; "
+        "`project_repo_add` (scope `configure`) binds one with its role and monorepo paths, "
+        "`project_repo_update` and `project_repo_remove` edit or unbind it; `repo_list` shows them. Keys "
+        "and environment files stay unreadable.",
         "- `sync_request(connection=...)` queues every stream that is on, like the panel's Sync now; "
         "`stream_history_retry` queues a stream's failed history parts again (scope `sync`).",
         "- `connection_writes_disable` (scope `configure`) deletes an ad connection's write key; "

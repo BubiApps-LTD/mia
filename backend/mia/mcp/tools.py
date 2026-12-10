@@ -55,6 +55,10 @@ TOOLS: tuple[str, ...] = (
     "app_add",
     "app_update",
     "app_remove",
+    "github_repos_list",
+    "project_repo_add",
+    "project_repo_update",
+    "project_repo_remove",
 )
 """Registered tool names: the read tools (P3.07, ``mia.mcp.read_tools.READ_TOOLS``),
 ``source_query_ga4`` (P5.02, ``mia.mcp.ga4_tool``), ``sync_request`` (P8.02, ``mia.mcp.sync_tool``) and the
@@ -66,7 +70,9 @@ repo tools (P8.03, ``mia.mcp.repo_tools.REPO_TOOLS``) and the proposal tools (P9
 ``connection_update`` with ``stream_set`` (P17.05), ``stream_history_retry`` (P17.06) and
 ``connection_discover`` with ``bindings_set`` (P17.07), ``connection_disconnect`` with
 ``connection_writes_disable`` (P17.09), ``project_create`` with ``project_update`` (P17.11) and
-``project_delete`` (P17.12), ``app_add``, ``app_update`` and ``app_remove`` (P17.13)."""
+``project_delete`` (P17.12), ``app_add``, ``app_update`` and ``app_remove`` (P17.13) and the Repos tab tools
+``github_repos_list``, ``project_repo_add``, ``project_repo_update`` and ``project_repo_remove`` (P17.14,
+``mia.mcp.repo_tools.REPO_ADMIN_TOOLS``)."""
 
 TOOL_SCOPES: dict[str, str] = {
     **dict.fromkeys(TOOLS, "read"),
@@ -88,6 +94,9 @@ TOOL_SCOPES: dict[str, str] = {
     "app_add": "configure",
     "app_update": "configure",
     "app_remove": "configure",
+    "project_repo_add": "configure",
+    "project_repo_update": "configure",
+    "project_repo_remove": "configure",
     "actions_propose": "propose",
     "actions_cancel": "propose",
 }

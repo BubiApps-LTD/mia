@@ -153,6 +153,25 @@ PROJECT_EDIT_TOOLS = ("project_update",)
 APP_ADD_TOOLS = ("app_add",)
 APP_EDIT_TOOLS = ("app_update",)
 APP_REMOVE_TOOLS = ("app_remove",)
+# P17.14: the Repos tab. github_repos_list asks GitHub (read-only, open world); project_repo_add looks the
+# repository up on GitHub and binds it (not idempotent, open world); project_repo_update edits the binding
+# (SETTINGS_HINTS); project_repo_remove unbinds it (REDUCE_HINTS).
+GITHUB_READ_TOOLS = ("github_repos_list",)
+GITHUB_READ_HINTS = {
+    "readOnlyHint": True,
+    "destructiveHint": False,
+    "idempotentHint": True,
+    "openWorldHint": True,
+}
+REPO_ADD_TOOLS = ("project_repo_add",)
+REPO_ADD_HINTS = {
+    "readOnlyHint": False,
+    "destructiveHint": False,
+    "idempotentHint": False,
+    "openWorldHint": True,
+}
+REPO_EDIT_TOOLS = ("project_repo_update",)
+REPO_REMOVE_TOOLS = ("project_repo_remove",)
 REPO_TOOLS = ("repo_list", "repo_tree", "repo_search", "repo_read", "repo_log")  # P8.03, read-only
 SYNC_HINTS = {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": True}
 ACTION_HINTS = {
@@ -410,6 +429,10 @@ async def test_lists_are_deterministic_and_name_ordered(site: dict[str, str]) ->
             *APP_ADD_TOOLS,
             *APP_EDIT_TOOLS,
             *APP_REMOVE_TOOLS,
+            *GITHUB_READ_TOOLS,
+            *REPO_ADD_TOOLS,
+            *REPO_EDIT_TOOLS,
+            *REPO_REMOVE_TOOLS,
         ]
     )
     assert {r["uri"] for r in first["resources"]} == {
@@ -446,6 +469,10 @@ async def test_schemas_are_valid_and_annotations_correct(site: dict[str, str]) -
             or name in CONNECTION_TOOLS
             or name in HISTORY_RETRY_TOOLS
             or name in DISCOVER_TOOLS
+            else GITHUB_READ_HINTS
+            if name in GITHUB_READ_TOOLS
+            else REPO_ADD_HINTS
+            if name in REPO_ADD_TOOLS
             else LINK_HINTS
             if name in LINK_TOOLS
             or name in CREATE_TOOLS
@@ -456,8 +483,9 @@ async def test_schemas_are_valid_and_annotations_correct(site: dict[str, str]) -
             or name in BINDING_TOOLS
             or name in PROJECT_EDIT_TOOLS
             or name in APP_EDIT_TOOLS
+            or name in REPO_EDIT_TOOLS
             else REDUCE_HINTS
-            if name in REDUCE_TOOLS or name in APP_REMOVE_TOOLS
+            if name in REDUCE_TOOLS or name in APP_REMOVE_TOOLS or name in REPO_REMOVE_TOOLS
             else SETUP_HINTS[name]
             if name in SETUP_TOOLS
             else ACTION_HINTS.get(name, READ_HINTS)

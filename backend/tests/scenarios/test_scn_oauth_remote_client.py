@@ -103,6 +103,9 @@ NO_SCOPE: dict[str, str] = {
     "app_add": "no configure scope",  # P17.13
     "app_update": "no configure scope",  # P17.13
     "app_remove": "no configure scope",  # P17.13
+    "project_repo_add": "no configure scope",  # P17.14
+    "project_repo_update": "no configure scope",  # P17.14
+    "project_repo_remove": "no configure scope",  # P17.14
 }
 # A well-formed call per tool that is not read-only; the set is checked against tools/list, so a new write
 # tool fails this scenario until it is covered here.
@@ -150,6 +153,14 @@ WRITE_CALLS: dict[str, dict[str, Any]] = {
     },  # P17.13
     "app_update": {"project": PUZZLE, "app": "a-does-not-exist", "name": "Not renamed"},  # P17.13
     "app_remove": {"project": PUZZLE, "app": "a-does-not-exist"},  # P17.13
+    "project_repo_add": {
+        "project": PUZZLE,
+        "connection": "github-none",
+        "repo": "acme/none",
+        "role": "app",
+    },  # P17.14
+    "project_repo_update": {"project": PUZZLE, "repo": "acme/none", "role": "app"},  # P17.14
+    "project_repo_remove": {"project": PUZZLE, "repo": "acme/none"},  # P17.14
 }
 
 
