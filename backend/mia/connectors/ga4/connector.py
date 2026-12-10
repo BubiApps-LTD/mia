@@ -29,6 +29,7 @@ import os
 import re
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Final
@@ -168,6 +169,17 @@ CAPABILITIES: Final[Sequence[Mapping[str, str]]] = (
     },
 )
 """The capability entries of C-06 for ``meta.capabilities`` (standard mode, ADR-0008)."""
+
+
+@dataclass(frozen=True)
+class AgentPull:
+    """One agent definition pull (P15.18): its lake record and the exact rows it wrote (``AGENT_SCHEMA``).
+
+    The batch is the call's answer also when the pull was unchanged (V-08 ``same_as``, no file written): it
+    is identical by content hash, so the tool builds its page from it without reading the lake."""
+
+    record: PullRecord
+    batch: pa.RecordBatch
 
 
 class Ga4Connector:
@@ -438,11 +450,11 @@ class Ga4Connector:
         quota: QuotaGuard,
         before: Callable[[], None] = lambda: None,
         after: Callable[[Mapping[str, Any]], None] = lambda _: None,
-    ) -> PullRecord:
+    ) -> AgentPull:
         """One pull of an agent definition over its range (account ``<property>:<report_def_id>``).
 
         The pull replaces that definition's answer for the same range in full, also when it has no row
-        (V-02). Only the writer process calls this (T-01).
+        (V-02). Returns the record with the rows written (P15.18). Only the writer process calls this (T-01).
         """
         prop = property_id_of(property_id)
         start, end = report.date_range(today)
@@ -458,7 +470,9 @@ class Ga4Connector:
             window_end=end,
             api_version=API_VERSION if report.kind == "report" else FUNNEL_API_VERSION,
         )
-        return writer.write_pull(meta, AGENT_SCHEMA, [to_agent_batch(rows)] if rows else [])
+        batch = to_agent_batch(rows)
+        record = writer.write_pull(meta, AGENT_SCHEMA, [batch] if rows else [])
+        return AgentPull(record, batch)
 
     async def pull_saved_reports_to_lake(
         self,
@@ -472,9 +486,11 @@ class Ga4Connector:
         """The scheduled pull of ``agent_reports``: every saved definition of the property put on the
         schedule, under the scheduled pulls' quota guard; a quota refusal stops before the next request."""
         return [
-            await self.pull_agent_report_to_lake(
-                client, writer, property_id, report, today, quota=quota or self.quota
-            )
+            (
+                await self.pull_agent_report_to_lake(
+                    client, writer, property_id, report, today, quota=quota or self.quota
+                )
+            ).record
             for report in reports
         ]
 

@@ -5269,7 +5269,7 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
 
 ## source_query_ga4
 
-**GA4 report or funnel.** Run your own GA4 Data API report (runReport) or funnel (runFunnelReport, v1alpha) for one project's GA4 property, within the tool's GA4 quota budget. The answer is written to core.ga4_report_rows (report_def_id agent_*) and returned as a page with provenance and a query_id for sql_page. save keeps the definition; schedule also pulls it daily; saved_report_id reruns a saved one; with neither definition nor saved_report_id every definition the project ran or saved is listed (core.ga4_agent_report_defs) and GA4 is not called. A call answers within 40 s; an error with code publish_pending means the answer is stored: read it later with its read_sql in sql_query, do not run it again.
+**GA4 report or funnel.** Run your own GA4 Data API report (runReport) or funnel (runFunnelReport, v1alpha) for one project's GA4 property, within the tool's GA4 quota budget. The answer is written to core.ga4_report_rows (report_def_id agent_*) and returned as a page with provenance and a query_id for sql_page. save keeps the definition; schedule also pulls it daily; saved_report_id reruns a saved one; with neither definition nor saved_report_id every definition the project ran or saved is listed (core.ga4_agent_report_defs) and GA4 is not called. The answer comes from the call's own pull at once, also while the warehouse publish still runs (report.published false); report.read_sql reads the same rows with sql_query once published, so do not run the definition again to read it.
 
 Annotations: read-only yes, destructive no, idempotent no, open world yes.
 
@@ -5610,6 +5610,16 @@ Annotations: read-only yes, destructive no, idempotent no, open world yes.
           "tokens_budget_this_hour": {
             "title": "Tokens Budget This Hour",
             "type": "integer"
+          },
+          "published": {
+            "description": "true only when the warehouse publish holding this pull had finished before the page was built; false: the page is the call's own pull, read it later with read_sql.",
+            "title": "Published",
+            "type": "boolean"
+          },
+          "read_sql": {
+            "description": "The sql_query statement that reads this pull from hist.ga4_report_rows_versions once it is published (sync_status shows the warehouse state).",
+            "title": "Read Sql",
+            "type": "string"
           }
         },
         "required": [
@@ -5625,7 +5635,9 @@ Annotations: read-only yes, destructive no, idempotent no, open world yes.
           "tokens_spent_today",
           "tokens_budget_today",
           "tokens_spent_this_hour",
-          "tokens_budget_this_hour"
+          "tokens_budget_this_hour",
+          "published",
+          "read_sql"
         ],
         "title": "Ga4RunInfo",
         "type": "object"

@@ -31,7 +31,7 @@ import re
 import threading
 import unicodedata
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, Final
@@ -63,7 +63,7 @@ from mia.mcp.sandbox.compiler import (
     parse_as_of,
     resolve_scope,
 )
-from mia.mcp.sandbox.exposure import HIDE, Exposure, Policy
+from mia.mcp.sandbox.exposure import HASH, HIDE, Exposure, Policy
 from mia.mcp.sandbox.precheck import AS_OF_SCHEMA, DIALECT, SCHEMAS, SandboxRejected, precheck
 from mia.mcp.sandbox.runner import QuerySandbox, Worker
 from mia.mcp.scan_coverage import (
@@ -1468,16 +1468,30 @@ class ReadService:
         columns: Sequence[str],
         rows: Sequence[Sequence[object]],
         budget: int | None = None,
+        *,
+        pending: "LakeAnswer | None" = None,
     ) -> Page:
         """A page of rows MIA built itself (not agent SQL), with the provenance of ``relation`` in the
-        project's scope, paged by ``query_id`` like ``sql_query`` (U-03)."""
+        project's scope, paged by ``query_id`` like ``sql_query`` (U-03).
+
+        The generation's ``mcp_exposure`` of ``relation`` applies as in ``sql_query`` (S-10): a token that
+        may not read the relation is refused, ``hide`` columns are left out and ``hash`` columns hashed.
+        ``pending`` names the lake pull the rows come from when no published generation holds it yet
+        (P15.18): the provenance summary and its structured form say so, with the catalog caveats of
+        ``relation`` kept."""
         snapshot = self._snapshot()
         scope = self._scope(caller, project, snapshot)
         meta = self._require_meta()
+        policy = self._policy(caller)
+        refusal = policy.refusal(relation, meta.relations.exposure)
+        if refusal is not None:
+            raise ReadError(refusal)
+        shown_columns, shown_rows = _exposed(relation, columns, rows, meta.relations.exposure, policy)
         lookup = FreshnessLookup(meta, self._scope_own(caller, snapshot, scope))
-        result = QueryResult.of(
-            tuple(columns), [tuple(r) for r in rows], build_provenance([relation], lookup)
-        )
+        provenance = build_provenance([relation], lookup)
+        if pending is not None:
+            provenance = replace(provenance, answer=pending.line())
+        result = QueryResult.of(shown_columns, shown_rows, provenance)
         try:
             return self._cache.first_page(self._binding(caller, scope), result, budget)
         except ValueError as exc:
@@ -2328,6 +2342,51 @@ def _first(columns: Sequence[str], names: Sequence[str], *, required: bool = Tru
     if required:
         raise ReadError(f"the entity history has no {names[0]} column in this version")
     return ""
+
+
+@dataclass(frozen=True)
+class LakeAnswer:
+    """The lake pull a page was built from before any published generation holds it (P15.18)."""
+
+    pull_id: str
+    pulled_at: datetime
+    relation: str
+    """The raw relation the pull belongs to, e.g. ``raw.ga4__agent_reports``."""
+
+    def line(self) -> str:
+        pulled = self.pulled_at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return (
+            f"this answer: lake pull {self.pull_id} ({self.relation}), pulled {pulled}, not yet in a "
+            "published warehouse generation"
+        )
+
+
+def _exposed(
+    relation: str,
+    columns: Sequence[str],
+    rows: Sequence[Sequence[object]],
+    exposure: Exposure,
+    policy: Policy,
+) -> tuple[tuple[str, ...], list[tuple[object, ...]]]:
+    """``columns`` and ``rows`` under the relation's ``mcp_exposure`` (S-10), as the compiler projects it:
+    ``hide`` columns left out, ``hash`` columns as ``sha256(key || CAST(value AS VARCHAR))``."""
+    marks = [exposure.of(relation, c) for c in columns]
+    if any(m == HASH for m in marks) and not policy.hash_key:
+        raise ReadError(f"{relation} has hashed columns and no hash key is set")
+    keep = [i for i, m in enumerate(marks) if m != HIDE]
+    if columns and not keep:
+        raise ReadError(f"every column of {relation} is hidden (S-10)")
+
+    def cell(value: object, mark: str) -> object:
+        if mark != HASH or value is None:
+            return value
+        text = value.isoformat() if isinstance(value, date) else str(value)
+        return hashlib.sha256((policy.hash_key + text).encode("utf-8")).hexdigest()
+
+    return (
+        tuple(columns[i] for i in keep),
+        [tuple(cell(r[i], marks[i]) for i in keep) for r in rows],
+    )
 
 
 def _entity_column(columns: Sequence[str]) -> str:

@@ -127,9 +127,9 @@ class Site:
             connector=lambda credential: Ga4Connector(credential, transport=self.api, now=self.clock),
             budget=budget,
             clock=self.clock,
-            # These tests check the answer, not the call budget: a real rebuild on a loaded host can pass the
-            # 40 s CALL_BUDGET and turn the answer into a publish_pending handle (K2 P14 r0). The budget and
-            # the handle are tested with a held publish in test_ga4_live_funnel.py.
+            # These tests check the answer, not the call budget (tested in test_ga4_live_funnel.py): a GA4
+            # pull on a loaded host must not hit the 40 s CALL_BUDGET. Since P15.18 the call never waits for
+            # the publish; a test that reads the warehouse after a call awaits service.published() first.
             call_budget=ANSWER_WAIT,
         )
 
@@ -266,6 +266,7 @@ async def test_a_report_lands_in_core_and_comes_back_as_a_page_with_provenance(s
     assert run2 is not None
     assert run2.report_def_id == run.report_def_id
     assert run2.pull_id != run.pull_id
+    await service.published()  # the call answered from its pull; the warehouse read needs the publish
     core = site.reader.query(ALL, PUZZLE, by_definition("pull_id, value", run.report_def_id))
     assert {r[0] for r in core.rows} == {run2.pull_id}
     assert len(core.rows) == 6
@@ -317,6 +318,7 @@ async def test_a_range_aggregate_and_a_funnel_carry_the_range_end_as_their_day(s
     }  # fmt: skip
     first = [r for r in rows if "First open" in r["dimensions"] and r["metric"] == "activeUsers"]
     assert [r["value"] for r in first] == ["14.000000000"]
+    await service.published()  # the call answered from its pull; the warehouse read needs the publish
     tz = site.reader.query(ALL, PUZZLE, by_definition("DISTINCT source_tz", funnel.report_def_id))
     assert [r[0] for r in tz.rows] == ["Europe/Istanbul"]
 
@@ -416,6 +418,7 @@ async def test_listing_shows_unsaved_run_definitions(site: Site) -> None:
         "SELECT report_def_id, saved, metrics, dimension_filter, ranges FROM core.ga4_agent_report_defs "
         "ORDER BY report_def_id"
     )
+    await service.published()  # the call answered from its pull; the warehouse read needs the publish
     found: list[Any] = list(site.reader.query(PUZZLE_ONLY, PUZZLE, sql).rows)
     assert len(found) == 1
     assert found[0][0] == run.report_def_id
@@ -580,6 +583,7 @@ async def test_the_tool_stays_inside_the_project_and_its_bound_property(site: Si
     assert listing.structured["rows"] == []  # another project's saved definitions stay hidden
     with pytest.raises(ReadError, match="no saved definition"):
         await service.run(HABIT_ONLY, HABIT, saved_report_id=run.report_def_id)
+    await service.published()  # published, the pull still stays out of the other project
     rows = site.reader.query(HABIT_ONLY, HABIT, by_definition("count(*)", run.report_def_id))
     assert rows.rows == ((0,),)
     ProjectStore(site.engine).set_connection_status(CONNECTION, "auth_error")
@@ -630,9 +634,10 @@ async def test_the_tool_is_listed_and_its_result_matches_the_output_schema(site:
     assert listing.structured_content["report"] is None  # type: ignore[union-attr]
 
 
-async def test_a_failing_publish_returns_pulled_not_yet_published_and_records_usage(site: Site) -> None:
-    """P11.32: the answer is in the lake and its quota spending is recorded; the agent gets a structured,
-    untrusted-marked error with the classified reason only, never the raw error text or an exception."""
+async def test_a_failing_publish_still_answers_from_the_pull_and_records_usage(site: Site) -> None:
+    """P11.32, contract changed by P15.18: the answer is the call's own pull, so a failing publish no longer
+    fails the call; the answer stays in the lake, its quota spending is recorded, and the raw error text never
+    reaches the agent."""
 
     def failing_publish(engine: Engine) -> int:
         raise duckdb.IOException('IO Error: Cannot open file "/data/lake/x.parquet": Too many open files')
@@ -645,25 +650,24 @@ async def test_a_failing_publish_returns_pulled_not_yet_published_and_records_us
         failing_publish,
         connector=lambda credential: Ga4Connector(credential, transport=site.api, now=site.clock),
         clock=site.clock,
-        call_budget=ANSWER_WAIT,  # the failed publish is the answer under test, not the call budget
+        call_budget=ANSWER_WAIT,
     )
     server = build_server(None, site.reader, None, service)
     marker = auth_context_var.set(AuthenticatedUser(PUZZLE_ONLY.access_token()))
     try:
         result = await server.call_tool(TOOL, {"project": PUZZLE, "definition": TOTALS})
+        await service.published()  # the failure is logged in the background, never raised
     finally:
         auth_context_var.reset(marker)
-    assert result.is_error  # type: ignore[union-attr]
+    assert not result.is_error  # type: ignore[union-attr]
     data = result.structured_content  # type: ignore[union-attr]
     assert data is not None
     assert list(data)[:2] == ["provenance", "untrusted"]
-    error = data["error"]
-    assert error["code"] == "pulled_not_published"
-    assert error["reason"] == "open_file_limit"
-    assert "pulled, not yet published" in error["message"]
+    assert data["report"]["published"] is False
+    assert {r["value"] for r in rows_of(data)} == {"130.000000000", "41.000000000"}
     text = result.content[0].text  # type: ignore[union-attr]
     assert "x.parquet" not in text
     assert "Too many open files" not in text
     [pull] = LakeWriter(site.folder / "lake").pulls("ga4", AGENT_STREAM)
-    assert error["pull_id"] == pull.pull_id
+    assert data["report"]["pull_id"] == pull.pull_id
     assert Ga4ToolLedger(site.engine).spent(DOCS_PROPERTY, site.clock()).today > 0
