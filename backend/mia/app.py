@@ -11,9 +11,9 @@ import secrets
 import threading
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Final
+from typing import Any, Final
 
 import anyio.to_thread
 from fastapi import FastAPI
@@ -36,8 +36,10 @@ from mia.connectors.registry import connector_by_id
 from mia.connectors.stale_auth import recheck_auth_errors_loop
 from mia.datadir import ensure_layout, service_lock
 from mia.lake.maintenance import close_windows, maintenance_handler
+from mia.manage.connections import card_connectors
 from mia.mcp.action_tools import ActionToolService
 from mia.mcp.audit import AuditLog
+from mia.mcp.connection_tools import ConnectionToolService
 from mia.mcp.ga4_tool import REFRESH_LOCK, Ga4QueryService, refresh_warehouse
 from mia.mcp.reader import ReadService, generation_path
 from mia.mcp.repo_tools import RepoToolService
@@ -370,6 +372,9 @@ def create_app(
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(stop.wait(), RECONCILE_EVERY.total_seconds())
 
+    def _app_attr(name: str) -> Any:
+        return getattr(getattr(app_ref.get("app"), "state", None), name, None)
+
     def sync_vault() -> Vault | None:
         engine = app_state.get("engine")
         key = getattr(getattr(app_ref.get("app"), "state", None), "master_key", None)
@@ -403,6 +408,13 @@ def create_app(
         ),
         RepoToolService(repo_reader),
         ActionToolService(proposals, reader),
+        ConnectionToolService(
+            lambda: app_state.get("engine"),
+            vault=sync_vault,
+            connectors=lambda: card_connectors(_app_attr("source_connectors")),
+            pulls_connectors=lambda: _app_attr("pulls_connectors") is True,
+            clock=lambda: clock() if callable(clock := _app_attr("clock")) else datetime.now(UTC),
+        ),
     )
     # P10.01: a 401 from /mcp names the RFC 9728 metadata once the public HTTPS URL is set.
     mcp_app = protect_mcp(mount_app(mcp_server), lambda: app_state.get("engine"))

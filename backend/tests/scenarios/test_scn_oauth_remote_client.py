@@ -84,6 +84,7 @@ NO_SCOPE: dict[str, str] = {
     "actions_propose": NO_PROPOSE,
     "actions_cancel": NO_PROPOSE,
     "sync_request": "no sync scope",
+    "connection_test": "no sync scope",  # P16.04
 }
 # A well-formed call per tool that is not read-only; the set is checked against tools/list, so a new write
 # tool fails this scenario until it is covered here.
@@ -102,6 +103,7 @@ WRITE_CALLS: dict[str, dict[str, Any]] = {
     },
     "actions_cancel": {"project": PUZZLE, "proposal_id": "prop_does_not_exist"},
     "sync_request": {"project": PUZZLE, "repo": "bubiapps/puzzle-pals"},
+    "connection_test": {"project": PUZZLE, "connection": "conn-does-not-exist"},  # P16.04
 }
 
 

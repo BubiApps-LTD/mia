@@ -26,6 +26,7 @@ All data tools (except `catalog_*`) take a mandatory `project` field; its value 
 | `actions_capabilities` | read | readOnly | Platform × action type: whether it is enabled, guardrails, platform constraints (Meta 4 budget changes per hour, App campaign strategy lock…) |
 | `actions_list` / `actions_get` | read | readOnly | Proposals and their statuses, execution results, audit log |
 | `sync_request` | sync (or propose) | idempotent, openWorld | Priority re-sync for a repository or data source (internal to MIA; never writes to an ad account). Built for repositories in P8.02 and data sources in P11.46 ([below](#sync_request-as-built-p802-p1146)) |
+| `connection_test` | sync (or propose) | idempotent, openWorld | The panel's Test for one connection bound to or owned by the project: ends its stream holds, proves the saved credential, and on a pass sets it `active` and plans its first sync (built in P16.04, [below](#connection_test-as-built-p1604)) |
 | `actions_propose` | propose | destructive: false (no effect without approval), openWorld | Records one or more write actions as a proposal. Returns: `proposal_id`, validation result, before/after diff, guardrail checks, panel link |
 | `actions_cancel` | propose | idempotent | Cancels a pending proposal |
 
@@ -102,6 +103,15 @@ All data tools (except `catalog_*`) take a mandatory `project` field; its value 
   - **Stream holds (P11.39):** unlike panel Sync now, MCP never clears an active permanent-error hold; a held stream returns `state: refused` with its scrubbed, escaped reason until the hold lapses (e.g. credential replaced or bindings changed).
 - **Result:** `provenance` first, `untrusted` second (`repo.error` in repo mode; `requests[].reason` in source mode). Repo mode sets `repo` (`status`, `branch`, `head_commit`, `commits`, `log_depth`, `synced_at`, `attempted_at`, `error`). Source mode sets `requests` (`[{connection_id, source, stream, job_id, state, reason, retry_after, waiting_for}]`), `published_at` (current published generation time, UTC) and `poll_with` (`sync_status(project="...", job_ids=[...])`). `poll_with` is set only for a token with the `read` scope: `sync` gives no read access (ADR-0039), so for a sync-only token it is `null` and `poll_note` says polling needs the `read` scope (P11.64); `poll_note` is `null` otherwise.
 - Acceptance: `backend/tests/unit/test_repo_sync.py`, `backend/tests/unit/test_mcp_sync_request.py`, `isolation:test`, `scn_oauth_remote_client`.
+
+## connection_test as built (P16.04)
+
+- **Contract:** `backend/mia/mcp/connection_tools.py` over `backend/mia/manage/connections.py::run_connection_test`, the same function the panel route `POST /api/connections/{id}/test` (`testConnection`) calls, so the two cannot drift (R-MCP, ADR-0046). Annotations `readOnlyHint: false` (it changes MIA's connection status), `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: true` (it calls the source). Needs the `sync` scope (or `propose`, which implies it; ADR-0039, ADR-0047). Never writes to a source.
+- **Input:** `project` (one project the token may use; `portfolio` is refused) and `connection` (a `connection_id`, 1-64 characters). A connection that is neither bound to nor owned by the project is "not found in this project" (U-09); a shared account-level connection is tested as a whole, as in the panel.
+- **Effect:** ends the connection's stream holds (P11.39), runs the connector's test call within 60 s, and on a pass marks the connection `active` with its check time (P15.05), records the credential's field names (never values), sets its identity hash (P11.49) and plans its first sync where the scheduler pulls connectors (P13.31). A rejected credential marks it `auth_error`; any other failure keeps the status. So an `auth_error` left by a stray 401 is cleared from chat (J-09).
+- **Secrets (U-08/S-01):** the credential is read from the vault inside MIA; no input field carries a secret and the result never holds a credential value. A missing credential is refused with a pointer to the human's page; the key is never typed in chat.
+- **Result:** `provenance` first, `untrusted` second (`message`, `error.reason`: the source's text, redacted, escaped and scrubbed of other projects' parts), then `connection_id`, `source`, `ok`, `status` and `error` (`{kind, reason, fix_url}` or `null`).
+- Acceptance: `backend/tests/unit/test_mcp_connection_test.py`; `mcp:conformance` checks the annotations; the import-linter contract `mcp-not-panel-api` keeps `mia.mcp` and `mia.manage` from importing `mia.panel_api`.
 
 ## Repo tools as built (P8.03)
 

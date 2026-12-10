@@ -150,7 +150,7 @@ async def test_the_ten_read_tools_are_listed_with_schemas_and_read_only_hints(si
     assert names == sorted(tool_names())  # the read tools, source_query_ga4 (P5.02) and sync_request (P8.02)
     assert set(READ_TOOLS) <= set(names)
     assert sorted(tool_names()) == sorted(
-        [*READ_TOOLS, "source_query_ga4", "sync_request", *REPO_TOOLS, *ACTIONS_TOOLS]
+        [*READ_TOOLS, "source_query_ga4", "sync_request", *REPO_TOOLS, *ACTIONS_TOOLS, "connection_test"]
     )
     assert forbidden_tool_names(names) == []
     for t in tools:
@@ -158,11 +158,18 @@ async def test_the_ten_read_tools_are_listed_with_schemas_and_read_only_hints(si
         assert t.output_schema is not None, t.name
         assert t.output_schema["type"] == "object", t.name
         assert t.annotations is not None, t.name
-        writes_state = t.name in ("sync_request", "actions_propose", "actions_cancel")
+        writes_state = t.name in ("sync_request", "actions_propose", "actions_cancel", "connection_test")
         assert t.annotations.read_only_hint is (not writes_state), t.name
         assert t.annotations.destructive_hint is False, t.name
         assert t.description, t.name
-        if t.name in (*DATA_TOOLS, "source_query_ga4", "sync_request", *REPO_TOOLS, *ACTIONS_TOOLS):
+        if t.name in (
+            *DATA_TOOLS,
+            "source_query_ga4",
+            "sync_request",
+            *REPO_TOOLS,
+            *ACTIONS_TOOLS,
+            "connection_test",
+        ):
             assert "project" in t.input_schema.get("required", []), t.name
     schema = next(t for t in tools if t.name == "sql_query").output_schema
     assert schema is not None

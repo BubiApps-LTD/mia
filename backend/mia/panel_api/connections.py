@@ -58,7 +58,7 @@ from mia.connectors.base.card import CardConnector
 from mia.connectors.base.errors import hold_hint
 from mia.connectors.base.jobs import AUTH_ERROR, DISCONNECTED
 from mia.connectors.base.spec import AuthType, ConnectorSpec, StreamSpec
-from mia.connectors.registry import CONNECTORS
+from mia.manage.connections import card_connectors, plan_first_sync
 from mia.panel_api.auth import require_session
 from mia.panel_api.forms import CredentialField, credential_fields, validate_credential
 from mia.panel_api.publish import Published, WarehousePublish, published_view, warehouse_publish
@@ -385,15 +385,7 @@ def connector_specs(request: Request) -> Mapping[str, ConnectorSpec]:
 
 def source_connectors(request: Request) -> Mapping[str, CardConnector]:
     """The connectors the source cards offer: ``app.state.source_connectors`` (tests), else shipped ones."""
-    configured = getattr(request.app.state, "source_connectors", None)
-    if configured is not None:
-        return dict(configured)
-    found: dict[str, CardConnector] = {}
-    for factory in CONNECTORS:
-        connector = factory()
-        if isinstance(connector, CardConnector) and isinstance(connector.spec, ConnectorSpec):
-            found[connector.spec.id] = connector
-    return found
+    return card_connectors(getattr(request.app.state, "source_connectors", None))
 
 
 def _iso(moment: datetime | None) -> str | None:
@@ -527,31 +519,6 @@ def _history(p: HistoryProgress) -> HistoryCounts:
         oldest_day=p.oldest_day.isoformat() if p.oldest_day is not None else None,
         finished_last_hour=p.finished_last_hour,
     )
-
-
-def plan_first_sync(
-    engine: Engine, connection_id: str, spec: ConnectorSpec, now: datetime, connector: object | None = None
-) -> int:
-    """Plan the first sync of a newly verified connection (P13.31, R-06, V-01): every stream that is on and
-    has no scheduled run yet gets ``next_due`` = now, so every screen can say when the first sync starts
-    ("Starts in a moment") instead of "No first sync is planned yet". A stream that already has a run
-    planned keeps it (a repeated test never moves the schedule). Queue state only (U-01); the in-process
-    scheduler queues the pulls on its next tick. The test route calls this only when the app's scheduler
-    pulls connectors (``app.state.pulls_connectors``, P11.13), so no screen promises a sync that never
-    starts. A stream ``connector`` does not schedule (``plannable``, P11.52) is not planned. Returns how many
-    streams were planned.
-    """
-    settings = ConnectionStreamStore(engine).settings(connection_id)
-    skipped = unscheduled_streams(engine, connector, spec, connection_id)
-    queue = JobQueue(engine)
-    planned = 0
-    for s in spec.streams:
-        if not settings.get(s.name, StreamSetting()).enabled or s.name in skipped:
-            continue
-        if queue.next_due(connection_id, s.name) is None:
-            queue.set_next_due(connection_id, s.name, now)
-            planned += 1
-    return planned
 
 
 def _connection(snapshot: ProjectSnapshot, connection_id: str) -> Connection:

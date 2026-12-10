@@ -86,7 +86,7 @@ Implementation: `backend/mia/scheduler/` (P1.10; ADR-0004). The queue is the `jo
 |---|---|
 | Rate limit (429, `RESOURCE_EXHAUSTED`, Meta BUC, TikTok 40100) | Wait according to the source's header (`Retry-After`, `RateLimit-Reset`, `X-FB-Ads-Insights-Throttle`); adapt the bucket policy |
 | Transient error (5xx, timeout) | Exponential backoff + jitter, at most 5 attempts |
-| Credential error (401/403, revoked token) | A 401 is a strike: the job retries in 10 minutes (no attempt used, status untouched) until 3 strikes from at least 2 distinct jobs within 60 minutes; then, and at once for a required-permission 403, stop the stream and set the source status to `auth_error`; the panel and `mia_overview` report it (J-09, P15.02, ADR-0047; see [expired credential](#expired-credential-j-09)) |
+| Credential error (401/403, revoked token) | A 401 is a strike: the job retries in 10 minutes (no attempt used, status untouched) until 3 strikes from at least 2 distinct jobs within 60 minutes; then, and at once for a required-permission 403, stop the stream and set the source status to `auth_error`; the panel and `mia_overview` report it, and an agent can run the panel's Test with MCP `connection_test` (J-09, P15.02, P16.04, ADR-0047; see [expired credential](#expired-credential-j-09)) |
 | Missing permission | `test_connection` message + the name of the missing permission |
 | Schema change (unexpected column) | Raw data is still written (flexible types); the normalized model ignores the unknown column; `meta.pulls.warnings` |
 | Report not ready yet (ASC 404, MAX before 08:00 UTC) | "Not yet published" status; retry at the next publication time |

@@ -41,9 +41,10 @@ from mia.connectors.base.card import UserOAuthConnector, readable_error
 from mia.connectors.base.errors import ConnectorError, TransientError
 from mia.connectors.base.pkce import pkce_pair
 from mia.connectors.base.spec import AuthType
+from mia.manage.connections import CALL_TIMEOUT_SECONDS
 from mia.panel_api.auth import require_session
 from mia.panel_api.connections import source_connectors, state_engine, vault_of
-from mia.panel_api.sources import CALL_TIMEOUT_SECONDS, CardError
+from mia.panel_api.sources import CardError
 from mia.state.connections import credential_record_id, record_credential_fields, write_credential_record_id
 from mia.state.projects import ProjectStore
 from mia.state.settings import public_url

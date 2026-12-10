@@ -65,6 +65,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from mia import __version__
 from mia.mcp.action_tools import ActionToolService, register_action_tools
 from mia.mcp.audit import AuditLog
+from mia.mcp.connection_tools import ConnectionToolService, register_connection_tools
 from mia.mcp.ga4_tool import Ga4QueryService, register_ga4_tool
 from mia.mcp.read_tools import register_read_tools
 from mia.mcp.reader import ReadService
@@ -196,6 +197,7 @@ def build_server(
     sync: SyncRequestService | None = None,
     repos: RepoToolService | None = None,
     actions: ActionToolService | None = None,
+    connections: ConnectionToolService | None = None,
 ) -> MiaMCPServer:
     """The MIA MCP server with its instructions and the bearer hook on (no verifier = no token admitted).
 
@@ -224,6 +226,8 @@ def build_server(
         register_repo_tools(server, repos)
     if actions is not None:
         register_action_tools(server, actions)
+    if connections is not None:
+        register_connection_tools(server, connections)
     return server
 
 

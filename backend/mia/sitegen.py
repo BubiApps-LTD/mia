@@ -237,7 +237,9 @@ def _hints(annotations: Mapping[str, Any]) -> str:
 
 async def _lists() -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
     unused = cast(Any, object())  # registration only reads the service type; no call happens here
-    server = build_server(reader=unused, ga4=unused, sync=unused, repos=unused, actions=unused)
+    server = build_server(
+        reader=unused, ga4=unused, sync=unused, repos=unused, actions=unused, connections=unused
+    )
     dump: dict[str, Any] = {"mode": "json", "by_alias": True, "exclude_none": True}
     tools = [t.model_dump(**dump) for t in await server.list_tools()]
     prompts = [p.model_dump(**dump) for p in await server.list_prompts()]

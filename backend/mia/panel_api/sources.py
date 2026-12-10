@@ -50,11 +50,19 @@ from mia.connectors.base.card import (
     NOT_SYNCING,
     CardConnector,
     ReadableError,
-    readable_error,
     syncs_on_schedule,
 )
-from mia.connectors.base.errors import AuthError, ConnectorError, TransientError
+from mia.connectors.base.errors import ConnectorError, TransientError
 from mia.connectors.base.spec import AuthType, Category, ConnectionLevel, ConnectorSpec
+from mia.manage.connections import (
+    CALL_TIMEOUT_SECONDS,
+    identity_parts,
+    load_credential,
+    redacted_error,
+    run_connection_test,
+    status_after,
+    timeout_error,
+)
 from mia.panel_api.auth import require_session
 from mia.panel_api.connections import (
     ConnectionDetail,
@@ -68,7 +76,6 @@ from mia.panel_api.connections import (
 from mia.panel_api.forms import CredentialField, credential_fields, validate_credential
 from mia.scheduler.manual import needs_sign_in
 from mia.state.connections import credential_record_id, record_credential_fields
-from mia.state.holds import StreamHoldStore
 from mia.state.identity import identity_hash, same_identity, set_identity_hash
 from mia.state.part_names import PartNameStore
 from mia.state.projects import (
@@ -91,8 +98,6 @@ CARD_CATEGORIES: tuple[Category, ...] = (
     Category.MMP,
 )
 """The order of wizard step 6; ``reference`` sources (ECB FX) need no card."""
-
-CALL_TIMEOUT_SECONDS = 60.0
 
 
 class _Body(BaseModel):
@@ -257,17 +262,11 @@ def _connection(store: ProjectStore, connection_id: str) -> Connection:
 
 
 def _credential(request: Request, connection: Connection) -> dict[str, str]:
-    vault = vault_of(request)
-    record = credential_record_id(connection.connection_id)
-    if not vault.exists(record):
+    credential = load_credential(vault_of(request), connection.connection_id)
+    if credential is None:
         raise HTTPException(
             status.HTTP_409_CONFLICT, "no credential is saved for this connection; save one first"
         )
-    sealed = vault.get(record)
-    values = json.loads(sealed.reveal())
-    credential = {str(k): str(v) for k, v in values.items()} if isinstance(values, Mapping) else {}
-    for value in credential.values():
-        REDACTOR.register(value)  # each field, not only the whole record (S-01)
     return credential
 
 
@@ -279,25 +278,14 @@ def _sealed(request: Request, connection_id: str, values: dict[str, str]) -> Sea
 
 
 def _card_error(error: ConnectorError, spec: ConnectorSpec) -> CardError:
-    readable: ReadableError = readable_error(error, spec)
-    return CardError(kind=readable.kind, reason=REDACTOR.redact(readable.reason), fix_url=readable.fix_url)
+    readable: ReadableError = redacted_error(error, spec)
+    return CardError(kind=readable.kind, reason=readable.reason, fix_url=readable.fix_url)
 
 
 def _status_after(
     store: ProjectStore, connection: Connection, error: ConnectorError | None, at: datetime
 ) -> str:
-    """A passed test makes the connection active and records when (``credential_checked_at``, P15.05); a
-    rejected credential marks it ``auth_error``."""
-    if error is None:
-        new = "active"
-        store.mark_credential_checked(connection.connection_id, at)
-    elif isinstance(error, AuthError):
-        new = "auth_error"
-    else:
-        return connection.status
-    if new != connection.status:
-        store.set_connection_status(connection.connection_id, new)
-    return new
+    return status_after(store, connection, error, at)
 
 
 def _check_owner(store: ProjectStore, spec: ConnectorSpec, project_id: str | None) -> None:
@@ -336,24 +324,7 @@ def _replaced(
 
 
 def _identity_parts(spec: ConnectorSpec, values: Mapping[str, str]) -> list[str]:
-    """Who a credential is, never a secret (P11.49): a service-account key's ``client_email`` (the JSON is
-    parsed here, not stored) and the values of the required visible fields that are ids, not choices."""
-    parts: list[str] = []
-    for field in credential_fields(spec):
-        value = values.get(field.name, "").strip()
-        if not value:
-            continue
-        if field.secret:
-            try:
-                parsed = json.loads(value)
-            except ValueError:
-                continue
-            email = parsed.get("client_email") if isinstance(parsed, Mapping) else None
-            if isinstance(email, str) and email.strip():
-                parts.append(f"client_email={email.strip().lower()}")
-        elif field.required and field.options is None:
-            parts.append(f"{field.name}={value}")
-    return parts
+    return identity_parts(spec, values)
 
 
 def _identity(request: Request, spec: ConnectorSpec, values: Mapping[str, str]) -> str | None:
@@ -361,7 +332,7 @@ def _identity(request: Request, spec: ConnectorSpec, values: Mapping[str, str]) 
 
 
 def _timeout(spec: ConnectorSpec) -> TransientError:
-    return TransientError(f"no answer from {spec.display_name} within {int(CALL_TIMEOUT_SECONDS)} seconds")
+    return timeout_error(spec)
 
 
 # --- routes ----------------------------------------------------------------------------------------------
@@ -545,41 +516,30 @@ async def test_and_save(
 
 @router.post("/connections/{connection_id}/test", operation_id="testConnection")
 async def test_connection(connection_id: ConnectionId, request: Request) -> ConnectionTestResult:
-    """Prove the saved credential with the connector's smallest call; a failure says why and where to fix."""
+    """Prove the saved credential with the connector's smallest call; a failure says why and where to fix.
+
+    The steps live in ``mia.manage.connections.run_connection_test``, which MCP ``connection_test`` runs too
+    (P16.04, R-MCP)."""
     store = ProjectStore(state_engine(request))
     connection = _connection(store, connection_id)
     connector = _card_connector(request, connection.source)
     credential = _credential(request, connection)
-    StreamHoldStore(store.engine).release(connection_id)  # P11.39: pressing Test ends the feeds' holds
-    try:
-        check = await asyncio.wait_for(connector.test_connection(credential), CALL_TIMEOUT_SECONDS)
-    except TimeoutError:
-        failure: ConnectorError = _timeout(connector.spec)
-    except ConnectorError as exc:
-        failure = exc
-    else:
-        new_status = _status_after(store, connection, None, panel_now(request))
-        record_credential_fields(store.engine, connection_id, credential)  # names only (P11.52, U-08)
-        # P11.49: a connection saved before the guard gets its identity on its next passed test
-        set_identity_hash(store.engine, connection_id, _identity(request, connector.spec, credential))
-        # P13.31 (R-06, V-01): a verified key gets its first sync planned right away, but only where this
-        # process's scheduler pulls connectors: a plan nothing consumes would promise a sync that never
-        # starts (P11.13, P13 review r1)
-        if getattr(request.app.state, "pulls_connectors", False) is True:
-            plan_first_sync(
-                state_engine(request), connection_id, connector.spec, datetime.now(UTC), connector
-            )
-        return ConnectionTestResult(
-            ok=True,
-            message=REDACTOR.redact(check.message),
-            error=None,
-            status=new_status,
-        )
+    outcome = await run_connection_test(
+        store.engine,
+        connector,
+        connection,
+        credential,
+        pulls_connectors=getattr(request.app.state, "pulls_connectors", False) is True,
+        now=panel_now(request),
+    )
+    error = outcome.error
     return ConnectionTestResult(
-        ok=False,
-        message=None,
-        error=_card_error(failure, connector.spec),
-        status=_status_after(store, connection, failure, panel_now(request)),
+        ok=outcome.ok,
+        message=outcome.message,
+        error=None
+        if error is None
+        else CardError(kind=error.kind, reason=error.reason, fix_url=error.fix_url),
+        status=outcome.status,
     )
 
 
