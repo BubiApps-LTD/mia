@@ -12,33 +12,36 @@
 - ``GET /api/mcp/bundle``: the Claude Desktop extension ``mia.mcpb``, the same bytes ``mia mcp-bundle``
   writes (``mia.mcp.mcpb.build_mcpb``), so the owner downloads it from the panel instead of copying it out
   of the container (P13.21). The bundle holds no token and no user data.
+- The tab, revoke and bundle bodies are ``mia.manage.tokens`` (P17.20), which ``tokens_list``,
+  ``token_revoke`` and ``mcp_bundle_get`` run.
 - ``GET /api/mcp/calls``: the recent-calls view over ``mia.mcp.audit.AuditLog.recent`` (newest first,
   optionally of one token). Arguments and errors are what the agent sent and saw: untrusted text (S-08) that
   the panel shows as plain text. The body is ``mia.manage.audit.mcp_call_list`` (P17.19), which
   ``mcp_calls_list`` runs.
 """
 
-import tempfile
-from pathlib import Path
-from typing import Literal
-
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import Engine
 
 from mia.manage.audit import McpCalls, mcp_call_list
+from mia.manage.tokens import (
+    BUNDLE_FILE_NAME,
+    BUNDLE_MEDIA_TYPE,
+    McpTab,
+    McpTokenInfo,
+    Scope,
+    bundle_bytes,
+    mcp_tab,
+    revoke_token,
+    token_info,
+)
 from mia.mcp.audit import RECENT_DEFAULT, RECENT_MAX
-from mia.mcp.mcpb import build_mcpb
-from mia.mcp.tokens import TokenError, TokenInfo, TokenStore, client_snippets, endpoint_url
+from mia.mcp.tokens import TokenError, TokenStore, client_snippets, endpoint_url
 from mia.panel_api.auth import require_session
-from mia.state.projects import ProjectStore
 from mia.state.settings import public_url
 
 __all__ = ["BUNDLE_FILE_NAME", "router"]
-
-BUNDLE_FILE_NAME = "mia.mcpb"
-
-Scope = Literal["read", "sync", "propose", "configure", "secrets", "admin"]
 
 
 def _read_only() -> list[Scope]:
@@ -47,34 +50,6 @@ def _read_only() -> list[Scope]:
 
 class _Body(BaseModel):
     model_config = ConfigDict(extra="forbid")
-
-
-class McpProjectChoice(_Body):
-    project_id: str
-    name: str
-
-
-class McpTokenInfo(_Body):
-    """A token as the panel lists it: never the token, never its hash."""
-
-    token_id: str
-    name: str
-    scopes: list[Scope]
-    projects: list[str] | None
-    """``None``: all projects (portfolio scope included)."""
-    tables: list[str] | None
-    """``None``: every table; else the allowlist of ``<schema>.<table>`` names."""
-    user_level_tables: bool
-    created_at: str
-    revoked_at: str | None
-    active: bool
-
-
-class McpTab(_Body):
-    endpoint: str
-    public_url: str | None
-    tokens: list[McpTokenInfo]
-    projects: list[McpProjectChoice]
 
 
 class McpTokenRequest(_Body):
@@ -106,33 +81,6 @@ def _engine(request: Request) -> Engine:
     return engine
 
 
-def _info(token: TokenInfo) -> McpTokenInfo:
-    return McpTokenInfo(
-        token_id=token.token_id,
-        name=token.name,
-        scopes=list(token.scopes),  # type: ignore[arg-type]  # TokenStore admits only SCOPES
-        projects=None if token.projects is None else list(token.projects),
-        tables=None if token.tables is None else list(token.tables),
-        user_level_tables=token.user_level_tables,
-        created_at=token.created_at,
-        revoked_at=token.revoked_at,
-        active=token.active,
-    )
-
-
-def _tab(engine: Engine) -> McpTab:
-    configured = public_url(engine)
-    return McpTab(
-        endpoint=endpoint_url(configured),
-        public_url=configured,
-        tokens=[_info(t) for t in TokenStore(engine).list()],
-        projects=[
-            McpProjectChoice(project_id=p.project_id, name=p.name)
-            for p in ProjectStore(engine).snapshot().projects
-        ],
-    )
-
-
 # --- routes ----------------------------------------------------------------------------------------------
 
 router = APIRouter(prefix="/mcp", tags=["mcp"], dependencies=[Depends(require_session)])
@@ -141,7 +89,7 @@ router = APIRouter(prefix="/mcp", tags=["mcp"], dependencies=[Depends(require_se
 @router.get("", operation_id="getMcpTab")
 def get_mcp_tab(request: Request) -> McpTab:
     """The endpoint, every token (never the token itself) and the projects a token can be limited to."""
-    return _tab(_engine(request))
+    return mcp_tab(_engine(request))
 
 
 @router.post("/tokens", operation_id="createMcpToken", status_code=status.HTTP_201_CREATED)
@@ -162,7 +110,7 @@ def create_mcp_token(body: McpTokenRequest, request: Request, response: Response
     configured = public_url(engine)
     url = endpoint_url(configured)
     return McpIssuedToken(
-        info=_info(issued.info),
+        info=token_info(issued.info),
         token=issued.token,
         endpoint=url,
         public_url=configured,
@@ -175,10 +123,10 @@ def revoke_mcp_token(token_id: str, request: Request) -> McpTab:
     """Revoke a token (idempotent); the next MCP request with it gets 401."""
     engine = _engine(request)
     try:
-        TokenStore(engine).revoke(token_id)
+        revoke_token(engine, token_id)
     except TokenError as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from None
-    return _tab(engine)
+    return mcp_tab(engine)
 
 
 @router.get(
@@ -189,11 +137,9 @@ def revoke_mcp_token(token_id: str, request: Request) -> McpTab:
 )
 def download_mcp_bundle() -> Response:
     """The Claude Desktop extension: the same deterministic bundle as ``mia mcp-bundle`` (no token inside)."""
-    with tempfile.TemporaryDirectory(prefix="mia-mcpb-") as folder:
-        content = build_mcpb(Path(folder) / BUNDLE_FILE_NAME).read_bytes()
     return Response(
-        content=content,
-        media_type="application/zip",
+        content=bundle_bytes(),
+        media_type=BUNDLE_MEDIA_TYPE,
         headers={
             "Content-Disposition": f'attachment; filename="{BUNDLE_FILE_NAME}"',
             "X-Content-Type-Options": "nosniff",

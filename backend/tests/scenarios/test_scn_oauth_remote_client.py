@@ -111,6 +111,7 @@ NO_SCOPE: dict[str, str] = {
     "cv_schema_remove": "no configure scope",  # P17.16
     "unassigned_assign": "no configure scope",  # P17.17
     "settings_set": "no admin scope",  # P17.18
+    "token_revoke": "no admin scope",  # P17.20
 }
 # A well-formed call per tool that is not read-only; the set is checked against tools/list, so a new write
 # tool fails this scenario until it is covered here.
@@ -181,6 +182,7 @@ WRITE_CALLS: dict[str, dict[str, Any]] = {
         "value": "1",
     },  # P17.17
     "settings_set": {"backups_keep": 90},  # P17.18
+    "token_revoke": {"token_id": "tok_does_not_exist"},  # P17.20
 }
 
 

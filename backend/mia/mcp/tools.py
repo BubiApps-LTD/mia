@@ -70,6 +70,9 @@ TOOLS: tuple[str, ...] = (
     "settings_set",
     "logs_get",
     "mcp_calls_list",
+    "tokens_list",
+    "token_revoke",
+    "mcp_bundle_get",
 )
 """Registered tool names: the read tools (P3.07, ``mia.mcp.read_tools.READ_TOOLS``),
 ``source_query_ga4`` (P5.02, ``mia.mcp.ga4_tool``), ``sync_request`` (P8.02, ``mia.mcp.sync_tool``) and the
@@ -89,7 +92,9 @@ repo tools (P8.03, ``mia.mcp.repo_tools.REPO_TOOLS``) and the proposal tools (P9
 ``mia.mcp.project_tools.CV_SCHEMA_TOOLS``) and the Unassigned page tools ``unassigned_list`` and
 ``unassigned_assign`` (P17.17, ``mia.mcp.unassigned_tools.UNASSIGNED_TOOLS``) and the Settings page tools
 ``settings_get`` and ``settings_set`` (P17.18, ``mia.mcp.admin_tools.ADMIN_TOOLS``) and the logs and call
-audit tools ``logs_get`` and ``mcp_calls_list`` (P17.19, ``mia.mcp.admin_tools.AUDIT_TOOLS``)."""
+audit tools ``logs_get`` and ``mcp_calls_list`` (P17.19, ``mia.mcp.admin_tools.AUDIT_TOOLS``) and the Agents
+page tools ``tokens_list``, ``token_revoke`` and ``mcp_bundle_get`` (P17.20,
+``mia.mcp.admin_tools.TOKEN_TOOLS``)."""
 
 TOOL_SCOPES: dict[str, str] = {
     **dict.fromkeys(TOOLS, "read"),
@@ -122,6 +127,8 @@ TOOL_SCOPES: dict[str, str] = {
     "settings_set": "admin",
     "logs_get": "admin",
     "mcp_calls_list": "admin",
+    "tokens_list": "admin",
+    "token_revoke": "admin",
     "actions_propose": "propose",
     "actions_cancel": "propose",
 }

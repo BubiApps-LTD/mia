@@ -668,3 +668,36 @@ def test_audit_tools_keep_a_restricted_token_to_its_own_calls(tmp_path: Path) ->
     every = service.calls(Caller("tok-all", ("read", "admin"), None), 100)
     assert sorted({c.token_id for c in every.calls if c.token_id}) == ["tok-p1", "tok-p2"]
     engine.dispose()
+
+
+def test_token_tools_refuse_a_project_restricted_token(tmp_path: Path) -> None:
+    """P17.20 (U-09): agent tokens serve every project, so ``tokens_list`` and ``token_revoke`` refuse a token
+    restricted to projects before reading or changing ``mcp_tokens``: it would see or revoke another
+    project's token."""
+    from sqlalchemy import Engine
+
+    from mia.mcp.admin_tools import TokenToolService
+    from mia.mcp.reader import Caller, ReadError
+    from mia.mcp.tokens import TokenStore
+    from mia.state.migrations import open_state
+
+    engine = open_state(tmp_path / "state.sqlite")
+    store = TokenStore(engine)
+    other = store.create("p2 laptop", scopes=["read"], projects=None).info
+    opened: list[str] = []
+
+    def source() -> Engine:
+        opened.append("engine")
+        return engine
+
+    service = TokenToolService(source)
+    p1 = Caller("tok-p1", ("read", "admin"), ("p1",))
+    with pytest.raises(ReadError, match="all-projects token"):
+        service.list(p1)
+    with pytest.raises(ReadError, match="all-projects token"):
+        service.revoke(p1, other.token_id)
+    assert opened == []
+    assert [t.active for t in store.list()] == [True]
+    listed = service.list(Caller("tok-all", ("read", "admin"), None))
+    assert [t.token_id for t in listed.tokens] == [other.token_id]
+    engine.dispose()
