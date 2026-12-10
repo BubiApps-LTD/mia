@@ -284,15 +284,17 @@ async def test_hist_tables_go_from_empty_to_filled_and_version_a_price_change(tm
     first_builds = await connector.pull_builds_to_lake(client, writer)
     with build(tmp_path) as conn:
         assert conn.execute(
-            "SELECT product_id, country, CAST(price AS VARCHAR), CAST(proceeds AS VARCHAR), currency, "
-            "source_start_date, manual, project_id, pull_id FROM hist.product_prices "
+            "SELECT product_id, country, country_reported, CAST(price AS VARCHAR), "
+            "CAST(proceeds AS VARCHAR), currency, source_start_date, manual, project_id, pull_id "
+            "FROM hist.product_prices "
             "WHERE product_id = 'mw_remove_ads' ORDER BY country"
         ).fetchall() == [
-            ("mw_remove_ads", "DEU", "2.990000000", "2.110000000", "EUR", None, False, "prj-weather",
+            # P15.23: country is ISO 3166-1 alpha-2; Apple's alpha-3 territory stays in country_reported
+            ("mw_remove_ads", "DE", "DEU", "2.990000000", "2.110000000", "EUR", None, False, "prj-weather",
              first_prices.pull_id),
-            ("mw_remove_ads", "TUR", "99.990000000", "70.620000000", "TRY", None, False, "prj-weather",
+            ("mw_remove_ads", "TR", "TUR", "99.990000000", "70.620000000", "TRY", None, False, "prj-weather",
              first_prices.pull_id),
-            ("mw_remove_ads", "USA", "2.990000000", "2.540000000", "USD", None, True, "prj-weather",
+            ("mw_remove_ads", "US", "USA", "2.990000000", "2.540000000", "USD", None, True, "prj-weather",
              first_prices.pull_id),
         ]  # fmt: skip
         assert conn.execute("SELECT count(*) FROM hist.product_prices").fetchone() == (6,)
@@ -315,7 +317,7 @@ async def test_hist_tables_go_from_empty_to_filled_and_version_a_price_change(tm
     with build(tmp_path) as conn:
         versions = conn.execute(
             "SELECT price_point_id, valid_from, valid_to FROM hist.product_prices "
-            "WHERE product_id = 'mw_remove_ads' AND country = 'DEU' ORDER BY valid_from"
+            "WHERE product_id = 'mw_remove_ads' AND country = 'DE' ORDER BY valid_from"
         ).fetchall()
         assert [v[0] for v in versions] == ["pp-deu-299", "pp-deu-349"]
         assert versions[0][2] == versions[1][1]

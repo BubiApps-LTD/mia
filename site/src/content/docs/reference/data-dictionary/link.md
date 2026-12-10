@@ -14,6 +14,7 @@ Links between apps, campaigns, store listings and people, only from source-repor
 | [link.acquisition_episodes](#linkacquisition_episodes) | one row per acquisition event a source reports for one of its users (install, reinstall, re-attribution, first open) |
 | [link.attribution_claims](#linkattribution_claims) | one row per claim source, provider account, user and attributed acquisition episode |
 | [link.campaign_app](#linkcampaign_app) | one row per ad platform campaign that a network reported or a campaign binding names |
+| [link.country_codes](#linkcountry_codes) | one row per three-letter country code a store reports |
 | [link.store_app](#linkstore_app) | one row per store app a store connection reported or a store_app binding names |
 | [link.store_item_app](#linkstore_item_app) | one row per store item (an app, a Play package or an App Store in-app purchase) a raw store row or a store app names |
 | [link.transaction_xref](#linktransaction_xref) | one row per copy of a store transaction in a source feed |
@@ -156,6 +157,31 @@ Campaign to app to project link. Every campaign an ad network reported is assign
 | `project_id` | VARCHAR | The campaign's project; NULL when it has none (see status). |  |
 | `method` | VARCHAR | auto (automatic match or an automatic binding) or manual (assigned in the panel); NULL without a project candidate. |  |
 | `status` | VARCHAR | assigned (one project), conflict (bound to several projects), unmatched (the store key belongs to no registered app), no_app (the campaign reports no app, e.g. web traffic) or unsupported (a promotion type MIA cannot map, e.g. an Apple Maps brand or another store's URL). |  |
+
+## link.country_codes
+
+ISO 3166-1 country codes: every officially assigned alpha-2 code with its alpha-3 code, plus Apple's App Store storefront code XKS for Kosovo mapped to the user-assigned XK. Static reference data shipped with MIA; the models use it to turn the App Store's alpha-3 territories into the alpha-2 country of every core and hist table.
+
+- **Grain:** one row per three-letter country code a store reports
+- **Keys:** `alpha3`
+- **Catalog file:** `warehouse/catalog/link/country_codes.yaml`
+
+**Join recipes**
+
+- `link.country_codes.alpha2 = <core or hist table>.country (portfolio scope only: reference data without a project)`
+- `link.country_codes.alpha3 = core.store_reviews.territory (App Store rows; portfolio scope only)`
+
+**Pitfalls**
+
+- Readable in portfolio scope only (reference data without a project); in project scope every core and hist table already carries the alpha-2 country.
+- XK (Kosovo) is a user-assigned code, not an officially assigned ISO 3166-1 code; Apple reports it as XKS.
+- A store code missing from this table gives a NULL country in core and hist; the store's own code is kept next to it (country_reported, territory).
+
+| Column | Type | Description | Notes |
+|---|---|---|---|
+| `alpha2` |  | ISO 3166-1 alpha-2 code (e.g. US), the country code of every core and hist table. |  |
+| `alpha3` |  | ISO 3166-1 alpha-3 code (e.g. USA), as the App Store Connect API names territories; XKS for Kosovo. |  |
+| `assignment` |  | official (an ISO 3166-1 officially assigned code) or user_assigned (XK/XKS, Kosovo). |  |
 
 ## link.store_app
 

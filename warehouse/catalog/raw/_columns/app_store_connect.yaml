@@ -60,7 +60,7 @@ columns:
   start_date: {description: "The first day the price applies; NULL when it applies from the start."}
   started_at: {description: "When the experiment started (UTC)."}
   state: {description: "The experiment's state as Apple reports it (e.g. ACCEPTED, IN_REVIEW, COMPLETED)."}
-  territory: {description: "The App Store territory (ISO 3166-1 alpha-3, e.g. USA), as Apple reports it."}
+  territory: {description: "The App Store territory (ISO 3166-1 alpha-3, e.g. USA; XKS for Kosovo), as Apple reports it. core and hist tables carry it as the alpha-2 country (link.country_codes)."}
   title: {description: "The review title (untrusted free text)."}
   traffic_proportion: {description: "The percentage of traffic the experiment sends to its treatments.", additivity: not_additive}
   treatment_id: {description: "Apple's id of the experiment treatment."}

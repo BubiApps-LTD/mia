@@ -186,6 +186,7 @@ SELECT
     o.body AS body,
     o.reviewer_nickname AS reviewer_nickname,
     o.territory AS territory,
+    cc.alpha2 AS country,
     o.reviewer_language AS reviewer_language,
     o.app_version AS app_version,
     o.created_at AS created_at,
@@ -200,3 +201,6 @@ SELECT
     o.pull_id AS pull_id
 FROM reviews AS o
 LEFT JOIN app_projects AS p ON p.source = o.source AND p.app_ref = o.store_app_ref
+-- P15.23: country is the App Store territory (alpha-3, XKS for Kosovo) as ISO 3166-1 alpha-2, by exact lookup
+-- (V-07); NULL for a territory the table does not list and for Google Play, which reports no country
+LEFT JOIN link.country_codes AS cc ON o.source = 'app_store_connect' AND cc.alpha3 = o.territory

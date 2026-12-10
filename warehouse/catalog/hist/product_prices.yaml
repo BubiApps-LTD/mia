@@ -6,7 +6,7 @@ description: >-
   option regional prices, one version per run of equal snapshots. Both are pulled daily: App Store Connect price schedules need a key with the App Manager
   role, Play prices the service account's View app information permission.
 grain: one row per store product price entry and version as MIA observed it
-keys: [source, account_id, store_app_ref, product_id, base_plan_id, purchase_option_id, offer_id, offer_phase, country, source_start_date, valid_from]
+keys: [source, account_id, store_app_ref, product_id, base_plan_id, purchase_option_id, offer_id, offer_phase, country, country_reported, source_start_date, valid_from]
 sources: [app_store_connect/price_schedules, google_play/base_plan_prices]
 join_recipes:
   - "hist.product_prices.source = link.store_app.source AND hist.product_prices.store_app_ref = link.store_app.store_app_ref"
@@ -35,6 +35,8 @@ pitfalls:
     columns: [product_id, base_plan_id, store_product_ref]
   - text: "Prices are the store's amounts in the country's currency; MIA converts nothing."
     columns: [country, currency, price, proceeds]
+  - text: "country is ISO 3166-1 alpha-2 in every core and hist table; Apple's own territory code (alpha-3) is in country_reported."
+    columns: [country, country_reported]
   - text: "The current version has valid_to = 'infinity' (results show infinity); it is never NULL. Filter valid_to = 'infinity' for current rows, or valid_from <= T AND valid_to > T for the state at T."
     columns: [valid_to]
 restatement_window: one snapshot per pull; a new version closes the previous one (valid_to)
@@ -52,7 +54,8 @@ columns:
   - {name: phase_duration, description: "The offer phase's duration as ISO 8601 (e.g. P1W, P1M): Google's value, or Apple's introductory offer duration written as the period it names; an Apple value MIA does not know stays as Apple states it."}
   - {name: phase_recurrence_count, description: "How many times the offer phase's duration repeats, as the store states it (Apple: numberOfPeriods)."}
   - {name: phase_pricing, description: "How the store states the offer phase's price: price, absolute_discount, relative_discount or free (App Store: free for FREE_TRIAL, price for PAY_AS_YOU_GO and PAY_UP_FRONT, NULL for a mode MIA does not know); NULL for other rows."}
-  - {name: country, description: "The territory (App Store, ISO 3166 alpha-3) or region code (Play, alpha-2) as the store reports it."}
+  - {name: country, description: "ISO 3166-1 alpha-2 country code: the App Store territory looked up in link.country_codes (Kosovo's XKS is XK), the Play region code as is; NULL for an App Store territory the table does not list."}
+  - {name: country_reported, description: "The store's own code: the App Store territory (ISO 3166-1 alpha-3, e.g. USA) or the Play region code (alpha-2)."}
   - {name: price_point_id, description: "App Store Connect price point id; NULL for Play and App Store free trials."}
   - {name: price, unit: currency, additivity: not_additive, description: "The customer price in currency, as the store reports it; NULL for Play offer phases stated as a discount or free and for App Store free trials."}
   - {name: proceeds, unit: currency, additivity: not_additive, vendor_computed: true, description: "App Store Connect's proceeds of the price point in currency; NULL for Play."}

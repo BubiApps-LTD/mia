@@ -26,8 +26,8 @@ pitfalls:
 - text: A reply written later to an older review appears after the monthly full re-read (App Store) or the next review
     file (Google Play); between reads reply_body can be stale.
   columns: [reply_body, reply_updated_at, reply_state]
-- text: territory is Apple's ISO 3166 alpha-3 code (USA, DEU), not alpha-2; Google Play reports no country, only reviewer_language.
-  columns: [territory, reviewer_language]
+- text: "country is ISO 3166-1 alpha-2 in every core and hist table; Apple's own territory code (alpha-3, USA, DEU; XKS for Kosovo, country XK) is in territory. Google Play reports no country (country and territory NULL), only reviewer_language."
+  columns: [country, territory, reviewer_language]
 - text: App Store reviews carry no app version; app_version is NULL for them.
   columns: [app_version]
 - text: rating_only rows are Google Play ratings without text; review_id of those rows is a MIA key, not a store id; App
@@ -90,7 +90,9 @@ columns:
   description: The reviewer's public nickname or name; hashed for agents by default.
 - name: territory
   source_field: attributes.territory
-  description: ISO 3166 alpha-3 storefront of an App Store review; NULL on Google Play.
+  description: The App Store storefront as Apple reports it (ISO 3166-1 alpha-3, XKS for Kosovo); NULL on Google Play.
+- name: country
+  description: ISO 3166-1 alpha-2 code of the App Store storefront (territory looked up in link.country_codes; XKS is XK); NULL on Google Play and for a territory the table does not list.
 - name: reviewer_language
   source_field: reviewerLanguage / Reviewer Language
   description: Language of a Google Play review as reported; NULL on the App Store.

@@ -171,20 +171,23 @@ def test_the_price_of_a_revenuecat_product_on_a_day_is_one_row_per_country(tmp_p
         # Apple scheduled 6.49 from 2026-09-01 in snapshot 2: the 5.49 entry's open version is closed there
         assert conn.execute(
             "SELECT valid_to = 'infinity', valid_to, effective_end_date FROM hist.product_prices"
-            " WHERE country = 'USA' AND source_start_date = DATE '2026-02-01' ORDER BY valid_from"
+            " WHERE source = 'app_store_connect' AND country = 'US' AND source_start_date = DATE '2026-02-01'"
+            " ORDER BY valid_from"
         ).fetchall()[0] == (False, second, None)
         assert conn.execute(
-            "SELECT effective_end_date FROM hist.product_prices WHERE country = 'USA'"
-            " AND source_start_date = DATE '2026-02-01' AND valid_from = ?",
+            "SELECT effective_end_date FROM hist.product_prices"
+            " WHERE source = 'app_store_connect' AND country = 'US' AND source_start_date = DATE '2026-02-01'"
+            " AND valid_from = ?",
             [second],
         ).fetchall() == [(date(2026, 9, 1),)]
         assert conn.execute(
             "SELECT valid_to = 'infinity' FROM hist.product_prices"
-            " WHERE country = 'USA' AND source_start_date = DATE '2026-02-01' ORDER BY valid_from"
+            " WHERE source = 'app_store_connect' AND country = 'US' AND source_start_date = DATE '2026-02-01'"
+            " ORDER BY valid_from"
         ).fetchall() == [(False,), (True,)]
         assert conn.execute(
             "SELECT valid_to = 'infinity', effective_end_date FROM hist.product_prices"
-            " WHERE country = 'USA' AND source_start_date IS NULL"
+            " WHERE source = 'app_store_connect' AND country = 'US' AND source_start_date IS NULL"
         ).fetchall() == [(True, date(2026, 2, 1))]
         # the store's own amounts are untouched; Play rows have no store dates
         assert conn.execute(
@@ -196,7 +199,7 @@ def test_the_price_of_a_revenuecat_product_on_a_day_is_one_row_per_country(tmp_p
         assert conn.execute(
             f"SELECT country, price FROM hist.product_prices WHERE product_id = ? AND {in_effect} ORDER BY 1",  # noqa: S608
             [SUB],
-        ).fetchall() == [("DEU", Decimal("4.490000000")), ("USA", Decimal("5.490000000"))]
+        ).fetchall() == [("DE", Decimal("4.490000000")), ("US", Decimal("5.490000000"))]
         assert any("'infinity'" in str(p["text"]) for p in _catalog()["pitfalls"])
 
         # the catalog's recipe from core.products to hist.product_prices, in project scope through the sandbox
@@ -212,10 +215,10 @@ def test_the_price_of_a_revenuecat_product_on_a_day_is_one_row_per_country(tmp_p
         assert by_product["premium:annual"] == {("google_play", "premium", "annual", "US", Decimal("39.99"))}
         assert by_product["remove_ads"] == {("google_play", "remove_ads", None, "US", Decimal("1.99"))}
         assert by_product[SUB] == {
-            ("app_store_connect", SUB, None, "USA", Decimal("4.49")),
-            ("app_store_connect", SUB, None, "USA", Decimal("5.49")),
-            ("app_store_connect", SUB, None, "USA", Decimal("6.49")),
-            ("app_store_connect", SUB, None, "DEU", Decimal("4.49")),
+            ("app_store_connect", SUB, None, "US", Decimal("4.49")),
+            ("app_store_connect", SUB, None, "US", Decimal("5.49")),
+            ("app_store_connect", SUB, None, "US", Decimal("6.49")),
+            ("app_store_connect", SUB, None, "DE", Decimal("4.49")),
         }
         # no current Play price row is left without its RevenueCat product
         has_product = "EXISTS (SELECT 1 FROM core.products AS p WHERE " + recipe + ")"  # noqa: S608

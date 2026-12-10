@@ -126,9 +126,9 @@ async def test_introductory_offers_become_offer_rows(tmp_path: Path) -> None:
             "AND offer_id IS NOT NULL ORDER BY offer_id"
         ).fetchall()
         assert rows == [
-            ("io-tur-payg", 0, AUTO_RENEWABLE, "TUR", "price", "P1M", 3, "49.990000000", "35.300000000",
+            ("io-tur-payg", 0, AUTO_RENEWABLE, "TR", "price", "P1M", 3, "49.990000000", "35.300000000",
              "TRY", "spp-tur-4999", None, "prj-weather"),
-            ("io-usa-trial", 0, AUTO_RENEWABLE, "USA", "free", "P1W", 1, None, None, None, None,
+            ("io-usa-trial", 0, AUTO_RENEWABLE, "US", "free", "P1W", 1, None, None, None, None,
              date(2026, 1, 1), "prj-weather"),
         ]  # fmt: skip
         # the base prices keep no offer columns
@@ -198,7 +198,9 @@ async def test_every_page_of_introductory_offers_is_read(tmp_path: Path) -> None
     assert "cursor=200" in calls[1]
     with build(tmp_path) as conn:
         assert conn.execute(
-            "SELECT count(DISTINCT offer_id), count(DISTINCT country) FROM hist.product_prices "
+            # the synthetic territories T00..T200 are no ISO codes: country is NULL, Apple's code
+            # stays in country_reported (P15.23)
+            "SELECT count(DISTINCT offer_id), count(DISTINCT country_reported) FROM hist.product_prices "
             "WHERE product_id = 'mw_premium_yearly' AND offer_id IS NOT NULL"
         ).fetchone() == (201, 201)
 
