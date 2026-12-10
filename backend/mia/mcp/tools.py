@@ -68,6 +68,8 @@ TOOLS: tuple[str, ...] = (
     "unassigned_assign",
     "settings_get",
     "settings_set",
+    "logs_get",
+    "mcp_calls_list",
 )
 """Registered tool names: the read tools (P3.07, ``mia.mcp.read_tools.READ_TOOLS``),
 ``source_query_ga4`` (P5.02, ``mia.mcp.ga4_tool``), ``sync_request`` (P8.02, ``mia.mcp.sync_tool``) and the
@@ -86,7 +88,8 @@ repo tools (P8.03, ``mia.mcp.repo_tools.REPO_TOOLS``) and the proposal tools (P9
 ``cv_schemas_list``, ``cv_schema_add`` and ``cv_schema_remove`` (P17.16,
 ``mia.mcp.project_tools.CV_SCHEMA_TOOLS``) and the Unassigned page tools ``unassigned_list`` and
 ``unassigned_assign`` (P17.17, ``mia.mcp.unassigned_tools.UNASSIGNED_TOOLS``) and the Settings page tools
-``settings_get`` and ``settings_set`` (P17.18, ``mia.mcp.admin_tools.ADMIN_TOOLS``)."""
+``settings_get`` and ``settings_set`` (P17.18, ``mia.mcp.admin_tools.ADMIN_TOOLS``) and the logs and call
+audit tools ``logs_get`` and ``mcp_calls_list`` (P17.19, ``mia.mcp.admin_tools.AUDIT_TOOLS``)."""
 
 TOOL_SCOPES: dict[str, str] = {
     **dict.fromkeys(TOOLS, "read"),
@@ -117,6 +120,8 @@ TOOL_SCOPES: dict[str, str] = {
     "unassigned_assign": "configure",
     "settings_get": "admin",
     "settings_set": "admin",
+    "logs_get": "admin",
+    "mcp_calls_list": "admin",
     "actions_propose": "propose",
     "actions_cancel": "propose",
 }

@@ -17,17 +17,19 @@ page shows the key id, where the key comes from, whether a rotation is under way
 material never leaves the vault (U-08).
 
 The page's read and the answers of the four ``PUT`` routes are ``mia.manage.settings`` (P17.18), the code
-``settings_get`` and ``settings_set`` run over MCP.
+``settings_get`` and ``settings_set`` run over MCP. The logs view is ``mia.manage.audit.log_list`` (P17.19),
+the code ``logs_get`` runs.
 """
 
 import logging
 from pathlib import Path
-from typing import Annotated, Final, Literal
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import Engine
 
+from mia.manage.audit import LogLevel, LogList, log_list
 from mia.manage.settings import (
     MAX_DEEP_MODE_MONTHS,
     BackupSettings,
@@ -61,15 +63,6 @@ __all__ = ["router"]
 
 log = logging.getLogger("mia.panel.settings")
 
-_LEVELS: Final[dict[str, int]] = {
-    "DEBUG": logging.DEBUG,
-    "INFO": logging.INFO,
-    "WARNING": logging.WARNING,
-    "ERROR": logging.ERROR,
-    "CRITICAL": logging.CRITICAL,
-}
-LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
-
 
 # --- bodies ----------------------------------------------------------------------------------------------
 
@@ -93,21 +86,6 @@ class RetentionUpdate(_Body):
 
 class UpdateCheckUpdate(_Body):
     enabled: bool = Field(strict=True)
-
-
-class LogRecordInfo(_Body):
-    seq: int
-    time: str
-    level: str
-    logger: str
-    message: str
-    """Redacted (S-01); may hold source text, so it is shown as plain text only (S-08)."""
-
-
-class LogList(_Body):
-    records: list[LogRecordInfo]
-    capacity: int
-    """How many records the process keeps in memory; older ones are gone."""
 
 
 # --- helpers ---------------------------------------------------------------------------------------------
@@ -200,11 +178,4 @@ async def get_logs(
     buffer = getattr(request.app.state, "log_buffer", None)
     if not isinstance(buffer, LogBuffer):
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "the panel is starting")
-    records = buffer.recent(limit=limit, min_level=_LEVELS[level])
-    return LogList(
-        records=[
-            LogRecordInfo(seq=r.seq, time=r.time, level=r.level, logger=r.logger, message=r.message)
-            for r in records
-        ],
-        capacity=CAPACITY,
-    )
+    return log_list(buffer, limit=limit, level=level)

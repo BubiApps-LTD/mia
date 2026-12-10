@@ -14,7 +14,8 @@
   of the container (P13.21). The bundle holds no token and no user data.
 - ``GET /api/mcp/calls``: the recent-calls view over ``mia.mcp.audit.AuditLog.recent`` (newest first,
   optionally of one token). Arguments and errors are what the agent sent and saw: untrusted text (S-08) that
-  the panel shows as plain text.
+  the panel shows as plain text. The body is ``mia.manage.audit.mcp_call_list`` (P17.19), which
+  ``mcp_calls_list`` runs.
 """
 
 import tempfile
@@ -25,7 +26,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response,
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import Engine
 
-from mia.mcp.audit import RECENT_DEFAULT, RECENT_MAX, AuditLog
+from mia.manage.audit import McpCalls, mcp_call_list
+from mia.mcp.audit import RECENT_DEFAULT, RECENT_MAX
 from mia.mcp.mcpb import build_mcpb
 from mia.mcp.tokens import TokenError, TokenInfo, TokenStore, client_snippets, endpoint_url
 from mia.panel_api.auth import require_session
@@ -92,24 +94,6 @@ class McpIssuedToken(_Body):
     endpoint: str
     public_url: str | None
     snippets: dict[str, str]
-
-
-class McpCall(_Body):
-    call_id: int
-    called_at: str
-    token_id: str | None
-    token_name: str | None
-    tool: str
-    arguments: str
-    """JSON summary of the arguments (the SQL text whole); untrusted text (S-08)."""
-    duration_ms: int
-    row_count: int | None
-    error: str | None
-
-
-class McpCalls(_Body):
-    calls: list[McpCall]
-    limit: int
 
 
 # --- helpers ---------------------------------------------------------------------------------------------
@@ -224,21 +208,4 @@ def list_mcp_calls(
     token_id: str | None = Query(default=None, max_length=64),
 ) -> McpCalls:
     """The recent MCP tool calls, newest first, optionally of one token."""
-    calls = AuditLog(_engine(request)).recent(limit, token_id=token_id)
-    return McpCalls(
-        calls=[
-            McpCall(
-                call_id=c.call_id,
-                called_at=c.called_at,
-                token_id=c.token_id,
-                token_name=c.token_name,
-                tool=c.tool,
-                arguments=c.arguments,
-                duration_ms=c.duration_ms,
-                row_count=c.row_count,
-                error=c.error,
-            )
-            for c in calls
-        ],
-        limit=limit,
-    )
+    return mcp_call_list(_engine(request), limit=limit, token_id=token_id)

@@ -625,3 +625,46 @@ def test_unassigned_tools_refuse_a_project_restricted_token(tmp_path: Path) -> N
     page = service.list(Caller("tok-all", ("read",), None))
     assert [p.project_id for p in page.projects] == ["p1", "p2"]
     engine.dispose()
+
+
+def test_audit_tools_keep_a_restricted_token_to_its_own_calls(tmp_path: Path) -> None:
+    """P17.19 (U-09): ``mcp_calls`` has no project column, so ``mcp_calls_list`` gives a token restricted to
+    projects only its own token's calls, never another project's token's; ``logs_get`` reads the one process
+    log of every project and refuses it before reading."""
+    from datetime import UTC, datetime
+
+    from mia.mcp.admin_tools import AuditToolService
+    from mia.mcp.audit import AuditLog
+    from mia.mcp.reader import Caller, ReadError
+    from mia.state.migrations import open_state
+
+    engine = open_state(tmp_path / "state.sqlite")
+    audit = AuditLog(engine)
+    moment = datetime(2026, 12, 10, tzinfo=UTC)
+    for token, project in (("tok-p1", "p1"), ("tok-p2", "p2"), ("tok-p1", "p1")):
+        audit.record(
+            token_id=token,
+            tool="project_overview",
+            arguments={"project": project},
+            called_at=moment,
+            duration_ms=1,
+            row_count=None,
+            error=None,
+        )
+    reads: list[str] = []
+
+    def logs() -> None:
+        reads.append("logs")
+
+    service = AuditToolService(lambda: engine, logs=logs)
+    p1 = Caller("tok-p1", ("read", "admin"), ("p1",))
+    own = service.calls(p1, 100)
+    assert [c.token_id for c in own.calls] == ["tok-p1", "tok-p1"]
+    assert all('"p2"' not in c.arguments for c in own.calls)
+    assert own.scope == "own token"
+    with pytest.raises(ReadError, match="all-projects token"):
+        service.logs(p1)
+    assert reads == []
+    every = service.calls(Caller("tok-all", ("read", "admin"), None), 100)
+    assert sorted({c.token_id for c in every.calls if c.token_id}) == ["tok-p1", "tok-p2"]
+    engine.dispose()

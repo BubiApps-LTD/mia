@@ -97,6 +97,12 @@ class LogBuffer(logging.Handler):
         self._warnings: deque[LogEntry] = deque(maxlen=capacity)
         self._lock_entries = threading.Lock()
         self._seq = 0
+        self._capacity = capacity
+
+    @property
+    def capacity(self) -> int:
+        """How many records each ring keeps; older ones are gone."""
+        return self._capacity
 
     def emit(self, record: logging.LogRecord) -> None:
         try:

@@ -192,6 +192,8 @@ async def test_the_ten_read_tools_are_listed_with_schemas_and_read_only_hints(si
             "unassigned_assign",
             "settings_get",
             "settings_set",
+            "logs_get",
+            "mcp_calls_list",
         ]
     )
     assert forbidden_tool_names(names) == []

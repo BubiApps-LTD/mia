@@ -133,8 +133,10 @@ class AuditLog:
                 raise RuntimeError("mcp_calls insert returned no key")
             return int(key[0])
 
-    def recent(self, limit: int = RECENT_DEFAULT, *, token_id: str | None = None) -> list[CallRecord]:
-        """The newest calls first (at most ``RECENT_MAX``), optionally of one token."""
+    def recent(
+        self, limit: int = RECENT_DEFAULT, *, token_id: str | None = None, tool: str | None = None
+    ) -> list[CallRecord]:
+        """The newest calls first (at most ``RECENT_MAX``), optionally of one token and of one tool."""
         limit = max(1, min(int(limit), RECENT_MAX))
         query = (
             select(mcp_calls, mcp_tokens.c.name.label("token_name"))
@@ -144,6 +146,8 @@ class AuditLog:
         )
         if token_id is not None:
             query = query.where(mcp_calls.c.token_id == token_id)
+        if tool is not None:
+            query = query.where(mcp_calls.c.tool == tool)
         with self._engine.connect() as conn:
             rows = conn.execute(query).mappings().all()
         return [
