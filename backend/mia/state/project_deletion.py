@@ -11,8 +11,9 @@ The owner's decision (KR9) is a full delete. One transaction removes:
 - its project-level connections with their saved read and write credentials (vault records, never shown,
   U-08), stream settings, part names, budget limits, schedule, gaps and job records (a running job finishes
   and then finds its connection gone);
-- the project from every restricted MCP token; a restricted token left without any project is revoked, so
-  it never turns into a token of nothing that a later project could be added to by mistake.
+- the project from every restricted MCP token and OAuth grant (P17.23); a restricted token or grant left
+  without any project is revoked, so it never turns into a token of nothing that a later project could be
+  added to by mistake.
 
 Account-level connections stay (other projects may use them), and so do repository clones (repo sync
 removes a clone no project binds any more), the MCP call audit and the guardrail setting events, which
@@ -67,6 +68,8 @@ from mia.state.schema import (
     live_entity_reads,
     mcp_token_projects,
     mcp_tokens,
+    oauth_grant_projects,
+    oauth_grants,
     part_names,
     project_bindings,
     project_deletions,
@@ -96,6 +99,8 @@ class DeletedProject:
     """The project-level connections deleted with it."""
     revoked_tokens: tuple[str, ...]
     """Restricted MCP tokens revoked because the project was their last one."""
+    revoked_grants: tuple[str, ...] = ()
+    """Restricted OAuth grants revoked because the project was their last one (P17.23)."""
 
 
 def _iso(moment: datetime) -> str:
@@ -307,6 +312,25 @@ def delete_project(
         if orphaned:
             conn.execute(update(mcp_tokens).where(t.token_id.in_(orphaned)).values(revoked_at=now))
 
+        # restricted OAuth grants (P17.23): the same rule as the tokens
+        gp, g = oauth_grant_projects.c, oauth_grants.c
+        grant_holders = tuple(conn.execute(select(gp.grant_id).where(gp.project_id == project_id)).scalars())
+        conn.execute(delete(oauth_grant_projects).where(gp.project_id == project_id))
+        orphaned_grants = tuple(
+            conn.execute(
+                select(g.grant_id)
+                .where(
+                    g.grant_id.in_(grant_holders),
+                    g.all_projects == 0,
+                    g.revoked_at.is_(None),
+                    ~exists().where(gp.grant_id == g.grant_id),
+                )
+                .order_by(g.grant_id)
+            ).scalars()
+        )
+        if orphaned_grants:
+            conn.execute(update(oauth_grants).where(g.grant_id.in_(orphaned_grants)).values(revoked_at=now))
+
         # project-level connections: their credentials, settings, schedule and job records go with them
         if owned:
             records = [credential_record_id(c) for c in owned] + [
@@ -324,4 +348,4 @@ def delete_project(
             conn.execute(delete(connections).where(connections.c.connection_id.in_(owned)))
 
         conn.execute(delete(projects).where(projects.c.project_id == project_id))
-    return DeletedProject(project_id, owned, orphaned)
+    return DeletedProject(project_id, owned, orphaned, orphaned_grants)

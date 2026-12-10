@@ -739,3 +739,58 @@ def test_oauth_tools_refuse_a_project_restricted_token(tmp_path: Path) -> None:
     listed = service.section(Caller("tok-all", ("read", "admin"), None))
     assert [c.client_id for c in listed.clients] == [stored.client_id]
     engine.dispose()
+
+
+def test_project_deletion_drops_the_project_from_restricted_oauth_grants(tmp_path: Path) -> None:
+    """P17.23 (U-09): a deleted project leaves every OAuth grant restricted to it; a grant left without any
+    project is revoked (its tokens stop), so it never turns into a grant of nothing a later project joins."""
+    import base64
+    import hashlib
+
+    from mia.oauth.store import OAuthStore
+    from mia.state.migrations import open_state
+    from mia.state.project_deletion import delete_project
+    from mia.state.projects import ProjectStore
+
+    resource = "https://mia.example.test/mcp"
+    engine = open_state(tmp_path / "state.sqlite")
+    projects = ProjectStore(engine)
+    projects.create_project("Gone", project_id="p-gone")
+    projects.create_project("Stay", project_id="p-stay")
+    store = OAuthStore(engine)
+    verifier = "v" * 64
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
+
+    def grant(chosen: list[str] | None) -> str:
+        code = store.issue_code(
+            client_id="client",
+            redirect_uri="https://client.example.test/cb",
+            code_challenge=challenge,
+            scopes=("read",),
+            resource=resource,
+            projects=chosen,
+        )
+        issued = store.exchange_code(
+            code=code,
+            client_id="client",
+            redirect_uri="https://client.example.test/cb",
+            code_verifier=verifier,
+            resource=resource,
+        )
+        return issued.access_token
+
+    gone_only = grant(["p-gone"])
+    both = grant(["p-gone", "p-stay"])
+    everything = grant(None)
+    gone_grant = store.verify(gone_only, resource)
+    assert gone_grant is not None
+
+    deleted = delete_project(engine, "p-gone")
+
+    assert deleted.revoked_grants == (gone_grant.token_id,)
+    assert store.verify(gone_only, resource) is None
+    kept = store.verify(both, resource)
+    assert kept is not None
+    assert kept.projects == ["p-stay"]
+    assert store.verify(everything, resource).projects is None  # type: ignore[union-attr]
+    engine.dispose()

@@ -14,8 +14,11 @@ only panel bearer tokens reach ``/mcp``.
 - ``GET /oauth/authorize`` validates the request (known client, exact redirect URI, ``response_type=code``,
   PKCE ``S256``, scopes, RFC 8707 ``resource``) and shows the consent page; consent is the panel login: the
   ``POST`` needs the admin password (and the TOTP code when TOTP is on) and counts toward the login rate
-  limit. The redirect carries ``code``, ``state`` and ``iss`` (RFC 9207); errors after the client and its
-  redirect URI are trusted go back to the client with ``iss`` too; anything earlier is shown, not redirected.
+  limit. The consent page offers an optional project selection (P17.23, U-09): every project by default,
+  or only the chosen ones (repeated ``project`` fields with ``project_access=chosen``), which the grant
+  keeps through every refresh. The redirect carries ``code``, ``state`` and ``iss`` (RFC 9207); errors after
+  the client and its redirect URI are trusted go back to the client with ``iss`` too; anything earlier is
+  shown, not redirected.
 - ``POST /oauth/token``: ``authorization_code`` (PKCE verifier, redirect URI, client, resource) and
   ``refresh_token`` (rotation, replay revokes the grant). Public clients send only ``client_id``; a client
   with a secret authenticates with ``client_secret_basic`` or ``client_secret_post``.
@@ -285,6 +288,28 @@ def _page(title: str, body: str, status: int = 200, headers: Mapping[str, str] |
     return HTMLResponse(document, status_code=status, headers={**_PAGE_HEADERS, **(headers or {})})
 
 
+def _project_choice(choices: list[tuple[str, str]], chosen: tuple[str, ...] | None) -> str:
+    """The optional project selection (P17.23): every project (default) or only the checked ones."""
+    if not choices:
+        return ""
+    picked = set(chosen or ())
+    boxes = "".join(
+        f'<label><input type="checkbox" name="project" value="{html.escape(pid)}"'
+        f"{' checked' if pid in picked else ''}> {html.escape(name)} <small>({html.escape(pid)})</small>"
+        "</label>"
+        for pid, name in choices
+    )
+    every = " checked" if chosen is None else ""
+    only = "" if chosen is None else " checked"
+    return (
+        "<fieldset><legend>Projects</legend>"
+        f'<label><input type="radio" name="project_access" value="all"{every}> Every project (and the '
+        "portfolio)</label>"
+        f'<label><input type="radio" name="project_access" value="chosen"{only}> Only these projects:</label>'
+        f"{boxes}</fieldset>"
+    )
+
+
 def _consent(
     params: Mapping[str, str],
     checked: _Validated,
@@ -292,6 +317,9 @@ def _consent(
     error: str | None = None,
     status: int = 200,
     headers: Mapping[str, str] | None = None,
+    *,
+    choices: list[tuple[str, str]] | None = None,
+    chosen: tuple[str, ...] | None = None,
 ) -> HTMLResponse:
     hidden = "".join(
         f'<input type="hidden" name="{name}" value="{html.escape(params[name])}">'
@@ -323,6 +351,7 @@ def _consent(
         f"<strong>{html.escape(host)}</strong>.</p>"
         "<p>Enter the panel password to allow it.</p>"
         f'{problem}<form method="post" action="{AUTHORIZE_PATH}">{hidden}'
+        f"{_project_choice(choices or [], chosen)}"
         '<label for="password">Panel password</label>'
         '<input id="password" name="password" type="password" autocomplete="current-password" '
         f'maxlength="{PASSWORD_MAX}">'
@@ -338,7 +367,23 @@ def _panel_auth(request: Request) -> PanelAuth | None:
     return auth if isinstance(auth, PanelAuth) else None
 
 
-async def _authorize(request: Request, params: Mapping[str, str], submit: bool) -> Response:
+def _chosen_projects(
+    params: Mapping[str, str], picked: list[str], choices: list[tuple[str, str]]
+) -> tuple[str, ...] | None:
+    """The projects the owner chose; ``None`` = every project. ``ValueError``: an empty or unknown choice."""
+    if params.get("project_access", "all") != "chosen":
+        return None
+    chosen = tuple(sorted(set(picked)))
+    if not chosen:
+        raise ValueError("Choose at least one project, or allow every project.")
+    if any(len(p) > _PARAM_MAX for p in chosen) or not set(chosen) <= {pid for pid, _ in choices}:
+        raise ValueError("A chosen project does not exist; reload the page.")
+    return chosen
+
+
+async def _authorize(
+    request: Request, params: Mapping[str, str], submit: bool, picked: list[str] | None = None
+) -> Response:
     iss = _issuer_or_404(request)
     engine = _engine(request)
     auth = _panel_auth(request)
@@ -355,8 +400,10 @@ async def _authorize(request: Request, params: Mapping[str, str], submit: bool) 
         )
     if auth.setup_required():
         return _page("Authorization refused", '<p class="error">Finish the MIA setup first.</p>', 503)
+    store = OAuthStore(engine)
+    choices = await anyio.to_thread.run_sync(store.project_choices)
     if not submit:
-        return _consent(params, checked, auth)
+        return _consent(params, checked, auth, choices=choices)
     origin = request.headers.get("origin")
     if (
         origin is not None
@@ -374,6 +421,10 @@ async def _authorize(request: Request, params: Mapping[str, str], submit: bool) 
                 "iss": iss,
             },
         )
+    try:
+        chosen = _chosen_projects(params, picked or [], choices)
+    except ValueError as exc:
+        return _consent(params, checked, auth, str(exc), 400, choices=choices, chosen=())
     client_ip = request.client.host if request.client is not None else "unknown"
     wait = auth.limiter.retry_after(client_ip)
     if wait > 0:
@@ -384,6 +435,8 @@ async def _authorize(request: Request, params: Mapping[str, str], submit: bool) 
             "Too many failed attempts; try again later.",
             429,
             {"Retry-After": str(wait)},
+            choices=choices,
+            chosen=chosen,
         )
     password = params.get("password", "")
     ok = len(password) <= PASSWORD_MAX and await anyio.to_thread.run_sync(auth.verify_password, password)
@@ -391,17 +444,30 @@ async def _authorize(request: Request, params: Mapping[str, str], submit: bool) 
         ok = await anyio.to_thread.run_sync(auth.verify_totp, params.get("totp_code", ""))
     if not ok:
         auth.limiter.failure(client_ip)
-        return _consent(params, checked, auth, "Wrong password or code.", 403)
+        return _consent(params, checked, auth, "Wrong password or code.", 403, choices=choices, chosen=chosen)
     auth.limiter.success(client_ip)
-    code = await anyio.to_thread.run_sync(
-        lambda: OAuthStore(engine).issue_code(
-            client_id=checked.client.client_id,
-            redirect_uri=checked.redirect_uri,
-            code_challenge=checked.challenge,
-            scopes=checked.scopes,
-            resource=checked.resource,
+    try:
+        code = await anyio.to_thread.run_sync(
+            lambda: store.issue_code(
+                client_id=checked.client.client_id,
+                redirect_uri=checked.redirect_uri,
+                code_challenge=checked.challenge,
+                scopes=checked.scopes,
+                resource=checked.resource,
+                projects=chosen,
+            )
         )
-    )
+    except GrantError:  # a chosen project was deleted meanwhile
+        fresh = await anyio.to_thread.run_sync(store.project_choices)
+        return _consent(
+            params,
+            checked,
+            auth,
+            "A chosen project does not exist; choose again.",
+            400,
+            choices=fresh,
+            chosen=(),
+        )
     return _redirect(checked.redirect_uri, {"code": code, "state": checked.state, "iss": iss})
 
 
@@ -426,10 +492,13 @@ async def authorize_get(request: Request) -> Response:
 @router.post(AUTHORIZE_PATH)
 async def authorize_post(request: Request) -> Response:
     form = await request.form()
-    params = _single([(k, v) for k, v in form.multi_items() if isinstance(v, str)])
+    items = [(k, v) for k, v in form.multi_items() if isinstance(v, str)]
+    # ``project`` is the consent page's own multi-select (P17.23); every OAuth parameter must not repeat
+    params = _single([(k, v) for k, v in items if k != "project"])
     if params is None:
         return _page("Authorization refused", '<p class="error">a parameter is repeated</p>', 400)
-    return await _authorize(request, params, submit=True)
+    picked = [v for k, v in items if k == "project"]
+    return await _authorize(request, params, submit=True, picked=picked)
 
 
 # --- token endpoint -----------------------------------------------------------------------------------------

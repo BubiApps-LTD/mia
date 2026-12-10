@@ -6,8 +6,11 @@
 - A code is bound to its client, redirect URI, PKCE ``S256`` challenge, scopes and resource (RFC 8707); it
   lives ``CODE_LIFETIME`` and is single-use. A replayed code revokes the grant issued from it.
 - Refresh tokens rotate on every use; presenting a rotated one again revokes the whole grant (replay).
-- ``verify`` turns a presented access token into a ``MiaAccessToken`` (grant ID as token ID, all projects,
-  every table) only when the grant is live, the token unexpired and its resource the expected one.
+- A code and its grant carry the projects chosen on the consent page (P17.23, U-09): ``None`` = every project
+  (the default, portfolio included), else ``oauth_grant_projects``. A refresh keeps the grant, so it keeps
+  the restriction; a project deleted since the consent drops out, and a grant with no project left is dead.
+- ``verify`` turns a presented access token into a ``MiaAccessToken`` (grant ID as token ID, the grant's
+  projects, every table) only when the grant is live, the token unexpired and its resource the expected one.
 """
 
 import base64
@@ -24,7 +27,8 @@ from typing import Final
 from sqlalchemy import Connection, Engine, insert, select, update
 
 from mia.mcp.tokens import MiaAccessToken
-from mia.state.schema import oauth_codes, oauth_grants, oauth_tokens
+from mia.state.schema import oauth_codes, oauth_grant_projects, oauth_grants, oauth_tokens
+from mia.state.schema import projects as projects_table
 
 __all__ = [
     "ACCESS_LIFETIME",
@@ -128,10 +132,24 @@ class OAuthStore:
         code_challenge: str,
         scopes: Iterable[str],
         resource: str,
+        projects: Iterable[str] | None = None,
     ) -> str:
+        """A single-use code; ``projects=None`` = every project, else a non-empty list of known projects."""
+        chosen = None if projects is None else sorted(set(projects))
+        if chosen is not None and not chosen:
+            raise GrantError("invalid_request", "a project-restricted grant needs at least one project")
         code = CODE_PREFIX + secrets.token_urlsafe(32)
         now = self._clock()
         with self._engine.begin() as conn:
+            if chosen is not None:
+                known = set(
+                    conn.execute(
+                        select(projects_table.c.project_id).where(projects_table.c.project_id.in_(chosen))
+                    ).scalars()
+                )
+                missing = [p for p in chosen if p not in known]
+                if missing:
+                    raise GrantError("invalid_request", f"unknown project(s): {', '.join(missing)}")
             conn.execute(
                 insert(oauth_codes).values(
                     code_hash=_hash(code),
@@ -142,9 +160,17 @@ class OAuthStore:
                     resource=resource,
                     created_at=_iso(now),
                     expires_at=_iso(now + CODE_LIFETIME),
+                    projects=None if chosen is None else json.dumps(chosen),
                 )
             )
         return code
+
+    def project_choices(self) -> list[tuple[str, str]]:
+        """(project ID, name) of every project, for the consent page's project selection."""
+        p = projects_table.c
+        with self._engine.connect() as conn:
+            rows = conn.execute(select(p.project_id, p.name).order_by(p.name, p.project_id)).all()
+        return [(r.project_id, r.name) for r in rows]
 
     def exchange_code(self, **request: str | None) -> IssuedTokens:
         """Exchange a code (``code``, ``client_id``, ``redirect_uri``, ``code_verifier``, ``resource``)."""
@@ -196,6 +222,16 @@ class OAuthStore:
                 raise GrantError("invalid_target", "resource does not match the authorization request")
             grant_id = f"oag_{uuid.uuid4().hex[:16]}"
             scopes = tuple(json.loads(row.scopes))
+            chosen = None if row.projects is None else list(json.loads(row.projects))
+            if chosen is not None:
+                # a project deleted since the consent drops out; none left: nothing to grant (U-09)
+                chosen = sorted(
+                    conn.execute(
+                        select(projects_table.c.project_id).where(projects_table.c.project_id.in_(chosen))
+                    ).scalars()
+                )
+                if not chosen:
+                    raise GrantError("invalid_grant", "every project chosen at consent was deleted")
             conn.execute(
                 insert(oauth_grants).values(
                     grant_id=grant_id,
@@ -204,8 +240,13 @@ class OAuthStore:
                     resource=row.resource,
                     created_at=_iso(now),
                     revoked_at=None,
+                    all_projects=1 if chosen is None else 0,
                 )
             )
+            if chosen is not None:
+                conn.execute(
+                    insert(oauth_grant_projects), [{"grant_id": grant_id, "project_id": p} for p in chosen]
+                )
             claimed = conn.execute(
                 update(oauth_codes)
                 .where(oauth_codes.c.code_hash == row.code_hash)
@@ -272,6 +313,7 @@ class OAuthStore:
                     oauth_grants.c.scopes,
                     oauth_grants.c.resource,
                     oauth_grants.c.revoked_at,
+                    oauth_grants.c.all_projects,
                 )
                 .select_from(
                     oauth_tokens.join(oauth_grants, oauth_grants.c.grant_id == oauth_tokens.c.grant_id)
@@ -279,11 +321,22 @@ class OAuthStore:
                 .where(oauth_tokens.c.token_hash == _hash(token))
                 .where(oauth_tokens.c.kind == "access")
             ).one_or_none()
-        if row is None or row.revoked_at is not None or row.used_at is not None:
-            return None
-        expires = _parse(row.expires_at)
-        if expires <= now or row.resource != resource:
-            return None
+            if row is None or row.revoked_at is not None or row.used_at is not None:
+                return None
+            expires = _parse(row.expires_at)
+            if expires <= now or row.resource != resource:
+                return None
+            restricted = None
+            if not row.all_projects:
+                restricted = sorted(
+                    conn.execute(
+                        select(oauth_grant_projects.c.project_id).where(
+                            oauth_grant_projects.c.grant_id == row.grant_id
+                        )
+                    ).scalars()
+                )
+                if not restricted:  # never a grant of nothing that a later project could join (U-09)
+                    return None
         scopes = json.loads(row.scopes)
         return MiaAccessToken(
             token=row.grant_id,
@@ -292,7 +345,7 @@ class OAuthStore:
             scopes=list(scopes),
             expires_at=int(expires.timestamp()),
             resource=row.resource,
-            projects=None,
+            projects=restricted,
             tables=None,
             user_level_tables=True,
         )

@@ -62,6 +62,7 @@ from mia.panel_api.security import (
     csrf_token,
     totp_code,
 )
+from mia.state.projects import ProjectStore
 from mia.state.settings import set_oauth_dcr_enabled, set_public_url
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
@@ -542,6 +543,83 @@ def test_refresh_can_narrow_but_never_widen(client: TestClient) -> None:
     assert (
         client.post(TOKEN_PATH, data={**refresh, "scope": "read propose"}).json()["error"] == "invalid_scope"
     )
+
+
+def _connections(client: TestClient, token: str, project: str) -> dict[str, Any]:
+    """``connections_list`` for ``project`` with an OAuth access token (a project-taking read tool)."""
+    return _admin_call(client, token, "connections_list", {"project": project})
+
+
+def _error_text(result: dict[str, Any]) -> str:
+    assert result.get("isError") is True, result
+    return " ".join(c["text"] for c in result["content"])
+
+
+def test_a_grant_restricted_to_one_project_cannot_read_another(client: TestClient) -> None:
+    """P17.23 (U-09): the consent page can restrict a grant to chosen projects, as a bearer token can. A
+    grant consented for project A reads A, gets "unknown project" for B and cannot use ``portfolio``; after a
+    refresh the restriction holds. Without a choice the grant keeps every project (the default)."""
+    engine = _engine(client)
+    store = ProjectStore(engine)
+    store.create_project("Project A", project_id="prj-a")
+    store.create_project("Project B <b>", project_id="prj-b")
+    _, challenge = _pkce()
+    page = client.get(AUTHORIZE_PATH, params=_auth_params(challenge))
+    assert 'name="project_access" value="all" checked' in page.text  # default: every project
+    assert 'name="project" value="prj-a"' in page.text
+    assert "Project B &lt;b&gt;" in page.text  # a project name is escaped
+    # "chosen" with no project, or with an unknown one, issues no code
+    for form in ({"project_access": "chosen"}, {"project_access": "chosen", "project": "prj-nope"}):
+        refused = _consent(client, _auth_params(challenge), **form)
+        assert refused.status_code == 400, refused.text
+        assert "location" not in refused.headers
+
+    verifier, challenge = _pkce()
+    query = _query(_consent(client, _auth_params(challenge), project_access="chosen", project="prj-a"))
+    granted = _exchange(client, query["code"], verifier)
+    assert granted.status_code == 200, granted.text
+    tokens = granted.json()
+    seen = OAuthStore(engine).verify(tokens["access_token"], RESOURCE)
+    assert seen is not None
+    assert seen.projects == ["prj-a"]
+
+    def holds(access: str) -> None:
+        assert _connections(client, access, "prj-a").get("isError") is not True
+        assert "unknown project" in _error_text(_connections(client, access, "prj-b"))
+        assert "all-projects token" in _error_text(_connections(client, access, "portfolio"))
+
+    holds(tokens["access_token"])
+    rotated = client.post(
+        TOKEN_PATH,
+        data={
+            "grant_type": "refresh_token",
+            "client_id": PUBLIC.client_id,
+            "refresh_token": tokens["refresh_token"],
+        },
+    )
+    assert rotated.status_code == 200, rotated.text
+    holds(rotated.json()["access_token"])
+
+    # two chosen projects reach both; no choice keeps every project and the portfolio
+    verifier, challenge = _pkce()
+    two = client.post(
+        AUTHORIZE_PATH,
+        data={
+            **_auth_params(challenge),
+            "password": PASSWORD,
+            "decision": "allow",
+            "project_access": "chosen",
+            "project": ["prj-a", "prj-b"],
+        },
+        headers={"Origin": ISSUER},
+        follow_redirects=False,
+    )
+    both = _exchange(client, _query(two)["code"], verifier).json()["access_token"]
+    assert OAuthStore(engine).verify(both, RESOURCE).projects == ["prj-a", "prj-b"]  # type: ignore[union-attr]
+    everything = _tokens(client)["access_token"]
+    assert OAuthStore(engine).verify(everything, RESOURCE).projects is None  # type: ignore[union-attr]
+    assert _connections(client, everything, "prj-b").get("isError") is not True
+    assert _connections(client, everything, "portfolio").get("isError") is not True
 
 
 def test_access_token_is_bound_to_the_resource_url(client: TestClient) -> None:

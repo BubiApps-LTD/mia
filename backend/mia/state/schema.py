@@ -697,6 +697,15 @@ oauth_grants = Table(
     Column("resource", Text, nullable=False),  # RFC 8707 resource the tokens are bound to
     Column("created_at", Text, nullable=False),  # ISO 8601 UTC
     Column("revoked_at", Text),  # ISO 8601 UTC; a revoked grant's tokens never authenticate again
+    # revision 0035 (P17.23, U-09): 1 = every project (portfolio included), 0 = oauth_grant_projects only
+    Column("all_projects", Integer, nullable=False, server_default=text("1")),
+)
+
+oauth_grant_projects = Table(
+    "oauth_grant_projects",
+    metadata,
+    Column("grant_id", Text, ForeignKey("oauth_grants.grant_id", ondelete="RESTRICT"), primary_key=True),
+    Column("project_id", Text, ForeignKey("projects.project_id", ondelete="RESTRICT"), primary_key=True),
 )
 
 oauth_codes = Table(
@@ -712,6 +721,8 @@ oauth_codes = Table(
     Column("expires_at", Text, nullable=False),
     Column("used_at", Text),  # set once, on the exchange
     Column("grant_id", Text, ForeignKey("oauth_grants.grant_id", ondelete="RESTRICT")),
+    # revision 0035 (P17.23): the projects chosen on the consent page, JSON list; NULL = every project
+    Column("projects", Text),
 )
 
 oauth_tokens = Table(
