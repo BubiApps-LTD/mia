@@ -664,3 +664,33 @@ def test_ga4_source_tz_explains_the_inverted_etc_gmt_sign() -> None:
         assert "Etc/GMT-3" in tz.description, table
         assert "UTC+03:00" in tz.description, table
     assert "UTC+03:00" in PROVENANCE["source_tz"]
+
+
+# --- P15.14: an open validity end is 'infinity', never NULL -------------------------------------------------
+
+
+def test_every_validity_interval_documents_its_open_end() -> None:
+    """P15.14 regression: agents filtered `valid_to IS NULL` for the current version and concluded that
+    hist.product_prices had no open row (the open end is 'infinity'), and on a fact versions table the same
+    filter selects versions that never won. sql_query's footer quotes the pitfalls tagged with a referenced
+    column (ADR-0042), so every table with a valid_to column carries a pitfall tagged `valid_to` (or always)
+    stating the convention, and its valid_to description says so too. A new hist table cannot ship without
+    it."""
+    catalog = load_catalog(catalog_dir())
+    with_interval = {n: d for n, d in catalog.datasets.items() if d.column("valid_to") is not None}
+    assert {"hist.product_prices", "hist.offerings", "hist.store_sales_versions"} <= set(with_interval)
+    missing, undescribed, versions_missing = [], [], []
+    for name, dataset in sorted(with_interval.items()):
+        tagged = [p for p in dataset.pitfalls if {"valid_to", "*"} & set(dataset.tags_of(p))]
+        stated = [p for p in tagged if "valid_to = 'infinity'" in p and "never NULL" in p]
+        if not stated:
+            missing.append(name)
+        never_won = "valid_to IS NULL selects versions that never won"
+        if name.endswith("_versions") and not any(never_won in p for p in stated):
+            versions_missing.append(name)
+        description = dataset.column("valid_to").description  # type: ignore[union-attr]
+        if "'infinity'" not in description or "never NULL" not in description:
+            undescribed.append(name)
+    assert missing == [], f"tables without the open-end pitfall: {missing}"
+    assert versions_missing == [], f"versions tables without the never-won warning: {versions_missing}"
+    assert undescribed == [], f"valid_to descriptions without the convention: {undescribed}"

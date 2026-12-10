@@ -22,7 +22,7 @@ Each source reports in its own day boundary: `source_date` and `source_tz` tell 
 
 ## Restatement and maturity
 
-Sources revise recent days after the fact; the `restatement_window` of each table in `catalog_describe` tells you how far back its source can still change. Treat those days as provisional. Revenue of recent cohorts has not accumulated yet; when a conclusion depends on young cohorts, say so explicitly.
+Sources revise recent days after the fact; the `restatement_window` of each table in `catalog_describe` tells you how far back its source can still change. Treat those days as provisional. `hist` tables hold versions with `valid_from`/`valid_to`: the current version has valid_to = 'infinity', never NULL, so filter `valid_to = 'infinity'` (or `valid_from <= T AND valid_to > T` for the state at T), not `valid_to IS NULL`. Revenue of recent cohorts has not accumulated yet; when a conclusion depends on young cohorts, say so explicitly.
 
 ## Attribution and capabilities
 

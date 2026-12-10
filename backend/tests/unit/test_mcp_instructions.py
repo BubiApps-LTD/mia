@@ -165,3 +165,11 @@ def test_instructions_say_rest_revenue_is_partial_until_every_customer_was_read(
     assert "sync_status" in money
     assert "partial" in money
     assert "check `details_read`" not in money
+
+
+def test_instructions_state_the_open_validity_convention() -> None:
+    """P15.14 regression: the instructions never mentioned hist versions or valid_to, so an agent that skipped
+    catalog_describe filtered `valid_to IS NULL` for current rows. The convention is stated once."""
+    restatement = _section("Restatement and maturity")
+    assert "valid_to = 'infinity'" in restatement
+    assert "never NULL" in restatement

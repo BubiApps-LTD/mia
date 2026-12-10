@@ -53,6 +53,8 @@ pitfalls:
   columns: [valid_from]
 - text: The rows with valid_to = infinity are exactly core.store_reviews.
   columns: [valid_to]
+- text: "The current version has valid_to = 'infinity' (results show infinity); it is never NULL. Filter valid_to = 'infinity' for current rows, or valid_from <= T AND valid_to > T for the state at T. valid_to IS NULL selects versions that never won, not current ones."
+  columns: [valid_to]
 restatement_window: 'App Store: a reply written later to an older review arrives with the monthly full re-read.
   Google Play: the current and the previous month''s review files are rewritten daily and the newest review update
   wins.'
@@ -128,7 +130,7 @@ columns:
   description: 'When this version became the one core shows (UTC): the pulled_at at which it won its unit; NULL
     for a version that never was in core (a stale out-of-order download or a copy core does not keep).'
 - name: valid_to
-  description: 'When core stopped showing it (UTC): the pulled_at of the next winner; infinity while it is in core;
+  description: 'When core stopped showing it (UTC): the pulled_at of the next winner; ''infinity'' while it is in core, never NULL;
     NULL for a version that never was in core.'
 - name: retracted_at
   description: 'For a row whose key is no longer in core: since when it has been absent (UTC), never before its

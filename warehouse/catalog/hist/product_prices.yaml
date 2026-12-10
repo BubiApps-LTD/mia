@@ -31,6 +31,8 @@ pitfalls:
     columns: [price, source_start_date, source_end_date, valid_from, valid_to]
   - text: "Prices are the store's amounts in the country's currency; MIA converts nothing."
     columns: [country, currency, price, proceeds]
+  - text: "The current version has valid_to = 'infinity' (results show infinity); it is never NULL. Filter valid_to = 'infinity' for current rows, or valid_from <= T AND valid_to > T for the state at T."
+    columns: [valid_to]
 restatement_window: one snapshot per pull; a new version closes the previous one (valid_to)
 columns:
   - {name: source, description: "The store connector: app_store_connect or google_play."}
@@ -57,7 +59,7 @@ columns:
   - {name: manual, description: "App Store Connect: whether the price was set manually (not equalized automatically)."}
   - {name: state, description: "Play: the base plan, offer or purchase option state (e.g. ACTIVE, INACTIVE)."}
   - {name: valid_from, description: "When MIA first saw this version (UTC, the pulled_at of the first snapshot that showed it)."}
-  - {name: valid_to, description: "When MIA first saw a different version or none (UTC); infinity while current."}
+  - {name: valid_to, description: "When MIA first saw a different version or none (UTC); 'infinity' while current, never NULL."}
   - {name: project_id, description: "The app's project from the store_app binding (link.store_app); NULL when unassigned."}
   - {name: pulled_at, description: "The pulled_at of the snapshot that first showed this version (equals valid_from)."}
   - {name: pull_id, description: "The snapshot pull that first showed this version. If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as."}
