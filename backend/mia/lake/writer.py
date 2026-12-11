@@ -278,8 +278,9 @@ class LakeWriter:
         waits between the answer and the write (an agent's GA4 report waits for its lake admission): the
         pull ranks by it (V-02), so an answer that waited never outranks a newer one written meanwhile (P17
         review round 2). ``stored``, when given, receives every batch as written, after the erasure list and
-        the identity links dropped rows: the rows the lake holds for this pull (for an ``unchanged`` pull, the
-        delivered rows under today's list), never the batches as delivered (P17 review round 2)."""
+        the identity links dropped rows, filtered again when the refilter at commit drops staged rows: the
+        rows the lake holds for this pull (for an ``unchanged`` pull, the delivered rows under today's list),
+        never the batches as delivered (P17 review round 2)."""
         _check_name("source", meta.source)
         _check_name("stream", meta.stream)
         partition = self._partition(meta.source, meta.stream, meta.account_id)
@@ -311,6 +312,7 @@ class LakeWriter:
             earlier: list[tuple[IdentityLink, pa.RecordBatch]] = []  # this pull's links (P17 review round 1)
             learned: set[str] = set()  # the ids this pull put on the list (P17 review r2)
             staged_with: frozenset[str] | None = None  # the list the first staged row was checked against
+            first = len(stored) if stored is not None else 0  # where this pull's stored batches begin
 
             def elsewhere(ids: set[str]) -> set[str]:
                 # P17 review r2 (P17F-r1-P17-04): only this pull's own rows, never the lake's files: this runs
@@ -351,6 +353,9 @@ class LakeWriter:
                 # them is committed
                 if staged_with is not None and load_suppression(self.lake.parent) != staged_with:
                     rows, days = self._refilter(parts, link, elsewhere, learned)
+                    if stored is not None:  # hand back only what the lake keeps (P17 review r2 integration)
+                        final = load_suppression(self.lake.parent)
+                        stored[first:] = [drop_linked(b, final, link, elsewhere)[0] for b in stored[first:]]
                 if learned:  # the rows the lake already holds of them are owed an erasure (off the loop)
                     owe_erasure(self.lake.parent, learned)
                 content_hash = digest.hexdigest()

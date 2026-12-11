@@ -876,6 +876,46 @@ def test_an_id_a_pull_beside_it_put_on_the_list_is_not_committed(tmp_path: Path)
     assert record.rows == 2
 
 
+def test_the_stored_rows_a_pull_hands_back_are_the_rows_it_committed_after_a_refilter(tmp_path: Path) -> None:
+    # P17 review r2 integration: ``stored`` (what source_query_ga4 answers with, P17F-r1-P17-02) is filled
+    # as batches are staged, and the refilter at commit (P17F-r1-P17-01) may drop staged rows afterwards:
+    # a row the lake did not commit is never handed back, here once for an id a pull beside it put on the
+    # list and once for an id this pull linked later in its own delivery
+    from mia.connectors.revenuecat.export import TRANSACTIONS_SCHEMA
+    from mia.lake.suppression import extend_suppression
+
+    lake = tmp_path / "lake"
+    clock = Clock(datetime(2026, 2, 1, tzinfo=UTC))
+    add_suppression(tmp_path, {id_hash("u-1")})
+
+    def delivery() -> Any:
+        yield _rows(("alias-9", [], None, "staged"), ("u-2", [], None, "kept"))
+        extend_suppression(tmp_path, {id_hash("alias-9")})
+        yield _rows(("u-3", [], None, "kept too"))
+
+    stored: list[pa.RecordBatch] = []
+    meta = PullMeta(source="demo", stream="events", account_id="acc")
+    record = LakeWriter(lake, clock=clock).write_pull(meta, SCHEMA, delivery(), stored=stored)
+    assert [v for b in stored for v in b.column("payload").to_pylist()] == ["kept", "kept too"]
+    assert sum(b.num_rows for b in stored) == record.rows == 2
+
+    rows = (
+        {"store_transaction_id": "tx-1", "rc_original_app_user_id": "alias-b",
+         "rc_last_seen_app_user_id_alias": "alias-c"},
+        {"store_transaction_id": "tx-2", "rc_original_app_user_id": "u-1",
+         "rc_last_seen_app_user_id_alias": "alias-b"},
+        {"store_transaction_id": "tx-4", "rc_original_app_user_id": "u-2",
+         "rc_last_seen_app_user_id_alias": "u-2"},
+    )  # fmt: skip
+    stored = []
+    meta = PullMeta(source="revenuecat", stream="transactions", account_id="acc-1")
+    record = LakeWriter(lake, clock=clock).write_pull(
+        meta, TRANSACTIONS_SCHEMA, [_raw_batch(TRANSACTIONS_SCHEMA, r) for r in rows], stored=stored
+    )
+    assert [v for b in stored for v in b.column("store_transaction_id").to_pylist()] == ["tx-4"]
+    assert record.rows == 1
+
+
 def test_a_link_an_earlier_batch_of_the_same_pull_reported_is_followed(tmp_path: Path) -> None:
     # the same chain inside one pull: batch 1 links alias-b to alias-c, batch 2 links u-1 to alias-b, batch
     # 3 carries alias-c alone
