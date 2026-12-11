@@ -208,6 +208,10 @@ async def test_the_ten_read_tools_are_listed_with_schemas_and_read_only_hints(si
             "warehouse_rebuild",
             "lake_compact",
             "person_purge",
+            "memory_index",  # P18.11
+            "memory_read",
+            "memory_search",
+            "memory_history",
         ]
     )
     assert forbidden_tool_names(names) == []

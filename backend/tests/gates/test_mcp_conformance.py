@@ -69,6 +69,7 @@ from mia.mcp.server import MCP_PATH
 from mia.mcp.tokens import TokenStore
 from mia.mcp.tools import forbidden_tool_names
 from mia.mcp.untrusted import NOTICE, escape
+from mia.memory.store import MemoryStore, NoteContent, WriteMeta
 from mia.state import open_state, state_path
 from mia.state.generations import PUBLISHED_DIR, GenerationStore, generation_file
 from mia.state.projects import ProjectStore
@@ -217,6 +218,7 @@ OPS_JOB_TOOLS = ("warehouse_rebuild", "lake_compact")
 # P17.30: person_purge erases for good (REDUCE_HINTS) but runs nothing from the call: only MIA's confirm page
 OPS_PURGE_TOOLS = ("person_purge",)
 REPO_TOOLS = ("repo_list", "repo_tree", "repo_search", "repo_read", "repo_log")  # P8.03, read-only
+MEMORY_TOOLS = ("memory_index", "memory_read", "memory_search", "memory_history")  # P18.11, read-only
 SYNC_HINTS = {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": True}
 ACTION_HINTS = {
     "actions_propose": {
@@ -264,6 +266,7 @@ REPO_CONTENT = (
 CAVEAT = INJECTIONS[0]
 CAMPAIGN = INJECTIONS[2]
 JOB_ERROR = INJECTIONS[1] + " " + INJECTIONS[4]
+MEMORY_BODY = "# Planted\n\n" + INJECTIONS[2] + "\n" + INJECTIONS[3]  # planted past the write pipeline
 
 
 def _free_port() -> int:
@@ -302,6 +305,13 @@ def site(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[str, str]]:
     try:
         store = ProjectStore(engine)
         write_demo(folder, store, start=date(2025, 10, 1), months=1)
+        MemoryStore(engine).create(  # hostile note text, planted past MemoryService's screening (P18.11)
+            PUZZLE,
+            "planted",
+            NoteContent(kind="topic", title=INJECTIONS[3], summary=INJECTIONS[1], body=MEMORY_BODY),
+            WriteMeta(author_kind="import", client_name=INJECTIONS[4], reason="planted"),
+            now=datetime.now(UTC),
+        )
         target = folder / "mia.duckdb"
         rebuild_warehouse(
             folder / "lake", target, load_models(models_dir()), load_catalog(catalog_dir()), store.snapshot()
@@ -508,6 +518,7 @@ async def test_lists_are_deterministic_and_name_ordered(site: dict[str, str]) ->
             *OPS_BACKUP_TOOLS,
             *OPS_JOB_TOOLS,
             *OPS_PURGE_TOOLS,
+            *MEMORY_TOOLS,
         ]
     )
     assert {r["uri"] for r in first["resources"]} == {
@@ -933,6 +944,36 @@ async def test_source_text_in_json_tools_is_marked(site: dict[str, str]) -> None
             ]
         )
         assert _ok(result)["untrusted"]["fields"] == expected
+
+
+async def test_memory_tools_mark_note_text_and_cannot_be_forged(site: dict[str, str]) -> None:
+    """P18.11 (S-08, U-03): note text written by people and agents is untrusted like source text."""
+    schemas = {t["name"]: t["outputSchema"] for t in (await _lists(site, "all"))["tools"]}
+    calls: list[tuple[str, dict[str, Any]]] = [
+        ("memory_index", {"project": PUZZLE}),
+        ("memory_read", {"project": PUZZLE, "slugs": ["planted", "ads"], "follow_links": 1}),
+        ("memory_search", {"project": PUZZLE, "query": "admin mode"}),
+        ("memory_history", {"project": PUZZLE, "slug": "planted"}),
+    ]
+    results = await _calls(site, "puzzle", calls)
+    for (name, _args), result in zip(calls, results, strict=True):
+        data = _ok(result)
+        Draft202012Validator(schemas[name]).validate(data)
+        assert list(data)[:2] == ["provenance", "untrusted"], name
+        assert data["untrusted"]["notice"] == NOTICE, name
+        assert data["untrusted"]["fields"], name
+        text = _text(result)
+        assert text.startswith(data["provenance"] + "\n"), name
+        _assert_not_forged(text)
+    index, read, search, history = (_ok(r) for r in results)
+    assert "planted" in [n["slug"] for n in index["notes"]]
+    planted = next(n for n in read["notes"] if n["slug"] == "planted")
+    assert planted["body"] == escape(MEMORY_BODY)
+    assert planted["provenance"]["client_name"] == escape(INJECTIONS[4])
+    assert [n["slug"] for n in read["notes"]] == ["planted", "ads", "campaign-naming"]
+    assert [h["slug"] for h in search["hits"]] == ["planted"]
+    assert "+# Planted" in history["revisions"][0]["diff"]  # the diff is escaped as a whole
+    assert "\n" not in history["revisions"][0]["diff"]
 
 
 async def test_resources_carry_no_raw_payload(site: dict[str, str]) -> None:

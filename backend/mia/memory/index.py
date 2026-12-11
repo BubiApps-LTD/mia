@@ -21,7 +21,7 @@ marked with ``…``, and is left out when not even that fits); the header line i
 inside ``BRIEF_HEADER_BYTES``.
 """
 
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from typing import Final
@@ -39,7 +39,16 @@ from mia.memory.freshness import is_stale, superseded_by
 from mia.memory.kinds import KINDS
 from mia.memory.store import MemoryStore, Note
 
-__all__ = ["IndexEntry", "brief_for", "entries", "header", "index_for", "render_brief", "render_index"]
+__all__ = [
+    "IndexEntry",
+    "brief_for",
+    "entries",
+    "header",
+    "index_for",
+    "note_flags",
+    "render_brief",
+    "render_index",
+]
 
 _ELLIPSIS: Final = "…"
 _DASH: Final = " — "
@@ -82,32 +91,38 @@ def entries(notes: Sequence[Note], *, pending: Collection[str] = (), today: date
     """The index entries of the active notes, in index order; ``pending`` are slugs with a held write."""
     marks = superseded_by(notes)
     held = set(pending)
-    out: list[IndexEntry] = []
-    for note in _active(notes):
-        flags: list[str] = []
-        if note.kind != "runlog":
-            if note.confirmed_revision is None:
-                flags.append("unconfirmed")
-            elif note.confirmed_revision != note.current_revision:
-                flags.append("changed since confirmed")
-        if is_stale(note, today=today):
-            flags.append("stale")
-        if note.slug in marks:
-            flags.append(f"superseded by [[{marks[note.slug]}]]")
-        if note.slug in held:
-            flags.append("pending review")
-        out.append(
-            IndexEntry(
-                slug=note.slug,
-                kind=note.kind,
-                title=note.title,
-                summary=_one_line(note.summary),
-                updated=note.updated_at[:10],
-                flags=tuple(flags),
-                body_bytes=size(note.body),
-            )
+    return [
+        IndexEntry(
+            slug=note.slug,
+            kind=note.kind,
+            title=note.title,
+            summary=_one_line(note.summary),
+            updated=note.updated_at[:10],
+            flags=note_flags(note, marks=marks, pending=held, today=today),
+            body_bytes=size(note.body),
         )
-    return out
+        for note in _active(notes)
+    ]
+
+
+def note_flags(
+    note: Note, *, marks: Mapping[str, str], pending: Collection[str], today: date
+) -> tuple[str, ...]:
+    """The flags of one note: ``unconfirmed`` or ``changed since confirmed`` (not on the runlog),
+    ``stale``, ``superseded by [[x]]`` (``marks`` from ``superseded_by``) and ``pending review``."""
+    flags: list[str] = []
+    if note.kind != "runlog":
+        if note.confirmed_revision is None:
+            flags.append("unconfirmed")
+        elif note.confirmed_revision != note.current_revision:
+            flags.append("changed since confirmed")
+    if is_stale(note, today=today):
+        flags.append("stale")
+    if note.slug in marks:
+        flags.append(f"superseded by [[{marks[note.slug]}]]")
+    if note.slug in pending:
+        flags.append("pending review")
+    return tuple(flags)
 
 
 def _line(entry: IndexEntry) -> str:
