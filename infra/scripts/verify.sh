@@ -6,6 +6,7 @@
 # K2 runs its steps one by one. K1 queues them and runs them in parallel lanes (owner decision 2026-12-11):
 # steps that share state (the docker daemon, panel/node_modules and builds) share a lane and run in step order,
 # every other step is a lane of its own; at most VERIFY_JOBS lanes run at once (default nproc/2, 2 to 6).
+# Bash 3.2 (macOS's system Bash) runs it: no associative arrays, no `wait -n` (gates:test checks both).
 set -uo pipefail
 cd "$(dirname "$0")/../.."
 mode=${1:-task}
@@ -62,20 +63,31 @@ run_lane() {
     else echo "FAIL ${q_name[$i]} ($((SECONDS - t0))s)" >"$logdir/$i.res"; fi
   done
 }
-run_queue() {
-  local jobs=${VERIFY_JOBS:-} cpus i lane running=0 res
+run_queue() {  # bash 3.2 (macOS): no associative arrays and no `wait -n`, so lanes are indexed and polled
+  local jobs=${VERIFY_JOBS:-} cpus i k lane l c running started=0 res
+  local lanes=() costs=() order=()
   cpus=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
   [[ $jobs =~ ^[1-9][0-9]*$ ]] || jobs=$(( cpus / 2 > 2 ? cpus / 2 : 2 ))
   [ "$jobs" -le 6 ] || jobs=6
-  declare -A cost=()
   for i in "${!q_name[@]}"; do
     [ -n "${q_cmd[$i]}" ] || continue
-    cost[${q_lane[$i]}]=$(( ${cost[${q_lane[$i]}]:-0} + $(cost_of "${q_name[$i]}") ))
+    k=0
+    while [ "$k" -lt "${#lanes[@]}" ] && [ "${lanes[$k]}" != "${q_lane[$i]}" ]; do k=$((k + 1)); done
+    [ "$k" -lt "${#lanes[@]}" ] || { lanes[$k]=${q_lane[$i]}; costs[$k]=0; }
+    costs[$k]=$(( costs[k] + $(cost_of "${q_name[$i]}") ))
   done
-  for lane in $(for l in "${!cost[@]}"; do echo "${cost[$l]} $l"; done | sort -k1,1nr -k2,2 | cut -d' ' -f2); do
-    if [ "$running" -ge "$jobs" ]; then wait -n; running=$((running - 1)); fi
-    run_lane "$lane" &
-    running=$((running + 1))
+  [ "${#lanes[@]}" -eq 0 ] || order=($(for k in "${!lanes[@]}"; do echo "${costs[$k]} ${lanes[$k]}"; done \
+    | sort -k1,1nr -k2,2 | cut -d' ' -f2))
+  for lane in ${order[@]+"${order[@]}"}; do
+    while :; do  # a free slot: fewer lanes started than ended plus VERIFY_JOBS
+      running=$started
+      for l in "$logdir"/lane-*.end; do [ -e "$l" ] && running=$((running - 1)); done
+      [ "$running" -ge "$jobs" ] || break
+      sleep 0.1
+    done
+    started=$((started + 1))
+    c=$started
+    { run_lane "$lane"; : >"$logdir/lane-$c.end"; } &
   done
   wait
   for i in "${!q_name[@]}"; do

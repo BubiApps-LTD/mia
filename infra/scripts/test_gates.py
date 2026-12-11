@@ -480,10 +480,10 @@ def _k1_repo(root):
     write(root, 'panel/package.json', '{"changed": true}\n')
 
 
-def _k1(root, jobs, fail='^$', slow='^gate lang:check'):
-    log = os.path.join(root, f'calls-{jobs}-{len(fail)}.log')
+def _k1(root, jobs, fail='^$', slow='^gate lang:check', **extra):
+    log = os.path.join(root, f'calls-{jobs}-{len(fail)}-{len(extra)}.log')
     env = dict(os.environ, PATH=os.path.join(root, 'bin') + os.pathsep + os.environ['PATH'], FAKE_LOG=log,
-               FAKE_FAIL=fail, FAKE_SLOW=slow, VERIFY_JOBS=str(jobs))
+               FAKE_FAIL=fail, FAKE_SLOW=slow, VERIFY_JOBS=str(jobs), **extra)
     r = subprocess.run(['bash', os.path.join(root, 'infra/scripts/verify.sh'), 'task', 'backend/tests/unit/test_x.py'],
                        capture_output=True, text=True, env=env, timeout=120)
     spans = {}
@@ -491,7 +491,7 @@ def _k1(root, jobs, fail='^$', slow='^gate lang:check'):
         kind, label, at = line.split('|')
         spans.setdefault(label, {})[kind] = float(at)
     summary = [ln for ln in r.stdout.splitlines() if ln.split(' ', 1)[0] in ('PASS', 'FAIL', 'SKIP')]
-    return r.returncode, r.stdout, summary, {k: (v['start'], v['end']) for k, v in spans.items()}
+    return r.returncode, r.stdout + r.stderr, summary, {k: (v['start'], v['end']) for k, v in spans.items()}
 
 
 def _max_overlap(spans):
@@ -531,10 +531,48 @@ def test_verify_task_lanes(root):
     assert out.index('── mcp:conformance') < out.index('── panel lint'), out
 
 
+# What macOS's system Bash 3.2 lacks, as it reports it: associative arrays and `wait -n` (bash 4.0, 4.3). A
+# non-interactive bash sources BASH_ENV first, so these functions stand in for the builtins in verify.sh.
+BASH32_SHIM = """declare() { case " $* " in *" -A "*|*" -"[a-zA-Z]*A*) echo "bash: declare: -A: invalid option" >&2; return 2;; esac
+  builtin declare "$@"; }
+typeset() { declare "$@"; }
+wait() { case " $* " in *" -n "*|*" -f "*|*" -p "*) echo "bash: wait: ${1}: invalid option" >&2; return 2;; esac
+  builtin wait "$@"; }
+"""
+# Constructs bash 3.2 does not parse or run (bash 4.0 to 5.x); verify.sh must not use them.
+BASH4_ONLY = [r'\bdeclare\s+-[a-zA-Z]*[An]', r'\blocal\s+-[a-zA-Z]*[An]', r'\btypeset\s+-[a-zA-Z]*[An]',
+              r'\bwait\s+-[a-zA-Z]*[nfp]', r'\b(mapfile|readarray|coproc)\b', r'\$\{[^}]*(\^\^?|,,?)\}', r'\|&',
+              r'&>>', r';;&', r'\$\{[^}]*\[-1\]\}', r'\$EPOCH(REAL)?SECONDS', r'\$\{[^}]*@[QEPAaUuLK]\}']
+
+
+def test_verify_task_bash32(root):
+    # P17 review round 2 (P17F-r1-P17-06): K1 runs under macOS's stock Bash 3.2, which has neither `declare -A`
+    # nor `wait -n`; the lanes, their cap and the summary in step order stay the same.
+    code = '\n'.join(ln.split(' #', 1)[0] for ln in open(VERIFY, encoding='utf-8').read().splitlines()
+                     if not ln.lstrip().startswith('#'))
+    found = [p for p in BASH4_ONLY if re.search(p, code)]
+    assert not found, found
+    _k1_repo(root)
+    write(root, 'bash32.sh', BASH32_SHIM)
+    shim = os.path.join(root, 'bash32.sh')
+    for jobs in (4, 1):
+        code, out, summary, spans = _k1(root, jobs, BASH_ENV=shim)
+        assert code == 0, out
+        assert 'invalid option' not in out, out
+        assert [ln.rsplit(' (', 1)[0] for ln in summary] == [f'PASS {n}' for n in K1_ORDER], summary
+        assert (1 < _max_overlap(spans) <= 4) if jobs == 4 else _max_overlap(spans) == 1, spans
+        panel = [next(v for k, v in spans.items() if k.startswith(p)) for p in PANEL_LANE]
+        assert all(a[1] <= b[0] for a, b in zip(panel, panel[1:])), panel
+    code, out, summary, _spans = _k1(root, 4, fail='^gate mcp:conformance', BASH_ENV=shim)
+    assert code == 1 and 'invalid option' not in out, out
+    assert [ln.split(' ', 1)[0] for ln in summary] == [
+        'FAIL' if n == 'mcp:conformance' else 'PASS' for n in K1_ORDER], summary
+
+
 def main():
     for test in (test_lang, test_lang_panel_ui, test_spdx, test_metrics_guard, test_blueprint, test_links,
                  test_commands, test_triggers,
-                 test_container, test_image_size, test_smoke, test_verify_task_lanes):
+                 test_container, test_image_size, test_smoke, test_verify_task_lanes, test_verify_task_bash32):
         with tempfile.TemporaryDirectory() as root:
             test(root)
     print('gate tests passed')
