@@ -41,7 +41,9 @@
    owes the erasure of the rows the lake already held of it (``mia.lake.suppression.owe_erasure``).
    ``erase_pending_in_service`` runs it in the service's publisher thread: the same steps as 6, seeded with
    those ids, also following the source-reported links of every lake file of a linked stream
-   (``lake_links``), with the setting ``identity link reported after an erasure``.
+   (``lake_links``), with the setting ``identity link reported after an erasure``. The owed hashes go on the
+   list with the ids, and every step runs even when no seed is left in the lake (a run killed after its lake
+   step is finished after a restart); the hashes leave ``pending.json`` only after all steps.
 
 The same key in two sources is treated as the same person: the purge errs on erasing more. A request that
 finds nothing is still logged. ``make_store`` binds the ``erasure:test`` gate to this module.
@@ -544,7 +546,12 @@ def _erase(
     clock: Callable[[], datetime],
     new_id: Callable[[], str],
     follow_lake: bool = False,
+    owed: Collection[str] = (),
 ) -> PurgeReport:
+    """The erasure steps of the module docstring. ``owed``: hashes put on the list with the ids (an owed
+    erasure's, which a kill may have left owed but not yet suppressed, P17 review r2). Every step after the
+    list is safe to run again: a run with no id still rebuilds, republishes without the older generations
+    and scrubs every word whose hash is suppressed, which finishes one that stopped after its lake step."""
     from mia.datadir import WAREHOUSE_FILE
 
     lake = data_dir / "lake"
@@ -555,13 +562,10 @@ def _erase(
         ids = linked_ids(data_dir / WAREHOUSE_FILE, seeds)
         if follow_lake and ids:  # an owed erasure (P17 review r2): the writer's links, in every account
             ids |= lake_links(lake, ids)
-        hashes = (
-            add_suppression(data_dir, {id_hash(i) for i in ids}, held=True)
-            if ids
-            else load_suppression(data_dir)
-        )
+        wanted = {id_hash(i) for i in ids} | set(owed)
+        hashes = add_suppression(data_dir, wanted, held=True) if wanted else load_suppression(data_dir)
     erased = erase_lake(lake, ids, setting=setting, always_record=always_record, clock=clock, new_id=new_id)
-    LakeWriter(lake).sweep()
+    LakeWriter(lake).sweep()  # waits for running pulls: their staged parts are no crash leftovers
     _republish(data_dir, engine, _rebuild(data_dir, engine))
     scrubbed = scrub_surfaces(data_dir, engine, erased.texts, hashes)
     record = erased.record
@@ -643,25 +647,29 @@ def erase_pending_in_service(
     steps (``purge_user_in_service``: under ``lock``, then ``forget``), seeded with the owed ids (known in
     this process, else found by their hash in the lake) and following the lake's source-reported links in
     every account too (``lake_links``). The service's publisher runs it in its worker thread every tick,
-    never on the event loop; the ids it settles leave ``erasure/pending.json`` only after it succeeded."""
+    never on the event loop; the ids it settles leave ``erasure/pending.json`` only after it succeeded.
+
+    It runs every step even when no seed is found (P17 review r2, P17F-r2-erasure-restart): after a restart
+    an owed id whose rows a killed run already erased from the lake has no row left to recover it from, but
+    an older generation and the saved evidence may still hold it. The run puts the owed hashes on the list,
+    republishes without the older generations and scrubs every suppressed word before it settles them."""
     if not load_pending(data_dir):
         return None
     ran = False
     try:
         with lock if lock is not None else nullcontext():
             owed = load_pending(data_dir)
+            if not owed:  # another run settled them meanwhile
+                return None
             known = pending_ids(owed)
             seeds = set(known.values())
             missing = owed - known.keys()
             if missing:  # linked before a restart: the ids are found again by their hash in the lake
                 seeds |= recover_ids(data_dir / "lake", missing)
-            if not seeds:  # the lake holds no row of them (nor so a link from them)
-                settle_pending(data_dir, owed)
-                return None
             ran = True
             report = _erase(
                 data_dir, engine, seeds, setting=LINK_SETTING, always_record=False, clock=clock,
-                new_id=new_id, follow_lake=True,
+                new_id=new_id, follow_lake=True, owed=owed,
             )  # fmt: skip
             settle_pending(data_dir, owed)
             return report
@@ -692,7 +700,7 @@ def reapply_suppression(
             seeds = recover_ids(data_dir / "lake", hashes)
             report = _erase(
                 data_dir, engine, seeds, setting=RESTORE_SETTING, always_record=False, clock=clock,
-                new_id=new_id, follow_lake=bool(owed),
+                new_id=new_id, follow_lake=bool(owed), owed=owed,
             )  # fmt: skip
             settle_pending(data_dir, owed)
             return report

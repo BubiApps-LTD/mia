@@ -6,8 +6,9 @@
 (``mia.lake.barrier``) for a short step: an online SQLite backup of ``state.sqlite``, a hard link of the
 generation file the ``current_generation`` pointer of that copy names, a copy of every lake record
 (``lake/_manifest``, ``lake/_retention``) and a hard link of every lake file a record lists, plus the erasure
-suppression list. No pull or generation is published and no lake file is deleted meanwhile; afterwards the
-hard links pin the files, so hashing and archiving run while the writer goes on. The staging folder is
+suppression list and the erasures pulls owe (``erasure/pending.json``). No pull or generation is published
+and no lake file is deleted meanwhile; afterwards the hard links pin the files, so hashing and archiving run
+while the writer goes on. The staging folder is
 ``<data dir>/backups/.staging-<id>`` (same file system, removed at the end).
 
 **Archive.** One uncompressed tar (the Parquet and DuckDB files are compressed already) written to a
@@ -42,8 +43,9 @@ lake files and records missing from the data folder are added (raw data is never
 U-04; a restore of an older lake brings back no record a newer one replaced), ``state.sqlite`` is replaced
 by the upgraded copy, the generation is put back and copied to ``mia.duckdb``. Afterwards a generation
 that is missing, unreadable or reads lake files that are not there is rebuilt from the lake and published
-(``mia rebuild-warehouse``), and the erasure suppression list becomes the union of the current and the
-backup's list before ``reapply_suppression`` erases the suppressed people again.
+(``mia rebuild-warehouse``), and the erasure suppression list and the erasures pulls owe
+(``erasure/pending.json``, P17 review r2) each become the union of the current and the backup's before
+``reapply_suppression`` erases the suppressed people again, following the owed ids' lake links too.
 """
 
 import json
@@ -63,7 +65,7 @@ from mia import __version__
 from mia.datadir import LAYOUT, WAREHOUSE_FILE, ServiceRunningError, service_stopped
 from mia.lake.barrier import DEFAULT_TIMEOUT, exclusive
 from mia.lake.manifest import MANIFEST_DIR, RETENTION_DIR, LakeIndex
-from mia.lake.suppression import ERASURE_DIR, SUPPRESSION_FILE, add_suppression
+from mia.lake.suppression import ERASURE_DIR, PENDING_FILE, SUPPRESSION_FILE, add_pending, add_suppression
 from mia.lake.writer import FILE_MODE, FOLDER_MODE, fsync_dir, sha256_file
 from mia.state.db import STATE_FILE
 from mia.state.generations import PUBLISHED_DIR, generation_file
@@ -313,9 +315,10 @@ def create_backup(
                 path = lake / rel
                 if path.is_file():
                     _link_or_copy(path, staging / "lake" / rel)
-            suppression = data_dir / ERASURE_DIR / SUPPRESSION_FILE
-            if suppression.is_file():
-                _link_or_copy(suppression, staging / ERASURE_DIR / SUPPRESSION_FILE)
+            for name in (PENDING_FILE, SUPPRESSION_FILE):  # the erasures a pull owes too (P17 review r2)
+                held = data_dir / ERASURE_DIR / name
+                if held.is_file():
+                    _link_or_copy(held, staging / ERASURE_DIR / name)
         # The barrier is released: the hard links pin every file; the slow part runs beside the writer.
         copied = 0
         if incremental and out is not None:
@@ -672,6 +675,9 @@ def _restore_stopped(data_dir: Path, archive: Path, lake_from: Path | None, time
                 shutil.copyfile(target, warehouse.with_name(f".{warehouse.name}.restore"))
                 os.replace(warehouse.with_name(f".{warehouse.name}.restore"), warehouse)
                 warehouse.with_name(warehouse.name + ".wal").unlink(missing_ok=True)
+            backup_owed = staging / ERASURE_DIR / PENDING_FILE
+            if backup_owed.is_file():  # owed first, as a pull does (P17 review r2): the union of both
+                add_pending(data_dir, json.loads(backup_owed.read_text(encoding="utf-8")).get("hashes", []))
             backup_list = staging / ERASURE_DIR / SUPPRESSION_FILE
             if backup_list.is_file():
                 hashes = json.loads(backup_list.read_text(encoding="utf-8")).get("hashes", [])

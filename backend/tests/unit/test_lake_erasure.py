@@ -829,8 +829,11 @@ def test_a_link_the_lake_already_held_is_followed_when_a_later_pull_links_its_id
 def test_nothing_a_pull_staged_before_it_linked_an_id_is_committed(tmp_path: Path) -> None:
     # P17 review r2 (P17F-r1-P17-01): batch 1 carries alias-c alone (a month earlier), batch 2 links alias-b
     # to alias-c and batch 3 links the erased u-1 to alias-b, so the writer puts alias-b and alias-c on the
-    # list at batch 3. Batches 1 and 2 were staged before: the pull never commits them.
+    # list at batch 3. Batches 1 and 2 were staged before: the pull never commits them. Root-cause round
+    # (P17F-r1-P17-04): it discards what it staged instead of reading it back on the event loop; the ids
+    # stay on the list and owed, and the job's retry drops their rows as they are delivered.
     from mia.connectors.revenuecat.export import TRANSACTIONS_SCHEMA
+    from mia.lake.suppression import PullLockBusyError, load_pending
 
     lake = tmp_path / "lake"
     clock = Clock(datetime(2026, 2, 1, tzinfo=UTC))
@@ -846,6 +849,14 @@ def test_nothing_a_pull_staged_before_it_linked_an_id_is_committed(tmp_path: Pat
          "rc_last_seen_app_user_id_alias": "u-2", "source_date": date(2026, 1, 7)},
     )  # fmt: skip
     meta = PullMeta(source="revenuecat", stream="transactions", account_id="acc-1")
+    with pytest.raises(PullLockBusyError):
+        LakeWriter(lake, clock=clock).write_pull(
+            meta, TRANSACTIONS_SCHEMA, [_raw_batch(TRANSACTIONS_SCHEMA, r) for r in rows]
+        )
+    assert LakeIndex.read(lake).pulls == ()
+    assert not list(lake.rglob("*.parquet"))
+    assert load_suppression(tmp_path) == {id_hash(i) for i in ("u-1", "alias-b", "alias-c")}
+    assert load_pending(tmp_path) == {id_hash(i) for i in ("alias-b", "alias-c")}
     record = LakeWriter(lake, clock=clock).write_pull(
         meta, TRANSACTIONS_SCHEMA, [_raw_batch(TRANSACTIONS_SCHEMA, r) for r in rows]
     )
@@ -856,10 +867,15 @@ def test_nothing_a_pull_staged_before_it_linked_an_id_is_committed(tmp_path: Pat
     assert load_suppression(tmp_path) == {id_hash(i) for i in ("u-1", "alias-b", "alias-c")}
 
 
-def test_an_id_a_pull_beside_it_put_on_the_list_is_not_committed(tmp_path: Path) -> None:
+def test_an_id_a_pull_beside_it_put_on_the_list_is_not_committed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     # P17 review r2: a pull running beside this one finds alias-9 linked to the erased u-1 and puts it on
-    # the list after this pull staged a row of alias-9: this pull does not commit that row
-    from mia.lake.suppression import extend_suppression
+    # the list after this pull staged a row of alias-9: this pull does not commit that row.
+    # P17F-r1-P17-04 (root-cause round): write_pull runs on the event loop, so it never reads its staged
+    # Parquet back to filter it: it discards what it staged and raises a transient error (the job is
+    # retried, as for a busy list); the retry drops the row as it is delivered.
+    from mia.lake.suppression import PullLockBusyError, extend_suppression
 
     lake = tmp_path / "lake"
     clock = Clock(datetime(2026, 2, 1, tzinfo=UTC))
@@ -870,19 +886,32 @@ def test_an_id_a_pull_beside_it_put_on_the_list_is_not_committed(tmp_path: Path)
         extend_suppression(tmp_path, {id_hash("alias-9")})
         yield _rows(("u-3", [], None, "kept too"))
 
+    def read_back(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("the pull read a Parquet file back on the event loop")
+
     meta = PullMeta(source="demo", stream="events", account_id="acc")
-    record = LakeWriter(lake, clock=clock).write_pull(meta, SCHEMA, delivery())
+    monkeypatch.setattr(pq, "read_table", read_back)
+    monkeypatch.setattr(pq, "read_schema", read_back)
+    with pytest.raises(PullLockBusyError):
+        LakeWriter(lake, clock=clock).write_pull(meta, SCHEMA, delivery())
+    monkeypatch.undo()
+    assert not list(lake.rglob("*.parquet"))
+    assert not list(lake.rglob(".*.tmp"))
+    assert LakeIndex.read(lake).pulls == ()
+
+    record = LakeWriter(lake, clock=clock).write_pull(meta, SCHEMA, delivery())  # the job's retry
     assert sorted(r["payload"] for r in _values(lake)) == ["kept", "kept too"]
     assert record.rows == 2
 
 
-def test_the_stored_rows_a_pull_hands_back_are_the_rows_it_committed_after_a_refilter(tmp_path: Path) -> None:
+def test_the_stored_rows_a_pull_hands_back_are_the_rows_it_committed(tmp_path: Path) -> None:
     # P17 review r2 integration: ``stored`` (what source_query_ga4 answers with, P17F-r1-P17-02) is filled
-    # as batches are staged, and the refilter at commit (P17F-r1-P17-01) may drop staged rows afterwards:
-    # a row the lake did not commit is never handed back, here once for an id a pull beside it put on the
-    # list and once for an id this pull linked later in its own delivery
+    # as batches are staged. A row of an id the list gained after it was staged is never handed back: here
+    # once for an id a pull beside it put on the list and once for an id this pull linked later in its own
+    # delivery. Root-cause round: such an attempt commits nothing and hands back nothing (transient error);
+    # the retry hands back exactly what it committed.
     from mia.connectors.revenuecat.export import TRANSACTIONS_SCHEMA
-    from mia.lake.suppression import extend_suppression
+    from mia.lake.suppression import PullLockBusyError, extend_suppression
 
     lake = tmp_path / "lake"
     clock = Clock(datetime(2026, 2, 1, tzinfo=UTC))
@@ -895,6 +924,9 @@ def test_the_stored_rows_a_pull_hands_back_are_the_rows_it_committed_after_a_ref
 
     stored: list[pa.RecordBatch] = []
     meta = PullMeta(source="demo", stream="events", account_id="acc")
+    with pytest.raises(PullLockBusyError):
+        LakeWriter(lake, clock=clock).write_pull(meta, SCHEMA, delivery(), stored=stored)
+    assert stored == []
     record = LakeWriter(lake, clock=clock).write_pull(meta, SCHEMA, delivery(), stored=stored)
     assert [v for b in stored for v in b.column("payload").to_pylist()] == ["kept", "kept too"]
     assert sum(b.num_rows for b in stored) == record.rows == 2
@@ -907,19 +939,28 @@ def test_the_stored_rows_a_pull_hands_back_are_the_rows_it_committed_after_a_ref
         {"store_transaction_id": "tx-4", "rc_original_app_user_id": "u-2",
          "rc_last_seen_app_user_id_alias": "u-2"},
     )  # fmt: skip
-    stored = []
     meta = PullMeta(source="revenuecat", stream="transactions", account_id="acc-1")
-    record = LakeWriter(lake, clock=clock).write_pull(
-        meta, TRANSACTIONS_SCHEMA, [_raw_batch(TRANSACTIONS_SCHEMA, r) for r in rows], stored=stored
-    )
+    for attempt in range(2):
+        stored = []
+        try:
+            record = LakeWriter(lake, clock=clock).write_pull(
+                meta, TRANSACTIONS_SCHEMA, [_raw_batch(TRANSACTIONS_SCHEMA, r) for r in rows], stored=stored
+            )
+        except PullLockBusyError:
+            assert attempt == 0
+            assert stored == []
+            continue
+        break
     assert [v for b in stored for v in b.column("store_transaction_id").to_pylist()] == ["tx-4"]
     assert record.rows == 1
 
 
 def test_a_link_an_earlier_batch_of_the_same_pull_reported_is_followed(tmp_path: Path) -> None:
     # the same chain inside one pull: batch 1 links alias-b to alias-c, batch 2 links u-1 to alias-b, batch
-    # 3 carries alias-c alone
+    # 3 carries alias-c alone. Batch 1 was staged before the pull learned alias-b and alias-c: that attempt
+    # commits nothing (transient error, root-cause round) and the retry drops the chain as delivered
     from mia.connectors.revenuecat.export import TRANSACTIONS_SCHEMA
+    from mia.lake.suppression import PullLockBusyError
 
     lake = tmp_path / "lake"
     clock = Clock(datetime(2026, 2, 1, tzinfo=UTC))
@@ -933,6 +974,10 @@ def test_a_link_an_earlier_batch_of_the_same_pull_reported_is_followed(tmp_path:
          "rc_last_seen_app_user_id_alias": "alias-c"},
     )  # fmt: skip
     meta = PullMeta(source="revenuecat", stream="transactions", account_id="acc-1")
+    with pytest.raises(PullLockBusyError):
+        LakeWriter(lake, clock=clock).write_pull(
+            meta, TRANSACTIONS_SCHEMA, [_raw_batch(TRANSACTIONS_SCHEMA, r) for r in rows]
+        )
     LakeWriter(lake, clock=clock).write_pull(
         meta, TRANSACTIONS_SCHEMA, [_raw_batch(TRANSACTIONS_SCHEMA, r) for r in rows]
     )
@@ -954,3 +999,203 @@ def test_every_identity_link_column_is_a_raw_column_of_its_stream() -> None:
             assert pa.types.is_string(kind) or (
                 pa.types.is_list(kind) and pa.types.is_string(kind.value_type)
             ), (source, stream, column)
+
+
+# --- P17 review r2, root-cause round: the writer's link path is durable, atomic and loop-cheap -------------
+
+
+class _Killed(BaseException):
+    """The service process killed at a given point (SIGKILL): nothing after it runs."""
+
+
+_TX_LINK = {"store_transaction_id": "tx-link", "rc_original_app_user_id": "u-1",
+            "rc_last_seen_app_user_id_alias": "alias-b"}  # fmt: skip
+
+
+def test_an_id_a_pull_puts_on_the_list_is_owed_before_it_is_suppressed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # P17F-r2-suppression-without-pending: the service is killed after the pull put alias-b on the list and
+    # before it recorded the erasure owed for alias-b's earlier rows. A retry of the same link then finds
+    # both ids suppressed and learns nothing new, so nothing would ever erase those rows. Every id a pull
+    # puts on the list is owed first: at any kill point the list holds no id beyond the erasure's own that
+    # is not owed, and a retry after the kill owes it again.
+    from mia.connectors.revenuecat.export import TRANSACTIONS_SCHEMA
+    from mia.lake import suppression
+    from mia.lake.suppression import PENDING_FILE, load_pending
+
+    lake = tmp_path / "lake"
+    clock = Clock(datetime(2026, 2, 1, tzinfo=UTC))
+    add_suppression(tmp_path, {id_hash("u-1")})
+    real = suppression._merge_file
+
+    def killed(data_dir: Path, name: str, hashes: Any, **kwargs: Any) -> frozenset[str]:
+        if name == PENDING_FILE and hashes:
+            raise _Killed
+        return real(data_dir, name, hashes, **kwargs)
+
+    monkeypatch.setattr(suppression, "_merge_file", killed)
+    with pytest.raises(_Killed):
+        _raw_write(lake, clock, "revenuecat", "transactions", TRANSACTIONS_SCHEMA, _TX_LINK)
+    monkeypatch.undo()
+    suppression._PENDING_IDS.clear()  # the restarted service
+    assert load_suppression(tmp_path) - {id_hash("u-1")} <= load_pending(tmp_path)
+
+    _raw_write(lake, clock, "revenuecat", "transactions", TRANSACTIONS_SCHEMA, _TX_LINK)  # the retry
+    assert load_suppression(tmp_path) == {id_hash("u-1"), id_hash("alias-b")}
+    assert load_pending(tmp_path) == {id_hash("alias-b")}
+
+
+def test_an_owed_erasure_interrupted_after_the_lake_step_finishes_after_a_restart(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # P17F-r2-erasure-restart: the owed erasure removed alias-b's rows from the lake and the service was
+    # killed before it republished and scrubbed. After the restart the plain id is gone from memory and no
+    # lake row yields its hash. The job must still republish without the older generations and scrub the
+    # saved evidence before it settles the owed id.
+    from mia.connectors.revenuecat.export import TRANSACTIONS_SCHEMA
+    from mia.lake import erasure, suppression
+    from mia.lake.erasure import erase_pending_in_service
+    from mia.lake.suppression import load_pending
+    from mia.state import open_state, state_path
+
+    store = make_store(tmp_path)
+    lake = tmp_path / "lake"
+    clock = Clock(datetime(2026, 2, 1, tzinfo=UTC))
+
+    def write(*rows: dict[str, Any]) -> None:
+        meta = PullMeta(source="revenuecat", stream="transactions", account_id="proj-erasure")
+        LakeWriter(lake, clock=clock).write_pull(
+            meta, TRANSACTIONS_SCHEMA, [_raw_batch(TRANSACTIONS_SCHEMA, *rows)]
+        )
+
+    add_suppression(tmp_path, {id_hash("u-1")})
+    write({"store_transaction_id": "tx-b", "rc_original_app_user_id": "alias-b",
+           "rc_last_seen_app_user_id_alias": "alias-b"})  # fmt: skip
+    store._build()
+    store.remember("evidence", "spend of alias-b looks high")
+    write(_TX_LINK)
+    assert load_pending(tmp_path) == {id_hash("alias-b")}
+
+    def killed(*_args: Any) -> None:
+        raise _Killed
+
+    engine = open_state(state_path(tmp_path))
+    try:
+        monkeypatch.setattr(erasure, "_republish", killed)
+        with pytest.raises(_Killed):
+            erase_pending_in_service(tmp_path, engine, lock=None, forget=lambda: None)
+        monkeypatch.undo()
+        suppression._PENDING_IDS.clear()  # the restarted service
+        assert _kept(lake, "store_transaction_id") == []  # the lake step ran
+        erase_pending_in_service(tmp_path, engine, lock=None, forget=lambda: None)
+    finally:
+        engine.dispose()
+    assert load_pending(tmp_path) == frozenset()
+    surfaces = store.surfaces()
+    for place in ("lake", "core", "evidence"):
+        assert not [line for line in surfaces[place] if "alias-b" in line], place
+
+
+def test_a_sweep_never_removes_the_files_of_a_running_pull(tmp_path: Path) -> None:
+    # P17F-r2-erasure-sweep: the owed erasure sweeps the lake for crash leftovers after it let go of the
+    # erasure lock; a pull that started meanwhile has staged a temporary part. The sweep waits for every
+    # running pull, so it never unlinks that part and the pull commits.
+    lake = tmp_path / "lake"
+    clock = Clock(datetime(2026, 2, 1, tzinfo=UTC))
+    staged, go = threading.Event(), threading.Event()
+    failures: list[BaseException] = []
+
+    def delivery() -> Any:
+        yield _rows(("u-2", [], None, "first"))
+        staged.set()
+        go.wait(10)
+        yield _rows(("u-3", [], None, "second"))
+
+    def pull() -> None:
+        meta = PullMeta(source="demo", stream="events", account_id="acc")
+        try:
+            LakeWriter(lake, clock=clock).write_pull(meta, SCHEMA, delivery())
+        except BaseException as exc:
+            failures.append(exc)
+
+    puller = threading.Thread(target=pull, daemon=True)
+    puller.start()
+    assert staged.wait(10)
+    assert list(lake.rglob(".*.tmp"))
+    sweeper = threading.Thread(target=LakeWriter(lake).sweep, daemon=True)
+    sweeper.start()
+    sweeper.join(0.5)
+    go.set()
+    puller.join(30)
+    sweeper.join(30)
+    assert not puller.is_alive()
+    assert not sweeper.is_alive()
+    assert failures == []
+    assert sorted(r["payload"] for r in _values(lake)) == ["first", "second"]
+
+
+def test_the_list_cannot_grow_between_a_pulls_last_check_and_its_manifest_commit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # P17F-r1-P17-01: a pull beside this one links alias-9 to the erased u-1 and extends the list after
+    # this pull's last check of the list and before its manifest commit. The commit must never make a row
+    # visible whose id is on the list at that moment.
+    from mia.lake import writer as writer_module
+    from mia.lake.suppression import extend_suppression
+
+    lake = tmp_path / "lake"
+    clock = Clock(datetime(2026, 2, 1, tzinfo=UTC))
+    add_suppression(tmp_path, {id_hash("u-1")})
+    real = writer_module._commit
+    at_commit: list[frozenset[str]] = []
+    beside: list[threading.Thread] = []
+
+    def commit(tmp: Path, final: Path) -> None:
+        if final.name.startswith("pull=") and final.suffix == ".json":
+            other = threading.Thread(
+                target=extend_suppression, args=(tmp_path, {id_hash("alias-9")}), daemon=True
+            )
+            other.start()
+            other.join(0.5)
+            beside.append(other)
+            at_commit.append(load_suppression(tmp_path))
+        real(tmp, final)
+
+    monkeypatch.setattr(writer_module, "_commit", commit)
+    meta = PullMeta(source="demo", stream="events", account_id="acc")
+    LakeWriter(lake, clock=clock).write_pull(
+        meta, SCHEMA, [_rows(("alias-9", [], None, "staged"), ("u-2", [], None, "kept"))]
+    )
+    monkeypatch.undo()
+    for other in beside:
+        other.join(30)
+    committed = [r["user_id"] for r in _values(lake)]
+    assert at_commit
+    assert not ("alias-9" in committed and id_hash("alias-9") in at_commit[0])
+    assert id_hash("alias-9") in load_suppression(tmp_path)  # the pull beside it still extends the list
+
+
+def test_a_pull_that_dropped_rows_never_points_at_a_file_that_still_holds_them(tmp_path: Path) -> None:
+    # P17F-r1-P17-02: an earlier pull of the window holds b-1 and c-1; b-1 went on the list (a link another
+    # pull reported) before the owed erasure rewrote that file. The same delivery again drops b-1: the pull
+    # holds only c-1, so it is not "unchanged" against the file that still holds b-1, and what it hands back
+    # is what its pull id resolves to. A later identical delivery is unchanged against it (V-08).
+    lake = tmp_path / "lake"
+    clock = Clock(datetime(2026, 2, 1, tzinfo=UTC))
+    day = date(2026, 1, 5)
+    meta = PullMeta(source="demo", stream="events", account_id="acc", window_start=day, window_end=day)
+    delivery = _rows(("b-1", [], None, "b"), ("c-1", [], None, "c"))
+    LakeWriter(lake, clock=clock).write_pull(meta, SCHEMA, [delivery])
+    add_suppression(tmp_path, {id_hash("b-1")})
+
+    stored: list[pa.RecordBatch] = []
+    again = LakeWriter(lake, clock=clock).write_pull(meta, SCHEMA, [delivery], stored=stored)
+    pulls = {p.pull_id: p for p in LakeIndex.read(lake).pulls}
+    holder = pulls[again.same_as] if again.status == "unchanged" and again.same_as else again
+    held = [r["user_id"] for f in holder.files for r in pq.read_table(f.absolute(lake)).to_pylist()]
+    assert held == ["c-1"]
+    assert [v for b in stored for v in b.column("user_id").to_pylist()] == ["c-1"]
+
+    third = LakeWriter(lake, clock=clock).write_pull(meta, SCHEMA, [delivery])
+    assert (third.status, third.same_as) == ("unchanged", again.pull_id)

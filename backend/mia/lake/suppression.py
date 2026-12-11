@@ -51,17 +51,26 @@ the erasure folder (every change of the list takes it) and two pulls never lose 
 links two ids (V-07): a TRANSFER event's ``transferred_from``/``transferred_to`` ids and a subscription's
 original purchaser are other people, an equal value in any other column is another record's data, and the
 all-zero advertising id identifies nobody. A newly linked id's own links that an earlier batch of the same
-pull reported are followed at once (``linked_elsewhere`` over the pull's link columns, P17 review round 1),
-and before its manifest is committed the writer drops, from what it staged, every row with an id the list
-gained after the row was staged (P17 review r2): a pull never commits an id it found erased.
+pull reported are followed at once (``linked_elsewhere`` over the pull's link columns, P17 review round 1).
+
+**A pull never commits an id on the list** (P17 review r2, root-cause round). The list may grow after a row
+was staged (this pull links its id later, or a pull beside it does). The writer keeps the hashes of the ids
+of its staged rows (``personal_hashes``: exactly the values ``matching_rows`` matches) and checks them
+against the list, and commits its manifest, inside ``frozen_list``: the erasure folder's exclusive lock that
+every change of the list takes, so the list cannot grow between the check and the commit. A staged row that
+carries an id the list gained is never read back and filtered on the event loop: the pull discards what it
+staged and raises ``SuppressedMeanwhileError`` (transient: the job is retried, and the retry drops the row as
+delivered, since the id is on the list by then).
 
 **The erasure a pull owes** (P17 review r2). The rows of a newly linked id that the lake already held (an
 earlier pull, or a pull beside it that read the list first) and the ids the lake's links tie to it (B linked
 to C in an earlier file, then a later file links the erased A to B) are not the writer's to find: it runs on
 the event loop and never reads the lake's files. It records the ids as owed (``owe_erasure``: their hashes
-in ``erasure/pending.json``, the ids only in this process's memory), and the service's publisher runs
-``mia.lake.erasure.erase_pending_in_service`` in its worker thread: ``person_purge``'s erasure seeded with
-them, following the lake's links too (``mia.lake.erasure.lake_links``).
+in ``erasure/pending.json``, the ids only in this process's memory) before it puts them on the list
+(``link_erased``), so a kill between the two never leaves a suppressed id nothing owes, and the service's
+publisher runs ``mia.lake.erasure.erase_pending_in_service`` in its worker thread: ``person_purge``'s
+erasure seeded with them, following the lake's links too (``mia.lake.erasure.lake_links``). A backup carries
+``pending.json`` and a restore keeps the union, like the list.
 
 **A pull beside an erasure** (P17 review r1, r2). ``person_purge`` erases inside the running service while
 pulls run. A pull holds ``list_lock`` shared from its read of the list until its manifest is committed
@@ -167,6 +176,12 @@ def load_suppression(data_dir: Path) -> frozenset[str]:
 class PullLockBusyError(RuntimeError):
     """A pull on the event loop found the erasure list locked (an erasure is running): it does not wait on
     the loop. A transient error: the scheduler retries the job later."""
+
+
+class SuppressedMeanwhileError(PullLockBusyError):
+    """The list gained an id after a row that carries it was staged (this pull linked it later, or a pull
+    beside it did): the pull committed nothing and discarded what it staged; its retry drops the row as it
+    is delivered (module docstring). Transient, like a busy list."""
 
 
 @dataclass
@@ -319,6 +334,27 @@ def add_suppression(data_dir: Path, hashes: Collection[str], *, held: bool = Fal
         return _merge_list(data_dir, hashes)
 
 
+def link_erased(data_dir: Path, ids: Collection[str]) -> frozenset[str]:
+    """Put the ids a running pull found linked to an erased id (``drop_linked``) on the list; returns the
+    whole list. They are owed first (``owe_erasure``), then suppressed: a process killed between the two
+    leaves an owed id that is not on the list yet, which the owed erasure puts there, never a suppressed id
+    whose earlier rows nothing will erase (a retry of the same link finds nothing new to link)."""
+    owe_erasure(data_dir, ids)
+    return extend_suppression(data_dir, {id_hash(i) for i in ids})
+
+
+@contextmanager
+def frozen_list(data_dir: Path) -> Iterator[frozenset[str]]:
+    """The list, read under the erasure folder's exclusive ``flock`` that every change of the list takes:
+    it cannot grow until the block ends. A pull checks its staged rows against it and commits its manifest
+    inside the block (module docstring); nothing in the block may change the list or the pending file."""
+    fd = _lock_wait(data_dir / ERASURE_DIR, fcntl.LOCK_EX)
+    try:
+        yield load_suppression(data_dir)
+    finally:
+        os.close(fd)
+
+
 def extend_suppression(data_dir: Path, hashes: Collection[str]) -> frozenset[str]:
     """Add the ids a running pull found linked to an erased id (``drop_linked``); returns the whole list.
 
@@ -395,6 +431,12 @@ def owe_erasure(data_dir: Path, ids: Collection[str]) -> None:
     with _PENDING_LOCK:
         _PENDING_IDS.update(wanted)
     _merge_file(data_dir, PENDING_FILE, wanted)
+
+
+def add_pending(data_dir: Path, hashes: Collection[str]) -> frozenset[str]:
+    """Merge owed hashes into ``erasure/pending.json`` (a restore keeps the union, P17 review r2); returns
+    the whole set."""
+    return _merge_file(data_dir, PENDING_FILE, hashes) if hashes else load_pending(data_dir)
 
 
 def pending_ids(hashes: Collection[str]) -> dict[str, str]:
@@ -760,6 +802,20 @@ def hashed_values(table: pa.Table | pa.RecordBatch, hashes: Collection[str]) -> 
     return found
 
 
+def personal_hashes(table: pa.Table | pa.RecordBatch) -> set[str]:
+    """The suppression hash of every personal id value of ``table``, also inside JSON payloads: exactly the
+    values ``matching_rows`` matches, so a row of ``table`` holds a suppressed id only when its hash is
+    here (the writer checks its staged rows against the list with it)."""
+    found: set[str] = set()
+    for values, _, personal in personal_leaves(table):
+        if personal is not False:
+            plain = values if personal is True else values.filter(personal)
+            found.update(id_hash(v) for v in pc.unique(plain).to_pylist() if v is not None)
+        for _, ids in _payload_ids(values, personal, None):
+            found.update(id_hash(v) for v in ids)
+    return found
+
+
 def matching_rows(table: pa.Table | pa.RecordBatch, ids: Collection[str]) -> set[int]:
     """Row indices of ``table`` with one of ``ids`` as a personal id value, also inside a JSON payload."""
     hit: set[int] = set()
@@ -840,16 +896,20 @@ __all__ = [
     "SUPPRESSION_FILE",
     "IdentityLink",
     "PullLockBusyError",
+    "SuppressedMeanwhileError",
+    "add_pending",
     "add_suppression",
     "drop_linked",
     "drop_suppressed",
     "erasure_lock",
     "extend_suppression",
     "field_name",
+    "frozen_list",
     "hashed_values",
     "id_hash",
     "id_value_field",
     "link_columns",
+    "link_erased",
     "linked_elsewhere",
     "linked_to",
     "load_pending",
@@ -858,6 +918,7 @@ __all__ = [
     "owe_erasure",
     "pending_ids",
     "pending_path",
+    "personal_hashes",
     "personal_id_field",
     "personal_leaves",
     "pull_admission",

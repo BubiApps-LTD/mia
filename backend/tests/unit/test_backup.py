@@ -508,3 +508,27 @@ def test_daily_retention_keeps_the_pre_upgrade_backup(folder: Path) -> None:
     assert main(["backup", "--data-dir", str(folder)]) == 0  # the manual local backup prunes the same way
     assert report.backup in local_backups(folder)
     assert len(local_backups(folder)) == 2
+
+
+def test_a_restore_into_a_fresh_folder_keeps_the_erasure_a_pull_owed(
+    folder: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # P17F-r2-backup-pending: a pull linked an id to an erased person (it is on the list and its earlier rows
+    # are owed an erasure, P17 review r2) and the backup was taken before that erasure ran. Restored into a
+    # fresh folder, the re-erasure must still owe it, so it follows the lake's source-reported links of the
+    # id (an older raw row links it to another id) before it rewrites that row away.
+    from mia.lake import erasure
+    from mia.lake.suppression import add_suppression, id_hash, load_pending, owe_erasure
+
+    add_suppression(folder, {id_hash("erased-1")})
+    owe_erasure(folder, {"alias-2"})
+    add_suppression(folder, {id_hash("alias-2")})
+    archive = create_backup(folder, tmp_path / "full.tar").path
+    seen: list[frozenset[str]] = []
+
+    def reapply(data_dir: Path, **_kwargs: object) -> None:
+        seen.append(load_pending(data_dir))
+
+    monkeypatch.setattr(erasure, "reapply_suppression", reapply)
+    restore_backup(tmp_path / "fresh", archive)
+    assert seen == [{id_hash("alias-2")}]

@@ -87,6 +87,7 @@ from mia.connectors.ga4.skan_schema import (
 )
 from mia.connectors.google_play.token import AccessTokens, load_service_account
 from mia.lake.manifest import PullRecord
+from mia.lake.suppression import SuppressedMeanwhileError
 from mia.lake.writer import LakeWriter, PullMeta
 
 API_VERSION: Final = "v1beta"
@@ -107,6 +108,8 @@ FUNNEL_URL: Final = f"https://{DATA_HOST}/{FUNNEL_API_VERSION}"
 SCOPES: Final = ("https://www.googleapis.com/auth/analytics.readonly",)
 """The read-only Analytics scope, nothing else (D-13)."""
 PAGE_LIMIT: Final = 250_000
+AGENT_WRITE_ATTEMPTS: Final = 3
+"""Lake writes of one agent answer when the erasure list grows under it (``SuppressedMeanwhileError``)."""
 """runReport returns at most 250,000 rows per request."""
 SUMMARIES_PAGE: Final = 200
 
@@ -482,9 +485,17 @@ class Ga4Connector:
         batch = to_agent_batch(rows)
         stored: list[pa.RecordBatch] = []
         async with admit():
-            record = writer.write_pull(
-                meta, AGENT_SCHEMA, [batch] if rows else [], pulled_at=answered, stored=stored
-            )
+            for attempt in range(1, AGENT_WRITE_ATTEMPTS + 1):
+                try:
+                    record = writer.write_pull(
+                        meta, AGENT_SCHEMA, [batch] if rows else [], pulled_at=answered, stored=stored
+                    )
+                    break
+                except SuppressedMeanwhileError:
+                    # an id of the answer went on the erasure list while it was staged; nothing was
+                    # committed: write the answer (in memory) again under the grown list (root-cause round)
+                    if attempt == AGENT_WRITE_ATTEMPTS:
+                        raise
         return AgentPull(record, stored[0] if stored else batch.slice(0, 0))
 
     async def pull_saved_reports_to_lake(
