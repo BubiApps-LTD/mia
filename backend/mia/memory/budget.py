@@ -194,9 +194,12 @@ def _check_fields(slug: str, content: NoteContent) -> None:
         )
 
 
-def _check_body(slug: str, content: NoteContent) -> None:
+def _check_body(slug: str, content: NoteContent, status: str) -> None:
     body = size(content.body)
-    limit = body_limit(content.kind)
+    # An archived runlog month page (``runlog-YYYY-MM``, P18.08) collects every entry rotated out in its
+    # month: it has no entry count or body limit of its own, only the entry, line and project archive limits.
+    month_page = content.kind == "runlog" and status == "archived"
+    limit = MAX_ARCHIVED_BYTES if month_page else body_limit(content.kind)
     if body > limit:
         way_out = (
             "move older entries out of the runlog"
@@ -212,7 +215,7 @@ def _check_body(slug: str, content: NoteContent) -> None:
         )
     if content.kind == "runlog":
         entries = runlog_entries(content.body)
-        if len(entries) > MAX_RUNLOG_ENTRIES:
+        if len(entries) > MAX_RUNLOG_ENTRIES and not month_page:
             raise MemoryBudgetError(
                 f"the runlog would hold {len(entries):,} entries; it keeps at most {MAX_RUNLOG_ENTRIES:,}"
                 " entries: move the oldest ones out",
@@ -278,7 +281,7 @@ def check_write(notes: Sequence[Note], slug: str, content: NoteContent, *, statu
     """
     if action != "archive":
         _check_fields(slug, content)
-        _check_body(slug, content)
+        _check_body(slug, content, status)
     _check_project(notes, slug, content, status)
 
 

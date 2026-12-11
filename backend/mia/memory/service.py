@@ -17,23 +17,48 @@ write runs, in order and inside the write's own ``BEGIN IMMEDIATE`` transaction 
 5. the checks later tasks plug in here (figures P18.07, duplicates P18.09).
 
 A refused write raises the check's error and changes nothing. Every write names one project (U-09).
+
+Runlog (P18.08): ``log`` appends one ``- YYYY-MM-DD <client>: text [[refs]]`` entry to the ``runlog`` note as
+a revision by its author. When the runlog would pass 20 entries or 6,000 B, its oldest entries move to the
+archived ``runlog-YYYY-MM`` page of their month as system revisions, in the same transaction. Whenever a write
+would leave the project's archived notes over 1,000,000 B, the oldest archived runlog month is dropped first:
+a system revision (action ``delete``) empties its body; when no month is left the write is refused with
+"delete an archived note".
 """
 
 import json
-from collections.abc import Collection
+import re
+from collections import defaultdict
+from collections.abc import Collection, Sequence
+from dataclasses import replace
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Final
 
 from sqlalchemy import Connection, Engine, func, select, union_all
 
 from mia.memory import budget
-from mia.memory.kinds import check_note
+from mia.memory.kinds import TEMPLATES, check_entry, check_note, link_targets
 from mia.memory.screen import screen, vault_matcher
-from mia.memory.store import Guard, MemoryStore, Note, NoteContent, WriteMeta
+from mia.memory.store import (
+    MAX_CLIENT_NAME_BYTES,
+    Guard,
+    MemoryStateError,
+    MemoryStore,
+    Note,
+    NoteContent,
+    WriteMeta,
+)
 from mia.state.schema import memory_proposals, memory_revisions
 from mia.vault import REDACTOR, Redactor, Vault
 
-__all__ = ["MemoryService"]
+__all__ = ["RUNLOG_SLUG", "MemoryService"]
+
+RUNLOG_SLUG: Final = "runlog"
+_ENTRY_DATE: Final = re.compile(r"^- (\d{4}-(?:0[1-9]|1[0-2]))-\d{2} ")
+_ROTATION: Final = WriteMeta(author_kind="system", reason="runlog rotation", sources=("runlog",))
+_ARCHIVE_CAP: Final = WriteMeta(
+    author_kind="system", reason="archive cap: oldest runlog month dropped", sources=("runlog",)
+)
 
 
 def _content(values: dict[str, Any]) -> NoteContent:
@@ -49,6 +74,44 @@ def _content(values: dict[str, Any]) -> NoteContent:
         supersedes=values["supersedes"],
         links=tuple(json.loads(links) if isinstance(links, str) else links),
     )
+
+
+def _note_content(note: Note) -> NoteContent:
+    return NoteContent(
+        kind=note.kind,
+        title=note.title,
+        summary=note.summary,
+        body=note.body,
+        verified_at=note.verified_at,
+        review_by=note.review_by,
+        as_of=note.as_of,
+        supersedes=note.supersedes,
+        links=note.links,
+    )
+
+
+def _body(lines: Sequence[str]) -> str:
+    return "\n".join(lines).rstrip("\n") + "\n"
+
+
+def _make_archive_room(
+    conn: Connection, store: MemoryStore, project_id: str, slug: str, body: int, now: datetime
+) -> None:
+    """Drop the oldest archived runlog months while the project's archived bytes, with ``slug`` holding a body
+    of ``body`` bytes, would pass the cap; each drop is a system revision that empties the month's body. When
+    no month is left, ``budget.check_write`` refuses the write (and the transaction rolls the drops back)."""
+    while True:
+        notes = MemoryStore.notes_in(conn, project_id)
+        others = [n for n in notes if n.status == "archived" and n.slug != slug]
+        if sum(budget.size(n.body) for n in others) + body <= budget.MAX_ARCHIVED_BYTES:
+            return
+        months = sorted((n for n in others if n.kind == "runlog" and n.body), key=lambda n: n.slug)
+        if not months:
+            return
+        oldest = months[0]
+        store.write_in(
+            conn, oldest, "delete", replace(_note_content(oldest), body="", links=()), _ARCHIVE_CAP, now=now
+        )
 
 
 def _agent_writes(conn: Connection, project_id: str, actor: str | None, now: datetime) -> int:
@@ -151,11 +214,140 @@ class MemoryService:
             guard=guard,
         )
 
+    def log(self, project_id: str, text: str, refs: Sequence[str], meta: WriteMeta, *, now: datetime) -> Note:
+        """Append one entry to the project's runlog, rotating its oldest entries out (P18.08)."""
+        now = now.astimezone(UTC)
+        text = text.strip()
+        if not text or "\n" in text or "\r" in text:
+            raise budget.MemoryBudgetError(
+                "a runlog entry is one line and not empty: what this conversation learned or changed, with"
+                " [[links]] to the notes that hold the detail",
+                limit=budget.MAX_RUNLOG_ENTRY_BYTES,
+                size=budget.size(text),
+            )
+        client = " ".join((meta.client_name or meta.author_kind).split())
+        client = client.encode("utf-8")[:MAX_CLIENT_NAME_BYTES].decode("utf-8", errors="ignore")
+        entry = f"- {now.date().isoformat()} {client}: {text}" + "".join(f" [[{ref}]]" for ref in refs)
+        entry_size = budget.size(entry)
+        if entry_size > budget.MAX_RUNLOG_ENTRY_BYTES:
+            raise budget.MemoryBudgetError(
+                f"the runlog entry would be {entry_size:,} B; an entry is at most"
+                f" {budget.MAX_RUNLOG_ENTRY_BYTES:,} B: a pointer, not a transcript; shorten it and link"
+                " notes",
+                limit=budget.MAX_RUNLOG_ENTRY_BYTES,
+                size=entry_size,
+            )
+        matchers = self._matchers()  # vault records opened outside the write
+        with self.store.begin() as conn:
+            check_entry(MemoryStore.notes_in(conn, project_id), entry)
+            runlog = self.store.find_in(conn, project_id, RUNLOG_SLUG)
+            if runlog is not None and runlog.status != "active":
+                raise MemoryStateError("memory_state: the runlog is archived; restore it before logging")
+            lines = (
+                (runlog.body if runlog is not None else TEMPLATES["runlog"] + "\n").rstrip("\n").split("\n")
+            )
+            lines.append(entry)
+            moved: dict[str, list[str]] = defaultdict(list)
+            while (
+                sum(1 for line in lines if line.startswith("- ")) > budget.MAX_RUNLOG_ENTRIES
+                or budget.size(_body(lines)) > budget.MAX_RUNLOG_BODY_BYTES
+            ):
+                oldest = next(i for i, line in enumerate(lines) if line.startswith("- "))
+                line = lines.pop(oldest)
+                dated = _ENTRY_DATE.match(line)
+                moved[dated.group(1) if dated else now.strftime("%Y-%m")].append(line)
+            body = _body(lines)
+            if runlog is None:
+                content = NoteContent(
+                    kind="runlog",
+                    title="Runlog",
+                    summary="One line per conversation that learned or changed something",
+                    body=body,
+                    links=link_targets(body),
+                )
+                note = self.store.create_in(
+                    conn,
+                    project_id,
+                    RUNLOG_SLUG,
+                    content,
+                    meta,
+                    now=now,
+                    guard=self._log_guard(project_id, "create", meta, now, matchers),
+                )
+            else:
+                content = replace(_note_content(runlog), body=body, links=link_targets(body))
+                note = self.store.write_in(
+                    conn,
+                    runlog,
+                    "update",
+                    content,
+                    meta,
+                    now=now,
+                    guard=self._log_guard(project_id, "update", meta, now, matchers),
+                )
+            for month in sorted(moved):
+                self._rotate(conn, project_id, month, moved[month], now)
+            return note
+
+    def _rotate(
+        self, conn: Connection, project_id: str, month: str, entries: list[str], now: datetime
+    ) -> None:
+        """Append rotated entries to the archived ``runlog-YYYY-MM`` page of their month (system revision)."""
+        slug = f"runlog-{month}"
+        page = self.store.find_in(conn, project_id, slug)
+        if page is None:
+            body = _body([f"# Runlog {month}", "", *entries])
+            content = NoteContent(
+                kind="runlog",
+                title=f"Runlog {month}",
+                summary=f"Runlog entries of {month} rotated out of the active runlog",
+                body=body,
+                links=link_targets(body),
+            )
+            guard = self._page_guard(project_id, slug, "create", now)
+            self.store.create_in(
+                conn, project_id, slug, content, _ROTATION, now=now, status="archived", guard=guard
+            )
+            return
+        head = page.body.rstrip("\n").split("\n") if page.body else [f"# Runlog {month}", ""]
+        body = _body([*head, *entries])
+        content = replace(_note_content(page), body=body, links=link_targets(body))
+        guard = self._page_guard(project_id, slug, "update", now)
+        self.store.write_in(conn, page, "update", content, _ROTATION, now=now, status="archived", guard=guard)
+
+    def _page_guard(self, project_id: str, slug: str, action: str, now: datetime) -> Guard:
+        """A month page holds entries already checked and screened when they were logged: budgets only."""
+
+        def guard(conn: Connection, values: dict[str, Any]) -> None:
+            content = _content(values)
+            _make_archive_room(conn, self.store, project_id, slug, budget.size(content.body), now)
+            notes = MemoryStore.notes_in(conn, project_id)
+            budget.check_write(notes, slug, content, status="archived", action=action)
+
+        return guard
+
+    def _log_guard(
+        self, project_id: str, action: str, meta: WriteMeta, now: datetime, matchers: tuple[Redactor, ...]
+    ) -> Guard:
+        allowed = self.allowed_addresses
+
+        def guard(conn: Connection, values: dict[str, Any]) -> None:
+            notes = MemoryStore.notes_in(conn, project_id)
+            content = _content(values)
+            budget.check_write(notes, RUNLOG_SLUG, content, status="active", action=action)
+            if meta.author_kind == "agent":
+                budget.check_rate(_agent_writes(conn, project_id, meta.actor, now))
+            screen(content, matchers=matchers, allowed_addresses=allowed)
+
+        return guard
+
     def _guard(self, project_id: str, slug: str, action: str, meta: WriteMeta, now: datetime) -> Guard:
         matchers = () if action == "archive" else self._matchers()  # vault records opened outside the write
         allowed = self.allowed_addresses
 
         def guard(conn: Connection, values: dict[str, Any]) -> None:
+            if values["status"] == "archived":
+                _make_archive_room(conn, self.store, project_id, slug, budget.size(values["body"]), now)
             notes = MemoryStore.notes_in(conn, project_id)
             content = _content(values)
             if action != "archive":

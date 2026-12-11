@@ -33,7 +33,9 @@ __all__ = [
     "MemoryLinkError",
     "MemoryMarkdownError",
     "backlinks",
+    "check_entry",
     "check_note",
+    "link_targets",
     "parse_links",
 ]
 
@@ -211,3 +213,18 @@ def check_note(notes: Sequence[Note], slug: str, content: NoteContent, *, creati
             )
     _check_markdown(content.body)
     return replace(content, links=_check_links(notes, slug, content.body))
+
+
+def check_entry(notes: Sequence[Note], entry: str) -> tuple[str, ...]:
+    """Check the Markdown and links of one new runlog entry (P18.08); return its link targets.
+
+    Only the new entry is checked: older entries were checked when they were written, and a note they link
+    may since have been archived.
+    """
+    _check_markdown(entry)
+    return _check_links(notes, "runlog", entry)
+
+
+def link_targets(body: str) -> tuple[str, ...]:
+    """The distinct ``[[slug]]`` targets of ``body`` in order, unchecked (text moved by the system)."""
+    return tuple(dict.fromkeys(target for target, _heading in parse_links(body) if target))

@@ -24,6 +24,7 @@ import json
 import re
 import uuid
 from collections.abc import Callable
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Final
@@ -341,34 +342,8 @@ class MemoryStore:
         now: datetime,
         guard: Guard | None = None,
     ) -> Note:
-        author = _meta_values(meta, now)
-        values = _content_values(content, "active")
         with immediate(self._engine).begin() as conn:
-            exists = conn.execute(
-                select(memory_notes.c.note_id).where(
-                    memory_notes.c.project_id == project_id, memory_notes.c.slug == slug
-                )
-            ).first()
-            if exists is not None:
-                raise MemoryExistsError(f"memory_exists: note {slug!r} already exists; edit it instead")
-            if guard is not None:
-                guard(conn, values)
-            key = conn.execute(
-                insert(memory_notes).values(
-                    project_id=project_id,
-                    slug=slug,
-                    current_revision=1,
-                    created_at=author["created_at"],
-                    updated_at=author["created_at"],
-                    **values,
-                )
-            ).inserted_primary_key
-            if key is None:  # pragma: no cover - SQLite always reports the rowid
-                raise MemoryStoreError("the note row was not created")
-            note_id = int(key[0])
-            self._fts_insert(conn, note_id, values)
-            self._append(conn, note_id, project_id, slug, 1, None, "create", None, values, author)
-            return self._current(conn, project_id, slug)
+            return self.create_in(conn, project_id, slug, content, meta, now=now, guard=guard)
 
     def update(
         self,
@@ -481,6 +456,76 @@ class MemoryStore:
                 .one()
             )
             return _proposal(row)
+
+    # --- several writes in one transaction (runlog rotation, P18.08) ----------------------------------------
+
+    def begin(self) -> AbstractContextManager[Connection]:
+        """A ``BEGIN IMMEDIATE`` transaction for several writes that change together or not at all."""
+        return immediate(self._engine).begin()
+
+    def find_in(self, conn: Connection, project_id: str, slug: str) -> Note | None:
+        row = (
+            conn.execute(
+                select(memory_notes).where(
+                    memory_notes.c.project_id == project_id, memory_notes.c.slug == slug
+                )
+            )
+            .mappings()
+            .first()
+        )
+        return None if row is None else _note(row)
+
+    def create_in(
+        self,
+        conn: Connection,
+        project_id: str,
+        slug: str,
+        content: NoteContent,
+        meta: WriteMeta,
+        *,
+        now: datetime,
+        status: str = "active",
+        guard: Guard | None = None,
+    ) -> Note:
+        """Create a note on ``conn`` (inside an open write transaction)."""
+        author = _meta_values(meta, now)
+        values = _content_values(content, status)
+        if self.find_in(conn, project_id, slug) is not None:
+            raise MemoryExistsError(f"memory_exists: note {slug!r} already exists; edit it instead")
+        if guard is not None:
+            guard(conn, values)
+        key = conn.execute(
+            insert(memory_notes).values(
+                project_id=project_id,
+                slug=slug,
+                current_revision=1,
+                created_at=author["created_at"],
+                updated_at=author["created_at"],
+                **values,
+            )
+        ).inserted_primary_key
+        if key is None:  # pragma: no cover - SQLite always reports the rowid
+            raise MemoryStoreError("the note row was not created")
+        note_id = int(key[0])
+        self._fts_insert(conn, note_id, values)
+        self._append(conn, note_id, project_id, slug, 1, None, "create", None, values, author)
+        return self._current(conn, project_id, slug)
+
+    def write_in(
+        self,
+        conn: Connection,
+        note: Note,
+        action: str,
+        content: NoteContent,
+        meta: WriteMeta,
+        *,
+        now: datetime,
+        status: str | None = None,
+        guard: Guard | None = None,
+    ) -> Note:
+        """Write a new revision of ``note`` (as read on ``conn``, inside an open write transaction)."""
+        values = _content_values(content, note.status if status is None else status)
+        return self._write(conn, note, action, values, meta, now, guard=guard)
 
     # --- internals -----------------------------------------------------------------------------------------
 

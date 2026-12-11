@@ -1,6 +1,6 @@
 # Project memory
 
-> Last updated: 2026-12-12 — P18.06 (screening); 2026-12-12 — P18.05 (budgets); 2026-12-12 — P18.04 · Plan: [P18–P19 task specs](project-memory-tasks.md) · ADR: [0050](../architecture/adr/0050-project-memory-store-and-note-model.md)
+> Last updated: 2026-12-12 — P18.08 (runlog rotation); 2026-12-12 — P18.06 (screening); 2026-12-12 — P18.05 (budgets); 2026-12-12 — P18.04 · Plan: [P18–P19 task specs](project-memory-tasks.md) · ADR: [0050](../architecture/adr/0050-project-memory-store-and-note-model.md)
 
 Each project keeps curated Markdown notes that agents and the owner write and read: what the app is for, ads, revenue, decisions and a runlog. MIA computes nothing into them (U-01); they are untrusted text, served escaped with provenance (U-03, S-08). Storage and revisions: [storage](../data/storage.md) and ADR-0050.
 
@@ -43,7 +43,7 @@ Code: `backend/mia/memory/kinds.py`. Every write runs `check_note` before it rea
 Code: `backend/mia/memory/budget.py` (ADR-0054). `backend/mia/memory/service.py` (`MemoryService`) is the one write pipeline for every author (agent, owner, import, system): inside the write's transaction it runs the kind and link checks, then the budget checks on the note as it would be after the write, then, for an agent, the write rate. A write that would break a limit is refused with `memory_budget`, naming the limit, the would-be size and the way out (the largest sections of the note, or the notes to archive or merge, oldest first); nothing is cut silently and nothing is written. Sizes are UTF-8 bytes, so a Turkish or Japanese body counts its bytes, not its characters; tokens are reported as one per three bytes.
 
 - Archiving checks only the archive cap, so it stays the way out of every other limit; restore and revert are measured like any write.
-- Runlog entries are the runlog's list item lines (`- ...`).
+- Runlog entries are the runlog's list item lines (`- ...`). The entry and body limits of the runlog apply to the active `runlog`; an archived month page `runlog-YYYY-MM` has no entry count or body limit of its own, only the entry, line and archive limits ([runlog](#runlog)).
 - The rate counts an agent's revisions and held writes per token and project over the last hour.
 - The index and the brief are bounded by construction: their limits are the sums of the maxima of their parts.
 
@@ -67,6 +67,15 @@ The table is generated from the constants (`limits_table()`); `memory:budget` ch
 | revisions | every revision of the last 365 days and the newest 50 per note are kept |
 | agent writes per token and project | ≤ 60 per hour |
 <!-- memory-budget:end -->
+
+## Runlog
+
+Code: `MemoryService.log(project, text, refs, meta, now=...)` in `backend/mia/memory/service.py` (P18.08, ADR-0054). Agents leave one short entry per conversation; the active runlog never grows past its limit.
+
+- `log` appends `- YYYY-MM-DD <client>: text [[ref]] ...` to the `runlog` note as one revision by its author (the first entry creates the note). `<client>` is the self-reported client name (cut at 64 bytes), else the author kind. The entry is one line of at most 300 B, written as stored; a longer one is refused with `memory_budget` ("a pointer, not a transcript"), nothing is cut.
+- Only the new entry's links are checked: `refs` and any `[[slug]]` in the text must name an active note of the project (`memory_link`); older entries may link notes archived since. The whole runlog is screened like any write, and an agent's entry counts once against its hourly rate.
+- **Rotation:** when the runlog would pass 20 entries or 6,000 B, its oldest entries move, in the same transaction, to the archived page `runlog-YYYY-MM` of each entry's month (created on first use; title `Runlog YYYY-MM`). Each move is a system revision of that page, so it does not count against an agent's rate.
+- **Archive cap:** whenever a write (a rotation, an archive, an edit of an archived note) would leave the project's archived notes over 1,000,000 B, the oldest archived runlog month that still holds entries is dropped first: a system revision with action `delete` empties its body (history keeps it for the revision retention period). When no month is left and the write still does not fit, it is refused with `memory_budget` and "delete an archived note"; a refused write rolls back its drops too.
 
 ## Screening
 

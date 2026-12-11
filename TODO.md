@@ -29,7 +29,7 @@ NOT_STARTED · IN_PROGRESS (at least one task done) · BLOCKED (only manual task
 | P15 | IN_PROGRESS | Chat readiness leftovers | P15.24, P15.25, P15.26 (P15.01–P15.23 done, phase recorded; P15.24–P15.26 from review) |
 | P16 | IN_PROGRESS | MCP parity infrastructure and agent-first setup | — (P16.04–P16.09, P16.11–P16.13, P16.16–P16.22 done, P16.23–P16.24 open from phase review; P16.10 waits for P16.02, P16.14 for P16.03; P16.01 ⏸M31, P16.02 ⏸M32, P16.03 ⏸M33 wait for owner decisions) |
 | P17 | IN_PROGRESS | MCP tools for every panel screen | P17.34–P17.41 (known issues from review r3); P17.21 waits on P16.14 (⏸M33), P17.27 ⏸M31, P17.32 and P17.33 wait on P17.21 (P17.01–P17.20, P17.22–P17.26, P17.28–P17.31 done; review r0–r3 recorded) |
-| P18 | IN_PROGRESS | Project memory: store, budgets and agent access | P18.08 (P18.03–P18.06 done; P18.01 ⏸M40, P18.02 ⏸M41 owner decisions; P18.07 waits on P18.02) |
+| P18 | IN_PROGRESS | Project memory: store, budgets and agent access | P18.09 (P18.03–P18.06, P18.08 done; P18.01 ⏸M40, P18.02 ⏸M41 owner decisions; P18.07 waits on P18.02) |
 | P19 | NOT_STARTED | Project memory: panel, curation and portability | P19.01 (after P18.16; P19.04 waits on P18.01 ⏸M40) |
 
 ## Next task
@@ -389,7 +389,7 @@ infra/scripts/gate verify:smoke
 - [x] ⛓P18.04 **P18.05 — Budgets refused at write time; `memory:budget` gate.** Spec: [P18](docs/product/project-memory-tasks.md#p1805).
 - [x] ⛓P18.05 **P18.06 — Content screening: secrets, personal data, instruction-like and hidden text.** Spec: [P18](docs/product/project-memory-tasks.md#p1806). Kritik yol.
 - [ ] ⛓P18.02,P18.05 **P18.07 — Figures carry a date and a source.** Spec: [P18](docs/product/project-memory-tasks.md#p1807).
-- [ ] ⛓P18.05 **P18.08 — Runlog entries and rotation.** Spec: [P18](docs/product/project-memory-tasks.md#p1808).
+- [x] ⛓P18.05 **P18.08 — Runlog entries and rotation.** Spec: [P18](docs/product/project-memory-tasks.md#p1808).
 - [ ] ⛓P18.05 **P18.09 — Staleness flags and near-duplicate refusal.** Spec: [P18](docs/product/project-memory-tasks.md#p1809).
 - [ ] ⛓P18.08,P18.09 **P18.10 — Generated index and brief.** Spec: [P18](docs/product/project-memory-tasks.md#p1810).
 - [ ] ⛓P18.10 **P18.11 — MCP read tools: memory_index, memory_read, memory_search, memory_history.** Spec: [P18](docs/product/project-memory-tasks.md#p1811). Kritik yol.
