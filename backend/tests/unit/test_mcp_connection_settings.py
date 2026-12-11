@@ -237,7 +237,7 @@ async def test_a_project_token_cannot_change_a_connection_another_project_shares
     store.bind(PROJECT_A, "af-shared", "mmp_app", "id1500000001")
     store.bind(PROJECT_B, "af-shared", "mmp_app", "id1500000002")
     before = _state(engine, "af-shared")
-    calls = [
+    calls: list[tuple[str, dict[str, Any]]] = [
         ("connection_update", {"history_paused": True}),
         ("connection_update", {"sync_every": "6h"}),
         ("stream_set", {"stream": "installs", "enabled": False}),
