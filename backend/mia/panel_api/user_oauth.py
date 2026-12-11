@@ -18,7 +18,8 @@ in the connection's credential; the refresh token comes from a browser sign-in:
   status becomes ``untested`` until the next test. A sign-in started from an agent's credential page
   (``connection_credential_link``, P17.08) is then tested at once (the panel's Test) and its outcome
   (``saved_and_tested`` or ``saved_test_failed``) is recorded on the agent's link; a refused code leaves the
-  agent's link open so the human can start again from the same page.
+  agent's link open so the human can start again from the same page. The agent's link is used up before the
+  token is saved, so a second sign-in started from the same page (another tab) saves nothing (P17 review r1).
 
 **Enable writes (P9.05, D-13):** ``oauth/start`` with ``purpose: "write"`` (an ad network of the action
 catalog only) runs the same sign-in for a user that may change the account; its token is sealed as the
@@ -206,6 +207,19 @@ async def complete_sign_in(body: OAuthComplete, request: Request) -> OAuthComple
         for value in fields.values():
             REDACTOR.register(value)
         merged = {**credential, **{str(k): str(v) for k, v in fields.items()}}
+        if pending.agent_link is not None and not _use_agent_link(request, pending.agent_link):
+            # P17 review r1: another tab's sign-in from the same page used the single-use link up and saved
+            # its token, which the agent's outcome describes; this one saves nothing
+            return OAuthCompleteResult(
+                ok=False,
+                connection_id=connection.connection_id,
+                error=CardError(
+                    kind="link_used",
+                    reason="this credential page was already used or ran out; nothing was saved. Ask the "
+                    "agent for a new link to sign in again",
+                    fix_url=None,
+                ),
+            )
         if pending.purpose == "write":
             # D-13: the write sign-in's token is the separate write credential; the read side is untouched.
             vault_of(request).put(
@@ -233,14 +247,21 @@ async def complete_sign_in(body: OAuthComplete, request: Request) -> OAuthComple
     )
 
 
+def _use_agent_link(request: Request, agent_link: str) -> bool:
+    """P17.08: a sign-in started from an agent's credential page uses that single-use link up, before its
+    token is saved (P17 review r1); False when it ran out or another sign-in used it meanwhile."""
+    links = HumanLinkStore(state_engine(request))
+    now = panel_now(request)
+    return links.consume_hash(agent_link, purpose=user_oauth.OAUTH_PURPOSE, now=now) is not None
+
+
 async def _test_for_agent(request: Request, agent_link: str, connection_id: str) -> None:
-    """P17.08: a sign-in started from an agent's credential page uses that link up, tests the new credential
-    (the panel's Test) and records the outcome the agent's retry reads; never the code or the token."""
+    """P17.08: tests the credential a sign-in from an agent's credential page saved (its link already used
+    up, ``_use_agent_link``) with the panel's Test and records the outcome the agent's retry reads; never the
+    code or the token."""
     engine = state_engine(request)
     now = panel_now(request)
     links = HumanLinkStore(engine)
-    if links.consume_hash(agent_link, purpose=user_oauth.OAUTH_PURPOSE, now=now) is None:
-        return  # the agent's link ran out or was used meanwhile: the credential is saved, nothing to record
     saved = next(c for c in ProjectStore(engine).snapshot().connections if c.connection_id == connection_id)
     connector = source_connectors(request).get(saved.source)
     credential = load_credential(vault_of(request), connection_id)  # registers each value with the redactor

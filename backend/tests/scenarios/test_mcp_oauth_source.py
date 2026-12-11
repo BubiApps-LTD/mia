@@ -149,3 +149,46 @@ def test_oauth_source_sign_in_through_the_link() -> None:
         assert query["state"] not in text
         assert refresh not in text
         assert CLIENT_FIELDS["client_secret"] not in text
+
+
+def test_a_second_sign_in_from_the_same_link_saves_nothing() -> None:
+    """P17 review r1: two tabs of one credential page start two provider sign-ins. The first callback uses
+    the agent's single-use link up and saves its token; the second must not replace the saved credential
+    the agent's outcome describes, so it is refused before anything is saved."""
+    api = FakeGoogleAdsApi(accounts=[docs_sample()])
+    with _mia(api) as (app, _recorder, client):
+        engine = app.state.state_engine
+        assert client.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        client.cookies.clear()
+        set_public_url(engine, ORIGIN)
+        apply_public_url(app.state.mcp_server, ORIGIN)
+        ProjectStore(engine).create_project("Alpha", project_id="prj-a")
+        token = TokenStore(engine).create("all", scopes=["configure", "secrets"]).token
+        created = McpAgent(client, token, url_mode=False).call(
+            "connection_create", {"project": "prj-a", "source": "google_ads", "display_name": "Ads"}
+        )
+        connection_id = created["structuredContent"]["connection_id"]
+        first = McpAgent(client, token)._post(
+            LINK, {"project": "prj-a", "connection": connection_id}, None, None
+        )
+        [(key, request)] = first["inputRequests"].items()
+        browser = HumanBrowser(client, {"oauth": PageScript(CLIENT_FIELDS)}, password=PASSWORD)
+        callbacks = []
+        for _tab in range(2):
+            started = browser.start_sign_in(key, request["params"]["url"])
+            query = {k: v[0] for k, v in parse_qs(urlsplit(started).query).items()}
+            code = api.authorize(query["code_challenge"], query["redirect_uri"])
+            callbacks.append(f"{ORIGIN}/oauth/callback?{urlencode({'state': query['state'], 'code': code})}")
+        vault = Vault(app.state.master_key.key, SqliteRecordStore(engine))
+        assert browser.finish_sign_in(callbacks[0]) == {
+            "ok": True,
+            "connection_id": connection_id,
+            "error": None,
+        }
+        saved = load_credential(vault, connection_id)
+        assert saved is not None
+        second = browser.finish_sign_in(callbacks[1])
+        assert second is not None
+        assert second["ok"] is False
+        assert "already used" in second["error"]["reason"]
+        assert load_credential(vault, connection_id) == saved  # the agent's outcome still describes it
