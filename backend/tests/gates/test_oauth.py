@@ -566,13 +566,15 @@ def test_a_grant_restricted_to_one_project_cannot_read_another(client: TestClien
     _, challenge = _pkce()
     page = client.get(AUTHORIZE_PATH, params=_auth_params(challenge))
     assert 'name="project_access" value="all" checked' in page.text  # default: every project
-    assert 'name="project" value="prj-a"' in page.text
-    assert "Project B &lt;b&gt;" in page.text  # a project name is escaped
-    # "chosen" with no project, or with an unknown one, issues no code
-    for form in ({"project_access": "chosen"}, {"project_access": "chosen", "project": "prj-nope"}):
-        refused = _consent(client, _auth_params(challenge), **form)
-        assert refused.status_code == 400, refused.text
-        assert "location" not in refused.headers
+    # the projects are listed after the password (P17 review r1); "chosen" with none issues no code
+    listed = _consent(client, _auth_params(challenge), project_access="chosen")
+    assert (listed.status_code, "location" in listed.headers) == (200, False)
+    assert 'name="project" value="prj-a"' in listed.text
+    assert "Project B &lt;b&gt;" in listed.text  # a project name is escaped
+    # an unknown project issues no code
+    refused = _consent(client, _auth_params(challenge), project_access="chosen", project="prj-nope")
+    assert refused.status_code == 400, refused.text
+    assert "location" not in refused.headers
 
     verifier, challenge = _pkce()
     query = _query(_consent(client, _auth_params(challenge), project_access="chosen", project="prj-a"))
@@ -620,6 +622,30 @@ def test_a_grant_restricted_to_one_project_cannot_read_another(client: TestClien
     assert OAuthStore(engine).verify(everything, RESOURCE).projects is None  # type: ignore[union-attr]
     assert _connections(client, everything, "prj-b").get("isError") is not True
     assert _connections(client, everything, "portfolio").get("isError") is not True
+
+
+def test_the_consent_page_names_no_project_before_the_password(client: TestClient) -> None:
+    """P17 review r1 (U-09): the consent page is open to whoever holds a valid authorization request, so it
+    lists the projects only after the panel password (and TOTP) was checked, never before."""
+    store = ProjectStore(_engine(client))
+    store.create_project("Secret Launch", project_id="prj-secret")
+    _, challenge = _pkce()
+    page = client.get(AUTHORIZE_PATH, params=_auth_params(challenge))
+    assert page.status_code == 200, page.text
+    assert "Secret Launch" not in page.text
+    assert "prj-secret" not in page.text
+    assert 'name="project_access" value="chosen"' in page.text  # the choice itself is offered
+    # a wrong password, with or without a choice, shows no project either
+    for form in ({"password": "wrong"}, {"password": "wrong", "project_access": "chosen"}):
+        refused = _consent(client, _auth_params(challenge), **form)
+        assert refused.status_code == 403, refused.text
+        assert "Secret Launch" not in refused.text
+        assert "prj-secret" not in refused.text
+    # after the password the owner sees the projects to choose from; no code is issued yet
+    listed = _consent(client, _auth_params(challenge), project_access="chosen")
+    assert listed.status_code == 200, listed.text
+    assert "location" not in listed.headers
+    assert 'name="project" value="prj-secret"' in listed.text
 
 
 def test_access_token_is_bound_to_the_resource_url(client: TestClient) -> None:

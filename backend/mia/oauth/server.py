@@ -288,10 +288,26 @@ def _page(title: str, body: str, status: int = 200, headers: Mapping[str, str] |
     return HTMLResponse(document, status_code=status, headers={**_PAGE_HEADERS, **(headers or {})})
 
 
-def _project_choice(choices: list[tuple[str, str]], chosen: tuple[str, ...] | None) -> str:
-    """The optional project selection (P17.23): every project (default) or only the checked ones."""
+def _project_choice(
+    choices: list[tuple[str, str]], chosen: tuple[str, ...] | None, *, listed: bool = False
+) -> str:
+    """The optional project selection (P17.23): every project (default) or only the checked ones.
+
+    The page is open to whoever holds a valid authorization request, so the project names and IDs are
+    listed only once the panel password (and TOTP) was checked (``listed``, P17 review r1, U-09); before,
+    the owner picks "only some projects" and chooses them after the password."""
     if not choices:
         return ""
+    every = " checked" if chosen is None else ""
+    only = "" if chosen is None else " checked"
+    if not listed:
+        return (
+            "<fieldset><legend>Projects</legend>"
+            f'<label><input type="radio" name="project_access" value="all"{every}> Every project (and the '
+            "portfolio)</label>"
+            f'<label><input type="radio" name="project_access" value="chosen"{only}> Only some projects '
+            "(you choose them after the password)</label></fieldset>"
+        )
     picked = set(chosen or ())
     boxes = "".join(
         f'<label><input type="checkbox" name="project" value="{html.escape(pid)}"'
@@ -299,8 +315,6 @@ def _project_choice(choices: list[tuple[str, str]], chosen: tuple[str, ...] | No
         "</label>"
         for pid, name in choices
     )
-    every = " checked" if chosen is None else ""
-    only = "" if chosen is None else " checked"
     return (
         "<fieldset><legend>Projects</legend>"
         f'<label><input type="radio" name="project_access" value="all"{every}> Every project (and the '
@@ -320,6 +334,7 @@ def _consent(
     *,
     choices: list[tuple[str, str]] | None = None,
     chosen: tuple[str, ...] | None = None,
+    listed: bool = False,
 ) -> HTMLResponse:
     hidden = "".join(
         f'<input type="hidden" name="{name}" value="{html.escape(params[name])}">'
@@ -351,7 +366,7 @@ def _consent(
         f"<strong>{html.escape(host)}</strong>.</p>"
         "<p>Enter the panel password to allow it.</p>"
         f'{problem}<form method="post" action="{AUTHORIZE_PATH}">{hidden}'
-        f"{_project_choice(choices or [], chosen)}"
+        f"{_project_choice(choices or [], chosen, listed=listed)}"
         '<label for="password">Panel password</label>'
         '<input id="password" name="password" type="password" autocomplete="current-password" '
         f'maxlength="{PASSWORD_MAX}">'
@@ -421,10 +436,8 @@ async def _authorize(
                 "iss": iss,
             },
         )
-    try:
-        chosen = _chosen_projects(params, picked or [], choices)
-    except ValueError as exc:
-        return _consent(params, checked, auth, str(exc), 400, choices=choices, chosen=())
+    wants_some = params.get("project_access", "all") == "chosen"
+    unlisted = () if wants_some else None  # the radio stays as sent; no project is named before the password
     client_ip = request.client.host if request.client is not None else "unknown"
     wait = auth.limiter.retry_after(client_ip)
     if wait > 0:
@@ -436,7 +449,7 @@ async def _authorize(
             429,
             {"Retry-After": str(wait)},
             choices=choices,
-            chosen=chosen,
+            chosen=unlisted,
         )
     password = params.get("password", "")
     ok = len(password) <= PASSWORD_MAX and await anyio.to_thread.run_sync(auth.verify_password, password)
@@ -444,8 +457,16 @@ async def _authorize(
         ok = await anyio.to_thread.run_sync(auth.verify_totp, params.get("totp_code", ""))
     if not ok:
         auth.limiter.failure(client_ip)
-        return _consent(params, checked, auth, "Wrong password or code.", 403, choices=choices, chosen=chosen)
+        wrong = "Wrong password or code."
+        return _consent(params, checked, auth, wrong, 403, choices=choices, chosen=unlisted)
     auth.limiter.success(client_ip)
+    try:
+        chosen = _chosen_projects(params, picked or [], choices)
+    except ValueError as exc:
+        if wants_some and not picked:  # the owner asked for the list: shown now, after the password
+            note = "Choose the projects, then enter the password again to allow."
+            return _consent(params, checked, auth, note, 200, choices=choices, chosen=(), listed=True)
+        return _consent(params, checked, auth, str(exc), 400, choices=choices, chosen=(), listed=True)
     try:
         code = await anyio.to_thread.run_sync(
             lambda: store.issue_code(
@@ -467,6 +488,7 @@ async def _authorize(
             400,
             choices=fresh,
             chosen=(),
+            listed=True,
         )
     return _redirect(checked.redirect_uri, {"code": code, "state": checked.state, "iss": iss})
 
