@@ -226,3 +226,30 @@ async def test_connection_and_stream_settings_match_the_panel(site: TestClient) 
         with pytest.raises(ToolError, match=reason):
             await _call(site, caller, tool, args)
     assert _state(engine, RC_B) == before_b
+
+
+async def test_a_project_token_cannot_change_a_connection_another_project_shares(site: TestClient) -> None:
+    """P17 review r1: the settings and the write key of an account connection serve every project bound to
+    it, so a token restricted to project A may not change them while project B uses it too (U-09)."""
+    engine: Engine = site.app.state.state_engine  # type: ignore[attr-defined]
+    store = ProjectStore(engine)
+    store.add_connection("af-shared", source="appsflyer", level="account", display_name="AppsFlyer")
+    store.bind(PROJECT_A, "af-shared", "mmp_app", "id1500000001")
+    store.bind(PROJECT_B, "af-shared", "mmp_app", "id1500000002")
+    before = _state(engine, "af-shared")
+    calls = [
+        ("connection_update", {"history_paused": True}),
+        ("connection_update", {"sync_every": "6h"}),
+        ("stream_set", {"stream": "installs", "enabled": False}),
+        ("connection_writes_disable", {}),
+    ]
+    for tool, args in calls:
+        with pytest.raises(ToolError) as refused:
+            await _call(site, CONFIGURE_A, tool, {"project": PROJECT_A, "connection": "af-shared", **args})
+        assert "1 other project" in str(refused.value), tool
+        assert "Bravo" not in str(refused.value)  # U-09: the other project is counted, never named
+    assert _state(engine, "af-shared") == before
+    # an all-projects token changes it, as the panel does
+    await _data(site, CONFIGURE_ALL, "connection_update", {"project": PROJECT_A, "connection": "af-shared",
+                                                           "sync_every": "6h"})  # fmt: skip
+    assert _state(engine, "af-shared") != before

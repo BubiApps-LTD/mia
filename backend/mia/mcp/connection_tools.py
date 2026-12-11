@@ -819,15 +819,34 @@ class ConnectionToolService:
             auth_strikes=state.strikes,
         )
 
+    @staticmethod
+    def _own_alone(caller: Caller, snapshot: ProjectSnapshot, found: Connection) -> None:
+        """Refuse a project-restricted token a connection-wide change while the connection also serves a
+        project outside the token's set (P17 review r1, U-09): its settings, streams and write key are one
+        for every project bound to it. The other projects are counted, never named."""
+        if caller.projects is None:
+            return
+        served = {b.project_id for b in snapshot.bindings if b.connection_id == found.connection_id}
+        if found.owner_project_id is not None:
+            served.add(found.owner_project_id)
+        others = sum(1 for p in served if not caller.may_read(p))
+        if others:
+            raise ReadError(
+                f"connection {escape(found.connection_id)!r} also serves {others} other project(s) this "
+                "token may not use; its settings, streams and write key are shared, so an all-projects "
+                "token or the panel changes them (human_step_link step=connection)"
+            )
+
     # --- connection_update / stream_set (P17.05) -----------------------------------------------------------
 
     def update(
         self, caller: Caller, project: str, connection: str, sent: Mapping[str, object]
     ) -> ConnectionGetResult:
         """The panel's ``PATCH /api/connections/{id}`` (``update_connection_settings``), fields sent only."""
-        engine, found, _ = self._connection(
+        engine, found, snapshot = self._connection(
             caller, project, connection, scope=CONFIGURE_SCOPE, tool=CONNECTION_UPDATE
         )
+        self._own_alone(caller, snapshot, found)
         if not sent:
             raise ReadError("nothing to change: give sync_every, history_paused or history_depth_days")
         try:
@@ -841,9 +860,10 @@ class ConnectionToolService:
         self, caller: Caller, project: str, connection: str, stream: str, sent: Mapping[str, object]
     ) -> ConnectionGetResult:
         """The panel's ``PATCH /api/connections/{id}/streams/{stream}`` (``set_stream_settings``)."""
-        engine, found, _ = self._connection(
+        engine, found, snapshot = self._connection(
             caller, project, connection, scope=CONFIGURE_SCOPE, tool=STREAM_SET
         )
+        self._own_alone(caller, snapshot, found)
         if not sent:
             raise ReadError("nothing to change: give enabled or every")
         try:
@@ -949,9 +969,10 @@ class ConnectionToolService:
 
     def writes_disable(self, caller: Caller, project: str, connection: str) -> ConnectionGetResult:
         """The panel's "Disable writes" (``disable_writes``): the write key is deleted, the read key stays."""
-        engine, found, _ = self._connection(
+        engine, found, snapshot = self._connection(
             caller, project, connection, scope=CONFIGURE_SCOPE, tool=CONNECTION_WRITES_DISABLE
         )
+        self._own_alone(caller, snapshot, found)
         vault = self._vault()
         if vault is None:
             raise ReadError("MIA is starting; try again in a moment")
