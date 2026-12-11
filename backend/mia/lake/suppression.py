@@ -347,7 +347,14 @@ def link_erased(data_dir: Path, ids: Collection[str]) -> frozenset[str]:
 def frozen_list(data_dir: Path) -> Iterator[frozenset[str]]:
     """The list, read under the erasure folder's exclusive ``flock`` that every change of the list takes:
     it cannot grow until the block ends. A pull checks its staged rows against it and commits its manifest
-    inside the block (module docstring); nothing in the block may change the list or the pending file."""
+    inside the block (module docstring); nothing in the block may change the list or the pending file.
+
+    Without an ``erasure/`` folder there is no list and nothing to freeze: the block yields the empty list
+    and creates no folder. The list can only appear through an erasure (which waits for admitted pulls,
+    ``erasure_lock``) or through a pull linking an id already on it, so it cannot appear inside the block."""
+    if not (data_dir / ERASURE_DIR).is_dir():
+        yield frozenset()
+        return
     fd = _lock_wait(data_dir / ERASURE_DIR, fcntl.LOCK_EX)
     try:
         yield load_suppression(data_dir)
