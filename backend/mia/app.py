@@ -37,11 +37,18 @@ from mia.connectors.stale_auth import AuthRecovery, RecheckBackoff, recheck_auth
 from mia.datadir import ensure_layout, service_lock
 from mia.lake.maintenance import close_windows, maintenance_handler
 from mia.manage.connections import card_connectors
+from mia.manage.ops import BackupJobs
 from mia.manage.projects import refresh_after_delete
 from mia.manage.publish import published_of
 from mia.manage.setup import DemoLoader
 from mia.mcp.action_tools import ActionToolService
-from mia.mcp.admin_tools import AuditToolService, OAuthToolService, SettingsToolService, TokenToolService
+from mia.mcp.admin_tools import (
+    AuditToolService,
+    OAuthToolService,
+    OpsToolService,
+    SettingsToolService,
+    TokenToolService,
+)
 from mia.mcp.audit import AuditLog
 from mia.mcp.connection_tools import ConnectionToolService
 from mia.mcp.ga4_tool import REFRESH_LOCK, Ga4QueryService, refresh_warehouse
@@ -507,6 +514,13 @@ def create_app(
         token_tools=TokenToolService(lambda: app_state.get("engine")),
         # P17.22: the Agents page's OAuth section, through mia.manage.oauth_clients
         oauth_tools=OAuthToolService(lambda: app_state.get("engine")),
+        # P17.28: mia doctor --json and mia backup (local) as a job of this, the writer, process
+        ops_tools=OpsToolService(
+            lambda: app_state.get("engine"),
+            data_dir=lambda: _app_attr("data_dir"),
+            key_path=lambda: key_path,
+            jobs=BackupJobs(),
+        ),
         # P16.09: requestState is sealed under a key derived from the master key, so it survives a restart
         state_key=lambda: loaded.key.material() if (loaded := _app_attr("master_key")) is not None else None,
     )

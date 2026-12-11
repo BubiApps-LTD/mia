@@ -253,6 +253,7 @@ async def _lists() -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dic
         audit_tools=unused,  # logs_get, mcp_calls_list (P17.19)
         token_tools=unused,  # tokens_list, token_revoke, mcp_bundle_get (P17.20)
         oauth_tools=unused,  # oauth_clients_list, oauth_client_create, ... (P17.22)
+        ops_tools=unused,  # system_doctor, backup_create, backups_list (P17.28)
     )
     dump: dict[str, Any] = {"mode": "json", "by_alias": True, "exclude_none": True}
     tools = [t.model_dump(**dump) for t in await server.list_tools()]

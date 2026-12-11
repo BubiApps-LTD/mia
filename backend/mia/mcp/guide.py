@@ -423,6 +423,10 @@ def setup_markdown(status: SetupStatusResult | None, why_not: str | None = None)
         "- `actions_undo_propose` (scope `propose`) proposes an applied action's undo as a new proposal the "
         "human approves in the panel; `action_verify_manual` (scope `propose`) reads a manual step back and "
         "marks it applied only when every field holds. Neither sends anything to the ad account.",
+        "- `system_doctor` (scope `admin`, all-projects token) returns the redacted `mia doctor` report; "
+        "`backup_create` queues `mia backup` (a local backup) in MIA's writer process once per generation "
+        "and `backups_list` shows the backup files and the job's progress. A restore is a shell step "
+        "(`mia restore`, service stopped).",
         "- `sync_request(connection=...)` queues every stream that is on, like the panel's Sync now; "
         "`stream_history_retry` queues a stream's failed history parts again (scope `sync`).",
         "- `connection_writes_disable` (scope `configure`) deletes an ad connection's write key; "

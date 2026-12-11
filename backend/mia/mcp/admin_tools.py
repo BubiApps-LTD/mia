@@ -45,6 +45,12 @@ bundle: ``tokens_list``, ``token_revoke`` and ``mcp_bundle_get`` (P17.20), and i
   on change nothing and return the ``human_step_link(step=oauth)`` page (U-08, S-03). Revokes are idempotent.
   Never a client secret or its hash (U-08). Client names, redirect URIs and CIMD client IDs come from people
   or the network: untrusted (S-08), served escaped.
+- **system_doctor()**, **backup_create()** and **backups_list()** (P17.28; scope ``admin``, all-projects
+  token: the installation holds every project, U-09): ``mia.manage.ops``. ``system_doctor`` is ``mia doctor
+  --json``, read-only and redacted (S-01). ``backup_create`` queues ``mia backup`` (local) in this process,
+  the writer (T-01, U-06), at a generation boundary; a second call in the same generation queues nothing.
+  ``backups_list`` is the Settings page's backups part with the current generation and the newest job. Check
+  details, the backup folder, file names and job errors are file text: untrusted (S-08), served escaped.
 """
 
 import base64
@@ -82,6 +88,7 @@ from mia.manage.oauth_clients import (
     revoke_grant,
     set_dcr,
 )
+from mia.manage.ops import BackupJob, BackupJobs, DoctorCheck, backup_list, doctor_report
 from mia.manage.settings import (
     HUMAN_STEP,
     MAX_DEEP_MODE_MONTHS,
@@ -126,8 +133,11 @@ __all__ = [
     "ADMIN_TOOLS",
     "AUDIT_TOOLS",
     "OAUTH_TOOLS",
+    "OPS_TOOLS",
     "TOKEN_TOOLS",
     "AuditToolService",
+    "BackupCreateResult",
+    "BackupsListResult",
     "LogsGetResult",
     "McpBundleGetResult",
     "McpCallsListResult",
@@ -137,15 +147,18 @@ __all__ = [
     "OAuthDcrSetResult",
     "OAuthGrantRevokeResult",
     "OAuthToolService",
+    "OpsToolService",
     "SettingsGetResult",
     "SettingsSetResult",
     "SettingsToolService",
+    "SystemDoctorResult",
     "TokenRevokeResult",
     "TokenToolService",
     "TokensListResult",
     "register_admin_tools",
     "register_audit_tools",
     "register_oauth_tools",
+    "register_ops_tools",
     "register_token_tools",
 ]
 
@@ -159,6 +172,10 @@ TOKENS_LIST: Final = "tokens_list"
 TOKEN_REVOKE: Final = "token_revoke"  # noqa: S105 - a tool name
 MCP_BUNDLE_GET: Final = "mcp_bundle_get"
 TOKEN_TOOLS: Final = (TOKENS_LIST, TOKEN_REVOKE, MCP_BUNDLE_GET)
+SYSTEM_DOCTOR: Final = "system_doctor"
+BACKUP_CREATE: Final = "backup_create"
+BACKUPS_LIST: Final = "backups_list"
+OPS_TOOLS: Final = (SYSTEM_DOCTOR, BACKUP_CREATE, BACKUPS_LIST)
 LOGS_DEFAULT: Final = 50
 LOGS_MAX: Final = 200
 CALLS_DEFAULT: Final = 20
@@ -1095,4 +1112,185 @@ def register_oauth_tools(server: MCPServer, service: OAuthToolService) -> None:
         enabled: Annotated[bool, Field(description="false applies; true is the human's step.")],
     ) -> OAuthDcrSetResult:
         result: OAuthDcrSetResult = await run(service.set_dcr, enabled)
+        return result
+
+
+# --- installation report and backups (P17.28) ------------------------------------------------------------
+
+DOCTOR_PROVENANCE: Final = (
+    "provenance: mia doctor --json of this installation (disk, memory, clock, master key, state.sqlite, "
+    "mia.duckdb, sources, exchange rates, ports), checked now, secrets redacted (S-01)"
+)
+BACKUPS_PROVENANCE: Final = (
+    "provenance: MIA's backup folder (<data dir>/backups), backup.keep in state.sqlite, the current "
+    "generation pointer and this service's newest backup job, read now"
+)
+DOCTOR_UNTRUSTED: Final = ("checks[].detail",)
+BACKUP_UNTRUSTED: Final = ("job.file", "job.error")
+BACKUPS_UNTRUSTED: Final = ("backups.directory", "backups.files[].name", "job.file", "job.error")
+BACKUP_HINTS: Final = ToolAnnotations(
+    read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=False
+)
+"""Adds one local backup (pruned to backup.keep like ``mia backup``); a second call in the generation queues
+nothing."""
+
+
+class SystemDoctorResult(_Out):
+    version: str = Field(description="The MIA version.")
+    build: str = Field(description="The build identity.")
+    result: Literal["ok", "fail"] = Field(description="fail when any check failed.")
+    checks: list[DoctorCheck] = Field(description="Each check's name, ok/info/warn/fail and detail.")
+
+
+class BackupCreateResult(_Out):
+    queued: bool = Field(description="True when a new backup job was queued now.")
+    generation: int | None = Field(description="The published generation the backup is for.")
+    job: BackupJob = Field(description="The queued, running or done job of this generation.")
+    note: str
+
+
+class BackupsListResult(_Out):
+    generation: int | None = Field(description="The published generation MCP answers from now.")
+    backups: BackupSettings = Field(
+        description="backup.keep and the files in the backup folder, newest first."
+    )
+    job: BackupJob | None = Field(
+        description="This service's newest backup job (null: none since the start)."
+    )
+
+
+def _safe_job(job: BackupJob) -> BackupJob:
+    return job.model_copy(update={"file": _opt(job.file), "error": _opt(job.error)})
+
+
+class OpsToolService:
+    """Scope and all-projects checks around ``mia doctor`` and ``mia backup`` (``mia.manage.ops``)."""
+
+    def __init__(
+        self,
+        engine: Callable[[], Engine | None],
+        *,
+        data_dir: Callable[[], Path | None],
+        key_path: Callable[[], Path | None],
+        jobs: BackupJobs,
+    ) -> None:
+        self._engine = engine
+        self._data_dir = data_dir
+        self._key_path = key_path
+        self.jobs = jobs
+
+    def _checked(self, caller: Caller, tool: str) -> tuple[Engine, Path]:
+        caller.require(ADMIN_SCOPE, tool=tool)
+        if caller.projects is not None:
+            # U-09: the installation and its backups hold every project
+            raise ReadError(f"{tool} needs an all-projects token: the installation holds every project")
+        engine, folder = self._engine(), self._data_dir()
+        if engine is None or not isinstance(folder, Path):
+            raise ReadError("MIA is starting; try again in a moment")
+        return engine, folder
+
+    def doctor(self, caller: Caller) -> SystemDoctorResult:
+        """``mia doctor --json`` of this installation."""
+        _, folder = self._checked(caller, SYSTEM_DOCTOR)
+        key_path = self._key_path()
+        if key_path is None:
+            raise ReadError("MIA is starting; try again in a moment")
+        report = doctor_report(folder, key_path)
+        return SystemDoctorResult(
+            provenance=DOCTOR_PROVENANCE,
+            untrusted=UntrustedFields(fields=list(DOCTOR_UNTRUSTED)),
+            version=report.version,
+            build=report.build,
+            result=report.result,
+            checks=[c.model_copy(update={"detail": escape(c.detail)}) for c in report.checks],
+        )
+
+    def create(self, caller: Caller) -> BackupCreateResult:
+        """Queue ``mia backup`` (local) in the writer process, once per generation."""
+        engine, folder = self._checked(caller, BACKUP_CREATE)
+        by = f"oauth:{caller.oauth_client}" if caller.oauth_client else f"mcp:{caller.token_id}"
+        asked = self.jobs.request(engine, folder, by)
+        return BackupCreateResult(
+            provenance=BACKUPS_PROVENANCE,
+            untrusted=UntrustedFields(fields=list(BACKUP_UNTRUSTED)),
+            queued=asked.queued,
+            generation=asked.generation,
+            job=_safe_job(asked.job),
+            note=asked.note,
+        )
+
+    def list(self, caller: Caller) -> BackupsListResult:
+        """The Settings page's backups part, the generation and the newest job."""
+        engine, folder = self._checked(caller, BACKUPS_LIST)
+        state = backup_list(engine, folder, self.jobs)
+        files = [f.model_copy(update={"name": escape(f.name)}) for f in state.backups.files]
+        return BackupsListResult(
+            provenance=BACKUPS_PROVENANCE,
+            untrusted=UntrustedFields(fields=list(BACKUPS_UNTRUSTED)),
+            generation=state.generation,
+            backups=state.backups.model_copy(
+                update={"directory": escape(state.backups.directory), "files": files}
+            ),
+            job=None if state.job is None else _safe_job(state.job),
+        )
+
+
+def register_ops_tools(server: MCPServer, service: OpsToolService) -> None:
+    """Register ``system_doctor``, ``backup_create`` and ``backups_list`` on ``server``."""
+
+    async def run(fn: Callable[..., Any]) -> Any:
+        token = get_access_token()
+        try:
+            caller = Caller.of(token)
+            return await anyio.to_thread.run_sync(lambda: fn(caller))
+        except ReadError as exc:
+            raise ToolError(str(exc)) from exc
+
+    @server.tool(
+        name=SYSTEM_DOCTOR,
+        title="Check the MIA installation",
+        description=(
+            "The report of 'mia doctor --json': disk, memory, clock sync, the master key and whether every "
+            "stored credential opens, state.sqlite, mia.duckdb, source health, exchange rates and ports, "
+            "each ok, info, warn or fail. Secrets are redacted. Read-only. Needs the admin scope and an "
+            "all-projects token."
+        ),
+        annotations=READ_ONLY,
+        structured_output=True,
+    )
+    async def system_doctor() -> SystemDoctorResult:
+        result: SystemDoctorResult = await run(service.doctor)
+        return result
+
+    @server.tool(
+        name=BACKUP_CREATE,
+        title="Back up MIA",
+        description=(
+            "Queue 'mia backup' in MIA's writer process: a local backup of state.sqlite, the published "
+            "generation and the lake records (not the Parquet files) in the backup folder, taken at a "
+            "generation boundary; older local backups beyond backup.keep are deleted as the daily backup "
+            "does. Once per generation: a second call queues nothing and returns the job. backups_list "
+            "shows its progress. A backup with the lake on another disk is 'mia backup --out' in a "
+            "shell. Needs the admin scope and an all-projects token."
+        ),
+        annotations=BACKUP_HINTS,
+        structured_output=True,
+    )
+    async def backup_create() -> BackupCreateResult:
+        result: BackupCreateResult = await run(service.create)
+        return result
+
+    @server.tool(
+        name=BACKUPS_LIST,
+        title="List MIA's backups",
+        description=(
+            "The backups like the panel's Settings > Backups: backup.keep, the backup folder and its files, "
+            "newest first, the current generation and the newest backup_create job with its status. "
+            "Read-only. Needs the admin scope and an all-projects token."
+        ),
+        annotations=READ_ONLY,
+        structured_output=True,
+    )
+    async def backups_list() -> BackupsListResult:
+        result: BackupsListResult = await run(service.list)
         return result

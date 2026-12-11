@@ -97,11 +97,13 @@ from mia.mcp.action_tools import ActionToolService, register_action_tools
 from mia.mcp.admin_tools import (
     AuditToolService,
     OAuthToolService,
+    OpsToolService,
     SettingsToolService,
     TokenToolService,
     register_admin_tools,
     register_audit_tools,
     register_oauth_tools,
+    register_ops_tools,
     register_token_tools,
 )
 from mia.mcp.audit import AuditLog
@@ -289,6 +291,7 @@ def build_server(
     audit_tools: AuditToolService | None = None,
     token_tools: TokenToolService | None = None,
     oauth_tools: OAuthToolService | None = None,
+    ops_tools: OpsToolService | None = None,
     state_key: Callable[[], bytes | None] | None = None,
 ) -> MiaMCPServer:
     """The MIA MCP server with its instructions and the bearer hook on (no verifier = no token admitted).
@@ -342,6 +345,8 @@ def build_server(
         register_token_tools(server, token_tools)
     if oauth_tools is not None:
         register_oauth_tools(server, oauth_tools)
+    if ops_tools is not None:
+        register_ops_tools(server, ops_tools)
     return server
 
 

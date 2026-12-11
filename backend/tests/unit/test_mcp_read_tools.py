@@ -202,6 +202,9 @@ async def test_the_ten_read_tools_are_listed_with_schemas_and_read_only_hints(si
             "oauth_client_revoke",
             "oauth_grant_revoke",
             "oauth_dcr_set",
+            "system_doctor",
+            "backup_create",
+            "backups_list",
         ]
     )
     assert forbidden_tool_names(names) == []
@@ -247,6 +250,7 @@ async def test_the_ten_read_tools_are_listed_with_schemas_and_read_only_hints(si
             "guardrails_set",  # P17.24
             "actions_undo_propose",  # P17.26
             "action_verify_manual",  # P17.26
+            "backup_create",  # P17.28
         )
         assert t.annotations.read_only_hint is (not writes_state), t.name
         # P17.09: disconnect and "Disable writes" delete saved keys; P17.12: project_delete

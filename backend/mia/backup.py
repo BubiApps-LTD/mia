@@ -577,6 +577,43 @@ def _add_missing(lake: Path, sources: Iterable[Path]) -> tuple[int, list[str]]:
     return added, conflicts
 
 
+@dataclass(frozen=True)
+class BackupCheck:
+    archive: Path
+    kind: str
+    generation: int | None
+    generation_intact: bool
+    """False when the backup's generation is missing or damaged: a restore would rebuild the warehouse."""
+    master_key_ids: tuple[str, ...] = ()
+
+
+def check_backup(data_dir: Path, source: Path, *, lake_from: Path | None = None) -> BackupCheck:
+    """``mia restore --dry-run`` (P17.28): every check of a restore and nothing else.
+
+    The archive is extracted to ``<data dir>/backups/.check-<id>``, checked like a restore (format, every
+    member's SHA-256, ``PRAGMA integrity_check``, the lake files its records list) and its ``state.sqlite``
+    copy is upgraded there to this version's head revision; then the staging folder is removed. Nothing in the
+    data folder changes, so the service may keep running. Raises ``BackupError`` when a restore would refuse.
+    """
+    archive, lake_from = _resolve_source(source, lake_from)
+    staging = data_dir / BACKUPS_DIR / f".check-{uuid.uuid4().hex}"
+    staging.mkdir(mode=FOLDER_MODE, parents=True)
+    try:
+        manifest = _extract(archive, staging)
+        intact = _check(staging, manifest, [*_stage_lake(staging, lake_from), data_dir / "lake"])
+        _upgrade_staged_state(staging / STATE_FILE, manifest)
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+    generation = manifest.get("generation")
+    return BackupCheck(
+        archive=archive,
+        kind=str(manifest.get("kind", "")),
+        generation=generation if isinstance(generation, int) else None,
+        generation_intact=intact,
+        master_key_ids=tuple(manifest.get("master_key_ids", [])),
+    )
+
+
 def restore_backup(
     data_dir: Path,
     source: Path,
@@ -706,9 +743,12 @@ def _settle_generation(data_dir: Path, generation: int | None) -> bool:
 
 __all__ = [
     "BACKUPS_DIR",
+    "MANIFEST_NAME",
+    "BackupCheck",
     "BackupError",
     "BackupResult",
     "RestoreResult",
+    "check_backup",
     "create_backup",
     "daily_backup",
     "local_backups",

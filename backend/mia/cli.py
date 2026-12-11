@@ -45,7 +45,7 @@ from pathlib import Path
 from sqlalchemy import Engine, select
 
 from mia import sitegen
-from mia.backup import BackupError, create_backup, prune_local, restore_backup
+from mia.backup import BackupError, check_backup, create_backup, prune_local, restore_backup
 from mia.connectors.base import ConnectorError, Transport
 from mia.connectors.base.readonly import skipped_streams
 from mia.connectors.base.recorder import RecordingRefused, account_fixture, record
@@ -279,7 +279,26 @@ def _backup(args: argparse.Namespace) -> int:
     return 0
 
 
+def _restore_dry_run(args: argparse.Namespace) -> int:
+    try:
+        checked = check_backup(
+            _folder(args), Path(args.source), lake_from=Path(args.lake) if args.lake else None
+        )
+    except BackupError as exc:
+        print(f"mia restore --dry-run: {exc}", file=sys.stderr)
+        return 1
+    print(f"checked: {checked.archive} ({checked.kind}; integrity check passed; nothing was changed)")
+    generation = checked.generation if checked.generation is not None else "none"
+    damaged = "" if checked.generation_intact else " (damaged: a restore rebuilds it)"
+    print(f"generation: {generation}{damaged}")
+    if checked.master_key_ids:
+        print(f"the credentials need the master key {', '.join(checked.master_key_ids)} (not in the backup)")
+    return 0
+
+
 def _restore(args: argparse.Namespace) -> int:
+    if args.dry_run:
+        return _restore_dry_run(args)
     try:
         result = restore_backup(
             _folder(args), Path(args.source), lake_from=Path(args.lake) if args.lake else None
@@ -569,6 +588,11 @@ def _parser() -> argparse.ArgumentParser:
     restore.add_argument("source", help="a backup archive, or a folder written by mia backup --out DIR")
     restore.add_argument("--data-dir", help=data_help)
     restore.add_argument("--lake", help="the folder holding the backup's lake files (incremental backups)")
+    restore.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="only check that the backup would restore (the service may keep running); change nothing",
+    )
     rotate = commands.add_parser(
         "rotate-key", help="re-wrap every stored data key with a new master key (S-01)"
     )

@@ -1,6 +1,6 @@
 # Upgrade and diagnostics
 
-> Last updated: 2026-12-09 — P14.29 · Source: blueprint §16.3, §16.4 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-12-10 — P17.28 (`system_doctor`); 2026-12-09 — P14.29 · Source: blueprint §16.3, §16.4 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Upgrade
 
@@ -36,5 +36,7 @@ Built so far (P1.14, `backend/mia/doctor.py`): `mia doctor [--json] [--data-dir]
 | sources | job counts per source and status, open gaps (`state.sqlite`) | never (warns on failed jobs) |
 | ECB exchange rates | the built-in `builtin-ecb-fx` connection (P14.06): demo or not added yet (info), held (hold kind only) or never pulled (warn), else its last finished pull | never |
 | ports | listening sockets from `/proc/net/tcp{,6}` | never (reports where 8790 is bound) |
+
+Over MCP (P17.28): `system_doctor` (scope `admin`, all-projects token, read-only) returns the same report as `mia doctor --json` (`mia.manage.ops.doctor_report`), run in the service process; the detail texts are served escaped and marked untrusted.
 
 Every stored credential is opened once so that the redactor knows it, and the whole report passes the redactor before it is printed ([secrets](../security/secrets.md)). `mia init` prepares a data folder idempotently: the layout folders of the [directory layout](../architecture/overview.md#directory-layout-data-volume) (`0700`), the master key on first start and `state.sqlite` at the head revision. The service start creates the same layout folders (`datadir.ensure_layout`, P14.29), because a compose install never runs `mia init`. `verify:smoke` runs `mia doctor` first, requires an OK disk check from the compose start alone, then runs `mia init` through `docker exec`.
