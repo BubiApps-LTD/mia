@@ -27,6 +27,7 @@ from sqlalchemy import Engine
 
 from mia.actions.store import ActionRecord, ProposalStore, iso, plain
 from mia.connectors.base.live import EntityNotFoundError, LiveEntity
+from mia.state.db import immediate
 
 MANUAL: Final = "manual_required"
 APPLIED: Final = "applied"
@@ -200,9 +201,13 @@ class ManualSteps:
         return self.close(action_id, "cancelled", actor, detail)
 
     def close(self, action_id: str, new: str, actor: str, detail: str) -> Outcome:
-        """Move an open manual step to ``new``; ``moved meanwhile`` if it is no longer open."""
+        """Move an open manual step to ``new``; ``moved meanwhile`` if it is no longer open.
+
+        The read of the step and its move are one ``BEGIN IMMEDIATE`` transaction
+        (``mia.state.db.immediate``): an overlapping closing waits for this one and then reads its result,
+        never a stale snapshot that fails its write (P17 review r2, P17F-r1-P17-05)."""
         store = self._store()
-        with self._engine().begin() as conn:
+        with immediate(self._engine()).begin() as conn:
             current = store.action(action_id, conn)
             if current is None or current.status != MANUAL:
                 return Outcome(action_id, current.status if current else "unknown", MOVED)
@@ -210,9 +215,10 @@ class ManualSteps:
         return Outcome(action_id, new, detail)
 
     def note(self, action_id: str, actor: str, detail: str) -> Outcome:
-        """Audit a read-back that did not verify the step; the step stays open."""
+        """Audit a read-back that did not verify the step; the step stays open (one immediate transaction,
+        as ``close``)."""
         store = self._store()
-        with self._engine().begin() as conn:
+        with immediate(self._engine()).begin() as conn:
             current = store.action(action_id, conn)
             if current is None or current.status != MANUAL:
                 return Outcome(action_id, current.status if current else "unknown", MOVED)

@@ -25,11 +25,15 @@ def state_path(folder: Path | None = None) -> Path:
     return (folder if folder is not None else data_dir()) / STATE_FILE
 
 
+IMMEDIATE: Final = "mia_immediate"
+"""Execution option: the transaction starts with ``BEGIN IMMEDIATE`` (see ``immediate``)."""
+
+
 def take_transaction_control(engine: Engine) -> None:
     """Let SQLAlchemy emit ``BEGIN`` itself so that DDL runs inside the transaction (pysqlite recipe).
 
     The sqlite3 module otherwise commits implicitly around DDL, and a failed migration would leave a
-    half-applied schema behind.
+    half-applied schema behind. A connection with the ``IMMEDIATE`` option begins ``BEGIN IMMEDIATE``.
     """
 
     @event.listens_for(engine, "connect")
@@ -38,7 +42,17 @@ def take_transaction_control(engine: Engine) -> None:
 
     @event.listens_for(engine, "begin")
     def _begin(conn: Any) -> None:
-        conn.exec_driver_sql("BEGIN")
+        conn.exec_driver_sql("BEGIN IMMEDIATE" if conn.get_execution_options().get(IMMEDIATE) else "BEGIN")
+
+
+def immediate(engine: Engine) -> Engine:
+    """``engine`` whose transactions take the write lock when they begin (``BEGIN IMMEDIATE``).
+
+    For a transaction that reads a row and then writes depending on it (P17 review r2, P17F-r1-P17-05): a
+    deferred one reads from a WAL snapshot and, when another connection committed meanwhile, its first
+    write fails with ``SQLITE_BUSY_SNAPSHOT`` (no busy wait helps); an immediate one waits (``busy_timeout``)
+    for the other writer and then reads what it committed."""
+    return engine.execution_options(**{IMMEDIATE: True})
 
 
 def _create_private_file(path: Path) -> None:

@@ -189,6 +189,56 @@ async def test_an_overlapping_verification_that_closes_second_returns_the_stored
     assert events(site, action_id) == trail
 
 
+async def test_two_closings_that_overlap_in_the_database_both_return_the_stored_result(
+    site: Site,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # P17F-r1-P17-05: two matching verifications enter the closing at the same time. One reads the open step
+    # and waits; the other commits "applied" meanwhile. In a deferred transaction the first one's write then
+    # fails on its stale WAL snapshot (SQLITE_BUSY_SNAPSHOT) instead of returning the stored result. Both
+    # must return the same applied result, and the step is applied once.
+    import threading
+
+    from mia.actions.store import ProposalStore
+
+    action_id = await manual(site, TWO_FIELDS_S1)
+    steps = site.approvals._steps()
+    real = ProposalStore.action
+    read_open, other_done = threading.Event(), threading.Event()
+
+    def action(self: ProposalStore, wanted: str, conn: Any = None) -> Any:
+        found = real(self, wanted, conn)
+        if conn is not None and threading.current_thread().name == "first":
+            read_open.set()
+            other_done.wait(1.0)  # the other closing commits now, unless it waits for this one
+        return found
+
+    monkeypatch.setattr(ProposalStore, "action", action)
+    results: dict[str, Any] = {}
+
+    def run(name: str) -> None:
+        detail = f"applied manually in the platform UI; read-back by {name} matches every changed field"
+        try:
+            results[name] = steps._settle(steps.close, action_id, "applied", f"panel:{name}", detail)
+        except Exception as exc:
+            results[name] = exc
+        if name == "second":
+            other_done.set()
+
+    first = threading.Thread(target=run, args=("first",), name="first")
+    first.start()
+    assert read_open.wait(10)
+    second = threading.Thread(target=run, args=("second",), name="second")
+    second.start()
+    first.join(30)
+    second.join(30)
+    assert not isinstance(results["first"], Exception), results["first"]
+    assert not isinstance(results["second"], Exception), results["second"]
+    assert results["first"] == results["second"]
+    assert results["first"].status == "applied"
+    assert [e[:2] for e in events(site, action_id) if e[1] == "applied"] == [("manual_required", "applied")]
+
+
 async def test_a_failed_live_read_keeps_the_step_open(site: Site) -> None:  # noqa: F811
     action_id = await manual(site)
     del site.platform.entities["campaign/c1"]
