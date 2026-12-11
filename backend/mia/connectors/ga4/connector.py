@@ -28,7 +28,8 @@ import json
 import os
 import re
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
-from contextlib import asynccontextmanager
+from contextlib import AbstractAsyncContextManager, asynccontextmanager, nullcontext
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Final
@@ -86,6 +87,7 @@ from mia.connectors.ga4.skan_schema import (
 )
 from mia.connectors.google_play.token import AccessTokens, load_service_account
 from mia.lake.manifest import PullRecord
+from mia.lake.suppression import SuppressedMeanwhileError
 from mia.lake.writer import LakeWriter, PullMeta
 
 API_VERSION: Final = "v1beta"
@@ -106,6 +108,8 @@ FUNNEL_URL: Final = f"https://{DATA_HOST}/{FUNNEL_API_VERSION}"
 SCOPES: Final = ("https://www.googleapis.com/auth/analytics.readonly",)
 """The read-only Analytics scope, nothing else (D-13)."""
 PAGE_LIMIT: Final = 250_000
+AGENT_WRITE_ATTEMPTS: Final = 3
+"""Lake writes of one agent answer when the erasure list grows under it (``SuppressedMeanwhileError``)."""
 """runReport returns at most 250,000 rows per request."""
 SUMMARIES_PAGE: Final = 200
 
@@ -168,6 +172,20 @@ CAPABILITIES: Final[Sequence[Mapping[str, str]]] = (
     },
 )
 """The capability entries of C-06 for ``meta.capabilities`` (standard mode, ADR-0008)."""
+
+
+@dataclass(frozen=True)
+class AgentPull:
+    """One agent definition pull (P15.18): its lake record and the exact rows it wrote (``AGENT_SCHEMA``).
+
+    The batch is the rows as stored, after the erasure list dropped any (``LakeWriter.write_pull``'s
+    ``stored``), never GA4's answer as delivered: a row of a person erased while the call waited to write is
+    not in it (P17 review round 2). It is the call's answer also when the pull was unchanged (V-08
+    ``same_as``, no file written): the delivered rows are identical by content hash and filtered by the same
+    list, so the tool builds its page from it without reading the lake."""
+
+    record: PullRecord
+    batch: pa.RecordBatch
 
 
 class Ga4Connector:
@@ -438,17 +456,23 @@ class Ga4Connector:
         quota: QuotaGuard,
         before: Callable[[], None] = lambda: None,
         after: Callable[[Mapping[str, Any]], None] = lambda _: None,
-    ) -> PullRecord:
+        admit: Callable[[], AbstractAsyncContextManager[object]] = nullcontext,
+    ) -> AgentPull:
         """One pull of an agent definition over its range (account ``<property>:<report_def_id>``).
 
         The pull replaces that definition's answer for the same range in full, also when it has no row
-        (V-02). Only the writer process calls this (T-01).
+        (V-02). Returns the record with the rows written (P15.18). Only the writer process calls this (T-01).
+        ``admit`` is entered around the lake write only, after the report was fetched: the agent's call waits
+        there for a running erasure (``mia.lake.suppression.pull_admission``, P17 review R3-1). The pull's
+        ``pulled_at`` is when GA4 answered, taken before that wait, so an answer that waited never replaces a
+        newer answer of the same definition and range written meanwhile (P17 review round 2).
         """
         prop = property_id_of(property_id)
         start, end = report.date_range(today)
         rows = await self.run_agent_report(
             client, self._tokens_for(None), prop, report, start, end, quota=quota, before=before, after=after
         )
+        answered = writer.now()  # before the admission wait: the pull ranks by GA4's answer (P17 review r2)
         rows.sort(key=lambda r: (r["source_date"], r["dimensions_json"], r["metric"]))
         meta = PullMeta(
             source=SOURCE,
@@ -458,7 +482,21 @@ class Ga4Connector:
             window_end=end,
             api_version=API_VERSION if report.kind == "report" else FUNNEL_API_VERSION,
         )
-        return writer.write_pull(meta, AGENT_SCHEMA, [to_agent_batch(rows)] if rows else [])
+        batch = to_agent_batch(rows)
+        stored: list[pa.RecordBatch] = []
+        async with admit():
+            for attempt in range(1, AGENT_WRITE_ATTEMPTS + 1):
+                try:
+                    record = writer.write_pull(
+                        meta, AGENT_SCHEMA, [batch] if rows else [], pulled_at=answered, stored=stored
+                    )
+                    break
+                except SuppressedMeanwhileError:
+                    # an id of the answer went on the erasure list while it was staged; nothing was
+                    # committed: write the answer (in memory) again under the grown list (root-cause round)
+                    if attempt == AGENT_WRITE_ATTEMPTS:
+                        raise
+        return AgentPull(record, stored[0] if stored else batch.slice(0, 0))
 
     async def pull_saved_reports_to_lake(
         self,
@@ -472,9 +510,11 @@ class Ga4Connector:
         """The scheduled pull of ``agent_reports``: every saved definition of the property put on the
         schedule, under the scheduled pulls' quota guard; a quota refusal stops before the next request."""
         return [
-            await self.pull_agent_report_to_lake(
-                client, writer, property_id, report, today, quota=quota or self.quota
-            )
+            (
+                await self.pull_agent_report_to_lake(
+                    client, writer, property_id, report, today, quota=quota or self.quota
+                )
+            ).record
             for report in reports
         ]
 

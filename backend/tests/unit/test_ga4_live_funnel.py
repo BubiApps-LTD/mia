@@ -7,16 +7,18 @@
   lists the four funnel metric headers twice while every row carries four values, types every metric
   ``TYPE_INTEGER`` and adds a ``funnelVisualization``. It is read as one block of metrics, one raw row per
   table row and metric; any other header/value mismatch is still refused.
-- **Bounded wait:** the warehouse publish after the pull (minutes on a large data folder) no longer holds
-  the call past ``publish_wait``: the call returns a ``publish_pending`` handle (pull, row count, the SQL
-  that reads it), the publish goes on, and the handle's SQL reads the answer once it is published. A second
-  call does not wait for the first call's publish.
+- **No publish wait (P15.18, was the bounded wait of P11.73/P14.24):** the warehouse publish after the
+  pull (minutes on a large data folder) never holds the call: the call answers from the rows its own pull
+  wrote, with provenance naming the lake pull, ``report.published`` false and ``report.read_sql``; the
+  publish goes on, and ``read_sql`` reads the same rows once it is published. A second call does not wait
+  for the first call's publish.
 """
 
 import asyncio
 import copy
 import threading
-from collections.abc import Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
+from contextlib import asynccontextmanager
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -32,8 +34,10 @@ from mia.connectors.ga4 import Ga4Connector
 from mia.connectors.ga4.custom import AGENT_STREAM, DefinitionError, funnel_answer_rows, parse_definition
 from mia.connectors.ga4.fake import DOCS_PROPERTY, FakeGa4Api, docs_credential, docs_key, docs_sample
 from mia.connectors.ga4.reports import QuotaGuard
+from mia.lake.suppression import add_suppression, erasure_lock, id_hash, pull_admission
 from mia.lake.writer import LakeWriter
-from mia.mcp.ga4_tool import TOOL, Ga4QueryService, PublishPendingError, refresh_warehouse
+from mia.mcp.budget import _json_cell
+from mia.mcp.ga4_tool import TOOL, Ga4QueryService, refresh_warehouse
 from mia.mcp.reader import Caller, ReadError, ReadService, generation_path
 from mia.mcp.server import build_server
 from mia.state import open_state, state_path
@@ -234,14 +238,83 @@ async def test_the_q06_funnel_comes_back_as_a_valid_answer(site: Site) -> None:
 
 
 PUBLISH_WAIT = 5.0
-"""The call budget of the slow-publish test. It covers both calls' GA4 pulls, which share one lock; a 0.5 s
-budget ran out before the second pull under full-suite load (P14.25 check), so the call refused instead of
-returning a handle. The publish is held on an Event, so the handle comes from the budget, never from
-timing."""
+"""The call budget of the held-publish tests. It covers both calls' GA4 pulls, which share one lock; a 0.5 s
+budget ran out before the second pull under full-suite load (P14.25 check), so the call refused. The publish
+is held on an Event, so the answer never depends on publish timing."""
+
+
+async def test_a_held_publish_still_answers_with_the_pulls_own_rows(site: Site) -> None:
+    # P15.18 regression: the call waited for the warehouse publish and, past its budget, returned a
+    # publish_pending error with no rows; the handle's read_sql then read 0 rows until the publish landed
+    release = threading.Event()
+    finished: list[int] = []
+    published = threading.Semaphore(0)
+
+    def held_publish(engine: Engine) -> int:
+        assert release.wait(120)
+        try:
+            n = refresh_warehouse(site.folder, engine)
+            finished.append(n)
+            return n
+        finally:
+            published.release()
+
+    service = site.service(held_publish, wait=PUBLISH_WAIT)
+    server = build_server(None, site.reader, None, service)
+    marker = auth_context_var.set(AuthenticatedUser(CALLER.access_token()))
+    try:
+        result = await server.call_tool(TOOL, {"project": PROJECT, "definition": LIVE_FUNNEL})
+    finally:
+        auth_context_var.reset(marker)
+    try:
+        assert not result.is_error, result.content  # type: ignore[union-attr]
+        data = result.structured_content  # type: ignore[union-attr]
+        assert data is not None
+        assert list(data)[:2] == ["provenance", "untrusted"]
+        [pull] = LakeWriter(site.folder / "lake").pulls("ga4", AGENT_STREAM)
+        provenance = data["provenance"]
+        assert pull.pull_id in provenance["answer"]
+        assert "not yet in a published warehouse generation" in provenance["answer"]
+        assert provenance["answer"] in provenance["summary"]
+        assert "hist.ga4_report_rows_versions" in [t["table"] for t in provenance["tables"]]
+        text = result.content[0].text  # type: ignore[union-attr]
+        assert text.startswith("provenance: ")
+        assert "not yet published: read it later with read_sql" in text
+        rows = rows_of(data)
+        assert len(rows) == data["total_rows"] == 12 * 4
+        total = [
+            r for r in rows if '"1. first_open"' in r["dimensions"] and "RESERVED_TOTAL" in r["dimensions"]
+        ]
+        assert {r["metric"]: r["value"] for r in total}["activeUsers"] == "40.000000000"
+        report = data["report"]
+        assert report["published"] is False
+        assert report["pull_id"] == pull.pull_id
+        assert f"pull_id = '{pull.pull_id}'" in report["read_sql"]
+        assert not finished  # the call answered while the publish was still held
+    finally:
+        release.set()
+    assert await asyncio.to_thread(published.acquire, True, 300)
+    assert finished
+    landed = site.reader.query(CALLER, PROJECT, report["read_sql"])
+    assert data["rows"] == [
+        [_json_cell(v) for v in r] for r in landed.rows
+    ]  # the lake page and the published hist rows are identical, in the same order
+
+
+async def test_a_property_bound_to_two_projects_is_refused_before_any_request(site: Site) -> None:
+    # P15.18: the warehouse assigns such a property's rows to no project (hist/core project_id NULL), so
+    # its published read is empty in project scope; the call's own page must not show more (U-09)
+    store = ProjectStore(site.engine)
+    store.create_project("Other", project_id="other")
+    store.bind("other", CONNECTION, "ga4_property", DOCS_PROPERTY)
+    with pytest.raises(ReadError, match="bound to 2 projects"):
+        await site.service().run(CALLER, PROJECT, definition=TOTALS)
+    assert not [u for u in site.api.seen if "analyticsdata" in u]
+    assert LakeWriter(site.folder / "lake").pulls("ga4", AGENT_STREAM) == []
 
 
 @pytest.mark.parametrize("pull_delay", [0.0, 0.3], ids=["fast-pulls", "pulls-under-load"])
-async def test_a_slow_publish_returns_a_handle_within_the_wait_and_the_answer_lands(
+async def test_a_slow_publish_answers_both_calls_at_once_and_the_answer_lands(
     site: Site, pull_delay: float
 ) -> None:
     release = threading.Event()
@@ -272,20 +345,17 @@ async def test_a_slow_publish_returns_a_handle_within_the_wait_and_the_answer_la
         elapsed = loop.time() - began
     finally:
         auth_context_var.reset(marker)
-    assert started
-    assert not finished  # both calls returned while every publish was still held
+    assert not finished  # both calls answered while every publish was still held
     assert elapsed < PUBLISH_WAIT + 10  # within the call budget, not after a publish
     handles = []
     for result in (first, second):
-        assert result.is_error  # type: ignore[union-attr]
+        assert not result.is_error  # type: ignore[union-attr]
         data = result.structured_content  # type: ignore[union-attr]
         assert data is not None
         assert list(data)[:2] == ["provenance", "untrusted"]
-        error = data["error"]
-        assert error["code"] == "publish_pending"
-        assert error["row_count"] > 0
-        assert "Do not run the definition again" in error["message"]
-        handles.append(error)
+        assert data["report"]["published"] is False
+        assert data["total_rows"] > 0
+        handles.append({**data["report"], "row_count": data["total_rows"]})
     pulls = {p.pull_id for p in LakeWriter(site.folder / "lake").pulls("ga4", AGENT_STREAM)}
     assert {h["pull_id"] for h in handles} == pulls
 
@@ -339,14 +409,11 @@ async def _two_calls_of_one_definition(
     monkeypatch.setattr(service, "_publish_after_pull", counted)
 
     async def call() -> Any:
-        try:
-            return await service.run(CALLER, PROJECT, definition=TOTALS)
-        except PublishPendingError as exc:
-            return exc
+        return await service.run(CALLER, PROJECT, definition=TOTALS)
 
     calls = [asyncio.ensure_future(call()), asyncio.ensure_future(call())]
     waiting = asyncio.ensure_future(both_pulled.wait())
-    # a call may return (a pending handle) before the other's pull is written; wait for both pulls, or
+    # a call may return (its own pull's page) before the other's pull is written; wait for both pulls, or
     # for both calls to end without them (then surface their outcomes)
     while not waiting.done() and not all(c.done() for c in calls):
         pending = {waiting, *(c for c in calls if not c.done())}
@@ -366,8 +433,9 @@ async def test_a_pending_handle_stays_readable_when_a_newer_pull_of_its_definiti
     # Review r1 regression: core.ga4_report_rows keeps only the newest pull of a definition and range, so the
     # older handle's read_sql gave zero rows after publication although both pulls were published
     published = threading.Semaphore(0)  # one permit per finished publish: the test syncs on it, not on time
-    results, pulls = await _two_calls_of_one_definition(site, 0.2, monkeypatch, published)
-    handles = [r.structured()["error"] for r in results]
+    results, pulls = await _two_calls_of_one_definition(site, PUBLISH_WAIT, monkeypatch, published)
+    handles = [{"pull_id": run.pull_id, "read_sql": run.read_sql, "row_count": page.structured["total_rows"]}
+               for page, run in results]  # fmt: skip
     assert sorted(h["pull_id"] for h in handles) == pulls
 
     def landed() -> bool:
@@ -387,9 +455,8 @@ async def test_a_pending_handle_stays_readable_when_a_newer_pull_of_its_definiti
 async def test_an_overtaken_call_still_reads_its_own_answer(
     site: Site, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # the second call's answer needs two warehouse rebuilds in a row (its publish queues behind the first),
-    # which took longer than a 60 s call budget once under full-suite load: the call then rightly returned a
-    # pending handle (P14.24). The call budget is tested elsewhere; here it only must not expire.
+    # each call answers from its own pull (P15.18), so the overtaken call never reads the newer pull's
+    # rows or an empty core; the call budget is tested elsewhere, here it only must not expire
     results, pulls = await _two_calls_of_one_definition(site, 600.0, monkeypatch)
     assert sorted(run.pull_id for _, run in results) == pulls
     first, second = (rows_of(page.structured) for page, _ in results)
@@ -464,8 +531,8 @@ async def test_the_call_returns_within_its_budget_including_the_pull(
 ) -> None:
     # P14.24 regression: the publish wait started only after the pull, so a call took pull + wait and a
     # client with the 60 s default timeout gave up before it got the handle. The GA4 request takes 20 s of a
-    # 30 s budget and the held publish the other 10 s, both on the loop clock: a call that gives the publish
-    # only what is left returns at once, one that waits a full budget after the pull blocks 20 s more.
+    # 30 s budget and the held publish the other 10 s, both on the loop clock. Since P15.18 the call never
+    # waits for the publish: it answers from its pull at once, unpublished.
     budget, pull, slack = 30.0, 20.0, 10.0
     loop = asyncio.get_running_loop()
     clock = LoopClock(loop, monkeypatch)
@@ -479,9 +546,11 @@ async def test_the_call_returns_within_its_budget_including_the_pull(
     service = site.service(never_publishes, wait=budget, transport=TimedGa4(site.api, clock, pull))
     began = loop.time()
     try:
-        with pytest.raises(PublishPendingError):
-            await service.run(CALLER, PROJECT, definition=TOTALS)
+        page, run = await service.run(CALLER, PROJECT, definition=TOTALS)
         elapsed = loop.time() - began
+        assert run is not None
+        assert run.published is False
+        assert page.rows_shown > 0
     finally:
         release.set()
     # the budget plus the host's real overhead (slack); a wait past the budget adds the 20 s the pull took
@@ -497,3 +566,231 @@ async def test_a_ga4_request_past_the_budget_is_refused_and_records_nothing(site
     assert loop.time() - began < 1.0
     assert len(LakeWriter(site.folder / "lake").pulls("ga4", AGENT_STREAM)) == 0
     assert Ga4ToolLedger(site.engine).spent(DOCS_PROPERTY, NOW).today == 0
+
+
+# --- P17 review R3-1: a running erasure and the call's budget ----------------------------------------------
+
+
+class OverlappingGa4:
+    """The fake GA4 whose Data API request takes ``seconds`` of the loop clock; ``overlap`` is set once it
+    ran ``after`` seconds (the erasure beside it ends then)."""
+
+    def __init__(self, api: FakeGa4Api, clock: LoopClock, seconds: float, after: float) -> None:
+        self.api, self.clock, self.seconds, self.after = api, clock, seconds, after
+        self.overlap = threading.Event()
+
+    async def __call__(self, request: Any) -> Any:
+        if "analyticsdata" in str(request.url):
+            self.clock.advance(self.after)
+            self.overlap.set()
+            self.clock.advance(self.seconds - self.after)
+            await asyncio.sleep(0.01)  # a real suspension: a call past its budget is cancelled here
+        return await self.api(request)
+
+
+def _erasure_beside(folder: Path, until: Callable[[], object]) -> tuple[threading.Thread, threading.Event]:
+    """``person_purge`` in a worker thread: holds the erasure lock until ``until`` returns."""
+    held = threading.Event()
+
+    def run() -> None:
+        with erasure_lock(folder):
+            held.set()
+            until()
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    return thread, held
+
+
+async def test_an_erasure_ending_during_the_ga4_request_keeps_the_report(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # the referee's scenario: the call starts with 20 s left on the erasure lock and a report that takes
+    # 25 s; the fetch overlaps the erasure, so the report is stored within the 40 s budget. A fetch that
+    # waited for the erasure first ended at 45 s and stored nothing.
+    budget, request, erasure_left = 40.0, 25.0, 20.0
+    clock = LoopClock(asyncio.get_running_loop(), monkeypatch)
+    ga4 = OverlappingGa4(site.api, clock, request, erasure_left)
+
+    def rest_of_the_erasure() -> None:
+        if not ga4.overlap.wait(2.0):  # the request did not run beside the erasure
+            clock.advance(erasure_left)  # so the erasure's 20 s pass before it starts
+
+    eraser, held = _erasure_beside(site.folder, rest_of_the_erasure)
+    assert await asyncio.to_thread(held.wait, 5)
+    try:
+        page, run = await site.service(wait=budget, transport=ga4).run(CALLER, PROJECT, definition=TOTALS)
+    finally:
+        await asyncio.to_thread(eraser.join, 10)
+    assert run is not None
+    assert page.rows_shown > 0
+    [pull] = LakeWriter(site.folder / "lake").pulls("ga4", AGENT_STREAM)
+    assert pull.status == "written"
+
+
+async def test_an_erasure_outlasting_the_budget_is_named_and_nothing_is_stored(site: Site) -> None:
+    # the report was fetched (its GA4 tokens are spent and recorded) but the erasure still holds the lake:
+    # the call says so instead of "GA4 did not answer", and writes no pull
+    release = threading.Event()
+    eraser, held = _erasure_beside(site.folder, lambda: release.wait(10))
+    assert await asyncio.to_thread(held.wait, 5)
+    try:
+        with pytest.raises(ReadError, match="personal data erasure is running"):
+            await site.service(wait=0.5).run(CALLER, PROJECT, definition=TOTALS)
+    finally:
+        release.set()
+        await asyncio.to_thread(eraser.join, 10)
+    assert LakeWriter(site.folder / "lake").pulls("ga4", AGENT_STREAM) == []
+    assert Ga4ToolLedger(site.engine).spent(DOCS_PROPERTY, NOW).today > 0
+
+
+class CountingGa4:
+    """The fake GA4 that counts its Data API requests; ``both`` is set once two of them ran."""
+
+    def __init__(self, api: FakeGa4Api) -> None:
+        self.api, self.requests = api, 0
+        self.both = threading.Event()
+
+    async def __call__(self, request: Any) -> Any:
+        if "analyticsdata" in str(request.url):
+            self.requests += 1
+            if self.requests >= 2:
+                self.both.set()
+        return await self.api(request)
+
+
+async def test_a_report_waiting_to_write_does_not_hold_the_next_ga4_request(site: Site) -> None:
+    # P17 review round 1 (P17F-r0-2): the first call has its answer and settled its quota but waits for a
+    # running erasure to write. A second call's GA4 request must run beside that wait, not after the
+    # erasure: only its own write waits. With the service-wide GA4 lock held through the first call's write
+    # wait, the second request ran only after the erasure ended.
+    ga4 = CountingGa4(site.api)
+    seen_during_erasure = threading.Event()
+
+    def until_both_requests_ran() -> None:
+        if ga4.both.wait(5.0):
+            seen_during_erasure.set()
+
+    eraser, held = _erasure_beside(site.folder, until_both_requests_ran)
+    assert await asyncio.to_thread(held.wait, 5)
+    service = site.service(wait=30.0, transport=ga4)
+    try:
+        other = {**TOTALS, "dimensions": ["country"]}
+        results = await asyncio.gather(
+            service.run(CALLER, PROJECT, definition=TOTALS), service.run(CALLER, PROJECT, definition=other)
+        )
+    finally:
+        await asyncio.to_thread(eraser.join, 10)
+    assert seen_during_erasure.is_set()
+    assert all(run is not None for _, run in results)
+    assert len(LakeWriter(site.folder / "lake").pulls("ga4", AGENT_STREAM)) == 2
+
+
+# --- P17 review round 2: the answer is what the lake stored, and the newest GA4 answer stays current --------
+
+ERASED = "person-erased"
+"""A person's id as a configured GA4 custom dimension reports it (invented)."""
+KEPT = "person-kept"
+BY_USER = {**TOTALS, "dimensions": ["customEvent:user_id"]}
+
+
+class AnsweredGa4:
+    """The fake GA4 that sets ``answered`` once it answered a Data API request."""
+
+    def __init__(self, api: FakeGa4Api) -> None:
+        self.api = api
+        self.answered = threading.Event()
+
+    async def __call__(self, request: Any) -> Any:
+        response = await self.api(request)
+        if "analyticsdata" in str(request.url):
+            self.answered.set()
+        return response
+
+
+async def test_a_row_the_lake_dropped_for_an_erasure_is_not_in_the_answer(site: Site) -> None:
+    # P17F-r1-P17-02: GA4 answers a report by a custom user-id dimension while the person is being erased;
+    # the write reads the erasure's list and drops the person's row, so the page (and the result sql_page
+    # pages through) must hold exactly the stored rows. It held the call's in-memory batch, the person
+    # included, also when the stored pull had no row of them.
+    site.api.properties[0].rows += [  # type: ignore[index]
+        {"dims": {"customEvent:user_id": ERASED}, "metrics": {"activeUsers": "3"}},
+        {"dims": {"customEvent:user_id": KEPT}, "metrics": {"activeUsers": "4"}},
+    ]
+    ga4 = AnsweredGa4(site.api)
+
+    def erase_once_ga4_answered() -> None:
+        ga4.answered.wait(5.0)
+        add_suppression(site.folder, {id_hash(ERASED)}, held=True)  # the erasure's step: the list
+
+    eraser, held = _erasure_beside(site.folder, erase_once_ga4_answered)
+    assert await asyncio.to_thread(held.wait, 5)
+    try:
+        page, run = await site.service(wait=30.0, transport=ga4).run(CALLER, PROJECT, definition=BY_USER)
+    finally:
+        await asyncio.to_thread(eraser.join, 10)
+    assert run is not None
+    assert ga4.answered.is_set()
+    [pull] = LakeWriter(site.folder / "lake").pulls("ga4", AGENT_STREAM)
+    assert pull.rows == 1
+    rows = rows_of(page.structured)
+    assert [r["dimensions"] for r in rows] == ['{"customEvent:user_id":"person-kept"}']
+    assert page.structured["total_rows"] == pull.rows
+    assert ERASED not in page.text
+
+
+class NewerSecondGa4:
+    """The fake GA4 whose second Data API answer is newer: GA4 revised the platform row in between."""
+
+    def __init__(self, api: FakeGa4Api) -> None:
+        self.api, self.requests = api, 0
+
+    async def __call__(self, request: Any) -> Any:
+        if "analyticsdata" in str(request.url):
+            self.requests += 1
+            if self.requests == 2:
+                for row in self.api.properties[0].rows:  # type: ignore[index]
+                    if set(row["dims"]) == {"platform"}:
+                        row["metrics"] = {"activeUsers": "999"}
+            await asyncio.sleep(0.01)  # the two answers are apart in time
+        return await self.api(request)
+
+
+async def test_an_older_answer_written_last_does_not_replace_the_newer_one(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # P17F-r1-P17-03: two calls of one definition and range. The first has GA4's older answer and still
+    # waits for its lake admission (an erasure ran) when the second, answered later, writes; the first then
+    # writes last. core.ga4_report_rows must keep the newer answer: a pull ranks by when GA4 answered it,
+    # not by when its write got in. It ranked by the write, so the older answer became current.
+    entered: list[int] = []
+    second_wrote = asyncio.Event()
+
+    @asynccontextmanager
+    async def ordered(data_dir: Path) -> AsyncIterator[None]:
+        n = len(entered)
+        entered.append(n)
+        if n == 0:
+            await second_wrote.wait()  # still polling for admission while the second call writes
+        async with pull_admission(data_dir):
+            yield
+        if n == 1:
+            second_wrote.set()
+
+    monkeypatch.setattr("mia.mcp.ga4_tool.pull_admission", ordered)
+    service = site.service(wait=60.0, transport=NewerSecondGa4(site.api))
+    results = await asyncio.gather(
+        service.run(CALLER, PROJECT, definition=TOTALS), service.run(CALLER, PROJECT, definition=TOTALS)
+    )
+    await service.published()
+    by_value = {rows_of(page.structured)[0]["value"]: run for page, run in results}
+    assert set(by_value) == {"130.000000000", "999.000000000"}
+    newer = by_value["999.000000000"]
+    assert newer is not None
+    assert len(LakeWriter(site.folder / "lake").pulls("ga4", AGENT_STREAM)) == 2
+    current_sql = (
+        "SELECT pull_id, value FROM core.ga4_report_rows "  # noqa: S608 - the id comes from MIA
+        f"WHERE report_def_id = '{newer.report_def_id}'"
+    )
+    current = site.reader.query(CALLER, PROJECT, current_sql)
+    assert [(str(p), str(v)) for p, v in current.rows] == [(newer.pull_id, "999.000000000")]

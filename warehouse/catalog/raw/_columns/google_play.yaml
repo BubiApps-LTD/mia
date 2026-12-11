@@ -3,7 +3,7 @@
 # (their cells are in fields_json, documented per view in raw/google_play__<stream>.yaml), vitals, reviews,
 # voided purchases and the price and release snapshots.
 columns:
-  package_name: {description: "The Android package (app) the row belongs to: for a report-bucket line from the per-app file name, else from the line's own package cell; NULL for a line that names no app (e.g. an earnings fee line)."}
+  package_name: {description: "The Android package (app) the row belongs to: for a report-bucket line from the per-app file name; for the account-wide sales, earnings and subscriptions files the line's own package cell, in every current row (files read before P14.01 are read once more); NULL only for a line that names no app (e.g. an earnings fee line) and in superseded pulls."}
   absolute_discount: {description: "The offer phase's absolute discount in currency, when the phase is priced that way.", unit: currency, additivity: not_additive}
   aggregation_period: {description: "The vitals aggregation period (DAILY)."}
   android_os_version: {description: "The reviewer device's Android API level."}

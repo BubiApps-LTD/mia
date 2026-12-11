@@ -95,10 +95,10 @@ async def test_an_unsaved_agent_report_leaves_the_warehouse_with_its_project(
         },
         today=NOW.date(),
     )
-    record = await connector.pull_agent_report_to_lake(
+    record = (await connector.pull_agent_report_to_lake(
         make_client(connector.egress_domains, api), LakeWriter(lake), DOCS_PROPERTY, report, NOW.date(),
         quota=QuotaGuard(),
-    )  # fmt: skip
+    )).record  # fmt: skip
     assert record.account_id == part_account(DOCS_PROPERTY, report.report_def_id)
     sql = "SELECT count(*) FROM core.ga4_report_rows"
     with _build(engine, data_dir) as conn:

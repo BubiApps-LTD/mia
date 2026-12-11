@@ -21,8 +21,9 @@ from typing import Any, Final, Protocol
 
 import anyio
 
-from mia.actions.approval import ApprovalError, ApprovalService, Outcome
+from mia.actions.approval import ApprovalError, ApprovalService
 from mia.actions.dispatch import DispatchRequest
+from mia.actions.manual import Outcome
 from mia.actions.proposals import ActionInput, ProposalError, ProposalService, Proposer
 from mia.actions.spec import Change, WriteSpec
 from mia.connectors.base.live import EntityNotFoundError, LiveEntity

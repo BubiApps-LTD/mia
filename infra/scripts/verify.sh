@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# K1 (task) and K2 (batch). Output: a summary plus the tail of failed steps only.
+# K1 (task) and K2 (batch). Output: the tail of failed steps' logs, then one summary line per step in step order.
 # Components that do not exist yet are skipped with a SKIP line; later phases add their steps here
 # (backend: ruff/mypy/pytest, panel: eslint/tsc/vitest, product gates) — see docs/development/verification.md.
+# K2 runs its steps one by one. K1 queues them and runs them in parallel lanes (owner decision 2026-12-11):
+# steps that share state (the docker daemon, panel/node_modules and builds) share a lane and run in step order,
+# every other step is a lane of its own; at most VERIFY_JOBS lanes run at once (default nproc/2, 2 to 6).
+# Bash 3.2 (macOS's system Bash) runs it: no associative arrays, no `wait -n` (gates:test checks both).
 set -uo pipefail
 cd "$(dirname "$0")/../.."
 mode=${1:-task}
@@ -27,12 +31,87 @@ run() {
 }
 skip() { summary+=("SKIP $1"); }
 
+# K1 lanes. `run` and `skip` queue the step instead; run_queue runs the lanes and collects the results in step order.
+q_name=(); q_cmd=(); q_lane=()
+lane_of() {
+  case $1 in
+    lang:check|spdx:check|docs:check|blueprint:check|invariants:check|metrics:guard|catalog:check|instructions:lint|\
+    deprecations:check|container:check) echo static ;;  # cheap read-only checks: one lane
+    secrets:test|image:size) echo docker ;;            # gitleaks may run as a container; image:size builds one
+    "panel "*|deps:check) echo panel ;;                # panel/node_modules (installed first) and panel/dist
+    *) echo "${1//[^a-zA-Z0-9]/_}" ;;
+  esac
+}
+# Rough seconds per step (K1 runs, 2026-12): the longest lanes start first so they do not end the run alone.
+cost_of() {
+  case $1 in
+    pytest*) echo 90 ;; warehouse:rebuild) echo 78 ;; mypy) echo 60 ;; "panel lint") echo 45 ;;
+    eval_agent_pack|mcp:conformance) echo 40 ;; oauth:test) echo 35 ;; scn_*|writes:guard|site:check) echo 30 ;;
+    isolation:test) echo 24 ;; panel:security|"panel "*) echo 19 ;; *) echo 5 ;;
+  esac
+}
+queue() {  # queue LANE NAME [CMD...]; no command = a SKIP line
+  q_lane+=("$1"); q_name+=("$2"); shift 2
+  if [ $# -gt 0 ]; then q_cmd+=("$(printf '%q ' "$@")"); else q_cmd+=(""); fi
+}
+run_lane() {
+  local lane=$1 i t0 log
+  for i in "${!q_name[@]}"; do
+    [ "${q_lane[$i]}" = "$lane" ] && [ -n "${q_cmd[$i]}" ] || continue
+    t0=$SECONDS log="$logdir/$i.log"
+    if eval "${q_cmd[$i]}" >"$log" 2>&1; then echo "PASS ${q_name[$i]} ($((SECONDS - t0))s)" >"$logdir/$i.res"
+    else echo "FAIL ${q_name[$i]} ($((SECONDS - t0))s)" >"$logdir/$i.res"; fi
+  done
+}
+run_queue() {  # bash 3.2 (macOS): no associative arrays and no `wait -n`, so lanes are indexed and polled
+  local jobs=${VERIFY_JOBS:-} cpus i k lane c running started=0 res
+  local lanes=() costs=() order=() pids=()
+  cpus=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
+  [[ $jobs =~ ^[1-9][0-9]*$ ]] || jobs=$(( cpus / 2 > 2 ? cpus / 2 : 2 ))
+  [ "$jobs" -le 6 ] || jobs=6
+  for i in "${!q_name[@]}"; do
+    [ -n "${q_cmd[$i]}" ] || continue
+    k=0
+    while [ "$k" -lt "${#lanes[@]}" ] && [ "${lanes[$k]}" != "${q_lane[$i]}" ]; do k=$((k + 1)); done
+    [ "$k" -lt "${#lanes[@]}" ] || { lanes[$k]=${q_lane[$i]}; costs[$k]=0; }
+    costs[$k]=$(( costs[k] + $(cost_of "${q_name[$i]}") ))
+  done
+  [ "${#lanes[@]}" -eq 0 ] || order=($(for k in "${!lanes[@]}"; do echo "${costs[$k]} ${lanes[$k]}"; done \
+    | sort -k1,1nr -k2,2 | cut -d' ' -f2))
+  for lane in ${order[@]+"${order[@]}"}; do
+    while :; do  # a free slot: fewer lanes running than VERIFY_JOBS
+      running=0
+      for c in ${pids[@]+"${!pids[@]}"}; do
+        # a lane runs until it writes its end marker; one whose shell died without it (killed) ended too
+        [ -e "$logdir/lane-$c.end" ] || ! kill -0 "${pids[$c]}" 2>/dev/null || running=$((running + 1))
+      done
+      [ "$running" -ge "$jobs" ] || break
+      sleep 0.1
+    done
+    started=$((started + 1))
+    c=$started
+    { run_lane "$lane"; : >"$logdir/lane-$c.end"; } &
+    pids[$c]=$!
+  done
+  wait
+  for i in "${!q_name[@]}"; do
+    if [ -z "${q_cmd[$i]}" ]; then summary+=("SKIP ${q_name[$i]}"); continue; fi
+    res=$(cat "$logdir/$i.res" 2>/dev/null) || res="FAIL ${q_name[$i]} (did not finish)"
+    summary+=("$res")
+    if [[ $res == FAIL* ]]; then
+      fail=1
+      echo "── ${q_name[$i]} (last 40 lines) ──"
+      tail -40 "$logdir/$i.log" 2>/dev/null
+    fi
+  done
+}
+
 # pnpm comes from PATH, else from corepack with the version pinned in panel/package.json.
 if command -v pnpm >/dev/null 2>&1; then PNPM="pnpm"; else PNPM="corepack pnpm"; fi
 export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
-panel_install() {
-  [ ! -f panel/package.json ] || [ -d panel/node_modules ] \
-    || run "panel install" bash -c "cd panel && $PNPM install --frozen-lockfile"
+panel_install() {  # once per run: K1 queues it before any install has run
+  [ ! -f panel/package.json ] || [ -d panel/node_modules ] || [ -n "${panel_queued:-}" ] \
+    || { panel_queued=1; run "panel install" bash -c "cd panel && $PNPM install --frozen-lockfile"; }
 }
 panel_steps() {
   panel_install
@@ -44,6 +123,11 @@ panel_steps() {
 
 case "$mode" in
   task)
+    run() { local name=$1; shift; queue "$(lane_of "$name")" "$name" "$@"; }
+    skip() { queue "$(lane_of "$1")" "$1"; }
+    # The pytest steps run as separate processes side by side, as K2's xdist workers do: drop the hypothesis
+    # deadline there too (backend/tests/conftest.py).
+    export MIA_PYTEST_PARALLEL=1
     changed=$( { git diff --name-only HEAD; git ls-files --others --exclude-standard; } | sort -u)
     run "lang:check" $G lang:check $changed
     run "spdx:check" $G spdx:check $changed
@@ -88,13 +172,14 @@ case "$mode" in
       echo "$changed" | grep -qE "^backend/(mia/mcp/|$R|tests/gates/test_mcp_budget)" && run "mcp:budget" $G mcp:budget
       echo "$changed" | grep -qE "^backend/(mia/(mcp|app|state/projects)|tests/gates/test_mcp_conformance)" \
         && run "mcp:conformance" $G mcp:conformance
+      echo "$changed" | grep -qE "^backend/(mia/(mcp|panel_api|app|cli|state/setup)|tests/gates/test_mcp_parity)|^docs/mcp/(panel-parity|tools|tool-schemas)\.md|^docs/panel/panel\.md|^panel/openapi\.json|^TODO\.md" \
+        && run "mcp:parity" $G mcp:parity
       echo "$changed" | grep -qE "^backend/(mia/(mcp|actions)/|$R|tests/gates/test_isolation)" \
         && run "isolation:test" $G isolation:test
       echo "$changed" | grep -qE "^backend/(mia/(repos|mcp/repo_tools)|tests/gates/test_repo\.py)" && run "repo:test" $G repo:test
       echo "$changed" | grep -qE "^backend/(mia/(panel_api/|app|state/schema)|tests/gates/test_panel_security)" \
         && run "panel:security" $G panel:security
-      echo "$changed" | grep -qE "^backend/(mia/(mcp|warehouse|lake|demo)/|mia/app|tests/perf/)" \
-        && run "perf:bench" $G perf:bench
+      # perf:bench runs in K2 only (owner decision 2026-12-11): its timings need a quiet machine and ~2 minutes.
       echo "$changed" | grep -qE "^backend/(mia/connectors/|$R|tests/gates/test_connector_contract)" \
         && run "connector:contract" $G connector:contract
       echo "$changed" | grep -qE "^(warehouse/|backend/(mia/warehouse/|$R|tests/gates/test_warehouse_rebuild))" \
@@ -120,6 +205,7 @@ case "$mode" in
       if [ -f backend/pyproject.toml ]; then run "pytest $*" bash -c "cd backend && uv run pytest -q ${*#backend/}"
       else skip "pytest $* (backend/ not present yet)"; fi
     fi
+    run_queue
     ;;
   batch)
     run "docs:check" $G docs:check
@@ -143,7 +229,7 @@ case "$mode" in
       run "egress:test" $G egress:test
       run "ssrf:test" $G ssrf:test
       run "oauth:test" $G oauth:test
-      for g in replacement:test erasure:test writes:recovery mcp:budget mcp:conformance isolation:test connector:contract \
+      for g in replacement:test erasure:test writes:recovery mcp:budget mcp:conformance mcp:parity isolation:test connector:contract \
         warehouse:rebuild migrations:test panel:security repo:test; do run "$g" $G "$g"; done
       # One worker per core (P0.18): the serial suite took ~17 min; perf:bench timings run alone afterwards.
       run "pytest" bash -c "cd backend && uv run pytest -q -n \"${MIA_PYTEST_WORKERS:-auto}\" --dist loadfile --ignore=tests/perf"

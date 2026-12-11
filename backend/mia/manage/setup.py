@@ -1,0 +1,349 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+"""The setup wizard's shared steps (P2.03, moved P16.13): the panel's ``/api/setup`` and MCP's ``setup_*``.
+
+- ``setup_state`` is what ``GET /api/setup`` returns: the master key backup (its ``key_id`` and dates, never
+  the key material), the mode, the demo load, the first project and the completion.
+- ``choose_mode``, ``create_first_project`` and ``complete_setup`` are the wizard steps that carry no secret.
+  They check the panel's preconditions and raise ``SetupError`` with the panel's status code and reason, so
+  ``mia.panel_api.setup`` answers HTTP and ``mia.mcp.setup_tools`` a tool error with the same words.
+- ``DemoLoader`` runs the demo load (``mia demo`` + ``mia rebuild-warehouse``) on a background thread of this
+  process, the writer (T-01); its outcome is kept in ``setup.demo``.
+- ``admin_auth`` is the agent-relevant part of ``GET /api/auth/status``: whether the admin password is set
+  and whether TOTP is on (never a hash or a secret).
+- ``finish_checklist`` is the panel's "Finish setting up" list (``panel/src/projects/overview-state.ts``,
+  ``setupChecklist``) computed from the same state on the server.
+"""
+
+import logging
+import threading
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Final, Literal
+
+from pydantic import BaseModel, ConfigDict
+from sqlalchemy import Engine, select
+
+from mia.datadir import WAREHOUSE_FILE
+from mia.demo.generator import write_demo
+from mia.lake.compaction import release_replaced
+from mia.mcp.tokens import TokenStore
+from mia.state.action_log import applied_changes
+from mia.state.generations import GenerationStore
+from mia.state.live_reads import live_reads
+from mia.state.projects import ProjectModelError, ProjectStore
+from mia.state.records import SqliteRecordStore, credential_record_id
+from mia.state.schema import panel_admin
+from mia.state.setup import (
+    mark_completed,
+    master_key_backup,
+    set_demo_status,
+    set_mode,
+    set_project,
+    setup_progress,
+)
+from mia.vault import MasterKey
+from mia.warehouse.catalog import catalog_dir, load_catalog
+from mia.warehouse.generations import publish_warehouse
+from mia.warehouse.graph import load_models, models_dir
+from mia.warehouse.raw import lake_files_in_use, rebuild_warehouse
+
+__all__ = [
+    "AdminAuth",
+    "ChecklistItem",
+    "DemoLoader",
+    "DemoState",
+    "MasterKeyState",
+    "SetupError",
+    "SetupState",
+    "admin_auth",
+    "choose_mode",
+    "complete_setup",
+    "create_first_project",
+    "finish_checklist",
+    "load_demo",
+    "setup_state",
+]
+
+log = logging.getLogger("mia.panel.setup")
+
+INTERRUPTED: Final = "the demo load was interrupted (the service restarted); start it again"
+NAME_MAX: Final = 200
+ALIASES_MAX: Final = 50
+
+
+class SetupError(Exception):
+    """A wizard step refused: ``status`` is the panel's HTTP status, the message the panel's reason."""
+
+    def __init__(self, status: int, message: str) -> None:
+        super().__init__(message)
+        self.status = status
+        self.message = message
+
+
+# --- the demo load ---------------------------------------------------------------------------------------
+
+
+def load_demo(folder: Path, engine: Engine) -> int:
+    """``mia demo`` + ``mia rebuild-warehouse`` in this (the writer) process; returns the generation.
+
+    Idempotent: pulls already in the lake and projects already registered are kept.
+    """
+    store = ProjectStore(engine)
+    write_demo(folder, store)
+    result = rebuild_warehouse(
+        folder / "lake",
+        folder / WAREHOUSE_FILE,
+        load_models(models_dir()),
+        load_catalog(catalog_dir()),
+        store.snapshot(),
+        actions=applied_changes(engine),
+        live_reads=live_reads(engine),
+    )
+    generation = publish_warehouse(result.path, folder, GenerationStore(engine))
+    in_use = lake_files_in_use(folder)
+    if in_use is not None:
+        release_replaced(folder / "lake", in_use)
+    return generation.n
+
+
+class DemoLoader:
+    """Runs one demo load at a time on a background thread; the outcome is kept in ``setup.demo``.
+
+    ``warm`` runs after a successful load and before "done" (P11 review r1): the first panel read of the new
+    generation starts the query worker and loads the generation's metadata, seconds on a loaded host, so the
+    loader pays that here and Projects answers at once after the wizard. A failed warm-up is only logged.
+    """
+
+    def __init__(
+        self,
+        folder: Path,
+        load: Callable[[Path, Engine], object] = load_demo,
+        warm: Callable[[], object] | None = None,
+    ) -> None:
+        self._folder = folder
+        self._load = load
+        self._warm = warm
+        self._lock = threading.Lock()
+        self._thread: threading.Thread | None = None
+
+    def running(self) -> bool:
+        with self._lock:
+            return self._thread is not None and self._thread.is_alive()
+
+    def start(self, engine: Engine) -> bool:
+        """Start a load unless one is running; ``False`` when one already was."""
+        with self._lock:
+            if self._thread is not None and self._thread.is_alive():
+                return False
+            set_demo_status(engine, "running")
+            self._thread = threading.Thread(
+                target=self._run, args=(engine,), name="mia-demo-load", daemon=True
+            )
+            self._thread.start()
+            return True
+
+    def _run(self, engine: Engine) -> None:
+        try:
+            self._load(self._folder, engine)
+        except Exception as exc:  # the owner sees why and can start it again
+            log.exception("demo load failed")
+            set_demo_status(engine, "failed", f"{type(exc).__name__}: {exc}")
+        else:
+            if self._warm is not None:
+                try:
+                    self._warm()
+                except Exception:  # the data is published; the panel's own read retries the warm-up
+                    log.exception("warming the panel reads after the demo load failed")
+            set_demo_status(engine, "done")
+
+    def join(self, timeout: float | None = None) -> None:
+        with self._lock:
+            thread = self._thread
+        if thread is not None:
+            thread.join(timeout)
+
+
+# --- the state -------------------------------------------------------------------------------------------
+
+
+class _Body(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class MasterKeyState(_Body):
+    key_id: str
+    generated: bool
+    """MIA generated the key on first start (the owner did not supply it)."""
+    downloadable: bool
+    """The download is open: not confirmed and the wizard not complete."""
+    served_at: str | None
+    """When the key file was first served; a download after it needs re-authentication."""
+    downloaded_at: str | None
+    """When the owner confirmed the backup; the download is closed from then on."""
+
+
+class DemoState(_Body):
+    status: Literal["idle", "running", "done", "failed"]
+    error: str | None
+
+
+class SetupState(_Body):
+    master_key: MasterKeyState
+    mode: Literal["demo", "connect"] | None
+    demo: DemoState
+    project_id: str | None
+    completed: bool
+    completed_at: str | None
+
+
+def setup_state(engine: Engine, key: MasterKey, loader: DemoLoader) -> SetupState:
+    """Where the wizard stands; a ``running`` demo load without a live loader thread was interrupted."""
+    backup = master_key_backup(engine, key.key_id)
+    progress = setup_progress(engine)
+    demo_status = progress.demo_status or "idle"
+    demo_error = progress.demo_error
+    if demo_status == "running" and not loader.running():
+        demo_status, demo_error = "failed", INTERRUPTED
+    return SetupState(
+        master_key=MasterKeyState(
+            key_id=key.key_id,
+            generated=backup.generated,
+            downloadable=backup.downloadable,
+            served_at=backup.served_at,
+            downloaded_at=backup.downloaded_at,
+        ),
+        mode=progress.mode,  # type: ignore[arg-type]  # setup_progress admits only MODES
+        demo=DemoState(status=demo_status, error=demo_error),  # type: ignore[arg-type]
+        project_id=progress.project_id,
+        completed=progress.completed_at is not None,
+        completed_at=progress.completed_at,
+    )
+
+
+def _require_open(state: SetupState) -> None:
+    if state.completed:
+        raise SetupError(409, "the setup wizard is already complete")
+
+
+# --- the steps without a secret --------------------------------------------------------------------------
+
+
+def choose_mode(engine: Engine, key: MasterKey, loader: DemoLoader, mode: str) -> SetupState:
+    """Demo data or the owner's own apps; "demo" starts the demo load in the writer (P13.22, T-01).
+
+    The choice can change until the demo data starts loading.
+    """
+    if mode not in ("demo", "connect"):
+        raise SetupError(422, "mode must be demo or connect")
+    state = setup_state(engine, key, loader)
+    _require_open(state)
+    if state.mode is not None and state.mode != mode and state.demo.status in {"running", "done"}:
+        raise SetupError(409, f"setup already continues in {state.mode} mode")
+    set_mode(engine, mode)
+    if mode == "demo" and state.demo.status not in {"running", "done"}:
+        loader.start(engine)
+    return setup_state(engine, key, loader)
+
+
+def create_first_project(
+    engine: Engine, key: MasterKey, loader: DemoLoader, name: str, aliases: list[str]
+) -> SetupState:
+    """The first project (name and aliases) of the "connect" path; demo mode creates none (P13.22)."""
+    if not name or len(name) > NAME_MAX:
+        raise SetupError(422, f"name must be 1 to {NAME_MAX} characters")
+    if len(aliases) > ALIASES_MAX:
+        raise SetupError(422, f"at most {ALIASES_MAX} aliases")
+    state = setup_state(engine, key, loader)
+    _require_open(state)
+    if state.project_id is not None:
+        raise SetupError(409, "the first project already exists")
+    if state.mode == "demo":
+        raise SetupError(409, "demo mode brings its own projects")
+    try:
+        project_id = ProjectStore(engine).create_project(name, aliases=aliases)
+    except ProjectModelError as exc:
+        raise SetupError(422, str(exc)) from None
+    set_project(engine, project_id)
+    return setup_state(engine, key, loader)
+
+
+def complete_setup(engine: Engine, key: MasterKey, loader: DemoLoader) -> SetupState:
+    """Finish the wizard; needs the demo data loaded or the first project created."""
+    state = setup_state(engine, key, loader)
+    if state.completed:
+        return state
+    if state.mode == "demo" and state.demo.status != "done":
+        raise SetupError(409, "the demo data is not loaded yet")
+    if state.mode == "connect" and state.project_id is None:
+        raise SetupError(409, "create the first project first")
+    if state.mode is None:
+        raise SetupError(409, "choose demo data or a source first")
+    mark_completed(engine)
+    return setup_state(engine, key, loader)
+
+
+# --- the admin and the checklist -------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class AdminAuth:
+    password_set: bool
+    totp_enabled: bool
+
+
+def admin_auth(engine: Engine) -> AdminAuth:
+    """Whether the admin password is set and TOTP is on (``GET /api/auth/status``); never the hash."""
+    with engine.connect() as conn:
+        totp = conn.execute(
+            select(panel_admin.c.totp_enabled).where(panel_admin.c.admin_id == 1)
+        ).scalar_one_or_none()
+    return AdminAuth(password_set=totp is not None, totp_enabled=bool(totp))
+
+
+ChecklistId = Literal["wizard", "key", "project", "app", "source", "agent"]
+
+
+@dataclass(frozen=True)
+class ChecklistItem:
+    id: ChecklistId
+    label: str
+    done: bool
+    project_id: str | None = None
+    """The first project the fix applies to (no app, or no source), like the panel's fix link."""
+
+
+def finish_checklist(engine: Engine, state: SetupState) -> list[ChecklistItem]:
+    """The panel's "Finish setting up" list from the same rule (``setupChecklist``).
+
+    A project's source counts when a connection it owns or has a part bound from has a saved credential or
+    is a demo connection (``active`` with no credential, P13.27); an agent counts with an active token.
+    """
+    snapshot = ProjectStore(engine).snapshot()
+    records = SqliteRecordStore(engine)
+    connected = {
+        c.connection_id: c
+        for c in snapshot.connections
+        if records.load(credential_record_id(c.connection_id)) is not None or c.status == "active"
+    }
+
+    def has_source(project_id: str) -> bool:
+        bound = {b.connection_id for b in snapshot.bindings if b.project_id == project_id}
+        return any(c.owner_project_id == project_id or cid in bound for cid, c in connected.items())
+
+    projects = [p.project_id for p in snapshot.projects]
+    with_app = {a.project_id for a in snapshot.apps}
+    first = projects[0] if projects else None
+    without_app = next((p for p in projects if p not in with_app), first)
+    without_source = next((p for p in projects if not has_source(p)), first)
+    key = state.master_key
+    items = [] if state.completed else [ChecklistItem("wizard", "Setup wizard", False)]
+    return [
+        *items,
+        ChecklistItem("key", "Back up encryption key", not key.generated or key.downloaded_at is not None),
+        ChecklistItem("project", "Create project", bool(projects)),
+        ChecklistItem("app", "Add app", bool(with_app & set(projects)), without_app),
+        ChecklistItem("source", "Connect a source", any(has_source(p) for p in projects), without_source),
+        ChecklistItem("agent", "Connect your agent", any(t.active for t in TokenStore(engine).list())),
+    ]

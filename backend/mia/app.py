@@ -11,7 +11,7 @@ import secrets
 import threading
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Final
 
@@ -33,27 +33,55 @@ from mia.connectors.base.live import LiveEntity
 from mia.connectors.base.spec import ConnectorSpec
 from mia.connectors.pulls import ConnectionPulls, named_lake_accounts, shipped_connectors
 from mia.connectors.registry import connector_by_id
-from mia.connectors.stale_auth import recheck_stale_auth_errors
+from mia.connectors.stale_auth import AuthRecovery, RecheckBackoff, recheck_auth_errors_loop
 from mia.datadir import ensure_layout, service_lock
+from mia.lake.erasure import erase_pending_in_service
 from mia.lake.maintenance import close_windows, maintenance_handler
+from mia.manage.confirm import CONFIRMED_OPERATIONS
+from mia.manage.connections import card_connectors
+from mia.manage.ops import (
+    COMPACT_VERSIONS,
+    PERSON_PURGE,
+    BackupJobs,
+    MaintenanceJobs,
+    compact_versions_operation,
+    person_purge_operation,
+)
+from mia.manage.projects import refresh_after_delete
+from mia.manage.publish import published_of
+from mia.manage.setup import DemoLoader
 from mia.mcp.action_tools import ActionToolService
+from mia.mcp.admin_tools import (
+    AuditToolService,
+    OAuthToolService,
+    OpsToolService,
+    SettingsToolService,
+    TokenToolService,
+)
 from mia.mcp.audit import AuditLog
+from mia.mcp.connection_tools import ConnectionToolService
 from mia.mcp.ga4_tool import REFRESH_LOCK, Ga4QueryService, refresh_warehouse
+from mia.mcp.human_tools import HumanStepService
+from mia.mcp.project_tools import ProjectToolService
 from mia.mcp.reader import ReadService, generation_path
 from mia.mcp.repo_tools import RepoToolService
 from mia.mcp.server import MCP_PATH, apply_public_url, build_server, mount_app
+from mia.mcp.setup_tools import SetupToolService
+from mia.mcp.source_tools import SourceToolService
 from mia.mcp.sync_tool import SyncRequestService
 from mia.mcp.tokens import StateTokenVerifier
+from mia.mcp.unassigned_tools import UnassignedToolService
 from mia.oauth.registry import client_lookup
 from mia.oauth.server import OAuthTokenVerifier, protect_mcp
 from mia.oauth.server import router as oauth_router
 from mia.panel_api import router as panel_router
 from mia.panel_api import validation_error
+from mia.panel_api.confirm_page import shell_router as confirm_shell_router
+from mia.panel_api.connect_page import shell_router as connect_shell_router
 from mia.panel_api.logs import LogBuffer, configure_logging
 from mia.panel_api.proxy import parse_trusted_proxies, trust_proxies
 from mia.panel_api.proxy import trusted_proxies as configured_trusted_proxies
 from mia.panel_api.security import LoginRateLimiter, PanelAuth
-from mia.panel_api.setup import DemoLoader
 from mia.panel_api.spa import mount_spa
 from mia.panel_api.spa import panel_dir as configured_panel_dir
 from mia.repos import REPO_BUCKET, RepoSync
@@ -175,6 +203,10 @@ def create_app(
     login_limiter = LoginRateLimiter()
     log_buffer = LogBuffer()
     reader = ReadService(lambda: app_state.get("engine"), worker)
+    # P16.05: the writer's credential recovery memory (re-test backoff, test log, 401 strikes), which the
+    # panel's Test and connection_test record into and sync_status reads (one process, ADR-0004)
+    recovery = AuthRecovery()
+    reader.configure_recovery(lambda: recovery)
     # P11 review r1: the demo load starts the query worker and caches the new generation's metadata
     # before it says "done", so the panel's first reads after the wizard do not wait on either
     demo_loader = DemoLoader(folder, warm=reader.generation_meta)
@@ -211,6 +243,28 @@ def create_app(
     app_ref: dict[str, FastAPI] = {}
     # P11.33: the one warehouse publisher of the writer; every publish goes through it (and the refresh lock)
     publisher = Publisher(lambda engine: refresh_warehouse(folder, engine), folder / "lake")
+    # P17.29: rebuild and compaction jobs of this, the writer, process; the version drop (U-04) runs only from
+    # MIA's confirm page (P16.22)
+    maintenance = MaintenanceJobs()
+    CONFIRMED_OPERATIONS[COMPACT_VERSIONS] = compact_versions_operation(maintenance, folder, REFRESH_LOCK)
+
+    def forget_erased() -> None:
+        # P17.30: what a stopped service loses before `mia purge`: kept MCP result pages, the panel's log
+        # buffer and the query worker with its open generation (the erasure emptied tmp/)
+        reader.forget_results()
+        log_buffer.clear()
+        with workers_lock:
+            query = workers.get("query")
+        if query is not None:
+            query.reset()
+
+    # P17.30: the erasure (V-01 exception) runs only from MIA's confirm page, in this, the writer, process
+    CONFIRMED_OPERATIONS[PERSON_PURGE] = person_purge_operation(folder, REFRESH_LOCK, forget_erased)
+    # P17 review r2: the erasure a pull owes for the rows the lake held of an id it linked to an erased person
+    # runs the same way, in the publisher's worker thread (never on the event loop)
+    publisher.erase_pending = lambda engine: erase_pending_in_service(
+        folder, engine, lock=REFRESH_LOCK, forget=forget_erased
+    )
     ga4 = Ga4QueryService(
         lambda: app_state.get("engine"),
         reader,
@@ -259,13 +313,6 @@ def create_app(
 
         return plans
 
-    async def recheck_auth_errors(*args: Any) -> None:
-        # A failing re-test (state busy) is logged; the panel's Test connection stays the way out.
-        try:
-            await recheck_stale_auth_errors(*args)
-        except Exception:
-            log.exception("re-testing the connections on a stale auth_error failed")
-
     async def run_scheduler_loop(running: Scheduler, stop: asyncio.Event) -> None:
         while not stop.is_set():
             try:
@@ -289,8 +336,21 @@ def create_app(
         engine = app_state.get("engine")
         return public_url(engine) if engine is not None else None
 
+    # P9.10/P17.25: a manual_required action links to its entity in the platform UI; the account ID comes from
+    # the connection's read credential (never shown itself, U-08).
+    async def ui_link(connection_id: str, source: str, entity: str, campaign_id: str) -> str | None:
+        values = await anyio.to_thread.run_sync(credential, connection_id)
+        connector = type(connector_by_id(source))(values)  # type: ignore[call-arg]
+        link = getattr(connector, "ui_link", None)
+        found = None if link is None else link(entity, campaign_id)
+        return found if isinstance(found, str) else None
+
     proposals = ProposalService(
-        lambda: app_state.get("engine"), live_read, reader.campaign_assignment, panel_base=panel_base
+        lambda: app_state.get("engine"),
+        live_read,
+        reader.campaign_assignment,
+        panel_base=panel_base,
+        ui_link=ui_link,
     )
 
     # P9.03: approved actions are sent through the connector's ``apply_write`` (the platform write tasks
@@ -318,15 +378,6 @@ def create_app(
             if not vault.exists(APPROVAL_KEY_RECORD):
                 vault.put(APPROVAL_KEY_RECORD, secrets.token_hex(APPROVAL_KEY_BYTES))
             return bytes.fromhex(vault.get(APPROVAL_KEY_RECORD).reveal())
-
-    # P9.10: a manual_required action links to its entity in the platform UI; the account ID comes from
-    # the connection's read credential (never shown itself, U-08).
-    async def ui_link(connection_id: str, source: str, entity: str, campaign_id: str) -> str | None:
-        values = await anyio.to_thread.run_sync(credential, connection_id)
-        connector = type(connector_by_id(source))(values)  # type: ignore[call-arg]
-        link = getattr(connector, "ui_link", None)
-        found = None if link is None else link(entity, campaign_id)
-        return found if isinstance(found, str) else None
 
     approvals = ApprovalService(
         lambda: app_state.get("engine"),
@@ -377,6 +428,9 @@ def create_app(
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(stop.wait(), RECONCILE_EVERY.total_seconds())
 
+    def _app_attr(name: str) -> Any:
+        return getattr(getattr(app_ref.get("app"), "state", None), name, None)
+
     def sync_vault() -> Vault | None:
         engine = app_state.get("engine")
         key = getattr(getattr(app_ref.get("app"), "state", None), "master_key", None)
@@ -394,6 +448,25 @@ def create_app(
             if isinstance(spec := getattr(c, "spec", None), ConnectorSpec)
         }
 
+    def panel_specs() -> dict[str, ConnectorSpec]:
+        """The panel's declared connectors (``mia.panel_api.connections.connector_specs``)."""
+        configured = _app_attr("connector_specs")
+        if configured is not None:
+            return dict(configured)
+        return {cid: c.spec for cid, c in card_connectors(_app_attr("source_connectors")).items()}
+
+    def _publish_after_delete(engine: Engine) -> None:
+        """The panel's background publish after a project deletion, in a worker thread (P17.12)."""
+        data = _app_attr("data_dir")
+        if not isinstance(data, Path):
+            return
+        threading.Thread(
+            target=refresh_after_delete,
+            args=(data, engine, _app_attr("publisher")),
+            name="mia-publish-after-delete",
+            daemon=True,
+        ).start()
+
     # P11.47: sync_status names the streams that never sync (binding wait, no-op stream) from these
     reader.configure_sources(sync_specs, pull_connectors)
     mcp_server = build_server(
@@ -407,9 +480,85 @@ def create_app(
             specs=sync_specs,
             connectors=pull_connectors,
             publisher=publisher,
+            # P16.21: the same clock as connection_test (``app.state.clock`` in tests), so a scenario's
+            # requested pull is due on the scenario's day
+            clock=lambda: clock() if callable(clock := _app_attr("clock")) else datetime.now(UTC),
         ),
-        RepoToolService(repo_reader),
+        # P17.14: the Repos tab tools read the GitHub token from the vault and ask GitHub like the panel
+        RepoToolService(repo_reader, vault=sync_vault, github=lambda: _app_attr("github_api")),
         ActionToolService(proposals, reader),
+        ConnectionToolService(
+            lambda: app_state.get("engine"),
+            vault=sync_vault,
+            connectors=lambda: card_connectors(_app_attr("source_connectors")),
+            pulls_connectors=lambda: _app_attr("pulls_connectors") is True,
+            recovery=lambda: recovery,
+            clock=lambda: clock() if callable(clock := _app_attr("clock")) else datetime.now(UTC),
+            # P17.03: connections_list / connection_get read what the panel's Connections page reads
+            specs=panel_specs,
+            published=lambda: published_of(_app_attr("read_service")),
+        ),
+        # P16.13: the setup wizard's steps without a secret, through the same loader the panel uses
+        setup=SetupToolService(
+            lambda: app_state.get("engine"),
+            master_key=lambda: loaded.key if (loaded := _app_attr("master_key")) is not None else None,
+            loader=lambda: loader if isinstance(loader := _app_attr("demo_loader"), DemoLoader) else None,
+            clock=lambda: clock() if callable(clock := _app_attr("clock")) else datetime.now(UTC),
+        ),
+        # P17.01: the panel page of a human-only step; performs nothing
+        human=HumanStepService(
+            lambda: app_state.get("engine"),
+            clock=lambda: clock() if callable(clock := _app_attr("clock")) else datetime.now(UTC),
+        ),
+        # P17.02: the panel's source cards, through the same mia.manage.sources.cards
+        sources=SourceToolService(
+            lambda: app_state.get("engine"),
+            vault=sync_vault,
+            connectors=lambda: card_connectors(_app_attr("source_connectors")),
+            clock=lambda: clock() if callable(clock := _app_attr("clock")) else datetime.now(UTC),
+        ),
+        # P17.11: project_create / project_update, through the panel's mia.manage.projects
+        projects=ProjectToolService(
+            lambda: app_state.get("engine"),
+            clock=lambda: clock() if callable(clock := _app_attr("clock")) else datetime.now(UTC),
+            # P17.12: project_delete reads the same accounts and publishes without the project like the panel
+            named_accounts=lambda: _app_attr("named_lake_accounts"),
+            after_delete=lambda engine: _publish_after_delete(engine),
+        ),
+        # P17.17: the Unassigned page's list and assignment, through the panel's mia.manage.unassigned and
+        # the same query worker (T-01)
+        unassigned=UnassignedToolService(
+            lambda: app_state.get("engine"),
+            query_worker=lambda: getter() if callable(getter := _app_attr("query_worker")) else None,
+            clock=lambda: clock() if callable(clock := _app_attr("clock")) else datetime.now(UTC),
+        ),
+        # P17.18: the Settings page's read and its safe changes, through the panel's mia.manage.settings
+        settings=SettingsToolService(
+            lambda: app_state.get("engine"),
+            data_dir=lambda: _app_attr("data_dir"),
+            master_key=lambda: _app_attr("master_key"),
+            totp_enabled=lambda: None if (auth := _app_attr("panel_auth")) is None else auth.totp_enabled(),
+        ),
+        # P17.19: the Settings > Logs view and the MCP tab's recent calls, through mia.manage.audit
+        audit_tools=AuditToolService(lambda: app_state.get("engine"), logs=lambda: log_buffer),
+        # P17.20: the Agents page's token list, revoke and bundle, through mia.manage.tokens
+        token_tools=TokenToolService(lambda: app_state.get("engine")),
+        # P17.22: the Agents page's OAuth section, through mia.manage.oauth_clients
+        oauth_tools=OAuthToolService(lambda: app_state.get("engine")),
+        # P17.28: mia doctor --json and mia backup (local) as a job of this, the writer, process;
+        # P17.29: mia rebuild-warehouse (through the publisher) and mia compact under the refresh lock
+        ops_tools=OpsToolService(
+            lambda: app_state.get("engine"),
+            data_dir=lambda: _app_attr("data_dir"),
+            key_path=lambda: key_path,
+            jobs=BackupJobs(),
+            maintenance=maintenance,
+            publish=publisher.publish,
+            lock=REFRESH_LOCK,
+            vault=sync_vault,
+        ),
+        # P16.09: requestState is sealed under a key derived from the master key, so it survives a restart
+        state_key=lambda: loaded.key.material() if (loaded := _app_attr("master_key")) is not None else None,
     )
     # P10.01: a 401 from /mcp names the RFC 9728 metadata once the public HTTPS URL is set.
     mcp_app = protect_mcp(mount_app(mcp_server), lambda: app_state.get("engine"))
@@ -511,10 +660,20 @@ def create_app(
                 history_paused=pulls.history_paused(),  # P11.55: a paused history import's chunks wait
             )
             loop_task = asyncio.create_task(run_scheduler_loop(repo_scheduler, stop))
-            # P11.66: a connection an older version put on auth_error for a 403 the current code treats as
-            # optional is tested again with its saved credential and pulled again once the test passes
+            # P11.66, P15.03: an auth_error connection whose last stop is a 401 or an optional 403 is tested
+            # again with its saved credential (on start, then with backoff) and pulled again once it passes
+            # P16.05: sync_status shows this loop's backoff and the pulls' 401 strikes
+            recovery.backoff = RecheckBackoff()
+            recovery.strikes = pulls.auth_strikes
             recheck_task = asyncio.create_task(
-                recheck_auth_errors(app.state.state_engine, credential, pull_connectors, pulls.build)
+                recheck_auth_errors_loop(
+                    app.state.state_engine,
+                    credential,
+                    pull_connectors,
+                    pulls.build,
+                    stop,
+                    backoff=recovery.backoff,
+                )
             )
             # P11.33: the pulls only mark the lake dirty; the publisher publishes the coalesced writes when
             # the pull queue is idle, at the latest after the cap, and after a "Sync now" once its pulls end
@@ -566,6 +725,7 @@ def create_app(
     app.state.query_worker = worker
     # P2.08: the Data page reads through the MCP read service: the same compiler and sandbox (S-02, U-09).
     app.state.read_service = reader
+    app.state.auth_recovery = recovery  # P16.05: the panel's Test records its outcome for sync_status
     app.state.repo_sync = repo_sync
     # P2.09: the Settings page (backups folder, about, logs).
     app.state.data_dir = folder
@@ -590,6 +750,11 @@ def create_app(
     app.include_router(oauth_router)
     app.router.routes.append(Route(MCP_PATH, endpoint=mcp_app))
     spa = panel_dir if panel_dir is not None else configured_panel_dir()
+    # P16.11: the single-use credential page's public shell (the SPA's index.html, never the form)
+    app.state.panel_dir = spa
+    app.include_router(connect_shell_router)
+    # P16.22: the single-use confirm page's public shell (the SPA's index.html, never the request)
+    app.include_router(confirm_shell_router)
     if spa is not None:
         mount_spa(app, spa)  # last: the SPA only sees what no route above matched
     return app

@@ -9,8 +9,10 @@ and ``core.project_bindings`` and stays inside its project (U-09). GitHub is a f
 """
 
 import json
+import threading
 from collections.abc import Iterator
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import duckdb
@@ -394,3 +396,31 @@ def test_the_owner_extends_the_repo_read_deny_list(client: TestClient) -> None:
         _send(client, "PUT", "/api/github/read-deny", {"extra": ["*.x"], "built_in": []}).status_code == 422
     )
     assert client.get("/api/github/read-deny").json()["built_in"] == first["built_in"]
+
+
+def test_concurrent_read_deny_additions_keep_every_pattern(tmp_path: Path) -> None:
+    """P17 review r1 (S-04): two ``repo_read_deny_set`` calls that read the same list and add different
+    patterns must both land; the last writer must not drop the other's pattern."""
+    from mia.manage.repos import add_read_deny
+    from mia.state import open_state, state_path
+    from mia.state.settings import read_deny
+
+    engine = open_state(state_path(tmp_path))
+    try:
+        workers, each = 4, 15
+        start = threading.Barrier(workers)
+
+        def add(worker: int) -> None:
+            start.wait()
+            for i in range(each):
+                add_read_deny(engine, [f"secret-{worker}-{i}.txt"])
+
+        threads = [threading.Thread(target=add, args=(w,)) for w in range(workers)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        wanted = {f"secret-{w}-{i}.txt" for w in range(workers) for i in range(each)}
+        assert wanted - set(read_deny(engine)) == set()
+    finally:
+        engine.dispose()

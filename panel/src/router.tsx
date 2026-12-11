@@ -12,6 +12,8 @@ import {
 import { ActionsPage } from "@/actions/actions-page";
 import { ProposalPage } from "@/actions/proposal-page";
 import { GuardrailsPage } from "@/actions/write-settings";
+import { ConfirmPage } from "@/confirm/confirm-page";
+import { ConnectPage } from "@/connect/connect-page";
 import { ConnectionPage } from "@/connections/connection-page";
 import { ConnectionsList } from "@/connections/connections-list";
 import { DataPage } from "@/data/data-page";
@@ -85,6 +87,26 @@ const loginRoute = createRoute({
   getParentRoute: () => outsideRoute,
   path: "/login",
   component: LoginPage,
+});
+
+// P16.11 (ADR-0043): the single-use credential page an agent's link opens; it signs the human in first.
+const connectRoute = createRoute({
+  getParentRoute: () => outsideRoute,
+  path: "/connect/$linkId",
+  component: function ConnectRouteComponent() {
+    const { linkId } = connectRoute.useParams();
+    return <ConnectPage linkId={linkId} />;
+  },
+});
+
+// P16.22: the single-use page where the human confirms an irreversible job an agent asked for.
+const confirmRoute = createRoute({
+  getParentRoute: () => outsideRoute,
+  path: "/confirm/$linkId",
+  component: function ConfirmRouteComponent() {
+    const { linkId } = confirmRoute.useParams();
+    return <ConfirmPage linkId={linkId} />;
+  },
 });
 
 const shellRoute = createRoute({
@@ -302,7 +324,7 @@ const oauthCallbackRoute = createRoute({
 });
 
 const routeTree = rootRoute.addChildren([
-  outsideRoute.addChildren([setupRoute, loginRoute]),
+  outsideRoute.addChildren([setupRoute, loginRoute, connectRoute, confirmRoute]),
   shellRoute.addChildren([
     homeRoute,
     projectRoute.addChildren([

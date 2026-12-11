@@ -39,11 +39,12 @@ Values are JSON text; an absent key means the default.
 import json
 import re
 import secrets
+from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
 from typing import Any, Final
 from urllib.parse import urlsplit
 
-from sqlalchemy import Engine, delete, select
+from sqlalchemy import Engine, delete, select, update
 from sqlalchemy.dialects.sqlite import insert
 
 from mia.state.schema import settings
@@ -74,6 +75,46 @@ def set_setting(engine: Engine, key: str, value: Any) -> None:
                 set_={"value": stmt.excluded.value, "updated_at": stmt.excluded.updated_at},
             )
         )
+
+
+def _compare_and_set(engine: Engine, key: str, raw: str | None, value: Any) -> bool:
+    """Store ``value`` only if the stored text is still ``raw`` (``None``: still absent); True if stored."""
+    text = json.dumps(value, sort_keys=True)
+    now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    with engine.begin() as conn:
+        if raw is None:
+            stmt = insert(settings).values(key=key, value=text, updated_at=now)
+            done = conn.execute(stmt.on_conflict_do_nothing(index_elements=[settings.c.key]))
+        else:
+            done = conn.execute(
+                update(settings)
+                .where(settings.c.key == key, settings.c.value == raw)
+                .values(value=text, updated_at=now)
+            )
+    return bool(done.rowcount == 1)
+
+
+def _raw_setting(engine: Engine, key: str) -> str | None:
+    with engine.connect() as conn:
+        value: str | None = conn.execute(
+            select(settings.c.value).where(settings.c.key == key)
+        ).scalar_one_or_none()
+    return value
+
+
+def raise_setting(
+    engine: Engine, key: str, wanted: int, current: Callable[[Any | None], int]
+) -> tuple[int, bool]:
+    """Store ``wanted`` only while it is still more than the stored number (P17 review r1: an agent's safe
+    raise never lands as a reduction after the human raised it further meanwhile). Compare-and-set on the
+    stored text; returns the number stored afterwards and whether this call wrote it."""
+    while True:
+        raw = _raw_setting(engine, key)
+        now_value = current(None if raw is None else json.loads(raw))
+        if wanted <= now_value:
+            return now_value, False
+        if _compare_and_set(engine, key, raw, wanted):
+            return wanted, True
 
 
 def compaction_enabled(engine: Engine) -> bool:
@@ -107,6 +148,13 @@ def backup_keep(engine: Engine) -> int:
 
 def set_backup_keep(engine: Engine, keep: int) -> None:
     set_setting(engine, BACKUP_KEEP_KEY, _keep(keep))
+
+
+def raise_backup_keep(engine: Engine, keep: int) -> tuple[int, bool]:
+    """Keep ``keep`` backups only if that is still more than kept now (``raise_setting``)."""
+    return raise_setting(
+        engine, BACKUP_KEEP_KEY, _keep(keep), lambda v: DEFAULT_BACKUP_KEEP if v is None else _keep(v)
+    )
 
 
 UPDATE_CHECK_KEY: Final = "updates.check"
@@ -159,6 +207,16 @@ def deep_mode_retention_months(engine: Engine) -> int:
 
 def set_deep_mode_retention_months(engine: Engine, months: int) -> None:
     set_setting(engine, DEEP_MODE_RETENTION_KEY, _months(months))
+
+
+def raise_deep_mode_retention_months(engine: Engine, months: int) -> tuple[int, bool]:
+    """Keep deep mode events ``months`` only if that is still longer than now (``raise_setting``)."""
+    return raise_setting(
+        engine,
+        DEEP_MODE_RETENTION_KEY,
+        _months(months),
+        lambda v: DEFAULT_DEEP_MODE_RETENTION_MONTHS if v is None else _months(v),
+    )
 
 
 # The public URL (panel Settings, docs/architecture/overview.md): the address a remote agent reaches MIA at.
@@ -266,6 +324,21 @@ def set_read_deny(engine: Engine, patterns: object) -> list[str]:
     value = normalize_read_deny(patterns)
     set_setting(engine, READ_DENY_KEY, value)
     return value
+
+
+def add_read_deny_patterns(engine: Engine, patterns: Iterable[str]) -> tuple[list[str], list[str]]:
+    """Add ``patterns`` to the stored additions, never dropping one another writer added meanwhile.
+
+    A compare-and-set on the stored text (P17 review r1, S-04): the write lands only if the list is still
+    the one read, otherwise the list is read again and the addition retried. Returns ``(before, after)``.
+    Raises ``SettingError`` for a malformed pattern or too many; nothing is stored then."""
+    wanted = list(patterns)
+    while True:
+        raw = _raw_setting(engine, READ_DENY_KEY)
+        before = [] if raw is None else normalize_read_deny(json.loads(raw))
+        after = normalize_read_deny([*before, *wanted])
+        if after == before or _compare_and_set(engine, READ_DENY_KEY, raw, after):
+            return before, after
 
 
 MAX_CONCURRENCY_KEY: Final = "scheduler.max_concurrency"

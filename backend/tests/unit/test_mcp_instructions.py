@@ -158,8 +158,119 @@ def test_instructions_route_revenue_to_revenuecat() -> None:
 def test_instructions_say_rest_revenue_is_partial_until_every_customer_was_read() -> None:
     """P14 review r1 (orchestrator concern): a large RevenueCat project's nightly REST scan is bounded and
     needs several nights before every customer was read once, so core.transactions and core.revenue_events
-    can hold only part of the revenue. The agent checks details_read and says so; it never fills the gap."""
+    can hold only part of the revenue. The agent reads the coverage MIA counts (sync_status scan_coverage,
+    P15.11; no longer details_read) and says so; it never fills the gap."""
     money = _section("Time and money")
-    assert "details_read" in money
-    assert "raw.revenuecat__customers" in money
+    assert "scan_coverage" in money
+    assert "sync_status" in money
     assert "partial" in money
+    assert "check `details_read`" not in money
+
+
+def test_instructions_name_the_customer_key_next_to_details_read() -> None:
+    """P15.16 regression: the per-customer coverage pointer named details_read but not the raw view's key,
+    so an agent wrote user_key on raw.revenuecat__customers. details_read and customer_id are written
+    together."""
+    money = _section("Time and money")
+    assert "`details_read` with `customer_id`, the `user_key` of the core tables" in money
+
+
+def test_instructions_state_the_open_validity_convention() -> None:
+    """P15.14 regression: the instructions never mentioned hist versions or valid_to, so an agent that skipped
+    catalog_describe filtered `valid_to IS NULL` for current rows. The convention is stated once."""
+    restatement = _section("Restatement and maturity")
+    assert "valid_to = 'infinity'" in restatement
+    assert "never NULL" in restatement
+
+
+JOINED_TABLE = re.compile(r"\bjoin `((?:core|hist|link|meta|raw)\.[a-z_][a-z0-9_]*)`", re.IGNORECASE)
+BARE_COLUMN = re.compile(r"(the fact's )?`([a-z_][a-z0-9_]*)`")
+
+
+def test_instructions_name_real_columns() -> None:
+    """P15.15 regression: the currency sentence told the agent to join core.fx_rates "on the rate day and
+    currency", and two sessions wrote `rate_date` and `currency` on core.fx_rates, which has neither. Every
+    backticked ``schema.table.column`` is checked by the test above; here every bare backticked column
+    named in a sentence that joins a backticked table must be a column of that table (a column marked
+    "the fact's" belongs to the other side of the join), and the fx sentence names the real join columns."""
+    catalog = load_catalog(catalog_dir())
+    problems: list[str] = []
+    joins = 0
+    for name, text in _texts().items():
+        for sentence in re.split(r"(?<=[.;])\s+", text):
+            for relation in JOINED_TABLE.findall(sentence):
+                joins += 1
+                dataset = catalog.datasets.get(relation)
+                assert dataset is not None, relation
+                columns = {c.name for c in dataset.columns}
+                tail = sentence.split(f"`{relation}`", 1)[1]
+                for fact_side, column in BARE_COLUMN.findall(tail):
+                    if not fact_side and column not in columns and not TOOL_SHAPE.match(column):
+                        problems.append(f"{name}: `{column}` is no column of `{relation}`")
+    assert problems == [], "\n".join(problems)
+    assert joins >= 1
+    fx = next(s for s in re.split(r"(?<=[.;])\s+", _section("Time and money")) if "join `core.fx_rates`" in s)
+    for column in ("`source_date`", "`quote`"):
+        assert column in fx, column
+    assert "rate day" not in _section("Time and money")
+
+
+# --- P16.17: short, generated, pointing to the guide -------------------------------------------------------
+
+CHAR_CAP = 4000
+FIRST = 512
+SNAPSHOT = Path(__file__).resolve().parents[2] / "mia/mcp/instructions.md"
+TEMPLATE = Path(__file__).resolve().parents[2] / "mia/mcp/instructions.md.j2"
+TOOL_LIKE = re.compile(
+    r"^(?:mia|projects?|catalog|sql|sync|repo|actions?|entity|live|source_query|connections?|setup|human|sources|stream|bindings|app|github|cv|unassigned|settings|logs|mcp|tokens?|oauth|guardrails|system|backups?|warehouse|lake|person)_[a-z0-9_]+$"
+)
+
+
+async def test_instructions_fit_the_cap_and_match_the_render(data_dir: Path) -> None:
+    """P16.17 regression: the hand-written instructions were 5,918+ bytes, over Claude Code's 4,096-character
+    cap, so a capped client lost the rules at the end, and nothing pointed to the guide resources. Now the
+    text is rendered from ``instructions.md.j2`` with the live tool names per scope, stays under 4,000
+    characters, its first 512 characters stand alone (what MIA is, U-01, U-02, the guide URIs), and the
+    committed snapshot the lint reads equals the render."""
+    from mia.mcp.server import render_instructions
+    from mia.mcp.tokens import SCOPES
+    from mia.mcp.tools import TOOL_SCOPES
+
+    rendered = render_instructions()
+    assert load_instructions() == rendered
+    assert len(rendered) < CHAR_CAP, len(rendered)
+    head = rendered[:FIRST]
+    assert "mia://guide/setup" in head
+    assert "mia://guide/tools" in head
+    assert "does not compute" in head
+    assert "human" in head
+    assert "approv" in head
+    assert SNAPSHOT.read_text(encoding="utf-8") == rendered, "run `uv run mia dev instructions --write`"
+    assert TEMPLATE.is_file()
+    # Every backticked tool exists on the live server, and every registered tool is listed under its scope.
+    live = await _tools(data_dir)
+    named = {c for c in re.findall(r"`([^`]+)`", rendered) if TOOL_LIKE.match(c)}
+    assert named - set(live) == set()
+    assert set(TOOL_SCOPES) <= named
+    for scope in SCOPES:
+        tools = [n for n, s in TOOL_SCOPES.items() if s == scope]
+        if tools:
+            assert f"{scope}: " + ", ".join(f"`{n}`" for n in tools) in rendered, scope
+    # The lint enforces the character cap and the first-paragraph check.
+    lint = _lint()
+    assert lint.CHAR_CAP == CHAR_CAP
+    assert lint.check(str(REPO), [lint.INSTRUCTIONS]) == []
+
+
+def test_dev_instructions_writes_and_checks_the_snapshot(tmp_path: Path) -> None:
+    """``mia dev instructions --write`` refreshes a snapshot; ``--check`` exits 1 on a stale one."""
+    from mia.cli import main
+    from mia.mcp.server import render_instructions
+
+    out = tmp_path / "instructions.md"
+    out.write_text("# stale\n", encoding="utf-8")
+    assert main(["dev", "instructions", "--check", "--out", str(out)]) == 1
+    assert main(["dev", "instructions", "--write", "--out", str(out)]) == 0
+    assert out.read_text(encoding="utf-8") == render_instructions()
+    assert main(["dev", "instructions", "--check", "--out", str(out)]) == 0
+    assert main(["dev", "instructions", "--check"]) == 0  # the committed snapshot is current

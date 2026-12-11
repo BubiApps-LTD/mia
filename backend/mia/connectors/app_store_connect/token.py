@@ -5,8 +5,11 @@
 See docs/connectors/app-store-connect.md.
 
 Apple rejects a token that lives longer than 20 minutes on most endpoints, so MIA signs its own short token
-(``TOKEN_LIFETIME``) and signs a new one shortly before it expires; a long pull never sends a stale one. The
-private key stays in memory only for signing and never appears in a message (S-01).
+(``TOKEN_LIFETIME``) and signs a new one shortly before it expires; a long pull never sends a stale one.
+``iat`` lies ``IAT_LEEWAY`` in the past so a host clock slightly ahead of Apple's never puts it in Apple's
+future, and :meth:`TokenSource.renew` signs a new token when Apple rejects one (a stray 401 is re-signed and
+sent once more, ADR-0047). The private key stays in memory only for signing and never appears in a
+message (S-01).
 """
 
 import base64
@@ -25,7 +28,9 @@ from mia.connectors.base import AuthError
 
 AUDIENCE: Final = "appstoreconnect-v1"
 TOKEN_LIFETIME: Final = timedelta(minutes=15)
-"""Below Apple's 20-minute ceiling (with room for clock skew)."""
+"""``exp - now``; with ``IAT_LEEWAY`` the signed span ``exp - iat`` is 16 minutes, below Apple's 20."""
+IAT_LEEWAY: Final = timedelta(seconds=60)
+"""``iat`` is signed this far before the local ``now`` (clock skew toward Apple, ADR-0047)."""
 RENEW_BEFORE: Final = timedelta(minutes=1)
 """A cached token is replaced once less than this is left."""
 
@@ -49,12 +54,13 @@ def load_key(pem: str) -> ec.EllipticCurvePrivateKey:
 def sign_token(
     issuer_id: str, key_id: str, key: ec.EllipticCurvePrivateKey, issued_at: datetime
 ) -> tuple[str, datetime]:
-    """A signed token and its expiry: header ``alg=ES256, kid``, claims ``iss, iat, exp, aud``."""
+    """A signed token and its expiry: header ``alg=ES256, kid``, claims ``iss, iat, exp, aud``, with
+    ``iat = issued_at - IAT_LEEWAY`` and ``exp = issued_at + TOKEN_LIFETIME``."""
     expires = issued_at + TOKEN_LIFETIME
     header = {"alg": "ES256", "kid": key_id, "typ": "JWT"}
     claims = {
         "iss": issuer_id,
-        "iat": int(issued_at.timestamp()),
+        "iat": int((issued_at - IAT_LEEWAY).timestamp()),
         "exp": int(expires.timestamp()),
         "aud": AUDIENCE,
     }
@@ -95,3 +101,8 @@ class TokenSource:
         if self._token is None or self._expires is None or self._expires - moment < RENEW_BEFORE:
             self._token, self._expires = sign_token(self.issuer_id, self.key_id, self.key, moment)
         return f"Bearer {self._token}"
+
+    def renew(self) -> str:
+        """``Bearer <token>`` of a newly signed token, the cached one dropped (after Apple rejected it)."""
+        self._token = self._expires = None
+        return self.bearer()

@@ -22,6 +22,7 @@ auth:
         description: >-
           Starts with sk_. Use a v2 secret key with read-only access.
         pattern: "^sk_[A-Za-z0-9_]{8,}$"
+        secret_pattern: "\\bsk_[A-Za-z0-9]{20,}"
         format: password
       export_provider:
         type: string

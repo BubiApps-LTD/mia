@@ -373,7 +373,8 @@ function Guide({ card }: { card: SourceCard }) {
   );
 }
 
-function CredentialInput({
+/** One credential field: a list for fixed `options`, a text area for a `multiline` key file, else an input. */
+export function CredentialInput({
   field,
   id,
   hintId,

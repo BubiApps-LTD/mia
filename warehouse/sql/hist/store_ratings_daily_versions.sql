@@ -8,7 +8,8 @@
 -- then pull id): valid_from is the pulled_at at which a version became the one core shows, valid_to the
 -- pulled_at of the next winner ('infinity' while current; both NULL for a version that never won). The open
 -- versions are core.store_ratings_daily; retracted_at as in mia.lake.replacement.resolve. project_id is
--- today's, as in core. Nothing is computed (U-01).
+-- today's, as in core. Values are cast as in core (Google's no-value 0 averages are NULL, ADR-0055).
+-- Nothing is computed (U-01).
 WITH pulls AS (
     -- every published bucket pull of the rating files; the object is the part of the revision before "@"
     SELECT
@@ -104,8 +105,8 @@ versioned AS (
             WHEN l.dimension = 'app_version' THEN l.app_version
         END AS dimension_value,
         l.line_number AS line_number,
-        TRY_CAST(l.daily_average_rating AS DECIMAL(38, 9)) AS daily_average_rating,
-        TRY_CAST(l.total_average_rating AS DECIMAL(38, 9)) AS total_average_rating,
+        nullif(TRY_CAST(l.daily_average_rating AS DECIMAL(38, 9)), 0) AS daily_average_rating,
+        nullif(TRY_CAST(l.total_average_rating AS DECIMAL(38, 9)), 0) AS total_average_rating,
         p.project_id AS project_id,
         l.pulled_at AS pulled_at,
         l.pull_id AS pull_id,

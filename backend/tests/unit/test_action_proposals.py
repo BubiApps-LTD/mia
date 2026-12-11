@@ -567,9 +567,8 @@ async def test_the_tool_layer_runs_evidence_in_the_sandbox_and_matches_its_schem
         assert foreign["rows"] == []
         assert data["validation"] == "valid"
         pid = data["proposal_id"]
-        assert (
-            GetResult.model_validate(tools.get(caller, "p1", pid)).events[0].to_status == "pending_approval"
-        )
+        got = GetResult.model_validate(await tools.get(caller, "p1", pid))
+        assert got.events[0].to_status == "pending_approval"
         listed = ListResult.model_validate(tools.list_actions(caller, "p1", None, None))
         assert [p.proposal_id for p in listed.proposals] == [pid]
         assert listed.pending_approval == 1
@@ -615,16 +614,16 @@ async def test_saved_evidence_is_authorized_against_the_reading_token() -> None:
         assert data["evidence"][0]["rows"] == [["c-alpha", "2026-10-01"], ["c-alpha", "2026-10-02"]]
         assert "access" not in data["evidence"][0]
 
-        assert tools.get(same, "p1", pid)["evidence"] == data["evidence"]
+        assert (await tools.get(same, "p1", pid))["evidence"] == data["evidence"]
         for shown in (
-            tools.get(narrow, "p1", pid),
+            await tools.get(narrow, "p1", pid),
             tools.cancel(narrow, "p1", pid, None),
         ):
             (item,) = shown["evidence"]
             assert set(item) == {"label", "sql", "withheld"}, item
             assert "c-alpha" not in str(shown["evidence"])
             assert "rerun the evidence sql" in item["withheld"]
-        GetResult.model_validate(tools.get(narrow, "p1", pid))
-        assert tools.get(author, "p1", pid)["evidence"] == data["evidence"]
+        GetResult.model_validate(await tools.get(narrow, "p1", pid))
+        assert (await tools.get(author, "p1", pid))["evidence"] == data["evidence"]
     finally:
         site.close()

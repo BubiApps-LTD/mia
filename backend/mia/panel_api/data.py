@@ -273,10 +273,11 @@ def table_detail(table: str, request: Request) -> TableDetail:
         described = _reader(request).catalog_describe(PANEL_CALLER, name)
     except ReadError as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from None
+    # the panel's column dictionary keeps its own fields (the MCP describe adds aliases, P15.17)
     columns = [
         ColumnInfo(
             **{
-                **c,
+                **{k: c[k] for k in ColumnInfo.model_fields},
                 "type": None if c["type"] is None else str(c["type"]),
                 "vendor_computed": None if c["vendor_computed"] is None else bool(c["vendor_computed"]),
                 "example": None if c["example"] is None else str(c["example"]),

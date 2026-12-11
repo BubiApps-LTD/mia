@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: link.country_codes
+description: >-
+  ISO 3166-1 country codes: every officially assigned alpha-2 code with its alpha-3 code, plus Apple's
+  App Store storefront code XKS for Kosovo mapped to the user-assigned XK. Static reference data shipped
+  with MIA; the models use it to turn the App Store's alpha-3 territories into the alpha-2 country of
+  every core and hist table.
+grain: one row per three-letter country code a store reports
+keys: [alpha3]
+join_recipes:
+  - "link.country_codes.alpha2 = <core or hist table>.country (portfolio scope only: reference data without a project)"
+  - "link.country_codes.alpha3 = core.store_reviews.territory (App Store rows; portfolio scope only)"
+pitfalls:
+  - text: "Readable in portfolio scope only (reference data without a project); in project scope every core and hist table already carries the alpha-2 country."
+    always: true
+  - text: "XK (Kosovo) is a user-assigned code, not an officially assigned ISO 3166-1 code; Apple reports it as XKS."
+    columns: [alpha2, alpha3, assignment]
+  - text: "A store code missing from this table gives a NULL country in core and hist; the store's own code is kept next to it (country_reported, territory)."
+    always: true
+columns:
+  - {name: alpha2, description: "ISO 3166-1 alpha-2 code (e.g. US), the country code of every core and hist table."}
+  - {name: alpha3, description: "ISO 3166-1 alpha-3 code (e.g. USA), as the App Store Connect API names territories; XKS for Kosovo."}
+  - {name: assignment, description: "official (an ISO 3166-1 officially assigned code) or user_assigned (XK/XKS, Kosovo)."}

@@ -32,9 +32,10 @@ files are deleted only when no reader names them (``mia.lake.compaction.release_
 ``rebuild_warehouse`` builds ``mia.duckdb`` from the lake from scratch into a temporary file and renames
 it over the old one, so a failed rebuild leaves the previous warehouse in place. Given the project model, it
 first publishes ``core.projects``/``core.connections``/``core.project_bindings`` (P1.08), from which models
-derive ``project_id``, ``core.mia_actions`` from the applied changes of the action log (P9.16), and
-``meta.pulls``/``meta.retention_log`` from the lake records (P1.15). It refuses
-while another process (the writer) holds the warehouse open (T-01). Given a catalog, it publishes
+derive ``project_id``, ``core.mia_actions`` from the applied changes of the action log (P9.16),
+``hist.live_entity_reads`` from the live reads of ``live_entity_get`` (P9.18), and
+``meta.pulls``/``meta.retention_log`` from the lake records (P1.15). It refuses while another process (the
+writer) holds the warehouse open (T-01). Given a catalog, it publishes
 ``meta.datasets`` and ``meta.columns`` after the models and fails (keeping the old file) on an undocumented
 table or column. After the models it creates the ``core_as_of.<table>(ts)`` table macros over the ``hist``
 versions (``mia.warehouse.asof``, P7.06), which every published generation copies.
@@ -56,6 +57,7 @@ from mia.lake.replacement import data_pull_id, publishable
 from mia.lake.writer import LakeWriter
 from mia.state.action_log import AppliedChange
 from mia.state.generations import PUBLISHED_DIR
+from mia.state.live_reads import LiveReadField
 from mia.state.projects import DeletedAccount, ProjectSnapshot
 from mia.warehouse.actions import publish_actions
 from mia.warehouse.asof import publish_as_of_macros
@@ -64,6 +66,7 @@ from mia.warehouse.capabilities import publish_capabilities
 from mia.warehouse.catalog import Catalog, publish_catalog
 from mia.warehouse.graph import ModelGraph
 from mia.warehouse.lakemeta import default_pull_apps, publish_lake_meta, pull_app_ref, without_deleted
+from mia.warehouse.live_reads import publish_live_reads
 from mia.warehouse.projects import publish_projects
 from mia.warehouse.raw_current import current_sql, current_view
 from mia.warehouse.reportdefs import publish_agent_report_defs, publish_report_defs
@@ -341,6 +344,7 @@ def rebuild_warehouse(
     declared: Mapping[str, pa.Schema] | None = None,
     actions: Sequence[AppliedChange] = (),
     limits: BuildLimits | None = None,
+    live_reads: Sequence[LiveReadField] = (),
 ) -> RebuildResult:
     """Build ``target`` from the lake from scratch; the old file is replaced only on success.
 
@@ -350,7 +354,8 @@ def rebuild_warehouse(
     (an empty table without projects). ``declared`` streams without a pull get
     empty stand-in views (default: ``declared_raw_schemas()``). ``actions`` (the applied changes of the
     action log, ``mia.state.action_log.applied_changes``) become ``core.mia_actions``, an empty table without
-    them (P9.16). ``limits`` bounds the build connection's threads and memory (default:
+    them (P9.16); ``live_reads`` (``mia.state.live_reads.live_reads``) become ``hist.live_entity_reads``, an
+    empty table without them (P9.18). ``limits`` bounds the build connection's threads and memory (default:
     ``default_build_limits()``, P11.29).
     """
     if target.exists():
@@ -377,6 +382,7 @@ def rebuild_warehouse(
             publish_agent_report_defs(conn, projects)  # P14.24: after meta.pulls, which gives the ranges
             publish_capabilities(conn, projects)
             publish_actions(conn, actions)
+            publish_live_reads(conn, live_reads)
             report = WarehouseBuilder(graph).build(conn)
             publish_as_of_macros(conn)  # P7.06: core_as_of.<table>(ts) over the hist versions
             if catalog is not None:

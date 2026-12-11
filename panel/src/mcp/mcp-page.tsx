@@ -20,6 +20,9 @@ const PERMISSION_NAMES: Record<McpTokenInfo["scopes"][number], string> = {
   read: "Read data",
   sync: "Request syncs",
   propose: "Suggest ad changes",
+  configure: "Change setup",
+  secrets: "Key entry pages",
+  admin: "Administer",
 };
 
 type Project = McpTab["projects"][number];

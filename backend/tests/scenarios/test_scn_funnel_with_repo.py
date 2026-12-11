@@ -204,8 +204,8 @@ def site(tmp_path: Path) -> Iterator[Site]:
         lambda e: refresh_warehouse(tmp_path, e),
         connector=lambda credential: Ga4Connector(credential, transport=api, now=lambda: NOW),
         clock=lambda: NOW,
-        # the scenario reads the funnel answer: a real rebuild on a loaded host can pass the 40 s call budget
-        # and turn it into a publish_pending handle (K2 P14 r0); that path is test_ga4_live_funnel.py's
+        # the answer comes from the call's own pull (P15.18) and never waits for the publish; the long budget
+        # only keeps a GA4 pull on a loaded host from expiring (the budget is test_ga4_live_funnel.py's)
         call_budget=timedelta(minutes=15),
     )
     repos = RepoToolService(RepoReader(sync, runner=runner))
@@ -259,6 +259,7 @@ async def test_the_agent_finds_the_funnel_break_and_answers_with_file_and_line(s
     funnel = await call(site, "source_query_ga4", {"project": PROJECT, "definition": FUNNEL})
     assert "core.ga4_report_rows" in json.dumps(funnel["provenance"])
     assert funnel["report"]["kind"] == "funnel"
+    assert funnel["report"]["read_sql"].startswith("SELECT ")  # the same rows in sql_query once published
     [query] = site.api.queries
     assert [s["name"] for s in query["funnel"]["steps"]] == [name for name, _ in STEPS]
     assert query["funnelBreakdown"] == {"breakdownDimension": {"name": "platform"}}

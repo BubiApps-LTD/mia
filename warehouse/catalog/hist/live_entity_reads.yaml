@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+table: hist.live_entity_reads
+description: >-
+  Every live read the live_entity_get MCP tool served (P9.18): the current state of one campaign, ad set / ad
+  group, ad or keyword as the ad platform's API returned it at that moment, one row per field, copied from
+  MIA's read log on every warehouse run. Answers "what did the agent see on the platform, and when".
+grain: one row per field of one live read
+keys: [read_id, field]
+sources: [state/live_entity_reads]
+join_recipes:
+  - "hist.live_entity_reads.project_id = core.projects.project_id"
+  - "hist.live_entity_reads.connection_id = core.connections.connection_id"
+  - "hist.live_entity_reads.platform = core.ad_campaigns.platform AND hist.live_entity_reads.campaign_id = core.ad_campaigns.campaign_id"
+pitfalls:
+  - text: "A row is one observation at read_at, not a change: only reads an agent asked for are here, so the gaps between reads say nothing. Field changes are in hist.ad_entity_changes."
+    always: true
+  - text: "Fields use MIA's live field names, which can differ from the snapshot columns and the platform's change history fields; value is text (strings as is, numbers and lists as JSON) in the platform's own units."
+    columns: [field, value]
+  - text: "A read made after the last warehouse run appears only after the next one; the tool's result is the current value."
+    always: true
+columns:
+  - {name: read_id, type: VARCHAR, description: "The read's id, as live_entity_get returned it."}
+  - {name: project_id, type: VARCHAR, description: The project the entity was read for.}
+  - {name: connection_id, type: VARCHAR, description: The connection the read went through.}
+  - {name: platform, type: VARCHAR, description: "Connector id of the ad network: google_ads, meta_ads, apple_ads or tiktok_ads."}
+  - {name: entity_type, type: VARCHAR, description: "The entity's kind: campaign, ad_group, ad (Google), adset, ad (Meta), adgroup, keyword (Apple Ads), adgroup, ad (TikTok)."}
+  - {name: entity_id, type: VARCHAR, description: "The entity's id as the platform reports it."}
+  - {name: campaign_id, type: VARCHAR, description: "The campaign whose project binding was checked (the entity itself for a campaign)."}
+  - {name: field, type: VARCHAR, description: "The field in MIA's live field names (e.g. status, daily_budget, campaign_id)."}
+  - {name: value, type: VARCHAR, description: "The field's value as the platform returned it, as text; NULL when it had none."}
+  - {name: read_at, type: TIMESTAMP WITH TIME ZONE, description: "When the platform answered (UTC)."}

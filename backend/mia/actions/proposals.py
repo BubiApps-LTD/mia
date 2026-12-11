@@ -29,12 +29,23 @@ the panel (U-02) and execution only through ``ApprovalService`` (P9.03); this mo
 
 The proposal is then written with every action in ``pending_approval``, a payload digest per action (the
 approval is bound to it, P9.03) and one audit event each. Pending actions expire 24 hours after the proposal.
+
+``get`` shows what the panel review shows per action (P17.25): the guardrail results, whether approving needs
+re-authentication, whether "approve all" covers it, whether undo is available and, for a ``manual_required``
+action, the direct link into the platform UI (``manual_link``). ``cancel`` takes a reason (kept in the audit
+event) and closes a ``manual_required`` step as ``cancelled`` too (``mia.actions.manual``); it sends nothing.
+
+``propose_undo`` (P17.26) records an applied action's stored inverse as a new proposal of the caller, which
+waits for its own per-action approval like any other; a still-pending earlier undo by the same proposer is
+replayed. ``verify_manual`` reads a ``manual_required`` step back through the live read and marks it
+``applied`` only when every changed field holds (``mia.actions.manual``). The panel and MCP share both.
 """
 
 import secrets
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from typing import Any, Final
 
 import anyio.to_thread
@@ -43,6 +54,7 @@ from sqlalchemy import Engine
 
 from mia.actions import catalog, state_machine
 from mia.actions.guardrails import (
+    APPLIED,
     LIMIT_DEFAULTS,
     PERCENT_LIMITS,
     GuardrailSettings,
@@ -53,6 +65,7 @@ from mia.actions.guardrails import (
     evaluate,
     reservation,
 )
+from mia.actions.manual import MANUAL, ManualLink, ManualSteps, Outcome, reason_detail
 from mia.actions.platforms import WRITE_SPECS
 from mia.actions.spec import ActionRejectedError, Impact, PartialInverse, WriteSpecs
 from mia.actions.store import (
@@ -69,6 +82,7 @@ from mia.actions.store import (
 )
 from mia.connectors.base.live import EntityNotFoundError, LiveEntity
 from mia.state.connections import writes_enabled
+from mia.state.live_reads import record_live_read
 from mia.state.projects import ProjectSnapshot, ProjectStore
 
 LIFETIME: Final = timedelta(hours=24)
@@ -91,12 +105,24 @@ WRITES_NOT_ENABLED: Final = (
     "panel's Connections page (a separate write credential, D-13)"
 )
 
+UNDO_KEYS: Final = 100
+"""How many undo proposals one proposer may record for one applied action."""
+
 LiveRead = Callable[[str, str, str], Awaitable[LiveEntity]]
 """(connection_id, source, entity) -> the entity's live state; ``EntityNotFoundError`` outside the account."""
 Assignment = Callable[[str, str], str | None]
 """(source, campaign_id) -> the project the published ``link.campaign_app`` assigns it to, or ``None``."""
 EvidenceRun = Callable[[str], Mapping[str, Any]]
 """SQL -> a result snapshot, run in the proposal's project scope with the proposer's permissions."""
+
+
+def approve_all_eligible(action: ActionRecord) -> bool:
+    """The panel's "approve all" covers it: pending, no re-authentication needed, every guardrail passed."""
+    return (
+        action.status == state_machine.PENDING
+        and not action.reauth_required
+        and all(c.get("result") == "pass" for c in action.guardrails)
+    )
 
 
 class ProposalError(ValueError):
@@ -190,8 +216,10 @@ class ProposalService:
         clock: Callable[[], datetime] | None = None,
         lifetime: timedelta = LIFETIME,
         panel_base: Callable[[], str | None] | None = None,
+        ui_link: ManualLink | None = None,
     ) -> None:
         self._state = state
+        self._ui_link = ui_link
         self._live_read = live_read
         self._assignment = assignment
         self._specs = specs
@@ -212,6 +240,13 @@ class ProposalService:
 
     def guardrails(self) -> GuardrailStore:
         return GuardrailStore(self._engine(), self._clock)
+
+    def _steps(self) -> ManualSteps:
+        return ManualSteps(self._engine, self._clock, self._ui_link, ProposalError)
+
+    async def manual_link(self, action_id: str) -> str | None:
+        """A ``manual_required`` action's page in the platform UI, as the panel review shows it (P17.25)."""
+        return await self._steps().link(action_id)
 
     def _project(self, proposer: Proposer, project: str) -> ProjectSnapshot:
         if not isinstance(project, str) or not project.strip():
@@ -362,7 +397,9 @@ class ProposalService:
             if len(dumps(action.params).encode()) > MAX_PARAMS_BYTES:
                 raise ProposalError(f"action {n}: params are limited to {MAX_PARAMS_BYTES} bytes")
 
-    def _connection(self, snapshot: ProjectSnapshot, project: str, action: ActionInput) -> str:
+    def _connection(
+        self, snapshot: ProjectSnapshot, project: str, action: ActionInput, *, writes: bool = True
+    ) -> str:
         bound = {b.connection_id for b in snapshot.bindings if b.project_id == project}
         candidates = sorted(
             c.connection_id
@@ -382,7 +419,7 @@ class ProposalService:
         status = next(c.status for c in snapshot.connections if c.connection_id == chosen)
         if status != "active":
             raise ProposalError(f"the connection is {status}; renew it on the Connections page first")
-        if not writes_enabled(self._engine(), chosen):
+        if writes and not writes_enabled(self._engine(), chosen):
             raise ProposalError(WRITES_NOT_ENABLED)
         return chosen
 
@@ -462,6 +499,77 @@ class ProposalService:
         )
         return NewAction(**{**new.__dict__, "payload_digest": payload_digest(project, new)}), change.impact
 
+    # --- live read (P9.18) -------------------------------------------------------------------------------
+
+    async def live_entity(
+        self, proposer: Proposer, project: str, source: str, entity: str, connection_id: str | None = None
+    ) -> dict[str, Any]:
+        """The current state of one campaign, ad set / ad group, ad or keyword of the project, read from the
+        platform's API through the project's connection (its read credential; writes need not be enabled),
+        and kept in ``live_entity_reads`` for ``hist.live_entity_reads``.
+
+        The binding check is the proposal's (U-09): a campaign is checked before the API call, any other
+        entity after the read gives its campaign; a refusal names nothing of another project and keeps
+        nothing. Reading changes nothing on the account."""
+        snapshot = await anyio.to_thread.run_sync(self._project, proposer, project)
+        if source not in catalog.PLATFORMS:
+            raise ProposalError(f"platform must be one of {', '.join(catalog.PLATFORMS)}")
+        kind, entity_id = _kind(entity)
+        kinds = catalog.live_kinds(source)
+        if kind not in kinds:
+            raise ProposalError(f"live_entity_get on {source} reads: {', '.join(kinds)}")
+        connection = await anyio.to_thread.run_sync(
+            partial(
+                self._connection,
+                snapshot,
+                project,
+                ActionInput(source, entity, "", {}, connection_id),
+                writes=False,
+            )
+        )
+        entity = f"{kind}/{entity_id}"
+        if kind == "campaign" and not await anyio.to_thread.run_sync(
+            self._assigned, snapshot, project, connection, source, entity_id
+        ):
+            raise ProposalError(NOT_IN_PROJECT)
+        try:
+            live = await self._live_read(connection, source, entity)
+        except EntityNotFoundError:
+            raise ProposalError(NOT_IN_PROJECT) from None
+        except Exception as exc:
+            raise ProposalError(f"the live read failed ({type(exc).__name__}); try again") from None
+        campaign = entity_id if kind == "campaign" else str(live.fields.get("campaign_id") or "")
+        if not campaign or not await anyio.to_thread.run_sync(
+            self._assigned, snapshot, project, connection, source, campaign
+        ):
+            raise ProposalError(NOT_IN_PROJECT)
+        fields = plain(dict(live.fields))
+        read_id = await anyio.to_thread.run_sync(
+            partial(
+                record_live_read,
+                self._engine(),
+                project_id=project,
+                connection_id=connection,
+                source=source,
+                entity_kind=kind,
+                entity_id=entity_id,
+                campaign_id=campaign,
+                fields=fields,
+                read_at=live.read_at,
+            )
+        )
+        return {
+            "read_id": read_id,
+            "project_id": project,
+            "source": source,
+            "connection_id": connection,
+            "entity": entity,
+            "entity_kind": kind,
+            "campaign_id": campaign,
+            "read_at": iso(live.read_at),
+            "fields": fields,
+        }
+
     @staticmethod
     def _evidence(evidence: Sequence[EvidenceInput], run: EvidenceRun | None) -> list[dict[str, Any]]:
         if evidence and run is None:
@@ -511,13 +619,69 @@ class ProposalService:
             connection_id=action.connection_id,
         )
 
+    def action(self, proposer: Proposer, project: str, action_id: str) -> ActionRecord:
+        """The action ``action_id`` of ``project`` as the proposer may see it; refused for any other project
+        (U-09)."""
+        self._project(proposer, project)
+        action = self._store().action(action_id) if isinstance(action_id, str) else None
+        if action is None or action.project_id != project:
+            raise ProposalError("unknown action in this project; see actions_get")
+        return action
+
+    def _undo_key(self, proposer: Proposer, action: ActionRecord) -> str:
+        """The idempotency key of an undo: the proposer's still-pending earlier undo is replayed, else a
+        fresh key."""
+        self.expire_due()
+        store = self._store()
+        for n in range(1, UNDO_KEYS + 1):
+            key = f"undo:{action.action_id}:{n}"
+            found = store.by_idempotency_key(proposer.token_id, action.project_id, key)
+            if found is None:
+                return key
+            record = store.get(found)
+            if record is not None and any(a.status == state_machine.PENDING for a in record.actions):
+                return key
+        raise ProposalError("this action was undone too many times")
+
+    async def propose_undo(
+        self, proposer: Proposer, project: str, action_id: str, *, requested: str
+    ) -> dict[str, Any]:
+        """Propose the stored inverse of an applied action as a new proposal (P9.04, P17.26): it needs its
+        own per-action approval in the panel like any proposal (U-02); ``requested`` names who asked."""
+        action = await anyio.to_thread.run_sync(self.action, proposer, project, action_id)
+        if action.status not in APPLIED or not action.inverse:
+            raise ProposalError(f"the action is {action.status}; only an applied one can be undone")
+        key = await anyio.to_thread.run_sync(self._undo_key, proposer, action)
+        rationale = (
+            f"Undo of action {action.action_id} ({action.action_type} on {action.entity}), requested "
+            f"{requested}: back to the values read before it. {catalog.UNDO_NOTICE}"
+        )
+        undo = await self.undo_input(action)
+        return await self.propose(proposer, action.project_id, [undo], rationale, idempotency_key=key)
+
+    # --- manual steps -----------------------------------------------------------------------------------
+
+    async def verify_manual(self, proposer: Proposer, project: str, action_id: str) -> Outcome:
+        """Read back a manual step the user applied in the platform UI; ``applied`` only when every changed
+        field holds, else it stays ``manual_required`` with the read-back audited. Nothing is sent."""
+        await anyio.to_thread.run_sync(self.action, proposer, project, action_id)
+        return await self._steps().verify(action_id, actor=proposer.actor, read=self._live_read)
+
     # --- cancel -----------------------------------------------------------------------------------------
 
     def cancel(
-        self, proposer: Proposer, project: str, proposal_id: str, action_ids: Sequence[str] | None = None
+        self,
+        proposer: Proposer,
+        project: str,
+        proposal_id: str,
+        action_ids: Sequence[str] | None = None,
+        reason: str | None = None,
     ) -> dict[str, Any]:
-        """Cancel the pending actions of a proposal (all, or ``action_ids``); repeatable."""
+        """Cancel the pending actions and close the manual steps of a proposal (all, or ``action_ids``);
+        repeatable. ``reason`` is kept as the audit detail; nothing is sent to the platform (P17.25)."""
         self._project(proposer, project)
+        if reason is not None and not isinstance(reason, str):
+            raise ProposalError("reason must be text")
         self.expire_due()
         record = self._visible(proposer, project, proposal_id)
         known = {a.action_id for a in record.actions}
@@ -526,20 +690,27 @@ class ProposalService:
             raise ProposalError("action_ids must be actions of this proposal")
         store = self._store()
         now = self._clock()
+        steps = self._steps()
         cancelled: list[str] = []
         for a in record.actions:
-            if a.action_id in wanted and a.status == state_machine.PENDING:
+            if a.action_id not in wanted:
+                continue
+            if a.status == state_machine.PENDING:
                 try:
                     store.transition(
                         a.action_id,
                         "cancelled",
                         actor=proposer.actor,
                         now=now,
-                        detail="cancelled by the agent",
+                        detail=reason_detail(reason, "cancelled by the agent"),
                     )
                 except state_machine.TransitionError:  # pragma: no cover - moved meanwhile (e.g. approved)
                     continue
                 cancelled.append(a.action_id)
+            elif a.status == MANUAL:
+                detail = reason_detail(reason, "not applied; closed by the agent")
+                if steps.close(a.action_id, "cancelled", proposer.actor, detail).status == "cancelled":
+                    cancelled.append(a.action_id)
         return {**self._view(proposal_id), "cancelled": cancelled}
 
     # --- read -------------------------------------------------------------------------------------------
@@ -644,6 +815,8 @@ class ProposalService:
                     "payload_digest": a.payload_digest,
                     "guardrails": a.guardrails,
                     "reauthentication_required": a.reauth_required,
+                    "approve_all_eligible": approve_all_eligible(a),
+                    "undo_available": a.status in APPLIED and bool(a.inverse),
                 }
                 for a in record.actions
             ],

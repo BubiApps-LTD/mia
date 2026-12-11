@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
 -- grain: one row per store product price entry and version as MIA observed it
--- keys: source, account_id, store_app_ref, product_id, base_plan_id, purchase_option_id, offer_id, offer_phase, country, source_start_date, valid_from
+-- keys: source, account_id, store_app_ref, product_id, base_plan_id, purchase_option_id, offer_id, offer_phase, country, country_reported, source_start_date, valid_from
 -- Store price history (P7.05, SCD2): App Store Connect price schedules of in-app purchases and subscriptions
 -- (app_store_connect/price_schedules, pulled since P7.11, App Manager role) and Google Play base plan, offer
 -- phase and one-time product purchase option regional prices (google_play/base_plan_prices, pulled since
@@ -13,7 +13,9 @@
 -- snapshots with the same content:
 -- valid_from is the pulled_at of the first snapshot that showed it, valid_to the pulled_at of the first
 -- snapshot that showed something else or no entry, 'infinity' while current. The store's own schedule
--- dates stay in source_start_date/source_end_date. An unchanged snapshot reads its rows from data_pull_id
+-- dates stay in source_start_date/source_end_date; effective_end_date adds the start of the next scheduled
+-- entry when the store gives no end (P15.22), so a newly scheduled price closes the previous entry's open
+-- version. An unchanged snapshot reads its rows from data_pull_id
 -- (V-08). project_id comes from the store_app binding (link.store_app, U-09). Prices are the store's own
 -- amounts in their currency (V-04); nothing is converted or computed (U-01).
 WITH pulls AS (
@@ -29,7 +31,7 @@ entries AS (
     SELECT
         source, 'price_schedules' AS stream, account_id, pull_id, app_id AS store_app_ref, product_id,
         product_kind, CAST(NULL AS VARCHAR) AS base_plan_id, offer_id,
-        territory AS country, price_point_id, CAST(customer_price AS DECIMAL(38, 9)) AS price,
+        territory AS country_reported, price_point_id, CAST(customer_price AS DECIMAL(38, 9)) AS price,
         CAST(proceeds AS DECIMAL(38, 9)) AS proceeds, currency, start_date AS source_start_date,
         end_date AS source_end_date, manual, CAST(NULL AS VARCHAR) AS state,
         CAST(NULL AS VARCHAR) AS purchase_option_id,
@@ -59,7 +61,7 @@ entries AS (
         source, 'base_plan_prices' AS stream, account_id, pull_id, package_name AS store_app_ref, product_id,
         coalesce(product_kind, CASE WHEN base_plan_id IS NULL THEN 'one_time' ELSE 'subscription' END)
             AS product_kind,
-        base_plan_id, offer_id, region_code AS country, CAST(NULL AS VARCHAR) AS price_point_id,
+        base_plan_id, offer_id, region_code AS country_reported, CAST(NULL AS VARCHAR) AS price_point_id,
         CAST(price AS DECIMAL(38, 9)) AS price, CAST(NULL AS DECIMAL(38, 9)) AS proceeds, currency,
         CAST(NULL AS DATE) AS source_start_date, CAST(NULL AS DATE) AS source_end_date,
         CAST(NULL AS BOOLEAN) AS manual, state, purchase_option_id, offer_phase, phase_duration,
@@ -67,18 +69,48 @@ entries AS (
         CAST(relative_discount AS DECIMAL(38, 9)) AS relative_discount
     FROM raw.google_play__base_plan_prices
 ),
+coded AS (
+    -- P15.23: country is ISO 3166-1 alpha-2 everywhere. Apple names territories by alpha-3 (XKS for Kosovo),
+    -- turned into alpha-2 by exact lookup in link.country_codes (V-07); a code missing there gives NULL and
+    -- is never guessed. Play region codes are alpha-2 already. country_reported keeps the store's own code.
+    SELECT
+        e.*,
+        CASE WHEN e.source = 'app_store_connect' THEN c.alpha2 ELSE e.country_reported END AS country
+    FROM entries AS e
+    LEFT JOIN link.country_codes AS c ON e.source = 'app_store_connect' AND c.alpha3 = e.country_reported
+),
+dated AS (
+    -- P15.22 (ADR-0056): Apple lists every scheduled entry of a territory, past ones included, each with only
+    -- a start date; an entry ends where the store says, else where the next scheduled entry of the same
+    -- product, territory and offer in the same snapshot starts (an entry without a start date is the
+    -- original price, first in order). store_product_ref is RevenueCat's store identifier of the product:
+    -- '<productId>:<basePlanId>' for a Play subscription base plan and its offer phases, else product_id.
+    SELECT
+        *,
+        coalesce(source_end_date, lead(source_start_date) OVER (
+            PARTITION BY source, account_id, pull_id, store_app_ref, product_id, base_plan_id,
+                purchase_option_id, offer_id, offer_phase, country_reported
+            ORDER BY source_start_date ASC NULLS FIRST
+        )) AS effective_end_date,
+        CASE
+            WHEN source = 'google_play' AND base_plan_id IS NOT NULL THEN product_id || ':' || base_plan_id
+            ELSE product_id
+        END AS store_product_ref
+    FROM coded
+),
 keyed AS (
     SELECT
         *,
         md5(to_json(struct_pack(
             store_app_ref, product_id, base_plan_id, purchase_option_id, offer_id, offer_phase, country,
-            source_start_date
+            country_reported, source_start_date
         ))::VARCHAR) AS unit_key,
         md5(to_json(struct_pack(
-            product_kind, price_point_id, price, proceeds, currency, source_end_date, manual, state,
-            phase_duration, phase_recurrence_count, phase_pricing, absolute_discount, relative_discount
+            product_kind, price_point_id, price, proceeds, currency, source_end_date, effective_end_date,
+            manual, state, phase_duration, phase_recurrence_count, phase_pricing, absolute_discount,
+            relative_discount
         ))::VARCHAR) AS content
-    FROM entries
+    FROM dated
 ),
 units AS (
     SELECT DISTINCT source, stream, account_id, unit_key FROM keyed
@@ -147,6 +179,7 @@ SELECT
     c.account_id AS account_id,
     c.store_app_ref AS store_app_ref,
     c.product_id AS product_id,
+    c.store_product_ref AS store_product_ref,
     c.product_kind AS product_kind,
     c.base_plan_id AS base_plan_id,
     c.purchase_option_id AS purchase_option_id,
@@ -156,6 +189,7 @@ SELECT
     c.phase_recurrence_count AS phase_recurrence_count,
     c.phase_pricing AS phase_pricing,
     c.country AS country,
+    c.country_reported AS country_reported,
     c.price_point_id AS price_point_id,
     c.price AS price,
     c.proceeds AS proceeds,
@@ -164,6 +198,7 @@ SELECT
     c.currency AS currency,
     c.source_start_date AS source_start_date,
     c.source_end_date AS source_end_date,
+    c.effective_end_date AS effective_end_date,
     c.manual AS manual,
     c.state AS state,
     c.valid_from AS valid_from,

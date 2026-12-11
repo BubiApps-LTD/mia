@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import duckdb
+import httpx
 import pytest
 import uvicorn
 from mcp import Client
@@ -150,7 +151,64 @@ async def test_the_ten_read_tools_are_listed_with_schemas_and_read_only_hints(si
     assert names == sorted(tool_names())  # the read tools, source_query_ga4 (P5.02) and sync_request (P8.02)
     assert set(READ_TOOLS) <= set(names)
     assert sorted(tool_names()) == sorted(
-        [*READ_TOOLS, "source_query_ga4", "sync_request", *REPO_TOOLS, *ACTIONS_TOOLS]
+        [
+            *READ_TOOLS,
+            "source_query_ga4",
+            "sync_request",
+            *REPO_TOOLS,
+            *ACTIONS_TOOLS,
+            "connection_test",
+            "connection_credential_link",
+            "setup_status",
+            "setup_step",
+            "human_step_link",
+            "sources_catalog",
+            "connections_list",
+            "connection_get",
+            "connection_create",
+            "connection_update",
+            "stream_set",
+            "stream_history_retry",
+            "connection_discover",
+            "bindings_set",
+            "connection_disconnect",
+            "connection_writes_disable",
+            "project_create",
+            "project_update",
+            "project_delete",
+            "app_add",
+            "app_update",
+            "app_remove",
+            "github_repos_list",
+            "project_repo_add",
+            "project_repo_update",
+            "project_repo_remove",
+            "repo_read_deny_get",
+            "repo_read_deny_set",
+            "cv_schemas_list",
+            "cv_schema_add",
+            "cv_schema_remove",
+            "unassigned_list",
+            "unassigned_assign",
+            "settings_get",
+            "settings_set",
+            "logs_get",
+            "mcp_calls_list",
+            "tokens_list",
+            "token_revoke",
+            "mcp_bundle_get",
+            "oauth_clients_list",
+            "oauth_client_create",
+            "oauth_client_revoke",
+            "oauth_grant_revoke",
+            "oauth_dcr_set",
+            "system_doctor",
+            "backup_create",
+            "backups_list",
+            "warehouse_rebuild",
+            "lake_compact",
+            "person_purge",
+        ]
     )
     assert forbidden_tool_names(names) == []
     for t in tools:
@@ -158,11 +216,93 @@ async def test_the_ten_read_tools_are_listed_with_schemas_and_read_only_hints(si
         assert t.output_schema is not None, t.name
         assert t.output_schema["type"] == "object", t.name
         assert t.annotations is not None, t.name
-        writes_state = t.name in ("sync_request", "actions_propose", "actions_cancel")
+        writes_state = t.name in (
+            "sync_request",
+            "actions_propose",
+            "actions_cancel",
+            "connection_test",
+            "connection_credential_link",
+            "setup_step",
+            "connection_create",
+            "connection_update",
+            "stream_set",
+            "stream_history_retry",
+            "connection_discover",
+            "bindings_set",
+            "connection_disconnect",
+            "connection_writes_disable",
+            "project_create",
+            "project_update",
+            "project_delete",
+            "app_add",
+            "app_update",
+            "app_remove",
+            "project_repo_add",
+            "project_repo_update",
+            "project_repo_remove",
+            "repo_read_deny_set",  # P17.15
+            "cv_schema_add",  # P17.16
+            "cv_schema_remove",  # P17.16
+            "unassigned_assign",  # P17.17
+            "settings_set",  # P17.18
+            "token_revoke",  # P17.20
+            "oauth_client_create",  # P17.22
+            "oauth_client_revoke",  # P17.22
+            "oauth_grant_revoke",  # P17.22
+            "oauth_dcr_set",  # P17.22
+            "guardrails_set",  # P17.24
+            "actions_undo_propose",  # P17.26
+            "action_verify_manual",  # P17.26
+            "backup_create",  # P17.28
+            "warehouse_rebuild",  # P17.29
+            "lake_compact",  # P17.29
+            "person_purge",  # P17.30
+        )
         assert t.annotations.read_only_hint is (not writes_state), t.name
-        assert t.annotations.destructive_hint is False, t.name
+        # P17.09: disconnect and "Disable writes" delete saved keys; P17.12: project_delete
+        destructive = t.name in (
+            "connection_disconnect",
+            "connection_writes_disable",
+            "project_delete",
+            "app_remove",  # P17.13
+            "project_repo_remove",  # P17.14
+            "cv_schema_remove",  # P17.16
+            "token_revoke",  # P17.20
+            "oauth_client_revoke",  # P17.22
+            "oauth_grant_revoke",  # P17.22
+            "person_purge",  # P17.30: an erasure, only after the confirm page
+        )
+        assert t.annotations.destructive_hint is destructive, t.name
         assert t.description, t.name
-        if t.name in (*DATA_TOOLS, "source_query_ga4", "sync_request", *REPO_TOOLS, *ACTIONS_TOOLS):
+        if t.name in (
+            *DATA_TOOLS,
+            "source_query_ga4",
+            "sync_request",
+            *REPO_TOOLS,
+            *ACTIONS_TOOLS,
+            "connection_test",
+            "connection_credential_link",
+            "connection_create",
+            "connection_update",
+            "stream_set",
+            "stream_history_retry",
+            "connection_discover",
+            "bindings_set",
+            "connection_disconnect",
+            "connection_writes_disable",
+            "project_delete",
+            "app_add",
+            "app_update",
+            "app_remove",
+            "github_repos_list",
+            "project_repo_add",
+            "project_repo_update",
+            "project_repo_remove",
+            "cv_schemas_list",
+            "cv_schema_add",
+            "cv_schema_remove",
+            "unassigned_assign",
+        ):
             assert "project" in t.input_schema.get("required", []), t.name
     schema = next(t for t in tools if t.name == "sql_query").output_schema
     assert schema is not None
@@ -364,6 +504,26 @@ async def test_catalog_list_and_describe(site: dict[str, str]) -> None:
     )
 
 
+async def test_column_aliases_are_described_searched_and_named_in_the_refusal(site: dict[str, str]) -> None:
+    """P15.17: catalog_describe lists a column's aliases, catalog_list search finds a table by an alias
+    (also one the generation did not build) and sql_query's refusal of an alias names the documented column
+    first."""
+    described = ok(await call(site, "all", "catalog_describe", table="core.revenue_events"))
+    occurred = next(c for c in described["columns"] if c["name"] == "occurred_at")
+    assert occurred["aliases"] == ["event_at", "event_time"]
+    assert next(c for c in described["columns"] if c["name"] == "event_type")["aliases"] == []
+    found = [t["table"] for t in ok(await call(site, "all", "catalog_list", search="rate_date"))["tables"]]
+    assert found == ["core.fx_rates"], found
+    refused = error(
+        await call(
+            site, "puzzle", "sql_query", project=PUZZLE, sql="SELECT max(event_at) FROM core.revenue_events"
+        )
+    )
+    assert "core.revenue_events has no column event_at" in refused, refused
+    assert "closest: occurred_at" in refused, refused
+    assert "did you mean occurred_at" in refused, refused
+
+
 # --- SQL ---------------------------------------------------------------------------------------------------
 
 
@@ -475,7 +635,28 @@ async def test_scope_refusals(site: dict[str, str]) -> None:
     assert "may not read" in error(unknown)
     assert "project" in error(missing)
     assert "unknown project" in error(await call(site, "all", "project_overview", project="prj-nope"))
-    assert "read scope" in error(await call(site, "propose", "projects_list"))
+    # P16.07: a 2026-07-28 call without the tool's scope is answered 403 insufficient_scope before dispatch
+    async with httpx.AsyncClient() as raw:
+        refused = await raw.post(
+            site["url"],
+            json={
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {"name": "projects_list", "arguments": {}},
+            },
+            headers={
+                "Accept": "application/json, text/event-stream",
+                "Authorization": f"Bearer {site['propose']}",
+                "MCP-Protocol-Version": "2026-07-28",
+                "Mcp-Method": "tools/call",
+                "Mcp-Name": "projects_list",
+            },
+            timeout=10,
+        )
+    assert refused.status_code == 403
+    assert 'scope="read"' in refused.headers["www-authenticate"]
+    assert "read scope" in refused.json()["error_description"]
     assert "rejected" in error(
         await call(site, "all", "sql_query", project=PUZZLE, sql="DROP TABLE core.projects")
     )

@@ -17,10 +17,10 @@ pitfalls:
   - text: ECB covers about 30 currencies; a currency it does not publish has no row.
     always: true
 columns:
-  - {name: source_date, description: The business day the ECB fixed the rate for.}
+  - {name: source_date, aliases: [rate_date, date], description: The business day the ECB fixed the rate for.}
   - {name: source_tz, description: "Time zone of source_date: Europe/Berlin (rates are fixed in Frankfurt around 16:00)."}
   - {name: base, description: "ISO 4217 code of the base currency; always EUR."}
-  - {name: quote, description: ISO 4217 code of the quoted currency.}
+  - {name: quote, aliases: [currency, quote_currency], description: ISO 4217 code of the quoted currency.}
   - {name: rate, type: "DECIMAL(38,9)", additivity: not_additive, vendor_computed: true, description: "Units of quote for one unit of base, exactly as the ECB published it."}
   - {name: pulled_at, description: When MIA pulled the rate (UTC).}
   - {name: pull_id, description: "The newest complete pull that delivered this row (meta.pulls.pull_id). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as."}

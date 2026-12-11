@@ -1,0 +1,192 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+"""P9.18 acceptance: ``live_entity_get`` (docs/mcp/tools.md, J-05).
+
+Against a real ``state.sqlite`` and a fake ad platform (no real account):
+
+- a bound campaign, and an ad set of a bound campaign, are read through the project's connection with its
+  read credential (writes need not be enabled) and returned with their platform values;
+- the binding check (U-09) refuses a campaign of another project before any API call and an ad set of a
+  foreign campaign after the read gives its campaign; a refusal names nothing of the other project and keeps
+  nothing; a campaign the published link assigns to the project is read;
+- entity kinds outside the platform's catalog kinds, unknown platforms, other tokens' projects and a failing
+  platform call are refused with a plain message;
+- every served read is kept in ``state.sqlite`` and the writer publishes it as ``hist.live_entity_reads``,
+  one row per field, which the query sandbox keeps to its project; deleting the project deletes its reads;
+- through the tool layer the tool needs the read scope and one project, its result starts with its
+  provenance, marks ``fields`` as source text and matches its output schema.
+"""
+
+from collections.abc import Iterator
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+
+import duckdb
+import pytest
+from sqlalchemy import Engine
+
+from mia.actions.proposals import ProposalError, ProposalService, Proposer
+from mia.connectors.base.live import LiveEntity
+from mia.mcp.action_tools import ActionToolService, LiveEntityResult
+from mia.mcp.reader import Caller, ReadError
+from mia.mcp.scope import make_service, publish
+from mia.state import open_state, state_path
+from mia.state.live_reads import live_reads
+from mia.state.project_deletion import delete_project
+from mia.state.projects import ProjectStore
+from mia.warehouse.live_reads import publish_live_reads
+from tests.gates.test_isolation import FIXTURE
+from tests.unit.test_action_proposals import ALL, CONN, FOREIGN_MARKS, LINK, P2_ONLY, T0, FakePlatform
+
+READ_C1 = ("meta_ads", "campaign/c1")
+
+
+@dataclass
+class Site:
+    engine: Engine
+    service: ProposalService
+    platform: FakePlatform
+
+
+@pytest.fixture
+def site(tmp_path: Path) -> Iterator[Site]:
+    engine = open_state(state_path(tmp_path))
+    projects = ProjectStore(engine)
+    projects.create_project("Alpha", project_id="p1")
+    projects.create_project("Bravo", project_id="p2")
+    projects.add_connection(CONN, source="meta_ads", level="account", display_name="Shared Meta")
+    projects.bind("p1", CONN, "campaign", "c1")
+    projects.bind("p2", CONN, "campaign", "c2")
+    platform = FakePlatform()  # writes are never enabled here: a live read uses the read credential
+    service = ProposalService(lambda: engine, platform.live_read, lambda s, c: LINK.get((s, c)))
+    yield Site(engine, service, platform)
+    engine.dispose()
+
+
+async def refused(site: Site, source: str, entity: str, who: Proposer = ALL, project: str = "p1") -> str:
+    with pytest.raises(ProposalError) as info:
+        await site.service.live_entity(who, project, source, entity)
+    return str(info.value)
+
+
+async def test_a_bound_campaign_and_its_ad_set_are_read_live_and_kept(site: Site) -> None:
+    campaign = await site.service.live_entity(ALL, "p1", *READ_C1)
+    assert campaign["project_id"] == "p1"
+    assert campaign["connection_id"] == CONN
+    assert campaign["entity"] == "campaign/c1"
+    assert campaign["entity_kind"] == "campaign"
+    assert campaign["campaign_id"] == "c1"
+    assert campaign["read_at"] == "2026-10-31T09:00:00Z"
+    assert campaign["fields"] == {
+        "campaign_id": "c1",
+        "name": "Alpha",
+        "status": "ACTIVE",
+        "daily_budget": "100.00",
+    }
+    adset = await site.service.live_entity(ALL, "p1", "meta_ads", " adset/s1 ")
+    assert (adset["entity"], adset["campaign_id"]) == ("adset/s1", "c1")  # the campaign from the live read
+    assert site.platform.reads == ["campaign/c1", "adset/s1"]
+
+    kept = live_reads(site.engine)
+    assert {r.read_id for r in kept} == {campaign["read_id"], adset["read_id"]}
+    c1 = [(r.entity_type, r.entity_id, r.field, r.value) for r in kept if r.read_id == campaign["read_id"]]
+    assert c1 == [  # one row per field, in field order
+        ("campaign", "c1", "campaign_id", "c1"),
+        ("campaign", "c1", "daily_budget", "100.00"),
+        ("campaign", "c1", "name", "Alpha"),
+        ("campaign", "c1", "status", "ACTIVE"),
+    ]
+    assert {(r.project_id, r.connection_id, r.platform, r.campaign_id, r.read_at) for r in kept} == {
+        ("p1", CONN, "meta_ads", "c1", T0)
+    }
+
+
+async def test_a_campaign_the_published_link_assigns_is_read(site: Site) -> None:
+    assert (await site.service.live_entity(ALL, "p1", "meta_ads", "campaign/c3"))["fields"][
+        "name"
+    ] == "Linked"
+
+
+async def test_foreign_entities_are_refused_without_naming_them_and_nothing_is_kept(site: Site) -> None:
+    message = await refused(site, "meta_ads", "campaign/c2")
+    assert site.platform.reads == []  # a campaign is checked before any API call
+    assert "not assigned to this project" in message
+    message = await refused(site, "meta_ads", "adset/s2")
+    assert site.platform.reads == ["adset/s2"]  # its campaign comes from the read, which is then refused
+    for text in (
+        message,
+        await refused(site, "meta_ads", "campaign/c4"),
+        await refused(site, *READ_C1, P2_ONLY),
+    ):
+        assert not any(mark in text for mark in FOREIGN_MARKS), text
+    assert "may not use" in await refused(site, *READ_C1, P2_ONLY)
+    assert "not assigned" in await refused(site, "meta_ads", "adset/nope")
+    assert live_reads(site.engine) == ()
+
+
+async def test_kinds_platforms_and_connections_outside_the_project_are_refused(site: Site) -> None:
+    assert "reads: campaign, adset, ad" in await refused(site, "meta_ads", "keyword/k1")
+    assert "platform must be one of" in await refused(site, "facebook", "campaign/c1")
+    assert "<kind>/<id>" in await refused(site, "meta_ads", "c1")
+    assert "no google_ads connection" in await refused(site, "google_ads", "campaign/c1")
+    assert "unknown project" in await refused(site, *READ_C1, ALL, "p9")
+    with pytest.raises(ProposalError, match="connection_id is not a connection"):
+        await site.service.live_entity(ALL, "p1", *READ_C1, connection_id="conn-other")
+    assert site.platform.reads == []
+    assert live_reads(site.engine) == ()
+
+
+async def test_a_failing_platform_call_is_a_plain_refusal(site: Site) -> None:
+    async def broken(connection_id: str, source: str, entity: str) -> LiveEntity:
+        raise TimeoutError("socket detail that is not for the agent")
+
+    service = ProposalService(lambda: site.engine, broken, lambda s, c: None)
+    with pytest.raises(ProposalError, match=r"^the live read failed \(TimeoutError\); try again$"):
+        await service.live_entity(ALL, "p1", *READ_C1)
+    assert live_reads(site.engine) == ()
+
+
+async def test_the_kept_reads_are_published_as_hist_rows_and_deleted_with_the_project(site: Site) -> None:
+    await site.service.live_entity(ALL, "p1", *READ_C1)
+    with duckdb.connect() as conn:
+        publish_live_reads(conn)
+        assert conn.execute("SELECT count(*) FROM hist.live_entity_reads").fetchall() == [(0,)]
+        publish_live_reads(conn, live_reads(site.engine))
+        got = conn.execute(
+            "SELECT project_id, platform, entity_type, entity_id, campaign_id, field, value, read_at "
+            "FROM hist.live_entity_reads WHERE field = 'status'"
+        ).fetchall()
+    assert got == [("p1", "meta_ads", "campaign", "c1", "c1", "status", "ACTIVE", T0)]
+    delete_project(site.engine, "p1", clock=lambda: datetime(2026, 11, 1, tzinfo=UTC))
+    assert live_reads(site.engine) == ()
+
+
+async def test_the_tool_reads_in_project_scope_and_the_warehouse_keeps_it_to_the_project() -> None:
+    site = make_service(FIXTURE)
+    try:
+        tools = ActionToolService(site.proposals, site.reader)
+        reader = Caller("tok-x", ("read",), ("p1",))
+        data = await tools.live(reader, "p1", "meta_ads", "campaign/c-alpha", None)
+        LiveEntityResult.model_validate(data)
+        assert list(data)[:2] == ["provenance", "untrusted"]
+        assert data["provenance"].startswith("provenance: live read from the meta_ads API")
+        assert data["read_id"] in data["provenance"]
+        assert data["untrusted"]["fields"] == ["fields"]
+        assert data["fields"] == {"campaign_id": "c-alpha", "status": "ACTIVE"}
+        with pytest.raises(ReadError, match="no read scope"):
+            await tools.live(Caller("tok-p", ("propose",), None), "p1", "meta_ads", "campaign/c-alpha", None)
+        with pytest.raises(ReadError, match="one project"):
+            await tools.live(reader, "portfolio", "meta_ads", "campaign/c-alpha", None)
+        with pytest.raises(ProposalError, match="not assigned to this project"):
+            await tools.live(Caller("tok-y", ("read",), None), "p1", "meta_ads", "campaign/c-bravo", None)
+
+        publish(site._engine, site._folder)  # the writer's next run publishes the read into hist
+        sql = "SELECT entity_id, field, value FROM hist.live_entity_reads ORDER BY field"
+        assert site._all_rows(site._caller("tok-p1"), "p1", sql) == [
+            {"entity_id": "c-alpha", "field": "campaign_id", "value": "c-alpha"},
+            {"entity_id": "c-alpha", "field": "status", "value": "ACTIVE"},
+        ]
+        assert site._all_rows(site._caller("tok-all"), "p2", sql) == []  # another project sees none
+    finally:
+        site.close()

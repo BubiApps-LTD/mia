@@ -30,8 +30,7 @@ project-level connection of another project cannot be bound, and a store key bel
 """
 
 import logging
-from collections.abc import Mapping
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -39,16 +38,13 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, R
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import Engine
 
+from mia.manage import bindings as shared_bindings
+from mia.manage import projects as shared_projects
 from mia.panel_api.auth import require_session
 from mia.panel_api.publish import WarehousePublish, published_view, warehouse_publish
-from mia.state.part_names import PartName, PartNameStore
-from mia.state.project_deletion import delete_project as delete_project_rows
 from mia.state.projects import (
     App,
-    Binding,
-    Connection,
     CvEntry,
-    CvSchema,
     Project,
     ProjectConflictError,
     ProjectModelError,
@@ -56,7 +52,6 @@ from mia.state.projects import (
     ProjectSnapshot,
     ProjectStore,
 )
-from mia.warehouse.publisher import Publisher
 
 __all__ = ["router"]
 
@@ -255,19 +250,18 @@ def _project(p: Project, snapshot: ProjectSnapshot) -> ProjectInfo:
     )
 
 
-def _binding(b: Binding, names: Mapping[tuple[str, str, str], PartName]) -> BindingInfo:
-    named = names.get((b.connection_id, b.selector_type, b.selector_value))
+def _binding(b: shared_projects.BoundPart) -> BindingInfo:
     return BindingInfo(
         connection_id=b.connection_id,
         source=b.source,
         selector_type=b.selector_type,
         selector_value=b.selector_value,
         method=b.method,  # type: ignore[arg-type]  # the store admits only METHODS
-        name=None if named is None else named.name,
+        name=b.name,
     )
 
 
-def _connection(c: Connection) -> ConnectionInfo:
+def _connection(c: shared_projects.UsableConnection) -> ConnectionInfo:
     return ConnectionInfo(
         connection_id=c.connection_id,
         source=c.source,
@@ -282,15 +276,11 @@ def _detail(store: ProjectStore, project_id: str, request: Request) -> ProjectDe
     project = snapshot.project(project_id)
     if project is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"project {project_id} does not exist")
-    names = PartNameStore(store.engine).all()
+    # the same parts as MCP project_overview (P17.11, R-MCP)
     return ProjectDetail(
         project=_project(project, snapshot),
-        bindings=[_binding(b, names) for b in snapshot.bindings if b.project_id == project_id],
-        connections=[
-            _connection(c)
-            for c in snapshot.connections
-            if c.level == "account" or c.owner_project_id == project_id
-        ],
+        bindings=[_binding(b) for b in shared_projects.project_bindings(store, snapshot, project_id)],
+        connections=[_connection(c) for c in shared_projects.usable_connections(snapshot, project_id)],
         warehouse=warehouse_publish(store.engine, published_view(request)),
     )
 
@@ -303,18 +293,13 @@ def _schemas(store: ProjectStore, project_id: str) -> list[CvSchemaInfo]:
     snapshot = store.snapshot()
     if snapshot.project(project_id) is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"project {project_id} does not exist")
-    mine = [v for v in snapshot.cv_schemas if v.project_id == project_id]
-
-    def next_start(v: CvSchema) -> str | None:
-        later = [w.valid_from for w in mine if w.app_id == v.app_id and w.valid_from > v.valid_from]
-        return _iso(min(later)) if later else None
-
+    # the same rows as MCP cv_schemas_list (P17.16, R-MCP)
     return [
         CvSchemaInfo(
             schema_id=v.schema_id,
             app_id=v.app_id,
             valid_from=_iso(v.valid_from),
-            valid_to=next_start(v),
+            valid_to=None if v.valid_to is None else _iso(v.valid_to),
             note=v.note,
             entries=[
                 CvEntryBody(
@@ -327,7 +312,7 @@ def _schemas(store: ProjectStore, project_id: str) -> list[CvSchemaInfo]:
             ],
             created_at=_iso(v.created_at),
         )
-        for v in mine
+        for v in shared_projects.cv_schemas(snapshot, project_id)
     ]
 
 
@@ -348,7 +333,9 @@ async def create_project(body: ProjectCreate, request: Request) -> ProjectDetail
     """A new project; its apps and sources are added next."""
     store = _store(request)
     try:
-        project_id = store.create_project(
+        # the same steps as MCP project_create (P17.11, R-MCP)
+        project_id = shared_projects.create_project(
+            store,
             body.name,
             aliases=body.aliases,
             description=body.description,
@@ -369,42 +356,24 @@ async def get_project(project_id: str, request: Request) -> ProjectDetail:
 async def update_project(project_id: str, body: ProjectUpdate, request: Request) -> ProjectDetail:
     """Edit the name, aliases, description or reporting currency hint."""
     store = _store(request)
-    sent = body.model_fields_set
-    if "name" in sent and body.name is None:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "the project name must not be empty")
-    if "aliases" in sent and body.aliases is None:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "aliases must be a list")
-    clear = [f for f in ("description", "reporting_currency_hint") if f in sent and getattr(body, f) is None]
-    if body.description is not None and not body.description.strip():
-        clear.append("description")
     try:
-        store.update_project(
+        # the same steps as MCP project_update (P17.11, R-MCP)
+        shared_projects.update_project(
+            store,
             project_id,
+            body.model_fields_set,
             name=body.name,
             aliases=body.aliases,
-            description=body.description if body.description and body.description.strip() else None,
+            description=body.description,
             reporting_currency_hint=body.reporting_currency_hint,
-            clear=clear,
         )
     except ProjectModelError as exc:
         raise _refused(exc) from None
     return _detail(store, project_id, request)
 
 
-def _refresh_after_delete(folder: Path, engine: Engine, publisher: Publisher | None = None) -> None:
-    """Publish a generation without the deleted project (the writer process, T-01) through the writer's
-    publisher (P11.33). The publish is owed until it succeeds: a failure leaves the lake dirty and the
-    publisher's loop publishes it, so the deletion never stays in the served generation (U-09)."""
-    from mia.datadir import WAREHOUSE_FILE
-    from mia.mcp.ga4_tool import refresh_warehouse
-
-    if not (folder / WAREHOUSE_FILE).exists():
-        return  # nothing is published yet, so nothing serves the project's data
-    path = publisher or Publisher(lambda e: refresh_warehouse(folder, e), folder / "lake")
-    try:
-        path.publish(engine)
-    except Exception:
-        log.exception("the warehouse run after a project deletion failed; the publisher retries it")
+_refresh_after_delete = shared_projects.refresh_after_delete
+"""The publish after a deletion, shared with MCP ``project_delete`` (P17.12)."""
 
 
 @router.delete("/{project_id}", operation_id="deleteProject")
@@ -419,7 +388,8 @@ async def delete_project(project_id: str, request: Request, background: Backgrou
     try:
         # the accounts the project's connections' credentials name, read before the credentials go
         named = getattr(request.app.state, "named_lake_accounts", None)
-        deleted = delete_project_rows(store.engine, project_id, named_accounts=named)
+        # the same steps as MCP project_delete (P17.12, R-MCP)
+        deleted = shared_projects.delete_project(store.engine, project_id, named_accounts=named)
     except ProjectModelError as exc:
         raise _refused(exc) from None
     folder = getattr(request.app.state, "data_dir", None)
@@ -438,7 +408,9 @@ async def add_app(project_id: str, body: AppCreate, request: Request) -> Project
     """An app by bundle ID/package name, or picked through a connection (binds its ``store_app`` part)."""
     store = _store(request)
     try:
-        store.add_app(
+        # the same steps as MCP app_add (P17.13, R-MCP)
+        shared_projects.add_app(
+            store,
             project_id,
             platform=body.platform,
             name=body.name,
@@ -456,19 +428,16 @@ async def add_app(project_id: str, body: AppCreate, request: Request) -> Project
 async def update_app(project_id: str, app_id: str, body: AppUpdate, request: Request) -> ProjectDetail:
     """Edit the app's name, store key or App Store ID; 409 when the key belongs to another app (U-09)."""
     store = _store(request)
-    sent = body.model_fields_set
-    for field in ("name", "store_key"):
-        if field in sent and getattr(body, field) is None:
-            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"{field} must not be empty")
-    adam = body.apple_adam_id.strip() if body.apple_adam_id is not None else None
     try:
-        store.update_app(
+        # the same steps as MCP app_update (P17.13, R-MCP)
+        shared_projects.update_app(
+            store,
             project_id,
             app_id,
+            body.model_fields_set,
             name=body.name,
             store_key=body.store_key,
-            apple_adam_id=adam or None,
-            clear_adam_id="apple_adam_id" in sent and not adam,
+            apple_adam_id=body.apple_adam_id,
         )
     except ProjectModelError as exc:
         raise _refused(exc) from None
@@ -493,7 +462,8 @@ async def remove_app(project_id: str, app_id: str, request: Request) -> ProjectD
     """Remove the app; a store binding it created through a connection goes with it."""
     store = _store(request)
     try:
-        store.remove_app(project_id, app_id)
+        # the same steps as MCP app_remove (P17.13, R-MCP)
+        shared_projects.remove_app(store, project_id, app_id)
     except ProjectModelError as exc:
         raise _refused(exc) from None
     return _detail(store, project_id, request)
@@ -504,7 +474,10 @@ async def add_binding(project_id: str, body: BindingCreate, request: Request) ->
     """Mark one part of a connection (an ad account, a RevenueCat project...) as this project's."""
     store = _store(request)
     try:
-        store.bind(project_id, body.connection_id, body.selector_type, body.selector_value, method="manual")
+        # the same steps as MCP bindings_set(add) (P17.07, R-MCP)
+        shared_bindings.add_binding(
+            store, project_id, body.connection_id, body.selector_type, body.selector_value
+        )
     except ProjectModelError as exc:
         raise _refused(exc) from None
     return _detail(store, project_id, request)
@@ -520,7 +493,8 @@ async def remove_binding(
 ) -> ProjectDetail:
     """Unmark a part of a connection; 404 when the project has no such binding."""
     store = _store(request)
-    if not store.unbind(project_id, connection_id, selector_type, selector_value):
+    # the same steps as MCP bindings_set(remove) (P17.07, R-MCP)
+    if not shared_bindings.remove_binding(store, project_id, connection_id, selector_type, selector_value):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "the project has no such binding")
     return _detail(store, project_id, request)
 
@@ -536,10 +510,12 @@ async def add_cv_schema(project_id: str, body: CvSchemaCreate, request: Request)
     """Enter a schema version of an iOS app: from ``valid_from`` (00:00 UTC) until its next version."""
     store = _store(request)
     try:
-        store.add_cv_schema(
+        # the same steps as MCP cv_schema_add (P17.16, R-MCP)
+        shared_projects.add_cv_schema(
+            store,
             project_id,
             body.app_id,
-            valid_from=datetime.combine(body.valid_from, time(0), tzinfo=UTC),
+            valid_from=body.valid_from,
             entries=[
                 CvEntry(e.postback_window, e.fine_value, e.coarse_value, e.meaning) for e in body.entries
             ],
@@ -555,7 +531,8 @@ async def remove_cv_schema(project_id: str, schema_id: str, request: Request) ->
     """Remove an entered schema version (the previous version then holds until the next one)."""
     store = _store(request)
     try:
-        store.remove_cv_schema(project_id, schema_id)
+        # the same steps as MCP cv_schema_remove (P17.16, R-MCP)
+        shared_projects.remove_cv_schema(store, project_id, schema_id)
     except ProjectModelError as exc:
         raise _refused(exc) from None
     return _schemas(store, project_id)

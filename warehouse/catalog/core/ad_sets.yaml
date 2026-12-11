@@ -27,7 +27,7 @@ columns:
   - {name: account_id, description: "The ad account ID (digits only): Meta ad account, Apple Ads org or TikTok advertiser."}
   - {name: adset_id, source_field: id, description: "The ad set id."}
   - {name: campaign_id, source_field: campaign_id, description: "The ad set's campaign."}
-  - {name: name, source_field: name, description: "The ad set name (untrusted free text)."}
+  - {name: name, aliases: [adset_name, ad_set_name], source_field: name, description: "The ad set name (untrusted free text)."}
   - {name: status, source_field: status, description: "The configured status, e.g. ACTIVE or PAUSED."}
   - {name: effective_status, source_field: effective_status, description: "The network's effective status, e.g. Meta CAMPAIGN_PAUSED or TikTok secondary_status ADGROUP_STATUS_DELIVERY_OK."}
   - {name: daily_budget, type: "DECIMAL(38,9)", source_field: daily_budget, description: "Daily budget in currency (Meta's integer in the smallest unit divided by the currency offset); NULL when the budget is on the campaign."}

@@ -24,6 +24,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import CallToolResult, TextContent, ToolAnnotations
 from pydantic import BaseModel, Field
 
+from mia.manage.publish import WarehousePublish
 from mia.mcp.budget import Page
 from mia.mcp.reader import MAX_JOB_IDS, Caller, ReadError, ReadService
 from mia.mcp.untrusted import NOTICE
@@ -126,6 +127,12 @@ class Stream(BaseModel):
         "the pull); later than covered_through when the source had no newer data.",
     )
     truncated_pulls: int
+    written_by: str | None = Field(
+        default=None,
+        description="The stream whose job writes this stream's pulls when that is another stream's job (e.g. "
+        "RevenueCat's scan sub-streams are written by the customers job; see that row for its jobs); null "
+        "when this stream's own job writes them. One job can write several streams' pulls.",
+    )
 
 
 class StreamHoldInfo(BaseModel):
@@ -152,13 +159,36 @@ class OpenGap(BaseModel):
 
 class SyncStream(Stream):
     next_due: str | None
-    jobs: dict[str, int]
+    jobs: dict[str, int] = Field(
+        description="Every job of this stream ever, by <kind>_<status> (history, never deleted): not "
+        "comparable to pulls, since old runs stay counted and a job that found nothing new writes an empty "
+        "or unchanged pull; read jobs_recent and written_by for the jobs behind the pulls."
+    )
+    jobs_recent: dict[str, int] = Field(
+        default_factory=dict,
+        description="The same counts restricted to the last 7 days' jobs of this stream (finished in the "
+        "window, or still queued or running).",
+    )
     last_error: str | None
     gaps: dict[str, int]
-    health: Literal["ok", "failed", "needs_attention", "retrying", "never_synced", "not_scheduled"] = Field(
+    health: Literal[
+        "ok", "failed", "needs_attention", "retrying", "never_synced", "not_scheduled", "stopped"
+    ] = Field(
         description="From the newest finished scheduled or manual pull only; backfill and gap fill never "
         "set or clear it. not_scheduled: the connector cannot pull this stream for the connection as it "
-        "is configured (reason in will_not_sync)."
+        "is configured (reason in will_not_sync). stopped: the connection is auth_error or disconnected, so "
+        "no stream of it is pulled until the credential is renewed or its test passes (see stopped and "
+        "connection_status); a hold still reads needs_attention."
+    )
+    connection_status: str | None = Field(
+        default=None,
+        description="The status of the row's connection (active, untested, auth_error, disconnected...); "
+        "null for a pull no connection of the scope claims.",
+    )
+    stopped: dict[str, str | None] | None = Field(
+        default=None,
+        description="Present only while health is stopped: connection_status, and since (the newest pull "
+        "the source rejected with a 401, UTC; null when unknown).",
     )
     history: dict[str, int] = Field(
         description="Backfill and gap-fill parts: done, failed and pending (queued or running)."
@@ -212,6 +242,16 @@ class SyncStream(Stream):
     )
     typical_seconds: int | None = Field(
         default=None, description="Typical run time of this stream's recent finished pulls, in seconds."
+    )
+    scan_coverage: dict[str, Any] | None = Field(
+        default=None,
+        description="RevenueCat customers row only: the REST scan's coverage in the published generation, "
+        "counted by MIA over this connection's accounts (counts of MIA's own reads, not a metric): "
+        "customers_listed (newest list), read_newest_scan, read_at_least_once and never_read, "
+        "read_at_least_once_by_stream and never_read_by_stream (per per-customer stream: a read before that "
+        "stream existed counts as never read), known_subscribers, subscribers_not_read_newest_scan, "
+        "oldest_last_read_at, newest_scan_at (UTC) and meaning (which counts answer 'history complete' and "
+        "'state fresh'). Use these instead of counting details_read yourself.",
     )
 
 
@@ -281,6 +321,11 @@ class Overview(_Out):
     held_streams: int = Field(
         default=0, description="Streams held by a permanent error (needs attention; see sync_status hold)."
     )
+    stopped_streams: int = Field(
+        default=0,
+        description="Streams stopped because their connection is auth_error or disconnected (not counted in "
+        "failing_streams; the connection warning names the cause).",
+    )
     open_gaps: int = Field(
         default=0, description="Open gap days of the visible streams (dates in sync_status)."
     )
@@ -324,6 +369,32 @@ class Resolution(_Out):
     candidates: list[Candidate]
 
 
+class BoundPart(BaseModel):
+    """One binding of the project, as the panel's Overview shows it (P17.11)."""
+
+    connection_id: str
+    source: str
+    selector_type: str = Field(description="The kind of part: store_app, ad_account, rc_project, repo...")
+    selector_value: str = Field(description="The part's ID at the source (untrusted text, S-08).")
+    method: Literal["auto", "manual"] = Field(
+        description="auto: bound when an app was added through the connection; manual: bound by a person or "
+        "bindings_set."
+    )
+    name: str | None = Field(
+        default=None, description="The name the source reported at the last discovery (untrusted text)."
+    )
+
+
+class UsableConnection(BaseModel):
+    """A connection the project may use: account-level ones and its own project-level ones (never a key)."""
+
+    connection_id: str
+    source: str
+    level: Literal["account", "project"]
+    display_name: str = Field(description="Typed by a person or an agent (untrusted text, S-08).")
+    status: str
+
+
 class ProjectOverview(_Out):
     project_id: str
     name: str
@@ -334,6 +405,21 @@ class ProjectOverview(_Out):
     connections: list[Connection]
     campaigns: dict[str, int] = Field(description="Campaigns bound to the project, per source.")
     repos: list[str]
+    bindings: list[BoundPart] = Field(
+        default_factory=list,
+        description="The project's bindings with selector and method, like the panel's Overview; campaign "
+        "bindings are counted in campaigns instead.",
+    )
+    usable_connections: list[UsableConnection] = Field(
+        default_factory=list,
+        description="Connections the project may bind parts of (bindings_set): every account-level "
+        "connection and the project's own project-level ones.",
+    )
+    publish: WarehousePublish | None = Field(
+        default=None,
+        description="The warehouse publish state the panel's Overview banner shows; error is panel-only "
+        "(always null here), reason is the classified cause.",
+    )
     pending_proposals: int
     warnings: list[str]
     failed_jobs: int = Field(
@@ -346,6 +432,11 @@ class ProjectOverview(_Out):
     )
     held_streams: int = Field(
         default=0, description="Streams held by a permanent error (needs attention; see sync_status hold)."
+    )
+    stopped_streams: int = Field(
+        default=0,
+        description="Streams stopped because their connection is auth_error or disconnected (not counted in "
+        "failing_streams; the connection warning names the cause).",
     )
     open_gaps: int = Field(
         default=0, description="Open gap days of the visible streams (dates in sync_status)."
@@ -409,6 +500,11 @@ class Column(BaseModel):
     pii_class: str | None
     mcp_exposure: str | None
     example: str | None
+    aliases: list[str] = Field(
+        default_factory=list,
+        description="Also written as: names agents use for this column because another table names the same "
+        "concept so; sql_query points from them to this column.",
+    )
 
 
 class JsonKey(BaseModel):
@@ -468,9 +564,43 @@ class WarehouseState(BaseModel):
     reason: str | None = Field(description="open_file_limit, disk_full, model_error or other; null when ok.")
 
 
+class ConnectionRecovery(BaseModel):
+    """One connection's way back from auth_error (P16.05)."""
+
+    connection_id: str
+    source: str
+    connection_status: str
+    auth_error_cause: Literal["rejected_401", "permission_403"] | None = Field(
+        description="Why the connection stopped: its newest credential stop was a 401 (the source rejected "
+        "the key) or a 403 (a missing permission); null when no stop is on record (a failed Test) or the "
+        "connection is not on auth_error."
+    )
+    last_test_at: str | None = Field(
+        description="The last connection test (MIA's own re-test, the panel's Test or connection_test), UTC."
+    )
+    last_test_result: str | None = Field(
+        description="passed, or failed: <error> (untrusted source text, credential values removed)."
+    )
+    next_test_at: str | None = Field(
+        description="The earliest time MIA tests the saved credential again by itself, UTC; null when only "
+        "a human can clear it (a required 403, no stop on record, no saved credential): fix the cause, then "
+        "run connection_test."
+    )
+    auth_strikes: int = Field(
+        description="401s within the last hour of a connection not yet on auth_error (3 from two jobs set "
+        "it); 0 on auth_error."
+    )
+    next_step: str = Field(description="What happens next and who acts (MIA's text).")
+
+
 class SyncStatus(_Out):
     scope: str | None
     streams: list[SyncStream]
+    connections: list[ConnectionRecovery] = Field(
+        default_factory=list,
+        description="The scope's connections on auth_error or with recent 401 strikes: why they stopped, "
+        "their last test and when MIA tests them next (P16.05).",
+    )
     jobs: list[JobState] | None = Field(
         default=None, description="The jobs asked for with job_ids, in that order; null when none were asked."
     )
@@ -564,7 +694,8 @@ def register_read_tools(server: MCPServer, service: ReadService) -> None:
     @tool(
         "project_overview",
         "Project overview",
-        "One project's apps, bound sources and their freshness, bound campaign counts, repos and warnings.",
+        "One project's apps, bound sources and their freshness, bindings with selector and method, the "
+        "connections it may use, bound campaign counts, repos, the warehouse publish state and warnings.",
     )
     async def project_overview(project: Project) -> ProjectOverview:
         return ProjectOverview.model_validate(await call(service.project_overview, project))

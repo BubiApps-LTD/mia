@@ -16,6 +16,7 @@ and keeps the ``Host`` header), and CIMD documents come from a fixture network b
 
 A read-only token reads the demo data, but **every** tool that is not read-only (the propose and sync
 scopes' tools, checked against ``tools/list``) is refused with nothing changed: no proposal, no sync job.
+A 2026-07-28 call is refused with HTTP 403 ``insufficient_scope`` before dispatch (P16.07, ADR-0045).
 The token with the propose scope gets past that check. No approve or execute tool is ever listed (U-02).
 Revoking the grant in the panel ends the remote client's access.
 """
@@ -45,6 +46,7 @@ from mcp.shared.auth import (
     OAuthClientMetadata,
     OAuthToken,
 )
+from mcp.shared.exceptions import MCPError
 from mcp.types import CallToolResult
 
 from mia.app import create_app
@@ -84,6 +86,43 @@ NO_SCOPE: dict[str, str] = {
     "actions_propose": NO_PROPOSE,
     "actions_cancel": NO_PROPOSE,
     "sync_request": "no sync scope",
+    "connection_test": "no sync scope",  # P16.04
+    "connection_credential_link": "no secrets scope",  # P16.11
+    "setup_step": "no configure scope",  # P16.13
+    "connection_create": "no configure scope",  # P17.04
+    "connection_update": "no configure scope",  # P17.05
+    "stream_set": "no configure scope",  # P17.05
+    "stream_history_retry": "no sync scope",  # P17.06
+    "connection_discover": "no configure scope",  # P17.07
+    "bindings_set": "no configure scope",  # P17.07
+    "connection_disconnect": "no admin scope",  # P17.09
+    "connection_writes_disable": "no configure scope",  # P17.09
+    "project_create": "no configure scope",  # P17.11
+    "project_update": "no configure scope",  # P17.11
+    "project_delete": "no admin scope",  # P17.12
+    "app_add": "no configure scope",  # P17.13
+    "app_update": "no configure scope",  # P17.13
+    "app_remove": "no configure scope",  # P17.13
+    "project_repo_add": "no configure scope",  # P17.14
+    "project_repo_update": "no configure scope",  # P17.14
+    "project_repo_remove": "no configure scope",  # P17.14
+    "repo_read_deny_set": "no admin scope",  # P17.15
+    "cv_schema_add": "no configure scope",  # P17.16
+    "cv_schema_remove": "no configure scope",  # P17.16
+    "unassigned_assign": "no configure scope",  # P17.17
+    "settings_set": "no admin scope",  # P17.18
+    "token_revoke": "no admin scope",  # P17.20
+    "oauth_client_create": "no admin scope",  # P17.22
+    "oauth_client_revoke": "no admin scope",  # P17.22
+    "oauth_grant_revoke": "no admin scope",  # P17.22
+    "oauth_dcr_set": "no admin scope",  # P17.22
+    "guardrails_set": "no admin scope",  # P17.24
+    "actions_undo_propose": NO_PROPOSE,  # P17.26
+    "action_verify_manual": NO_PROPOSE,  # P17.26
+    "backup_create": "no admin scope",  # P17.28
+    "warehouse_rebuild": "no admin scope",  # P17.29
+    "lake_compact": "no admin scope",  # P17.29
+    "person_purge": "no admin scope",  # P17.30
 }
 # A well-formed call per tool that is not read-only; the set is checked against tools/list, so a new write
 # tool fails this scenario until it is covered here.
@@ -102,6 +141,70 @@ WRITE_CALLS: dict[str, dict[str, Any]] = {
     },
     "actions_cancel": {"project": PUZZLE, "proposal_id": "prop_does_not_exist"},
     "sync_request": {"project": PUZZLE, "repo": "bubiapps/puzzle-pals"},
+    "connection_test": {"project": PUZZLE, "connection": "conn-does-not-exist"},  # P16.04
+    "connection_credential_link": {"project": PUZZLE, "connection": "conn-does-not-exist"},  # P16.11
+    "setup_step": {"step": "complete"},  # P16.13
+    "connection_create": {"project": PUZZLE, "source": "revenuecat", "display_name": "RC"},  # P17.04
+    # P17.05
+    "connection_update": {"project": PUZZLE, "connection": "conn-does-not-exist", "sync_every": "6h"},
+    "stream_set": {"project": PUZZLE, "connection": "conn-does-not-exist", "stream": "s", "enabled": False},
+    "stream_history_retry": {"project": PUZZLE, "connection": "conn-does-not-exist", "stream": "s"},  # P17.06
+    "connection_discover": {"project": PUZZLE, "connection": "conn-does-not-exist"},  # P17.07
+    "bindings_set": {  # P17.07
+        "project": PUZZLE,
+        "op": "remove",
+        "connection": "conn-does-not-exist",
+        "selector_type": "ad_account",
+        "selector_value": "act_1",
+    },
+    "connection_disconnect": {"project": PUZZLE, "connection": "conn-does-not-exist"},  # P17.09
+    "connection_writes_disable": {"project": PUZZLE, "connection": "conn-does-not-exist"},  # P17.09
+    "project_create": {"name": "Not created"},  # P17.11
+    "project_update": {"project": PUZZLE, "name": "Not renamed"},  # P17.11
+    "project_delete": {"project": PUZZLE},  # P17.12
+    "app_add": {
+        "project": PUZZLE,
+        "name": "Not added",
+        "platform": "android",
+        "package_name": "com.x.y",
+    },  # P17.13
+    "app_update": {"project": PUZZLE, "app": "a-does-not-exist", "name": "Not renamed"},  # P17.13
+    "app_remove": {"project": PUZZLE, "app": "a-does-not-exist"},  # P17.13
+    "project_repo_add": {
+        "project": PUZZLE,
+        "connection": "github-none",
+        "repo": "acme/none",
+        "role": "app",
+    },  # P17.14
+    "project_repo_update": {"project": PUZZLE, "repo": "acme/none", "role": "app"},  # P17.14
+    "project_repo_remove": {"project": PUZZLE, "repo": "acme/none"},  # P17.14
+    "repo_read_deny_set": {"add": ["*.not-added"]},  # P17.15
+    "cv_schema_add": {
+        "project": PUZZLE,
+        "app": "a-does-not-exist",
+        "valid_from": "2026-12-01",
+        "entries": [{"postback_window": 1, "fine_value": 1, "meaning": "x"}],
+    },  # P17.16
+    "cv_schema_remove": {"project": PUZZLE, "schema": "does-not-exist"},  # P17.16
+    "unassigned_assign": {
+        "project": PUZZLE,
+        "kind": "campaign",
+        "connection": "conn-does-not-exist",
+        "value": "1",
+    },  # P17.17
+    "settings_set": {"backups_keep": 90},  # P17.18
+    "token_revoke": {"token_id": "tok_does_not_exist"},  # P17.20
+    "oauth_client_create": {"name": "agent client", "redirect_uris": [AGENT_REDIRECT]},  # P17.22
+    "oauth_client_revoke": {"client_id": "mia_client_does_not_exist"},  # P17.22
+    "oauth_grant_revoke": {"grant_id": "grant_does_not_exist"},  # P17.22
+    "oauth_dcr_set": {"enabled": False},  # P17.22
+    "guardrails_set": {"project": PUZZLE, "change": {"setting": "master_switch", "on": False}},  # P17.24
+    "actions_undo_propose": {"project": PUZZLE, "action_id": "act_does_not_exist"},  # P17.26
+    "action_verify_manual": {"project": PUZZLE, "action_id": "act_does_not_exist"},  # P17.26
+    "backup_create": {},  # P17.28
+    "warehouse_rebuild": {},  # P17.29
+    "lake_compact": {},  # P17.29
+    "person_purge": {"user_key": "user-does-not-exist"},  # P17.30
 }
 
 
@@ -259,6 +362,46 @@ def _counts(data_dir: Path) -> dict[str, int]:
         db.close()
 
 
+async def _refusal(client: Client, http: httpx2.AsyncClient, name: str, arguments: dict[str, Any]) -> str:
+    """The text a read-only token's refused call carries (ADR-0045 step-up, P16.07).
+
+    A 2026-07-28 session names the tool in ``Mcp-Name``, so MIA answers HTTP 403 ``insufficient_scope``
+    before dispatch and the SDK client raises; the same request over plain HTTP shows the challenge and the
+    text. A 2025-era session gets the tool error."""
+    try:
+        refused = await client.call_tool(name, arguments)
+    except MCPError:
+        pass
+    else:
+        assert refused.is_error, f"{name} ran with a read-only token"
+        return _text(refused)
+    meta = {
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientInfo": {"name": "scn", "version": "0"},
+        "io.modelcontextprotocol/clientCapabilities": {},
+    }
+    raw = await http.post(
+        RESOURCE,
+        json={
+            "jsonrpc": "2.0",
+            "id": 9,
+            "method": "tools/call",
+            "params": {"name": name, "arguments": arguments, "_meta": meta},
+        },
+        headers={
+            "Accept": "application/json, text/event-stream",
+            "MCP-Protocol-Version": "2026-07-28",
+            "Mcp-Method": "tools/call",
+            "Mcp-Name": name,
+        },
+    )
+    assert raw.status_code == 403, (name, raw.status_code, raw.text)
+    challenge = raw.headers["www-authenticate"]
+    assert 'error="insufficient_scope"' in challenge, challenge
+    assert f'resource_metadata="{ISSUER}{PRM_PATH}"' in challenge, challenge
+    return str(raw.json()["error_description"])
+
+
 async def _read_only_session(port: int, token: str, data_dir: Path) -> set[str]:
     """A read-only token: reads work, every non-read-only tool is refused and changes nothing."""
     http = _bearer(port, token)
@@ -278,13 +421,10 @@ async def _read_only_session(port: int, token: str, data_dir: Path) -> set[str]:
 
         before = _counts(data_dir)
         for name, arguments in WRITE_CALLS.items():
-            refused = await client.call_tool(name, arguments)
-            assert refused.is_error, f"{name} ran with a read-only token"
-            assert NO_SCOPE[name] in _text(refused), (name, _text(refused))
+            assert NO_SCOPE[name] in await _refusal(client, http, name, arguments), name
         # P11.46: data-source mode of sync_request is also refused to a read-only token and creates no job
-        source_refused = await client.call_tool("sync_request", {"project": PUZZLE, "source": "google_ads"})
-        assert source_refused.is_error, "sync_request(source=...) ran with a read-only token"
-        assert NO_SCOPE["sync_request"] in _text(source_refused), _text(source_refused)
+        source = {"project": PUZZLE, "source": "google_ads"}
+        assert NO_SCOPE["sync_request"] in await _refusal(client, http, "sync_request", source)
         assert _counts(data_dir) == before  # nothing reached the proposal store or the sync queue
     return writes
 
@@ -336,7 +476,8 @@ async def test_remote_client_flow_and_read_only_tokens_never_reach_write_tools(
     assert storage.client.client_id == AGENT_ID
     assert storage.tokens is not None
     assert storage.tokens.access_token.startswith(ACCESS_PREFIX)
-    assert storage.tokens.scope == "read sync propose"
+    # the SDK asks for every scope the metadata lists (P16.06: six); consent grants what was asked
+    assert storage.tokens.scope == "read sync propose configure secrets admin"
     assert storage.tokens.refresh_token
 
     async with owner.web() as web:

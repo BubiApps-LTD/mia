@@ -17,6 +17,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
 from mia.app import create_app
@@ -1105,3 +1106,100 @@ def test_feeds_retrying_counts_only_a_failed_feed_whose_own_pull_is_queued_again
     assert retry is not None
     sync = _sync(client)
     assert (sync["feeds_failed"], sync["feeds_retrying"]) == (1, 1)
+
+
+# --- P15.05: each sync error is marked resolved or open ---------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _Check:
+    message: str
+
+
+class _PassingConnector:
+    """The example connector whose connection test passes (the panel's Test button)."""
+
+    def __init__(self, spec: ConnectorSpec) -> None:
+        self.spec = spec
+        self.id = spec.id
+
+    async def test_connection(self, credential: dict[str, str]) -> _Check:
+        return _Check("Example Ads answered")
+
+
+def _job(
+    queue: JobQueue,
+    kind: JobKind,
+    stream: str,
+    at: datetime,
+    *,
+    error: str | None = None,
+    error_kind: str | None = None,
+    window: tuple[date, date] | None = None,
+) -> None:
+    priority = Priority.PULL if kind is JobKind.PULL else Priority.BACKFILL
+    job = queue.enqueue(kind, "conn-ex", stream, priority=priority, now=at, window=window)
+    assert job is not None
+    assert queue.claim(job, at)
+    if error is None:
+        queue.complete(job, at)
+    else:
+        queue.fail(job, at, error, error_kind=error_kind)
+
+
+def test_sync_errors_carry_resolved_at_from_a_later_success_or_test(client: TestClient) -> None:
+    app_state = client.app.state  # type: ignore[attr-defined]
+    engine = app_state.state_engine
+    clock = {"now": NOW}
+    app_state.clock = lambda: clock["now"]
+    app_state.source_connectors = {"example_ads": _PassingConnector(app_state.connector_specs["example_ads"])}
+    assert (
+        _put(client, "/api/connections/conn-ex/credential", {"values": {"token": "tok"}}).status_code == 200
+    )
+    queue = JobQueue(engine)
+    gap_day = date(2026, 6, 9)
+    # (a) a 401 on one stream, fixed by a passed connection test an hour later
+    _job(queue, JobKind.PULL, B, NOW, error="401 token rejected", error_kind="auth")
+    # (b) a pull error of 'campaigns', fixed by a later good pull of the same stream
+    _job(queue, JobKind.PULL, A, NOW, error="500 upstream")
+    # (c) a gap fill of one day; a later good pull of other days does not cover it
+    _job(queue, JobKind.GAP_FILL, B, NOW, error="400 day refused", window=(gap_day, gap_day))
+    clock["now"] = NOW + timedelta(hours=1)
+    tested = client.post("/api/connections/conn-ex/test", headers=_headers(client))
+    assert tested.json()["ok"] is True
+    _job(queue, JobKind.PULL, A, NOW + timedelta(hours=2))
+    _job(queue, JobKind.PULL, B, NOW + timedelta(hours=2), window=(date(2026, 10, 30), date(2026, 10, 31)))
+    clock["now"] = NOW + timedelta(hours=3)
+
+    errors = client.get("/api/connections/conn-ex").json()["errors"]
+    assert [(e["kind"], e["stream"], e["resolved_at"]) for e in errors] == [
+        ("gap_fill", B, None),  # the only open error comes first
+        ("pull", A, "2026-10-31T14:00:00Z"),  # (b) newest resolution first
+        ("pull", B, "2026-10-31T13:00:00Z"),  # (a) the passed test at NOW+1h resolved the 401
+    ]
+    assert [e["error_kind"] for e in errors] == [None, None, "auth"]
+    with engine.connect() as conn:
+        checked = conn.execute(
+            text("SELECT credential_checked_at FROM connections WHERE connection_id = 'conn-ex'")
+        ).scalar_one()
+    assert checked == "2026-10-31T13:00:00Z"
+
+    # (d) 12 newer backfill chunks failed and were redone: the open gap fill is still listed, first
+    for i in range(12):
+        day = date(2026, 1, 1) + timedelta(days=i)
+        failed = NOW + timedelta(hours=4, minutes=i)
+        _job(queue, JobKind.BACKFILL, A, failed, error="503 busy", window=(day, day))
+        _job(queue, JobKind.BACKFILL, A, failed + timedelta(minutes=30), window=(day, day))
+    clock["now"] = NOW + timedelta(hours=6)
+    errors = client.get("/api/connections/conn-ex").json()["errors"]
+    assert errors[0]["kind"] == "gap_fill"
+    assert errors[0]["resolved_at"] is None
+    resolved = [e for e in errors if e["resolved_at"] is not None]
+    assert len(resolved) == 10  # the newest ten resolved errors, never pushing the open one out
+    assert [e["resolved_at"] for e in resolved] == sorted((e["resolved_at"] for e in resolved), reverse=True)
+    assert resolved[0]["resolved_at"] == "2026-10-31T16:41:00Z"
+
+    # resolved errors leave the list after 7 days; an open one stays
+    clock["now"] = NOW + timedelta(days=8)
+    errors = client.get("/api/connections/conn-ex").json()["errors"]
+    assert [(e["kind"], e["resolved_at"]) for e in errors] == [("gap_fill", None)]

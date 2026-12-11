@@ -1,6 +1,6 @@
 # GitHub integration
 
-> Last updated: 2026-11-01 — P8.02 · Source: blueprint §13 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-12-10 — P17.15 (read deny list over MCP, tighten-only); 2026-12-10 — P17.14 (repositories over MCP); 2026-11-01 — P8.02 · Source: blueprint §13 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 - **Connection:** Fine-grained PAT (Contents: read, Metadata: read). It is scoped to a single owner or organization; multiple tokens can be added for multiple organizations. The expiry date is shown in the panel.
 - **GitHub App** (for longer-lived and multi-organization use): Deferred decision.
@@ -9,7 +9,7 @@
 - **Read tools:** [§11.5](../mcp/tools.md), as built in P8.03: [repo tools](../mcp/tools.md#repo-tools-as-built-p803). Search is done with ripgrep; the GitHub code search API is not used (10 requests per minute, default branch only, 384 KB file limit).
 - **Security (S-04):**
   - Only registered repos are read. Paths are normalized, and `..`/symlink escapes are blocked.
-  - A read deny list is applied to `.env`, key and certificate files (the user can extend it: Settings → Repo read deny list, `repos.read_deny`).
+  - A read deny list is applied to `.env`, key and certificate files (the user can extend it: Settings → Repo read deny list, `repos.read_deny`; an agent reads it with `repo_read_deny_get` and can only add patterns with `repo_read_deny_set`, a removal goes to the human, P17.15).
   - Code is not sent anywhere outside MCP.
   - MIA **does not write** to the repo: it does not create commits, PRs or issues. Proposing code changes is the agent's own job.
 
@@ -21,3 +21,4 @@
 - **Git egress (P8.02, S-11):** `backend/mia/repos/git.py` `GitRunner` is the only git caller and is listed in the `egress:test` inventory. The remote is only `https://github.com/<owner>/<name>.git` from a validated name; it passes `mia/net/ssrf.py` and git is pinned to the checked addresses (`http.curloptResolve`). `protocol.allow=never` with https only (`GIT_ALLOW_PROTOCOL`), no redirects, scrubbed environment (no proxy variables, no system or user config, no prompt, no credential helper, no hooks, LFS smudge off). The token travels as a `https://github.com/`-scoped `Authorization` header in `GIT_CONFIG_*` environment variables: never in argv or `.git/config`, registered with the log redactor. `core.symlinks=false` checks out a symlink as a plain file (S-04). The checkout after a fetch goes through the same pinned, authorized remote, because it fetches the new tip's blobs lazily.
 
 - **Read tools (P8.03):** `backend/mia/repos/read.py` `RepoReader` reads only the clones of repositories bound to the asked project, inside the binding's monorepo `paths`, after path normalization, symlink and deny list checks; files and folders are read from disk, search runs ripgrep (`backend/mia/repos/ripgrep.py`, a local child process listed in the `egress:test` inventory), and `repo_log` runs `git log` through `GitRunner` offline (no transport, `GIT_NO_LAZY_FETCH`). Details: [repo tools](../mcp/tools.md#repo-tools-as-built-p803). A read during a sync may see the checkout while it changes; a clone removed under a read gives a retryable error.
+- **Repos over MCP (P17.14):** the Repos tab's list, add, edit and remove live in `backend/mia/manage/repos.py`, shared by the panel routes and the MCP tools `github_repos_list` (what a connection's token can read), `project_repo_add`, `project_repo_update` and `project_repo_remove` (scope `configure`); `repo_list` names each binding's role, paths and connection. An agent binds a repository the same way the panel does (GitHub lookup for the canonical name and default branch); the read deny list and path rules still apply to every read (S-04), and a restricted token never sees another project's bindings (U-09). Details: [project repositories](../mcp/tools.md#project-repositories-as-built-p1714).

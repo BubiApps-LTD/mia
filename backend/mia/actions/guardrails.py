@@ -12,7 +12,9 @@ Settings (the panel sets them, P9.04; the defaults are on the safe side):
   budget increase until it is set) and the daily budget increase limit of an account (no budget increase
   and no start of a paused entity with a budget until it is set).
 
-Every change is one row of the append-only ``write_setting_events``.
+Every change is one row of the append-only ``write_setting_events``. ``GuardrailStore.tighten`` (P17.24,
+``guardrails_set`` over MCP) applies a change only when it makes writes stricter; every loosening is left to
+the human in the panel (S-05).
 
 :func:`evaluate` checks a plan against the settings and the **reservation**: the budget increase and the
 action count already held by pending (not expired), approved, dispatching, unknown and manual-required
@@ -167,6 +169,30 @@ class Verdict:
     reauth_required: bool
 
 
+@dataclass(frozen=True)
+class GuardrailChange:
+    """One guardrail change asked over MCP (``guardrails_set``); only the fields of ``setting`` are read."""
+
+    setting: str
+    """``master_switch``, ``enablement``, ``limit``, ``budget_ceiling`` or ``account_limit``."""
+    on: bool | None = None
+    platform: str | None = None
+    action_type: str | None = None
+    name: str | None = None
+    value: int | None = None
+    connection_id: str | None = None
+    entity: str | None = None
+    amount: object = None
+    currency: object = None
+
+
+@dataclass(frozen=True)
+class Tightening:
+    outcome: str
+    """``applied``, ``unchanged`` or ``human`` (nothing changed; the human makes it in the panel)."""
+    reason: str
+
+
 def _iso(moment: datetime) -> str:
     return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -206,6 +232,10 @@ class GuardrailStore:
     def __init__(self, engine: Engine, clock: Callable[[], datetime] | None = None) -> None:
         self._engine = engine
         self._clock = clock or (lambda: datetime.now(UTC))
+
+    @property
+    def engine(self) -> Engine:
+        return self._engine
 
     def settings(self, conn: SAConnection | None = None) -> GuardrailSettings:
         if conn is None:
@@ -265,88 +295,130 @@ class GuardrailStore:
         )
 
     def set_master_switch(self, on: bool, *, actor: str) -> None:
+        with self._engine.begin() as conn:
+            self._write_master(conn, on, actor)
+
+    def _write_master(self, conn: SAConnection, on: bool, actor: str) -> None:
         if not isinstance(on, bool):
             raise GuardrailError("the master switch is on or off")
-        with self._engine.begin() as conn:
-            self._put(conn, MASTER_KEY, on)
-            self._audit(conn, actor, MASTER_KEY, on)
+        self._put(conn, MASTER_KEY, on)
+        self._audit(conn, actor, MASTER_KEY, on)
 
-    def set_enabled(self, source: str, action_type: str, on: bool, *, actor: str) -> None:
+    @staticmethod
+    def _check_enablement(source: str, action_type: str, on: object) -> None:
         if not catalog.entity_kinds(action_type, source):
             raise GuardrailError(f"{action_type} on {source} is not in the action catalog")
         if not isinstance(on, bool):
             raise GuardrailError("enablement is on or off")
-        with self._engine.begin() as conn:
-            current = set(self.settings(conn).enabled)
-            if on:
-                current.add((source, action_type))
-            else:
-                current.discard((source, action_type))
-            self._put(conn, ENABLED_KEY, sorted(f"{s}:{a}" for s, a in current))
-            self._audit(conn, actor, f"{ENABLED_KEY}:{source}:{action_type}", on)
 
-    def set_limit(self, name: str, value: int, *, actor: str) -> None:
+    def set_enabled(self, source: str, action_type: str, on: bool, *, actor: str) -> None:
+        self._check_enablement(source, action_type, on)
+        with self._engine.begin() as conn:
+            self._write_enabled(conn, source, action_type, on, actor)
+
+    def _write_enabled(self, conn: SAConnection, source: str, action_type: str, on: bool, actor: str) -> None:
+        current = set(self.settings(conn).enabled)
+        if on:
+            current.add((source, action_type))
+        else:
+            current.discard((source, action_type))
+        self._put(conn, ENABLED_KEY, sorted(f"{s}:{a}" for s, a in current))
+        self._audit(conn, actor, f"{ENABLED_KEY}:{source}:{action_type}", on)
+
+    @staticmethod
+    def _check_limit(name: str, value: object) -> int:
         if name not in LIMIT_RANGES:
             raise GuardrailError(f"unknown guardrail limit {name!r}")
         low, high = LIMIT_RANGES[name]
         if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
             raise GuardrailError(f"{name} must be a whole number from {low} to {high}")
+        return value
+
+    def set_limit(self, name: str, value: int, *, actor: str) -> None:
+        value = self._check_limit(name, value)
         with self._engine.begin() as conn:
-            limits = {**self.settings(conn).limits, name: value}
-            self._put(conn, LIMITS_KEY, {k: v for k, v in limits.items() if v != LIMIT_DEFAULTS[k]})
-            self._audit(conn, actor, f"{LIMITS_KEY}:{name}", value)
+            self._write_limit(conn, name, value, actor)
+
+    def _write_limit(self, conn: SAConnection, name: str, value: int, actor: str) -> None:
+        limits = {**self.settings(conn).limits, name: value}
+        self._put(conn, LIMITS_KEY, {k: v for k, v in limits.items() if v != LIMIT_DEFAULTS[k]})
+        self._audit(conn, actor, f"{LIMITS_KEY}:{name}", value)
+
+    @staticmethod
+    def _budget_key(scope: str, connection_id: str, entity: str) -> Any:
+        return and_(
+            write_budget_limits.c.connection_id == connection_id,
+            write_budget_limits.c.scope == scope,
+            write_budget_limits.c.entity == entity,
+        )
+
+    @staticmethod
+    def _known_connection(conn: SAConnection, connection_id: str) -> None:
+        known = conn.execute(
+            select(connections.c.connection_id).where(connections.c.connection_id == connection_id)
+        ).scalar_one_or_none()
+        if known is None:
+            raise GuardrailError("unknown connection")
 
     def _set_budget(
         self, scope: str, connection_id: str, entity: str, amount: object, currency: object, actor: str
     ) -> None:
         with self._engine.begin() as conn:
-            known = conn.execute(
-                select(connections.c.connection_id).where(connections.c.connection_id == connection_id)
-            ).scalar_one_or_none()
-            if known is None:
-                raise GuardrailError("unknown connection")
-            key = and_(
-                write_budget_limits.c.connection_id == connection_id,
-                write_budget_limits.c.scope == scope,
-                write_budget_limits.c.entity == entity,
+            self._known_connection(conn, connection_id)
+            value = None if amount is None else (_amount(amount), _currency(currency))
+            self._write_budget(conn, scope, connection_id, entity, value, actor)
+
+    def _write_budget(
+        self,
+        conn: SAConnection,
+        scope: str,
+        connection_id: str,
+        entity: str,
+        value: tuple[Decimal, str] | None,
+        actor: str,
+    ) -> None:
+        key = self._budget_key(scope, connection_id, entity)
+        setting = f"{scope}_budget_limit:{connection_id}:{entity}".rstrip(":")
+        if value is None:
+            conn.execute(delete(write_budget_limits).where(key))
+            self._audit(conn, actor, setting, None)
+            return
+        amount, code = value
+        stmt = sqlite_insert(write_budget_limits).values(
+            connection_id=connection_id,
+            scope=scope,
+            entity=entity,
+            amount=str(amount),
+            currency=code,
+            updated_at=_iso(self._clock()),
+        )
+        conn.execute(
+            stmt.on_conflict_do_update(
+                index_elements=[
+                    write_budget_limits.c.connection_id,
+                    write_budget_limits.c.scope,
+                    write_budget_limits.c.entity,
+                ],
+                set_={
+                    "amount": stmt.excluded.amount,
+                    "currency": stmt.excluded.currency,
+                    "updated_at": stmt.excluded.updated_at,
+                },
             )
-            setting = f"{scope}_budget_limit:{connection_id}:{entity}".rstrip(":")
-            if amount is None:
-                conn.execute(delete(write_budget_limits).where(key))
-                self._audit(conn, actor, setting, None)
-                return
-            value, code = _amount(amount), _currency(currency)
-            stmt = sqlite_insert(write_budget_limits).values(
-                connection_id=connection_id,
-                scope=scope,
-                entity=entity,
-                amount=str(value),
-                currency=code,
-                updated_at=_iso(self._clock()),
-            )
-            conn.execute(
-                stmt.on_conflict_do_update(
-                    index_elements=[
-                        write_budget_limits.c.connection_id,
-                        write_budget_limits.c.scope,
-                        write_budget_limits.c.entity,
-                    ],
-                    set_={
-                        "amount": stmt.excluded.amount,
-                        "currency": stmt.excluded.currency,
-                        "updated_at": stmt.excluded.updated_at,
-                    },
-                )
-            )
-            self._audit(conn, actor, setting, {"amount": str(value), "currency": code})
+        )
+        self._audit(conn, actor, setting, {"amount": str(amount), "currency": code})
+
+    @staticmethod
+    def _check_entity(entity: str) -> None:
+        kind, sep, entity_id = entity.partition("/")
+        if not sep or not kind or not entity_id:
+            raise GuardrailError("entity must be <kind>/<id>")
 
     def set_budget_ceiling(
         self, connection_id: str, entity: str, amount: object, currency: object = None, *, actor: str
     ) -> None:
         """The absolute daily budget ceiling of ``entity`` (``<kind>/<id>``); ``amount=None`` clears it."""
-        kind, sep, entity_id = entity.partition("/")
-        if not sep or not kind or not entity_id:
-            raise GuardrailError("entity must be <kind>/<id>")
+        self._check_entity(entity)
         self._set_budget("entity", connection_id, entity, amount, currency, actor)
 
     def set_account_limit(
@@ -354,6 +426,88 @@ class GuardrailStore:
     ) -> None:
         """The daily budget increase limit of the account behind ``connection_id``; ``None`` clears it."""
         self._set_budget("account", connection_id, "", amount, currency, actor)
+
+    # --- tighten-only (P17.24: guardrails_set over MCP) ----------------------------------------------------
+
+    def tighten(self, change: GuardrailChange, *, actor: str) -> Tightening:
+        """Apply ``change`` only when it makes writes stricter; otherwise change nothing (S-05).
+
+        Applied: the master switch off, an action type disabled, a lower numeric limit, a lower entity budget
+        ceiling or account increase limit in the same currency. Left to the human (``outcome="human"``):
+        the switch on, enabling, raising, a first or removed ceiling or account limit, a currency change.
+        The current value is read in the same transaction as the write, so a concurrent change by the panel
+        can never turn a lowering into a raise. A malformed value raises :class:`GuardrailError` with the
+        panel's text; a value already in place is ``unchanged`` and records no event.
+        """
+        kind = change.setting
+        wanted: tuple[Decimal, str] | None = None
+        if kind == "enablement":
+            self._check_enablement(change.platform or "", change.action_type or "", change.on)
+        elif kind == "limit":
+            self._check_limit(change.name or "", change.value)
+        elif kind in ("budget_ceiling", "account_limit"):
+            if kind == "budget_ceiling":
+                self._check_entity(change.entity or "")
+            wanted = None if change.amount is None else (_amount(change.amount), _currency(change.currency))
+        elif kind == "master_switch":
+            if not isinstance(change.on, bool):
+                raise GuardrailError("the master switch is on or off")
+        else:
+            raise GuardrailError(f"unknown guardrail setting {kind!r}")
+        with self._engine.begin() as conn:
+            current = self.settings(conn)
+            if kind == "master_switch":
+                on = bool(change.on)
+                if on == current.master_switch:
+                    return Tightening("unchanged", "the master switch already has this value")
+                if on:
+                    return Tightening("human", "turning writes on is the human's step (off by default, S-05)")
+                self._write_master(conn, False, actor)
+                return Tightening("applied", "writes are off: every new proposal is refused")
+            if kind == "enablement":
+                pair = (str(change.platform), str(change.action_type))
+                if bool(change.on) == (pair in current.enabled):
+                    return Tightening("unchanged", "the action type already has this enablement")
+                if change.on:
+                    return Tightening("human", "enabling an action type is the human's step (S-05)")
+                self._write_enabled(conn, pair[0], pair[1], False, actor)
+                return Tightening("applied", "the action type is disabled")
+            if kind == "limit":
+                name, value = str(change.name), int(change.value or 0)
+                now = current.limits[name]
+                if value == now:
+                    return Tightening("unchanged", "the limit already has this value")
+                if value > now:
+                    return Tightening("human", "raising a limit is the human's step (S-05)")
+                self._write_limit(conn, name, value, actor)
+                return Tightening("applied", "the limit is lowered")
+            connection_id = str(change.connection_id or "")
+            self._known_connection(conn, connection_id)
+            if kind == "budget_ceiling":
+                scope, entity = "entity", str(change.entity)
+                existing = current.ceilings.get((connection_id, entity))
+                label = "budget ceiling"
+            else:
+                scope, entity = "account", ""
+                existing = current.account_limits.get(connection_id)
+                label = "account increase limit"
+            if wanted is None:
+                if existing is None:
+                    return Tightening("unchanged", f"no {label} is set")
+                return Tightening("human", f"removing a {label} is the human's step (S-05)")
+            amount, code = wanted
+            if existing is None:
+                return Tightening(
+                    "human", f"setting a first {label} allows budget increases: the human's step (S-05)"
+                )
+            if existing.currency != code:
+                return Tightening("human", f"changing the {label}'s currency is the human's step (S-05)")
+            if amount == existing.amount:
+                return Tightening("unchanged", f"the {label} already has this amount")
+            if amount > existing.amount:
+                return Tightening("human", f"raising a {label} is the human's step (S-05)")
+            self._write_budget(conn, scope, connection_id, entity, (amount, code), actor)
+            return Tightening("applied", f"the {label} is lowered")
 
     def events(self) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:

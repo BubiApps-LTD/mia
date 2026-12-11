@@ -129,6 +129,12 @@ from mia.lake.writer import LakeWriter, PullMeta
 
 log = logging.getLogger(__name__)
 
+
+def _renewal(tokens: TokenSource) -> Callable[[], Mapping[str, str]]:
+    """The ``reauthorize`` of a request: a stray 401 is answered by a newly signed token (ADR-0047)."""
+    return lambda: {"Authorization": tokens.renew()}
+
+
 API_VERSION: Final = "v1"
 """App Store Connect API version (T-08, docs/deprecations.yaml)."""
 
@@ -694,8 +700,9 @@ class AppStoreConnectConnector:
         try:
             async with self._needs(role):
                 response = await client.request(
-                    "GET", f"{BASE_URL}/{kind.endpoint}", params=params, headers=headers
-                )
+                    "GET", f"{BASE_URL}/{kind.endpoint}", params=params, headers=headers,
+                    reauthorize=_renewal(tokens),
+                )  # fmt: skip
         except RequestRejected as exc:
             if exc.status != 404:
                 raise
@@ -785,7 +792,7 @@ class AppStoreConnectConnector:
         while url is not None:
             headers = {"Authorization": tokens.bearer(), "Accept": "application/json"}
             async with self._needs(permission):
-                body = await client.get(url, params=query, headers=headers)
+                body = await client.get(url, params=query, headers=headers, reauthorize=_renewal(tokens))
             if not isinstance(body.get("data"), list):
                 raise BadResponse(f"answer from {HOST}{path} is not a resource list")
             yield body
@@ -903,6 +910,7 @@ class AppStoreConnectConnector:
                     f"{BASE_URL}/analyticsReportRequests",
                     headers=headers,
                     content=json.dumps(body, separators=(",", ":")).encode("utf-8"),
+                    reauthorize=_renewal(tokens),
                 )
         except RequestRejected as exc:
             if exc.status == 409:  # Apple already has one: the next listing shows it
@@ -1116,7 +1124,8 @@ class AppStoreConnectConnector:
         to it (403): those builds name no commit."""
         headers = {"Authorization": tokens.bearer(), "Accept": "application/json"}
         try:
-            body = await client.get(f"{BASE_URL}/apps/{quote(app_id, safe='')}/ciProduct", headers=headers)
+            url = f"{BASE_URL}/apps/{quote(app_id, safe='')}/ciProduct"
+            body = await client.get(url, headers=headers, reauthorize=_renewal(tokens))
         except PermissionMissing:
             return {}
         except RequestRejected as exc:

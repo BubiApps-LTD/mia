@@ -10,6 +10,7 @@ unknown, used or expired state is refused; a refused code is a readable card err
 """
 
 from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
@@ -30,9 +31,9 @@ CALLBACK = "http://127.0.0.1:8484/oauth/callback"
 
 class Clock:
     def __init__(self) -> None:
-        self.now = 1000.0
+        self.now = datetime.now(UTC)
 
-    def __call__(self) -> float:
+    def __call__(self) -> datetime:
         return self.now
 
 
@@ -50,7 +51,7 @@ def clock() -> Clock:
 def client(data_dir: Path, api: FakeGoogleAdsApi, clock: Clock) -> Iterator[TestClient]:
     app = create_app()
     app.state.source_connectors = {"google_ads": GoogleAdsConnector(transport=api)}
-    app.state.oauth_clock = clock
+    app.state.clock = clock  # the panel's clock (P17.08: the pending sign-in is a human_links row)
     with TestClient(app) as c:
         assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
         yield c
@@ -131,8 +132,67 @@ def test_an_expired_sign_in_is_refused(client: TestClient, api: FakeGoogleAdsApi
     connection_id = _connect(client)
     query = parse_qs(urlsplit(_start(client, connection_id).json()["authorization_url"]).query)
     code = api.authorize(query["code_challenge"][0], CALLBACK)
-    clock.now += PENDING_TTL + 1
+    clock.now += PENDING_TTL + timedelta(seconds=1)
     assert _post(client, "/api/oauth/complete", {"state": query["state"][0], "code": code}).status_code == 400
+
+
+def test_a_started_sign_in_survives_a_restart_and_keeps_only_hashes(
+    data_dir: Path, api: FakeGoogleAdsApi
+) -> None:
+    """P17.08: the pending sign-in is a ``human_links`` row plus a sealed verifier, not process memory."""
+    from sqlalchemy import select
+
+    from mia.state import SqliteRecordStore
+    from mia.state.human_links import link_hash, sealed_record_id
+    from mia.state.schema import human_links
+    from mia.vault import Vault
+
+    app = create_app()
+    app.state.source_connectors = {"google_ads": GoogleAdsConnector(transport=api)}
+    with TestClient(app) as c:
+        assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        connection_id = _connect(c)
+        query = {
+            k: v[0]
+            for k, v in parse_qs(urlsplit(_start(c, connection_id).json()["authorization_url"]).query).items()
+        }
+        engine = app.state.state_engine
+        with engine.connect() as conn:
+            rows = conn.execute(select(human_links)).fetchall()
+        assert [(r.purpose, r.subject, r.link_hash) for r in rows] == [
+            ("oauth", connection_id, link_hash(query["state"]))
+        ]
+        assert query["state"] not in str([list(r) for r in rows])  # only the hash is stored (U-08)
+        vault = Vault(app.state.master_key.key, SqliteRecordStore(engine))
+        assert vault.exists(sealed_record_id(link_hash(query["state"])))
+    code = api.authorize(query["code_challenge"], CALLBACK)
+
+    again = create_app()  # a restart between the start and the callback
+    again.state.source_connectors = {"google_ads": GoogleAdsConnector(transport=api)}
+    with TestClient(again) as c:
+        assert c.post("/api/auth/login", json={"password": PASSWORD}).status_code == 200
+        done = _post(c, "/api/oauth/complete", {"state": query["state"], "code": code})
+        assert done.json() == {"ok": True, "connection_id": connection_id, "error": None}
+        vault = Vault(again.state.master_key.key, SqliteRecordStore(again.state.state_engine))
+        assert not vault.exists(sealed_record_id(link_hash(query["state"])))  # the verifier is gone (S-01)
+        assert _post(c, "/api/oauth/complete", {"state": query["state"], "code": code}).status_code == 400
+
+
+def test_an_agent_link_id_is_never_a_sign_in_state(client: TestClient) -> None:
+    """The agent's own ``oauth`` link cannot be completed as if it were a started sign-in."""
+    from mia.state.human_links import HumanLinkStore
+
+    connection_id = _connect(client)
+    link = HumanLinkStore(client.app.state.state_engine).create(  # type: ignore[attr-defined]
+        "oauth", principal="token-1", subject=connection_id
+    )
+    assert _post(client, "/api/oauth/complete", {"state": link.link_id, "code": "c"}).status_code == 400
+    assert (
+        HumanLinkStore(client.app.state.state_engine).live(  # type: ignore[attr-defined]
+            link.link_id, purpose="oauth"
+        )
+        is not None
+    )
 
 
 @pytest.mark.parametrize(

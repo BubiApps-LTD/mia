@@ -13,7 +13,10 @@
    source-reported links is followed: no similar, case-folded or co-located ids (V-07).
 2. **Suppression list.** The ids go, as salted hashes, into ``<data dir>/erasure/suppression.json``
    (``mia.lake.suppression``) before the lake changes: the lake writer drops a re-pulled row that carries
-   one, and ``reapply_suppression`` erases them again after a restore of an older backup.
+   one (and adds the ids a later pull is the first to report linked to one through the same source-reported
+   links, P17 review R0-2), and ``reapply_suppression`` erases them again after a restore of an older backup.
+   Steps 1 and 2 run under ``erasure_lock``: they wait for every running pull, so the link scan sees its
+   rows, and no pull starts until the ids are on the list (P17 review r2).
 3. **Lake.** Every live file with a row that holds one of the ids (at any depth, exactly or as a JSON
    string) is rewritten without those rows as a new file listed by an erasure record
    (``_retention/erasure=…json``, ``mia.lake.manifest.ErasureRecord``), committed before the old files are
@@ -31,6 +34,16 @@
    process: ``purge_user`` and ``reapply_suppression`` hold the service lock exclusive
    (``mia.lake.barrier.offline``) and refuse before anything changed while the service runs, so those
    caches are gone already and a service started meanwhile waits until the erasure is complete.
+6. **From MCP (P17.30).** ``person_purge`` asks the human on MIA's confirm page; the page runs
+   ``purge_user_in_service`` in the service process, the writer (T-01), under the warehouse refresh lock: the
+   same steps, then the service's in-memory caches are dropped (``forget``) instead of a stopped service.
+7. **Owed by a pull (P17 review r2).** A pull that links an id to an erased person puts it on the list and
+   owes the erasure of the rows the lake already held of it (``mia.lake.suppression.owe_erasure``).
+   ``erase_pending_in_service`` runs it in the service's publisher thread: the same steps as 6, seeded with
+   those ids, also following the source-reported links of every lake file of a linked stream
+   (``lake_links``), with the setting ``identity link reported after an erasure``. The owed hashes go on the
+   list with the ids, and every step runs even when no seed is left in the lake (a run killed after its lake
+   step is finished after a restart); the hashes leave ``pending.json`` only after all steps.
 
 The same key in two sources is treated as the same person: the purge errs on erasing more. A request that
 finds nothing is still logged. ``make_store`` binds the ``erasure:test`` gate to this module.
@@ -41,8 +54,8 @@ import os
 import re
 import shutil
 import uuid
-from collections.abc import Callable, Collection, Iterable
-from contextlib import ExitStack
+from collections.abc import Callable, Collection, Iterable, Iterator
+from contextlib import AbstractContextManager, ExitStack, nullcontext
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -56,12 +69,20 @@ from sqlalchemy import Engine, select, update
 from mia.lake.barrier import offline, publishing
 from mia.lake.manifest import RETENTION_DIR, ErasureRecord, LakeFile, LakeIndex, Rewrite
 from mia.lake.suppression import (
+    IDENTITY_LINKS,
+    IdentityLink,
     add_suppression,
+    erasure_lock,
     hashed_values,
     id_hash,
+    link_columns,
+    linked_elsewhere,
+    load_pending,
     load_suppression,
     matching_rows,
+    pending_ids,
     row_values,
+    settle_pending,
 )
 from mia.lake.writer import COMPRESSION, LakeWriter, commit_file, fsync_dir, sha256_file
 
@@ -70,6 +91,8 @@ if TYPE_CHECKING:
 
 PURGE_SETTING: Final = "mia purge --user-key"
 RESTORE_SETTING: Final = "erasure suppression list"
+LINK_SETTING: Final = "identity link reported after an erasure"
+"""The setting of an erasure a pull owed (``erase_pending_in_service``, P17 review r2)."""
 SCRUBBED: Final = "[erased]"
 MIN_DERIVED: Final = 6
 """Values found only in erased rows are scrubbed from text when at least this long (ids, payloads)."""
@@ -273,6 +296,32 @@ def erase_lake(
     return LakeErasure(record, frozenset({*ids, *derived}))
 
 
+def lake_links(lake: Path, ids: Collection[str]) -> set[str]:
+    """The ids the live files of every stream with a source-reported identity link (``IDENTITY_LINKS``) report
+    linked to ``ids``, followed from row to row and file to file, without ``ids`` (P17 review round 1).
+
+    Reads every such file's link columns, once per pass: the erasure a pull owes runs it in a worker thread
+    under ``erasure_lock``, never a pull on the event loop (P17 review r2, P17F-r1-P17-04)."""
+    index = LakeIndex.read(lake)
+
+    def stored() -> Iterator[tuple[IdentityLink, pa.Table]]:
+        for f in index.live_files():
+            parts = Path(f.path).parts
+            if len(parts) < 2 or not (parts[0].startswith("source=") and parts[1].startswith("stream=")):
+                continue
+            link = IDENTITY_LINKS.get((parts[0].removeprefix("source="), parts[1].removeprefix("stream=")))
+            if link is None:
+                continue
+            path = f.absolute(lake)
+            try:
+                names = set(pq.read_schema(path).names)
+                yield link, pq.read_table(path, columns=[c for c in link_columns(link) if c in names])
+            except FileNotFoundError:  # gone since the index was read: no rows left
+                continue
+
+    return linked_elsewhere(stored, ids)
+
+
 def recover_ids(lake: Path, hashes: Collection[str]) -> set[str]:
     """The values in the lake whose hash is suppressed: the erased ids a restored lake holds again."""
     found: set[str] = set()
@@ -429,6 +478,7 @@ def scrub_surfaces(data_dir: Path, engine: Engine, marks: Collection[str], hashe
 def _rebuild(data_dir: Path, engine: Engine) -> Path:
     from mia.datadir import WAREHOUSE_FILE
     from mia.state.action_log import applied_changes
+    from mia.state.live_reads import live_reads
     from mia.state.projects import ProjectStore
     from mia.warehouse.catalog import catalog_dir, load_catalog
     from mia.warehouse.graph import load_models, models_dir
@@ -441,6 +491,7 @@ def _rebuild(data_dir: Path, engine: Engine) -> Path:
         load_catalog(catalog_dir()),
         ProjectStore(engine).snapshot(),
         actions=applied_changes(engine),
+        live_reads=live_reads(engine),
     )
     return result.path
 
@@ -494,15 +545,27 @@ def _erase(
     always_record: bool,
     clock: Callable[[], datetime],
     new_id: Callable[[], str],
+    follow_lake: bool = False,
+    owed: Collection[str] = (),
 ) -> PurgeReport:
+    """The erasure steps of the module docstring. ``owed``: hashes put on the list with the ids (an owed
+    erasure's, which a kill may have left owed but not yet suppressed, P17 review r2). Every step after the
+    list is safe to run again: a run with no id still rebuilds, republishes without the older generations
+    and scrubs every word whose hash is suppressed, which finishes one that stopped after its lake step."""
     from mia.datadir import WAREHOUSE_FILE
 
     lake = data_dir / "lake"
-    _rebuild(data_dir, engine)  # fresh identity links; refuses while the writer holds mia.duckdb (T-01)
-    ids = linked_ids(data_dir / WAREHOUSE_FILE, seeds)
-    hashes = add_suppression(data_dir, {id_hash(i) for i in ids}) if ids else load_suppression(data_dir)
+    # P17 review r2: no pull runs from the link scan until the ids are on the list, so the scan sees every
+    # running pull's rows (an alias it is the first to report) and every later pull drops the ids
+    with erasure_lock(data_dir):
+        _rebuild(data_dir, engine)  # fresh identity links; refuses while the writer holds mia.duckdb (T-01)
+        ids = linked_ids(data_dir / WAREHOUSE_FILE, seeds)
+        if follow_lake and ids:  # an owed erasure (P17 review r2): the writer's links, in every account
+            ids |= lake_links(lake, ids)
+        wanted = {id_hash(i) for i in ids} | set(owed)
+        hashes = add_suppression(data_dir, wanted, held=True) if wanted else load_suppression(data_dir)
     erased = erase_lake(lake, ids, setting=setting, always_record=always_record, clock=clock, new_id=new_id)
-    LakeWriter(lake).sweep()
+    LakeWriter(lake).sweep()  # waits for running pulls: their staged parts are no crash leftovers
     _republish(data_dir, engine, _rebuild(data_dir, engine))
     scrubbed = scrub_surfaces(data_dir, engine, erased.texts, hashes)
     record = erased.record
@@ -538,6 +601,83 @@ def purge_user(
             engine.dispose()
 
 
+def purge_user_in_service(
+    data_dir: Path,
+    engine: Engine,
+    user_key: str,
+    *,
+    lock: AbstractContextManager[Any] | None,
+    forget: Callable[[], None],
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    new_id: Callable[[], str] = lambda: str(uuid.uuid4()),
+) -> PurgeReport:
+    """The confirmed ``person_purge`` job (P17.30): ``mia purge --user-key`` inside the running service.
+
+    The same erasure as ``purge_user`` (module docstring), run in the writer process (T-01) after the human
+    confirmed it on MIA's page. ``lock`` is the writer's warehouse refresh lock: no rebuild, compaction or
+    retention runs meanwhile, so the erasure's own rebuilds may write ``mia.duckdb``. ``forget`` drops the
+    service's in-memory copies the CLI purge finds gone with the stopped service (MCP result pages, the
+    panel log buffer, the query worker's open generation); it runs even when the erasure fails part way."""
+    if not user_key or not _usable(user_key):
+        raise ValueError("the user key is empty")
+    try:
+        with lock if lock is not None else nullcontext():
+            return _erase(
+                data_dir, engine, {user_key}, setting=PURGE_SETTING, always_record=True, clock=clock,
+                new_id=new_id,
+            )  # fmt: skip
+    finally:
+        forget()
+
+
+def erase_pending_in_service(
+    data_dir: Path,
+    engine: Engine,
+    *,
+    lock: AbstractContextManager[Any] | None,
+    forget: Callable[[], None],
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    new_id: Callable[[], str] = lambda: str(uuid.uuid4()),
+) -> PurgeReport | None:
+    """The erasure a pull owes (P17 review r2): ``None`` at once when none is owed (one file check).
+
+    A pull that linked an id to an erased person dropped that id's rows from its own data and put it on the
+    list, but the lake may already hold rows of it, and of the ids the lake links to it, from earlier pulls
+    (``mia.lake.suppression.owe_erasure``). This erases them as ``person_purge`` erases a person: the same
+    steps (``purge_user_in_service``: under ``lock``, then ``forget``), seeded with the owed ids (known in
+    this process, else found by their hash in the lake) and following the lake's source-reported links in
+    every account too (``lake_links``). The service's publisher runs it in its worker thread every tick,
+    never on the event loop; the ids it settles leave ``erasure/pending.json`` only after it succeeded.
+
+    It runs every step even when no seed is found (P17 review r2, P17F-r2-erasure-restart): after a restart
+    an owed id whose rows a killed run already erased from the lake has no row left to recover it from, but
+    an older generation and the saved evidence may still hold it. The run puts the owed hashes on the list,
+    republishes without the older generations and scrubs every suppressed word before it settles them."""
+    if not load_pending(data_dir):
+        return None
+    ran = False
+    try:
+        with lock if lock is not None else nullcontext():
+            owed = load_pending(data_dir)
+            if not owed:  # another run settled them meanwhile
+                return None
+            known = pending_ids(owed)
+            seeds = set(known.values())
+            missing = owed - known.keys()
+            if missing:  # linked before a restart: the ids are found again by their hash in the lake
+                seeds |= recover_ids(data_dir / "lake", missing)
+            ran = True
+            report = _erase(
+                data_dir, engine, seeds, setting=LINK_SETTING, always_record=False, clock=clock,
+                new_id=new_id, follow_lake=True, owed=owed,
+            )  # fmt: skip
+            settle_pending(data_dir, owed)
+            return report
+    finally:
+        if ran:
+            forget()
+
+
 def reapply_suppression(
     data_dir: Path,
     *,
@@ -554,13 +694,16 @@ def reapply_suppression(
         hashes = load_suppression(data_dir)
         if not hashes:
             return None
+        owed = load_pending(data_dir)  # on the list too: this erases them (P17 review r2)
         engine = open_state(state_path(data_dir))
         try:
             seeds = recover_ids(data_dir / "lake", hashes)
-            return _erase(
+            report = _erase(
                 data_dir, engine, seeds, setting=RESTORE_SETTING, always_record=False, clock=clock,
-                new_id=new_id,
+                new_id=new_id, follow_lake=bool(owed), owed=owed,
             )  # fmt: skip
+            settle_pending(data_dir, owed)
+            return report
         finally:
             engine.dispose()
 
@@ -790,6 +933,7 @@ def make_store(data_dir: Path) -> DataFolderStore:
 
 
 __all__ = [
+    "LINK_SETTING",
     "MIN_DERIVED",
     "PURGE_SETTING",
     "RESTORE_SETTING",
@@ -799,9 +943,12 @@ __all__ = [
     "PurgeReport",
     "clear_cache",
     "erase_lake",
+    "erase_pending_in_service",
+    "lake_links",
     "linked_ids",
     "make_store",
     "purge_user",
+    "purge_user_in_service",
     "reapply_suppression",
     "recover_ids",
     "scrub_surfaces",

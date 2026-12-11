@@ -20,7 +20,8 @@ its own revision and time while its rows are those of ``data_pull_id`` (V-08).
 - ``replace_scope`` by ``[account, source_date]``: per account day the winner among the pulls whose window
   covers the day or that hold rows for it; an empty pull blanks the days of its window.
 - ``replace_scope`` by ``[account, object_name]`` (Google Play report files): per object the winner among the
-  pulls of that object (named by the revision ``<object>@<generation>`` or by the pull's rows); an empty
+  pulls of that object (named by the revision ``<object>@<generation>``, ``#p<n>`` for a re-read at a newer
+  parse revision, P15.21, or by the pull's rows); an empty
   newer generation leaves the object with no row.
 - ``replace_scope`` by other columns (e.g. ``[account, customer_id]``, ``[account, app_id, source_date]``):
   per scope value the winner among the pulls holding rows for it. A pull without rows names no such value,
@@ -203,16 +204,21 @@ def _account_day(raw: str, pulls: str, spec: "ReplacementSpec", columns: Sequenc
     )
 
 
+def _object_of(revision: str) -> str:
+    """The object a bucket revision ``<object>@<generation>[#p<n>]`` names (P15.21), '' for another one."""
+    return f"regexp_extract({revision}, '^(.*)@[0-9]+(#p[0-9]+)?$', 1)"
+
+
 def _object(raw: str, pulls: str, spec: "ReplacementSpec", columns: Sequence[str]) -> str:
     units = (
         # the object a pull read: the part of its revision before "@", or the object its rows name
-        f"SELECT account_id, pull_id, regexp_extract(source_revision, '^(.*)@[0-9]+$', 1) AS {OBJECT},"
+        f"SELECT account_id, pull_id, {_object_of('source_revision')} AS {OBJECT},"
         " CAST(NULL AS VARCHAR) AS row_revision FROM p"
-        " WHERE regexp_extract(source_revision, '^(.*)@[0-9]+$', 1) <> ''"
+        f" WHERE {_object_of('source_revision')} <> ''"
         " UNION "
         f"SELECT p.account_id, p.pull_id, o.{OBJECT}, o.row_revision FROM p JOIN o"
         " ON o.account_id = p.account_id AND o.data_pull_id = p.data_pull_id"
-        " WHERE p.source_revision IS NULL OR regexp_extract(p.source_revision, '^(.*)@[0-9]+$', 1) = ''"
+        f" WHERE p.source_revision IS NULL OR {_object_of('p.source_revision')} = ''"
     )
     objects = (
         f"SELECT account_id, pull_id AS data_pull_id, {OBJECT}, max({_REVISION}) AS row_revision"

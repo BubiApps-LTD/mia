@@ -15,10 +15,12 @@ keeps no suppression list and a purge that ignores identity links. Since P7.09 t
 
 import copy
 import hashlib
+import json
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 import pytest
 
@@ -195,3 +197,152 @@ def test_real_store_erases_everywhere(tmp_path: Path) -> None:
 )
 def test_checks_fail_on_a_broken_purge(tmp_path: Path, probe: Callable[[Path], Store], caught: str) -> None:
     assert caught in violations(probe, tmp_path)
+
+
+# --- P17.30: person_purge over MCP, after the human confirms on MIA's page ----------------------------------
+
+ORIGIN = "https://mia.example.test"
+PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
+URL_MODE: dict[str, Any] = {"elicitation": {"url": {}}}
+
+
+async def test_person_purge_over_mcp_confirms_and_never_audits_the_key(
+    data_dir: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    from fastapi.testclient import TestClient
+    from sqlalchemy import select
+
+    from mia.app import create_app
+    from mia.lake.erasure import make_store
+    from mia.lake.suppression import id_hash
+    from mia.mcp.server import apply_public_url
+    from mia.mcp.tokens import TokenStore
+    from mia.mcp.tools import TOOL_SCOPES
+    from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
+    from mia.state.schema import mcp_calls
+    from mia.state.settings import set_public_url
+
+    caplog.set_level(logging.INFO)
+    assert TOOL_SCOPES["person_purge"] == "admin"
+    store = make_store(data_dir)
+    store.link("user-alice", "dev-alice-tablet")
+    store.ingest([ALICE, ALICE_DEVICE_ONLY, BOB])
+    store.remember("cache", f"query result: {ALICE.payload}, {BOB.payload}")
+    store.remember("logs", f"pull ok for {ALICE_DEVICE_ONLY.device_id}")
+    log_before = len(store.retention_log())
+    prefix = id_hash("user-alice")[:12]
+
+    app = create_app()
+    with TestClient(app, base_url=ORIGIN) as site:
+        engine = app.state.state_engine
+        assert site.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        set_public_url(engine, ORIGIN)
+        apply_public_url(app.state.mcp_server, ORIGIN)
+        tokens = TokenStore(engine)
+        agent = tokens.create("erasure agent", scopes=["admin"]).token
+        restricted = tokens.create("one project", scopes=["admin"], projects=["prj-erasure"]).token
+        reader = tokens.create("reader", scopes=["read"]).token
+        site.cookies.clear()  # the human's browser starts signed out
+
+        def call(
+            token: str, *, state: str | None = None, capabilities: dict[str, Any] | None = None
+        ) -> dict[str, Any]:
+            meta = {
+                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                "io.modelcontextprotocol/clientInfo": {"name": "test", "version": "0"},
+                "io.modelcontextprotocol/clientCapabilities": URL_MODE
+                if capabilities is None
+                else capabilities,
+            }
+            params: dict[str, Any] = {
+                "name": "person_purge",
+                "arguments": {"user_key": "user-alice"},
+                "_meta": meta,
+            }
+            if state is not None:
+                params["requestState"] = state
+                params["inputResponses"] = {"confirm": {"action": "accept"}}
+            reply = site.post(
+                "/mcp",
+                json={"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params},
+                headers={
+                    "Accept": "application/json, text/event-stream",
+                    "Authorization": f"Bearer {token}",
+                    "MCP-Protocol-Version": "2026-07-28",
+                    "Mcp-Method": "tools/call",
+                    "Mcp-Name": "person_purge",
+                },
+            )
+            assert "user-alice" not in reply.text  # the key is never echoed, not even in a refusal
+            if reply.status_code != 200:
+                return {"status": reply.status_code, "text": reply.text}
+            result: dict[str, Any] = reply.json()["result"]
+            assert "user-alice" not in json.dumps(result)  # the key is never echoed to the agent
+            return result
+
+        # an all-projects admin token only (U-09, P16.06); a client without URL mode is sent to the CLI
+        assert "all-projects token" in json.dumps(call(restricted))
+        assert call(reader)["status"] == 403  # no admin scope (P16.06)
+        refused = call(agent, capabilities={})
+        assert refused["isError"] is True
+        assert "mia purge --user-key" in json.dumps(refused)
+
+        # the call alone removes nothing
+        asked = call(agent)
+        assert asked["resultType"] == "input_required", asked
+        [request] = asked["inputRequests"].values()
+        url = request["params"]["url"]
+        assert url.startswith(f"{ORIGIN}/confirm/")
+        link = url.rsplit("/", 1)[1]
+        assert any("user-alice" in t for t in store.surfaces()["lake"])
+        pending = call(agent, state=asked["requestState"])["structuredContent"]
+        assert pending["confirm"]["outcome"] == "pending"
+        assert pending["key_hash"] == prefix
+
+        # the mcp_calls rows hold only the key's hash prefix
+        with engine.connect() as conn:
+            audited = [
+                a
+                for (a,) in conn.execute(
+                    select(mcp_calls.c.arguments).where(mcp_calls.c.tool == "person_purge")
+                )
+            ]
+        assert len(audited) == 5  # the refusal without admin scope is audited without arguments
+        assert not any("user-alice" in a for a in audited), audited
+        assert sum(f"[key hash {prefix}]" in a for a in audited) == 4, audited
+
+        # the human confirms on MIA's page: the erasure runs once, as `mia purge` does
+        assert site.post("/api/auth/login", json={"password": PASSWORD}).status_code == 200
+        session = site.cookies.get(SESSION_COOKIE)
+        assert session is not None
+        headers = {CSRF_HEADER: csrf_token(session)}
+        form = site.get(f"/api/confirm/{link}")
+        assert form.status_code == 200, form.text
+        assert "user-alice" not in form.text  # P17 review: the page gets the hash prefix, never the key
+        shown = form.json()
+        assert shown["operation"] == "person_purge"
+        assert prefix in shown["summary"]
+        assert shown["payload"] == {"user_key_hash": prefix}
+        body = {"digest": shown["digest"], "password": PASSWORD}
+        confirmed = site.post(f"/api/confirm/{link}", json=body, headers=headers)
+        assert confirmed.status_code == 200, confirmed.text
+        assert confirmed.json() == {"outcome": "done", "reason": None}
+        assert site.post(f"/api/confirm/{link}", json=body, headers=headers).status_code == 404
+        done = call(agent, state=asked["requestState"])["structuredContent"]
+        assert done["confirm"]["outcome"] == "done"
+        buffered = [e.message for e in app.state.log_buffer.recent(limit=10_000)]
+
+    found = leaks(store)
+    assert found == [], found
+    assert any(BOB.payload in t for texts in store.surfaces().values() for t in texts)
+    entries = store.retention_log()[log_before:]
+    assert len(entries) == 1
+    assert not any(mark in entries[0] for mark in ALICE_MARKS)
+    # the logs never held the key: the panel's buffer, the log files and every record of this test
+    assert not any("user-alice" in m for m in buffered)
+    assert not any("user-alice" in r.getMessage() for r in caplog.records)
+    assert not any("user-alice" in t for t in store.surfaces()["logs"])
+    # warehouse:rebuild stays green: the lake rebuilds into the same erased core
+    store._build()
+    assert leaks(store) == []
+    assert any(BOB.payload in t for t in store.surfaces()["core"])

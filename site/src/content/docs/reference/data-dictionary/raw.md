@@ -190,7 +190,7 @@ Google Play monthly earnings report archives (earnings/earnings_&lt;YYYYMM&gt;_*
 
 - Every fields_json value is text as the source wrote it: read a key with json_extract_string(fields_json, '&lt;json_path&gt;') and cast it with the type and format json_fields gives; catalog_describe with a project also lists keys seen in the newest pull that are not documented (documented: false).
 - source_date is the file month's first day, not the transaction's day: use Transaction Date ('Nov 3, 2026').
-- A fee line names no package: package_name is NULL and it reaches portfolio scope only.
+- A fee line names no package: package_name is NULL and it reaches portfolio scope only. Every other line carries its own package cell; pulls read before P14.01 hold it NULL and are kept as superseded pulls, the re-read of each such file (P15.21) is the current pull, so read raw.google_play__earnings_reports__current to filter or group by app.
 
 | Column | Type | Description | Notes |
 |---|---|---|---|
@@ -206,6 +206,7 @@ Google Play monthly sales report archives (sales/salesreport_&lt;YYYYMM&gt;.zip,
 
 **Pitfalls**
 
+- package_name is the line's own package cell. Pulls read before P14.01 hold it NULL and are kept as superseded pulls; the re-read of each such file (P15.21) is the current pull, so read raw.google_play__sales_reports__current (or store_item_ref) to filter or group by app.
 - Every fields_json value is text as the source wrote it: read a key with json_extract_string(fields_json, '&lt;json_path&gt;') and cast it with the type and format json_fields gives; catalog_describe with a project also lists keys seen in the newest pull that are not documented (documented: false).
 - source_date is the file month's first day, not the order's day: use Order Charged Date.
 - Amounts are in each line's Currency of Sale: never sum across currencies.
@@ -312,6 +313,7 @@ Google Play subscription statistics files (financial-stats/subscriptions/subscri
 
 **Pitfalls**
 
+- package_name is the line's own package cell. Pulls read before P14.01 hold it NULL and are kept as superseded pulls; the re-read of each such file (P15.21) is the current pull, so read raw.google_play__subscriptions_financial__current (or store_item_ref) to filter or group by app.
 - Every fields_json value is text as the source wrote it: read a key with json_extract_string(fields_json, '&lt;json_path&gt;') and cast it with the type and format json_fields gives; catalog_describe with a project also lists keys seen in the newest pull that are not documented (documented: false).
 - Only the keys a recorded file in the repository shows are documented; catalog_describe with a project lists the other keys of the newest pull with documented: false.
 
@@ -386,7 +388,7 @@ RevenueCat Charts values (optional, vendor_computed): one row per chart, day, me
 | `segment_is_total` |  | Whether RevenueCat marks the segment as the total of the chart; NULL when not reported. |  |
 | `value` | DECIMAL(38,9) | RevenueCat's value of the measure for the day and segment, as reported. | vendor_computed (the source computed it; MIA keeps it raw); additivity not_additive |
 | `incomplete` |  | Whether RevenueCat marks the period as not final yet. |  |
-| `currency` |  | ISO 4217 code of a money measure; NULL for counts and ratios. |  |
+| `currency` |  | RevenueCat's chart-level yaxis_currency, repeated as written on every measure of the answer (counts and rates included); core.vendor_charts keeps it only on '$' measures. |  |
 | `last_computed_at` |  | When RevenueCat last computed the chart (UTC), as reported. |  |
 | `source` |  | Connector id: revenuecat. |  |
 | `stream` |  | The stream: charts. |  |
@@ -471,17 +473,23 @@ Every RevenueCat customer of the project as the nightly scan listed them (C-01 R
 - **Restatement window:** every pull is a full snapshot of the customer list; the newest pull of the project replaces the older ones (replace_scope [account])
 - **Catalog file:** `warehouse/catalog/raw/revenuecat__customers.yaml`
 
+**Join recipes**
+
+- `raw.revenuecat__customers.account_id = core.revenue_events.account_id AND raw.revenuecat__customers.customer_id = core.revenue_events.user_key (customer_id is the user_key of the core RevenueCat tables; the raw view has no user_key column)`
+- `raw.revenuecat__customers.account_id = core.transactions.account_id AND raw.revenuecat__customers.customer_id = core.transactions.rc_last_seen_app_user_id_alias (rest rows: the customer whose read holds the transaction)`
+- `raw.revenuecat__customers.account_id = core.customers.account_id AND raw.revenuecat__customers.customer_id = core.customers.user_key`
+
 **Pitfalls**
 
 - Rows of superseded pulls are kept; use raw.revenuecat__customers__current for the rows the stream's replacement rule leaves current.
 - Raw keeps every nightly snapshot: one customer appears once per pull. The replacement rule is replace_scope [account]: the newest published pull of the project is the current list. Use core.customers for the current list.
-- details_read marks the customers whose subscriptions, purchases and attributes were read in full that night; a bounded scan of a large project reads only some customers each night.
+- details_read marks the customers whose per-customer streams were read in full that night; a bounded scan of a large project reads only some customers each night. Coverage of the REST scan is in sync_status (scan_coverage on the RevenueCat customers stream) and in this view's provenance. details_read in one pull is that night's reads only, not the coverage; do not count it yourself.
 - An anonymous RevenueCat id ($RCAnonymousID:...) and the identified id of the same person can both appear; aliases are not merged here.
 - first_seen_at can be an App Store install date from the receipt: Apple sandbox and TestFlight receipts carry the placeholder 2013-08-01 07:00 UTC, so such customers are test devices (their purchases have raw.revenuecat__subscriptions.environment = sandbox). MIA keeps the value as reported.
 
 | Column | Type | Description | Notes |
 |---|---|---|---|
-| `customer_id` |  | The RevenueCat customer id (the app user id). | source field customer.id; personal data: pseudonymous_id |
+| `customer_id` |  | The RevenueCat customer id (the app user id). | source field customer.id; personal data: pseudonymous_id; also written as user_key, app_user_id |
 | `first_seen_at` |  | RevenueCat's earliest date for the customer (UTC): when the SDK first saw them, their first purchase, the App Store install date from the receipt, or when the record was created. | source field customer.first_seen_at |
 | `last_seen_at` |  | When RevenueCat last saw the customer (UTC). | source field customer.last_seen_at |
 | `last_seen_app_version` |  | The app version the customer last used, as reported. | source field customer.last_seen_app_version |

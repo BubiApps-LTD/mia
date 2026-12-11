@@ -9,12 +9,16 @@ only panel bearer tokens reach ``/mcp``.
 - RFC 9728: ``GET /.well-known/oauth-protected-resource/mcp`` (resource, authorization server, scopes).
 - RFC 8414: ``GET /.well-known/oauth-authorization-server`` with ``code_challenge_methods_supported``
   ``["S256"]`` and ``authorization_response_iss_parameter_supported`` (RFC 9207).
-- ``401`` from ``/mcp`` carries ``WWW-Authenticate: Bearer resource_metadata="…"`` (``protect_mcp``).
+- ``401`` from ``/mcp`` carries ``WWW-Authenticate: Bearer resource_metadata="…"`` (``protect_mcp``), and so
+  does a step-up ``403 insufficient_scope`` (P16.07).
 - ``GET /oauth/authorize`` validates the request (known client, exact redirect URI, ``response_type=code``,
   PKCE ``S256``, scopes, RFC 8707 ``resource``) and shows the consent page; consent is the panel login: the
   ``POST`` needs the admin password (and the TOTP code when TOTP is on) and counts toward the login rate
-  limit. The redirect carries ``code``, ``state`` and ``iss`` (RFC 9207); errors after the client and its
-  redirect URI are trusted go back to the client with ``iss`` too; anything earlier is shown, not redirected.
+  limit. The consent page offers an optional project selection (P17.23, U-09): every project by default,
+  or only the chosen ones (repeated ``project`` fields with ``project_access=chosen``), which the grant
+  keeps through every refresh. The redirect carries ``code``, ``state`` and ``iss`` (RFC 9207); errors after
+  the client and its redirect URI are trusted go back to the client with ``iss`` too; anything earlier is
+  shown, not redirected.
 - ``POST /oauth/token``: ``authorization_code`` (PKCE verifier, redirect URI, client, resource) and
   ``refresh_token`` (rotation, replay revokes the grant). Public clients send only ``client_id``; a client
   with a secret authenticates with ``client_secret_basic`` or ``client_secret_post``.
@@ -145,6 +149,17 @@ def prm_metadata(iss: str) -> dict[str, Any]:
     }
 
 
+SCOPE_LINES: Final = {
+    "read": "read your data: browse tables and run queries",
+    "sync": "request syncs and test connections; never changes anything at a source",
+    "propose": "suggest ad changes (each waits for your approval in the panel) and request syncs",
+    "configure": "change MIA's setup: projects, apps, bindings and streams; never keys or tokens",
+    "secrets": "send you MIA pages where you type a source key; it never sees the key",
+    "admin": "manage agent tokens, OAuth clients, backups and retention",
+}
+"""One plain line per scope on the consent page (ADR-0045); a key for every scope in ``SCOPES``."""
+
+
 @router.get(AS_METADATA_PATH)
 async def authorization_server_metadata(request: Request) -> Response:
     iss = _issuer_or_404(request)
@@ -273,6 +288,56 @@ def _page(title: str, body: str, status: int = 200, headers: Mapping[str, str] |
     return HTMLResponse(document, status_code=status, headers={**_PAGE_HEADERS, **(headers or {})})
 
 
+def _project_choice(
+    choices: list[tuple[str, str]],
+    chosen: tuple[str, ...] | None,
+    *,
+    listed: bool = False,
+    kept: tuple[str, ...] = (),
+) -> str:
+    """The optional project selection (P17.23): every project (default) or only the checked ones.
+
+    The page is open to whoever holds a valid authorization request, so the project names and IDs are
+    listed only once the panel password (and TOTP) was checked (``listed``, P17 review r1, U-09); before,
+    the owner picks "only some projects" and chooses them after the password. A refused submit keeps the
+    projects it sent (``kept``) as hidden fields, so the next password or code completes the consent in
+    one step (P17 review R1-1); they are echoed as sent, never checked against the projects, so the
+    refusal names nothing and tells nothing about which projects exist."""
+    if not choices:
+        return ""
+    every = " checked" if chosen is None else ""
+    only = "" if chosen is None else " checked"
+    if not listed:
+        held = kept if chosen is not None else ()
+        keep = "".join(f'<input type="hidden" name="project" value="{html.escape(pid)}">' for pid in held)
+        note = (
+            f"<p>Your choice of {len(held)} project{'' if len(held) == 1 else 's'} is kept.</p>"
+            if held
+            else ""
+        )
+        return (
+            "<fieldset><legend>Projects</legend>"
+            f'<label><input type="radio" name="project_access" value="all"{every}> Every project (and the '
+            "portfolio)</label>"
+            f'<label><input type="radio" name="project_access" value="chosen"{only}> Only some projects '
+            f"(you choose them after the password)</label>{keep}{note}</fieldset>"
+        )
+    picked = set(chosen or ())
+    boxes = "".join(
+        f'<label><input type="checkbox" name="project" value="{html.escape(pid)}"'
+        f"{' checked' if pid in picked else ''}> {html.escape(name)} <small>({html.escape(pid)})</small>"
+        "</label>"
+        for pid, name in choices
+    )
+    return (
+        "<fieldset><legend>Projects</legend>"
+        f'<label><input type="radio" name="project_access" value="all"{every}> Every project (and the '
+        "portfolio)</label>"
+        f'<label><input type="radio" name="project_access" value="chosen"{only}> Only these projects:</label>'
+        f"{boxes}</fieldset>"
+    )
+
+
 def _consent(
     params: Mapping[str, str],
     checked: _Validated,
@@ -280,6 +345,11 @@ def _consent(
     error: str | None = None,
     status: int = 200,
     headers: Mapping[str, str] | None = None,
+    *,
+    choices: list[tuple[str, str]] | None = None,
+    chosen: tuple[str, ...] | None = None,
+    listed: bool = False,
+    kept: tuple[str, ...] = (),
 ) -> HTMLResponse:
     hidden = "".join(
         f'<input type="hidden" name="{name}" value="{html.escape(params[name])}">'
@@ -293,7 +363,10 @@ def _consent(
         if checked.client.kind == METADATA_DOCUMENT
         else ""
     )
-    scopes = ", ".join(checked.scopes)
+    scopes = "".join(
+        f"<li><strong>{html.escape(scope)}</strong>: {html.escape(SCOPE_LINES[scope])}</li>"
+        for scope in checked.scopes
+    )
     totp = (
         '<label for="totp_code">Authenticator code</label>'
         '<input id="totp_code" name="totp_code" inputmode="numeric" autocomplete="one-time-code" '
@@ -303,11 +376,12 @@ def _consent(
     )
     problem = f'<p class="error">{html.escape(error)}</p>' if error else ""
     body = (
-        f"<p><strong>{html.escape(checked.client.name)}</strong>{origin} asks to use MIA with the scopes "
-        f"<strong>{html.escape(scopes)}</strong>. After you allow it, you are sent back to "
+        f"<p><strong>{html.escape(checked.client.name)}</strong>{origin} asks to use MIA with these "
+        f"scopes:</p><ul>{scopes}</ul><p>After you allow it, you are sent back to "
         f"<strong>{html.escape(host)}</strong>.</p>"
         "<p>Enter the panel password to allow it.</p>"
         f'{problem}<form method="post" action="{AUTHORIZE_PATH}">{hidden}'
+        f"{_project_choice(choices or [], chosen, listed=listed, kept=kept)}"
         '<label for="password">Panel password</label>'
         '<input id="password" name="password" type="password" autocomplete="current-password" '
         f'maxlength="{PASSWORD_MAX}">'
@@ -323,7 +397,23 @@ def _panel_auth(request: Request) -> PanelAuth | None:
     return auth if isinstance(auth, PanelAuth) else None
 
 
-async def _authorize(request: Request, params: Mapping[str, str], submit: bool) -> Response:
+def _chosen_projects(
+    params: Mapping[str, str], picked: list[str], choices: list[tuple[str, str]]
+) -> tuple[str, ...] | None:
+    """The projects the owner chose; ``None`` = every project. ``ValueError``: an empty or unknown choice."""
+    if params.get("project_access", "all") != "chosen":
+        return None
+    chosen = tuple(sorted(set(picked)))
+    if not chosen:
+        raise ValueError("Choose at least one project, or allow every project.")
+    if any(len(p) > _PARAM_MAX for p in chosen) or not set(chosen) <= {pid for pid, _ in choices}:
+        raise ValueError("A chosen project does not exist; reload the page.")
+    return chosen
+
+
+async def _authorize(
+    request: Request, params: Mapping[str, str], submit: bool, picked: list[str] | None = None
+) -> Response:
     iss = _issuer_or_404(request)
     engine = _engine(request)
     auth = _panel_auth(request)
@@ -340,8 +430,10 @@ async def _authorize(request: Request, params: Mapping[str, str], submit: bool) 
         )
     if auth.setup_required():
         return _page("Authorization refused", '<p class="error">Finish the MIA setup first.</p>', 503)
+    store = OAuthStore(engine)
+    choices = await anyio.to_thread.run_sync(store.project_choices)
     if not submit:
-        return _consent(params, checked, auth)
+        return _consent(params, checked, auth, choices=choices)
     origin = request.headers.get("origin")
     if (
         origin is not None
@@ -359,6 +451,10 @@ async def _authorize(request: Request, params: Mapping[str, str], submit: bool) 
                 "iss": iss,
             },
         )
+    wants_some = params.get("project_access", "all") == "chosen"
+    unlisted = () if wants_some else None  # the radio stays as sent; no project is named before the password
+    # a refusal keeps the projects the owner sent (hidden, unnamed): the next code completes the consent
+    kept = tuple(sorted({p for p in picked or [] if len(p) <= _PARAM_MAX})) if wants_some else ()
     client_ip = request.client.host if request.client is not None else "unknown"
     wait = auth.limiter.retry_after(client_ip)
     if wait > 0:
@@ -369,6 +465,9 @@ async def _authorize(request: Request, params: Mapping[str, str], submit: bool) 
             "Too many failed attempts; try again later.",
             429,
             {"Retry-After": str(wait)},
+            choices=choices,
+            chosen=unlisted,
+            kept=kept,
         )
     password = params.get("password", "")
     ok = len(password) <= PASSWORD_MAX and await anyio.to_thread.run_sync(auth.verify_password, password)
@@ -376,17 +475,41 @@ async def _authorize(request: Request, params: Mapping[str, str], submit: bool) 
         ok = await anyio.to_thread.run_sync(auth.verify_totp, params.get("totp_code", ""))
     if not ok:
         auth.limiter.failure(client_ip)
-        return _consent(params, checked, auth, "Wrong password or code.", 403)
+        wrong = "Wrong password or code; a code works only once, so wait for the next one."
+        if not auth.totp_enabled():
+            wrong = "Wrong password."
+        return _consent(params, checked, auth, wrong, 403, choices=choices, chosen=unlisted, kept=kept)
     auth.limiter.success(client_ip)
-    code = await anyio.to_thread.run_sync(
-        lambda: OAuthStore(engine).issue_code(
-            client_id=checked.client.client_id,
-            redirect_uri=checked.redirect_uri,
-            code_challenge=checked.challenge,
-            scopes=checked.scopes,
-            resource=checked.resource,
+    try:
+        chosen = _chosen_projects(params, picked or [], choices)
+    except ValueError as exc:
+        if wants_some and not picked:  # the owner asked for the list: shown now, after the password
+            note = "Choose the projects, then enter the password again to allow."
+            return _consent(params, checked, auth, note, 200, choices=choices, chosen=(), listed=True)
+        return _consent(params, checked, auth, str(exc), 400, choices=choices, chosen=(), listed=True)
+    try:
+        code = await anyio.to_thread.run_sync(
+            lambda: store.issue_code(
+                client_id=checked.client.client_id,
+                redirect_uri=checked.redirect_uri,
+                code_challenge=checked.challenge,
+                scopes=checked.scopes,
+                resource=checked.resource,
+                projects=chosen,
+            )
         )
-    )
+    except GrantError:  # a chosen project was deleted meanwhile
+        fresh = await anyio.to_thread.run_sync(store.project_choices)
+        return _consent(
+            params,
+            checked,
+            auth,
+            "A chosen project does not exist; choose again.",
+            400,
+            choices=fresh,
+            chosen=(),
+            listed=True,
+        )
     return _redirect(checked.redirect_uri, {"code": code, "state": checked.state, "iss": iss})
 
 
@@ -411,10 +534,13 @@ async def authorize_get(request: Request) -> Response:
 @router.post(AUTHORIZE_PATH)
 async def authorize_post(request: Request) -> Response:
     form = await request.form()
-    params = _single([(k, v) for k, v in form.multi_items() if isinstance(v, str)])
+    items = [(k, v) for k, v in form.multi_items() if isinstance(v, str)]
+    # ``project`` is the consent page's own multi-select (P17.23); every OAuth parameter must not repeat
+    params = _single([(k, v) for k, v in items if k != "project"])
     if params is None:
         return _page("Authorization refused", '<p class="error">a parameter is repeated</p>', 400)
-    return await _authorize(request, params, submit=True)
+    picked = [v for k, v in items if k == "project"]
+    return await _authorize(request, params, submit=True, picked=picked)
 
 
 # --- token endpoint -----------------------------------------------------------------------------------------
@@ -660,10 +786,20 @@ class protect_mcp:  # noqa: N801 - used like a function: protect_mcp(app, engine
         challenge.append(f'resource_metadata="{iss}{PRM_PATH}"')
         value = ("Bearer " + ", ".join(challenge)).encode("ascii")
 
+        metadata = f', resource_metadata="{iss}{PRM_PATH}"'.encode("ascii")
+
         async def send_with_challenge(message: Message) -> None:
             if message["type"] == "http.response.start" and message["status"] == 401:
                 headers = [(k, v) for k, v in message.get("headers", []) if k.lower() != b"www-authenticate"]
                 headers.append((b"www-authenticate", value))
+                message = {**message, "headers": headers}
+            elif message["type"] == "http.response.start" and message["status"] == 403:
+                # a step-up answer (P16.07, ``mia.mcp.server.ScopeStepUp``) also names the metadata
+                step_up = (b"www-authenticate", b"insufficient_scope")
+                headers = [
+                    (k, v + metadata if k.lower() == step_up[0] and step_up[1] in v else v)
+                    for k, v in message.get("headers", [])
+                ]
                 message = {**message, "headers": headers}
             await send(message)
 

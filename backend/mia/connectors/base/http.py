@@ -277,17 +277,47 @@ class HttpClient:
         headers: Mapping[str, str] | None = None,
         content: bytes | None = None,
         pace: Callable[[], Awaitable[None]] | None = None,
+        reauthorize: Callable[[], Mapping[str, str]] | None = None,
     ) -> Response:
         """Send ``method url`` with retries and redirects. ``pace``, when given, is awaited before every
-        attempt that goes out (each retry and each redirect hop too), after the client's own bucket."""
+        attempt that goes out (each retry and each redirect hop too), after the client's own bucket.
+
+        ``reauthorize``, when given, answers one HTTP 401 per request (ADR-0047): it returns fresh credential
+        headers (a newly signed token), which replace the request's, and the request goes out once more
+        through the same path (egress check, pacing, bucket). A second 401 raises ``AuthError``; a 403 is
+        never resent, nor is a request whose redirect left the original origin (its credential was
+        dropped)."""
         current = Request(method.upper(), _with_params(url, params), dict(headers or {}), content)
-        for _hop in range(MAX_REDIRECTS + 1):
-            response = await self._send(current, pace)
+        first_url = current.url  # its origin is read only after _send has checked the URL
+        reauthorized = False
+        hops = 0
+        while True:
+            try:
+                response = await self._send(current, pace)
+            except AuthError as exc:
+                if (
+                    reauthorize is None
+                    or reauthorized
+                    or isinstance(exc, PermissionMissing)
+                    or _origin(current.url) != _origin(first_url)
+                ):
+                    raise
+                reauthorized = True
+                # one scrubbed line, never the credential (S-01)
+                host = _origin(current.url)[1]
+                log.warning("HTTP 401 from %s: credential renewed, sending the request once more", host)
+                fresh = dict(reauthorize())
+                names = {name.lower() for name in fresh}
+                kept = {k: v for k, v in current.headers.items() if k.lower() not in names}
+                current = Request(current.method, current.url, {**kept, **fresh}, current.content)
+                continue
             location = response.headers.get("location") or response.headers.get("Location")
             if response.status not in (301, 302, 303, 307, 308) or not location:
                 return response
+            hops += 1
+            if hops > MAX_REDIRECTS:
+                raise EgressRefused(f"more than {MAX_REDIRECTS} redirects")
             current = self._redirect(current, response.status, location)
-        raise EgressRefused(f"more than {MAX_REDIRECTS} redirects")
 
     async def get(
         self,
@@ -296,9 +326,12 @@ class HttpClient:
         params: Mapping[str, str] | None = None,
         headers: Mapping[str, str] | None = None,
         pace: Callable[[], Awaitable[None]] | None = None,
+        reauthorize: Callable[[], Mapping[str, str]] | None = None,
     ) -> dict[str, object]:
-        """GET a JSON object (``pace``: as in :meth:`request`)."""
-        response = await self.request("GET", url, params=params, headers=headers, pace=pace)
+        """GET a JSON object (``pace``, ``reauthorize``: as in :meth:`request`)."""
+        response = await self.request(
+            "GET", url, params=params, headers=headers, pace=pace, reauthorize=reauthorize
+        )
         body = response.body
         if isinstance(body, Mapping):
             return dict(body)

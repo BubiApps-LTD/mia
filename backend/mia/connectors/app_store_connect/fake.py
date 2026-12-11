@@ -72,6 +72,8 @@ GZIP: Final = {"Content-Type": "application/a-gzip"}
 TSV: Final = {"Content-Type": "text/tab-separated-values; charset=utf-8"}
 ZIPPED: Final = {"Content-Type": "application/gzip", "Content-Encoding": "gzip"}
 """The headers of the ZIP-wrapped report the pilot received (P11.72)."""
+ZIPPED_TYPE_ONLY: Final = {"Content-Type": "application/gzip"}
+"""The same ZIP answer labelled by its Content-Type alone, without a Content-Encoding (P15.04)."""
 DOCS_VENDOR: Final = "85012345"
 DOCS_ISSUER: Final = "57246542-96fe-1a63-e053-0824d011072a"
 DOCS_KEY_ID: Final = "2X9R4HXF34"
@@ -528,8 +530,10 @@ class FakeAppStoreConnectApi:
     tokens_seen: list[dict[str, Any]] = field(default_factory=list)
     zipped: frozenset[tuple[str, str]] = frozenset()
     """(report type, report date) files served the way the pilot got SUBSCRIPTION_EVENT 2026-06-09 (P11.72):
-    a ZIP archive holding one ``<name>.txt.gz`` member, labelled ``application/gzip`` + ``Content-Encoding:
-    gzip``."""
+    a ZIP archive holding one ``<name>.txt.gz`` member, labelled with ``zipped_headers``."""
+    zipped_headers: Mapping[str, str] = field(default_factory=lambda: dict(ZIPPED))
+    """The headers of a ``zipped`` answer: ``ZIPPED`` (``application/gzip`` + ``Content-Encoding: gzip``) or
+    ``ZIPPED_TYPE_ONLY`` (``application/gzip`` alone, P15.04)."""
 
     @staticmethod
     def window_of(url: str) -> tuple[str, str] | None:
@@ -881,7 +885,8 @@ class FakeAppStoreConnectApi:
         if text is None:
             return _error(404, "NOT_FOUND", "There were no sales for the date specified.")
         if (kind, day) in self.zipped:
-            return Response(200, zipped_report(kind, q["filter[vendorNumber]"], day, text), ZIPPED)
+            body = zipped_report(kind, q["filter[vendorNumber]"], day, text)
+            return Response(200, body, dict(self.zipped_headers))
         if self.compress:
             return Response(200, gzip.compress(text.encode("utf-8"), mtime=0), GZIP)
         return Response(200, text.encode("utf-8"), TSV)

@@ -20,6 +20,8 @@ pitfalls:
     columns: [name]
   - text: "Empty when the key lacks the App Manager role or the team has no custom product page."
     always: true
+  - text: "The current version has valid_to = 'infinity' (results show infinity); it is never NULL. Filter valid_to = 'infinity' for current rows, or valid_from <= T AND valid_to > T for the state at T."
+    columns: [valid_to]
 restatement_window: one snapshot per pull; a new version closes the previous one (valid_to)
 columns:
   - {name: source, description: "The store connector: app_store_connect."}
@@ -30,7 +32,7 @@ columns:
   - {name: url, source_field: attributes.url, description: "The page's App Store URL as Apple states it."}
   - {name: visible, source_field: attributes.visible, description: "Whether the page is visible on the App Store, as Apple reports it."}
   - {name: valid_from, description: "When MIA first saw this version (UTC, the pulled_at of the first snapshot that showed it)."}
-  - {name: valid_to, description: "When MIA first saw a different version or none (UTC); infinity while current."}
+  - {name: valid_to, description: "When MIA first saw a different version or none (UTC); 'infinity' while current, never NULL."}
   - {name: project_id, description: "The app's project from the store_app binding (link.store_app); NULL when unassigned."}
   - {name: pulled_at, description: "The pulled_at of the snapshot that first showed this version (equals valid_from)."}
   - {name: pull_id, description: "The snapshot pull that first showed this version. If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as."}

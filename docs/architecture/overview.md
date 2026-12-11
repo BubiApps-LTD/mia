@@ -1,6 +1,6 @@
 # System architecture
 
-> Last updated: 2026-11-02 — P10 review rx · Source: blueprint §7.1, §7.2, §7.3, §7.4, §7.5, §7.6 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-12-09 — P16.08 (human links in state.sqlite); 2026-11-02 — P10 review rx · Source: blueprint §7.1, §7.2, §7.3, §7.4, §7.5, §7.6 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Overview
 
@@ -81,7 +81,7 @@
 ├── mia.duckdb                    # core · hist · link · meta (+ WAL); optionally encrypted (D-12)
 ├── published/gen-<n>.duckdb      # Read-only generations for the query worker (newest 2 + in use)
 ├── tmp/query-worker/             # The worker's private spill folder (never under lake/)
-├── state.sqlite                  # Settings, encrypted secrets, job queue, proposals, audit log
+├── state.sqlite                  # Settings, encrypted secrets, job queue, proposals, audit log, single-use human links
 ├── service.lock                  # Empty; the running service holds a shared flock on it (mia restore refuses)
 ├── repos/<owner>/<repo>/         # Shallow git clones
 ├── exports/                      # Local staging copy of the sources' bucket files (temporary; cleaned up)

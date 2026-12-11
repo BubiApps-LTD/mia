@@ -254,7 +254,9 @@ CORRECTED_RUNLOG_ROWS = {('P11.64', '2026-11-28T22:24Z'), ('P11.66', '2026-12-03
                          ('P11.72', '2026-12-04T16:30Z'), ('P11.73', '2026-12-04T17:40Z'),
                          ('P11.77', '2026-12-07T00:00Z'), ('P14.04', '2026-12-07T19:30Z'),
                          ('P14.05', '2026-12-07T19:20Z'), ('P14.06', '2026-12-07T20:10Z'),
-                         ('P14.10', '2026-12-07T21:30Z')}
+                         ('P14.10', '2026-12-07T21:30Z'), ('P16.09', '2026-12-10T08:40Z'),
+                         ('P16.16', '2026-12-10T10:05Z'),
+                         ('P17.16', '2026-12-10T21:30Z'), ('P17.19', '2026-12-10T23:59Z')}
 
 
 def runlog_rows_stamped_after_commit(blame_porcelain, since=RUNLOG_STAMP_RATCHET, corrected=CORRECTED_RUNLOG_ROWS):
@@ -305,6 +307,79 @@ def test_runlog_stamp_check_exempts_only_a_named_corrected_row():
         runlog_rows_stamped_after_commit(blame)
 
 
+# Rows committed after 83a598a (P15 phase record, 2026-12-10T06:30:11Z) are checked for append order too
+RUNLOG_ORDER_RATCHET = 1796884211
+# Rows stamped before the row above them stay (append-only) only by name and with a correction row
+# P17.01-P17.14 (P17.19 review): a placeholder 2026-12-09T23:59Z stamp under the FAZ P16 row of 2026-12-10T12:00Z
+OUT_OF_ORDER_RUNLOG_ROWS = {('P16.04', '2026-12-09T07:10Z'), ('P17.01', '2026-12-09T23:59Z'),
+                            ('P17.02', '2026-12-09T23:59Z'), ('P17.03', '2026-12-09T23:59Z'),
+                            ('P17.04', '2026-12-09T23:59Z'), ('P17.05', '2026-12-09T23:59Z'),
+                            ('P17.06', '2026-12-09T23:59Z'), ('P17.07', '2026-12-09T23:59Z'),
+                            ('P17.08', '2026-12-09T23:59Z'), ('P17.09', '2026-12-09T23:59Z'),
+                            ('P17.10', '2026-12-09T23:59Z'), ('P17.11', '2026-12-09T23:59Z'),
+                            ('P17.12', '2026-12-09T23:59Z'), ('P17.13', '2026-12-09T23:59Z'),
+                            ('P17.14', '2026-12-09T23:59Z')}
+
+
+def runlog_rows_stamped_before_previous(blame_porcelain, since=RUNLOG_ORDER_RATCHET,
+                                        corrected=OUT_OF_ORDER_RUNLOG_ROWS, late=None):
+    """RUNLOG rows stamped earlier than the row above them (append-only means chronological). An exempted row
+    stamped after its commit (``late``, default ``CORRECTED_RUNLOG_ROWS``) does not raise the floor for later rows."""
+    late = CORRECTED_RUNLOG_ROWS if late is None else late
+    problems, committed, previous = [], None, None
+    for line in blame_porcelain.splitlines():
+        if line.startswith('committer-time '):
+            committed = int(line.split()[1])
+        elif line.startswith('\t') and committed is not None:
+            m = re.match(r'\| (\d{4}-\d{2}-\d{2}T\d{2}:\d{2})Z? \|', line[1:])
+            if not m:
+                continue
+            cells = [c.strip() for c in line[1:].strip().strip('|').split('|')]
+            if (committed > since and previous is not None and m.group(1) < previous
+                    and (cells[2], m.group(1) + 'Z') not in corrected):
+                problems.append(f'{cells[2]} row stamped {m.group(1)}Z before the row above it ({previous}Z)')
+            if (cells[2], m.group(1) + 'Z') not in late:
+                previous = max(previous or m.group(1), m.group(1))
+    return problems
+
+
+def test_runlog_rows_are_appended_in_time_order():
+    # P16.04 review regression: the DONE row said 2026-12-09T07:10Z under the FAZ P15 row of 2026-12-10T06:30Z;
+    # its commit 15943d7 is 2026-12-10T06:48:35Z
+    import subprocess
+    try:
+        out = subprocess.run(['git', '-C', ROOT, 'blame', '--line-porcelain', 'RUNLOG.md'],
+                             capture_output=True, text=True, check=True).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return  # no git history (release tarball): nothing to compare against
+    problems = runlog_rows_stamped_before_previous(out)
+    assert not problems, problems
+
+
+def test_runlog_order_check_catches_a_row_dated_a_day_early():
+    blame = ('abc 1 1 1\ncommitter-time 1796884211\n\t| 2026-12-10T06:30Z | s | FAZ P15 | DONE |\n'
+             'abd 2 2 1\ncommitter-time 1796885315\n\t| 2026-12-09T07:10Z | s | P16.04 | DONE |\n'
+             'abe 3 3 1\ncommitter-time 1796885315\n\t| 2026-12-10T06:48Z | s | P16.04 | DONE |\n')
+    assert runlog_rows_stamped_before_previous(blame, corrected=set()) == [
+        'P16.04 row stamped 2026-12-09T07:10Z before the row above it (2026-12-10T06:30Z)'], \
+        runlog_rows_stamped_before_previous(blame, corrected=set())
+    assert runlog_rows_stamped_before_previous(blame, corrected={('P16.04', '2026-12-09T07:10Z')}) == []
+    assert runlog_rows_stamped_before_previous(blame, since=1796885315, corrected=set()) == []
+
+
+def test_runlog_order_check_skips_an_exempted_future_stamp():
+    # P16.09 review regression: the DONE row was stamped 2026-12-10T08:40Z although its commit 36643e3 is
+    # 2026-12-10T08:28:57Z; the correction row written right after it (08:31Z) must not read as out of order
+    blame = ('abc 1 1 1\ncommitter-time 1796891337\n\t| 2026-12-10T08:40Z | s | P16.09 | DONE |\n'
+             'abd 2 2 1\ncommitter-time 1796891500\n\t| 2026-12-10T08:31Z | s | P16.09 | DONE |\n'
+             'abe 3 3 1\ncommitter-time 1796891600\n\t| 2026-12-10T08:30Z | s | P16.10 | DONE |\n')
+    late = {('P16.09', '2026-12-10T08:40Z')}
+    assert runlog_rows_stamped_before_previous(blame, since=0, corrected=set(), late=late) == [
+        'P16.10 row stamped 2026-12-10T08:30Z before the row above it (2026-12-10T08:31Z)'], \
+        runlog_rows_stamped_before_previous(blame, since=0, corrected=set(), late=late)
+    assert len(runlog_rows_stamped_before_previous(blame, since=0, corrected=set(), late=set())) == 2
+
+
 def uncorrected_exemptions(runlog, corrected=None):
     """Exempted late rows (``CORRECTED_RUNLOG_ROWS``) missing from ``runlog``, or without a correction row."""
     problems = []
@@ -320,7 +395,7 @@ def uncorrected_exemptions(runlog, corrected=None):
 def test_every_exempted_runlog_row_has_a_correction_row():
     # P11.64 review regression: the DONE row said 2026-11-28T22:24Z, its commit 7db6475 is 2026-11-27T22:27:38Z.
     # The rows are looked up in the whole history: rotation moves them to docs/run-log/ (P11 review r1)
-    problems = uncorrected_exemptions(_runlog_history(ROOT))
+    problems = uncorrected_exemptions(_runlog_history(ROOT), CORRECTED_RUNLOG_ROWS | OUT_OF_ORDER_RUNLOG_ROWS)
     assert not problems, problems
 
 

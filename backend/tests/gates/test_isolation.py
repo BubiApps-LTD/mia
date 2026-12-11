@@ -593,3 +593,204 @@ def test_store_raw_rows_follow_store_app_bindings_in_a_built_warehouse(tmp_path:
             hidden = f"SELECT count(*) FROM {table} WHERE source_revision LIKE '%pkg.c%'"  # noqa: S608
             assert run(hidden, p1) == run(hidden, p2) == [(0,)], table
             assert run(hidden, portfolio) == [(1,)], table
+
+
+def test_unassigned_tools_refuse_a_project_restricted_token(tmp_path: Path) -> None:
+    """P17.17 (U-09): unassigned data belongs to no project and the page lists every project, so
+    ``unassigned_list`` and ``unassigned_assign`` refuse a token restricted to projects before reading or
+    binding anything; an all-projects token reads the same (empty) page."""
+    from mia.mcp.reader import Caller, ReadError
+    from mia.mcp.unassigned_tools import UnassignedToolService
+    from mia.state.migrations import open_state
+    from mia.state.projects import ProjectStore
+
+    engine = open_state(tmp_path / "state.sqlite")
+    store = ProjectStore(engine)
+    store.create_project("One", project_id="p1")
+    store.create_project("Two", project_id="p2")
+    store.add_connection("conn-g", source="google_ads", level="account", display_name="G")
+    reads: list[str] = []
+
+    def worker() -> None:
+        reads.append("worker")
+
+    service = UnassignedToolService(lambda: engine, query_worker=worker)
+    restricted = Caller("tok-p1", ("read", "configure"), ("p1",))
+    with pytest.raises(ReadError, match="all-projects token"):
+        service.list(restricted)
+    with pytest.raises(ReadError, match="all-projects token"):
+        service.assign(restricted, "p1", "campaign", "conn-g", "c-1")
+    assert reads == []
+    assert ProjectStore(engine).snapshot().bindings == ()
+    page = service.list(Caller("tok-all", ("read",), None))
+    assert [p.project_id for p in page.projects] == ["p1", "p2"]
+    engine.dispose()
+
+
+def test_audit_tools_keep_a_restricted_token_to_its_own_calls(tmp_path: Path) -> None:
+    """P17.19 (U-09): ``mcp_calls`` has no project column, so ``mcp_calls_list`` gives a token restricted to
+    projects only its own token's calls, never another project's token's; ``logs_get`` reads the one process
+    log of every project and refuses it before reading."""
+    from datetime import UTC, datetime
+
+    from mia.mcp.admin_tools import AuditToolService
+    from mia.mcp.audit import AuditLog
+    from mia.mcp.reader import Caller, ReadError
+    from mia.state.migrations import open_state
+
+    engine = open_state(tmp_path / "state.sqlite")
+    audit = AuditLog(engine)
+    moment = datetime(2026, 12, 10, tzinfo=UTC)
+    for token, project in (("tok-p1", "p1"), ("tok-p2", "p2"), ("tok-p1", "p1")):
+        audit.record(
+            token_id=token,
+            tool="project_overview",
+            arguments={"project": project},
+            called_at=moment,
+            duration_ms=1,
+            row_count=None,
+            error=None,
+        )
+    reads: list[str] = []
+
+    def logs() -> None:
+        reads.append("logs")
+
+    service = AuditToolService(lambda: engine, logs=logs)
+    p1 = Caller("tok-p1", ("read", "admin"), ("p1",))
+    own = service.calls(p1, 100)
+    assert [c.token_id for c in own.calls] == ["tok-p1", "tok-p1"]
+    assert all('"p2"' not in c.arguments for c in own.calls)
+    assert own.scope == "own token"
+    with pytest.raises(ReadError, match="all-projects token"):
+        service.logs(p1)
+    assert reads == []
+    every = service.calls(Caller("tok-all", ("read", "admin"), None), 100)
+    assert sorted({c.token_id for c in every.calls if c.token_id}) == ["tok-p1", "tok-p2"]
+    engine.dispose()
+
+
+def test_token_tools_refuse_a_project_restricted_token(tmp_path: Path) -> None:
+    """P17.20 (U-09): agent tokens serve every project, so ``tokens_list`` and ``token_revoke`` refuse a token
+    restricted to projects before reading or changing ``mcp_tokens``: it would see or revoke another
+    project's token."""
+    from sqlalchemy import Engine
+
+    from mia.mcp.admin_tools import TokenToolService
+    from mia.mcp.reader import Caller, ReadError
+    from mia.mcp.tokens import TokenStore
+    from mia.state.migrations import open_state
+
+    engine = open_state(tmp_path / "state.sqlite")
+    store = TokenStore(engine)
+    other = store.create("p2 laptop", scopes=["read"], projects=None).info
+    opened: list[str] = []
+
+    def source() -> Engine:
+        opened.append("engine")
+        return engine
+
+    service = TokenToolService(source)
+    p1 = Caller("tok-p1", ("read", "admin"), ("p1",))
+    with pytest.raises(ReadError, match="all-projects token"):
+        service.list(p1)
+    with pytest.raises(ReadError, match="all-projects token"):
+        service.revoke(p1, other.token_id)
+    assert opened == []
+    assert [t.active for t in store.list()] == [True]
+    listed = service.list(Caller("tok-all", ("read", "admin"), None))
+    assert [t.token_id for t in listed.tokens] == [other.token_id]
+    engine.dispose()
+
+
+def test_oauth_tools_refuse_a_project_restricted_token(tmp_path: Path) -> None:
+    """P17.22 (U-09): an OAuth client or grant serves every project, so the five OAuth tools refuse a token
+    restricted to projects before reading or changing ``oauth_clients``/``oauth_grants``."""
+    from sqlalchemy import Engine
+
+    from mia.mcp.admin_tools import OAuthToolService
+    from mia.mcp.reader import Caller, ReadError
+    from mia.oauth.registry import ClientRegistry
+    from mia.state.migrations import open_state
+
+    engine = open_state(tmp_path / "state.sqlite")
+    stored, _ = ClientRegistry(engine).register(
+        name="p2 connector", redirect_uris=["https://p2.example.test/cb"], confidential=False
+    )
+    opened: list[str] = []
+
+    def source() -> Engine:
+        opened.append("engine")
+        return engine
+
+    service = OAuthToolService(source)
+    p1 = Caller("tok-p1", ("read", "admin"), ("p1",))
+    for call in (
+        lambda: service.section(p1),
+        lambda: service.create(p1, "x", ["https://p1.example.test/cb"], False),
+        lambda: service.revoke_client(p1, stored.client_id),
+        lambda: service.revoke_grant(p1, "grant-x"),
+        lambda: service.set_dcr(p1, False),
+    ):
+        with pytest.raises(ReadError, match="all-projects token"):
+            call()
+    assert opened == []
+    assert [c.active for c in ClientRegistry(engine).clients()] == [True]
+    listed = service.section(Caller("tok-all", ("read", "admin"), None))
+    assert [c.client_id for c in listed.clients] == [stored.client_id]
+    engine.dispose()
+
+
+def test_project_deletion_drops_the_project_from_restricted_oauth_grants(tmp_path: Path) -> None:
+    """P17.23 (U-09): a deleted project leaves every OAuth grant restricted to it; a grant left without any
+    project is revoked (its tokens stop), so it never turns into a grant of nothing a later project joins."""
+    import base64
+    import hashlib
+
+    from mia.oauth.store import OAuthStore
+    from mia.state.migrations import open_state
+    from mia.state.project_deletion import delete_project
+    from mia.state.projects import ProjectStore
+
+    resource = "https://mia.example.test/mcp"
+    engine = open_state(tmp_path / "state.sqlite")
+    projects = ProjectStore(engine)
+    projects.create_project("Gone", project_id="p-gone")
+    projects.create_project("Stay", project_id="p-stay")
+    store = OAuthStore(engine)
+    verifier = "v" * 64
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
+
+    def grant(chosen: list[str] | None) -> str:
+        code = store.issue_code(
+            client_id="client",
+            redirect_uri="https://client.example.test/cb",
+            code_challenge=challenge,
+            scopes=("read",),
+            resource=resource,
+            projects=chosen,
+        )
+        issued = store.exchange_code(
+            code=code,
+            client_id="client",
+            redirect_uri="https://client.example.test/cb",
+            code_verifier=verifier,
+            resource=resource,
+        )
+        return issued.access_token
+
+    gone_only = grant(["p-gone"])
+    both = grant(["p-gone", "p-stay"])
+    everything = grant(None)
+    gone_grant = store.verify(gone_only, resource)
+    assert gone_grant is not None
+
+    deleted = delete_project(engine, "p-gone")
+
+    assert deleted.revoked_grants == (gone_grant.token_id,)
+    assert store.verify(gone_only, resource) is None
+    kept = store.verify(both, resource)
+    assert kept is not None
+    assert kept.projects == ["p-stay"]
+    assert store.verify(everything, resource).projects is None  # type: ignore[union-attr]
+    engine.dispose()

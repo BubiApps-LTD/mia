@@ -158,4 +158,21 @@ describe("capture readiness rewrite (R-05)", () => {
       detail().streams,
     );
   });
+
+  it("shows the sync errors the walk sets on a tested connection only (P15.06)", () => {
+    const errors = [{ stream: "customers", failed_at: "2026-11-05T13:00:00Z", resolved_at: null }];
+    const fake: Fake = {
+      tested: new Set(["conn-rc"]),
+      sources: new Map(),
+      readiness: "available",
+      errors,
+    };
+    expect((mirror(detail(), fake, CLOCK) as { errors: unknown[] }).errors).toEqual(errors);
+    const untested: Fake = { ...fake, tested: new Set() };
+    expect((mirror(detail(), untested, CLOCK) as { errors: unknown[] }).errors).toEqual(
+      detail().errors,
+    );
+    fake.errors = null;
+    expect((mirror(detail(), fake, CLOCK) as { errors: unknown[] }).errors).toEqual([]);
+  });
 });

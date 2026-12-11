@@ -133,6 +133,8 @@ connections = Table(
     Column("history_depth_days", Integer),
     # P11.49: salted SHA-256 of the credential's identity (mia.state.identity); NULL until a passed test
     Column("identity_hash", Text),
+    # P15.05 (revision 0033): when the credential last passed a connection test (ISO 8601 UTC); NULL = never
+    Column("credential_checked_at", Text),
 )
 
 project_bindings = Table(
@@ -363,7 +365,7 @@ mcp_tokens = Table(
     Column("token_id", Text, primary_key=True),
     Column("name", Text, nullable=False),
     Column("token_hash", Text, nullable=False),  # hex SHA-256 of the token
-    Column("scopes", Text, nullable=False),  # JSON list, subset of read/propose
+    Column("scopes", Text, nullable=False),  # JSON list, subset of mia.mcp.tokens.SCOPES
     Column("all_projects", Integer, nullable=False),  # 1 = all projects (portfolio included), 0 = restricted
     Column("created_at", Text, nullable=False),  # ISO 8601 UTC
     Column("revoked_at", Text),  # ISO 8601 UTC; set once, a revoked token never authenticates again
@@ -526,6 +528,26 @@ action_events = Table(
     Index("ix_action_events_action_id", "action_id", "event_id"),
 )
 
+# --- live entity reads (revision 0032, P9.18) --------------------------------------------------------------
+# Every live read ``live_entity_get`` served: one entity's values from the ad platform's API, after its
+# campaign was checked to belong to the project (U-09). The writer copies them into ``hist.live_entity_reads``
+# (``mia.warehouse.live_reads``); deleting the project deletes its rows (KR9). No token or credential (U-08).
+
+live_entity_reads = Table(
+    "live_entity_reads",
+    metadata,
+    Column("read_id", Text, primary_key=True),
+    Column("project_id", Text, nullable=False),
+    Column("connection_id", Text, nullable=False),
+    Column("source", Text, nullable=False),  # connector id: google_ads / meta_ads / apple_ads / tiktok_ads
+    Column("entity_kind", Text, nullable=False),  # campaign / ad_group / adset / adgroup / ad / keyword
+    Column("entity_id", Text, nullable=False),
+    Column("campaign_id", Text, nullable=False),  # the campaign whose project binding was checked (U-09)
+    Column("fields", Text, nullable=False),  # JSON: the values the platform returned
+    Column("read_at", Text, nullable=False),  # ISO 8601 UTC of the live read
+    Index("ix_live_entity_reads_project_id", "project_id", "read_at"),
+)
+
 # --- project deletion (revision 0021, P12.17) --------------------------------------------------------------
 # Names the project ``ProjectStore.delete_project`` is removing, inside that one transaction only: the
 # triggers that keep proposals, actions, events, approvals and dispatch intents immutable let a row go only
@@ -671,10 +693,19 @@ oauth_grants = Table(
     metadata,
     Column("grant_id", Text, primary_key=True),
     Column("client_id", Text, nullable=False),
-    Column("scopes", Text, nullable=False),  # JSON list, subset of read/propose
+    Column("scopes", Text, nullable=False),  # JSON list, subset of mia.mcp.tokens.SCOPES
     Column("resource", Text, nullable=False),  # RFC 8707 resource the tokens are bound to
     Column("created_at", Text, nullable=False),  # ISO 8601 UTC
     Column("revoked_at", Text),  # ISO 8601 UTC; a revoked grant's tokens never authenticate again
+    # revision 0035 (P17.23, U-09): 1 = every project (portfolio included), 0 = oauth_grant_projects only
+    Column("all_projects", Integer, nullable=False, server_default=text("1")),
+)
+
+oauth_grant_projects = Table(
+    "oauth_grant_projects",
+    metadata,
+    Column("grant_id", Text, ForeignKey("oauth_grants.grant_id", ondelete="RESTRICT"), primary_key=True),
+    Column("project_id", Text, ForeignKey("projects.project_id", ondelete="RESTRICT"), primary_key=True),
 )
 
 oauth_codes = Table(
@@ -690,6 +721,8 @@ oauth_codes = Table(
     Column("expires_at", Text, nullable=False),
     Column("used_at", Text),  # set once, on the exchange
     Column("grant_id", Text, ForeignKey("oauth_grants.grant_id", ondelete="RESTRICT")),
+    # revision 0035 (P17.23): the projects chosen on the consent page, JSON list; NULL = every project
+    Column("projects", Text),
 )
 
 oauth_tokens = Table(
@@ -719,4 +752,47 @@ oauth_clients = Table(
     Column("created_at", Text, nullable=False),  # ISO 8601 UTC
     Column("revoked_at", Text),  # ISO 8601 UTC; a revoked client's grants are revoked with it
     CheckConstraint("kind IN ('registered', 'dynamic')", name="ck_oauth_clients_kind"),
+)
+
+# --- single-use human links (revision 0034, P16.08, U-08, S-01) -----------------------------------------
+# Every link MIA sends a human: credential entry, OAuth sign-in, admin setup, token reveal, action review and
+# irreversible-operation confirm (mia.state.human_links). Only the SHA-256 of the clear ID is stored; a vault
+# record sealed for a link is ``human_link.<link_hash>`` and goes when the expired link is swept.
+
+HUMAN_LINK_PURPOSES = ("credential", "oauth", "admin_setup", "token_reveal", "review", "confirm")
+HUMAN_LINK_OUTCOMES = (
+    "pending",
+    "saved_and_tested",
+    "saved_test_failed",
+    "approved_and_applied",
+    "rejected",
+    "failed",
+    "done",
+    "expired",
+)
+
+human_links = Table(
+    "human_links",
+    metadata,
+    Column("link_hash", Text, primary_key=True),  # hex SHA-256 of the random 256-bit clear ID
+    Column("purpose", Text, nullable=False),  # one of HUMAN_LINK_PURPOSES
+    Column("subject", Text),  # connection, action, token or operation ID; NULL for admin setup
+    Column("payload_digest", Text),  # review and confirm: the digest; credential: WRITE_KEY_MARK (P17.10)
+    Column("principal", Text, nullable=False),  # token ID, OAuth grant or ``setup`` that asked for it
+    Column("project_id", Text),  # NULL for installation-wide links
+    Column("created_at", Text, nullable=False),  # ISO 8601 UTC
+    Column("expires_at", Text, nullable=False),  # ISO 8601 UTC; 15 minutes, 60 for admin_setup
+    Column("used_at", Text),  # ISO 8601 UTC; set once, by the compare-and-set of ``consume``
+    Column("outcome", Text, nullable=False, server_default=text("'pending'")),  # one of HUMAN_LINK_OUTCOMES
+    Column("outcome_reason", Text),  # redacted; untrusted source text when a test failed
+    CheckConstraint(
+        "purpose IN ('credential', 'oauth', 'admin_setup', 'token_reveal', 'review', 'confirm')",
+        name="ck_human_links_purpose",
+    ),
+    CheckConstraint(
+        "outcome IN ('pending', 'saved_and_tested', 'saved_test_failed', 'approved_and_applied', "
+        "'rejected', 'failed', 'done', 'expired')",
+        name="ck_human_links_outcome",
+    ),
+    Index("ix_human_links_expires_at", "expires_at"),
 )

@@ -1,0 +1,250 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+"""Single-use links MIA sends a human, in ``state.sqlite`` (P16.08, revision 0034).
+
+One durable store for every step that must stay with the human: credential entry (``credential``), OAuth
+sign-in (``oauth``), admin setup (``admin_setup``), token reveal (``token_reveal``), action review
+(``review``) and irreversible-operation confirm (``confirm``). A link survives a restart of the writer.
+
+- ``create`` draws a random 256-bit ID and returns it in clear exactly once; only its SHA-256 is stored
+  (U-08). A link expires after 15 minutes, an ``admin_setup`` link after 60.
+- ``find`` reads a link in any state (the tool that made it checks its binding on a retry); ``live`` reads
+  one only while it is unused and unexpired, for its own purpose (a page shows its form, P16.11).
+- ``consume`` is a compare-and-set on ``used_at IS NULL AND expires_at > now`` for the link's own purpose:
+  a link opens its one page once, and never the page of another purpose.
+- ``consume_hash`` and ``record_outcome_hash`` do the same for a link known by its hash only (P17.08).
+- ``record_outcome`` sets what the agent may learn about the step (``saved_and_tested``, ``rejected`` ...),
+  once, on a used link; the reason is redacted (S-01). ``outcome`` reads it, ``expired`` for a link whose
+  time ran out before the step finished, ``None`` for an unknown or swept link.
+- ``sweep`` deletes expired links together with any vault record sealed for them (``human_link.<hash>``,
+  S-01), in one transaction.
+"""
+
+import hashlib
+import secrets
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Final
+
+from sqlalchemy import Engine, and_, delete, insert, select, update
+
+from mia.state.schema import HUMAN_LINK_OUTCOMES, HUMAN_LINK_PURPOSES, human_links, vault_records
+from mia.vault import REDACTOR
+
+__all__ = [
+    "ADMIN_SETUP_TTL",
+    "DEFAULT_TTL",
+    "WRITE_KEY_MARK",
+    "CreatedLink",
+    "HumanLink",
+    "HumanLinkStore",
+    "link_hash",
+    "sealed_record_id",
+]
+
+DEFAULT_TTL: Final = timedelta(minutes=15)
+ADMIN_SETUP_TTL: Final = timedelta(minutes=60)
+MAX_REASON_CHARS: Final = 500
+_SEALED_PREFIX: Final = "human_link."
+WRITE_KEY_MARK: Final = "write_key"
+"""``payload_digest`` of a ``credential`` link for a connection's write key (P17.10, D-13): its page stores
+the write record, never the read credential, and the read-key tool answer never matches it."""
+
+
+@dataclass(frozen=True)
+class CreatedLink:
+    link_id: str
+    """The clear ID: returned here once, never stored and never readable again."""
+    link_hash: str
+    expires_at: datetime
+
+
+@dataclass(frozen=True)
+class HumanLink:
+    link_hash: str
+    purpose: str
+    subject: str | None
+    payload_digest: str | None
+    principal: str
+    project_id: str | None
+    created_at: str
+    expires_at: str
+
+
+def link_hash(link_id: str) -> str:
+    """The hex SHA-256 a link is stored under."""
+    return hashlib.sha256(link_id.encode()).hexdigest()
+
+
+def sealed_record_id(hash_: str) -> str:
+    """The vault record sealed for one link (e.g. a token shown once on its reveal page)."""
+    return f"{_SEALED_PREFIX}{hash_}"
+
+
+def _iso(moment: datetime) -> str:
+    return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _now(now: datetime | None) -> datetime:
+    return datetime.now(UTC) if now is None else now
+
+
+class HumanLinkStore:
+    def __init__(self, engine: Engine) -> None:
+        self._engine = engine
+
+    def create(
+        self,
+        purpose: str,
+        *,
+        principal: str,
+        subject: str | None = None,
+        payload_digest: str | None = None,
+        project_id: str | None = None,
+        now: datetime | None = None,
+    ) -> CreatedLink:
+        if purpose not in HUMAN_LINK_PURPOSES:
+            raise ValueError(f"unknown human link purpose {purpose!r}")
+        moment = _now(now)
+        expires = moment + (ADMIN_SETUP_TTL if purpose == "admin_setup" else DEFAULT_TTL)
+        link_id = secrets.token_urlsafe(32)
+        hashed = link_hash(link_id)
+        with self._engine.begin() as conn:
+            conn.execute(
+                insert(human_links).values(
+                    link_hash=hashed,
+                    purpose=purpose,
+                    subject=subject,
+                    payload_digest=payload_digest,
+                    principal=principal,
+                    project_id=project_id,
+                    created_at=_iso(moment),
+                    expires_at=_iso(expires),
+                    outcome="pending",
+                )
+            )
+        return CreatedLink(link_id=link_id, link_hash=hashed, expires_at=expires)
+
+    def _read(self, link_id: str, *conditions: object) -> HumanLink | None:
+        h = human_links.c
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                select(
+                    h.link_hash,
+                    h.purpose,
+                    h.subject,
+                    h.payload_digest,
+                    h.principal,
+                    h.project_id,
+                    h.created_at,
+                    h.expires_at,
+                ).where(h.link_hash == link_hash(link_id), *conditions)  # type: ignore[arg-type]
+            ).one_or_none()
+        return None if row is None else HumanLink(*row)
+
+    def find(self, link_id: str) -> HumanLink | None:
+        """The link in any state (used, expired or open); ``None`` when unknown or swept."""
+        return self._read(link_id)
+
+    def live(self, link_id: str, *, purpose: str, now: datetime | None = None) -> HumanLink | None:
+        """The link while it can still be used for ``purpose``: unused and unexpired; it is not used up."""
+        h = human_links.c
+        return self._read(link_id, h.purpose == purpose, h.used_at.is_(None), h.expires_at > _iso(_now(now)))
+
+    def consume(self, link_id: str, *, purpose: str, now: datetime | None = None) -> HumanLink | None:
+        """Use the link once; ``None`` when it is unknown, of another purpose, used or expired."""
+        return self.consume_hash(link_hash(link_id), purpose=purpose, now=now)
+
+    def consume_hash(self, hashed: str, *, purpose: str, now: datetime | None = None) -> HumanLink | None:
+        """``consume`` for a link known by its hash only (an OAuth sign-in started from an agent's link,
+        P17.08, keeps the agent link's hash, never its clear ID)."""
+        h = human_links.c
+        at = _iso(_now(now))
+        with self._engine.begin() as conn:
+            won = conn.execute(
+                update(human_links)
+                .where(
+                    and_(
+                        h.link_hash == hashed,
+                        h.purpose == purpose,
+                        h.used_at.is_(None),
+                        h.expires_at > at,
+                    )
+                )
+                .values(used_at=at)
+            ).rowcount
+            if won != 1:
+                return None
+            row = conn.execute(
+                select(
+                    h.link_hash,
+                    h.purpose,
+                    h.subject,
+                    h.payload_digest,
+                    h.principal,
+                    h.project_id,
+                    h.created_at,
+                    h.expires_at,
+                ).where(h.link_hash == hashed)
+            ).one()
+        return HumanLink(*row)
+
+    def record_outcome(self, link_id: str, outcome: str, *, reason: str | None = None) -> bool:
+        """Set the outcome of a used link once; False when the link is unused, unknown or already decided."""
+        return self.record_outcome_hash(link_hash(link_id), outcome, reason=reason)
+
+    def record_outcome_hash(self, hashed: str, outcome: str, *, reason: str | None = None) -> bool:
+        """``record_outcome`` for a link known by its hash only."""
+        if outcome not in HUMAN_LINK_OUTCOMES or outcome in ("pending", "expired"):
+            raise ValueError(f"not a recordable human link outcome {outcome!r}")
+        h = human_links.c
+        clean = None if reason is None else REDACTOR.redact(reason)[:MAX_REASON_CHARS]
+        with self._engine.begin() as conn:
+            return (
+                conn.execute(
+                    update(human_links)
+                    .where(h.link_hash == hashed, h.used_at.is_not(None), h.outcome == "pending")
+                    .values(outcome=outcome, outcome_reason=clean)
+                ).rowcount
+                == 1
+            )
+
+    def outcome(self, link_id: str, *, now: datetime | None = None) -> str | None:
+        """The link's outcome; ``expired`` once its time ran out before the step finished."""
+        h = human_links.c
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                select(h.outcome, h.expires_at).where(h.link_hash == link_hash(link_id))
+            ).one_or_none()
+        if row is None:
+            return None
+        outcome, expires_at = row
+        if outcome == "pending" and expires_at <= _iso(_now(now)):
+            return "expired"
+        return str(outcome)
+
+    def outcome_reason(self, link_id: str) -> str | None:
+        """The redacted reason of a failed step (untrusted source text, S-08)."""
+        with self._engine.connect() as conn:
+            reason = conn.execute(
+                select(human_links.c.outcome_reason).where(human_links.c.link_hash == link_hash(link_id))
+            ).scalar_one_or_none()
+        return None if reason is None else str(reason)
+
+    def sweep(self, *, now: datetime | None = None, principal_prefix: str | None = None) -> int:
+        """Delete every expired link and the vault records sealed for them; returns the links removed.
+
+        ``principal_prefix`` limits the sweep to the links of one kind of principal (P17.08: the pending
+        OAuth sign-ins, ``sign_in:...``), so an agent's decided link keeps its outcome."""
+        h = human_links.c
+        at = _iso(_now(now))
+        conditions = [h.expires_at <= at]
+        if principal_prefix is not None:
+            conditions.append(h.principal.startswith(principal_prefix, autoescape=True))
+        with self._engine.begin() as conn:
+            expired = conn.execute(select(h.link_hash).where(*conditions)).scalars().all()
+            if not expired:
+                return 0
+            records = [sealed_record_id(str(hashed)) for hashed in expired]
+            conn.execute(delete(vault_records).where(vault_records.c.record_id.in_(records)))
+            return conn.execute(delete(human_links).where(h.link_hash.in_(expired))).rowcount

@@ -353,3 +353,82 @@ def test_store_listing_visitors_are_not_summable_and_a_sum_warns(tmp_path: Path)
         "sum(core.play_stats_daily.store_listing_visitors): the catalog marks this column not_additive"
     )
     assert VISITORS_PITFALL in warning
+
+
+ZERO_PITFALL = (
+    "Google writes 0 (newer files) or NA (older files) for a day without ratings; both are NULL here."
+)
+INSTALLS_PITFALL = (
+    "Google no longer fills Total User Installs in its installs files (0 in every line): NULL here"
+)
+
+
+def test_googles_no_value_zeros_are_null(tmp_path: Path) -> None:
+    """P15.20: a 0 star average or a 0 Total User Installs is Google's 'no value', read as NULL (ADR-0055)."""
+    d3 = date(2026, 11, 3)
+    lake = tmp_path / "lake"
+    writer = LakeWriter(lake, clock=Clock())
+    _file(writer, "ratings", PKG, "overview", 1,
+          [_ratings(D1, "0", "3.50"), _ratings(D2, "0.00", "0"), _ratings(d3, "4.25", "3.51")])  # fmt: skip
+    _file(writer, "installs", PKG, "overview", 1,
+          [_installs(D1, "3", "100"), _installs(d3, "0", "99", **{"Total User Installs": "0"})])  # fmt: skip
+    target = tmp_path / "mia.duckdb"
+    rebuild_warehouse(lake, target, load_models(models_dir()), load_catalog(catalog_dir()), SNAPSHOT)
+    expected_ratings = [
+        ("2026-11-01", None, Decimal("3.500000000")),
+        ("2026-11-02", None, None),
+        ("2026-11-03", Decimal("4.250000000"), Decimal("3.510000000")),
+    ]
+    expected_installs = [("2026-11-01", 900, 3), ("2026-11-03", None, 0)]
+    with duckdb.connect(str(target), read_only=True) as conn:
+        for table, family, current in (
+            ("core.store_ratings_daily", "", ""),
+            ("hist.store_ratings_daily_versions", "", " AND valid_to = 'infinity'"),
+            ("core.play_stats_daily", " AND family = 'ratings' AND breakdown = 'overview'", ""),
+            (
+                "hist.play_stats_daily_versions",
+                " AND family = 'ratings' AND breakdown = 'overview'",
+                " AND valid_to = 'infinity'",
+            ),
+        ):
+            assert (
+                conn.execute(
+                    "SELECT CAST(source_date AS VARCHAR), daily_average_rating, total_average_rating"  # noqa: S608
+                    f" FROM {table} WHERE store_app_ref = ?{family}{current} ORDER BY 1",
+                    [PKG],
+                ).fetchall()
+                == expected_ratings
+            ), table
+        for table, current in (
+            ("core.play_stats_daily", ""),
+            ("hist.play_stats_daily_versions", " AND valid_to = 'infinity'"),
+        ):
+            # a written 0 stays 0 in every other count (daily_user_uninstalls of the D3 line)
+            assert (
+                conn.execute(
+                    "SELECT CAST(source_date AS VARCHAR), total_user_installs, daily_user_uninstalls"  # noqa: S608
+                    f" FROM {table} WHERE store_app_ref = ? AND family = 'installs'{current} ORDER BY 1",
+                    [PKG],
+                ).fetchall()
+                == expected_installs
+            ), table
+        # the raw cells keep Google's 0 as written (U-04)
+        assert conn.execute(
+            "SELECT json_extract_string(fields_json, '$.\"Daily Average Rating\"')"
+            " FROM raw.google_play__stats_ratings__current ORDER BY source_date"
+        ).fetchall() == [("0",), ("0.00",), ("4.25",)]
+        assert conn.execute(
+            "SELECT json_extract_string(fields_json, '$.\"Total User Installs\"')"
+            " FROM raw.google_play__stats_installs__current ORDER BY source_date"
+        ).fetchall() == [("900",), ("0",)]
+    catalog = load_catalog(catalog_dir())
+    for table, columns, pitfall in (
+        ("core.store_ratings_daily", {"daily_average_rating", "total_average_rating"}, ZERO_PITFALL),
+        ("hist.store_ratings_daily_versions", {"daily_average_rating", "total_average_rating"}, ZERO_PITFALL),
+        ("core.play_stats_daily", {"daily_average_rating", "total_average_rating"}, ZERO_PITFALL),
+        ("hist.play_stats_daily_versions", {"daily_average_rating", "total_average_rating"}, ZERO_PITFALL),
+        ("core.play_stats_daily", {"total_user_installs"}, INSTALLS_PITFALL),
+        ("hist.play_stats_daily_versions", {"total_user_installs"}, INSTALLS_PITFALL),
+    ):
+        d = catalog.datasets[table]
+        assert any(pitfall in p and columns <= set(d.tags_of(p)) for p in d.pitfalls), (table, pitfall)

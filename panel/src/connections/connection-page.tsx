@@ -29,6 +29,7 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Empty,
@@ -254,7 +255,8 @@ function StatusSummary({ detail }: { detail: ConnectionDetail }) {
   const scheduled = nextScheduled(c.sync);
   const next = scheduled === null ? null : nextRunText(scheduled);
   const lane = incrementalActivity(c.sync);
-  const failures = detail.errors.length;
+  // P15.06: only open errors count; a resolved one is folded below the open ones
+  const failures = detail.errors.filter((e) => e.resolved_at === null).length;
   // P11.54: "Last sync" is the newest successful scheduled or manual pull (the incremental lane);
   // before the lane reports one, the newest the data feed rows show (P13.31)
   const lastSync =
@@ -294,9 +296,11 @@ function StatusSummary({ detail }: { detail: ConnectionDetail }) {
     items.push({
       term: "Sync errors",
       value:
-        failures === 0
-          ? "No sync errors"
-          : `${String(failures)} recent ${failures === 1 ? "error" : "errors"}`,
+        failures > 0
+          ? `${String(failures)} open ${failures === 1 ? "error" : "errors"}`
+          : detail.errors.length === 0
+            ? "No sync errors"
+            : "No open sync errors",
     });
   }
   return (
@@ -1169,47 +1173,112 @@ function ScheduleForm({
 /**
  * Sync errors at the top of the page (P13.19, V-03), only when a pull failed: what failed, when, the
  * source's words and what to do. A rejected key points at the credential; anything else can retry.
+ * P15.06: only open errors are in the red section; resolved ones (the API's resolved_at) fold below it
+ * in a neutral, closed section with a Resolved badge and the time they were resolved.
  */
 function ErrorsSection({ detail }: { detail: ConnectionDetail }) {
   const c = detail.connection;
-  if (detail.errors.length === 0) return null;
+  const open = detail.errors.filter((e) => e.resolved_at === null);
+  const resolved = detail.errors.filter((e) => e.resolved_at !== null);
+  if (open.length === 0 && resolved.length === 0) return null;
   return (
-    <section
-      className="space-y-3 rounded-md border border-destructive p-4"
-      aria-labelledby="connection-errors"
-    >
-      <h2 id="connection-errors" className="flex items-center gap-2 text-lg font-semibold">
-        <TriangleAlertIcon aria-hidden="true" className="size-5 text-destructive" />
-        Sync errors
-      </h2>
-      <p className="text-sm">
-        {c.status === "auth_error"
-          ? `${c.display_name} rejected the saved key, so MIA stopped syncing it. Replace the key below; MIA then fills in the days it missed.`
-          : "MIA retries a failed sync on its own. Use Sync now to try again at once."}
-      </p>
-      {c.status === "auth_error" ? (
-        <Button variant="outline" asChild>
-          <a href="#connection-credential">Replace key</a>
-        </Button>
-      ) : null}
-      <ul className="space-y-2 text-sm" aria-label="Sync errors">
-        {detail.errors.map((e, index) => (
-          <li key={`${e.stream}/${String(index)}`} className="rounded-md border border-border p-3">
-            <p className="font-medium">
-              {feedName(e.stream)} · {pullKindText(e.kind)}
-              {e.window_start === null ? "" : ` · ${e.window_start} to ${e.window_end ?? "…"}`}
-              {e.failed_at === null ? null : (
-                <>
-                  {" · "}
-                  <LocalTime value={e.failed_at} />
-                </>
-              )}
-            </p>
-            <p className="font-mono break-words">{e.error}</p>
-          </li>
-        ))}
-      </ul>
-    </section>
+    <>
+      {open.length === 0 ? null : (
+        <section
+          className="space-y-3 rounded-md border border-destructive p-4"
+          aria-labelledby="connection-errors"
+        >
+          <h2 id="connection-errors" className="flex items-center gap-2 text-lg font-semibold">
+            <TriangleAlertIcon aria-hidden="true" className="size-5 text-destructive" />
+            Sync errors
+          </h2>
+          <p className="text-sm">
+            {c.status === "auth_error"
+              ? `${c.display_name} rejected the saved key, so MIA stopped syncing it. Replace the key below; MIA then fills in the days it missed.`
+              : "MIA retries a failed sync on its own. Use Sync now to try again at once."}
+          </p>
+          {c.status === "auth_error" ? (
+            <Button variant="outline" asChild>
+              <a href="#connection-credential">Replace key</a>
+            </Button>
+          ) : null}
+          <ul className="space-y-2 text-sm" aria-label="Sync errors">
+            {open.map((e, index) => (
+              <li
+                key={`${e.stream}/${String(index)}`}
+                className="rounded-md border border-border p-3"
+              >
+                <ErrorLine error={e} />
+                <p className="font-mono break-words">{e.error}</p>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {resolved.length === 0 ? null : <ResolvedErrors errors={resolved} />}
+    </>
+  );
+}
+
+type SyncError = ConnectionDetail["errors"][number];
+
+/** What failed and when: the feed, the kind of pull, its window and the failure time. */
+function ErrorLine({ error: e }: { error: SyncError }) {
+  return (
+    <p className="font-medium">
+      {feedName(e.stream)} · {pullKindText(e.kind)}
+      {e.window_start === null ? "" : ` · ${e.window_start} to ${e.window_end ?? "…"}`}
+      {e.failed_at === null ? null : (
+        <>
+          {" · "}
+          <LocalTime value={e.failed_at} />
+        </>
+      )}
+    </p>
+  );
+}
+
+/** P15.06: errors a later success or a passed test resolved, folded and closed by default. */
+function ResolvedErrors({ errors }: { errors: SyncError[] }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Collapsible open={open} onOpenChange={setOpen} className="rounded-md border border-border">
+      <CollapsibleTrigger asChild>
+        <button
+          type="button"
+          className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm font-medium focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+        >
+          <ChevronDownIcon
+            aria-hidden="true"
+            className={
+              open ? "size-4 transition-transform" : "size-4 -rotate-90 transition-transform"
+            }
+          />
+          Resolved sync errors ({String(errors.length)})
+        </button>
+      </CollapsibleTrigger>
+      <CollapsibleContent className="border-t border-border px-3 py-2">
+        <ul className="space-y-2 text-sm text-muted-foreground" aria-label="Resolved sync errors">
+          {errors.map((e, index) => (
+            <li
+              key={`${e.stream}/${String(index)}`}
+              className="rounded-md border border-border p-3"
+            >
+              <div className="flex flex-wrap items-center gap-2">
+                <ErrorLine error={e} />
+                <Badge variant="muted">Resolved</Badge>
+                {e.resolved_at === null ? null : (
+                  <span>
+                    resolved <LocalTime value={e.resolved_at} />
+                  </span>
+                )}
+              </div>
+              <p className="font-mono break-words">{e.error}</p>
+            </li>
+          ))}
+        </ul>
+      </CollapsibleContent>
+    </Collapsible>
   );
 }
 

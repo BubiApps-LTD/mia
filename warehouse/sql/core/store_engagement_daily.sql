@@ -43,7 +43,7 @@ parsed AS (
         r.line_number,
         r.processing_date,
         r.privacy_note,
-        nullif(json_extract_string(r.fields_json, '$."Territory"'), '') AS country,
+        nullif(json_extract_string(r.fields_json, '$."Territory"'), '') AS territory,
         nullif(json_extract_string(r.fields_json, '$."Event"'), '') AS event,
         nullif(json_extract_string(r.fields_json, '$."Page Type"'), '') AS page_type,
         nullif(json_extract_string(r.fields_json, '$."Source Type"'), '') AS source_type,
@@ -74,7 +74,8 @@ SELECT
     l.app_id AS store_app_ref,
     l.source_date AS source_date,
     l.source_tz AS source_tz,
-    l.country AS country,
+    cc.alpha2 AS country,
+    l.territory AS territory,
     l.event AS event,
     l.page_type AS page_type,
     l.source_type AS source_type,
@@ -91,3 +92,6 @@ SELECT
     l.pull_id AS pull_id
 FROM parsed AS l
 LEFT JOIN app_projects AS p ON p.source = 'app_store_connect' AND p.app_ref = l.app_id
+-- P15.23: country is Apple's Territory as ISO 3166-1 alpha-2 by exact lookup (V-07): a listed two-letter
+-- code stays, a three-letter one (XKS for Kosovo included) maps to its alpha-2; an unlisted code gives NULL
+LEFT JOIN link.country_codes AS cc ON l.territory IN (cc.alpha2, cc.alpha3)

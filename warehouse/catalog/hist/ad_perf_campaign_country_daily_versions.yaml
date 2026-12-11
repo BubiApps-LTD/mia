@@ -20,6 +20,8 @@ pitfalls:
     columns: [valid_to]
   - text: A row whose key disappeared in a restatement keeps its versions here with retracted_at.
     columns: [retracted_at]
+  - text: "The current version has valid_to = 'infinity' (results show infinity); it is never NULL. Filter valid_to = 'infinity' for current rows, or valid_from <= T AND valid_to > T for the state at T. valid_to IS NULL selects versions that never won, not current ones."
+    columns: [valid_to]
 restatement_window: 28 days
 columns:
   - {name: platform, description: "Connector id of the ad network, e.g. meta_ads."}
@@ -41,5 +43,5 @@ columns:
   - {name: pulled_at, description: When MIA pulled this version (UTC).}
   - {name: pull_id, description: "The pull this version came from (an unchanged re-pull is its own version with the rows of the pull it repeats). If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as."}
   - {name: valid_from, description: "When this version became the one core shows (UTC): the pulled_at at which its pull won the account day; NULL for a version that never won (a stale out-of-order download)."}
-  - {name: valid_to, description: "When the next winning pull replaced it (UTC); infinity while it is in core; NULL for a version that never won."}
+  - {name: valid_to, description: "When the next winning pull replaced it (UTC); 'infinity' while it is in core, never NULL; NULL for a version that never won."}
   - {name: retracted_at, description: "For a row whose key is no longer in core: since when it has been absent (UTC), never before its own pull; NULL while the key is in core."}

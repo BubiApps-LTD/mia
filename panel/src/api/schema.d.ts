@@ -505,6 +505,75 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/confirm/{link_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Confirm Form
+         * @description The operation and what the agent asked for; the link is checked, not used up.
+         */
+        get: operations["getConfirmForm"];
+        put?: never;
+        /**
+         * Confirm Submit
+         * @description Run the job once after the re-authentication; the outcome is kept for the agent's retry.
+         */
+        post: operations["submitConfirmForm"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/connect/{link_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Connect Form
+         * @description The connection and its credential form; the link is checked, not used up.
+         */
+        get: operations["getConnectForm"];
+        put?: never;
+        /**
+         * Connect Submit
+         * @description Save the typed key once and test it; the link is used up and its outcome kept for the agent.
+         */
+        post: operations["submitConnectForm"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/connect/{link_id}/oauth/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Connect Sign In
+         * @description P17.08: save the OAuth client when given and start the provider sign-in for an ``oauth`` link; the
+         *     link stays open until the callback finishes the sign-in.
+         */
+        post: operations["startConnectSignIn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/connections": {
         parameters: {
             query?: never;
@@ -546,7 +615,9 @@ export interface paths {
          *     The read and write credentials leave the vault (never shown, U-08), queued pulls and the stream
          *     schedule are dropped and the status ``disconnected`` holds the connection in the scheduler. The
          *     connection, its assignments and every raw file and job record stay. Repeating it changes nothing. A
-         *     built-in connection (ECB rates, P14.06) is always on and cannot be disconnected (409).
+         *     built-in connection (ECB rates, P14.06) is always on and cannot be disconnected (409). The steps are
+         *     ``mia.manage.connections.disconnect_connection``, shared with the MCP tool ``connection_disconnect``
+         *     (P17.09).
          */
         delete: operations["disconnectConnection"];
         options?: never;
@@ -558,7 +629,8 @@ export interface paths {
          *
          *     Every field sent is validated before any is saved, and all are saved in one transaction (P11.63): a
          *     422 leaves the connection, and its queued history chunks, as they were. A changed depth then drops or
-         *     queues backfill chunks.
+         *     queues backfill chunks. The steps are ``mia.manage.connections.update_connection_settings``, shared with
+         *     the MCP tool ``connection_update`` (P17.05).
          */
         patch: operations["updateConnection"];
         trace?: never;
@@ -595,6 +667,9 @@ export interface paths {
         /**
          * Discover Connection
          * @description What the credential sees, each part with the project it is bound to (if any).
+         *
+         *     The steps live in ``mia.manage.bindings.run_discovery``, which MCP ``connection_discover`` runs too
+         *     (P17.07, R-MCP).
          */
         post: operations["discoverConnection"];
         delete?: never;
@@ -638,7 +713,8 @@ export interface paths {
         head?: never;
         /**
          * Update Stream
-         * @description Switch a stream on or off, or change its schedule (never shorter than its freshness floor).
+         * @description Switch a stream on or off, or change its schedule (never shorter than its freshness floor); the steps
+         *     are ``mia.manage.connections.set_stream_settings``, shared with the MCP tool ``stream_set`` (P17.05).
          */
         patch: operations["updateConnectionStream"];
         trace?: never;
@@ -658,7 +734,9 @@ export interface paths {
          *
          *     Exactly the failed backfill and gap-fill windows of the feed go back to the queue, each as it was
          *     (same window and priority, attempts start over); a window already queued or running again is left as
-         *     it is. Pulls are idempotent (T-02). Refused with 409 when the feed has no failed part.
+         *     it is. Pulls are idempotent (T-02). Refused with 409 when the feed has no failed part. The steps are
+         *     ``mia.manage.connections.retry_stream_history``, shared with the MCP tool ``stream_history_retry``
+         *     (P17.06).
          */
         post: operations["retryConnectionStreamHistory"];
         delete?: never;
@@ -707,6 +785,9 @@ export interface paths {
         /**
          * Test Connection
          * @description Prove the saved credential with the connector's smallest call; a failure says why and where to fix.
+         *
+         *     The steps live in ``mia.manage.connections.run_connection_test``, which MCP ``connection_test`` runs too
+         *     (P16.04, R-MCP).
          */
         post: operations["testConnection"];
         delete?: never;
@@ -2192,6 +2273,108 @@ export interface components {
             /** Vendor Computed */
             vendor_computed: boolean | null;
         };
+        /**
+         * ConfirmForm
+         * @description What the human decides on. ``summary`` and ``payload`` come from the agent's arguments (S-08).
+         */
+        ConfirmForm: {
+            /** Digest */
+            digest: string;
+            /** Expires At */
+            expires_at: string;
+            /** Operation */
+            operation: string;
+            /** Payload */
+            payload: {
+                [key: string]: unknown;
+            };
+            /** Summary */
+            summary: string;
+            /** Title */
+            title: string;
+            /** Untrusted */
+            untrusted: string[];
+        };
+        /** ConfirmOutcome */
+        ConfirmOutcome: {
+            /** Outcome */
+            outcome: string;
+            /** Reason */
+            reason: string | null;
+        };
+        /** ConfirmSubmit */
+        ConfirmSubmit: {
+            /** Digest */
+            digest: string;
+            /** Password */
+            password?: string | null;
+            /** Totp Code */
+            totp_code?: string | null;
+        };
+        /**
+         * ConnectForm
+         * @description What the page shows before the key is typed: never a saved value (U-08).
+         */
+        ConnectForm: {
+            /** Connection Id */
+            connection_id: string;
+            /** Credential Set */
+            credential_set: boolean;
+            /** Display Name */
+            display_name: string;
+            /** Expires At */
+            expires_at: string;
+            /** Fields */
+            fields: components["schemas"]["CredentialField"][];
+            /** Project Id */
+            project_id: string;
+            /** Project Name */
+            project_name: string;
+            /**
+             * Sign In
+             * @default false
+             */
+            sign_in: boolean;
+            /** Source */
+            source: string;
+            /** Source Name */
+            source_name: string;
+            /**
+             * Write Key
+             * @default false
+             */
+            write_key: boolean;
+        };
+        /**
+         * ConnectOutcome
+         * @description What the human sees after the submit; the agent learns only ``outcome`` (and the reason).
+         */
+        ConnectOutcome: {
+            /** Fix Url */
+            fix_url: string | null;
+            /** Outcome */
+            outcome: string;
+            /** Reason */
+            reason: string | null;
+            /** Status */
+            status: string;
+        };
+        /** ConnectSignInStart */
+        ConnectSignInStart: {
+            /** Redirect Uri */
+            redirect_uri: string;
+            /** Values */
+            values?: {
+                [key: string]: string;
+            };
+        };
+        /** ConnectSubmit */
+        ConnectSubmit: {
+            /** Values */
+            values: {
+                [key: string]: string;
+            };
+        };
         /** ConnectionBindingInfo */
         ConnectionBindingInfo: {
             /**
@@ -2516,10 +2699,14 @@ export interface components {
         ErrorInfo: {
             /** Error */
             error: string;
+            /** Error Kind */
+            error_kind: string | null;
             /** Failed At */
             failed_at: string | null;
             /** Kind */
             kind: string;
+            /** Resolved At */
+            resolved_at: string | null;
             /** Stream */
             stream: string;
             /** Window End */
@@ -2878,7 +3065,7 @@ export interface components {
             /** Revoked At */
             revoked_at: string | null;
             /** Scopes */
-            scopes: ("read" | "sync" | "propose")[];
+            scopes: ("read" | "sync" | "propose" | "configure" | "secrets" | "admin")[];
             /** Tables */
             tables: string[] | null;
             /** Token Id */
@@ -2893,7 +3080,7 @@ export interface components {
             /** Projects */
             projects?: string[] | null;
             /** Scopes */
-            scopes?: ("read" | "sync" | "propose")[];
+            scopes?: ("read" | "sync" | "propose" | "configure" | "secrets" | "admin")[];
             /** Tables */
             tables?: string[] | null;
             /**
@@ -4520,6 +4707,173 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TotpEnrollmentInfo"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getConfirmForm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                link_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfirmForm"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    submitConfirmForm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                link_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfirmSubmit"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfirmOutcome"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getConnectForm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                link_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectForm"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    submitConnectForm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                link_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectSubmit"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectOutcome"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    startConnectSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                link_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectSignInStart"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OAuthStartResult"];
                 };
             };
             /** @description Validation Error */

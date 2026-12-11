@@ -22,6 +22,7 @@ path with a ``table:`` key), the same resolution as ``catalog:check``::
         additivity: sum_safe              # sum_safe | not_additive | overlaps_with:<column or table>
         pii_class: none                   # none | pseudonymous_id | ad_id | direct   (default none)
         mcp_exposure: show                # show | hash | hide   (default from pii_class)
+        aliases: [cost]                   # optional: other names agents write for this column (P15.17)
 
 A pitfall may name the ``columns`` it concerns or be marked ``always`` (table-wide); ``sql_query``'s text
 footer quotes only those two kinds for the columns a query references and counts the rest (P14.22), while
@@ -31,6 +32,12 @@ keeps the tags for every reader.
 ``additivity`` is a documentation property and never a calculation (U-01). ``mcp_exposure`` defaults to
 ``hash`` for advertising IDs and direct identifiers and to ``show`` otherwise (S-10); a file may set it
 explicitly. Unknown keys are rejected, so a misspelt ``pii_class`` cannot silently fall back to a default.
+
+``aliases`` (P15.17) lists the names an agent may write for a column because MIA names the same concept
+differently in another table (``event_at`` for ``occurred_at``, ``rate_date`` for ``source_date``). An alias
+is a lower-case identifier, never a column of the same table and never shared by two columns of one table;
+the sandbox compiler names the aliased column first when a query uses the alias, and catalog search finds
+it. It is documentation, deterministic, never a rename.
 
 ``publish_catalog`` writes the two tables in one transaction and then refuses the result when the
 warehouse holds a ``core``/``hist``/``link``/``meta`` table or column the catalog does not document, a
@@ -108,6 +115,7 @@ COLUMN_KEYS: Final = frozenset(
         "additivity",
         "pii_class",
         "mcp_exposure",
+        "aliases",
     }
 )
 JSON_COLUMN: Final = "fields_json"
@@ -132,7 +140,7 @@ _DDL: Final = (
     dataset VARCHAR NOT NULL, column_name VARCHAR NOT NULL, ordinal INTEGER NOT NULL, data_type VARCHAR,
     description VARCHAR NOT NULL, unit VARCHAR, example VARCHAR, vendor_computed BOOLEAN NOT NULL,
     source_field VARCHAR, additivity VARCHAR, pii_class VARCHAR NOT NULL, mcp_exposure VARCHAR NOT NULL,
-    json_path VARCHAR, value_format VARCHAR)""",
+    json_path VARCHAR, value_format VARCHAR, aliases VARCHAR[] NOT NULL)""",
 )
 
 
@@ -156,6 +164,8 @@ class CatalogColumn:
     additivity: str | None = None
     pii_class: str = "none"
     mcp_exposure: str = "show"
+    aliases: tuple[str, ...] = ()
+    """Other names agents write for this column (P15.17); never a column of the same table."""
 
 
 @dataclass(frozen=True)
@@ -391,6 +401,10 @@ def _column(table: str, raw: Any, where: str, problems: list[str]) -> CatalogCol
     if exposure not in MCP_EXPOSURES:
         problems.append(f"{at}: mcp_exposure `{exposure}` is not one of {', '.join(MCP_EXPOSURES)}")
     example = raw.get("example")
+    aliases = raw.get("aliases", [])
+    if not isinstance(aliases, list) or not all(isinstance(a, str) and _IDENT.fullmatch(a) for a in aliases):
+        problems.append(f"{at}: aliases must be a list of lower-case identifiers")
+        aliases = []
     return CatalogColumn(
         name=name,
         description=description,
@@ -402,7 +416,28 @@ def _column(table: str, raw: Any, where: str, problems: list[str]) -> CatalogCol
         additivity=additivity,
         pii_class=pii_class,
         mcp_exposure=exposure,
+        aliases=tuple(dict.fromkeys(aliases)),
     )
+
+
+def alias_problems(table: str, columns: Iterable[CatalogColumn]) -> list[str]:
+    """Why the column ``aliases`` of ``table`` cannot be served (P15.17): an alias that is a column of the
+    same table, or one that two columns declare."""
+    columns = tuple(columns)
+    names = {c.name for c in columns}
+    owners: dict[str, list[str]] = {}
+    problems: list[str] = []
+    for c in columns:
+        for alias in c.aliases:
+            if alias in names:
+                problems.append(f"alias `{alias}` of {table}.{c.name} is a column of {table}")
+            owners.setdefault(alias, []).append(c.name)
+    for alias, owner in sorted(owners.items()):
+        if len(owner) > 1:
+            problems.append(
+                f"alias `{alias}` of {table} is declared by more than one column: {', '.join(owner)}"
+            )
+    return problems
 
 
 def parse_dataset(rel: Path, data: Any) -> Dataset:
@@ -440,6 +475,7 @@ def parse_dataset(rel: Path, data: Any) -> Dataset:
     names = [c.name for c in columns]
     for dup in sorted({n for n in names if names.count(n) > 1}):
         problems.append(f"{where}: column {dup} is documented twice")
+    problems += [f"{where}: {p}" for p in alias_problems(name, columns)]
     for key in keys:
         if columns and key not in names:
             problems.append(f"{where}: key `{key}` is not a documented column of {name}")
@@ -575,7 +611,9 @@ def publish_catalog(
         conn.execute("CREATE SCHEMA IF NOT EXISTS meta")
         for ddl in _DDL:
             conn.execute(ddl)
-        problems = undocumented(conn, catalog)
+        problems = undocumented(conn, catalog) + [
+            p for d in catalog.datasets.values() for p in alias_problems(d.name, d.columns)
+        ]
         if problems:
             raise CatalogError(problems)
         types = _schema(conn)
@@ -601,7 +639,7 @@ def publish_catalog(
             ],
         )
         conn.executemany(
-            "INSERT INTO meta.columns VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO meta.columns VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [
                 (
                     d.name,
@@ -618,6 +656,7 @@ def publish_catalog(
                     c.mcp_exposure,
                     None,
                     None,
+                    list(c.aliases),
                 )
                 for d in catalog.datasets.values()
                 for i, c in enumerate(d.columns, start=1)
@@ -638,6 +677,7 @@ def publish_catalog(
                     "show",
                     f.json_path,
                     f.format,
+                    [],
                 )
                 for d in catalog.datasets.values()
                 for i, f in enumerate(d.json_fields, start=1)

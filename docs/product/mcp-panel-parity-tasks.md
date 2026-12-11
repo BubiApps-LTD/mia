@@ -9,7 +9,7 @@ On 2026-12-09 a pilot App Store Connect connection fell into `auth_error` after 
 
 P16 builds the infrastructure: owner decisions, `connection_test`, the auth recovery fields, new scopes, the single-use human link pages with URL elicitation, setup over MCP, the bootstrap token, generated agent guidance, the `mcp:parity` gate and the scenario harness. P17 builds the remaining tool groups so that every panel operation is covered or is a documented human-only exception, and ends with an MCP-only zero-to-first-answer scenario.
 
-**Order.** P16 starts after P15's phase close (K2). Where a P16 task edits a file a P15 task also edits, it names that P15 task with ⛓ as well, so the DAG holds even if P15 is closed out of order. Migration numbers: P15.05 takes `0032`; P16.08 takes `0033` and P17.23 takes `0034` (take the next free number if that changed).
+**Order.** P16 starts after P15's phase close (K2). Where a P16 task edits a file a P15 task also edits, it names that P15 task with ⛓ as well, so the DAG holds even if P15 is closed out of order. Migration numbers: P15.05 takes `0032`; P16.08 took `0034` (P15.05 had taken `0033`) and P17.23 takes `0035` (take the next free number if that changed).
 
 ## Owner decisions (2026-12-09)
 
@@ -192,7 +192,7 @@ The plan uses these defaults; the owner may override any of them (record a chang
 **Goal:** One durable store for every single-use link MIA sends a human: credential entry, OAuth sign-in, admin setup, token reveal, action review and irreversible-operation confirm. It survives a writer restart. **Critical path.**
 
 ### Design
-- Migration `0033_human_links` (after P15.05's `0032`). Columns:
+- Migration `0034_human_links` (as built; `0033` went to P15.05). Columns:
   - `link_hash` (SHA-256 of a random 256-bit ID), `purpose` (`credential`, `oauth`, `admin_setup`, `token_reveal`, `review`, `confirm`).
   - `subject` (connection, action, token or operation ID), `payload_digest` (review and confirm), `principal` (token ID, OAuth grant or `setup`).
   - `project_id`, `created_at`, `expires_at` (15 minutes; 60 minutes for `admin_setup`), `used_at`, `outcome` (`pending`, `saved_and_tested`, `saved_test_failed`, `approved_and_applied`, `rejected`, `failed`, `done`, `expired`), `outcome_reason` (redacted).
@@ -206,7 +206,7 @@ The plan uses these defaults; the owner may override any of them (record a chang
     - `sweep` deletes a sealed record tied to an expired link.
   - **Red today:** the module and the table do not exist.
 - **Docs:** `docs/architecture/overview.md` (state.sqlite tables), `docs/data/storage.md`.
-- **Paths:** `backend/migrations/versions/0033_human_links.py`, `backend/mia/state/schema.py`, `backend/mia/state/human_links.py`, `backend/tests/unit/test_human_links.py`, `docs/architecture/overview.md`, `docs/data/storage.md`
+- **Paths:** `backend/migrations/versions/0034_human_links.py`, `backend/mia/state/schema.py`, `backend/mia/state/human_links.py`, `backend/tests/unit/test_human_links.py`, `docs/architecture/overview.md`, `docs/data/storage.md`
 
 <a id="p1609"></a>
 ## P16.09 — Tools can ask the human through URL and form elicitation.
@@ -847,13 +847,13 @@ The plan uses these defaults; the owner may override any of them (record a chang
 - **Root cause:** `OAuthStore.verify` builds `MiaAccessToken(..., projects=None, tables=None)` (`backend/mia/oauth/store.py:288-298`). The module docstring states it (`store.py:9-10`), and the consent page (`backend/mia/oauth/server.py:296-307`) has no project choice.
 - **Fix design:**
   - The consent page adds an optional project selection (default: all projects).
-  - Migration `0034_oauth_grant_projects`: a `oauth_grant_projects` table, like `mcp_token_projects`. `verify` fills `projects`, and refresh rotation keeps it.
+  - Migration `0035_oauth_grant_projects`: a `oauth_grant_projects` table, like `mcp_token_projects`. `verify` fills `projects`, and refresh rotation keeps it.
   - Configuration tools then refuse other projects through the same `Caller` check.
 - **Regression test (red before the fix):** `backend/tests/gates/test_oauth.py`, new `test_a_grant_restricted_to_one_project_cannot_read_another`.
   - **Asserts:** a grant consented for project A reads A, gets "not found" for B, and cannot use `portfolio`; after a refresh the restriction holds.
   - **Red today:** B is readable.
 - **Docs:** `docs/mcp/server.md`, ADR-0045 (built).
-- **Paths:** `backend/migrations/versions/0034_oauth_grant_projects.py`, `backend/mia/state/schema.py`, `backend/mia/oauth/store.py`, `backend/mia/oauth/server.py`, `backend/tests/gates/test_oauth.py`, `backend/tests/gates/test_isolation.py`, `docs/mcp/server.md`
+- **Paths:** `backend/migrations/versions/0035_oauth_grant_projects.py`, `backend/mia/state/schema.py`, `backend/mia/oauth/store.py`, `backend/mia/oauth/server.py`, `backend/tests/gates/test_oauth.py`, `backend/tests/gates/test_isolation.py`, `docs/mcp/server.md`
 
 <a id="p1724"></a>
 ## P17.24 — Guardrails over MCP, tighten-only: `guardrails_get` and `guardrails_set`.

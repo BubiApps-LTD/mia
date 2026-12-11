@@ -29,7 +29,7 @@ from mia.connectors.pulls import ConnectionPulls, shipped_connectors
 from mia.lake.manifest import LakeIndex
 from mia.lake.writer import LakeWriter, PullMeta
 from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
-from mia.scheduler import Job, JobKind, JobQueue, JobStatus, Priority, StopJob
+from mia.scheduler import Job, JobKind, JobQueue, JobStatus, Priority, RetryLater, StopJob
 from mia.state import open_state, state_path
 from mia.state.connections import ConnectionStreamStore, credential_record_id
 from mia.state.generations import GenerationStore
@@ -285,10 +285,17 @@ async def test_a_rejected_credential_holds_the_connection(
     _vault(engine, master_key_file).put(credential_record_id("conn-a"), Secret('{"token": "t"}'))
     pulls = _pulls(engine, data_dir, {SPEC.id: FakeConnector()})
     FakeConnector.reject = True
+    handler = pulls.handlers()[JobKind.PULL]
+    # P15.02 (owner decision 2026-12-09): the first two 401s only retry their jobs; the third from
+    # distinct jobs within the hour puts the connection on auth_error
+    for job_id in (1, 2):
+        job = Job(job_id, JobKind.PULL, "conn-a", "campaigns", None, None, 10, 1, JobStatus.RUNNING)
+        with pytest.raises(RetryLater):
+            await handler(job)
+        assert store.connection_status("conn-a") != "auth_error"
+        assert pulls.held()("conn-a") is False
     with pytest.raises(StopJob):
-        await pulls.handlers()[JobKind.PULL](
-            Job(1, JobKind.PULL, "conn-a", "campaigns", None, None, 10, 1, JobStatus.RUNNING)
-        )
+        await handler(Job(3, JobKind.PULL, "conn-a", "campaigns", None, None, 10, 1, JobStatus.RUNNING))
     assert store.connection_status("conn-a") == "auth_error"
     assert pulls.held()("conn-a") is True
     assert pulls.plans() == []

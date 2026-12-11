@@ -49,6 +49,7 @@ from mia.state import SqliteRecordStore, open_state, state_path
 from mia.state.action_log import applied_changes
 from mia.state.connections import write_credential_record_id
 from mia.state.generations import PUBLISHED_DIR, GenerationStore, generation_file
+from mia.state.live_reads import live_reads
 from mia.state.projects import ProjectStore
 from mia.supervisor import QueryWorkerSupervisor
 from mia.vault import MasterKey, Vault
@@ -172,6 +173,7 @@ def publish(engine: Engine, folder: Path) -> int:
         None,
         ProjectStore(engine).snapshot(),
         actions=applied_changes(engine),
+        live_reads=live_reads(engine),
     )
     generations = GenerationStore(engine)
     n = generations.next_number()

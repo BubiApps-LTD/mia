@@ -264,6 +264,44 @@ def test_load_rejects_invalid_files(tmp_path: Path, change: tuple[str, str], nee
     assert any(needle in p for p in exc.value.problems), exc.value.problems
 
 
+def test_column_aliases_load_and_are_checked(tmp_path: Path) -> None:
+    """A column may declare ``aliases`` (P15.17): the other names agents write for it. An alias that is a
+    real column of the same table, that two columns share, or that is not a lower-case identifier is
+    refused."""
+    aliased = DAYS_CATALOG.replace(
+        "description: Source-local day., type: DATE}",
+        "description: Source-local day., type: DATE, aliases: [day, report_date]}",
+    )
+    root = write_catalog(tmp_path / "ok", {"core/days.yaml": aliased})
+    column = load_catalog(root)["core.days"].column("source_date")
+    assert column is not None
+    assert column.aliases == ("day", "report_date")
+    plain = load_catalog(write_catalog(tmp_path / "plain", {"core/days.yaml": DAYS_CATALOG}))["core.days"]
+    assert all(c.aliases == () for c in plain.columns)
+
+    for text, needle in (
+        (
+            aliased.replace("[day, report_date]", "[day, value]"),
+            "alias `value` of core.days.source_date is a column",
+        ),
+        (
+            aliased.replace(
+                "    source_field: campaign_id", "    source_field: campaign_id\n    aliases: [day]"
+            ),
+            "alias `day` of core.days is declared by more than one column",
+        ),
+        (
+            aliased.replace("[day, report_date]", "[Report Date]"),
+            "aliases must be a list of lower-case identifiers",
+        ),
+        (aliased.replace("[day, report_date]", "day"), "aliases must be a list of lower-case identifiers"),
+    ):
+        bad = write_catalog(tmp_path / str(abs(hash(text))), {"core/days.yaml": text})
+        with pytest.raises(CatalogError) as exc:
+            load_catalog(bad)
+        assert any(needle in p for p in exc.value.problems), exc.value.problems
+
+
 def test_load_reports_every_problem_and_duplicates(tmp_path: Path) -> None:
     root = write_catalog(
         tmp_path,
@@ -406,14 +444,16 @@ def test_rebuild_flows_lake_to_core_to_catalog(tmp_path: Path) -> None:
     lake, target, sql = tmp_path / "lake", tmp_path / "mia.duckdb", tmp_path / "sql"
     (sql / "core").mkdir(parents=True)
     (sql / "core" / "days.sql").write_text(LAKE_MODEL)
-    # core.mia_actions (P9.16) and core.ga4_agent_report_defs (P14.24) are published on every rebuild, so
-    # the catalog documents them too
+    # core.mia_actions (P9.16), core.ga4_agent_report_defs (P14.24) and hist.live_entity_reads (P9.18) are
+    # published on every rebuild, so the catalog documents them too
     mia_actions = (catalog_dir() / "core" / "mia_actions.yaml").read_text(encoding="utf-8")
     agent_defs = (catalog_dir() / "core" / "ga4_agent_report_defs.yaml").read_text(encoding="utf-8")
+    live_reads = (catalog_dir() / "hist" / "live_entity_reads.yaml").read_text(encoding="utf-8")
     files = {
         "core/days.yaml": DAYS_CATALOG,
         "core/mia_actions.yaml": mia_actions,
         "core/ga4_agent_report_defs.yaml": agent_defs,
+        "hist/live_entity_reads.yaml": live_reads,
     }
     catalog = load_catalog(with_meta(tmp_path / "catalog", files))
     writer = LakeWriter(lake, clock=Clock())
@@ -426,6 +466,7 @@ def test_rebuild_flows_lake_to_core_to_catalog(tmp_path: Path) -> None:
             ("core.days",),
             ("core.ga4_agent_report_defs",),
             ("core.mia_actions",),
+            ("hist.live_entity_reads",),
             ("meta.capabilities",),
             ("meta.columns",),
             ("meta.datasets",),
@@ -661,3 +702,33 @@ def test_ga4_source_tz_explains_the_inverted_etc_gmt_sign() -> None:
         assert "Etc/GMT-3" in tz.description, table
         assert "UTC+03:00" in tz.description, table
     assert "UTC+03:00" in PROVENANCE["source_tz"]
+
+
+# --- P15.14: an open validity end is 'infinity', never NULL -------------------------------------------------
+
+
+def test_every_validity_interval_documents_its_open_end() -> None:
+    """P15.14 regression: agents filtered `valid_to IS NULL` for the current version and concluded that
+    hist.product_prices had no open row (the open end is 'infinity'), and on a fact versions table the same
+    filter selects versions that never won. sql_query's footer quotes the pitfalls tagged with a referenced
+    column (ADR-0042), so every table with a valid_to column carries a pitfall tagged `valid_to` (or always)
+    stating the convention, and its valid_to description says so too. A new hist table cannot ship without
+    it."""
+    catalog = load_catalog(catalog_dir())
+    with_interval = {n: d for n, d in catalog.datasets.items() if d.column("valid_to") is not None}
+    assert {"hist.product_prices", "hist.offerings", "hist.store_sales_versions"} <= set(with_interval)
+    missing, undescribed, versions_missing = [], [], []
+    for name, dataset in sorted(with_interval.items()):
+        tagged = [p for p in dataset.pitfalls if {"valid_to", "*"} & set(dataset.tags_of(p))]
+        stated = [p for p in tagged if "valid_to = 'infinity'" in p and "never NULL" in p]
+        if not stated:
+            missing.append(name)
+        never_won = "valid_to IS NULL selects versions that never won"
+        if name.endswith("_versions") and not any(never_won in p for p in stated):
+            versions_missing.append(name)
+        description = dataset.column("valid_to").description  # type: ignore[union-attr]
+        if "'infinity'" not in description or "never NULL" not in description:
+            undescribed.append(name)
+    assert missing == [], f"tables without the open-end pitfall: {missing}"
+    assert versions_missing == [], f"versions tables without the never-won warning: {versions_missing}"
+    assert undescribed == [], f"valid_to descriptions without the convention: {undescribed}"

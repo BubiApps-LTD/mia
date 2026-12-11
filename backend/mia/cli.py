@@ -10,7 +10,9 @@ connector from the real API with the maintainer's credential, stores nothing and
 ``connector-health`` report (JSON and Markdown) with the ``docs/deprecations.yaml`` dates
 (``mia.connectors.livecheck``). ``dev site-reference`` (P12.05) writes the generated pages of the getmia.dev
 site (data dictionary, MCP tool reference, source guides, client snippets; ``mia.sitegen``); ``--check``
-only compares and exits 1 on drift. ``demo`` (P1.13) writes the synthetic demo world into the lake
+only compares and exits 1 on drift. ``dev instructions`` (P16.17) prints the MCP server instructions rendered
+from ``mia/mcp/instructions.md.j2``; ``--write`` refreshes the committed ``instructions.md`` snapshot and
+``--check`` exits 1 when it is out of date. ``demo`` (P1.13) writes the synthetic demo world into the lake
 and the project model, plus the seeded known-truths file. ``reset-password`` (P12.16, R-22) sets a new panel
 admin password from inside the container (``docker exec -it mia mia reset-password``): it prompts twice
 without echo, applies the panel's password policy, revokes every panel session and leaves TOTP as it was.
@@ -43,7 +45,7 @@ from pathlib import Path
 from sqlalchemy import Engine, select
 
 from mia import sitegen
-from mia.backup import BackupError, create_backup, prune_local, restore_backup
+from mia.backup import BackupError, check_backup, create_backup, prune_local, restore_backup
 from mia.connectors.base import ConnectorError, Transport
 from mia.connectors.base.readonly import skipped_streams
 from mia.connectors.base.recorder import RecordingRefused, account_fixture, record
@@ -59,13 +61,15 @@ from mia.connectors.livecheck import (
 )
 from mia.connectors.registry import CONNECTORS, ConnectorFactory, connector_by_id
 from mia.datadir import WAREHOUSE_FILE, init_data_dir
-from mia.demo.generator import VERSION_RULES, write_demo
+from mia.demo.generator import write_demo
 from mia.demo.identity import DEFAULT_SEED
 from mia.doctor import run_doctor
 from mia.lake import LakeWriteError
 from mia.lake.barrier import BarrierTimeoutError, ServiceRunningError, offline
-from mia.lake.compaction import Compactor, StreamId, VersionRule, release_replaced, rule_from_spec
+from mia.lake.compaction import release_replaced
 from mia.lake.erasure import purge_user
+from mia.manage.ops import compact_lake
+from mia.manage.ops import version_rules as version_rules  # re-exported: `mia compact` and tests use it
 from mia.mcp import bridge
 from mia.mcp.audit import RECENT_DEFAULT, RECENT_MAX, AuditLog
 from mia.mcp.mcpb import build_mcpb
@@ -75,6 +79,7 @@ from mia.panel_api.security import AuthError, reset_admin_password
 from mia.state import MigrationError, SqliteRecordStore, data_dir, open_state, state_path
 from mia.state.action_log import applied_changes
 from mia.state.generations import GenerationStore
+from mia.state.live_reads import live_reads
 from mia.state.projects import ProjectModelError, ProjectStore
 from mia.state.schema import panel_admin
 from mia.state.settings import backup_keep, public_url
@@ -157,6 +162,7 @@ def _rebuild_warehouse(args: argparse.Namespace) -> int:
                 load_catalog(catalog_dir()),
                 ProjectStore(engine).snapshot(),
                 actions=applied_changes(engine),
+                live_reads=live_reads(engine),
             )
             # The MCP server reads only published generations (T-01): publish the rebuilt warehouse so the
             # next agent query answers from it (J-01: demo -> rebuild -> first MCP answer).
@@ -188,17 +194,6 @@ def _release_replaced(folder: Path) -> None:
         print(f"replaced lake files deleted: {len(released)}")
 
 
-def version_rules(connectors: Sequence[ConnectorFactory] = CONNECTORS) -> dict[StreamId, VersionRule]:
-    """The declared replacement rule of every known stream: the demo streams and the registered connectors."""
-    rules: dict[StreamId, VersionRule] = dict(VERSION_RULES)
-    for factory in connectors:
-        connector = factory()
-        spec = getattr(connector, "spec", None)
-        for stream in getattr(spec, "streams", ()):
-            rules[(connector.id, stream.name)] = rule_from_spec(stream.replacement)
-    return rules
-
-
 def _compact(args: argparse.Namespace, connectors: Sequence[ConnectorFactory]) -> int:
     # P11.30: the running service compacts in its daily lake_maintenance job under its refresh lock; a
     # second process would race its rebuilds, so mia compact runs only while the service is stopped.
@@ -215,18 +210,21 @@ def _compact(args: argparse.Namespace, connectors: Sequence[ConnectorFactory]) -
 
 
 def _compact_offline(args: argparse.Namespace, connectors: Sequence[ConnectorFactory]) -> int:
-    report = Compactor(_folder(args) / "lake").compact(
-        versions=args.versions, rules=version_rules(connectors) if args.versions else None
+    # P17.29: the same code as lake_compact over MCP (mia.manage.ops.compact_lake)
+    summary = compact_lake(
+        _folder(args), versions=args.versions, rules=version_rules(connectors) if args.versions else None
     )
-    print(f"months compacted: {len(report.compacted)}, months still open: {report.open_months}")
-    print(f"lake files: {report.files_before} -> {report.files_after}")
+    print(f"months compacted: {summary.months_compacted}, months still open: {summary.months_open}")
+    print(f"lake files: {summary.files_before} -> {summary.files_after}")
     if args.versions:
-        dropped = sum(c.dropped_rows for c in report.compacted)
-        print(f"never-visible version rows dropped: {dropped}")
-        if report.unruled:
-            names = ", ".join(f"{s}/{t}" for s, t in report.unruled)
+        print(f"never-visible version rows dropped: {summary.version_rows_dropped}")
+        if summary.unruled:
+            names = ", ".join(summary.unruled)
             print(f"streams without a declared replacement rule (versions kept): {names}")
-    _release_replaced(_folder(args))
+    if summary.replaced_released is None:
+        print("replaced lake files kept: a warehouse or generation is open in another process")
+    elif summary.replaced_released:
+        print(f"replaced lake files deleted: {summary.replaced_released}")
     return 0
 
 
@@ -275,7 +273,26 @@ def _backup(args: argparse.Namespace) -> int:
     return 0
 
 
+def _restore_dry_run(args: argparse.Namespace) -> int:
+    try:
+        checked = check_backup(
+            _folder(args), Path(args.source), lake_from=Path(args.lake) if args.lake else None
+        )
+    except BackupError as exc:
+        print(f"mia restore --dry-run: {exc}", file=sys.stderr)
+        return 1
+    print(f"checked: {checked.archive} ({checked.kind}; integrity check passed; nothing was changed)")
+    generation = checked.generation if checked.generation is not None else "none"
+    damaged = "" if checked.generation_intact else " (damaged: a restore rebuilds it)"
+    print(f"generation: {generation}{damaged}")
+    if checked.master_key_ids:
+        print(f"the credentials need the master key {', '.join(checked.master_key_ids)} (not in the backup)")
+    return 0
+
+
 def _restore(args: argparse.Namespace) -> int:
+    if args.dry_run:
+        return _restore_dry_run(args)
     try:
         result = restore_backup(
             _folder(args), Path(args.source), lake_from=Path(args.lake) if args.lake else None
@@ -565,6 +582,11 @@ def _parser() -> argparse.ArgumentParser:
     restore.add_argument("source", help="a backup archive, or a folder written by mia backup --out DIR")
     restore.add_argument("--data-dir", help=data_help)
     restore.add_argument("--lake", help="the folder holding the backup's lake files (incremental backups)")
+    restore.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="only check that the backup would restore (the service may keep running); change nothing",
+    )
     rotate = commands.add_parser(
         "rotate-key", help="re-wrap every stored data key with a new master key (S-01)"
     )
@@ -689,7 +711,72 @@ def _parser() -> argparse.ArgumentParser:
     )
     site.add_argument("--out", help="site docs folder (default: site/src/content/docs of the source tree)")
     site.add_argument("--check", action="store_true", help="only compare; exit 1 when a page is out of date")
+    instr = dev_commands.add_parser(
+        "instructions",
+        help="render the MCP server instructions from instructions.md.j2 (prints them by default)",
+    )
+    mode = instr.add_mutually_exclusive_group()
+    mode.add_argument("--write", action="store_true", help="refresh the committed instructions.md snapshot")
+    mode.add_argument("--check", action="store_true", help="only compare; exit 1 when the snapshot is stale")
+    instr.add_argument("--out", help="snapshot file (default: mia/mcp/instructions.md of the source tree)")
+    docs = dev_commands.add_parser(
+        "mcp-docs",
+        help="render every MCP tool's input and output JSON schema into docs/mcp/tool-schemas.md "
+        "(prints the page by default)",
+    )
+    docs_mode = docs.add_mutually_exclusive_group()
+    docs_mode.add_argument("--write", action="store_true", help="refresh the committed tool-schemas.md")
+    docs_mode.add_argument("--check", action="store_true", help="only compare; exit 1 when the page is stale")
+    docs.add_argument("--out", help="page file (default: docs/mcp/tool-schemas.md of the source tree)")
     return parser
+
+
+INSTRUCTIONS_SNAPSHOT = Path(__file__).resolve().parent / "mcp" / "instructions.md"
+
+
+def _dev_instructions(args: argparse.Namespace) -> int:
+    from mia.mcp.server import render_instructions
+
+    text = render_instructions()
+    target = Path(args.out) if args.out else INSTRUCTIONS_SNAPSHOT
+    if args.check:
+        current = target.read_text(encoding="utf-8") if target.is_file() else None
+        if current != text:
+            print(
+                f"instructions: {target} is out of date; run `uv run mia dev instructions --write`",
+                file=sys.stderr,
+            )
+            return 1
+        print(f"instructions: {target} matches the render ({len(text)} characters)")
+        return 0
+    if args.write:
+        target.write_text(text, encoding="utf-8")
+        print(f"instructions: wrote {target} ({len(text)} characters)")
+        return 0
+    sys.stdout.write(text)
+    return 0
+
+
+def _dev_mcp_docs(args: argparse.Namespace) -> int:
+    from mia.mcp import docgen
+
+    text = docgen.render(docgen.list_tools())
+    target = Path(args.out) if args.out else docgen.TOOL_SCHEMAS_DOC
+    if args.check:
+        current = target.read_text(encoding="utf-8") if target.is_file() else None
+        if current != text:
+            print(
+                f"mcp-docs: {target} is out of date; run `uv run mia dev mcp-docs --write`", file=sys.stderr
+            )
+            return 1
+        print(f"mcp-docs: {target} matches the live tool schemas")
+        return 0
+    if args.write:
+        target.write_text(text, encoding="utf-8")
+        print(f"mcp-docs: wrote {target}")
+        return 0
+    sys.stdout.write(text)
+    return 0
 
 
 def _dev_site_reference(args: argparse.Namespace, connectors: Sequence[ConnectorFactory]) -> int:
@@ -722,6 +809,10 @@ def main(
             return _dev_live_check(args, connectors, transport)
         if args.command == "dev" and args.dev_command == "site-reference":
             return _dev_site_reference(args, connectors)
+        if args.command == "dev" and args.dev_command == "instructions":
+            return _dev_instructions(args)
+        if args.command == "dev" and args.dev_command == "mcp-docs":
+            return _dev_mcp_docs(args)
         if args.command == "init":
             return _init(args)
         if args.command == "doctor":

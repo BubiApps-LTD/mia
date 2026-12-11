@@ -94,6 +94,16 @@ def test_catalog(root):
     fails(cat, CATALOG + 'join_recipes: ["core.ad_spend.spend / core.ad_spend.campaign_id"]\n', 'arithmetic')
     fails(cat, CATALOG + 'join_recipes: ["core.ad_spend.campaign_id LIKE link.x.y"]\n', 'fuzzy')
     fails(cat, CATALOG + 'join_recipes: ["core.ad_spend.campaign_id LIKE link.x.y"]\n', 'undocumented table link.x')
+    # P15.16: a raw catalog file's recipe names its own raw view; a documented raw view's columns are checked
+    raw = ('table: raw.rc__customers\ndescription: d\ngrain: g\nkeys: [customer_id]\nsources: []\n'
+           'columns:\n  - {name: customer_id, description: c}\njoin_recipes: ["raw.rc__customers.%s = '
+           'core.ad_spend.campaign_id"]\n')
+    write(root, 'warehouse/catalog/raw/rc__customers.yaml', raw % 'customer_id')
+    assert not [p for p in catalog_check.check(root) if 'rc__customers' in p], catalog_check.check(root)
+    write(root, 'warehouse/catalog/raw/rc__customers.yaml', raw % 'user_key')
+    hits = catalog_check.check(root)
+    assert any('raw.rc__customers.user_key, which is not a documented column' in p for p in hits), hits
+    os.remove(os.path.join(root, 'warehouse/catalog/raw/rc__customers.yaml'))
     ok = CATALOG.replace(spend, spend[:-2] + ', additivity: "overlaps_with:core.transactions", pii_class: none,'
                          ' mcp_exposure: show, vendor_computed: false}\n')
     # P14.17: a `<source>/<stream>` source is a declared connector stream, a demo stream or an internal input
@@ -132,6 +142,24 @@ columns:
 """
 
 
+def test_catalog_check_checks_column_aliases(root):
+    """P15.17: an alias is a lower-case identifier, never a column of its table, never shared by two columns."""
+    write(root, 'warehouse/sql/core/ad_spend.sql', MODEL)
+    ok = CATALOG.replace('{name: source_date, description: Source-local date}',
+                         '{name: source_date, aliases: [day, report_date], description: Source-local date}')
+    write(root, 'warehouse/catalog/core/ad_spend.yaml', ok)
+    assert catalog_check.check(root) == [], catalog_check.check(root)
+    for text, needle in (
+        (ok.replace('[day, report_date]', '[day, spend]'), 'alias `spend` of core.ad_spend.source_date is a column'),
+        (ok.replace('{name: currency, description', '{name: currency, aliases: [day], description'),
+         'alias `day` of core.ad_spend is declared by more than one column'),
+        (ok.replace('[day, report_date]', '[Day]'), 'aliases must be a list of lower-case identifiers'),
+    ):
+        write(root, 'warehouse/catalog/core/ad_spend.yaml', text)
+        hits = catalog_check.check(root)
+        assert any(needle in h for h in hits), (needle, hits)
+
+
 def test_catalog_check_requires_pull_id_lineage(root):
     """P14.23: core pull_id names the winning (often unchanged) pull, whose raw rows sit under meta.pulls.same_as;
     every core, hist and link catalog with a pull_id column states that and carries the shared raw recipe."""
@@ -154,7 +182,8 @@ def test_catalog_check_requires_pull_id_lineage(root):
 INSTRUCTIONS_OK = """# MIA
 
 ## What MIA is and is not
-MIA is a data layer; it does not compute metrics. All computation is done by you.
+MIA is a data layer; it does not compute metrics. All computation is done by you. A human approves every
+change. Read `mia://guide/setup` or `mia://guide/tools` first.
 
 ## How to start
 Find the project with `project_resolve`, then `catalog_list` and `sql_query`.
@@ -210,7 +239,18 @@ def test_instructions(root):
     os.remove(os.path.join(root, instructions_lint.PROMPTS_DIR + '/adset_triage.md'))
     write(root, instructions_lint.INSTRUCTIONS, INSTRUCTIONS_OK + 'Read the catalog first. ' * 600)
     hits = instructions_lint.check(root)
-    assert len(hits) == 1 and 'token budget' in hits[0], hits
+    assert len(hits) == 2 and 'token budget' in hits[0] and 'character cap' in hits[1], hits
+    # P16.17: a capped client keeps the rules: under 4,000 characters, first paragraph self-contained.
+    write(root, instructions_lint.INSTRUCTIONS, INSTRUCTIONS_OK + 'Read the catalog first. ' * 160)
+    hits = instructions_lint.check(root)
+    assert len(hits) == 1 and 'character cap' in hits[0], hits
+    write(root, instructions_lint.INSTRUCTIONS, INSTRUCTIONS_OK.replace(' Read `mia://guide/setup` or', ' Read'))
+    hits = instructions_lint.check(root)
+    assert len(hits) == 1 and "['mia://guide/setup']" in hits[0], hits
+    write(root, instructions_lint.INSTRUCTIONS,
+          INSTRUCTIONS_OK.replace('All computation is done by you.', 'All computation is done by you. ' * 16))
+    hits = instructions_lint.check(root)
+    assert len(hits) == 1 and 'first paragraph ends' in hits[0], hits
     # P3.03: the ten headings, in order, are required.
     write(root, instructions_lint.INSTRUCTIONS, INSTRUCTIONS_OK.replace('## Writes', '## Changes'))
     hits = instructions_lint.check(root)

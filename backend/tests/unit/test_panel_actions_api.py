@@ -29,6 +29,7 @@ from mia.actions.approval import ApprovalService
 from mia.actions.proposals import ActionInput, ProposalService
 from mia.actions.store import ProposalStore
 from mia.app import create_app
+from mia.manage import guardrails as manage_guardrails
 from mia.panel_api import actions as panel_actions
 from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token, totp_code
 from mia.state.part_names import PartNameStore
@@ -473,7 +474,7 @@ def test_guardrails_name_the_account_and_list_its_synced_campaigns(panel: Panel)
     )
     assert google["accounts"][0]["campaigns"] == [{"campaign_id": "111", "name": "Kashbok iOS"}]
     # fixed SQL, no user text: one page per platform
-    assert worker.sql == [panel_actions._campaigns_sql(p, 0) for p in catalog.PLATFORMS]
+    assert worker.sql == [manage_guardrails.campaigns_sql(p, 0) for p in catalog.PLATFORMS]
 
 
 def test_a_full_campaign_page_of_one_platform_leaves_the_others_listed(panel: Panel) -> None:
@@ -482,7 +483,7 @@ def test_a_full_campaign_page_of_one_platform_leaves_the_others_listed(panel: Pa
     projects = ProjectStore(panel.engine)
     projects.add_connection("conn-gads", source="google_ads", level="account", display_name="Google Ads")
     projects.add_connection("conn-apple", source="apple_ads", level="account", display_name="Apple Ads")
-    cap = panel_actions.CAMPAIGNS_PAGE
+    cap = manage_guardrails.CAMPAIGNS_PAGE
     apple = tuple(("apple_ads", "org_1", f"a{n:05d}", f"Apple {n:05d}") for n in range(cap + 1))
     worker = _Campaigns((*apple, ("google_ads", "1234567890", "111", "Kashbok iOS")))
     panel.client.app.state.query_worker = lambda: worker  # type: ignore[attr-defined]
@@ -497,7 +498,7 @@ def test_a_full_campaign_page_of_one_platform_leaves_the_others_listed(panel: Pa
     assert apple_account["account_id"] == "org_1"
     assert len(apple_account["campaigns"]) == cap + 1
     assert apple_account["campaigns"][-1] == {"campaign_id": f"a{cap:05d}", "name": f"Apple {cap:05d}"}
-    assert panel_actions._campaigns_sql("apple_ads", cap) in worker.sql  # the second page was read
+    assert manage_guardrails.campaigns_sql("apple_ads", cap) in worker.sql  # the second page was read
 
 
 def test_a_second_account_past_a_full_page_lists_its_campaigns(panel: Panel) -> None:
@@ -508,7 +509,7 @@ def test_a_second_account_past_a_full_page_lists_its_campaigns(panel: Panel) -> 
     projects.add_connection("conn-b", source="meta_ads", level="account", display_name="Meta B")
     projects.bind("p1", "conn-a", "ad_account", "act_1")
     projects.bind("p1", "conn-b", "ad_account", "act_2")
-    cap = panel_actions.CAMPAIGNS_PAGE
+    cap = manage_guardrails.CAMPAIGNS_PAGE
     full = tuple(("meta_ads", "act_1", f"c{n:05d}", f"Run {n:05d}") for n in range(cap))
     worker = _Campaigns((*full, ("meta_ads", "act_2", "z1", "Other app")))
     panel.client.app.state.query_worker = lambda: worker  # type: ignore[attr-defined]

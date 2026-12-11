@@ -12,9 +12,10 @@
   verifier admits nothing: the endpoint answers 401 to every request.
 - ``tools/list`` is ordered by tool name whatever the registration order, and the list methods carry a
   ``ttlMs`` cache hint with a private scope (a token may see a different list).
-- The server instructions (P3.03, docs/mcp/instructions.md) are the packaged ``instructions.md``; the SDK
-  returns them in the ``initialize`` result and in ``server/discover``. ``instructions:lint`` keeps them
-  method-only, within 2,500 tokens and under the ten fixed headings.
+- The server instructions (P3.03, docs/mcp/instructions.md) are rendered from the packaged
+  ``instructions.md.j2`` with the registered tool names per scope (P16.17); the SDK returns them in the
+  ``initialize`` result and in ``server/discover``. ``instructions:lint`` keeps the committed snapshot
+  ``instructions.md`` method-only, under 4,000 characters (first 512 self-contained) and the ten headings.
 - The read tools (P3.07, ``mia.mcp.read_tools``) and the resources (P3.08, ``mia.mcp.resources``) are
   registered when a ``ReadService`` is given; ``mia.app.create_app`` always gives one. The six method prompts
   (P3.08, D-11) are always registered. ``prompts/list``, ``resources/list`` and ``resources/templates/list``
@@ -29,11 +30,38 @@
   given; ``mia.app.create_app`` always gives one. None of them approves or executes (U-02).
 - Host/Origin validation (DNS rebinding) is always on: loopback hosts plus the configured public URL
   (``server.public_url``, https only, S-09).
+- Step-up (P16.07, ADR-0045): a 2026-07-28 ``tools/call`` names its tool in the ``Mcp-Name`` header, so
+  ``ScopeStepUp`` (inside the SDK's authentication, before dispatch and after the Host/Origin check) answers
+  HTTP 403 ``WWW-Authenticate: Bearer error="insufficient_scope", scope="<needed>"`` when the token lacks
+  the tool's scope (``mia.mcp.tools.TOOL_SCOPES``); ``mia.oauth.server.protect_mcp`` adds
+  ``resource_metadata`` when OAuth is on. A call without the headers (2025 era) is not classified from its
+  body: the tool's own ``Caller.require`` answers with the same text as a tool error.
+- The guide resources ``mia://guide/setup``, ``mia://guide/tools``, ``mia://guide/source/{source_id}`` and
+  the setup prompts ``connect_source`` and ``first_question`` (P16.16, ``mia.mcp.guide``) are always
+  registered; their text is generated from the live tool registry, ``TOOL_SCOPES``, the setup wizard and
+  each ``connector.yaml`` when read.
+- ``setup_status`` and ``setup_step`` (P16.13, ``mia.mcp.setup_tools``) are registered when a
+  ``SetupToolService`` is given; ``mia.app.create_app`` always gives one. They run the wizard's shared steps
+  (``mia.manage.setup``).
+- ``human_step_link`` (P17.01, ``mia.mcp.human_tools``) is registered when a ``HumanStepService`` is given;
+  ``mia.app.create_app`` always gives one. It returns a human-only step's panel page and performs nothing.
+- ``sources_catalog`` (P17.02, ``mia.mcp.source_tools``) is registered when a ``SourceToolService`` is given;
+  ``mia.app.create_app`` always gives one. It serves the panel's source cards (``mia.manage.sources``).
+- Asking the human (P16.09, ``mia.mcp.elicit``): a tool may return an ``InputRequiredResult`` with one URL or
+  form request when the call declares that elicitation mode; ``requestState`` carries only the link ID,
+  sealed under a key derived from the master key (``state_key``). The audit row records ``input_required``
+  with the request key (the link purpose), never the link.
+- Pasted secrets (P16.12, ``mia.mcp.secret_guard``): before dispatch every string argument is scanned for
+  a connector's ``secret_pattern``, a PEM private key and MIA's own token shapes; a match refuses the call
+  (the tool never runs), audits each holding argument as ``[redacted]`` and registers the value with the
+  log redactor. A person's key given to an erasure tool (``person_purge``, P17.30) is audited only as its
+  hash prefix and registered with the log redactor (``mask_personal``).
 - Audit (P3.12, ``mia.mcp.audit``): every ``tools/call``, refused or failed calls included, is written to
   ``mcp_calls`` with its token ID, argument summary, duration, row count and error. The row is written off
   the event loop after the call; a failing audit write is logged and never changes the agent's result.
 """
 
+import json
 import logging
 import re
 import time
@@ -44,11 +72,12 @@ from typing import Any
 
 import anyio.to_thread
 from mcp.server.auth.middleware.auth_context import get_access_token
+from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
 from mcp.server.auth.provider import AccessToken, TokenVerifier
 from mcp.server.auth.settings import AuthSettings
 from mcp.server.caching import CacheableMethod, CacheHint
 from mcp.server.mcpserver import Context, MCPServer
-from mcp.server.transport_security import TransportSecuritySettings
+from mcp.server.transport_security import TransportSecurityMiddleware, TransportSecuritySettings
 from mcp.types import (
     CallToolResult,
     InputRequiredResult,
@@ -60,18 +89,42 @@ from mcp.types import (
 )
 from pydantic import AnyHttpUrl
 from starlette.applications import Starlette
+from starlette.middleware import Middleware
+from starlette.requests import Request
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from mia import __version__
 from mia.mcp.action_tools import ActionToolService, register_action_tools
+from mia.mcp.admin_tools import (
+    AuditToolService,
+    OAuthToolService,
+    OpsToolService,
+    SettingsToolService,
+    TokenToolService,
+    register_admin_tools,
+    register_audit_tools,
+    register_oauth_tools,
+    register_ops_tools,
+    register_token_tools,
+)
 from mia.mcp.audit import AuditLog
+from mia.mcp.connection_tools import ConnectionToolService, register_connection_tools
+from mia.mcp.elicit import input_required_note, state_security
 from mia.mcp.ga4_tool import Ga4QueryService, register_ga4_tool
+from mia.mcp.guide import register_guide
+from mia.mcp.human_tools import HumanStepService, register_human_tools
+from mia.mcp.project_tools import ProjectToolService, register_project_tools
 from mia.mcp.read_tools import register_read_tools
-from mia.mcp.reader import ReadService
+from mia.mcp.reader import Caller, ReadError, ReadService
 from mia.mcp.repo_tools import RepoToolService, register_repo_tools
 from mia.mcp.resources import register_prompts, register_resources
+from mia.mcp.secret_guard import SECRET_REFUSAL, mask_personal, redact_arguments
+from mia.mcp.setup_tools import SetupToolService, register_setup_tools
+from mia.mcp.source_tools import SourceToolService, register_source_tools
 from mia.mcp.sync_tool import SyncRequestService, register_sync_tool
-from mia.mcp.tokens import LOCAL_ENDPOINT, endpoint_url
+from mia.mcp.tokens import LOCAL_ENDPOINT, SCOPES, endpoint_url
+from mia.mcp.tools import TOOL_SCOPES
+from mia.mcp.unassigned_tools import UnassignedToolService, register_unassigned_tools
 
 MCP_PATH = "/mcp"
 SERVER_NAME = "mia"
@@ -89,12 +142,38 @@ LIST_CACHE_HINTS: dict[CacheableMethod, CacheHint] = {
 
 
 INSTRUCTIONS_FILE = "instructions.md"
+INSTRUCTIONS_TEMPLATE = "instructions.md.j2"
+TOOLS_BY_SCOPE = "{{ tools_by_scope }}"
+"""The one placeholder of the template (P16.17): the registered tool names, one line per scope."""
+
+
+def tools_by_scope() -> str:
+    """One Markdown line per scope that has tools (``- <scope>: `tool`, ...``), in ``SCOPES`` order."""
+    lines = []
+    for scope in SCOPES:
+        names = [name for name, needed in TOOL_SCOPES.items() if needed == scope]
+        if names:
+            lines.append(f"- {scope}: " + ", ".join(f"`{name}`" for name in names))
+    return "\n".join(lines)
+
+
+def render_instructions() -> str:
+    """The server instructions rendered from ``mia/mcp/instructions.md.j2`` with the live tool names (P16.17).
+
+    ``mia dev instructions --write`` writes the result to the committed ``instructions.md`` snapshot that
+    ``instructions:lint`` reads; ``test_mcp_instructions.py`` checks that the two are equal.
+    """
+    template = files("mia.mcp").joinpath(INSTRUCTIONS_TEMPLATE).read_text(encoding="utf-8")
+    text = template.replace(TOOLS_BY_SCOPE, tools_by_scope())
+    if "{{" in text or "}}" in text:
+        raise ValueError(f"{INSTRUCTIONS_TEMPLATE}: unknown placeholder left after rendering")
+    return text
 
 
 @cache
 def load_instructions() -> str:
-    """The server instructions shipped inside the package (``mia/mcp/instructions.md``)."""
-    return files("mia.mcp").joinpath(INSTRUCTIONS_FILE).read_text(encoding="utf-8")
+    """The server instructions the agent receives: the render of the packaged template (P16.17)."""
+    return render_instructions()
 
 
 class NoTokens:
@@ -123,7 +202,9 @@ def _row_count(result: CallToolResult | InputRequiredResult) -> int | None:
 
 
 def _error_text(result: CallToolResult | InputRequiredResult) -> str | None:
-    if not isinstance(result, CallToolResult) or not result.is_error:
+    if isinstance(result, InputRequiredResult):
+        return input_required_note(result)  # the request key (link purpose), never the link (P16.09)
+    if not result.is_error:
         return None
     text = " ".join(c.text for c in result.content if isinstance(c, TextContent))
     return text or "error"
@@ -139,12 +220,19 @@ class MiaMCPServer(MCPServer):
     ) -> CallToolResult | InputRequiredResult:
         started = time.perf_counter()
         token_id = _token_id()
+        redacted = redact_arguments(arguments)
+        if redacted is not None:  # a pasted secret: refused before dispatch, audited as [redacted] (P16.12)
+            refusal = CallToolResult(content=[TextContent(type="text", text=SECRET_REFUSAL)], is_error=True)
+            await self._audit(name, redacted, token_id, started, None, SECRET_REFUSAL)
+            return refusal
+        # P17.30: a person's key is audited only as its hash prefix (and kept out of the logs)
+        audited = mask_personal(name, arguments) or arguments
         try:
             result = await super().call_tool(name, arguments, context)
         except Exception as exc:
-            await self._audit(name, arguments, token_id, started, None, str(exc) or type(exc).__name__)
+            await self._audit(name, audited, token_id, started, None, str(exc) or type(exc).__name__)
             raise
-        await self._audit(name, arguments, token_id, started, _row_count(result), _error_text(result))
+        await self._audit(name, audited, token_id, started, _row_count(result), _error_text(result))
         return result
 
     async def _audit(
@@ -196,10 +284,24 @@ def build_server(
     sync: SyncRequestService | None = None,
     repos: RepoToolService | None = None,
     actions: ActionToolService | None = None,
+    connections: ConnectionToolService | None = None,
+    setup: SetupToolService | None = None,
+    human: HumanStepService | None = None,
+    sources: SourceToolService | None = None,
+    projects: ProjectToolService | None = None,
+    unassigned: UnassignedToolService | None = None,
+    settings: SettingsToolService | None = None,
+    audit_tools: AuditToolService | None = None,
+    token_tools: TokenToolService | None = None,
+    oauth_tools: OAuthToolService | None = None,
+    ops_tools: OpsToolService | None = None,
+    state_key: Callable[[], bytes | None] | None = None,
 ) -> MiaMCPServer:
     """The MIA MCP server with its instructions and the bearer hook on (no verifier = no token admitted).
 
-    ``audit`` gives the ``mcp_calls`` log (P3.12); ``mia.app.create_app`` always passes one.
+    ``audit`` gives the ``mcp_calls`` log (P3.12); ``mia.app.create_app`` always passes one. ``state_key``
+    gives the master key the ``requestState`` sealing key is derived from (P16.09, ``mia.mcp.elicit``), so
+    state survives a restart; without it the SDK's process-local key seals it.
     """
     server = MiaMCPServer(
         SERVER_NAME,
@@ -210,9 +312,11 @@ def build_server(
         # protected resource metadata for an authorization server MIA does not have until P10 (ADR-0018).
         auth=AuthSettings(issuer_url=AnyHttpUrl(LOCAL_ISSUER_URL), resource_server_url=None),
         cache_hints=LIST_CACHE_HINTS,
+        request_state_security=state_security(state_key) if state_key is not None else None,
     )
     server.audit = audit
     register_prompts(server)
+    register_guide(server, setup)  # P16.16: with or without a ReadService, scope read
     if reader is not None:
         register_read_tools(server, reader)
         register_resources(server, reader)
@@ -224,6 +328,28 @@ def build_server(
         register_repo_tools(server, repos)
     if actions is not None:
         register_action_tools(server, actions)
+    if connections is not None:
+        register_connection_tools(server, connections)
+    if setup is not None:
+        register_setup_tools(server, setup)
+    if human is not None:
+        register_human_tools(server, human)
+    if sources is not None:
+        register_source_tools(server, sources)
+    if projects is not None:
+        register_project_tools(server, projects)
+    if unassigned is not None:
+        register_unassigned_tools(server, unassigned)
+    if settings is not None:
+        register_admin_tools(server, settings)
+    if audit_tools is not None:
+        register_audit_tools(server, audit_tools)
+    if token_tools is not None:
+        register_token_tools(server, token_tools)
+    if oauth_tools is not None:
+        register_oauth_tools(server, oauth_tools)
+    if ops_tools is not None:
+        register_ops_tools(server, ops_tools)
     return server
 
 
@@ -312,16 +438,84 @@ class HostRefusalHint:
         await self._app(scope, receive, send_with_hint)
 
 
+def _header(scope: Scope, name: bytes) -> str | None:
+    for key, value in scope.get("headers", []):
+        if key.lower() == name:
+            return str(value.decode("latin-1")).strip()
+    return None
+
+
+def insufficient_scope_challenge(needed: str) -> str:
+    """The ``WWW-Authenticate`` value of a step-up 403 (RFC 6750 §3.1); ``protect_mcp`` adds the metadata."""
+    return f'Bearer error="insufficient_scope", scope="{needed}"'
+
+
+class ScopeStepUp:
+    """Pre-dispatch scope check of a 2026-07-28 ``tools/call`` (P16.07, ADR-0045).
+
+    Runs after the SDK's authentication middleware (``scope["user"]``) and before the transport. Anything it
+    cannot classify (no ``Mcp-Method``/``Mcp-Name``, another method, an unknown tool, no authenticated user,
+    a request the Host/Origin check refuses) passes through unchanged: it only ever refuses earlier what
+    the tool itself would refuse."""
+
+    def __init__(self, app: ASGIApp, server: MCPServer) -> None:
+        self._app = app
+        self._server = server
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        refusal = await self._refusal(scope) if scope["type"] == "http" else None
+        if refusal is None:
+            await self._app(scope, receive, send)
+            return
+        tool, needed, message, user = refusal
+        started = time.perf_counter()
+        body = json.dumps({"error": "insufficient_scope", "error_description": message}).encode("utf-8")
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 403,
+                "headers": [
+                    (b"content-type", b"application/json"),
+                    (b"content-length", str(len(body)).encode("ascii")),
+                    (b"www-authenticate", insufficient_scope_challenge(needed).encode("ascii")),
+                ],
+            }
+        )
+        await send({"type": "http.response.body", "body": body, "more_body": False})
+        if isinstance(self._server, MiaMCPServer):  # the refused call is audited like any other (P3.12)
+            token_id = getattr(user.access_token, "token_id", None)
+            await self._server._audit(tool, {}, token_id, started, None, message)
+
+    async def _refusal(self, scope: Scope) -> tuple[str, str, str, AuthenticatedUser] | None:
+        if scope.get("method") != "POST" or _header(scope, b"mcp-method") != "tools/call":
+            return None
+        tool = _header(scope, b"mcp-name")
+        needed = TOOL_SCOPES.get(tool) if tool is not None else None
+        user = scope.get("user")
+        if tool is None or needed is None or not isinstance(user, AuthenticatedUser):
+            return None
+        settings = self._server.session_manager.security_settings
+        if await TransportSecurityMiddleware(settings).validate_request(Request(scope), is_post=True):
+            return None  # the transport answers it (421/403/400) as before
+        try:
+            Caller.of(user.access_token).require(needed, tool=tool)
+        except ReadError as exc:
+            return tool, needed, str(exc), user
+        return None
+
+
 def mount_app(server: MCPServer, public_url: str | None = None) -> ASGIApp:
     """The ASGI app serving ``/mcp``; the FastAPI app routes the exact path ``/mcp`` to it (ADR-0027).
 
-    A refused host name answers 421 with the fix in words (``HostRefusalHint``, P11.08)."""
+    A refused host name answers 421 with the fix in words (``HostRefusalHint``, P11.08). ``ScopeStepUp``
+    sits innermost in the Starlette middleware, after authentication (P16.07)."""
     app: Starlette = server.streamable_http_app(
         streamable_http_path=MCP_PATH,
         stateless_http=True,
         json_response=True,
         transport_security=transport_security(public_url),
     )
+    app.user_middleware.append(Middleware(ScopeStepUp, server=server))
     return HostRefusalHint(app, partial(allowed_public_url, server))
 
 

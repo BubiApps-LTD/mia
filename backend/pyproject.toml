@@ -118,3 +118,12 @@ type = "forbidden"
 source_modules = ["mia.mcp"]
 forbidden_modules = ["mia.actions.approval", "mia.actions.executor"]
 allow_indirect_imports = false
+
+# R-MCP (P16.04, ADR-0046): panel and MCP share logic through mia.manage; MCP never reaches the panel API.
+[[tool.importlinter.contracts]]
+id = "mcp-not-panel-api"
+name = "R-MCP MCP never imports the panel API (shared logic lives in mia.manage)"
+type = "forbidden"
+source_modules = ["mia.mcp", "mia.manage"]
+forbidden_modules = ["mia.panel_api"]
+allow_indirect_imports = false

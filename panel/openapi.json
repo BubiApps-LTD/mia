@@ -1481,6 +1481,275 @@
         "title": "ColumnInfo",
         "type": "object"
       },
+      "ConfirmForm": {
+        "additionalProperties": false,
+        "description": "What the human decides on. ``summary`` and ``payload`` come from the agent's arguments (S-08).",
+        "properties": {
+          "digest": {
+            "title": "Digest",
+            "type": "string"
+          },
+          "expires_at": {
+            "title": "Expires At",
+            "type": "string"
+          },
+          "operation": {
+            "title": "Operation",
+            "type": "string"
+          },
+          "payload": {
+            "additionalProperties": true,
+            "title": "Payload",
+            "type": "object"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "untrusted": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Untrusted",
+            "type": "array"
+          }
+        },
+        "required": [
+          "operation",
+          "title",
+          "summary",
+          "payload",
+          "untrusted",
+          "digest",
+          "expires_at"
+        ],
+        "title": "ConfirmForm",
+        "type": "object"
+      },
+      "ConfirmOutcome": {
+        "additionalProperties": false,
+        "properties": {
+          "outcome": {
+            "title": "Outcome",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "outcome",
+          "reason"
+        ],
+        "title": "ConfirmOutcome",
+        "type": "object"
+      },
+      "ConfirmSubmit": {
+        "additionalProperties": false,
+        "properties": {
+          "digest": {
+            "maxLength": 64,
+            "minLength": 64,
+            "title": "Digest",
+            "type": "string"
+          },
+          "password": {
+            "anyOf": [
+              {
+                "maxLength": 1024,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password"
+          },
+          "totp_code": {
+            "anyOf": [
+              {
+                "maxLength": 16,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Totp Code"
+          }
+        },
+        "required": [
+          "digest"
+        ],
+        "title": "ConfirmSubmit",
+        "type": "object"
+      },
+      "ConnectForm": {
+        "additionalProperties": false,
+        "description": "What the page shows before the key is typed: never a saved value (U-08).",
+        "properties": {
+          "connection_id": {
+            "title": "Connection Id",
+            "type": "string"
+          },
+          "credential_set": {
+            "title": "Credential Set",
+            "type": "boolean"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "expires_at": {
+            "title": "Expires At",
+            "type": "string"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/CredentialField"
+            },
+            "title": "Fields",
+            "type": "array"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "project_name": {
+            "title": "Project Name",
+            "type": "string"
+          },
+          "sign_in": {
+            "default": false,
+            "title": "Sign In",
+            "type": "boolean"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "source_name": {
+            "title": "Source Name",
+            "type": "string"
+          },
+          "write_key": {
+            "default": false,
+            "title": "Write Key",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "connection_id",
+          "display_name",
+          "source",
+          "source_name",
+          "project_id",
+          "project_name",
+          "credential_set",
+          "fields",
+          "expires_at"
+        ],
+        "title": "ConnectForm",
+        "type": "object"
+      },
+      "ConnectOutcome": {
+        "additionalProperties": false,
+        "description": "What the human sees after the submit; the agent learns only ``outcome`` (and the reason).",
+        "properties": {
+          "fix_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fix Url"
+          },
+          "outcome": {
+            "title": "Outcome",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "outcome",
+          "status",
+          "reason",
+          "fix_url"
+        ],
+        "title": "ConnectOutcome",
+        "type": "object"
+      },
+      "ConnectSignInStart": {
+        "additionalProperties": false,
+        "properties": {
+          "redirect_uri": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Redirect Uri",
+            "type": "string"
+          },
+          "values": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "maxProperties": 32,
+            "title": "Values",
+            "type": "object"
+          }
+        },
+        "required": [
+          "redirect_uri"
+        ],
+        "title": "ConnectSignInStart",
+        "type": "object"
+      },
+      "ConnectSubmit": {
+        "additionalProperties": false,
+        "properties": {
+          "values": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "maxProperties": 32,
+            "title": "Values",
+            "type": "object"
+          }
+        },
+        "required": [
+          "values"
+        ],
+        "title": "ConnectSubmit",
+        "type": "object"
+      },
       "ConnectionBindingInfo": {
         "additionalProperties": false,
         "properties": {
@@ -2468,6 +2737,17 @@
             "title": "Error",
             "type": "string"
           },
+          "error_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Kind"
+          },
           "failed_at": {
             "anyOf": [
               {
@@ -2482,6 +2762,17 @@
           "kind": {
             "title": "Kind",
             "type": "string"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
           },
           "stream": {
             "title": "Stream",
@@ -2516,7 +2807,9 @@
           "window_start",
           "window_end",
           "failed_at",
-          "error"
+          "error",
+          "error_kind",
+          "resolved_at"
         ],
         "title": "ErrorInfo",
         "type": "object"
@@ -3488,7 +3781,10 @@
               "enum": [
                 "read",
                 "sync",
-                "propose"
+                "propose",
+                "configure",
+                "secrets",
+                "admin"
               ],
               "type": "string"
             },
@@ -3561,11 +3857,14 @@
               "enum": [
                 "read",
                 "sync",
-                "propose"
+                "propose",
+                "configure",
+                "secrets",
+                "admin"
               ],
               "type": "string"
             },
-            "maxItems": 3,
+            "maxItems": 6,
             "minItems": 1,
             "title": "Scopes",
             "type": "array"
@@ -7505,6 +7804,267 @@
         ]
       }
     },
+    "/api/confirm/{link_id}": {
+      "get": {
+        "description": "The operation and what the agent asked for; the link is checked, not used up.",
+        "operationId": "getConfirmForm",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "link_id",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 16,
+              "pattern": "^[A-Za-z0-9_-]+$",
+              "title": "Link Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfirmForm"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Confirm Form",
+        "tags": [
+          "panel",
+          "confirm"
+        ]
+      },
+      "post": {
+        "description": "Run the job once after the re-authentication; the outcome is kept for the agent's retry.",
+        "operationId": "submitConfirmForm",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "link_id",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 16,
+              "pattern": "^[A-Za-z0-9_-]+$",
+              "title": "Link Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmSubmit"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfirmOutcome"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Confirm Submit",
+        "tags": [
+          "panel",
+          "confirm"
+        ]
+      }
+    },
+    "/api/connect/{link_id}": {
+      "get": {
+        "description": "The connection and its credential form; the link is checked, not used up.",
+        "operationId": "getConnectForm",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "link_id",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 16,
+              "pattern": "^[A-Za-z0-9_-]+$",
+              "title": "Link Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectForm"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Connect Form",
+        "tags": [
+          "panel",
+          "connect"
+        ]
+      },
+      "post": {
+        "description": "Save the typed key once and test it; the link is used up and its outcome kept for the agent.",
+        "operationId": "submitConnectForm",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "link_id",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 16,
+              "pattern": "^[A-Za-z0-9_-]+$",
+              "title": "Link Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectSubmit"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectOutcome"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Connect Submit",
+        "tags": [
+          "panel",
+          "connect"
+        ]
+      }
+    },
+    "/api/connect/{link_id}/oauth/start": {
+      "post": {
+        "description": "P17.08: save the OAuth client when given and start the provider sign-in for an ``oauth`` link; the\nlink stays open until the callback finishes the sign-in.",
+        "operationId": "startConnectSignIn",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "link_id",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 16,
+              "pattern": "^[A-Za-z0-9_-]+$",
+              "title": "Link Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectSignInStart"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthStartResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Connect Sign In",
+        "tags": [
+          "panel",
+          "connect"
+        ]
+      }
+    },
     "/api/connections": {
       "get": {
         "description": "Every connection, account-level ones first, then by name; never a credential (U-08).",
@@ -7534,7 +8094,7 @@
     },
     "/api/connections/{connection_id}": {
       "delete": {
-        "description": "\"Disconnect\": stop syncing and delete the saved credentials; synced data stays (P13.19, U-04).\n\nThe read and write credentials leave the vault (never shown, U-08), queued pulls and the stream\nschedule are dropped and the status ``disconnected`` holds the connection in the scheduler. The\nconnection, its assignments and every raw file and job record stay. Repeating it changes nothing. A\nbuilt-in connection (ECB rates, P14.06) is always on and cannot be disconnected (409).",
+        "description": "\"Disconnect\": stop syncing and delete the saved credentials; synced data stays (P13.19, U-04).\n\nThe read and write credentials leave the vault (never shown, U-08), queued pulls and the stream\nschedule are dropped and the status ``disconnected`` holds the connection in the scheduler. The\nconnection, its assignments and every raw file and job record stay. Repeating it changes nothing. A\nbuilt-in connection (ECB rates, P14.06) is always on and cannot be disconnected (409). The steps are\n``mia.manage.connections.disconnect_connection``, shared with the MCP tool ``connection_disconnect``\n(P17.09).",
         "operationId": "disconnectConnection",
         "parameters": [
           {
@@ -7622,7 +8182,7 @@
         ]
       },
       "patch": {
-        "description": "Change the connection's \"Sync every\" (1 to 24 hours; ``null`` restores the 3-hour default) and its\nhistory import: pause or resume it, or set how many days back it reaches (P11.55).\n\nEvery field sent is validated before any is saved, and all are saved in one transaction (P11.63): a\n422 leaves the connection, and its queued history chunks, as they were. A changed depth then drops or\nqueues backfill chunks.",
+        "description": "Change the connection's \"Sync every\" (1 to 24 hours; ``null`` restores the 3-hour default) and its\nhistory import: pause or resume it, or set how many days back it reaches (P11.55).\n\nEvery field sent is validated before any is saved, and all are saved in one transaction (P11.63): a\n422 leaves the connection, and its queued history chunks, as they were. A changed depth then drops or\nqueues backfill chunks. The steps are ``mia.manage.connections.update_connection_settings``, shared with\nthe MCP tool ``connection_update`` (P17.05).",
         "operationId": "updateConnection",
         "parameters": [
           {
@@ -7734,7 +8294,7 @@
     },
     "/api/connections/{connection_id}/discover": {
       "post": {
-        "description": "What the credential sees, each part with the project it is bound to (if any).",
+        "description": "What the credential sees, each part with the project it is bound to (if any).\n\nThe steps live in ``mia.manage.bindings.run_discovery``, which MCP ``connection_discover`` runs too\n(P17.07, R-MCP).",
         "operationId": "discoverConnection",
         "parameters": [
           {
@@ -7836,7 +8396,7 @@
     },
     "/api/connections/{connection_id}/streams/{stream}": {
       "patch": {
-        "description": "Switch a stream on or off, or change its schedule (never shorter than its freshness floor).",
+        "description": "Switch a stream on or off, or change its schedule (never shorter than its freshness floor); the steps\nare ``mia.manage.connections.set_stream_settings``, shared with the MCP tool ``stream_set`` (P17.05).",
         "operationId": "updateConnectionStream",
         "parameters": [
           {
@@ -7903,7 +8463,7 @@
     },
     "/api/connections/{connection_id}/streams/{stream}/retry-history": {
       "post": {
-        "description": "\"Retry failed parts\" (P11.44): queue the feed's failed history-import parts again.\n\nExactly the failed backfill and gap-fill windows of the feed go back to the queue, each as it was\n(same window and priority, attempts start over); a window already queued or running again is left as\nit is. Pulls are idempotent (T-02). Refused with 409 when the feed has no failed part.",
+        "description": "\"Retry failed parts\" (P11.44): queue the feed's failed history-import parts again.\n\nExactly the failed backfill and gap-fill windows of the feed go back to the queue, each as it was\n(same window and priority, attempts start over); a window already queued or running again is left as\nit is. Pulls are idempotent (T-02). Refused with 409 when the feed has no failed part. The steps are\n``mia.manage.connections.retry_stream_history``, shared with the MCP tool ``stream_history_retry``\n(P17.06).",
         "operationId": "retryConnectionStreamHistory",
         "parameters": [
           {
@@ -8006,7 +8566,7 @@
     },
     "/api/connections/{connection_id}/test": {
       "post": {
-        "description": "Prove the saved credential with the connector's smallest call; a failure says why and where to fix.",
+        "description": "Prove the saved credential with the connector's smallest call; a failure says why and where to fix.\n\nThe steps live in ``mia.manage.connections.run_connection_test``, which MCP ``connection_test`` runs too\n(P16.04, R-MCP).",
         "operationId": "testConnection",
         "parameters": [
           {

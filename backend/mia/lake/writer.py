@@ -19,7 +19,9 @@ Layout (docs/architecture/overview.md, docs/data/storage.md)::
 - No file for unchanged content (V-08): a complete pull whose content hash equals that of the newest earlier
   complete pull of the same source, stream, account and window writes no file; the manifest records it as
   ``unchanged`` with ``same_as`` pointing to the pull that holds the data. The content hash is SHA-256 over
-  the Arrow schema and the IPC serialization of the batches as delivered. An empty complete pull is an
+  the Arrow schema and the IPC serialization of the batches as kept: as delivered, less the rows the
+  erasure list dropped (below), so a pull's ``same_as`` always holds exactly the rows the pull kept (P17
+  review r2, root-cause round; a pull that dropped nothing hashes its delivery). An empty complete pull is an
   explicit ``empty`` record (V-02). Every pull record carries the ``source_date`` range of the rows it
   delivered (``data_start``/``data_end``, P14.15; none for an empty pull or a stream without ``source_date``):
   an ``unchanged`` pull delivered the same rows as its ``same_as`` record, so it carries the same range. An
@@ -29,7 +31,16 @@ Layout (docs/architecture/overview.md, docs/data/storage.md)::
 
 Erased people (P7.09): a delivered row that carries an id of the erasure suppression list
 (``<data dir>/erasure/suppression.json``, ``mia.lake.suppression``) is dropped before it is written, so a
-re-pull never ingests an erased record again; the content hash is still that of the batches as delivered.
+re-pull never ingests an erased record again. A row that reports a suppressed id together with another id
+through the stream's source-reported identity link (an alias, an install's other ids) also drops the rows of
+that id, which is owed an erasure of the rows the lake already held of it and then joins the list
+(``mia.lake.suppression.link_erased``, P17 review R0-2, r2; the erasure runs off the event loop). The list
+can grow while a pull runs (an id this pull links later, or one a pull beside it links): the pull keeps the
+hashes of the ids it staged, and a staged row that carries an id the list gained is never committed. The
+check runs, and the manifest is committed, while the list cannot grow (``frozen_list``); a pull that finds
+such a row discards what it staged and raises ``SuppressedMeanwhileError``, a transient error: its retry
+drops the row as delivered. The writer never reads a Parquet file back, its own or the lake's: it runs on
+the event loop (P17 review r2, root-cause round).
 
 Compaction and retention (P1.15, ``mia.lake.compaction``) and erasure (P7.09, ``mia.lake.erasure``) add
 their own records; the live files are those
@@ -74,7 +85,21 @@ from mia.lake.manifest import (
     RetentionRecord,
     Status,
 )
-from mia.lake.suppression import drop_suppressed, load_suppression
+from mia.lake.suppression import (
+    IDENTITY_LINKS,
+    IdentityLink,
+    SuppressedMeanwhileError,
+    drop_linked,
+    erasure_lock,
+    frozen_list,
+    id_hash,
+    link_columns,
+    link_erased,
+    linked_elsewhere,
+    load_suppression,
+    personal_hashes,
+    pull_lock,
+)
 
 PROVENANCE: Final = ("source", "stream", "account_id", "pulled_at", "pull_id")
 REVISION_COLUMN: Final = "source_revision"
@@ -85,6 +110,7 @@ FILE_MODE: Final = 0o440
 FOLDER_MODE: Final = 0o700
 _NAME = re.compile(r"[a-z][a-z0-9_]*")
 _STAMP: Final = "%Y%m%dT%H%M%S%fZ"
+_MEANWHILE: Final = "a staged row carries an id the erasure list gained meanwhile; the pull is retried"
 
 
 class LakeWriteError(Exception):
@@ -215,10 +241,15 @@ class LakeWriter:
         Temporary files, Parquet files no record lists, and listed files that a committed retention record
         removed (the record is committed before the deletion). Files a compaction replaced are left alone:
         a warehouse or published generation may still read them; ``release_replaced`` deletes them.
+
+        A running pull's staged parts look the same (a temporary file, or a renamed file its manifest does
+        not list yet), so the sweep holds ``erasure_lock``: it waits for every running pull and no pull
+        starts until it ends (P17 review r2, P17F-r2-erasure-sweep). Never call it on the event loop or
+        with that lock held.
         """
         if not self.lake.is_dir():
             return []
-        with publishing(self.lake.parent):
+        with erasure_lock(self.lake.parent), publishing(self.lake.parent):
             return self._sweep()
 
     def _sweep(self) -> list[Path]:
@@ -238,7 +269,31 @@ class LakeWriter:
 
     # -- writing a pull -------------------------------------------------------------------------------------
 
-    def write_pull(self, meta: PullMeta, schema: pa.Schema, batches: Iterable[pa.RecordBatch]) -> PullRecord:
+    def now(self) -> datetime:
+        """The writer's clock as an aware UTC datetime: what ``write_pull`` stamps as ``pulled_at``."""
+        moment = self._clock()
+        if moment.utcoffset() != timedelta(0):
+            raise LakeWriteError("pulled_at must be an aware UTC datetime")
+        return moment.astimezone(UTC)
+
+    def write_pull(
+        self,
+        meta: PullMeta,
+        schema: pa.Schema,
+        batches: Iterable[pa.RecordBatch],
+        *,
+        pulled_at: datetime | None = None,
+        stored: list[pa.RecordBatch] | None = None,
+    ) -> PullRecord:
+        """Write one pull (module docstring) and commit its manifest record.
+
+        ``pulled_at`` (default: ``now()``) is when the source answered, taken from ``now()`` by a caller that
+        waits between the answer and the write (an agent's GA4 report waits for its lake admission): the
+        pull ranks by it (V-02), so an answer that waited never outranks a newer one written meanwhile (P17
+        review round 2). ``stored``, when given, receives every batch as written, after the erasure list and
+        the identity links dropped rows: the rows the lake holds for this pull (for an ``unchanged`` pull, the
+        rows of its ``same_as``, which hashed the same), never the batches as delivered; a pull that raises
+        leaves nothing of its own in it (P17 review round 2, root-cause round)."""
         _check_name("source", meta.source)
         _check_name("stream", meta.stream)
         partition = self._partition(meta.source, meta.stream, meta.account_id)
@@ -247,8 +302,9 @@ class LakeWriter:
             raise LakeWriteError(f"reserved columns in the pull schema: {', '.join(reserved)}")
         if DATE_COLUMN in schema.names and not pa.types.is_date(schema.field(DATE_COLUMN).type):
             raise LakeWriteError(f"{DATE_COLUMN} must be a date column")
-        pulled_at = self._clock()
-        if pulled_at.utcoffset() != timedelta(0):
+        if pulled_at is None:
+            pulled_at = self.now()
+        elif pulled_at.utcoffset() != timedelta(0):
             raise LakeWriteError("pulled_at must be an aware UTC datetime")
         pulled_at = pulled_at.astimezone(UTC)
         pull_id = self._new_id()
@@ -256,81 +312,139 @@ class LakeWriter:
         name = f"pull={pulled_at.strftime(_STAMP)}-{pull_id}"
         out_schema = self._output_schema(schema)
 
-        digest = hashlib.sha256(schema.serialize().to_pybytes())
-        suppressed = load_suppression(self.lake.parent)  # the data folder holds the lake and the list
-        parts: dict[str, _Part] = {}
-        committed: list[Path] = []
-        rows = 0
-        days: list[date] = []  # the oldest and newest source_date delivered (P14.15)
-        try:
-            for b in batches:
-                if not b.schema.equals(schema):
-                    raise LakeWriteError("a batch does not match the declared pull schema")
-                digest.update(b.serialize().to_pybytes())
-                b = drop_suppressed(b, suppressed)
-                rows += b.num_rows
-                if b.num_rows and DATE_COLUMN in b.schema.names:
-                    bounds = pc.min_max(b.column(DATE_COLUMN))
-                    days += [d for d in (bounds["min"].as_py(), bounds["max"].as_py()) if d is not None]
-                for month, sub in self._by_month(b, pulled_at):
-                    part = parts.get(month) or self._open_part(parts, partition, month, name, out_schema)
-                    part.writer.write_batch(self._with_provenance(sub, meta, pulled_at, pull_id, out_schema))
-                    part.rows += sub.num_rows
-            for part in parts.values():
-                part.writer.close()
-            content_hash = digest.hexdigest()
+        # P17 review r1, r2: held from the read of the erasure list until the manifest is committed, so an
+        # erasure waits for this pull and its link scan sees the rows (mia.lake.suppression)
+        with pull_lock(self.lake.parent):
+            digest = hashlib.sha256(schema.serialize().to_pybytes())
+            suppressed = load_suppression(self.lake.parent)  # the data folder holds the lake and the list
+            # an empty list stays empty while this pull holds the pull lock (only an erasure, which waits for
+            # it, starts a list); a list that is not empty may grow, so the staged ids are kept as hashes
+            watch = bool(suppressed)
+            link = IDENTITY_LINKS.get((meta.source, meta.stream))
+            parts: dict[str, _Part] = {}
+            committed: list[Path] = []
+            rows = 0
+            days: list[date] = []  # the oldest and newest source_date delivered (P14.15)
+            earlier: list[tuple[IdentityLink, pa.RecordBatch]] = []  # this pull's links (P17 review round 1)
+            staged: set[str] = set()  # the hashes of the personal ids of the staged rows (root-cause round)
+            first = len(stored) if stored is not None else 0  # where this pull's stored batches begin
 
-            baseline = self._baseline(meta, content_hash) if meta.complete else None
-            if baseline is not None:
-                self._discard(parts)
-                status: Status = "unchanged"
-                same_as = baseline.same_as or baseline.pull_id
-                files: tuple[LakeFile, ...] = ()
-            else:
-                status = "empty" if rows == 0 else "written"
-                same_as = None
-                files_list = []
-                for month in sorted(parts):
-                    part = parts[month]
-                    commit_file(part.tmp, part.final)
-                    committed.append(part.final)
-                    files_list.append(
-                        LakeFile(
-                            path=part.final.relative_to(self.lake).as_posix(),
-                            month=month,
-                            rows=part.rows,
-                            bytes=part.final.stat().st_size,
-                            sha256=sha256_file(part.final),
+            def elsewhere(ids: set[str]) -> set[str]:
+                # P17 review r2 (P17F-r1-P17-04): only this pull's own rows, never the lake's files: this runs
+                # on the event loop. The lake's links are followed by the erasure the pull owes
+                return linked_elsewhere(lambda: earlier, ids)
+
+            try:
+                for b in batches:
+                    if not b.schema.equals(schema):
+                        raise LakeWriteError("a batch does not match the declared pull schema")
+                    delivered = b
+                    b, linked = drop_linked(b, suppressed, link, elsewhere)
+                    if linked:  # P17 review R0-2: an id the source reports as an erased person's own
+                        suppressed = link_erased(self.lake.parent, linked)  # owed first, then on the list
+                        if staged & {id_hash(i) for i in linked}:
+                            raise SuppressedMeanwhileError(_MEANWHILE)  # a staged row carries one of them
+                    if suppressed and link is not None and delivered.num_rows:
+                        columns = [c for c in link_columns(link) if c in schema.names]
+                        earlier.append((link, delivered.select(columns)))
+                    # V-08: the hash is over the rows this pull keeps, so an unchanged pull's same_as holds
+                    # exactly them (P17F-r1-P17-02); a pull that dropped nothing hashes its delivery
+                    digest.update(b.serialize().to_pybytes())
+                    if watch and b.num_rows:
+                        staged |= personal_hashes(b)
+                    if stored is not None:
+                        stored.append(b)
+                    rows += b.num_rows
+                    if b.num_rows and DATE_COLUMN in b.schema.names:
+                        bounds = pc.min_max(b.column(DATE_COLUMN))
+                        days += [d for d in (bounds["min"].as_py(), bounds["max"].as_py()) if d is not None]
+                    for month, sub in self._by_month(b, pulled_at):
+                        part = parts.get(month) or self._open_part(parts, partition, month, name, out_schema)
+                        part.writer.write_batch(
+                            self._with_provenance(sub, meta, pulled_at, pull_id, out_schema)
                         )
-                    )
-                files = tuple(files_list)
-            record = PullRecord(
-                pull_id=pull_id,
-                source=meta.source,
-                stream=meta.stream,
-                account_id=meta.account_id,
-                pulled_at=pulled_at,
-                window_start=meta.window_start,
-                window_end=meta.window_end,
-                source_revision=meta.source_revision,
-                complete=meta.complete,
-                api_version=meta.api_version,
-                content_hash=content_hash,
-                rows=rows,
-                status=status,
-                same_as=same_as,
-                files=files,
-                store_app_ref=meta.store_app_ref,
-                data_start=min(days) if days else None,
-                data_end=max(days) if days else None,
-            )
-            self._commit_manifest(partition, name, record)
-            return record
-        except BaseException:
+                        part.rows += sub.num_rows
+                for part in parts.values():
+                    part.writer.close()
+                # Root-cause round (P17F-r1-P17-01, -04): the list cannot grow from this check to the manifest
+                # commit, and a staged row that carries an id it gained is never read back on the loop: the
+                # pull is discarded and retried, and its retry drops the row as delivered
+                with frozen_list(self.lake.parent) as current:
+                    if (staged & current) or (not watch and current and rows):
+                        raise SuppressedMeanwhileError(_MEANWHILE)
+                    record = self._commit_pull(
+                        meta, partition, name, pull_id, pulled_at, parts, committed, digest.hexdigest(),
+                        rows, days,
+                    )  # fmt: skip
+                return record
+            except BaseException:
+                self._discard(parts)
+                for path in committed:  # renamed but never listed: not part of the lake
+                    path.unlink(missing_ok=True)
+                if stored is not None:  # nothing of a pull that was not committed is handed back
+                    del stored[first:]
+                raise
+
+    def _commit_pull(
+        self,
+        meta: PullMeta,
+        partition: Path,
+        name: str,
+        pull_id: str,
+        pulled_at: datetime,
+        parts: dict[str, _Part],
+        committed: list[Path],
+        content_hash: str,
+        rows: int,
+        days: list[date],
+    ) -> PullRecord:
+        """Commit the staged parts (or none for an unchanged pull) and then the pull's manifest record."""
+        baseline = self._baseline(meta, content_hash) if meta.complete else None
+        if baseline is not None:
             self._discard(parts)
-            for path in committed:  # renamed but never listed: not part of the lake
-                path.unlink(missing_ok=True)
-            raise
+            status: Status = "unchanged"
+            same_as = baseline.same_as or baseline.pull_id
+            files: tuple[LakeFile, ...] = ()
+        else:
+            status = "empty" if rows == 0 else "written"
+            same_as = None
+            files_list = []
+            for month in sorted(parts):
+                part = parts[month]
+                commit_file(part.tmp, part.final)
+                committed.append(part.final)
+                files_list.append(
+                    LakeFile(
+                        path=part.final.relative_to(self.lake).as_posix(),
+                        month=month,
+                        rows=part.rows,
+                        bytes=part.final.stat().st_size,
+                        sha256=sha256_file(part.final),
+                    )
+                )
+            files = tuple(files_list)
+        record = PullRecord(
+            pull_id=pull_id,
+            source=meta.source,
+            stream=meta.stream,
+            account_id=meta.account_id,
+            pulled_at=pulled_at,
+            window_start=meta.window_start,
+            window_end=meta.window_end,
+            source_revision=meta.source_revision,
+            complete=meta.complete,
+            api_version=meta.api_version,
+            content_hash=content_hash,
+            rows=rows,
+            status=status,
+            same_as=same_as,
+            files=files,
+            store_app_ref=meta.store_app_ref,
+            data_start=min(days) if days else None,
+            data_end=max(days) if days else None,
+        )
+        self._commit_manifest(partition, name, record)
+        return record
 
     # -- internals ------------------------------------------------------------------------------------------
 

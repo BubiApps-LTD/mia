@@ -15,6 +15,10 @@ project it may use (never ``portfolio``, U-09). Takes exactly one target:
   publisher publishes when manual pulls finish (P11.33). A shared account-level connection is pulled as a
   whole (refreshes the connection for every project bound to it, and its cooldown counts across all of them);
   error text returned to a project never names another project's parts (U-09).
+- **Connection (P17.06):** ``connection`` alone names one ``connection_id`` bound to or owned by the project
+  and queues every enabled stream of it, the panel's "Sync now" (``POST /api/connections/{id}/sync``, the same
+  ``request_pulls``). Only a connection ID is accepted (no connector ID, no ``streams``); a connection of
+  another project is "not found" (U-09). The MCP-only limits and the hold rule below apply as in source mode.
 
 MCP-only limits:
 - ``STREAM_COOLDOWN`` (15 minutes): a MANUAL pull created or a successful pull finished in the last 15
@@ -68,9 +72,7 @@ from mia.vault import Vault
 
 TOOL: Final = "sync_request"
 SYNC_SCOPE: Final = "sync"
-PROPOSE_SCOPE: Final = "propose"
-SYNC_SCOPES: Final = frozenset({SYNC_SCOPE, PROPOSE_SCOPE})
-"""Scopes that allow ``sync_request``: ``sync`` alone, or ``propose``, which implies it (ADR-0039)."""
+"""The scope ``sync_request`` needs; ``propose`` implies it (ADR-0039, ``Caller.require``)."""
 SYNC_HINTS: Final = ToolAnnotations(
     read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=True
 )
@@ -286,8 +288,7 @@ class SyncRequestService:
         self._hourly_jobs: dict[str, dict[int, datetime]] = {}
 
     def _project(self, caller: Caller, project: str) -> tuple[str, ProjectSnapshot]:
-        if not SYNC_SCOPES & set(caller.scopes):
-            raise ReadError("this token has no sync scope; sync_request needs sync (or propose)")
+        caller.require(SYNC_SCOPE, tool="sync_request")
         if not isinstance(project, str) or not project.strip():
             raise ReadError("project is required: a project ID (see project_resolve)")
         if project == PORTFOLIO:
@@ -310,16 +311,26 @@ class SyncRequestService:
         log_depth: int | None = None,
         source: str | None = None,
         streams: Sequence[str] | None = None,
+        connection: str | None = None,
     ) -> dict[str, Any]:
         project_id, snapshot = self._project(caller, project)
         repo_target = repo.strip() if isinstance(repo, str) and repo.strip() else None
         source_target = source.strip() if isinstance(source, str) and source.strip() else None
-        if repo_target is not None and source_target is not None:
-            raise ReadError("give exactly one target: either repo or source, not both")
-        if repo_target is None and source_target is None:
+        connection_target = connection.strip() if isinstance(connection, str) and connection.strip() else None
+        given = [t for t in (repo_target, source_target, connection_target) if t is not None]
+        if len(given) > 1:
+            raise ReadError("give exactly one target: repo, source or connection, not both")
+        if not given:
             raise ReadError(
-                "give one target: either repo (owner/name) or source (connection_id or connector id)"
+                "give one target: repo (owner/name), source (connection_id or connector id) or connection "
+                "(a connection_id: every enabled stream)"
             )
+        if connection_target is not None:
+            if log_depth is not None:
+                raise ReadError("log_depth applies to repo syncs, not connection")
+            if streams is not None:
+                raise ReadError("connection syncs every enabled stream; use source with streams to name some")
+            return self._run_connection(caller, project_id, snapshot, connection_target)
         if repo_target is not None:
             if streams is not None:
                 raise ReadError("streams applies to source syncs, not repo")
@@ -343,6 +354,17 @@ class SyncRequestService:
             selected = None
         assert source_target is not None  # noqa: S101 - checked above
         return self._run_source(caller, project_id, snapshot, source_target, selected)
+
+    def _run_connection(
+        self, caller: Caller, project_id: str, snapshot: ProjectSnapshot, connection_id: str
+    ) -> dict[str, Any]:
+        """The panel's "Sync now" for one connection of the project: every enabled stream (P17.06)."""
+        mine = {b.connection_id for b in snapshot.bindings if b.project_id == project_id}
+        mine |= {c.connection_id for c in snapshot.connections if c.owner_project_id == project_id}
+        if connection_id not in mine:
+            # U-09: a connection of another project is "not found", never "not yours"
+            raise ReadError(f"connection {escape(connection_id[:64])!r} not found in this project")
+        return self._run_source(caller, project_id, snapshot, connection_id, None)
 
     def _run_repo(self, caller: Caller, project_id: str, repo: str, log_depth: int | None) -> dict[str, Any]:
         try:
@@ -638,13 +660,15 @@ def register_sync_tool(server: MCPServer, service: SyncRequestService) -> None:
         name=TOOL,
         title="Sync request",
         description=(
-            "Re-sync now, inside MIA (never a write to a source). Pass exactly one of repo or source. "
+            "Re-sync now, inside MIA (never a write to a source). Pass exactly one of repo, source or "
+            "connection. "
             "repo: fetch a repository bound to the project from GitHub into MIA's local clone "
             "(log_depth sets commits kept for repo_log, default 500). source: queue manual-priority pulls "
             "for a connection (connection_id or connector id bound to the project) and optional streams "
             "(default: all enabled streams); enqueue-only, refreshes a shared account-level connection "
             "for every project bound to it, subject to a 15-minute per-stream cooldown, 30 stream jobs "
-            "per hour and 3 calls per minute."
+            "per hour and 3 calls per minute. connection: a connection_id bound to the project alone, "
+            "queues every enabled stream like the panel's Sync now (same limits)."
         ),
         annotations=SYNC_HINTS,
         structured_output=True,
@@ -683,12 +707,24 @@ def register_sync_tool(server: MCPServer, service: SyncRequestService) -> None:
                 description="Source mode only: stream names to pull (omit for every enabled stream).",
             ),
         ] = None,
+        connection: Annotated[
+            str | None,
+            Field(
+                default=None,
+                min_length=1,
+                max_length=64,
+                description=(
+                    "A connection_id bound to or owned by the project (see connections_list): sync every "
+                    "enabled stream, like the panel's Sync now (mutually exclusive with repo and source)."
+                ),
+            ),
+        ] = None,
     ) -> SyncRequestResult:
         token = get_access_token()
         try:
             caller = Caller.of(token)
             data = await anyio.to_thread.run_sync(
-                partial(service.run, caller, project, repo, log_depth, source, streams)
+                partial(service.run, caller, project, repo, log_depth, source, streams, connection)
             )
         except ReadError as exc:
             raise ToolError(str(exc)) from exc

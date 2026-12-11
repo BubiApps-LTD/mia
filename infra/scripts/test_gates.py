@@ -6,6 +6,7 @@ Each gate must catch a deliberate violation and pass the clean case. Run: python
 import hashlib
 import http.server
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -443,10 +444,150 @@ def test_smoke(root):
     assert code != 0 and 'NOT RUN' in out and not any(c.startswith('compose ') for c in calls), (code, out, calls)
 
 
+VERIFY = os.path.join(REPO, 'infra', 'scripts', 'verify.sh')
+# A stand-in for the gate entry point, uv and pnpm: it logs the start and end of every call with a timestamp,
+# sleeps (longer for FAKE_SLOW) so steps overlap when they run side by side, fails the calls matching FAKE_FAIL
+# and kills the lane shell that runs the calls matching FAKE_KILL.
+FAKE_STEP = """#!/usr/bin/env bash
+label="$(basename "$0") $*"
+echo "start|$label|$(date +%s.%N)" >> "$FAKE_LOG"
+if [[ $label =~ $FAKE_SLOW ]]; then sleep 1.2; else sleep 0.2; fi
+echo "end|$label|$(date +%s.%N)" >> "$FAKE_LOG"
+echo "output of $label"
+if [[ -n ${FAKE_KILL:-} && $label =~ $FAKE_KILL ]]; then kill -9 "$PPID"; fi
+if [[ $label =~ $FAKE_FAIL ]]; then echo "boom $label"; exit 1; fi
+"""
+# The K1 steps a change to backend/mia/mcp/ and panel/package.json queues, in verify.sh's step order.
+K1_ORDER = ['lang:check', 'spdx:check', 'panel install', 'deps:check', 'writes:guard', 'egress:test',
+            'scn_oauth_remote_client', 'eval_agent_pack', 'mcp:budget', 'mcp:conformance', 'mcp:parity',
+            'isolation:test', 'site:check', 'ruff', 'mypy', 'import-linter', 'panel lint', 'panel typecheck',
+            'panel test', 'panel budget', 'pytest backend/tests/unit/test_x.py']
+PANEL_LANE = ['pnpm install', 'gate deps:check', 'pnpm -s lint', 'pnpm -s typecheck', 'pnpm -s test', 'pnpm -s budget']
+
+
+def _k1_repo(root):
+    for rel in ('infra/scripts/gate', 'bin/uv', 'bin/pnpm'):
+        write(root, rel, FAKE_STEP)
+        os.chmod(os.path.join(root, rel), 0o755)
+    shutil.copy(VERIFY, os.path.join(root, 'infra/scripts/verify.sh'))
+    write(root, 'backend/pyproject.toml', '[project]\nname = "x"\n')
+    write(root, 'backend/mia/mcp/tools.py', '"""Tools."""\n')
+    write(root, 'panel/package.json', '{}\n')
+    write(root, '.gitignore', 'calls-*.log\n')
+    git = ['git', '-C', root, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false']
+    subprocess.run(git + ['init', '-q'], check=True)
+    subprocess.run(git + ['add', '-A'], check=True)
+    subprocess.run(git + ['commit', '-qm', 'base'], check=True)
+    write(root, 'backend/mia/mcp/tools.py', '"""Tools, changed."""\n')
+    write(root, 'panel/package.json', '{"changed": true}\n')
+
+
+def _k1(root, jobs, fail='^$', slow='^gate lang:check', **extra):
+    log = os.path.join(root, f'calls-{jobs}-{len(fail)}-{len(extra)}.log')
+    env = dict(os.environ, PATH=os.path.join(root, 'bin') + os.pathsep + os.environ['PATH'], FAKE_LOG=log,
+               FAKE_FAIL=fail, FAKE_SLOW=slow, VERIFY_JOBS=str(jobs), **extra)
+    r = subprocess.run(['bash', os.path.join(root, 'infra/scripts/verify.sh'), 'task', 'backend/tests/unit/test_x.py'],
+                       capture_output=True, text=True, env=env, timeout=120)
+    spans = {}
+    for line in open(log, encoding='utf-8').read().splitlines():
+        kind, label, at = line.split('|')
+        spans.setdefault(label, {})[kind] = float(at)
+    summary = [ln for ln in r.stdout.splitlines() if ln.split(' ', 1)[0] in ('PASS', 'FAIL', 'SKIP')]
+    return r.returncode, r.stdout + r.stderr, summary, {k: (v['start'], v['end']) for k, v in spans.items()}
+
+
+def _max_overlap(spans):
+    """The most calls that were running at one moment."""
+    return max(sum(1 for s, e in spans.values() if s < at < e) for at in [s + 1e-6 for s, _ in spans.values()])
+
+
+def test_verify_task_lanes(root):
+    # Owner decision 2026-12-11: K1 leaves perf:bench to K2 and runs its independent steps in parallel lanes,
+    # at most VERIFY_JOBS at a time; the summary keeps the step order, whatever the finish order.
+    _k1_repo(root)
+    code, out, summary, spans = _k1(root, 4)
+    assert code == 0, out
+    assert [ln.rsplit(' (', 1)[0] for ln in summary] == [f'PASS {n}' for n in K1_ORDER], summary
+    assert all(re.fullmatch(r'PASS .+ \(\d+s\)', ln) for ln in summary), summary
+    assert not any('perf' in label for label in spans), sorted(spans)
+    assert 1 < _max_overlap(spans) <= 4, spans  # side by side, never more than VERIFY_JOBS
+    # lang:check sleeps longest, so it finished after later steps and still heads the summary.
+    lang = next(v for k, v in spans.items() if k.startswith('gate lang:check'))
+    assert any(e < lang[1] for k, (_, e) in spans.items() if k.startswith('gate mcp:')), spans
+    # Steps that share panel/node_modules run one after the other in step order.
+    panel = [next(v for k, v in spans.items() if k.startswith(p)) for p in PANEL_LANE]
+    assert all(a[1] <= b[0] for a, b in zip(panel, panel[1:])), panel
+    # VERIFY_JOBS=1 is the old serial run with the same summary; the cap is 6 even when more are asked.
+    _code, _out, serial, spans = _k1(root, 1)
+    assert [ln.rsplit(' (', 1)[0] for ln in serial] == [ln.rsplit(' (', 1)[0] for ln in summary], serial
+    assert _max_overlap(spans) == 1, spans
+    _code, _out, _summary, spans = _k1(root, 50)
+    assert 1 < _max_overlap(spans) <= 6, spans
+    # A failing step fails the run, prints its log tail before the summary, and the rest of its lane still runs.
+    code, out, summary, _spans = _k1(root, 4, fail='^gate mcp:conformance|^pnpm -s lint')
+    assert code == 1, out
+    assert [ln.split(' ', 1)[0] for ln in summary] == [
+        'FAIL' if n in ('mcp:conformance', 'panel lint') else 'PASS' for n in K1_ORDER], summary
+    tail = out.index('── mcp:conformance (last 40 lines) ──')
+    assert 'boom gate mcp:conformance' in out[tail:] and tail < out.index(summary[0]), out
+    assert out.index('── mcp:conformance') < out.index('── panel lint'), out
+
+
+# What macOS's system Bash 3.2 lacks, as it reports it: associative arrays and `wait -n` (bash 4.0, 4.3). A
+# non-interactive bash sources BASH_ENV first, so these functions stand in for the builtins in verify.sh.
+BASH32_SHIM = """declare() { case " $* " in *" -A "*|*" -"[a-zA-Z]*A*) echo "bash: declare: -A: invalid option" >&2; return 2;; esac
+  builtin declare "$@"; }
+typeset() { declare "$@"; }
+wait() { case " $* " in *" -n "*|*" -f "*|*" -p "*) echo "bash: wait: ${1}: invalid option" >&2; return 2;; esac
+  builtin wait "$@"; }
+"""
+# Constructs bash 3.2 does not parse or run (bash 4.0 to 5.x); verify.sh must not use them.
+BASH4_ONLY = [r'\bdeclare\s+-[a-zA-Z]*[An]', r'\blocal\s+-[a-zA-Z]*[An]', r'\btypeset\s+-[a-zA-Z]*[An]',
+              r'\bwait\s+-[a-zA-Z]*[nfp]', r'\b(mapfile|readarray|coproc)\b', r'\$\{[^}]*(\^\^?|,,?)\}', r'\|&',
+              r'&>>', r';;&', r'\$\{[^}]*\[-1\]\}', r'\$EPOCH(REAL)?SECONDS', r'\$\{[^}]*@[QEPAaUuLK]\}']
+
+
+def test_verify_task_bash32(root):
+    # P17 review round 2 (P17F-r1-P17-06): K1 runs under macOS's stock Bash 3.2, which has neither `declare -A`
+    # nor `wait -n`; the lanes, their cap and the summary in step order stay the same.
+    code = '\n'.join(ln.split(' #', 1)[0] for ln in open(VERIFY, encoding='utf-8').read().splitlines()
+                     if not ln.lstrip().startswith('#'))
+    found = [p for p in BASH4_ONLY if re.search(p, code)]
+    assert not found, found
+    _k1_repo(root)
+    write(root, 'bash32.sh', BASH32_SHIM)
+    shim = os.path.join(root, 'bash32.sh')
+    for jobs in (4, 1):
+        code, out, summary, spans = _k1(root, jobs, BASH_ENV=shim)
+        assert code == 0, out
+        assert 'invalid option' not in out, out
+        assert [ln.rsplit(' (', 1)[0] for ln in summary] == [f'PASS {n}' for n in K1_ORDER], summary
+        assert (1 < _max_overlap(spans) <= 4) if jobs == 4 else _max_overlap(spans) == 1, spans
+        panel = [next(v for k, v in spans.items() if k.startswith(p)) for p in PANEL_LANE]
+        assert all(a[1] <= b[0] for a, b in zip(panel, panel[1:])), panel
+    code, out, summary, _spans = _k1(root, 4, fail='^gate mcp:conformance', BASH_ENV=shim)
+    assert code == 1 and 'invalid option' not in out, out
+    assert [ln.split(' ', 1)[0] for ln in summary] == [
+        'FAIL' if n == 'mcp:conformance' else 'PASS' for n in K1_ORDER], summary
+
+
+def test_verify_task_dead_lane(root):
+    # P17 review r2 (P17F-r2-gate-lane-exit): a lane's worker shell killed before it writes its end marker
+    # must not keep its slot: with VERIFY_JOBS=1 the next lanes still run, the run ends and the step of the
+    # dead lane is reported as not finished.
+    _k1_repo(root)
+    code, out, summary, _spans = _k1(root, 1, FAKE_KILL='^gate mcp:conformance')
+    assert code == 1, out
+    assert [ln.rsplit(' (', 1)[0] if not ln.endswith('(did not finish)') else ln for ln in summary] == [
+        'FAIL mcp:conformance (did not finish)' if n == 'mcp:conformance' else f'PASS {n}' for n in K1_ORDER
+    ], summary
+
+
 def main():
     for test in (test_lang, test_lang_panel_ui, test_spdx, test_metrics_guard, test_blueprint, test_links,
                  test_commands, test_triggers,
-                 test_container, test_image_size, test_smoke):
+                 test_container, test_image_size, test_smoke, test_verify_task_lanes, test_verify_task_bash32,
+                 test_verify_task_dead_lane):
         with tempfile.TemporaryDirectory() as root:
             test(root)
     print('gate tests passed')

@@ -23,6 +23,8 @@ pitfalls:
     columns: [valid_from]
   - text: "config_json is the provider's configuration JSON as returned; names are user text (untrusted)."
     columns: [config_json, paywall_name]
+  - text: "The current version has valid_to = 'infinity' (results show infinity); it is never NULL. Filter valid_to = 'infinity' for current rows, or valid_from <= T AND valid_to > T for the state at T."
+    columns: [valid_to]
 restatement_window: one snapshot per pull; a new version closes the previous one (valid_to)
 columns:
   - {name: provider, description: "superwall or adapty."}
@@ -37,7 +39,7 @@ columns:
   - {name: product_ids_json, description: "The products the paywall offers as a JSON list: Superwall store product identifiers, Adapty's own product ids."}
   - {name: config_json, description: "The rest of the configuration as canonical JSON: Superwall campaign, placement, audience (targeting rule), variant (type, percentage) and paywall fields; Adapty state, builder flags, products with offers and remote configs."}
   - {name: valid_from, description: "When MIA first saw this version (UTC, the pulled_at of the first snapshot that showed it)."}
-  - {name: valid_to, description: "When MIA first saw a different version or none (UTC); infinity while current."}
+  - {name: valid_to, description: "When MIA first saw a different version or none (UTC); 'infinity' while current, never NULL."}
   - {name: project_id, description: "The project from the superwall_app or adapty_app binding; NULL when unassigned."}
   - {name: pulled_at, description: "The pulled_at of the snapshot that first showed this version (equals valid_from)."}
   - {name: pull_id, description: "The snapshot pull that first showed this version. If that pull is unchanged (meta.pulls.status = 'unchanged'), its raw rows carry meta.pulls.same_as."}

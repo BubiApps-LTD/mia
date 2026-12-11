@@ -30,8 +30,8 @@ pitfalls:
 - text: 'Both ratings are Google''s own averages, not ratios of MIA rows: never average them again over days, dimensions or apps.
     Use dimension = ''overview'' for the app''s rating; total_average_rating of the newest day is the app''s current store rating.'
   always: true
-- text: daily_average_rating is NULL where Google wrote NA (no rating that day).
-  columns: [daily_average_rating]
+- text: Google writes 0 (newer files) or NA (older files) for a day without ratings; both are NULL here. A star average lies in 1 to 5, so a 0 never is a rating (ADR-0055).
+  columns: [daily_average_rating, total_average_rating]
 - text: 'dimension_value is the file''s breakdown value as Google writes it: the country (ZZ is Google''s unknown country), device, carrier, language, Android OS version or app version code; NULL only for overview files.'
   columns: [dimension, dimension_value]
 - text: Days are UTC days as the bucket files are read (P4.14).
@@ -39,6 +39,8 @@ pitfalls:
 - text: A version with NULL valid_from never was in core.
   columns: [valid_from]
 - text: The rows with valid_to = infinity are exactly core.store_ratings_daily.
+  columns: [valid_to]
+- text: "The current version has valid_to = 'infinity' (results show infinity); it is never NULL. Filter valid_to = 'infinity' for current rows, or valid_from <= T AND valid_to > T for the state at T. valid_to IS NULL selects versions that never won, not current ones."
   columns: [valid_to]
 restatement_window: Google rewrites the current and the previous month's files every day; the newest generation of a file
   replaces all of its lines, even with no line left.
@@ -67,13 +69,13 @@ columns:
   source_field: Daily Average Rating
   additivity: not_additive
   vendor_computed: true
-  description: Google's average of the ratings given that day; NULL where Google wrote NA.
+  description: Google's average of the ratings given that day; NULL on a day without ratings (Google wrote NA or 0).
 - name: total_average_rating
   type: DECIMAL(38,9)
   source_field: Total Average Rating
   additivity: not_additive
   vendor_computed: true
-  description: Google's average of all ratings up to that day.
+  description: Google's average of all ratings up to that day; NULL where Google wrote NA or 0 (no rating yet).
 - name: project_id
   description: The app's project from its store_app binding; NULL when unbound or bound to several projects.
 - name: pulled_at
@@ -84,7 +86,7 @@ columns:
   description: 'When this version became the one core shows (UTC): the pulled_at at which it won its unit; NULL for a version
     that never was in core (a stale out-of-order download or a copy core does not keep).'
 - name: valid_to
-  description: 'When core stopped showing it (UTC): the pulled_at of the next winner; infinity while it is in core; NULL for
+  description: 'When core stopped showing it (UTC): the pulled_at of the next winner; ''infinity'' while it is in core, never NULL; NULL for
     a version that never was in core.'
 - name: retracted_at
   description: 'For a row whose key is no longer in core: since when it has been absent (UTC), never before its own pull;

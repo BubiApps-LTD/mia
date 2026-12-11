@@ -38,6 +38,7 @@ What each connected source can answer for a project: one row per project, connec
 - Rows of one question type from different sources can disagree (GA4 standard mode unavailable, BigQuery bridge available): each row speaks for its own source.
 - connection_status shows whether the connection currently works; a capability of a broken connection still needs the connection fixed before new data arrives.
 - basis configuration rows follow how the connection is set up (for example a RevenueCat export bucket): the status and reason change when the owner changes the connection's credential fields, and the reason says what is missing.
+- basis pull_state rows follow whether the stream that fills the answering table has had a complete pull for this connection's own accounts: until then the row is unavailable and the reason says which stream to check in sync_status; after it the declared status applies, even when the table is truthfully empty.
 
 | Column | Type | Description | Notes |
 |---|---|---|---|
@@ -52,7 +53,7 @@ What each connected source can answer for a project: one row per project, connec
 | `measurement` | VARCHAR | How the source measures it when that matters (e.g. an MMP program); NULL otherwise. |  |
 | `reason` | VARCHAR | Why the status holds and what can fill a gap, in English. |  |
 | `evidence` | VARCHAR | Link to the source's documentation that backs the entry. |  |
-| `basis` | VARCHAR | connection (declared for every connection of the source), plan_detection (holds for the plan detected on this connection) or configuration (follows the connection's saved settings, e.g. whether an export bucket is set; the same answer as the panel and sync_status will_not_sync). |  |
+| `basis` | VARCHAR | connection (declared for every connection of the source), plan_detection (holds for the plan detected on this connection) configuration (follows the connection's saved settings, e.g. whether an export bucket is set; the same answer as the panel and sync_status will_not_sync) or pull_state (unavailable until the stream that fills the answering table has a complete pull for this connection's own accounts; see sync_status). |  |
 | `plan` | VARCHAR | The detected plan the entry depends on; NULL for a connection entry. |  |
 
 ## meta.columns
@@ -84,6 +85,7 @@ Column dictionary of the warehouse, one row per documented column, with the docu
 | `mcp_exposure` | VARCHAR | How MCP serves the column: show, hash (consistent) or hide (S-10). |  |
 | `json_path` | VARCHAR | For a documented key of a raw view's fields_json (column_name fields_json.&lt;key&gt;, source_field the key): the json_extract path to read it with, e.g. $."Daily User Installs". NULL for a real column (P14.19). |  |
 | `value_format` | VARCHAR | For a fields_json key: how the source writes the value as text (e.g. YYYY-MM-DD, MMM d, yyyy, comma thousands separators); data_type is the type it casts to. NULL for a real column. |  |
+| `aliases` | VARCHAR[] | Other names agents write for the column because MIA names the same concept differently in another table (e.g. event_at for occurred_at); never a column of the same table. sql_query names the column first when a query uses one of them, and catalog_list search finds them (P15.17). Empty when none is declared. |  |
 
 ## meta.datasets
 
@@ -200,7 +202,7 @@ Deletions of raw lake data under the user's retention policy and personal data e
 | `retention_id` | VARCHAR | Id of the deletion. |  |
 | `deleted_at` | TIMESTAMP WITH TIME ZONE | When the data was deleted (UTC). |  |
 | `reason` | VARCHAR | Why: retention (the user's retention setting) or erasure (a personal data erasure). |  |
-| `setting` | VARCHAR | The setting or command that applied, e.g. retention.deep_mode_months, mia purge --user-key, or erasure suppression list (an erasure applied again after a restore). |  |
+| `setting` | VARCHAR | The setting or command that applied, e.g. retention.deep_mode_months, mia purge --user-key, erasure suppression list (an erasure applied again after a restore), or identity link reported after an erasure (the rows of an id a later pull linked to an erased person). |  |
 | `months_kept` | INTEGER | The number of months the setting kept; NULL for an erasure. | unit months |
 | `source` | VARCHAR | Source whose data was deleted; NULL for an erasure (every source). |  |
 | `stream` | VARCHAR | Stream whose data was deleted; NULL for an erasure. |  |

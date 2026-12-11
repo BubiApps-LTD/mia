@@ -24,6 +24,7 @@ from mcp.client.streamable_http import streamable_http_client
 from mcp.shared._httpx_utils import create_mcp_http_client
 from mcp.shared.exceptions import MCPError
 
+from mia.mcp.guide import SETUP_GUIDE_URI, SETUP_PROMPTS, SOURCE_GUIDE_URI, TOOLS_GUIDE_URI
 from mia.mcp.resources import CATALOG_URI, CAVEATS_URI, PROJECT_URI, PROMPTS, load_prompt
 from tests.unit import test_mcp_read_tools
 from tests.unit.test_mcp_instructions import REPO, _lint
@@ -64,8 +65,9 @@ async def test_resources_are_listed_in_order(site: dict[str, str]) -> None:
     async with http, client:
         resources = (await client.list_resources()).resources
         templates = (await client.list_resource_templates()).resource_templates
-    assert [str(r.uri) for r in resources] == [CATALOG_URI, CAVEATS_URI]
-    assert [t.uri_template for t in templates] == [PROJECT_URI]
+    # P16.16 adds the guide resources (tests/unit/test_mcp_guide.py)
+    assert [str(r.uri) for r in resources] == [CATALOG_URI, CAVEATS_URI, SETUP_GUIDE_URI, TOOLS_GUIDE_URI]
+    assert [t.uri_template for t in templates] == [SOURCE_GUIDE_URI, PROJECT_URI]
     for item in (*resources, *templates):
         assert item.mime_type == "text/markdown"
         assert item.description
@@ -169,15 +171,16 @@ async def test_six_prompts_are_listed_and_render_a_method(site: dict[str, str]) 
         prompts = (await client.list_prompts()).prompts
         given = await client.get_prompt("adset_triage", {"project": PUZZLE})
         none = await client.get_prompt("growth_review")
-    assert [p.name for p in prompts] == sorted(SIX)
-    for p in prompts:
+    assert [p.name for p in prompts] == sorted([*SIX, *SETUP_PROMPTS])  # P16.16 setup prompts
+    for p in (p for p in prompts if p.name in SIX):
         assert p.title
         assert p.description
         assert [(a.name, a.required) for a in p.arguments or []] == [("project", False)]
     text = given.messages[0].content.text
     assert given.messages[0].role == "user"
     assert text.startswith(f"Project: `{PUZZLE}`.")
-    # P14.23: live_entity_get is not built; actions_propose reads the live state
+    # P9.18: the current state comes from live_entity_get; actions_propose reads it again
+    assert "live_entity_get" in text
     assert "actions_capabilities" in text
     assert "actions_propose" in text
     assert load_prompt("adset_triage") in text

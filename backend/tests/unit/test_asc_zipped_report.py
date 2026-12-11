@@ -24,13 +24,14 @@ import pytest
 from mia.connectors.app_store_connect import SALES_REPORTS, AppStoreConnectConnector
 from mia.connectors.app_store_connect.fake import (
     DOCS_VENDOR,
+    ZIPPED_TYPE_ONLY,
     FakeAppStoreConnectApi,
     docs_credential,
     docs_key,
     docs_sample,
     zipped_report,
 )
-from mia.connectors.app_store_connect.reports import SUBSCRIPTION_EVENT, decode_body
+from mia.connectors.app_store_connect.reports import SUBSCRIPTION_EVENT, decode_body, report_rows
 from mia.connectors.base import BadResponse, make_client
 from mia.lake.writer import LakeWriter
 
@@ -142,3 +143,66 @@ async def test_a_gzip_answer_is_still_decoded_by_the_network_transport() -> None
         gzip.compress(TEXT.encode())
     )
     assert decode_body(await _over_httpx(gzip.compress(TEXT.encode()), {}), "w") == TEXT
+
+
+# --- the Content-Type-only answer through the network transport (P15.04) --------------------------------
+
+PILOT_DAY = date(2026, 6, 9)
+TEXT3 = (
+    "Event Date\tEvent\tCountry\tQuantity\n"
+    "06/09/2026\tSubscribe\tJP\t1\n"
+    "06/09/2026\tCancel\tTR\t1\n"
+    "06/09/2026\tRenew\tDE\t2\n"
+)
+"""A SUBSCRIPTION_EVENT header with three invented lines (no pilot data)."""
+
+
+async def test_a_content_type_only_zip_of_one_gzip_parses_three_rows_through_the_network_transport() -> None:
+    # The 2026-06-09 answer as Apple labels it: ``Content-Type: application/gzip`` only, a ZIP body holding
+    # one ``.txt.gz`` member; the pilot failed it with "not UTF-8 text" on code from before P11.72
+    archive = zipped_report("SUBSCRIPTION_EVENT", "00000000", PILOT_DAY.isoformat(), TEXT3)
+    assert archive[:2] == b"PK"
+    with zipfile.ZipFile(io.BytesIO(archive)) as opened:
+        (member,) = opened.infolist()
+        assert member.filename.endswith(".txt.gz")
+        assert opened.read(member)[:2] == b"\x1f\x8b"
+    body = await _over_httpx(archive, dict(ZIPPED_TYPE_ONLY))
+    assert body == archive
+    text = decode_body(body, "SUBSCRIPTION_EVENT 2026-06-09")
+    rows = report_rows(SUBSCRIPTION_EVENT, text, PILOT_DAY, "SUBSCRIPTION_EVENT 2026-06-09")
+    # line_number is the file line (the header is line 1), so the three data lines are 2..4
+    assert [r["line_number"] for r in rows] == [2, 3, 4]
+    assert {r["source_date"] for r in rows} == {PILOT_DAY}
+    assert [json.loads(r["fields_json"])["Event"] for r in rows] == ["Subscribe", "Cancel", "Renew"]
+    assert [json.loads(r["fields_json"])["Country"] for r in rows] == ["JP", "TR", "DE"]
+
+
+async def test_the_content_type_only_zip_day_is_written_end_to_end(tmp_path: Path) -> None:
+    key = docs_key()
+    team = docs_sample()
+    team.reports[("SUBSCRIPTION_EVENT", PILOT_DAY.isoformat())] = TEXT3
+    api = FakeAppStoreConnectApi(
+        team=team,
+        public_key=key.public_key(),
+        zipped=frozenset({("SUBSCRIPTION_EVENT", PILOT_DAY.isoformat())}),
+        zipped_headers=ZIPPED_TYPE_ONLY,
+    )
+    connector = AppStoreConnectConnector(docs_credential(key), transport=api, now=lambda: NOW)
+    records = await connector.pull_reports_to_lake(
+        make_client(connector.egress_domains, api),
+        LakeWriter(tmp_path),
+        PILOT_DAY,
+        PILOT_DAY,
+        [SUBSCRIPTION_EVENT],
+    )
+    assert [(r.stream, r.status, r.rows) for r in records] == [("subscription_event_daily", "written", 3)]
+    assert [json.loads(f)["Event"] for f in _fields(tmp_path)] == ["Subscribe", "Cancel", "Renew"]
+
+
+async def test_a_zip_with_two_members_is_rejected_through_the_network_transport() -> None:
+    member = gzip.compress(TEXT3.encode())
+    archive = _archive(("a.txt.gz", member), ("b.txt.gz", member))
+    body = await _over_httpx(archive, dict(ZIPPED_TYPE_ONLY))
+    assert body == archive
+    with pytest.raises(BadResponse, match="holds 2 files"):
+        decode_body(body, "SUBSCRIPTION_EVENT 2026-06-09")

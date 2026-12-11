@@ -31,13 +31,14 @@ the direct link into the platform UI, the user applies the change there, and
 :meth:`ApprovalService.verify_manual` reads the live state back: every changed field as expected is
 ``applied`` (actor the panel session), otherwise the step stays open and the read-back is audited.
 :meth:`ApprovalService.dismiss_manual` closes the step as ``cancelled``; an open step expires after 24 hours.
+The send-nothing part of the fallback lives in ``mia.actions.manual`` (P17.25), which MCP reaches too.
 MIA never sends anything for a manual step.
 """
 
 import hashlib
 import hmac
 import secrets
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
@@ -51,6 +52,7 @@ from sqlalchemy.exc import IntegrityError
 from mia.actions import executor, state_machine
 from mia.actions.dispatch import Dispatcher, DispatchRequest
 from mia.actions.guardrails import GuardrailStore, GuardrailViolation, Planned, evaluate, reservation
+from mia.actions.manual import ManualLink, ManualSteps, Outcome, changed_held, compare, reason_detail, short
 from mia.actions.platforms import WRITE_SPECS
 from mia.actions.proposals import STATUS_FIELD, Assignment, LiveRead, assigned
 from mia.actions.spec import ActionRejectedError, Impact, WriteSpecs
@@ -62,24 +64,13 @@ from mia.state.schema import action_approvals, action_dispatches, proposal_actio
 
 KEY_BYTES: Final = 32
 SYSTEM: Final = "system"
-MAX_DETAIL: Final = 500
 
 ApprovalKey = Callable[[], bytes]
 """The installation's approval HMAC key (32 bytes); the app keeps it as a vault record."""
-ManualLink = Callable[[str, str, str, str], Awaitable[str | None]]
-"""(connection_id, source, entity, campaign_id) → the entity's page in the platform UI (P9.10)."""
-MANUAL: Final = "manual_required"
 
 
 class ApprovalError(ValueError):
     """The approval or execution request is refused; nothing changed. The message is safe to show."""
-
-
-@dataclass(frozen=True)
-class Outcome:
-    action_id: str
-    status: str
-    detail: str | None = None
 
 
 @dataclass(frozen=True)
@@ -108,34 +99,10 @@ def sign(
     return hmac.new(key, message.encode(), hashlib.sha256).hexdigest()
 
 
-def compare(expected: Mapping[str, Any], live: Mapping[str, Any]) -> tuple[list[str], list[str]]:
-    """(matching, differing) fields of ``expected`` against the live values (both as plain JSON)."""
-    fields = sorted(expected)
-    now = plain({f: live.get(f) for f in fields})
-    matching = [f for f in fields if now[f] == expected[f]]
-    return matching, [f for f in fields if f not in matching]
-
-
-def changed_held(action: ActionRecord, live: Mapping[str, Any]) -> tuple[list[str], list[str]]:
-    """(changed fields that hold their proposed value, fields of ``after`` that differ from it).
-
-    Only a field whose proposed value differs from its value before can count as applied: an unchanged
-    field kept in ``after`` (a routing or strategy dependency such as the budget resource) holds whether
-    or not anything was applied. It still counts against ``applied`` when its live value moved: the
-    changed values were then read through another resource or strategy (a campaign moved to another
-    budget of the same amount), so the read-back does not confirm them on the entity MIA wrote to."""
-    matching, differing = compare(action.after, live)
-    return [f for f in matching if action.before.get(f) != action.after[f]], differing
-
-
 def _write_lock(conn: SAConnection) -> None:
     """Take the SQLite write lock now (a write statement that changes no row): a deferred transaction
     otherwise reads a snapshot that another writer may change before this one writes."""
     conn.execute(update(action_dispatches).where(false()).values(released_at=action_dispatches.c.released_at))
-
-
-def _short(text: str) -> str:
-    return text if len(text) <= MAX_DETAIL else text[: MAX_DETAIL - 3] + "..."
 
 
 class ApprovalService:
@@ -218,7 +185,7 @@ class ApprovalService:
             ).scalar_one()
             if current != old:
                 return Outcome(action_id, str(current), "the action changed status meanwhile")
-            store.move(conn, action_id, new, actor=SYSTEM, now=now, detail=_short(detail))
+            store.move(conn, action_id, new, actor=SYSTEM, now=now, detail=short(detail))
             if release:
                 self._release(conn, action_id, new, now)
         return Outcome(action_id, new, detail)
@@ -293,7 +260,7 @@ class ApprovalService:
                 "rejected",
                 actor=f"panel:{session_id}",
                 now=self._clock(),
-                detail=_short(reason.strip()) if reason and reason.strip() else "rejected in the panel",
+                detail=short(reason.strip()) if reason and reason.strip() else "rejected in the panel",
             )
         except state_machine.TransitionError:
             raise ApprovalError(
@@ -510,7 +477,7 @@ class ApprovalService:
                         "failed",
                         actor=SYSTEM,
                         now=now,
-                        detail=_short(f"{refusal}; nothing was sent"),
+                        detail=short(f"{refusal}; nothing was sent"),
                     )
                     return Outcome(action.action_id, "failed", refusal)
                 conn.execute(
@@ -605,27 +572,13 @@ class ApprovalService:
 
     # --- manual application fallback (P9.10) ---------------------------------------------------------------
 
-    def _manual(self, action_id: str) -> ActionRecord:
-        store = self._store()
-        store.expire_due(self._clock())
-        action = store.action(action_id)
-        if action is None:
-            raise ApprovalError("unknown action")
-        if action.status != MANUAL:
-            raise ApprovalError(
-                f"the action is {action.status}; only a manual step can be verified or closed"
-            )
-        return action
+    def _steps(self) -> ManualSteps:
+        """The send-nothing manual-step code (``mia.actions.manual``, shared with MCP since P17.25)."""
+        return ManualSteps(self._engine, self._clock, self._ui_link, ApprovalError)
 
     async def manual_link(self, action_id: str) -> str | None:
         """The direct link that opens a ``manual_required`` action's entity in the platform UI, if known."""
-        action = await anyio.to_thread.run_sync(self._store().action, action_id)
-        if action is None or action.status != MANUAL or self._ui_link is None:
-            return None
-        try:
-            return await self._ui_link(action.connection_id, action.source, action.entity, action.campaign_id)
-        except Exception:  # no credential any more or a malformed account: the page shows no link
-            return None
+        return await self._steps().link(action_id)
 
     async def verify_manual(self, action_id: str, *, session_id: str) -> Outcome:
         """Read back a change the user applied in the platform UI; ``applied`` when every field holds.
@@ -633,68 +586,14 @@ class ApprovalService:
         Nothing is sent. A read-back that does not match yet (or fails) keeps the step open and is audited."""
         if not isinstance(session_id, str) or not session_id:
             raise ApprovalError("a verification needs the panel session")
-        action = await anyio.to_thread.run_sync(self._manual, action_id)
-        actor = f"panel:{session_id}"
-        try:
-            live = await self._live_read(action.connection_id, action.source, action.entity)
-        except EntityNotFoundError:
-            note = "not verified: the entity is no longer in the account"
-        except Exception as exc:
-            note = f"not verified: the live read failed ({type(exc).__name__})"
-        else:
-            moved = (
-                action.entity_kind != "campaign"
-                and str(live.fields.get("campaign_id") or "") != action.campaign_id
-            )
-            matching, differing = changed_held(action, live.fields)
-            when = iso(live.read_at)
-            if moved:
-                note = "not verified: the entity moved to another campaign"
-            elif not differing:
-                return await anyio.to_thread.run_sync(
-                    partial(
-                        self._close_manual,
-                        action_id,
-                        "applied",
-                        actor,
-                        f"applied manually in the platform UI; read-back at {when} matches "
-                        "every changed field",
-                    )
-                )
-            elif matching:
-                note = (
-                    f"not verified: read-back at {when} shows {', '.join(matching)} applied, "
-                    f"{', '.join(differing)} not yet"
-                )
-            else:
-                note = f"not verified: read-back at {when} shows no change yet ({', '.join(differing)})"
-        return await anyio.to_thread.run_sync(partial(self._note_manual, action_id, actor, note))
+        return await self._steps().verify(action_id, actor=f"panel:{session_id}", read=self._live_read)
 
     def dismiss_manual(self, action_id: str, *, session_id: str, reason: str | None = None) -> Outcome:
         """Close a manual step the user will not apply (``cancelled``); nothing was or will be sent."""
         if not isinstance(session_id, str) or not session_id:
             raise ApprovalError("closing a manual step needs the panel session")
-        self._manual(action_id)
-        detail = _short(reason.strip()) if reason and reason.strip() else "not applied; closed in the panel"
-        return self._close_manual(action_id, "cancelled", f"panel:{session_id}", detail)
-
-    def _close_manual(self, action_id: str, new: str, actor: str, detail: str) -> Outcome:
-        store = self._store()
-        with self._engine().begin() as conn:
-            current = store.action(action_id, conn)
-            if current is None or current.status != MANUAL:
-                return Outcome(action_id, current.status if current else "unknown", "moved meanwhile")
-            store.move(conn, action_id, new, actor=actor, now=self._clock(), detail=_short(detail))
-        return Outcome(action_id, new, detail)
-
-    def _note_manual(self, action_id: str, actor: str, detail: str) -> Outcome:
-        store = self._store()
-        with self._engine().begin() as conn:
-            current = store.action(action_id, conn)
-            if current is None or current.status != MANUAL:
-                return Outcome(action_id, current.status if current else "unknown", "moved meanwhile")
-            store.note(conn, action_id, actor=actor, now=self._clock(), detail=_short(detail))
-        return Outcome(action_id, MANUAL, detail)
+        detail = reason_detail(reason, "not applied; closed in the panel")
+        return self._steps().dismiss(action_id, actor=f"panel:{session_id}", detail=detail)
 
     # --- reconciliation -----------------------------------------------------------------------------------
 

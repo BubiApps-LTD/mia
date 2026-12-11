@@ -325,6 +325,7 @@ class RepoReader:
                     {
                         "project_id": project_id,
                         "repo": b.repo,
+                        "connection_id": b.connection_id,
                         "role": b.role,
                         "paths": list(b.paths),
                         "default_branch": b.default_branch,

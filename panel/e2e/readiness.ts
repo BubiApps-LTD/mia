@@ -21,6 +21,11 @@ export interface Fake {
    * backend never saw that discovery, so the reads show them where the backend would (bindings, accounts).
    */
   names?: Map<string, string>;
+  /**
+   * P15.06: the sync errors a tested connection's detail shows (open and resolved ones) for the sync errors
+   * capture; `undefined` or `null` leaves them as the readiness or the backend says.
+   */
+  errors?: Json[] | null;
 }
 
 /** The key of a reported name in `Fake.names`. */
@@ -108,6 +113,15 @@ export function mirror(value: unknown, fake: Fake, clock: Date): unknown {
   ) {
     object["streams"] = streamsOf(fake.readiness, streams as Json[], clock);
     object["errors"] = [];
+  }
+  if (
+    fake.errors != null &&
+    connection !== undefined &&
+    typeof connection["connection_id"] === "string" &&
+    fake.tested.has(connection["connection_id"]) &&
+    Array.isArray(object["errors"])
+  ) {
+    object["errors"] = fake.errors;
   }
   nameParts(object, fake);
   const id = object["connection_id"];

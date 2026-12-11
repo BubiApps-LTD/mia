@@ -9,7 +9,8 @@
 -- Every value is Google's cell cast to its type and renamed; MIA computes nothing (U-01). Google's averages,
 -- running totals and conversion rate are vendor_computed. A count cell may carry thousands separators
 -- (removed before the cast); a cell that is not a number (Google writes NA for a day without ratings) is
--- NULL. Each breakdown restates the same app day split differently: never add breakdowns to each other.
+-- NULL. Google's no-value 0 is NULL in exactly three columns (ADR-0055): the two star averages (a day without
+-- ratings) and Total User Installs (a legacy column Google no longer fills); every other 0 is a real 0. Each breakdown restates the same app day split differently: never add breakdowns to each other.
 -- project_id comes from the store_app binding of the package (U-09).
 WITH lines AS (
     SELECT 'installs' AS family, * FROM raw.google_play__stats_installs__current
@@ -91,11 +92,11 @@ stats AS (
         TRY_CAST(replace(update_events, ',', '') AS BIGINT) AS update_events,
         TRY_CAST(replace(uninstall_events, ',', '') AS BIGINT) AS uninstall_events,
         TRY_CAST(replace(active_device_installs, ',', '') AS BIGINT) AS active_device_installs,
-        TRY_CAST(replace(total_user_installs, ',', '') AS BIGINT) AS total_user_installs,
+        nullif(TRY_CAST(replace(total_user_installs, ',', '') AS BIGINT), 0) AS total_user_installs,
         TRY_CAST(replace(daily_crashes, ',', '') AS BIGINT) AS daily_crashes,
         TRY_CAST(replace(daily_anrs, ',', '') AS BIGINT) AS daily_anrs,
-        TRY_CAST(daily_average_rating AS DECIMAL(38, 9)) AS daily_average_rating,
-        TRY_CAST(total_average_rating AS DECIMAL(38, 9)) AS total_average_rating,
+        nullif(TRY_CAST(daily_average_rating AS DECIMAL(38, 9)), 0) AS daily_average_rating,
+        nullif(TRY_CAST(total_average_rating AS DECIMAL(38, 9)), 0) AS total_average_rating,
         TRY_CAST(replace(store_listing_visitors, ',', '') AS BIGINT) AS store_listing_visitors,
         TRY_CAST(replace(store_listing_acquisitions, ',', '') AS BIGINT) AS store_listing_acquisitions,
         store_listing_conversion_rate,

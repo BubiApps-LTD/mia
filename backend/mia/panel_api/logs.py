@@ -97,6 +97,12 @@ class LogBuffer(logging.Handler):
         self._warnings: deque[LogEntry] = deque(maxlen=capacity)
         self._lock_entries = threading.Lock()
         self._seq = 0
+        self._capacity = capacity
+
+    @property
+    def capacity(self) -> int:
+        """How many records each ring keeps; older ones are gone."""
+        return self._capacity
 
     def emit(self, record: logging.LogRecord) -> None:
         try:
@@ -128,6 +134,12 @@ class LogBuffer(logging.Handler):
             return list(itertools.islice((e for e in reversed(warnings) if e.levelno >= min_level), limit))
         merged = heapq.merge(reversed(below), reversed(warnings), key=lambda e: e.seq, reverse=True)
         return list(itertools.islice((e for e in merged if e.levelno >= min_level), limit))
+
+    def clear(self) -> None:
+        """Drop every kept record (an erasure in the running service, P17.30)."""
+        with self._lock_entries:
+            self._below_warning.clear()
+            self._warnings.clear()
 
     def install(self) -> None:
         root = logging.getLogger()

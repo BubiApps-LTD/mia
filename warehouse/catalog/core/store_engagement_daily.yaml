@@ -24,6 +24,8 @@ pitfalls:
     always: true
   - text: Data starts when the ONGOING request starts; the one-time snapshot brings what Apple still keeps (documented from 2024-01-01, not yet measured). Days while Apple had stopped the request for inactivity can be missing.
     always: true
+  - text: "country is ISO 3166-1 alpha-2 in every core and hist table; Apple's own territory code is in territory. Whether live Analytics Reports write two or three letters is unconfirmed; both map to the same alpha-2 country."
+    columns: [country, territory]
   - text: There is no custom product page breakdown (Apple names the page only in the Detailed report, MIA reads the Standard one) and no Product Page Optimization result; page_type 'Product page' covers the default and the custom pages together (SP-16).
     columns: [page_type]
 columns:
@@ -32,7 +34,8 @@ columns:
   - {name: store_app_ref, description: "Apple ID of the app the report belongs to."}
   - {name: source_date, source_field: Date, description: "The report day (Apple's Date column)."}
   - {name: source_tz, description: "Time zone of source_date as MIA reads Apple's Date column (UTC; confirmed by the live check, SP-06)."}
-  - {name: country, source_field: Territory, description: "The territory as Apple reports it."}
+  - {name: country, source_field: Territory, description: "ISO 3166-1 alpha-2 country of the line: Apple's Territory when it is a listed two-letter code, a three-letter code (XKS for Kosovo included) looked up in link.country_codes; NULL for a code the table does not list."}
+  - {name: territory, source_field: Territory, description: "The territory exactly as Apple's report writes it."}
   - {name: event, source_field: Event, description: "The engagement event as Apple names it (Impression, Page view, Tap...)."}
   - {name: page_type, source_field: Page Type, description: "The App Store page type of the event."}
   - {name: source_type, source_field: Source Type, description: "How the user reached the page (App Store search, browse, web referrer...)."}

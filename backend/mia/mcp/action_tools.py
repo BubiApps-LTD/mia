@@ -1,7 +1,26 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """The proposal tools (P9.01, docs/mcp/tools.md): ``actions_capabilities``, ``actions_list``,
-``actions_get`` (``read`` scope, read-only), ``actions_propose`` and ``actions_cancel`` (``propose`` scope).
+``actions_get`` (``read`` scope, read-only), ``actions_propose``, ``actions_cancel``, ``actions_undo_propose``
+and ``action_verify_manual`` (``propose`` scope, P17.26), and ``live_entity_get`` (P9.18, ``read`` scope,
+read-only, open world): the current state of one bound ad entity from the platform's API, kept in
+``hist.live_entity_reads``.
+
+The Guardrails page (P17.24, ``mia.manage.guardrails``): ``guardrails_get`` (``read`` scope, read-only) is the
+panel's ``getWriteSettings`` for one project: the master switch, per platform the action types with their
+enablement and the project's accounts with their daily increase limit, the numeric limits with defaults and
+ranges, the project's budget ceilings and the newest setting changes. ``guardrails_set`` (``admin`` scope) is
+tighten-only (S-05): the master switch off, disabling an action type, a lower limit, ceiling or account limit
+apply at once with the actor ``mcp:<token_id>``; the switch on, enabling, raising, a first or removed ceiling
+change nothing and return the ``human_step_link(step=guardrails)`` page. The switch, the enablement and the
+numeric limits serve every project, so changing them needs an all-projects token; a restricted token changes
+only a ceiling or account limit no other project uses (U-09). Connection and account names, entities and the
+event values are typed by people or reported by the source: escaped and marked untrusted (S-08).
+
+``actions_undo_propose`` records an applied action's stored inverse as a new proposal of the token (the
+panel's ``undoAction``); ``action_verify_manual`` reads a ``manual_required`` step back and marks it
+``applied`` only when every changed field holds (the panel's ``verifyManualAction``, ``mia.actions.manual``).
+Neither sends anything to the ad account.
 
 A proposal has no effect on an ad account: it waits for a per-action approval in the panel (U-02). There is
 deliberately no approve or execute tool, and this module reaches neither ``ApprovalService`` nor the
@@ -14,15 +33,17 @@ non-ASCII and control character escaped, so no value can start a line of its own
 import json
 from collections.abc import Callable
 from functools import partial
-from typing import Annotated, Any, Final
+from typing import Annotated, Any, Final, Literal
 
 import anyio.to_thread
 from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import CallToolResult, TextContent, ToolAnnotations
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
+from mia.actions.guardrails import GuardrailChange, GuardrailError, GuardrailStore
+from mia.actions.manual import MANUAL, MAX_DETAIL
 from mia.actions.proposals import (
     EVIDENCE_ACCESS,
     LIST_DEFAULT,
@@ -35,10 +56,25 @@ from mia.actions.proposals import (
     ProposalService,
     Proposer,
 )
+from mia.manage.guardrails import (
+    EVENTS_SHOWN,
+    ActionToggle,
+    BudgetAmount,
+    CeilingInfo,
+    LimitInfo,
+    SettingEvent,
+    project_connections,
+    shared_connections,
+    tighten,
+    write_settings,
+)
 from mia.mcp.budget import BYTES_PER_TOKEN, CELL_CHARS, DEFAULT_BUDGET
+from mia.mcp.human_tools import LOOPBACK_ORIGIN, STEP_PAGES
 from mia.mcp.read_tools import READ_ONLY, Project, UntrustedFields
 from mia.mcp.reader import PORTFOLIO, Caller, ReadError, ReadService
-from mia.mcp.untrusted import field_mark
+from mia.mcp.untrusted import escape, field_mark
+from mia.state.projects import ProjectSnapshot, ProjectStore
+from mia.state.settings import public_url
 
 PROPOSE_SCOPE: Final = "propose"
 READ_SCOPE: Final = "read"
@@ -47,12 +83,24 @@ WITHHELD: Final = (
     "evidence result withheld: it was read under other table access than this token's; rerun the evidence "
     "sql with sql_query"
 )
-READ_TOOLS: Final = ("actions_capabilities", "actions_list", "actions_get")
+GUARDRAILS_GET: Final = "guardrails_get"
+GUARDRAILS_SET: Final = "guardrails_set"
+READ_TOOLS: Final = ("actions_capabilities", "actions_list", "actions_get", "live_entity_get", GUARDRAILS_GET)
 PROPOSE_HINTS: Final = ToolAnnotations(
     read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=True
 )
 """Records a proposal (not read-only) that changes nothing without an approval (not destructive); it reads
 the live state from the ad platform (open world); each call without an idempotency key records anew."""
+LIVE_HINTS: Final = ToolAnnotations(
+    read_only_hint=True, destructive_hint=False, idempotent_hint=False, open_world_hint=True
+)
+"""Reads the ad platform (open world) and changes nothing there (read-only); each call reads anew and keeps
+the read in ``hist`` (not idempotent)."""
+LIVE_PROVENANCE: Final = (
+    "provenance: live read from the {source} API through connection {connection} at {read_at} (UTC), not "
+    "from the warehouse; kept as read {read_id} in hist.live_entity_reads from the next warehouse run"
+)
+LIVE_UNTRUSTED: Final = ("fields",)
 CANCEL_HINTS: Final = ToolAnnotations(
     read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=False
 )
@@ -66,7 +114,46 @@ UNTRUSTED_FIELDS: Final = (
     "actions[].diff[].before",
     "actions[].warnings",
 )
-ACTIONS_TOOLS: Final = (*READ_TOOLS, "actions_propose", "actions_cancel")
+UNDO_PROPOSE: Final = "actions_undo_propose"
+VERIFY_MANUAL: Final = "action_verify_manual"
+VERIFY_HINTS: Final = ToolAnnotations(
+    read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=True
+)
+"""Reads the ad platform (open world) and sends nothing; it only moves MIA's own record of a manual step to
+``applied`` once the read-back matches, so the same call again changes nothing more (idempotent)."""
+VERIFY_PROVENANCE: Final = (
+    "provenance: a live read of the entity from the {source} API through connection {connection}, compared "
+    "with the action's expected values in state.sqlite; nothing was sent to the platform"
+)
+ACTIONS_TOOLS: Final = (
+    *READ_TOOLS,
+    "actions_propose",
+    "actions_cancel",
+    UNDO_PROPOSE,
+    VERIFY_MANUAL,
+    GUARDRAILS_SET,
+)
+"""Every tool this module registers (``live_entity_get`` and ``guardrails_get`` are read tools)."""
+ADMIN_SCOPE: Final = "admin"
+GUARDRAILS_STEP: Final = "guardrails"
+GUARDRAIL_SET_HINTS: Final = ToolAnnotations(
+    read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=False
+)
+"""Only tightens MIA's own write settings (nothing on an ad account); the same call again changes nothing."""
+GUARDRAILS_PROVENANCE: Final = (
+    "provenance: MIA's write guardrail settings and their change log (write_setting_events) in state.sqlite, "
+    "read now; installation-wide settings plus this project's connections"
+)
+GUARDRAILS_UNTRUSTED: Final = (
+    "platforms[].accounts[].display_name",
+    "platforms[].accounts[].account_id",
+    "platforms[].accounts[].account_name",
+    "ceilings[].entity",
+    "events[].actor",
+    "events[].setting",
+    "events[].value",
+)
+GLOBAL_SETTINGS: Final = frozenset({"master_switch", "enablement", "limit"})
 ACTION_CLIP: Final = ("params", "before", "diff", "inverse", "warnings", "guardrails")
 """The action fields cut to fit the budget (P9.14); identifiers, status and the payload digest never are."""
 CLIP_LEVELS: Final = ((20, 200), (8, 80), (3, 40), (1, 24), (0, 0))
@@ -144,6 +231,18 @@ class ActionDetail(BaseModel):
         description="Approving it needs re-authentication (budget increase, adding countries, starting a "
         "paused campaign).",
     )
+    approve_all_eligible: bool = Field(
+        default=False,
+        description="The panel's approve-all covers it: pending, no re-authentication, all guardrails pass.",
+    )
+    undo_available: bool = Field(
+        default=False, description="Applied with a stored inverse: the panel can propose its undo."
+    )
+    manual_link: str | None = Field(
+        default=None,
+        description="manual_required only (actions_get): the entity's page in the platform UI, where the "
+        "user applies the change; MIA sends nothing for a manual step.",
+    )
     truncated: bool = Field(
         default=False,
         description="params, before, diff, inverse, warnings or guardrails were cut to fit the token budget; "
@@ -184,7 +283,24 @@ class ProposeResult(ProposalDetail):
 
 
 class CancelResult(ProposalDetail):
-    cancelled: list[str] = Field(description="Actions this call cancelled (pending ones only).")
+    cancelled: list[str] = Field(
+        description="Actions this call cancelled: pending ones and closed manual steps (manual_required)."
+    )
+
+
+class UndoResult(ProposalDetail):
+    replayed: bool = Field(description="True when an undo of this action by this token was still pending.")
+    undo_of: str = Field(description="The applied action this proposal undoes.")
+
+
+class VerifyResult(_Out):
+    project_id: str
+    action_id: str
+    status: str = Field(
+        description="applied when the read-back matches every changed field; else still manual_required."
+    )
+    verified: bool = Field(description="True when this read-back marked the step applied.")
+    detail: str | None = Field(description="What the read-back showed, as kept in the audit log.")
 
 
 class GetResult(ProposalDetail):
@@ -209,6 +325,95 @@ class Capabilities(_Out):
     )
     notice: str
     generated_at: str
+
+
+class LiveEntityResult(_Out):
+    read_id: str = Field(description="The read's id in hist.live_entity_reads.")
+    project_id: str
+    source: str
+    connection_id: str
+    entity: str = Field(description="<kind>/<id> as read.")
+    entity_kind: str
+    campaign_id: str = Field(description="The campaign whose project binding was checked.")
+    read_at: str = Field(description="When the platform answered (UTC).")
+    fields: dict[str, Any] = Field(
+        description="The entity's current values as the platform returned them (source text): status, "
+        "budget, bid and targeting fields the write actions use."
+    )
+
+
+class GuardrailAccount(BaseModel):
+    connection_id: str
+    display_name: str = Field(description="The connection's name (typed by people).")
+    daily_budget_increase_limit: BudgetAmount | None = Field(
+        description="The account's daily budget increase limit; null: no budget increase can be proposed."
+    )
+    account_id: str | None = Field(description="The ad account this connection reads, if known.")
+    account_name: str | None = Field(description="The account name the source reported.")
+
+
+class GuardrailPlatform(BaseModel):
+    platform: str
+    constraints: list[str] = Field(description="Fixed platform rules (code, not settings).")
+    actions: list[ActionToggle] = Field(description="Action types with entity kinds, support and enablement.")
+    accounts: list[GuardrailAccount] = Field(description="This project's connections of the platform.")
+
+
+class GuardrailsGetResult(_Out):
+    project_id: str
+    master_switch: bool = Field(description="Every ad-account write on or off (off by default).")
+    platforms: list[GuardrailPlatform]
+    limits: list[LimitInfo] = Field(description="Numeric limits: value, default, allowed range, percent.")
+    ceilings: list[CeilingInfo] = Field(
+        description="Absolute daily budget ceilings of this project's entities (none: no budget increase)."
+    )
+    events: list[SettingEvent] = Field(description="The newest setting changes first.")
+    reauthentication: str
+    notice: str
+    guardrails_page: str = Field(description="The panel page where the human loosens a setting.")
+
+
+class GuardrailChangeArg(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    setting: Literal["master_switch", "enablement", "limit", "budget_ceiling", "account_limit"] = Field(
+        description="Which setting: the master switch, one action type's enablement on one platform, one "
+        "numeric limit, one entity's daily budget ceiling or one account's daily increase limit."
+    )
+    on: bool | None = Field(
+        default=None, description="master_switch: on or off; enablement: enabled or disabled."
+    )
+    platform: str | None = Field(default=None, max_length=40, description="enablement: the platform.")
+    action_type: str | None = Field(default=None, max_length=40, description="enablement: the action type.")
+    name: str | None = Field(default=None, max_length=60, description="limit: the limit's name.")
+    value: int | None = Field(default=None, description="limit: the new whole-number value.")
+    connection_id: str | None = Field(
+        default=None, max_length=200, description="budget_ceiling, account_limit: the connection."
+    )
+    entity: str | None = Field(
+        default=None, max_length=300, description="budget_ceiling: <kind>/<id>, e.g. campaign/123."
+    )
+    amount: str | None = Field(
+        default=None,
+        max_length=40,
+        description="budget_ceiling, account_limit: a decimal string such as '120.00'; null asks to remove.",
+    )
+    currency: str | None = Field(default=None, max_length=3, description="ISO 4217 code such as USD.")
+
+
+class GuardrailHumanStep(BaseModel):
+    step: str = Field(description="The human_step_link step: guardrails.")
+    url: str = Field(description="The panel page to give the human.")
+    panel_page: str
+
+
+class GuardrailsSetResult(GuardrailsGetResult):
+    outcome: Literal["applied", "unchanged", "human"] = Field(
+        description="applied: the stricter value is in place; unchanged: it already was; human: nothing "
+        "changed, only the human loosens a setting, on the human_step page."
+    )
+    reason: str
+    human_step: GuardrailHumanStep | None = Field(description="Set when outcome is human.")
 
 
 class ActionArg(BaseModel):
@@ -359,8 +564,7 @@ class ActionToolService:
 
     @staticmethod
     def _proposer(caller: Caller, scope: str) -> Proposer:
-        if scope not in caller.scopes:
-            raise ReadError(f"this token has no {scope} scope")
+        caller.require(scope)
         return Proposer(caller.token_id, caller.projects)
 
     @staticmethod
@@ -446,15 +650,50 @@ class ActionToolService:
         return _fit(self._head(caller, data))
 
     def cancel(
-        self, caller: Caller, project: str, proposal_id: str, action_ids: list[str] | None
+        self,
+        caller: Caller,
+        project: str,
+        proposal_id: str,
+        action_ids: list[str] | None,
+        reason: str | None = None,
     ) -> dict[str, Any]:
         proposer = self._proposer(caller, PROPOSE_SCOPE)
-        data = self._proposals.cancel(proposer, self._one(project), proposal_id, action_ids)
+        data = self._proposals.cancel(proposer, self._one(project), proposal_id, action_ids, reason)
         return _fit(self._head(caller, data))
 
-    def get(self, caller: Caller, project: str, proposal_id: str) -> dict[str, Any]:
+    async def undo(self, caller: Caller, project: str, action_id: str) -> dict[str, Any]:
+        """The panel's ``undoAction`` (P17.26): a new proposal from the stored inverse, by this token."""
+        proposer = self._proposer(caller, PROPOSE_SCOPE)
+        data = await self._proposals.propose_undo(
+            proposer, self._one(project), action_id, requested="by the agent"
+        )
+        data = {**data, "undo_of": action_id}
+        return _fit(await anyio.to_thread.run_sync(self._head, caller, data))
+
+    async def verify_manual(self, caller: Caller, project: str, action_id: str) -> dict[str, Any]:
+        """The panel's ``verifyManualAction`` (P17.26): read back a manual step; nothing is sent."""
+        proposer = self._proposer(caller, PROPOSE_SCOPE)
+        project = self._one(project)
+        outcome = await self._proposals.verify_manual(proposer, project, action_id)
+        action = await anyio.to_thread.run_sync(self._proposals.action, proposer, project, action_id)
+        return {
+            "provenance": VERIFY_PROVENANCE.format(source=action.source, connection=action.connection_id),
+            "untrusted": field_mark([]),
+            "project_id": project,
+            "action_id": action_id,
+            "status": outcome.status,
+            "verified": outcome.status == "applied",
+            "detail": outcome.detail,
+        }
+
+    async def get(self, caller: Caller, project: str, proposal_id: str) -> dict[str, Any]:
+        """The panel's proposal review (``getProposalReview``, P17.25) with each manual step's link."""
         proposer = self._proposer(caller, READ_SCOPE)
-        return _fit(self._head(caller, self._proposals.get(proposer, self._one(project), proposal_id)))
+        data = await anyio.to_thread.run_sync(self._proposals.get, proposer, self._one(project), proposal_id)
+        for action in data["actions"]:
+            manual = action["status"] == MANUAL
+            action["manual_link"] = await self._proposals.manual_link(action["action_id"]) if manual else None
+        return _fit(await anyio.to_thread.run_sync(self._head, caller, data))
 
     def list_actions(
         self, caller: Caller, project: str, statuses: list[str] | None, limit: int | None
@@ -471,17 +710,199 @@ class ActionToolService:
         )
         return {"provenance": PROVENANCE, "untrusted": field_mark([]), "scope": project, **data}
 
+    async def live(
+        self, caller: Caller, project: str, source: str, entity: str, connection_id: str | None
+    ) -> dict[str, Any]:
+        proposer = self._proposer(caller, READ_SCOPE)
+        data = await self._proposals.live_entity(proposer, self._one(project), source, entity, connection_id)
+        provenance = LIVE_PROVENANCE.format(
+            source=source, connection=data["connection_id"], read_at=data["read_at"], read_id=data["read_id"]
+        )
+        return {"provenance": provenance, "untrusted": field_mark(list(LIVE_UNTRUSTED)), **data}
+
     def capabilities(self, caller: Caller, project: str) -> dict[str, Any]:
         proposer = self._proposer(caller, READ_SCOPE)
         data = self._proposals.capabilities(proposer, self._one(project))
         return {"provenance": PROVENANCE, "untrusted": field_mark([]), **data}
 
+    # --- guardrails (P17.24) ------------------------------------------------------------------------------
+
+    def _guardrail_project(self, caller: Caller, scope: str, tool: str, project: str) -> ProjectSnapshot:
+        caller.require(scope, tool=tool)
+        project = self._one(project)
+        snapshot = ProjectStore(self._guardrail_store().engine).snapshot()
+        if not caller.may_read(project) or snapshot.project(project) is None:
+            raise ReadError(
+                "unknown project; use project_resolve or projects_list"
+            )  # U-09: never "not yours"
+        return snapshot
+
+    def _guardrail_store(self) -> GuardrailStore:
+        try:
+            return self._proposals.guardrails()
+        except ProposalError as exc:
+            raise ReadError(str(exc)) from exc
+
+    @staticmethod
+    def _bound_campaign(snapshot: ProjectSnapshot, project: str, connection: str, entity: str) -> bool:
+        kind, _, campaign = entity.partition("/")
+        return kind == "campaign" and any(
+            b.project_id == project
+            and b.connection_id == connection
+            and b.selector_type == "campaign"
+            and b.selector_value == campaign
+            for b in snapshot.bindings
+        )
+
+    def _visible(self, caller: Caller, snapshot: ProjectSnapshot, project: str) -> Callable[[str, str], bool]:
+        """Whether a (connection, entity) budget setting is this project's to see (U-09): the connection is
+        the project's, and on a connection another project uses too a restricted token sees only the ceilings
+        of the project's own campaigns (an account limit has entity '')."""
+        mine = project_connections(snapshot, project)
+        shared = shared_connections(snapshot, project)
+
+        def visible(connection: str, entity: str) -> bool:
+            if connection not in mine:
+                return False
+            if caller.projects is None or connection not in shared:
+                return True
+            return bool(entity) and self._bound_campaign(snapshot, project, connection, entity)
+
+        return visible
+
+    def _view(self, caller: Caller, snapshot: ProjectSnapshot, project: str) -> dict[str, Any]:
+        store = self._guardrail_store()
+        full = write_settings(self._proposals, self._reader.query_worker())
+        visible = self._visible(caller, snapshot, project)
+        mine = project_connections(snapshot, project)
+        platforms = [
+            GuardrailPlatform(
+                platform=p.platform,
+                constraints=p.constraints,
+                actions=p.actions,
+                accounts=[
+                    GuardrailAccount(
+                        connection_id=a.connection_id,
+                        display_name=escape(a.display_name),
+                        daily_budget_increase_limit=(
+                            a.daily_budget_increase_limit if visible(a.connection_id, "") else None
+                        ),
+                        account_id=None if a.account_id is None else escape(a.account_id),
+                        account_name=None if a.account_name is None else escape(a.account_name),
+                    )
+                    for a in p.accounts
+                    if a.connection_id in mine
+                ],
+            )
+            for p in full.platforms
+        ]
+        events = []
+        for e in reversed(store.events()):
+            setting = str(e["setting"])
+            scope, _, rest = setting.partition("_budget_limit:")
+            if rest and scope in ("entity", "account"):
+                connection, _, entity = rest.partition(":")
+                if not visible(connection, entity if scope == "entity" else ""):
+                    continue
+            events.append(
+                SettingEvent(
+                    at=e["at"],
+                    actor=escape(str(e["actor"])),
+                    setting=escape(setting),
+                    value=escape(json.dumps(e["value"], sort_keys=True)),
+                )
+            )
+            if len(events) == EVENTS_SHOWN:
+                break
+        page = STEP_PAGES[GUARDRAILS_STEP][0]
+        origin = (public_url(store.engine) or LOOPBACK_ORIGIN).rstrip("/")
+        result = GuardrailsGetResult(
+            provenance=GUARDRAILS_PROVENANCE,
+            untrusted=UntrustedFields(fields=list(GUARDRAILS_UNTRUSTED)),
+            project_id=project,
+            master_switch=full.master_switch,
+            platforms=platforms,
+            limits=full.limits,
+            ceilings=[
+                c.model_copy(update={"entity": escape(c.entity)})
+                for c in full.ceilings
+                if visible(c.connection_id, c.entity)
+            ],
+            events=events,
+            reauthentication=full.reauthentication,
+            notice=full.notice,
+            guardrails_page=f"{origin}{page}",
+        )
+        return result.model_dump(mode="json")
+
+    def guardrails_get(self, caller: Caller, project: str) -> dict[str, Any]:
+        """The panel's Guardrails page (``getWriteSettings``) for ``project``."""
+        snapshot = self._guardrail_project(caller, READ_SCOPE, GUARDRAILS_GET, project)
+        return self._view(caller, snapshot, project)
+
+    def guardrails_set(self, caller: Caller, project: str, change: GuardrailChangeArg) -> dict[str, Any]:
+        """Tighten-only ``setWriteMasterSwitch``/``setWriteEnablement``/``setWriteLimit``/
+        ``setBudgetCeiling``/``setAccountIncreaseLimit`` (S-05)."""
+        snapshot = self._guardrail_project(caller, ADMIN_SCOPE, GUARDRAILS_SET, project)
+        if change.setting in GLOBAL_SETTINGS:
+            if caller.projects is not None:
+                raise ReadError(
+                    f"{GUARDRAILS_SET} needs an all-projects token for {change.setting}: it serves every "
+                    "project"
+                )
+        else:
+            connection = change.connection_id or ""
+            entity = (change.entity or "").strip() if change.setting == "budget_ceiling" else ""
+            if connection not in project_connections(snapshot, project):
+                raise ReadError(f"connection {escape(connection[:64])!r} not found in this project")
+            if not self._visible(caller, snapshot, project)(connection, entity):
+                raise ReadError(
+                    f"{GUARDRAILS_SET} needs an all-projects token for this {change.setting}: the connection "
+                    "serves other projects too"
+                )
+        try:
+            done = tighten(
+                self._guardrail_store(),
+                GuardrailChange(
+                    setting=change.setting,
+                    on=change.on,
+                    platform=change.platform,
+                    action_type=change.action_type,
+                    name=change.name,
+                    value=change.value,
+                    connection_id=change.connection_id,
+                    entity=None if change.entity is None else change.entity.strip(),
+                    amount=change.amount,
+                    currency=change.currency,
+                ),
+                actor=f"mcp:{caller.token_id}",
+            )
+        except GuardrailError as exc:
+            raise ReadError(escape(str(exc))) from None
+        view = self._view(caller, snapshot, project)
+        step = None
+        if done.outcome == "human":
+            page = STEP_PAGES[GUARDRAILS_STEP][0]
+            step = GuardrailHumanStep(step=GUARDRAILS_STEP, url=view["guardrails_page"], panel_page=page)
+        provenance = (
+            f"{GUARDRAILS_PROVENANCE}; only a change that makes writes stricter was applied"
+            if done.outcome == "applied"
+            else f"{GUARDRAILS_PROVENANCE}; nothing was changed"
+        )
+        return GuardrailsSetResult(
+            **{**view, "provenance": provenance},
+            outcome=done.outcome,  # type: ignore[arg-type]
+            reason=done.reason,
+            human_step=step,
+        ).model_dump(mode="json")
+
 
 ProposalId = Annotated[str, Field(description="A proposal ID from actions_propose or actions_list.")]
+ActionId = Annotated[str, Field(max_length=200, description="An action ID from actions_get.")]
 
 
 def register_action_tools(server: MCPServer, service: ActionToolService) -> None:
-    """Register the five proposal tools on ``server``."""
+    """Register the five proposal tools, ``live_entity_get``, ``guardrails_get`` and ``guardrails_set``."""
 
     def caller() -> Caller:
         try:
@@ -537,14 +958,51 @@ def register_action_tools(server: MCPServer, service: ActionToolService) -> None
         name="actions_get",
         title="Proposal",
         description=(
-            "One proposal: per action the before/after diff from the live read, params, inverse, warnings "
-            "and status; the rationale, evidence snapshots and the audit log."
+            "One proposal as the panel review shows it: per action the before/after diff from the live "
+            "read, params, inverse, warnings, status, guardrail results, whether approving needs "
+            "re-authentication or fits approve-all, whether undo is available and, for a manual step, the "
+            "platform UI link; the rationale, evidence snapshots and the audit log."
         ),
         annotations=READ_ONLY,
         structured_output=True,
     )
     async def actions_get(project: Project, proposal_id: ProposalId) -> Annotated[CallToolResult, GetResult]:
-        return await sync(service.get, project, proposal_id)
+        who = caller()
+        try:
+            data = await service.get(who, project, proposal_id)
+        except (ReadError, ProposalError) as exc:
+            raise ToolError(str(exc)) from exc
+        return _result(data)
+
+    @server.tool(
+        name="live_entity_get",
+        title="Live entity state",
+        description=(
+            "The current state of one campaign, ad set / ad group, ad or keyword of the project, read "
+            "now from the ad platform's API (not the warehouse): status, budget, bid and targeting "
+            "fields. MIA checks that the entity's campaign belongs to the project. Read-only; the read "
+            "is kept in hist.live_entity_reads."
+        ),
+        annotations=LIVE_HINTS,
+        structured_output=True,
+    )
+    async def live_entity_get(
+        project: Project,
+        source: Annotated[str, Field(description="google_ads, meta_ads, apple_ads or tiktok_ads.")],
+        entity: Annotated[
+            str, Field(description="<kind>/<id>, e.g. campaign/123, adset/456, ad_group/7, keyword/789.")
+        ],
+        connection_id: Annotated[
+            str | None,
+            Field(default=None, description="Needed only when the project has several connections of it."),
+        ] = None,
+    ) -> Annotated[CallToolResult, LiveEntityResult]:
+        who = caller()
+        try:
+            data = await service.live(who, project, source, entity, connection_id)
+        except (ReadError, ProposalError) as exc:
+            raise ToolError(str(exc)) from exc
+        return _result(data)
 
     @server.tool(
         name="actions_propose",
@@ -584,7 +1042,11 @@ def register_action_tools(server: MCPServer, service: ActionToolService) -> None
     @server.tool(
         name="actions_cancel",
         title="Cancel a proposal",
-        description="Cancel the pending actions of a proposal (all, or the given action_ids).",
+        description=(
+            "Cancel the pending actions of a proposal and close its manual steps (manual_required: the "
+            "user will not apply them in the platform UI), all or the given action_ids, with an optional "
+            "reason kept in the audit log. Nothing is sent to the ad platform."
+        ),
         annotations=CANCEL_HINTS,
         structured_output=True,
     )
@@ -592,7 +1054,90 @@ def register_action_tools(server: MCPServer, service: ActionToolService) -> None
         project: Project,
         proposal_id: ProposalId,
         action_ids: Annotated[
-            list[str] | None, Field(default=None, description="Only these actions (default: all pending).")
+            list[str] | None,
+            Field(default=None, description="Only these actions (default: all pending and manual steps)."),
+        ] = None,
+        reason: Annotated[
+            str | None,
+            Field(default=None, max_length=MAX_DETAIL, description="Why, kept in the action audit log."),
         ] = None,
     ) -> Annotated[CallToolResult, CancelResult]:
-        return await sync(service.cancel, project, proposal_id, action_ids)
+        return await sync(service.cancel, project, proposal_id, action_ids, reason)
+
+    @server.tool(
+        name=UNDO_PROPOSE,
+        title="Propose an undo",
+        description=(
+            "Propose the undo of an applied action: its stored inverse (back to the values read before it) "
+            "becomes a new proposal, which the user approves action by action in the MIA panel like any "
+            "other. Nothing changes on the ad account without that approval. Repeating the call returns "
+            "the still-pending undo."
+        ),
+        annotations=PROPOSE_HINTS,
+        structured_output=True,
+    )
+    async def actions_undo_propose(
+        project: Project, action_id: ActionId
+    ) -> Annotated[CallToolResult, UndoResult]:
+        who = caller()
+        try:
+            data = await service.undo(who, project, action_id)
+        except (ReadError, ProposalError) as exc:
+            raise ToolError(str(exc)) from exc
+        return _result(data)
+
+    @server.tool(
+        name=VERIFY_MANUAL,
+        title="Verify a manual step",
+        description=(
+            "Read back a manual step (manual_required: the user applies the change in the platform UI) "
+            "from the ad platform's API: it becomes applied only when every changed field holds, else it "
+            "stays open and the read-back is kept in the audit log. Nothing is sent to the ad account. "
+            "A repeat on a step it already applied returns that result again."
+        ),
+        annotations=VERIFY_HINTS,
+        structured_output=True,
+    )
+    async def action_verify_manual(
+        project: Project, action_id: ActionId
+    ) -> Annotated[CallToolResult, VerifyResult]:
+        who = caller()
+        try:
+            data = await service.verify_manual(who, project, action_id)
+        except (ReadError, ProposalError) as exc:
+            raise ToolError(str(exc)) from exc
+        return _result(data)
+
+    @server.tool(
+        name=GUARDRAILS_GET,
+        title="Write guardrails",
+        description=(
+            "The write guardrails as the panel shows them, for the project: the master switch, per ad "
+            "platform the action types with their enablement and the project's accounts with their daily "
+            "budget increase limit, the numeric limits with defaults and ranges, the budget ceilings and "
+            "the newest setting changes. Read-only."
+        ),
+        annotations=READ_ONLY,
+        structured_output=True,
+    )
+    async def guardrails_get(project: Project) -> Annotated[CallToolResult, GuardrailsGetResult]:
+        return await sync(service.guardrails_get, project)
+
+    @server.tool(
+        name=GUARDRAILS_SET,
+        title="Tighten a write guardrail",
+        description=(
+            "Make one write guardrail stricter: turn the master switch off, disable an action type, or "
+            "lower a numeric limit, a budget ceiling or an account increase limit; these apply at once. "
+            "Turning the switch on, enabling, raising or removing a limit changes nothing and returns the "
+            "Guardrails page for the human. Needs the admin scope; the switch, enablement and numeric "
+            "limits serve every project and need an all-projects token."
+        ),
+        annotations=GUARDRAIL_SET_HINTS,
+        structured_output=True,
+    )
+    async def guardrails_set(
+        project: Project,
+        change: Annotated[GuardrailChangeArg, Field(description="The one setting to change and its value.")],
+    ) -> Annotated[CallToolResult, GuardrailsSetResult]:
+        return await sync(service.guardrails_set, project, change)

@@ -1,12 +1,12 @@
 # Verification layers
 
-> Last updated: 2026-11-05 — P13.01 · Source: blueprint §19.1 ([frozen copy](../blueprint/mia-blueprint-v1.md)) · Decision: [ADR-0024](../architecture/adr/0024-blueprint-system-setup.md)
+> Last updated: 2026-12-11 — P17 review (K1 lanes); 2026-12-09 — P16.20 · Source: blueprint §19.1 ([frozen copy](../blueprint/mia-blueprint-v1.md)) · Decision: [ADR-0024](../architecture/adr/0024-blueprint-system-setup.md)
 
 Every task closes with a real test; expensive checks run once per phase. Code leaves the machine only after the full set and a real run are green.
 
 | Layer | When | What | Who | Then |
 |---|---|---|---|---|
-| **K1 — task** | End of every task | Narrow tests of the touched unit (unit, contract, golden), lint of changed files, `docs:check` when docs changed, the area gate on a critical path: `gate verify:task [pytest targets]` | Implementing agent | Checkbox + RUNLOG row + local commit |
+| **K1 — task** | End of every task | Narrow tests of the touched unit (unit, contract, golden), lint of changed files, `docs:check` when docs changed, the area gate on a critical path: `gate verify:task [pytest targets]`; independent steps run in parallel lanes (`VERIFY_JOBS`), `perf:bench` is left to K2 ([commands](commands.md)) | Implementing agent | Checkbox + RUNLOG row + local commit |
 | **K2 — phase end** | Once, when the phase's tasks are done | `gate verify:batch` (all lint/type/test, every gate) + `gate verify:smoke` | Test agent (does not fix code) | Review → bounded fix loop → decision layer |
 | **K3 — CI** | Only by manual dispatch | The same set on the self-hosted runner ([ci](ci.md)) | Whoever wants a clean-environment run | Never a merge gate |
 | **K4 — human** | When the owner is available | Pilot acceptance (P11), panel usability, real clients and real accounts | Product owner | Manual verification queue in `TODO.md` |
@@ -28,6 +28,15 @@ A deterministic script (`infra/smoke/run.sh`, built in P0.06): start the contain
 Harness (P0.06): `run.sh` uses one compose project per worktree (`mia-smoke-<hash of the worktree path>`), `deploy/compose.yaml` plus the overlay `infra/smoke/compose.smoke.yaml` (ephemeral `127.0.0.1` port, fast first health probe, `t3.project=mia` label; S-07 settings unchanged), the local image `mia:dev` (`MIA_IMAGE` overrides) and a throwaway master key in a temp folder. A trap runs `docker compose down -v --remove-orphans` on every exit path. Steps today: `up --build --wait` (container health) → `GET /healthz` on the published port → `infra/smoke/runtime_check.py` inside the container (uid 10001, read-only `/` and `/app` mount, writable `/data` and `/tmp`, secret mounted, `NoNewPrivs`, no effective capabilities). Exit `0` PASS, `1` FAIL (with the last 60 container log lines), `3` NOT RUN when no Docker daemon is reachable. `gates:test` drives the script with a fake `docker` CLI.
 
 If K2 is red: find the breaking task with `git log --oneline <phase-start>..HEAD` or `git bisect run`; fix in a separate commit with a RUNLOG row. No merge while K2 is red.
+
+## Scenario layer: MCP-only scenarios
+Since P16.20 a scenario can drive MIA the way a real agent and its human do: only through `/mcp`, with a scripted browser for the pages a tool sends the human to. The harness is `backend/tests/scenarios/_mcp_agent.py`:
+
+- `McpAgent(client, token)` calls tools with JSON-RPC (protocol 2026-07-28) over the `TestClient` of `create_app`. It declares `elicitation.url` and `elicitation.form` (`url_mode`/`form_mode` switch them off). On an `InputRequiredResult` it gives each request to its `HumanBrowser` and retries with the returned `requestState`.
+- `HumanBrowser(client, script, password=...)` has its own cookie jar on MIA's origin. It follows a page link `/<page>/<link>` the way the panel SPA does: shell, then `GET /api/<page>/<link>` (signing in to the panel on a 401), then one `POST` with the session's CSRF token. `script` is keyed by the request key (the link purpose, or `confirm` for a form).
+- `Recorder` wraps the test app and records request paths by client, so a scenario asserts that the agent made no `/api/*` call and held no panel session.
+
+The harness's own test is `backend/tests/scenarios/test_mcp_agent_harness.py`. Without URL mode a tool names its panel page and gives no link; P16.10 (waits for M32) turns that into a printed link that the harness follows.
 
 ## Gates
 The gate list, what each one enforces, and the scenario registry: [gates.md](gates.md). Rule: every gate is proven **once** when it is created or its logic changes, by a deliberate violation that turns it red (recorded in RUNLOG). A command that "does not fail" is not proof that it checks anything.

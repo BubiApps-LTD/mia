@@ -1,0 +1,247 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+"""Scenario harness: an MCP agent and a scripted test browser that drive MIA as an agent and a human would.
+
+Scenario tests built on it (P16.20, docs/development/verification.md "MCP-only scenarios") reach MIA only
+through ``/mcp``. When a tool asks the human (P16.09: an ``InputRequiredResult`` with a URL or form request),
+the agent hands each request to a ``HumanBrowser``, which opens MIA's single-use page in its own cookie jar,
+signs in to the panel when asked, fills the form from its script and submits, as a person would. The agent
+then retries with the returned ``requestState``.
+
+- ``Recorder`` is the ASGI middleware of the test app: it records each request's path by client (the
+  ``x-harness-client`` header), so a scenario can assert that the agent never called ``/api/*``.
+- ``McpAgent(client, token)`` speaks JSON-RPC ``tools/call`` (2026-07-28) to ``/mcp`` through the
+  ``TestClient`` of ``create_app``. It declares ``elicitation.url`` and ``elicitation.form`` by default
+  (``url_mode``/``form_mode`` switch them).
+- ``HumanBrowser(client, script, password=...)`` follows a page link ``/<page>/<link>`` the way the panel
+  SPA does: the shell ``GET /<page>/<link>``, then the form ``GET /api/<page>/<link>`` (signing in on a 401)
+  and the submit ``POST /api/<page>/<link>`` with the session's CSRF token. ``script`` is keyed by the
+  request key (the link purpose, or ``confirm`` for a form request).
+- An ``oauth`` link (P17.08) is a provider sign-in: ``start_sign_in`` opens the page, enters the OAuth client
+  from the script and starts the sign-in (``POST /api/connect/<link>/oauth/start``), returning the provider's
+  consent URL; ``finish_sign_in`` is the provider's redirect back to ``/oauth/callback``, whose page hands
+  ``state`` and ``code`` to ``POST /api/oauth/complete``. A test may re-create the app in between.
+"""
+
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from typing import Any, Final
+from urllib.parse import parse_qs, urlsplit
+
+from fastapi.testclient import TestClient
+from starlette.types import ASGIApp, Receive, Scope, Send
+
+from mia.panel_api.security import CSRF_HEADER
+
+__all__ = ["AGENT", "BROWSER", "CLIENT_HEADER", "HumanBrowser", "McpAgent", "PageScript", "Recorder"]
+
+CLIENT_HEADER: Final = "x-harness-client"
+AGENT: Final = "agent"
+BROWSER: Final = "browser"
+PROTOCOL: Final = "2026-07-28"
+MAX_ROUNDS: Final = 4
+
+
+class Recorder:
+    """ASGI middleware: ``calls[client]`` lists every HTTP path that client requested, in order."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+        self.calls: dict[str, list[str]] = {}
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http":
+            headers = dict(scope.get("headers") or [])
+            who = headers.get(CLIENT_HEADER.encode(), b"unknown").decode()
+            self.calls.setdefault(who, []).append(str(scope["path"]))
+        await self.app(scope, receive, send)
+
+    def api_calls(self, who: str) -> list[str]:
+        return [p for p in self.calls.get(who, []) if p == "/api" or p.startswith("/api/")]
+
+
+@dataclass(frozen=True)
+class PageScript:
+    """What the human does on one kind of page: the form values to submit (or the form answer to give)."""
+
+    values: Mapping[str, Any]
+    action: str = "accept"
+
+
+@dataclass
+class HumanBrowser:
+    """A person with a browser: its own cookie jar on MIA's origin, the panel password and a script."""
+
+    client: TestClient
+    script: Mapping[str, PageScript]
+    password: str
+    totp: Callable[[], str] | None = None
+    opened: list[str] = field(default_factory=list)
+    submitted: list[tuple[str, int]] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        origin = str(self.client.base_url).rstrip("/")
+        # its own TestClient (its own cookie jar) in the app's lifespan portal, without a second lifespan
+        self._http = TestClient(
+            self.client.app,
+            base_url=origin,
+            headers={CLIENT_HEADER: BROWSER, "Origin": origin},
+            follow_redirects=False,
+        )
+        self._http.portal = self.client.portal
+        self.origin = origin
+
+    def _sign_in(self) -> None:
+        body: dict[str, str] = {"password": self.password}
+        if self.totp is not None:
+            body["code"] = self.totp()
+        reply = self._http.post("/api/auth/login", json=body)
+        assert reply.status_code == 200, reply.text
+
+    def open_url(self, key: str, url: str) -> None:
+        """Open a URL request's page, sign in when asked, fill it from the script and submit it once."""
+        parts = urlsplit(url)
+        assert f"{parts.scheme}://{parts.netloc}" == self.origin, f"not MIA's origin: {url}"
+        page = self.script[key]
+        self.opened.append(url)
+        shell = self._http.get(parts.path)
+        assert shell.status_code == 200, shell.text
+        api = "/api" + parts.path
+        form = self._http.get(api)
+        if form.status_code == 401:
+            self._sign_in()
+            form = self._http.get(api)
+        assert form.status_code == 200, form.text
+        status = self._http.get("/api/auth/status").json()
+        reply = self._http.post(
+            api, json={"values": dict(page.values)}, headers={CSRF_HEADER: status["csrf_token"]}
+        )
+        self.submitted.append((api, reply.status_code))
+        assert reply.status_code == 200, reply.text
+
+    def _form(self, url: str) -> str:
+        """Open a page link's shell and its form (signing in when asked); the page's API path."""
+        parts = urlsplit(url)
+        assert f"{parts.scheme}://{parts.netloc}" == self.origin, f"not MIA's origin: {url}"
+        self.opened.append(url)
+        shell = self._http.get(parts.path)
+        assert shell.status_code == 200, shell.text
+        api = "/api" + parts.path
+        form = self._http.get(api)
+        if form.status_code == 401:
+            self._sign_in()
+            form = self._http.get(api)
+        assert form.status_code == 200, form.text
+        return api
+
+    def _csrf(self) -> str:
+        return str(self._http.get("/api/auth/status").json()["csrf_token"])
+
+    def start_sign_in(self, key: str, url: str) -> str:
+        """Open an ``oauth`` link's page, enter the OAuth client and start the provider sign-in; returns the
+        provider's consent URL the page redirects to."""
+        page = self.script[key]
+        api = self._form(url)
+        reply = self._http.post(
+            f"{api}/oauth/start",
+            json={"values": dict(page.values), "redirect_uri": f"{self.origin}/oauth/callback"},
+            headers={CSRF_HEADER: self._csrf()},
+        )
+        self.submitted.append((f"{api}/oauth/start", reply.status_code))
+        assert reply.status_code == 200, reply.text
+        return str(reply.json()["authorization_url"])
+
+    def finish_sign_in(self, callback: str, *, expect: int = 200) -> dict[str, Any] | None:
+        """The provider's redirect back: the callback page hands ``state`` and ``code`` to MIA."""
+        parts = urlsplit(callback)
+        assert f"{parts.scheme}://{parts.netloc}" == self.origin, f"not MIA's origin: {callback}"
+        self.opened.append(parts.path)  # the panel SPA's callback page (not built in tests) posts the pair
+        query = {k: v[0] for k, v in parse_qs(parts.query).items()}
+        if self._http.get("/api/auth/status").json().get("authenticated") is not True:
+            self._sign_in()
+        reply = self._http.post(
+            "/api/oauth/complete",
+            json={"state": query["state"], "code": query["code"]},
+            headers={CSRF_HEADER: self._csrf()},
+        )
+        self.submitted.append(("/api/oauth/complete", reply.status_code))
+        assert reply.status_code == expect, reply.text
+        return dict(reply.json()) if expect == 200 else None
+
+    def answer_form(self, key: str, params: Mapping[str, Any]) -> dict[str, Any]:
+        """Answer a form request (a reversible confirm) from the script; it never carries a secret."""
+        page = self.script[key]
+        self.opened.append(f"form:{key}")
+        if page.action != "accept":
+            return {"action": page.action}
+        return {"action": "accept", "content": dict(page.values)}
+
+
+@dataclass
+class McpAgent:
+    """An MCP client that calls tools over ``/mcp`` and lets its human finish any page a tool asks for."""
+
+    client: TestClient
+    token: str
+    browser: HumanBrowser | None = None
+    url_mode: bool = True
+    form_mode: bool = True
+    rounds: list[dict[str, Any]] = field(default_factory=list)
+
+    @property
+    def capabilities(self) -> dict[str, Any]:
+        elicitation: dict[str, Any] = {}
+        if self.url_mode:
+            elicitation["url"] = {}
+        if self.form_mode:
+            elicitation["form"] = {}
+        return {"elicitation": elicitation} if elicitation else {}
+
+    def _post(
+        self, name: str, arguments: Mapping[str, Any], state: str | None, responses: Mapping[str, Any] | None
+    ) -> dict[str, Any]:
+        meta = {
+            "io.modelcontextprotocol/protocolVersion": PROTOCOL,
+            "io.modelcontextprotocol/clientInfo": {"name": "scenario-agent", "version": "0"},
+            "io.modelcontextprotocol/clientCapabilities": self.capabilities,
+        }
+        params: dict[str, Any] = {"name": name, "arguments": dict(arguments), "_meta": meta}
+        if state is not None:
+            params["requestState"] = state
+        if responses is not None:
+            params["inputResponses"] = dict(responses)
+        reply = self.client.post(
+            "/mcp",
+            json={"jsonrpc": "2.0", "id": len(self.rounds) + 1, "method": "tools/call", "params": params},
+            headers={
+                CLIENT_HEADER: AGENT,
+                "Accept": "application/json, text/event-stream",
+                "Authorization": f"Bearer {self.token}",
+                "MCP-Protocol-Version": PROTOCOL,
+                "Mcp-Method": "tools/call",
+                "Mcp-Name": name,
+            },
+        )
+        body: dict[str, Any] = reply.json()
+        assert "error" not in body, body
+        result: dict[str, Any] = body["result"]
+        self.rounds.append(result)
+        return result
+
+    def call(self, name: str, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        """Call ``name``; hand every input request to the browser and retry until a final result."""
+        result = self._post(name, arguments, None, None)
+        for _ in range(MAX_ROUNDS):
+            if result.get("resultType") != "input_required":
+                return result
+            assert self.browser is not None, "a tool asked the human, but this agent has no browser"
+            responses: dict[str, Any] = {}
+            for key, request in (result.get("inputRequests") or {}).items():
+                params = request["params"]
+                if params.get("mode") == "url":
+                    self.browser.open_url(key, params["url"])
+                    responses[key] = {"action": "accept"}
+                else:
+                    responses[key] = self.browser.answer_form(key, params)
+            result = self._post(name, arguments, result.get("requestState"), responses)
+        raise AssertionError(f"the tool {name!r} kept asking after {MAX_ROUNDS} rounds")

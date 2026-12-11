@@ -29,6 +29,7 @@ auth:
           Only for the optional Analytics Export API and paywall configuration history: the app's secret
           key from App settings → General → API keys. It starts with secret_.
         pattern: "^secret_[A-Za-z0-9._-]{8,}$"
+        secret_pattern: "\\bsecret_(?:live|test)_[A-Za-z0-9._-]{16,}"
         format: password
       export_provider:
         type: string

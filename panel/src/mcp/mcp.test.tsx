@@ -199,7 +199,7 @@ class FakeMcp {
     if (url.pathname === "/api/mcp/tokens" && request.method === "POST") {
       const req = body as {
         name: string;
-        scopes: ("read" | "propose")[];
+        scopes: McpTokenInfo["scopes"];
         projects: string[] | null;
       };
       if (req.name === "taken") return json({ detail: "unknown project(s): p-gone" }, 422);
@@ -615,7 +615,7 @@ describe("Agents page tokens and calls", () => {
     renderPanel(server);
     fireEvent.change(await screen.findByLabelText("Token name"), { target: { value: "agent" } });
     const permissions = screen.getByRole("group", { name: "Permissions" });
-    expect(within(permissions).getAllByRole("checkbox")).toHaveLength(3);
+    expect(within(permissions).getAllByRole("checkbox")).toHaveLength(6);
     fireEvent.click(within(permissions).getByLabelText(/^Read data/));
     fireEvent.click(within(permissions).getByLabelText(/^Request syncs/));
     fireEvent.click(screen.getByRole("button", { name: "Create token" }));
@@ -625,6 +625,31 @@ describe("Agents page tokens and calls", () => {
         method: "POST",
         path: "/api/mcp/tokens",
         body: { name: "agent", scopes: ["sync"], projects: null, user_level_tables: true },
+      },
+    ]);
+  });
+
+  it("offers the configure, secrets and admin permissions (ADR-0045, P16.06)", async () => {
+    const server = new FakeMcp();
+    renderPanel(server);
+    fireEvent.change(await screen.findByLabelText("Token name"), { target: { value: "setup" } });
+    const permissions = screen.getByRole("group", { name: "Permissions" });
+    fireEvent.click(within(permissions).getByLabelText(/^Read data/));
+    fireEvent.click(within(permissions).getByLabelText(/^Manage agent tokens/));
+    fireEvent.click(within(permissions).getByLabelText(/^Change setup/));
+    fireEvent.click(within(permissions).getByLabelText(/^Send you a MIA page/));
+    fireEvent.click(screen.getByRole("button", { name: "Create token" }));
+    await screen.findByText("Copy this token now. You can't view it again.");
+    expect(server.requests).toEqual([
+      {
+        method: "POST",
+        path: "/api/mcp/tokens",
+        body: {
+          name: "setup",
+          scopes: ["configure", "secrets", "admin"],
+          projects: null,
+          user_level_tables: true,
+        },
       },
     ]);
   });

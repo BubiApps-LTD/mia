@@ -7,7 +7,9 @@ month's files every day; every rewrite gets a new GCS ``generation``. MIA lists 
 object again only when its generation changed and its MD5 differs from the one already read (V-08). Each
 download is one pull of the family's stream: ``source_revision`` = ``<object name>@<generation, 20 digits>``,
 so the revisions of one object order as text and even a file without data lines names the object it
-replaces (``replace_scope`` by account x object).
+replaces (``replace_scope`` by account x object). A family whose parsing changed what a pull holds carries
+a parse revision: its pulls' revisions end in ``#p<n>`` and the cursor reads an object held only at an older
+parse revision once more (P15.21).
 
 The statistics and reviews files are UTF-16 text; the sales and earnings files are ZIP archives with one
 UTF-8 CSV inside. The column count is not trusted: a line is stored as Google wrote it, its cells keyed by
@@ -33,6 +35,7 @@ from mia.connectors.base import BadResponse
 BUCKET_TZ: Final = "UTC"
 """Days of the bucket files are taken as UTC days; the live check confirms it (P4.14)."""
 GENERATION_DIGITS: Final = 20
+_REVISION: Final = re.compile(r"\A(?P<name>.+)@(?P<generation>\d+)(?:#p(?P<parse>\d+))?\Z")
 _MONTH: Final = re.compile(r"(?<!\d)(\d{4})(\d{2})(?!\d)")
 _DAY: Final = re.compile(r"\A\d{4}-\d{2}-\d{2}\Z")
 _INTEGER: Final = re.compile(r"\A-?\d+\Z")
@@ -68,6 +71,10 @@ class BucketFamily:
     """Line columns naming the app of an account-wide file whose name carries no package, first non-empty
     wins (P14.01). Google renamed the header in 2025-11 ('Product ID'/'Product id' -> 'Package ID'); a line
     with none of them (a fee line) keeps no package and reaches portfolio scope only."""
+    parse_revision: int = 1
+    """The parse revision of the family's raw rows (P15.21). A pull written at a lower revision (a
+    ``source_revision`` without ``#p`` is revision 1) does not hold the object for the cursor, so each such
+    object is downloaded once more and its new pull supersedes the old one; the old pull stays (U-04)."""
 
 
 def _stats(kind: str) -> re.Pattern[str]:
@@ -108,6 +115,7 @@ SALES_FILES: Final = BucketFamily(
     re.compile(r"\Asalesreport_(?P<month>\d{6})\.(?:zip|csv)\Z"),
     daily=False,
     package_fields=("Package ID", "Product ID"),
+    parse_revision=2,  # P14.01 reads each line's package (P15.21)
 )
 EARNINGS_FILES: Final = BucketFamily(
     "earnings_reports",
@@ -115,6 +123,7 @@ EARNINGS_FILES: Final = BucketFamily(
     re.compile(r"\Aearnings_(?P<month>\d{6})_.*\.(?:zip|csv)\Z"),
     daily=False,
     package_fields=("Package ID", "Product id"),
+    parse_revision=2,  # P14.01 reads each line's package (P15.21)
 )
 SUBSCRIPTION_STATS: Final = BucketFamily(
     "subscriptions_financial",
@@ -122,6 +131,7 @@ SUBSCRIPTION_STATS: Final = BucketFamily(
     re.compile(r"\Asubscriptions_.*\.csv\Z"),
     daily=True,
     package_fields=("Package Name",),
+    parse_revision=2,  # P14.01 reads each line's package (P15.21)
 )
 """``subscriptions_<package>_<product>_<YYYYMM>_country.csv``: product ids may hold '_', so the name is not
 split; each line names its day ('Date') and app ('Package Name', 'Package name' in older files), the report
@@ -179,8 +189,20 @@ class BucketObject:
 
     @property
     def revision(self) -> str:
-        """``<object name>@<generation>``: one object's revisions order as text (V-02)."""
-        return f"{self.name}@{self.generation.zfill(GENERATION_DIGITS)}"
+        """``<object name>@<generation>``, ``#p<n>`` added for a family's parse revision above 1: one object's
+        revisions order as text (V-02), and a re-read of the same generation sorts after the older pull."""
+        text = f"{self.name}@{self.generation.zfill(GENERATION_DIGITS)}"
+        parse = self.family.parse_revision
+        return text if parse <= 1 else f"{text}#p{parse}"
+
+
+def split_revision(revision: str | None) -> tuple[str, str, int] | None:
+    """``(object name, generation, parse revision)`` of a bucket pull's ``source_revision``; ``None`` when
+    it is not one. A revision without ``#p`` is parse revision 1 (P15.21)."""
+    match = _REVISION.match(revision or "")
+    if match is None:
+        return None
+    return match["name"], match["generation"], int(match["parse"] or 1)
 
 
 def classify(name: str, generation: str, md5: str | None, family: BucketFamily) -> BucketObject | None:
@@ -216,13 +238,14 @@ def classify(name: str, generation: str, md5: str | None, family: BucketFamily) 
 
 
 def revision_package(stream: str, revision: str | None) -> str | None:
-    """The app of a bucket pull from its revision ``<object name>@<generation>`` (P14.03): the package of a
-    per-app family's file name; ``None`` for an account-wide file, another stream or no revision."""
-    if not revision or "@" not in revision:
+    """The app of a bucket pull from its revision ``<object name>@<generation>[#p<n>]`` (P14.03): the package
+    of a per-app family's file name; ``None`` for an account-wide file, another stream or no revision."""
+    parts = split_revision(revision)
+    if parts is None:
         return None
-    name, _, generation = revision.rpartition("@")
+    name, generation, _ = parts
     for family in BUCKET_FAMILIES:
-        if family.stream == stream and generation.isdigit():
+        if family.stream == stream:
             obj = classify(name, generation, None, family)
             return None if obj is None else obj.package
     return None

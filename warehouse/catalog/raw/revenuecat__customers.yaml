@@ -5,12 +5,16 @@ description: >-
 grain: one row per pull and customer
 keys: [account_id, pull_id, customer_id]
 sources: [revenuecat/customers]
+join_recipes:
+  - "raw.revenuecat__customers.account_id = core.revenue_events.account_id AND raw.revenuecat__customers.customer_id = core.revenue_events.user_key (customer_id is the user_key of the core RevenueCat tables; the raw view has no user_key column)"
+  - "raw.revenuecat__customers.account_id = core.transactions.account_id AND raw.revenuecat__customers.customer_id = core.transactions.rc_last_seen_app_user_id_alias (rest rows: the customer whose read holds the transaction)"
+  - "raw.revenuecat__customers.account_id = core.customers.account_id AND raw.revenuecat__customers.customer_id = core.customers.user_key"
 pitfalls:
   - text: "Rows of superseded pulls are kept; use raw.revenuecat__customers__current for the rows the stream's replacement rule leaves current."
     always: true
   - text: "Raw keeps every nightly snapshot: one customer appears once per pull. The replacement rule is replace_scope [account]: the newest published pull of the project is the current list. Use core.customers for the current list."
     always: true
-  - text: "details_read marks the customers whose subscriptions, purchases and attributes were read in full that night; a bounded scan of a large project reads only some customers each night."
+  - text: "details_read marks the customers whose per-customer streams were read in full that night; a bounded scan of a large project reads only some customers each night. Coverage of the REST scan is in sync_status (scan_coverage on the RevenueCat customers stream) and in this view's provenance. details_read in one pull is that night's reads only, not the coverage; do not count it yourself."
     columns: [details_read]
   - text: "An anonymous RevenueCat id ($RCAnonymousID:...) and the identified id of the same person can both appear; aliases are not merged here."
     always: true
@@ -18,7 +22,7 @@ pitfalls:
     columns: [first_seen_at]
 restatement_window: "every pull is a full snapshot of the customer list; the newest pull of the project replaces the older ones (replace_scope [account])"
 columns:
-  - {name: customer_id, pii_class: "pseudonymous_id", source_field: "customer.id", description: "The RevenueCat customer id (the app user id)."}
+  - {name: customer_id, aliases: [user_key, app_user_id], pii_class: "pseudonymous_id", source_field: "customer.id", description: "The RevenueCat customer id (the app user id)."}
   - {name: first_seen_at, source_field: "customer.first_seen_at", description: "RevenueCat's earliest date for the customer (UTC): when the SDK first saw them, their first purchase, the App Store install date from the receipt, or when the record was created."}
   - {name: last_seen_at, source_field: "customer.last_seen_at", description: "When RevenueCat last saw the customer (UTC)."}
   - {name: last_seen_app_version, source_field: "customer.last_seen_app_version", description: "The app version the customer last used, as reported."}

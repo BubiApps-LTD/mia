@@ -35,6 +35,9 @@ pitfalls:
 - text: Data starts when the ONGOING request starts; the one-time snapshot brings what Apple still keeps (documented from
     2024-01-01, not yet measured). Days while Apple had stopped the request for inactivity can be missing.
   always: true
+- text: "country is ISO 3166-1 alpha-2 in every core and hist table; Apple's own territory code is in territory.
+    Whether live Analytics Reports write two or three letters is unconfirmed; both map to the same alpha-2 country."
+  columns: [country, territory]
 - text: There is no custom product page breakdown (Apple names the page only in the Detailed report, MIA reads the
     Standard one) and no Product Page Optimization result; page_type 'Product page' covers the default and the
     custom pages together (SP-16).
@@ -42,6 +45,8 @@ pitfalls:
 - text: A version with NULL valid_from never was in core.
   columns: [valid_from]
 - text: The rows with valid_to = infinity are exactly core.store_engagement_daily.
+  columns: [valid_to]
+- text: "The current version has valid_to = 'infinity' (results show infinity); it is never NULL. Filter valid_to = 'infinity' for current rows, or valid_from <= T AND valid_to > T for the state at T. valid_to IS NULL selects versions that never won, not current ones."
   columns: [valid_to]
 restatement_window: An instance with a newer processingDate for the same app and Date replaces that day in full;
   lines it no longer has drop out. Apple documents history from 2024-01-01 on request; the real depth is not
@@ -60,7 +65,12 @@ columns:
   description: Time zone of source_date as MIA reads Apple's Date column (UTC; confirmed by the live check, SP-06).
 - name: country
   source_field: Territory
-  description: The territory as Apple reports it.
+  description: "ISO 3166-1 alpha-2 country of the line: Apple's Territory when it is a listed two-letter code, a
+    three-letter code (XKS for Kosovo included) looked up in link.country_codes; NULL for a code the table does not
+    list."
+- name: territory
+  source_field: Territory
+  description: The territory exactly as Apple's report writes it.
 - name: event
   source_field: Event
   description: The engagement event as Apple names it (Impression, Page view, Tap...).
@@ -105,7 +115,7 @@ columns:
   description: 'When this version became the one core shows (UTC): the pulled_at at which it won its unit; NULL
     for a version that never was in core (a stale out-of-order download or a copy core does not keep).'
 - name: valid_to
-  description: 'When core stopped showing it (UTC): the pulled_at of the next winner; infinity while it is in core;
+  description: 'When core stopped showing it (UTC): the pulled_at of the next winner; ''infinity'' while it is in core, never NULL;
     NULL for a version that never was in core.'
 - name: retracted_at
   description: 'For a row whose key is no longer in core: since when it has been absent (UTC), never before its

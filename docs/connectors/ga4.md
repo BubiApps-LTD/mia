@@ -1,6 +1,6 @@
 # C-06 Firebase / GA4 (standard mode)
 
-> Last updated: 2026-12-08 — P14.25 (events_daily totalUsers, user-metric and funnel pitfalls in the catalog); P14.24 (every run recorded, funnel contract, call budget); 2026-12-04 — P11.73 (live funnel shape); 2026-11-27 — P11.56 · Source: blueprint §10.8 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-12-11 — P17 review round 2 (agent pulls return the stored rows and rank by GA4's answer time); 2026-12-10 — P15.18 (agent pulls return their rows); 2026-12-08 — P14.25 (events_daily totalUsers, user-metric and funnel pitfalls in the catalog); P14.24 (every run recorded, funnel contract, call budget); 2026-12-04 — P11.73 (live funnel shape); 2026-11-27 — P11.56 · Source: blueprint §10.8 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 - **Credential:** The service account is added to the property as a user; or OAuth.
 - **API:** Data API `v1beta` (runReport, runRealtimeReport); `runFunnelReport` is still **`v1alpha`**.
@@ -32,7 +32,7 @@
 
 ## source_query_ga4 (P5.02)
 
-Agent-defined reports and funnels ([tool contract](../mcp/tools.md#source_query_ga4-as-built-p502)); code in `backend/mia/connectors/ga4/custom.py`, `connector.py` (`run_agent_report`, `pull_agent_report_to_lake`, `pull_saved_reports_to_lake`) and `backend/mia/mcp/ga4_tool.py`.
+Agent-defined reports and funnels ([tool contract](../mcp/tools.md#source_query_ga4-as-built-p502)); code in `backend/mia/connectors/ga4/custom.py`, `connector.py` (`run_agent_report`, `pull_agent_report_to_lake`, `pull_saved_reports_to_lake`) and `backend/mia/mcp/ga4_tool.py`. `pull_agent_report_to_lake` returns an `AgentPull`: the lake record and the exact Arrow rows it wrote, after the erasure list dropped any (`write_pull`'s `stored`, never GA4's answer as delivered; also for an unchanged pull, V-08; P17 review round 2), from which the tool builds its answer page without waiting for a warehouse publish (`backend/mia/warehouse/agent_pull.py` projects them like `hist.ga4_report_rows_versions`; P15.18, [ADR-0048](../architecture/adr/0048-source-query-ga4-answers-from-its-own-pull.md)). The pull's `pulled_at` is the writer's time when GA4 answered, taken before the tool's wait for its lake admission, so the newest pull of a definition and range (`replace_scope`, V-02) is the newest GA4 answer, not the last write (P17 review round 2).
 
 - **Requests:** a report is one Data API `v1beta` `runReport`; a funnel is one `runFunnelReport` on `v1alpha` (`FUNNEL_API_VERSION`, R-11), after the Admin API `properties/{id}` for the property's time zone and currency (a funnel answer carries neither). Both ask `returnPropertyQuota`. A report over its `limit` is seen from `rowCount`; a funnel answer has no `rowCount` and GA4 silently cuts it at `limit` rows, so the funnel request asks `limit + 1` and an answer with more than `limit` rows is refused as too large (nothing written, V-02).
 - **Definition id:** `agent_` + the first 16 hex characters of the SHA-256 of the canonical definition (title excluded): the same definition is always the same `report_def_id`.

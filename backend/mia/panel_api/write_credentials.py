@@ -9,27 +9,34 @@ session.
 - ``PUT /api/connections/{id}/writes``: a pasted write credential (the same form as the read credential,
   filled with a token or key that has the write role: Meta ``ads_management``, the Apple Ads "API Read &
   Write" role). It is tested with the connector's smallest call first and sealed as the vault record
-  ``connection_write.<id>`` only when the source accepts it; it is never shown again (U-08).
+  ``connection_write.<id>`` only when the source accepts it; it is never shown again (U-08). The steps are
+  ``mia.manage.write_credentials``, shared with MIA's single-use credential page an agent sends the human to
+  (``connection_credential_link(purpose="write")``, P17.10).
 - A source that signs in with the user's own OAuth client (Google Ads, TikTok Ads) enables writes with a
   separate sign-in: ``POST /api/connections/{id}/oauth/start`` with ``purpose: "write"``
   (``mia.panel_api.user_oauth``); its token becomes the write record, never the read credential.
 - ``DELETE /api/connections/{id}/writes``: disable writes; the write credential is deleted. Approved actions
-  that were not sent yet then fail at execution with nothing sent.
+  that were not sent yet then fail at execution with nothing sent. The step is
+  ``mia.manage.connections.disable_writes``, shared with the MCP tool ``connection_writes_disable`` (P17.09).
 
 Only the ad networks of the action catalog have the step. The read credential is never used for a write.
 """
 
-import asyncio
-import json
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Request, status
 from pydantic import BaseModel, ConfigDict, Field
 
 from mia.actions.catalog import PLATFORMS
-from mia.connectors.base.card import CardConnector, readable_error
-from mia.connectors.base.errors import ConnectorError, TransientError
 from mia.connectors.base.spec import AuthType
+from mia.manage.connections import SettingsRefusedError
+from mia.manage.connections import disable_writes as manage_disable_writes
+from mia.manage.write_credentials import (
+    CALL_TIMEOUT_SECONDS,
+    WriteCredentialRefusedError,
+    check_write_credential,
+    store_write_credential,
+)
 from mia.panel_api.auth import require_session
 from mia.panel_api.connections import (
     ConnectionDetail,
@@ -40,13 +47,9 @@ from mia.panel_api.connections import (
     vault_of,
 )
 from mia.panel_api.forms import validate_credential
-from mia.state.connections import write_credential_record_id
 from mia.state.projects import Connection, ProjectStore
-from mia.vault import REDACTOR, Secret
 
 __all__ = ["CALL_TIMEOUT_SECONDS", "router", "write_source"]
-
-CALL_TIMEOUT_SECONDS = 60.0
 
 
 class WritesEnable(BaseModel):
@@ -92,29 +95,11 @@ async def enable_writes(
             f"{spec.display_name} enables writes with a separate sign-in (oauth/start, purpose write)",
         )
     values = validate_credential(spec, body.values)
-    for value in values.values():
-        REDACTOR.register(value)  # each field (S-01)
-    connector = source_connectors(request).get(connection.source)
-    if isinstance(connector, CardConnector):
-        try:
-            await asyncio.wait_for(connector.test_connection(values), CALL_TIMEOUT_SECONDS)
-        except TimeoutError:
-            failure: ConnectorError | None = TransientError(
-                f"no answer from {spec.display_name} within {int(CALL_TIMEOUT_SECONDS)} seconds"
-            )
-        except ConnectorError as exc:
-            failure = exc
-        else:
-            failure = None
-        if failure is not None:
-            readable = readable_error(failure, spec)
-            raise HTTPException(
-                status.HTTP_422_UNPROCESSABLE_CONTENT,
-                f"the write credential was not saved: {REDACTOR.redact(readable.reason)}",
-            )
-    vault_of(request).put(
-        write_credential_record_id(connection_id), Secret(json.dumps(values, sort_keys=True))
-    )
+    try:
+        await check_write_credential(source_connectors(request).get(connection.source), spec, values)
+    except WriteCredentialRefusedError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
+    store_write_credential(vault_of(request), connection_id, values)
     return connection_detail(request, connection_id)
 
 
@@ -122,5 +107,8 @@ async def enable_writes(
 async def disable_writes(connection_id: ConnectionId, request: Request) -> ConnectionDetail:
     """Delete the write credential: the connection is read-only again and no approved action is sent."""
     write_source(request, connection_id)
-    vault_of(request).delete(write_credential_record_id(connection_id))
+    try:
+        manage_disable_writes(state_engine(request), vault_of(request), connection_id)
+    except SettingsRefusedError as exc:  # pragma: no cover - write_source refused it first
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
     return connection_detail(request, connection_id)

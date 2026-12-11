@@ -30,6 +30,8 @@ pitfalls:
     columns: [postback_window, fine_value, coarse_value, event_mappings]
   - text: "An app whose conversion values are set by an MMP without a schema API (Adjust, Tenjin) or by its own code has no row here unless the user entered its schema in the panel; a GA4 schema with apply_conversion_values FALSE may be one the app does not use."
     always: true
+  - text: "The current version has valid_to = 'infinity' (results show infinity); it is never NULL. Filter valid_to = 'infinity' for current rows, or valid_from <= T AND valid_to > T for the state at T."
+    columns: [valid_to]
 restatement_window: one snapshot a day (ga4, appsflyer); user versions change when the user edits them; a new version closes the previous one (valid_to)
 columns:
   - {name: source, description: "Where the schema comes from: ga4, appsflyer or user (entered in the panel)."}
@@ -39,7 +41,7 @@ columns:
   - {name: bundle_id, source_field: iosAppStreamData.bundleId, description: "The iOS bundle id of the app (ga4 data stream, user app); NULL for appsflyer."}
   - {name: schema_version, description: "1, 2, ...: the unit's schema versions in time order (snapshots as MIA saw them; user versions by valid_from)."}
   - {name: valid_from, description: "When MIA first saw this version (UTC, the snapshot's pulled_at); user: the start the user entered."}
-  - {name: valid_to, description: "When MIA first saw a different version or none (UTC); user: the app's next entered version; infinity while current."}
+  - {name: valid_to, description: "When MIA first saw a different version or none (UTC); user: the app's next entered version; 'infinity' while current, never NULL."}
   - {name: schema_name, source_field: name, description: "GA4's resource name of the schema; user: the user's note (untrusted); NULL for appsflyer."}
   - {name: apply_conversion_values, source_field: applyConversionValues, description: "Whether GA4 (the Firebase SDK) sets these conversion values in the app."}
   - {name: postback_window, description: "1, 2 or 3: postbackWindowOne, Two or Three."}

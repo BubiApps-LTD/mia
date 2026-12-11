@@ -13,6 +13,8 @@ keys:
 sources:
 - google_play/subscriptions_financial
 pitfalls:
+- text: 'package_name is the line''s own package cell. Pulls read before P14.01 hold it NULL and are kept as superseded pulls; the re-read of each such file (P15.21) is the current pull, so read raw.google_play__subscriptions_financial__current (or store_item_ref) to filter or group by app.'
+  columns: [package_name]
 - text: 'Every fields_json value is text as the source wrote it: read a key with json_extract_string(fields_json, ''<json_path>'')
     and cast it with the type and format json_fields gives; catalog_describe with a project also lists keys seen in
     the newest pull that are not documented (documented: false).'

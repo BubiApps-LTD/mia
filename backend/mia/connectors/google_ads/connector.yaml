@@ -39,6 +39,7 @@ auth:
         type: string
         title: OAuth client secret
         description: The client secret of the same OAuth client.
+        secret_pattern: "\\bGOCSPX-[A-Za-z0-9_-]{20,}"
         writeOnly: true
       login_customer_id:
         type: string

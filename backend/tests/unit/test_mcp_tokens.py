@@ -141,7 +141,7 @@ def test_tokens_are_unique_per_creation(engine: Engine) -> None:
     ("kwargs", "message"),
     [
         ({"scopes": []}, "at least one scope"),
-        ({"scopes": ["read", "admin"]}, "unknown scope"),
+        ({"scopes": ["read", "owner"]}, "unknown scope"),  # admin is a scope since P16.06
         ({"scopes": ["approve"]}, "unknown scope"),
         ({"projects": []}, "at least one project"),
         ({"projects": ["alpha", "nope"]}, "unknown project"),

@@ -108,6 +108,9 @@ class Provenance:
     """Per caveat: whether the text footer quotes it; None quotes every caveat (columns unknown)."""
     more: tuple[tuple[str, int], ...] = ()
     """(table, caveats of that table the text footer does not quote), in table order."""
+    answer: str | None = None
+    """Where the rows come from when not from a published generation (P15.18): the pull a tool built its
+    page from, e.g. ``source_query_ga4`` before the warehouse publish that holds the pull."""
 
     def short(self) -> str:
         """``provenance: core.x (pulled 2026-10-30T06:00Z, restated 7 d), ...; 1 caveat`` (bounded length)."""
@@ -128,7 +131,8 @@ class Provenance:
         tables = ", ".join(parts) if parts else "no tables"
         n = len(self.caveats)
         instant = "" if self.as_of is None else f"as of {self.as_of.astimezone(UTC).isoformat()}, "
-        return f"provenance: {instant}{tables}, {n} caveat{'' if n == 1 else 's'}"
+        answer = "" if self.answer is None else f"; {self.answer}"
+        return f"provenance: {instant}{tables}, {n} caveat{'' if n == 1 else 's'}{answer}"
 
     def footer(self) -> str:
         """The caveats as a text footer: MIA's catalog notes, then source text, then the counted rest."""
@@ -152,6 +156,7 @@ class Provenance:
         return "\n".join(lines) + "\n" if lines else ""
 
     def structured(self) -> dict[str, object]:
+        answer: dict[str, object] = {} if self.answer is None else {"answer": self.answer}
         return {
             "summary": self.short(),
             "tables": [
@@ -175,6 +180,7 @@ class Provenance:
                 for c in self.caveats
             ],
             "as_of": None if self.as_of is None else self.as_of.astimezone(UTC).isoformat(),
+            **answer,
         }
 
 

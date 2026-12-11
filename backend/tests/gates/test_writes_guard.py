@@ -8,11 +8,13 @@ Two checks, each proven to turn red on a planted violation:
    import ``mia.actions.executor``, and ``mia.mcp`` may not reach the approval service or the executor.
    The real tree is checked by ``lint-imports``; here the same contracts run against a throwaway package
    tree that contains a forbidden import, and must fail.
-2. The MCP tool list contains no approve/execute tool.
+2. The MCP tool list contains no approve/execute tool, and no MCP or OAuth scope is named with an
+   approve/execute word (P16.06, ADR-0045: there is never an ``approve`` scope).
 3. Inside ``mia.actions.approval`` the executor is used only by ``ApprovalService.execute`` (P9.03), which
    runs after the signed, single-use approval was verified and consumed.
-4. D-13 (P9.05): the write credential record is named only where it belongs: stored by the panel's
-   "Enable writes" step (``write_credentials``, the OAuth write sign-in), read only by the app's dispatcher,
+4. D-13 (P9.05, P17.10): the write credential record is named only where it belongs: stored by the
+   "Enable writes" step (``mia.manage.write_credentials``, which the panel and MIA's single-use credential
+   page run; the OAuth write sign-in), read only by the app's dispatcher,
    checked by the state helper; the gate harnesses that stand in for the step are listed by name.
 """
 
@@ -22,10 +24,14 @@ import subprocess
 import sys
 import tomllib
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from mia.mcp.reader import SCOPE_IMPLIED_BY
+from mia.mcp.tokens import SCOPES as TOKEN_SCOPES
 from mia.mcp.tools import forbidden_tool_names, tool_names
+from mia.oauth.store import SCOPES as OAUTH_SCOPES
 
 BACKEND = Path(__file__).resolve().parents[2]
 WRITES_CONTRACTS = ("writes-executor-only-from-approval", "writes-mcp-no-approval")
@@ -106,6 +112,14 @@ def test_mcp_tool_list_has_no_approve_or_execute_tool() -> None:
     assert forbidden_tool_names(tool_names()) == []
 
 
+def test_no_scope_is_named_for_approval_or_execution() -> None:
+    """P16.06: a scope named with a ``FORBIDDEN_WORDS`` token would be an approval channel over MCP (U-02)."""
+    implied = [s for wider in SCOPE_IMPLIED_BY.values() for s in wider]
+    scopes = [*TOKEN_SCOPES, *OAUTH_SCOPES, *SCOPE_IMPLIED_BY, *implied]
+    assert forbidden_tool_names(scopes) == []
+    assert forbidden_tool_names([*scopes, "approve"]) == ["approve"]  # the check sees a planted scope
+
+
 @pytest.mark.parametrize(
     "name",
     [
@@ -123,7 +137,17 @@ def test_tool_check_fails_on_a_planted_tool(name: str) -> None:
     assert forbidden_tool_names(["actions_propose", name]) == [name]
 
 
-@pytest.mark.parametrize("name", ["actions_propose", "actions_cancel", "actions_capabilities", "actions_get"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "actions_propose",
+        "actions_cancel",
+        "actions_capabilities",
+        "actions_get",
+        "actions_undo_propose",  # P17.26: a new proposal, approved in the panel
+        "action_verify_manual",  # P17.26: a read-back, nothing is sent
+    ],
+)
 def test_tool_check_allows_proposal_tools(name: str) -> None:
     assert forbidden_tool_names([name]) == []
 
@@ -180,7 +204,12 @@ MIA_PACKAGE = BACKEND / "mia"
 WRITE_RECORD_NAME = "write_credential_record_id"
 WRITE_RECORD_USERS = {
     "mia.state.connections": "defines the record and the writes_enabled check",
-    "mia.panel_api.write_credentials": "the Enable/Disable writes step stores and deletes it",
+    "mia.panel_api.write_credentials": "the panel's Enable/Disable writes (mia.manage.write_credentials)",
+    "mia.panel_api.connect_page": "MIA's credential page saves a write key there (P17.10)",
+    "mia.manage.write_credentials": (
+        "stores it for Enable writes and MIA's credential page (P17.10); Disable writes and Disconnect "
+        "delete it, panel and MCP (P17.09)"
+    ),
     "mia.panel_api.user_oauth": "the OAuth write sign-in stores its token there",
     "mia.panel_api.connections": "shows whether writes are enabled, never the value",
     "mia.state.project_deletion": "a project delete removes its own connections' records (P12.17)",
@@ -220,7 +249,7 @@ def _mia_modules() -> dict[str, str]:
 
 def test_the_write_credential_is_named_only_by_its_owners() -> None:
     users = write_record_users(_mia_modules())
-    assert {"mia.panel_api.write_credentials", "mia.app"} <= users
+    assert {"mia.manage.write_credentials", "mia.app"} <= users
     assert users <= set(WRITE_RECORD_USERS), sorted(users - set(WRITE_RECORD_USERS))
 
 
@@ -235,3 +264,332 @@ def test_the_write_credential_is_named_only_by_its_owners() -> None:
 def test_write_credential_check_fails_on_a_planted_user(module: str, planted: str) -> None:
     modules = {**_mia_modules(), module: planted}
     assert module in write_record_users(modules) - set(WRITE_RECORD_USERS)
+
+
+# --- 5. the write key comes only from the human on MIA's credential page (P17.10, D-13) --------------------
+
+
+def test_write_key_link_stores_only_the_write_record(
+    caplog: pytest.LogCaptureFixture, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """``connection_credential_link(purpose="write")`` sends the human to MIA's page for the write key.
+
+    The page stores ``connection_write.<id>`` only (the read credential stays as it was), a non-ad source
+    is refused, the write key is in no tool result, audit row or log, and a planted reference to the write
+    record in ``mia.mcp.connection_tools`` fails the users check."""
+    import logging
+
+    from fastapi.testclient import TestClient
+    from sqlalchemy import select
+
+    from mia.app import create_app
+    from mia.connectors.meta_ads import MetaAdsConnector
+    from mia.connectors.meta_ads.fake import DOCS_ACCOUNT, FakeMetaApi
+    from mia.connectors.revenuecat.connector import RevenueCatConnector
+    from mia.connectors.revenuecat.fake import FakeRevenueCatApi
+    from mia.manage.connections import load_credential, replace_credential
+    from mia.mcp.server import apply_public_url
+    from mia.mcp.tokens import TokenStore
+    from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
+    from mia.state import SqliteRecordStore
+    from mia.state.connections import writes_enabled
+    from mia.state.projects import ProjectStore
+    from mia.state.schema import mcp_calls
+    from mia.state.settings import set_public_url
+    from mia.vault import Vault
+    from tests.gates.test_secrets import leaks, new_canary
+
+    origin = "https://mia.example.test"
+    password = "a panel password for the gate"  # noqa: S105 - a test password
+    read_key = "READ" + new_canary()
+    write_key = "WRITE" + new_canary()
+    account = f"act_{DOCS_ACCOUNT}"
+    tool = "connection_credential_link"
+    app = create_app()
+    app.state.source_connectors = {
+        "meta_ads": MetaAdsConnector(transport=FakeMetaApi(token=write_key)),
+        "revenuecat": RevenueCatConnector(transport=FakeRevenueCatApi()),
+    }
+    caplog.set_level(logging.DEBUG)
+    texts: list[str] = []
+    with TestClient(app, base_url=origin) as client:
+        engine = app.state.state_engine
+        assert client.post("/api/auth/setup", json={"password": password}).status_code == 201
+        client.cookies.clear()
+        set_public_url(engine, origin)
+        apply_public_url(app.state.mcp_server, origin)
+        vault = Vault(app.state.master_key.key, SqliteRecordStore(engine))
+        store = ProjectStore(engine)
+        store.create_project("Alpha", project_id="prj-a")
+        store.add_connection("conn-meta", source="meta_ads", level="account", display_name="Meta")
+        store.bind("prj-a", "conn-meta", "ad_account", account)
+        store.add_connection("conn-rc", source="revenuecat", level="account", display_name="RC")
+        store.bind("prj-a", "conn-rc", "rc_project", "proj-a")
+        read_credential = {"access_token": read_key, "ad_account_id": account}
+        replace_credential(engine, vault, "conn-meta", read_credential)
+        agent = TokenStore(engine).create("setup agent", scopes=["secrets"], projects=["prj-a"]).token
+
+        def call(
+            arguments: dict[str, object], state: str | None = None, *, refused: bool = False
+        ) -> dict[str, object]:
+            meta = {
+                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                "io.modelcontextprotocol/clientInfo": {"name": "gate", "version": "0"},
+                "io.modelcontextprotocol/clientCapabilities": {"elicitation": {"url": {}}},
+            }
+            params: dict[str, object] = {"name": tool, "arguments": arguments, "_meta": meta}
+            if state is not None:
+                params["requestState"] = state
+                params["inputResponses"] = {"credential": {"action": "accept"}}
+            reply = client.post(
+                "/mcp",
+                json={"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params},
+                headers={
+                    "Accept": "application/json, text/event-stream",
+                    "Authorization": f"Bearer {agent}",
+                    "MCP-Protocol-Version": "2026-07-28",
+                    "Mcp-Method": "tools/call",
+                    "Mcp-Name": tool,
+                },
+            )
+            texts.append(reply.text)
+            if refused and reply.status_code == 400:
+                return {"isError": True}  # the request state is bound to the arguments it was made for
+            assert reply.status_code == 200, reply.text
+            result: dict[str, object] = reply.json()["result"]
+            return result
+
+        # a source without write actions gets no write-key link
+        refused = call({"project": "prj-a", "connection": "conn-rc", "purpose": "write"})
+        assert refused.get("isError") is True, refused
+        assert "write" in json.dumps(refused["content"])
+
+        # the agent asks for the write key: one URL request on MIA's origin
+        mine: dict[str, object] = {"project": "prj-a", "connection": "conn-meta", "purpose": "write"}
+        asked = call(mine)
+        assert asked["resultType"] == "input_required", asked
+        [request] = asked["inputRequests"].values()  # type: ignore[attr-defined]
+        link = request["params"]["url"].rsplit("/", 1)[1]
+        state = str(asked["requestState"])
+        assert call(mine, state)["structuredContent"]["outcome"] == "pending"  # type: ignore[index]
+        # the read-key purpose cannot answer for the write link
+        assert call({**mine, "purpose": "read"}, state, refused=True).get("isError") is True
+
+        # the human signs in and the page asks for the write key
+        assert client.post("/api/auth/login", json={"password": password}).status_code == 200
+        session = client.cookies.get(SESSION_COOKIE)
+        assert session is not None
+        headers = {CSRF_HEADER: csrf_token(session)}
+        form = client.get(f"/api/connect/{link}")
+        assert form.status_code == 200, form.text
+        assert form.json()["write_key"] is True
+        assert "access_token" in [f["name"] for f in form.json()["fields"]]
+        # a key the source refuses is not saved and keeps the link
+        wrong = client.post(
+            f"/api/connect/{link}",
+            json={"values": {"access_token": "NOPE" + new_canary(), "ad_account_id": account}},
+            headers=headers,
+        )
+        texts.append(wrong.text)
+        assert wrong.status_code == 422, wrong.text
+        assert not writes_enabled(engine, "conn-meta")
+        saved = client.post(
+            f"/api/connect/{link}",
+            json={"values": {"access_token": write_key, "ad_account_id": account}},
+            headers=headers,
+        )
+        texts.append(saved.text)
+        assert saved.status_code == 200, saved.text
+        assert saved.json()["outcome"] == "saved_and_tested"
+        assert (
+            client.post(
+                f"/api/connect/{link}",
+                json={"values": {"access_token": write_key, "ad_account_id": account}},
+                headers=headers,
+            ).status_code
+            == 404
+        )  # single use
+
+        # the write record holds the write key; the read credential is unchanged
+        assert writes_enabled(engine, "conn-meta")
+        assert load_credential(vault, "conn-meta") == read_credential
+        done = call(mine, state)
+        assert done["structuredContent"]["outcome"] == "saved_and_tested", done  # type: ignore[index]
+
+        with engine.connect() as conn:
+            rows = conn.execute(select(mcp_calls)).fetchall()
+        assert rows
+        texts += [json.dumps([str(v) for v in r]) for r in rows]
+    texts += [r.getMessage() for r in caplog.records]
+    texts += list(capfd.readouterr())
+    assert leaks(texts, [write_key]) == []
+
+    # a planted reference to the write record in the MCP tools fails the users check
+    planted = "from mia.state.connections import write_credential_record_id\n"
+    modules = _mia_modules()
+    modules["mia.mcp.connection_tools"] += "\n" + planted
+    assert "mia.mcp.connection_tools" in write_record_users(modules) - set(WRITE_RECORD_USERS)
+
+
+# --- 6. guardrails over MCP only tighten (P17.24, S-05) ----------------------------------------------------
+
+
+def _real_tree_contracts() -> str:
+    """``lint-imports`` on the real tree for the two writes contracts: empty when they hold."""
+    lint_imports = Path(sys.executable).with_name("lint-imports")
+    contracts = [arg for c in WRITES_CONTRACTS for arg in ("--contract", c)]
+    result = subprocess.run(  # noqa: S603 - fixed local executable
+        [str(lint_imports), "--no-cache", *contracts],
+        cwd=BACKEND,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return "" if result.returncode == 0 else result.stdout + result.stderr
+
+
+async def test_guardrails_over_mcp_only_tighten() -> None:
+    """``guardrails_get`` shows the Guardrails page; ``guardrails_set`` applies only stricter values.
+
+    Lowering a limit writes one ``write_setting_events`` row with the actor ``mcp:<token_id>``; raising it,
+    enabling an action type and switching on change no setting, record no event and return the
+    ``human_step_link(step=guardrails)`` page. Switching off takes effect: a later ``actions_propose`` is
+    refused. A restricted token changes no installation-wide setting and no limit of a shared account (U-09).
+    The writes contracts still hold on the real tree (the new code reaches neither approval nor executor)."""
+    from mcp.server.auth.middleware.auth_context import auth_context_var
+    from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
+    from mcp.server.mcpserver.exceptions import ToolError
+    from mcp.types import CallToolResult
+
+    from mia.actions.guardrails import LIMIT_DEFAULTS, GuardrailSettings
+    from mia.mcp.action_tools import ActionToolService
+    from mia.mcp.reader import Caller
+    from mia.mcp.scope import CONNECTION, SOURCE, make_service
+    from mia.mcp.server import build_server
+    from tests.gates.test_isolation import FIXTURE
+
+    admin = Caller("tok-admin", ("read", "propose", "admin"), None)
+    restricted = Caller("tok-admin-p1", ("read", "propose", "admin"), ("p1",))
+    reader = Caller("tok-reader", ("read",), ("p1",))
+    page = "/actions/guardrails"
+    site = make_service(FIXTURE)
+    try:
+        server = build_server(actions=ActionToolService(site.proposals, site.reader))
+        rules = site.proposals.guardrails()
+
+        async def call(caller: Caller, tool: str, args: dict[str, Any]) -> dict[str, Any]:
+            marker = auth_context_var.set(AuthenticatedUser(caller.access_token()))
+            try:
+                result = await server.call_tool(tool, args)
+            finally:
+                auth_context_var.reset(marker)
+            assert isinstance(result, CallToolResult)
+            assert not result.is_error, result.content
+            data: dict[str, Any] = dict(result.structured_content or {})
+            assert list(data)[:2] == ["provenance", "untrusted"]  # U-03, S-08
+            return data
+
+        async def refused(caller: Caller, tool: str, args: dict[str, Any]) -> str:
+            marker = auth_context_var.set(AuthenticatedUser(caller.access_token()))
+            try:
+                with pytest.raises(ToolError) as info:
+                    await server.call_tool(tool, args)
+            finally:
+                auth_context_var.reset(marker)
+            return str(info.value)
+
+        def state() -> tuple[GuardrailSettings, int]:
+            return rules.settings(), len(rules.events())
+
+        # the page as the panel shows it, for a read-only token of the project
+        got = await call(reader, "guardrails_get", {"project": "p1"})
+        assert got["master_switch"] is True  # the fixture turned writes on
+        limits = {item["name"]: item for item in got["limits"]}
+        assert limits["actions_applied_per_day"] == {
+            "name": "actions_applied_per_day",
+            "value": LIMIT_DEFAULTS["actions_applied_per_day"],
+            "default": LIMIT_DEFAULTS["actions_applied_per_day"],
+            "min": 1,
+            "max": 1000,
+            "percent": False,
+        }
+        assert str(got["guardrails_page"]).endswith(page)
+        assert "no admin scope" in await refused(
+            reader, "guardrails_set", {"project": "p1", "change": {"setting": "master_switch", "on": False}}
+        )
+
+        # lowering a limit applies: one event with the MCP actor
+        _, events = state()
+        lowered = await call(
+            admin,
+            "guardrails_set",
+            {"project": "p1", "change": {"setting": "limit", "name": "actions_applied_per_day", "value": 20}},
+        )
+        assert lowered["outcome"] == "applied"
+        assert rules.settings().limits["actions_applied_per_day"] == 20
+        new = rules.events()[events:]
+        assert len(new) == 1
+        assert new[0]["actor"] == "mcp:tok-admin"
+        assert new[0]["setting"] == "writes.limits:actions_applied_per_day"
+        assert lowered["events"][0]["actor"] == "mcp:tok-admin"
+
+        # raising it, enabling an action type and a first account limit change nothing and give the page
+        for change in (
+            {"setting": "limit", "name": "actions_applied_per_day", "value": 40},
+            {"setting": "enablement", "platform": SOURCE, "action_type": "set_daily_budget", "on": True},
+            {"setting": "account_limit", "connection_id": CONNECTION, "amount": "10.00", "currency": "USD"},
+        ):
+            before = state()
+            answer = await call(admin, "guardrails_set", {"project": "p1", "change": change})
+            assert answer["outcome"] == "human", change
+            step = answer["human_step"]
+            assert step["step"] == "guardrails", change
+            assert str(step["url"]).endswith(page), change
+            assert state() == before, change
+
+        # a bad value is a tool error naming the rule, and changes nothing
+        before = state()
+        bad = {"setting": "limit", "name": "actions_applied_per_day", "value": 0}
+        assert "from 1 to 1000" in await refused(admin, "guardrails_set", {"project": "p1", "change": bad})
+        assert state() == before
+
+        # a restricted token changes no installation-wide setting and no limit of the shared account
+        off = {"setting": "master_switch", "on": False}
+        assert "all-projects token" in await refused(
+            restricted, "guardrails_set", {"project": "p1", "change": off}
+        )
+        shared = {
+            "setting": "account_limit",
+            "connection_id": CONNECTION,
+            "amount": "1.00",
+            "currency": "USD",
+        }
+        assert "all-projects token" in await refused(
+            restricted, "guardrails_set", {"project": "p1", "change": shared}
+        )
+        assert state() == before
+
+        # switching off takes effect at once; a later proposal is refused
+        _, events = state()
+        switched = await call(admin, "guardrails_set", {"project": "p1", "change": off})
+        assert switched["outcome"] == "applied"
+        assert switched["master_switch"] is False
+        assert rules.settings().master_switch is False
+        assert [e["actor"] for e in rules.events()[events:]] == ["mcp:tok-admin"]
+        pause = {"source": SOURCE, "entity": "campaign/c-alpha", "action_type": "set_status"}
+        proposal = {"project": "p1", "actions": [{**pause, "params": {"status": "paused"}}], "rationale": "x"}
+        assert "master switch is off" in await refused(admin, "actions_propose", proposal)
+
+        # switching on again is the human's step
+        before = state()
+        on = await call(
+            admin, "guardrails_set", {"project": "p1", "change": {"setting": "master_switch", "on": True}}
+        )
+        assert on["outcome"] == "human"
+        assert on["master_switch"] is False
+        assert state() == before
+    finally:
+        site.close()
+
+    # the writes contracts still hold on the real tree
+    assert _real_tree_contracts() == ""

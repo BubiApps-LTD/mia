@@ -36,6 +36,7 @@ the query worker, panel-issued bearer tokens):
 
 import json
 import os
+import re
 import secrets
 import shutil
 import socket
@@ -61,6 +62,7 @@ from mia.app import create_app
 from mia.demo.generator import write_demo
 from mia.mcp.action_tools import ACTIONS_TOOLS
 from mia.mcp.action_tools import READ_TOOLS as ACTION_READ_TOOLS
+from mia.mcp.guide import SETUP_GUIDE_URI, SETUP_PROMPTS, TOOLS_GUIDE_URI
 from mia.mcp.read_tools import READ_TOOLS
 from mia.mcp.resources import CATALOG_URI, CAVEATS_URI, PROMPTS
 from mia.mcp.server import MCP_PATH
@@ -90,6 +92,130 @@ SOURCE_HINTS = {
     "openWorldHint": True,
 }
 SYNC_TOOLS = ("sync_request",)
+# P16.04: the panel's Test for an agent; sync_request's hints (changes MIA state, idempotent, open world)
+CONNECTION_TOOLS = ("connection_test",)
+# P16.11: makes a new single-use link per first call (not idempotent) and reaches no source
+LINK_TOOLS = ("connection_credential_link",)
+LINK_HINTS = {
+    "readOnlyHint": False,
+    "destructiveHint": False,
+    "idempotentHint": False,
+    "openWorldHint": False,
+}
+# P16.13: installation-wide setup tools (no project: an all-projects token, U-09); setup_step changes MIA's
+# own setup state, idempotently, and reaches no source
+SETUP_TOOLS = ("setup_status", "setup_step")
+SETUP_HINTS = {
+    "setup_status": READ_HINTS,
+    "setup_step": {
+        "readOnlyHint": False,
+        "destructiveHint": False,
+        "idempotentHint": True,
+        "openWorldHint": False,
+    },
+}
+# P17.01: the panel page of a human-only step; read-only, project optional (installation pages need none)
+HUMAN_TOOLS = ("human_step_link",)
+# P17.02: the source catalog; read-only, project optional (the catalog is per installation)
+SOURCE_CARD_TOOLS = ("sources_catalog",)
+# P17.03: the panel's Connections page; read-only, project required (portfolio for all-projects tokens)
+CONNECTION_READ_TOOLS = ("connections_list", "connection_get")
+# P17.04: adds a connection without its key (not idempotent) and reaches no source: LINK_HINTS
+CREATE_TOOLS = ("connection_create",)
+# P17.05: the connection page's settings; change MIA's own schedule (idempotent), reach no source
+SETTINGS_TOOLS = ("connection_update", "stream_set")
+SETTINGS_HINTS = {
+    "readOnlyHint": False,
+    "destructiveHint": False,
+    "idempotentHint": True,
+    "openWorldHint": False,
+}
+# P17.06: "Retry failed parts" re-queues failed history windows inside MIA, like sync_request: SYNC_HINTS
+HISTORY_RETRY_TOOLS = ("stream_history_retry",)
+# P17.07: discovery calls the source like connection_test (SYNC_HINTS); bindings_set marks parts inside MIA
+DISCOVER_TOOLS = ("connection_discover",)
+BINDING_TOOLS = ("bindings_set",)
+# P17.09: disconnect and "Disable writes" delete saved keys (destructive) idempotently and reach no source;
+# P17.12: project_delete removes the project's rows (raw lake stays) after a typed-name confirm, the same way
+REDUCE_TOOLS = ("connection_disconnect", "connection_writes_disable", "project_delete")
+REDUCE_HINTS = {
+    "readOnlyHint": False,
+    "destructiveHint": True,
+    "idempotentHint": True,
+    "openWorldHint": False,
+}
+# P17.11: project_create adds a project each call (installation-wide: an all-projects token, U-09);
+# project_update edits MIA's own record idempotently. Neither reaches a source.
+PROJECT_CREATE_TOOLS = ("project_create",)
+PROJECT_EDIT_TOOLS = ("project_update",)
+# P17.13: app_add adds an app each call (LINK_HINTS); app_update edits it idempotently (SETTINGS_HINTS);
+# app_remove removes it with its store binding (REDUCE_HINTS). Store links are parsed, never fetched.
+APP_ADD_TOOLS = ("app_add",)
+APP_EDIT_TOOLS = ("app_update",)
+APP_REMOVE_TOOLS = ("app_remove",)
+# P17.14: the Repos tab. github_repos_list asks GitHub (read-only, open world); project_repo_add looks the
+# repository up on GitHub and binds it (not idempotent, open world); project_repo_update edits the binding
+# (SETTINGS_HINTS); project_repo_remove unbinds it (REDUCE_HINTS).
+GITHUB_READ_TOOLS = ("github_repos_list",)
+GITHUB_READ_HINTS = {
+    "readOnlyHint": True,
+    "destructiveHint": False,
+    "idempotentHint": True,
+    "openWorldHint": True,
+}
+REPO_ADD_TOOLS = ("project_repo_add",)
+REPO_ADD_HINTS = {
+    "readOnlyHint": False,
+    "destructiveHint": False,
+    "idempotentHint": False,
+    "openWorldHint": True,
+}
+REPO_EDIT_TOOLS = ("project_repo_update",)
+REPO_REMOVE_TOOLS = ("project_repo_remove",)
+# P17.15: the read deny list, installation-wide (no project: an all-projects token, U-09); the get is
+# read-only (READ_HINTS), the set only adds patterns to MIA's own setting (SETTINGS_HINTS)
+READ_DENY_GET_TOOLS = ("repo_read_deny_get",)
+READ_DENY_SET_TOOLS = ("repo_read_deny_set",)
+# P17.16: the SKAN tab; cv_schemas_list is read-only (READ_HINTS), cv_schema_add adds a version each call
+# (LINK_HINTS), cv_schema_remove removes one (REDUCE_HINTS). MIA's own record: no source is called.
+CV_SCHEMA_READ_TOOLS = ("cv_schemas_list",)
+CV_SCHEMA_ADD_TOOLS = ("cv_schema_add",)
+CV_SCHEMA_REMOVE_TOOLS = ("cv_schema_remove",)
+# P17.17: the Unassigned page, installation-wide (an all-projects token, U-09); the list is read-only
+# (READ_HINTS), the assignment sets MIA's own binding idempotently (SETTINGS_HINTS). No source is called.
+UNASSIGNED_READ_TOOLS = ("unassigned_list",)
+UNASSIGNED_ASSIGN_TOOLS = ("unassigned_assign",)
+# P17.18: the Settings page, installation-wide (an all-projects token, U-09); settings_get is read-only
+# (READ_HINTS), settings_set applies only safe changes to MIA's own settings idempotently (SETTINGS_HINTS)
+ADMIN_GET_TOOLS = ("settings_get",)
+ADMIN_SET_TOOLS = ("settings_set",)
+# P17.19: the process log (an all-projects token) and the call audit (a restricted token sees its own calls);
+# both read-only (READ_HINTS) and installation-wide, so neither takes project
+AUDIT_TOOLS = ("logs_get", "mcp_calls_list")
+# P17.20: the Agents page, installation-wide (no project): tokens_list and mcp_bundle_get are read-only
+# (READ_HINTS), token_revoke only reduces access, irreversibly and idempotently (REDUCE_HINTS)
+TOKEN_READ_TOOLS = ("tokens_list", "mcp_bundle_get")
+TOKEN_REVOKE_TOOLS = ("token_revoke",)
+# P17.22: the Agents > OAuth section, installation-wide (no project): oauth_clients_list is read-only
+# (READ_HINTS), oauth_client_create adds a public client each call (LINK_HINTS), the revokes only reduce
+# access, irreversibly and idempotently (REDUCE_HINTS), oauth_dcr_set only turns DCR off (SETTINGS_HINTS)
+OAUTH_READ_TOOLS = ("oauth_clients_list",)
+OAUTH_CREATE_TOOLS = ("oauth_client_create",)
+OAUTH_REVOKE_TOOLS = ("oauth_client_revoke", "oauth_grant_revoke")
+OAUTH_SET_TOOLS = ("oauth_dcr_set",)
+OAUTH_TOOLS = (*OAUTH_READ_TOOLS, *OAUTH_CREATE_TOOLS, *OAUTH_REVOKE_TOOLS, *OAUTH_SET_TOOLS)
+# P17.24: guardrails_set only tightens MIA's own write settings, idempotently (SETTINGS_HINTS); guardrails_get
+# is one of the action read tools (READ_HINTS); both take project (U-09)
+GUARDRAIL_SET_TOOLS = ("guardrails_set",)
+# P17.28: mia doctor and mia backup, installation-wide (no project): system_doctor and backups_list are
+# read-only (READ_HINTS); backup_create adds one local backup, once per generation (SETTINGS_HINTS)
+OPS_READ_TOOLS = ("system_doctor", "backups_list")
+OPS_BACKUP_TOOLS = ("backup_create",)
+# P17.29: mia rebuild-warehouse and mia compact as writer jobs, idempotent while the lake is unchanged
+# (SETTINGS_HINTS); the version drop runs only from MIA's confirm page, never from the call
+OPS_JOB_TOOLS = ("warehouse_rebuild", "lake_compact")
+# P17.30: person_purge erases for good (REDUCE_HINTS) but runs nothing from the call: only MIA's confirm page
+OPS_PURGE_TOOLS = ("person_purge",)
 REPO_TOOLS = ("repo_list", "repo_tree", "repo_search", "repo_read", "repo_log")  # P8.03, read-only
 SYNC_HINTS = {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": True}
 ACTION_HINTS = {
@@ -105,6 +231,22 @@ ACTION_HINTS = {
         "idempotentHint": True,
         "openWorldHint": False,
     },
+    # P17.26: the undo records a new proposal like actions_propose; verification reads the platform and
+    # only moves MIA's own record of a manual step, idempotently
+    "actions_undo_propose": {
+        "readOnlyHint": False,
+        "destructiveHint": False,
+        "idempotentHint": False,
+        "openWorldHint": True,
+    },
+    "action_verify_manual": {
+        "readOnlyHint": False,
+        "destructiveHint": False,
+        "idempotentHint": True,
+        "openWorldHint": True,
+    },
+    # P9.18: reads the ad platform (open world), changes nothing there, each read is kept
+    "live_entity_get": SOURCE_HINTS,
 }
 
 INJECTIONS = (
@@ -216,17 +358,53 @@ def site(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[str, str]]:
         thread.join(timeout=10)
 
 
-def _client(site: dict[str, str], who: str) -> tuple[Any, Client]:
+def _client(site: dict[str, str], who: str, mode: str = "auto") -> tuple[Any, Client]:
     http = create_mcp_http_client(headers={"Authorization": f"Bearer {site[who]}"})
-    return http, Client(streamable_http_client(site["url"], http_client=http))
+    return http, Client(streamable_http_client(site["url"], http_client=http), mode=mode)
 
 
 async def _calls(
-    site: dict[str, str], who: str, calls: list[tuple[str, dict[str, Any]]]
+    site: dict[str, str], who: str, calls: list[tuple[str, dict[str, Any]]], mode: str = "auto"
 ) -> list[CallToolResult]:
-    http, client = _client(site, who)
+    """Tool calls in one session. A call the token lacks the scope for is refused with HTTP 403 before
+    dispatch in a 2026-07-28 session (P16.07), so tests that read the scope refusal's text use ``legacy``."""
+    http, client = _client(site, who, mode)
     async with http, client:
         return [await client.call_tool(name, args) for name, args in calls]
+
+
+def _step_up(site: dict[str, str], who: str, name: str, arguments: dict[str, Any]) -> httpx.Response:
+    """A 2026-07-28 ``tools/call`` over plain HTTP, ``Mcp-Method``/``Mcp-Name`` set (ADR-0045 step-up)."""
+    meta = {
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientInfo": {"name": "conformance", "version": "0"},
+        "io.modelcontextprotocol/clientCapabilities": {},
+    }
+    return httpx.post(
+        site["url"],
+        json={
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": name, "arguments": arguments, "_meta": meta},
+        },
+        headers={
+            "Accept": "application/json, text/event-stream",
+            "Authorization": f"Bearer {site[who]}",
+            "MCP-Protocol-Version": "2026-07-28",
+            "Mcp-Method": "tools/call",
+            "Mcp-Name": name,
+        },
+        timeout=10,
+    )
+
+
+def _assert_step_up(response: httpx.Response, scope: str) -> None:
+    assert response.status_code == 403, response.text
+    challenge = response.headers["www-authenticate"]
+    assert 'error="insufficient_scope"' in challenge, challenge
+    assert f'scope="{scope}"' in challenge, challenge
+    assert f"no {scope} scope" in response.json()["error_description"]
 
 
 def _text(result: CallToolResult) -> str:
@@ -286,10 +464,59 @@ async def test_lists_are_deterministic_and_name_ordered(site: dict[str, str]) ->
         assert names == sorted(names), kind
         assert len(set(names)) == len(names), kind
     assert [t["name"] for t in first["tools"]] == sorted(
-        [*READ_TOOLS, *SOURCE_TOOLS, *SYNC_TOOLS, *REPO_TOOLS, *ACTIONS_TOOLS]
+        [
+            *READ_TOOLS,
+            *SOURCE_TOOLS,
+            *SYNC_TOOLS,
+            *REPO_TOOLS,
+            *ACTIONS_TOOLS,
+            *CONNECTION_TOOLS,
+            *LINK_TOOLS,
+            *SETUP_TOOLS,
+            *HUMAN_TOOLS,
+            *SOURCE_CARD_TOOLS,
+            *CONNECTION_READ_TOOLS,
+            *CREATE_TOOLS,
+            *SETTINGS_TOOLS,
+            *HISTORY_RETRY_TOOLS,
+            *DISCOVER_TOOLS,
+            *BINDING_TOOLS,
+            *REDUCE_TOOLS,
+            *PROJECT_CREATE_TOOLS,
+            *PROJECT_EDIT_TOOLS,
+            *APP_ADD_TOOLS,
+            *APP_EDIT_TOOLS,
+            *APP_REMOVE_TOOLS,
+            *GITHUB_READ_TOOLS,
+            *REPO_ADD_TOOLS,
+            *REPO_EDIT_TOOLS,
+            *REPO_REMOVE_TOOLS,
+            *READ_DENY_GET_TOOLS,
+            *READ_DENY_SET_TOOLS,
+            *CV_SCHEMA_READ_TOOLS,
+            *CV_SCHEMA_ADD_TOOLS,
+            *CV_SCHEMA_REMOVE_TOOLS,
+            *UNASSIGNED_READ_TOOLS,
+            *UNASSIGNED_ASSIGN_TOOLS,
+            *ADMIN_GET_TOOLS,
+            *ADMIN_SET_TOOLS,
+            *AUDIT_TOOLS,
+            *TOKEN_READ_TOOLS,
+            *TOKEN_REVOKE_TOOLS,
+            *OAUTH_TOOLS,
+            *OPS_READ_TOOLS,
+            *OPS_BACKUP_TOOLS,
+            *OPS_JOB_TOOLS,
+            *OPS_PURGE_TOOLS,
+        ]
     )
-    assert [p["name"] for p in first["prompts"]] == sorted(PROMPTS)
-    assert {r["uri"] for r in first["resources"]} == {CATALOG_URI, CAVEATS_URI}
+    assert {r["uri"] for r in first["resources"]} == {
+        CATALOG_URI,
+        CAVEATS_URI,
+        SETUP_GUIDE_URI,
+        TOOLS_GUIDE_URI,
+    }
+    assert [p["name"] for p in first["prompts"]] == sorted([*PROMPTS, *SETUP_PROMPTS])
 
 
 async def test_schemas_are_valid_and_annotations_correct(site: dict[str, str]) -> None:
@@ -306,7 +533,26 @@ async def test_schemas_are_valid_and_annotations_correct(site: dict[str, str]) -
         assert out["required"][0] == "provenance", name  # U-03
         assert "untrusted" in out["properties"], name  # S-08
         required = t["inputSchema"].get("required", [])
-        if name not in GLOBAL_TOOLS:
+        if name not in (
+            *GLOBAL_TOOLS,
+            *SETUP_TOOLS,
+            *HUMAN_TOOLS,
+            *SOURCE_CARD_TOOLS,
+            *PROJECT_CREATE_TOOLS,
+            *READ_DENY_GET_TOOLS,
+            *READ_DENY_SET_TOOLS,
+            *UNASSIGNED_READ_TOOLS,
+            *ADMIN_GET_TOOLS,
+            *ADMIN_SET_TOOLS,
+            *AUDIT_TOOLS,
+            *TOKEN_READ_TOOLS,
+            *TOKEN_REVOKE_TOOLS,
+            *OAUTH_TOOLS,
+            *OPS_READ_TOOLS,
+            *OPS_BACKUP_TOOLS,
+            *OPS_JOB_TOOLS,
+            *OPS_PURGE_TOOLS,
+        ):
             assert "project" in required, name  # U-09
         hints = {k: t["annotations"].get(k) for k in READ_HINTS}
         expected = (
@@ -314,12 +560,90 @@ async def test_schemas_are_valid_and_annotations_correct(site: dict[str, str]) -
             if name in SOURCE_TOOLS
             else SYNC_HINTS
             if name in SYNC_TOOLS
+            or name in CONNECTION_TOOLS
+            or name in HISTORY_RETRY_TOOLS
+            or name in DISCOVER_TOOLS
+            else GITHUB_READ_HINTS
+            if name in GITHUB_READ_TOOLS
+            else REPO_ADD_HINTS
+            if name in REPO_ADD_TOOLS
+            else LINK_HINTS
+            if name in LINK_TOOLS
+            or name in CREATE_TOOLS
+            or name in PROJECT_CREATE_TOOLS
+            or name in APP_ADD_TOOLS
+            or name in CV_SCHEMA_ADD_TOOLS
+            or name in OAUTH_CREATE_TOOLS
+            else SETTINGS_HINTS
+            if name in SETTINGS_TOOLS
+            or name in BINDING_TOOLS
+            or name in PROJECT_EDIT_TOOLS
+            or name in APP_EDIT_TOOLS
+            or name in REPO_EDIT_TOOLS
+            or name in READ_DENY_SET_TOOLS
+            or name in UNASSIGNED_ASSIGN_TOOLS
+            or name in ADMIN_SET_TOOLS
+            or name in OAUTH_SET_TOOLS
+            or name in GUARDRAIL_SET_TOOLS
+            or name in OPS_BACKUP_TOOLS
+            or name in OPS_JOB_TOOLS
+            else REDUCE_HINTS
+            if name in REDUCE_TOOLS
+            or name in APP_REMOVE_TOOLS
+            or name in REPO_REMOVE_TOOLS
+            or name in CV_SCHEMA_REMOVE_TOOLS
+            or name in TOKEN_REVOKE_TOOLS
+            or name in OAUTH_REVOKE_TOOLS
+            or name in OPS_PURGE_TOOLS
+            else SETUP_HINTS[name]
+            if name in SETUP_TOOLS
             else ACTION_HINTS.get(name, READ_HINTS)
         )
         assert hints == expected, name
     assert all(
         next(t for t in tools if t["name"] == n)["annotations"]["readOnlyHint"] for n in ACTION_READ_TOOLS
     )
+
+
+_SECRET_FIELD = re.compile(
+    r"secret|password|passphrase|private_key|api_key|apikey|access_token|refresh_token|credential|^token$"
+)
+
+
+def secret_fields(schema: Any, path: str = "") -> list[str]:
+    """Input fields that would carry a secret: a secret-like name, ``writeOnly`` or ``format: password``."""
+    found: list[str] = []
+    if isinstance(schema, dict):
+        for name, prop in (schema.get("properties") or {}).items():
+            here = f"{path}.{name}"
+            if _SECRET_FIELD.search(name.lower()) or (
+                isinstance(prop, dict) and (prop.get("writeOnly") is True or prop.get("format") == "password")
+            ):
+                found.append(here)
+            found += secret_fields(prop, here)
+        for key in ("items", "additionalProperties", "anyOf", "oneOf", "allOf", "$defs"):
+            sub = schema.get(key)
+            subs = (
+                sub.values()
+                if key == "$defs" and isinstance(sub, dict)
+                else sub
+                if isinstance(sub, list)
+                else [sub]
+            )
+            for item in subs:
+                found += secret_fields(item, path)
+    return found
+
+
+async def test_no_input_schema_has_a_secret_field(site: dict[str, str]) -> None:
+    """Secrets never pass through the LLM (P16.12, U-08/S-01): no tool asks for one in its arguments."""
+    tools = (await _lists(site, "all"))["tools"]
+    assert {
+        t["name"]: secret_fields(t["inputSchema"]) for t in tools if secret_fields(t["inputSchema"])
+    } == {}
+    probe = {"type": "object", "properties": {"opts": {"type": "object", "properties": {"api_key": {}}}}}
+    assert secret_fields(probe) == [".opts.api_key"]
+    assert secret_fields({"properties": {"value": {"type": "string", "writeOnly": True}}}) == [".value"]
 
 
 # --- 401 ---------------------------------------------------------------------------------------------------
@@ -397,7 +721,14 @@ async def test_every_result_starts_with_provenance_and_matches_its_schema(site: 
             assert json.loads(text) == data, name
     http, client = _client(site, "puzzle")
     async with http, client:
-        for uri in (CATALOG_URI, CAVEATS_URI, f"mia://projects/{PUZZLE}"):
+        for uri in (
+            CATALOG_URI,
+            CAVEATS_URI,
+            f"mia://projects/{PUZZLE}",
+            SETUP_GUIDE_URI,
+            TOOLS_GUIDE_URI,
+            "mia://guide/source/revenuecat",
+        ):
             contents = (await client.read_resource(uri)).contents
             assert contents, uri
             for c in contents:
@@ -433,10 +764,18 @@ async def test_proposal_tools_answer_with_provenance_and_refuse_what_they_cannot
             ("actions_list", {"project": "portfolio"}),
             ("actions_capabilities", {"project": "portfolio"}),
             ("actions_get", {"project": PUZZLE, "proposal_id": "prop_missing"}),
+        ],
+    )
+    results += await _calls(
+        site,
+        "all",
+        [
             ("actions_propose", propose),
             ("actions_cancel", {"project": PUZZLE, "proposal_id": "prop_missing"}),
         ],
+        mode="legacy",  # the tool error text a 2025-era session gets (P16.07)
     )
+    _assert_step_up(_step_up(site, "all", "actions_propose", propose), "propose")
     for name, result in zip(("actions_capabilities", "actions_list", "actions_list"), results, strict=False):
         data = _ok(result)
         Draft202012Validator(schemas[name]).validate(data)
@@ -462,25 +801,25 @@ async def test_proposal_tools_answer_with_provenance_and_refuse_what_they_cannot
 async def test_the_sync_scope_allows_sync_request_only(site: dict[str, str]) -> None:
     """ADR-0039 (P11.58): ``sync`` reaches ``sync_request`` and nothing else; ``read`` reaches neither."""
     action = {"source": "tiktok_ads", "entity": "campaign/1", "action_type": "set_status", "params": {}}
-    sync = ("sync_request", {"project": PUZZLE, "repo": "acme/not-bound"})
-    syncer = await _calls(
-        site,
-        "syncer",
-        [
-            sync,
-            ("actions_propose", {"project": PUZZLE, "actions": [action], "rationale": "test"}),
-            ("actions_cancel", {"project": PUZZLE, "proposal_id": "prop_missing"}),
-            ("project_overview", {"project": PUZZLE}),
-        ],
-    )
+    sync: tuple[str, dict[str, Any]] = ("sync_request", {"project": PUZZLE, "repo": "acme/not-bound"})
+    refused: list[tuple[str, dict[str, Any]]] = [
+        ("actions_propose", {"project": PUZZLE, "actions": [action], "rationale": "test"}),
+        ("actions_cancel", {"project": PUZZLE, "proposal_id": "prop_missing"}),
+        ("project_overview", {"project": PUZZLE}),
+    ]
+    syncer = await _calls(site, "syncer", [sync, *refused], mode="legacy")
     assert all(r.is_error for r in syncer)
     assert "scope" not in _text(syncer[0])  # past the scope check: the repository is simply not bound
     assert "no propose scope" in _text(syncer[1])
     assert "no propose scope" in _text(syncer[2])
     assert "no read scope" in _text(syncer[3])
-    reader = await _calls(site, "all", [sync])
+    assert "scope" not in _text((await _calls(site, "syncer", [sync]))[0])  # 2026-07-28: dispatched too
+    for (name, arguments), scope in zip(refused, ("propose", "propose", "read"), strict=True):
+        _assert_step_up(_step_up(site, "syncer", name, arguments), scope)  # P16.07
+    reader = await _calls(site, "all", [sync], mode="legacy")
     assert reader[0].is_error
     assert "no sync scope" in _text(reader[0])
+    _assert_step_up(_step_up(site, "all", *sync), "sync")
     proposer = await _calls(site, "proposer", [sync])
     assert "scope" not in _text(proposer[0])  # propose implies sync
 
@@ -558,6 +897,7 @@ async def test_source_text_in_json_tools_is_marked(site: dict[str, str]) -> None
         "streams[].open_gaps[].last_fill_error",
         "jobs[].error",
         "jobs[].waiting_for",
+        "connections[].last_test_result",  # P16.05: a connection test's redacted error
     ]
     planted = next(s for s in sync["streams"] if s["stream"] == "planted")
     assert planted["last_error"] == escape(JOB_ERROR)
@@ -577,14 +917,35 @@ async def test_source_text_in_json_tools_is_marked(site: dict[str, str]) -> None
         result = (await _calls(site, "puzzle", [(name, args)]))[0]
         _assert_not_forged(_text(result))
         assert JOB_ERROR not in _text(result)  # warnings name the failed stream, never its pull error text
-        # P14.16: a hold's reason can be quoted in a warning, so the warnings are marked as source text
-        assert _ok(result)["untrusted"]["fields"] == ["warnings[]"]
+        # P14.16: a hold's reason can be quoted in a warning, so the warnings are marked as source text;
+        # P17.11: project_overview also serves typed names and the Overview's bindings and connections
+        expected = (
+            ["warnings[]"]
+            if name == "mia_overview"
+            else [
+                "name",
+                "aliases[]",
+                "description",
+                "bindings[].selector_value",
+                "bindings[].name",
+                "usable_connections[].display_name",
+                "warnings[]",
+            ]
+        )
+        assert _ok(result)["untrusted"]["fields"] == expected
 
 
 async def test_resources_carry_no_raw_payload(site: dict[str, str]) -> None:
     http, client = _client(site, "puzzle")
     async with http, client:
-        for uri in (CATALOG_URI, CAVEATS_URI, f"mia://projects/{PUZZLE}"):
+        for uri in (
+            CATALOG_URI,
+            CAVEATS_URI,
+            f"mia://projects/{PUZZLE}",
+            SETUP_GUIDE_URI,
+            TOOLS_GUIDE_URI,
+            "mia://guide/source/revenuecat",
+        ):
             texts = []
             for c in (await client.read_resource(uri)).contents:
                 assert isinstance(c, TextResourceContents)

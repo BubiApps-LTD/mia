@@ -41,6 +41,7 @@ from mia.connectors.base.http import Response as FetchResponse
 from mia.mcp import tokens as tokens_module
 from mia.mcp.server import apply_public_url
 from mia.mcp.tokens import StateTokenVerifier, TokenStore
+from mia.mcp.tools import TOOL_SCOPES
 from mia.oauth.cimd import CACHE_TTL, CimdResolver
 from mia.oauth.clients import OAuthClient, hash_secret
 from mia.oauth.registry import CLIENT_ID_PREFIX, MAX_DYNAMIC_CLIENTS, ClientRegistry, client_lookup
@@ -52,7 +53,7 @@ from mia.oauth.server import (
     TOKEN_PATH,
     OAuthTokenVerifier,
 )
-from mia.oauth.store import ACCESS_LIFETIME, ACCESS_PREFIX, CODE_LIFETIME, GrantError, OAuthStore
+from mia.oauth.store import ACCESS_LIFETIME, ACCESS_PREFIX, CODE_LIFETIME, SCOPES, GrantError, OAuthStore
 from mia.panel_api.security import (
     CLIENT_FAILURES,
     CSRF_HEADER,
@@ -61,6 +62,7 @@ from mia.panel_api.security import (
     csrf_token,
     totp_code,
 )
+from mia.state.projects import ProjectStore
 from mia.state.settings import set_oauth_dcr_enabled, set_public_url
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
@@ -210,7 +212,8 @@ def test_protected_resource_metadata_rfc9728(client: TestClient) -> None:
     body = response.json()
     assert body["resource"] == RESOURCE
     assert body["authorization_servers"] == [ISSUER]
-    assert body["scopes_supported"] == ["read", "sync", "propose"]  # sync: ADR-0039 (P11.58)
+    # ADR-0039 (sync), ADR-0045 (configure, secrets, admin; P16.06)
+    assert body["scopes_supported"] == ["read", "sync", "propose", "configure", "secrets", "admin"]
     assert body["bearer_methods_supported"] == ["header"]
     assert (
         client.get("/.well-known/oauth-protected-resource").status_code == 404
@@ -227,7 +230,7 @@ def test_authorization_server_metadata_rfc8414(client: TestClient) -> None:
     assert body["authorization_response_iss_parameter_supported"] is True
     assert set(body["grant_types_supported"]) == {"authorization_code", "refresh_token"}
     assert "none" in body["token_endpoint_auth_methods_supported"]
-    assert body["scopes_supported"] == ["read", "sync", "propose"]
+    assert body["scopes_supported"] == ["read", "sync", "propose", "configure", "secrets", "admin"]  # P16.06
 
 
 def test_mcp_401_names_the_resource_metadata(client: TestClient) -> None:
@@ -315,6 +318,50 @@ def test_consent_needs_the_totp_code_when_enabled(client: TestClient) -> None:
     assert "code" in _query(ok)
 
 
+def test_a_replayed_totp_code_keeps_the_project_choice(client: TestClient) -> None:
+    """P17 review (R1-1): with TOTP on, the code that opened the project list is used up. Allowing with the
+    chosen projects and that same code is refused (no replay), but the answer keeps the choice, so the next
+    code completes the consent in one step instead of reopening the list. No project name is shown."""
+    ProjectStore(_engine(client)).create_project("Secret Launch", project_id="prj-secret")
+    ProjectStore(_engine(client)).create_project("Other", project_id="prj-other")
+    auth = client.app.state.panel_auth  # type: ignore[attr-defined]
+    assert isinstance(auth, PanelAuth)
+    enrollment = auth.begin_totp()
+    step = int(datetime.now(UTC).timestamp()) // 30
+    auth.enable_totp(totp_code(enrollment.secret, step - 1))
+    verifier, challenge = _pkce()
+    first = totp_code(enrollment.secret, step)
+    listed = _consent(client, _auth_params(challenge), project_access="chosen", totp_code=first)
+    assert (listed.status_code, "location" in listed.headers) == (200, False)
+    assert 'name="project" value="prj-secret"' in listed.text
+
+    replayed = _consent(
+        client, _auth_params(challenge), project_access="chosen", project="prj-secret", totp_code=first
+    )
+    assert replayed.status_code == 403, replayed.text  # the used code is still refused
+    assert "location" not in replayed.headers
+    assert 'name="project_access" value="chosen" checked' in replayed.text
+    assert '<input type="hidden" name="project" value="prj-secret">' in replayed.text  # the choice is kept
+    assert "Secret Launch" not in replayed.text  # still no project named before the password
+    assert "prj-other" not in replayed.text
+
+    # the next code, with the form as returned, completes the consent in one step
+    query = _query(
+        _consent(
+            client,
+            _auth_params(challenge),
+            project_access="chosen",
+            project="prj-secret",
+            totp_code=totp_code(enrollment.secret, step + 1),
+        )
+    )
+    granted = _exchange(client, query["code"], verifier)
+    assert granted.status_code == 200, granted.text
+    seen = OAuthStore(_engine(client)).verify(granted.json()["access_token"], RESOURCE)
+    assert seen is not None
+    assert seen.projects == ["prj-secret"]
+
+
 def test_cross_origin_consent_is_refused(client: TestClient) -> None:
     _, challenge = _pkce()
     response = client.post(
@@ -355,7 +402,7 @@ def test_untrusted_client_or_redirect_is_never_redirected(
         ({"code_challenge": None}, "invalid_request"),
         ({"code_challenge_method": "plain"}, "invalid_request"),
         ({"code_challenge_method": None}, "invalid_request"),
-        ({"scope": "read admin"}, "invalid_scope"),
+        ({"scope": "read approve"}, "invalid_scope"),  # admin is a scope since P16.06; approve never
         ({"resource": "https://other.example.test/mcp"}, "invalid_target"),
         ({"resource": f"{ISSUER}/api"}, "invalid_target"),
     ],
@@ -394,6 +441,67 @@ def test_full_flow_reaches_mcp_with_the_granted_scope(client: TestClient) -> Non
     # ADR-0039: a client can ask for sync alone, and the scopes come back in canonical order
     assert _tokens(client, scope="sync")["scope"] == "sync"
     assert _tokens(client, scope="propose sync read")["scope"] == "read sync propose"
+
+
+META_2026 = {
+    "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+    "io.modelcontextprotocol/clientInfo": {"name": "oauth", "version": "0"},
+    "io.modelcontextprotocol/clientCapabilities": {},
+}
+
+
+def _tool_call(client: TestClient, token: str, name: str, *, headers: bool) -> Response:
+    """``tools/call`` as a 2026-07-28 client sends it (``Mcp-Method``/``Mcp-Name``) or a 2025-11-25 one."""
+    arguments = {"project": "acme", "repo": "acme/app"}
+    if headers:
+        version = "2026-07-28"
+        params: dict[str, Any] = {"name": name, "arguments": arguments, "_meta": META_2026}
+        extra = {"Mcp-Method": "tools/call", "Mcp-Name": name}
+    else:
+        version = "2025-11-25"
+        params = {"name": name, "arguments": arguments}
+        extra = {}
+    return client.post(
+        "/mcp",
+        json={"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": params},
+        headers={**MCP_HEADERS, "Authorization": f"Bearer {token}", "MCP-Protocol-Version": version, **extra},
+    )
+
+
+def test_a_call_without_its_scope_gets_insufficient_scope(client: TestClient) -> None:
+    """P16.07 (ADR-0045 step-up): a 2026-07-28 ``tools/call`` names its tool in ``Mcp-Name``, so a token
+    without the tool's scope gets HTTP 403 ``insufficient_scope`` naming the scope before dispatch; a
+    2025-era call without the headers gets the same text as a tool error."""
+    read = _tokens(client)["access_token"]
+    refused = _tool_call(client, read, "sync_request", headers=True)
+    assert refused.status_code == 403, refused.text
+    challenge = refused.headers["www-authenticate"]
+    assert challenge.startswith("Bearer ")
+    assert 'error="insufficient_scope"' in challenge
+    assert 'scope="sync"' in challenge
+    assert f'resource_metadata="{ISSUER}{PRM_PATH}"' in challenge
+    assert refused.json()["error"] == "insufficient_scope"
+    assert "sync_request needs sync" in refused.json()["error_description"]
+
+    legacy = _tool_call(client, read, "sync_request", headers=False)
+    assert legacy.status_code == 200, legacy.text
+    result = legacy.json()["result"]
+    assert result["isError"] is True
+    text = " ".join(c["text"] for c in result["content"])
+    assert "this token has no sync scope; sync_request needs sync" in text
+
+    # a scope that implies the needed one passes the check (propose implies sync, ADR-0039), and a tool
+    # the token's scope covers is dispatched as before
+    propose = _tokens(client, scope="propose")["access_token"]
+    assert _tool_call(client, propose, "sync_request", headers=True).status_code == 200
+    assert _tool_call(client, read, "projects_list", headers=True).status_code == 200
+    # an unknown tool name is left to the SDK (its own error), never a 403
+    assert _tool_call(client, read, "no_such_tool", headers=True).status_code == 200
+
+    # one table for every live tool, each scope a real one
+    live = {t.name for t in anyio.run(client.app.state.mcp_server.list_tools)}  # type: ignore[attr-defined]
+    assert set(TOOL_SCOPES) == live
+    assert set(TOOL_SCOPES.values()) <= set(SCOPES)
 
 
 def test_pkce_is_enforced(client: TestClient) -> None:
@@ -479,6 +587,109 @@ def test_refresh_can_narrow_but_never_widen(client: TestClient) -> None:
     assert (
         client.post(TOKEN_PATH, data={**refresh, "scope": "read propose"}).json()["error"] == "invalid_scope"
     )
+
+
+def _connections(client: TestClient, token: str, project: str) -> dict[str, Any]:
+    """``connections_list`` for ``project`` with an OAuth access token (a project-taking read tool)."""
+    return _admin_call(client, token, "connections_list", {"project": project})
+
+
+def _error_text(result: dict[str, Any]) -> str:
+    assert result.get("isError") is True, result
+    return " ".join(c["text"] for c in result["content"])
+
+
+def test_a_grant_restricted_to_one_project_cannot_read_another(client: TestClient) -> None:
+    """P17.23 (U-09): the consent page can restrict a grant to chosen projects, as a bearer token can. A
+    grant consented for project A reads A, gets "unknown project" for B and cannot use ``portfolio``; after a
+    refresh the restriction holds. Without a choice the grant keeps every project (the default)."""
+    engine = _engine(client)
+    store = ProjectStore(engine)
+    store.create_project("Project A", project_id="prj-a")
+    store.create_project("Project B <b>", project_id="prj-b")
+    _, challenge = _pkce()
+    page = client.get(AUTHORIZE_PATH, params=_auth_params(challenge))
+    assert 'name="project_access" value="all" checked' in page.text  # default: every project
+    # the projects are listed after the password (P17 review r1); "chosen" with none issues no code
+    listed = _consent(client, _auth_params(challenge), project_access="chosen")
+    assert (listed.status_code, "location" in listed.headers) == (200, False)
+    assert 'name="project" value="prj-a"' in listed.text
+    assert "Project B &lt;b&gt;" in listed.text  # a project name is escaped
+    # an unknown project issues no code
+    refused = _consent(client, _auth_params(challenge), project_access="chosen", project="prj-nope")
+    assert refused.status_code == 400, refused.text
+    assert "location" not in refused.headers
+
+    verifier, challenge = _pkce()
+    query = _query(_consent(client, _auth_params(challenge), project_access="chosen", project="prj-a"))
+    granted = _exchange(client, query["code"], verifier)
+    assert granted.status_code == 200, granted.text
+    tokens = granted.json()
+    seen = OAuthStore(engine).verify(tokens["access_token"], RESOURCE)
+    assert seen is not None
+    assert seen.projects == ["prj-a"]
+
+    def holds(access: str) -> None:
+        assert _connections(client, access, "prj-a").get("isError") is not True
+        assert "unknown project" in _error_text(_connections(client, access, "prj-b"))
+        assert "all-projects token" in _error_text(_connections(client, access, "portfolio"))
+
+    holds(tokens["access_token"])
+    rotated = client.post(
+        TOKEN_PATH,
+        data={
+            "grant_type": "refresh_token",
+            "client_id": PUBLIC.client_id,
+            "refresh_token": tokens["refresh_token"],
+        },
+    )
+    assert rotated.status_code == 200, rotated.text
+    holds(rotated.json()["access_token"])
+
+    # two chosen projects reach both; no choice keeps every project and the portfolio
+    verifier, challenge = _pkce()
+    two = client.post(
+        AUTHORIZE_PATH,
+        data={
+            **_auth_params(challenge),
+            "password": PASSWORD,
+            "decision": "allow",
+            "project_access": "chosen",
+            "project": ["prj-a", "prj-b"],
+        },
+        headers={"Origin": ISSUER},
+        follow_redirects=False,
+    )
+    both = _exchange(client, _query(two)["code"], verifier).json()["access_token"]
+    assert OAuthStore(engine).verify(both, RESOURCE).projects == ["prj-a", "prj-b"]  # type: ignore[union-attr]
+    everything = _tokens(client)["access_token"]
+    assert OAuthStore(engine).verify(everything, RESOURCE).projects is None  # type: ignore[union-attr]
+    assert _connections(client, everything, "prj-b").get("isError") is not True
+    assert _connections(client, everything, "portfolio").get("isError") is not True
+
+
+def test_the_consent_page_names_no_project_before_the_password(client: TestClient) -> None:
+    """P17 review r1 (U-09): the consent page is open to whoever holds a valid authorization request, so it
+    lists the projects only after the panel password (and TOTP) was checked, never before."""
+    store = ProjectStore(_engine(client))
+    store.create_project("Secret Launch", project_id="prj-secret")
+    _, challenge = _pkce()
+    page = client.get(AUTHORIZE_PATH, params=_auth_params(challenge))
+    assert page.status_code == 200, page.text
+    assert "Secret Launch" not in page.text
+    assert "prj-secret" not in page.text
+    assert 'name="project_access" value="chosen"' in page.text  # the choice itself is offered
+    # a wrong password, with or without a choice, shows no project either
+    for form in ({"password": "wrong"}, {"password": "wrong", "project_access": "chosen"}):
+        refused = _consent(client, _auth_params(challenge), **form)
+        assert refused.status_code == 403, refused.text
+        assert "Secret Launch" not in refused.text
+        assert "prj-secret" not in refused.text
+    # after the password the owner sees the projects to choose from; no code is issued yet
+    listed = _consent(client, _auth_params(challenge), project_access="chosen")
+    assert listed.status_code == 200, listed.text
+    assert "location" not in listed.headers
+    assert 'name="project" value="prj-secret"' in listed.text
 
 
 def test_access_token_is_bound_to_the_resource_url(client: TestClient) -> None:
@@ -889,7 +1100,7 @@ def test_dcr_is_off_by_default_and_opt_in(registry_client: TestClient, data_dir:
         ),
         ({"redirect_uris": [REDIRECT], "grant_types": ["client_credentials"]}, "invalid_client_metadata"),
         ({"redirect_uris": [REDIRECT], "response_types": ["token"]}, "invalid_client_metadata"),
-        ({"redirect_uris": [REDIRECT], "scope": "admin"}, "invalid_client_metadata"),
+        ({"redirect_uris": [REDIRECT], "scope": "approve"}, "invalid_client_metadata"),  # never a scope
     ):
         refused = registry_client.post(REGISTER_PATH, json=bad)
         assert refused.status_code == 400, bad
@@ -915,3 +1126,139 @@ def test_dcr_live_clients_are_capped(registry_client: TestClient) -> None:
     refused = registry_client.post(REGISTER_PATH, json={"redirect_uris": [REDIRECT]})
     assert refused.status_code == 400
     assert refused.json()["error"] == "invalid_client_metadata"
+
+
+# --- P17.22: OAuth clients, grants and DCR over MCP --------------------------------------------------------
+
+
+def _admin_call(client: TestClient, token: str, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    """``tools/call`` with an agent token; returns the JSON-RPC result (``isError`` on a tool error)."""
+    answer = client.post(
+        "/mcp",
+        json={
+            "jsonrpc": "2.0",
+            "id": 9,
+            "method": "tools/call",
+            "params": {"name": name, "arguments": arguments},
+        },
+        headers={**MCP_HEADERS, "Authorization": f"Bearer {token}", "MCP-Protocol-Version": "2025-11-25"},
+    )
+    assert answer.status_code == 200, answer.text
+    result = dict(answer.json()["result"])
+    assert "client_secret" not in json.dumps(result)  # U-08: never a secret field, never a secret
+    assert "mia_cs_" not in json.dumps(result)
+    assert "secret_hash" not in json.dumps(result)
+    return result
+
+
+def _admin_data(client: TestClient, token: str, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    result = _admin_call(client, token, name, arguments)
+    assert result.get("isError") is not True, result
+    data = dict(result["structuredContent"])
+    assert next(iter(data)) == "provenance"  # U-03
+    return data
+
+
+def _admin_error(client: TestClient, token: str, name: str, arguments: dict[str, Any]) -> str:
+    result = _admin_call(client, token, name, arguments)
+    assert result.get("isError") is True, result
+    return " ".join(c["text"] for c in result["content"])
+
+
+def test_oauth_admin_over_mcp_is_tighten_only(registry_client: TestClient, data_dir: Path) -> None:
+    """P17.22 (R-MCP, U-08, S-03): an admin agent lists OAuth clients and grants, creates public clients and
+    revokes clients and grants over MCP with the panel's code; a confidential client and turning DCR on are
+    the human's steps: the tool changes nothing and returns the Agents page link."""
+    engine = _engine(registry_client)
+    admin = TokenStore(engine).create("admin agent", scopes=["read", "admin"]).token
+    reader = TokenStore(engine).create("read agent", scopes=["read"]).token
+
+    # a public client created over MCP runs the authorization flow (no secret exists for it)
+    created = _admin_data(
+        registry_client,
+        admin,
+        "oauth_client_create",
+        {"name": "Agent made client", "redirect_uris": [REDIRECT]},
+    )
+    assert created["created"] is True
+    public = created["client"]
+    assert public["client_id"].startswith(CLIENT_ID_PREFIX)
+    assert (public["kind"], public["confidential"], public["active"]) == ("registered", False, True)
+    tokens = _flow(registry_client, public["client_id"], REDIRECT)
+    assert tokens.status_code == 200, tokens.text
+    access = tokens.json()["access_token"]
+    assert _mcp(registry_client, access).status_code == 200
+
+    # a confidential client is the human's step: nothing is stored, the Agents page link comes back
+    confidential = _admin_data(
+        registry_client,
+        admin,
+        "oauth_client_create",
+        {"name": "Secret client", "redirect_uris": [REDIRECT], "confidential": True},
+    )
+    assert confidential["created"] is False
+    assert confidential["client"] is None
+    assert confidential["human_step"]["url"] == f"{ISSUER}/agents"
+    assert confidential["human_step"]["step"] == "oauth"
+
+    # the list is the panel's section (U-08: no secret, no hash)
+    listed = _admin_data(registry_client, admin, "oauth_clients_list", {})
+    registry_client.cookies.clear()
+    _panel(registry_client)
+    panel = registry_client.get("/api/mcp/oauth").json()
+    registry_client.cookies.clear()
+    assert [c["client_id"] for c in listed["clients"]] == [c["client_id"] for c in panel["clients"]]
+    assert [c["client_id"] for c in listed["clients"]] == [public["client_id"]]
+    assert [g["grant_id"] for g in listed["grants"]] == [g["grant_id"] for g in panel["grants"]]
+    assert (listed["enabled"], listed["issuer"], listed["dcr_enabled"]) == (True, ISSUER, False)
+    [grant] = listed["grants"]
+    assert grant["client_id"] == public["client_id"]
+    assert "clients[].name" in listed["untrusted"]["fields"]
+
+    # a revoked grant's token gets 401; a repeat changes nothing; an unknown grant is a tool error
+    revoked = _admin_data(registry_client, admin, "oauth_grant_revoke", {"grant_id": grant["grant_id"]})
+    assert revoked["changed"] is True
+    assert _mcp(registry_client, access).status_code == 401
+    again = _admin_data(registry_client, admin, "oauth_grant_revoke", {"grant_id": grant["grant_id"]})
+    assert again["changed"] is False
+    assert "unknown grant" in _admin_error(registry_client, admin, "oauth_grant_revoke", {"grant_id": "nope"})
+
+    # DCR on is the human's step: /oauth/register stays 404 and the link comes back; off applies at once
+    request = {"redirect_uris": [REDIRECT], "token_endpoint_auth_method": "none"}
+    switched = _admin_data(registry_client, admin, "oauth_dcr_set", {"enabled": True})
+    assert (switched["changed"], switched["dcr_enabled"]) == (False, False)
+    assert switched["human_step"]["url"] == f"{ISSUER}/agents"
+    assert registry_client.post(REGISTER_PATH, json=request).status_code == 404
+    set_oauth_dcr_enabled(engine, True)  # the human turned it on in the panel
+    assert registry_client.post(REGISTER_PATH, json=request).status_code == 201
+    off = _admin_data(registry_client, admin, "oauth_dcr_set", {"enabled": False})
+    assert (off["changed"], off["dcr_enabled"], off["human_step"]) == (True, False, None)
+    assert registry_client.post(REGISTER_PATH, json=request).status_code == 404
+
+    # revoking the client stops it at the authorization endpoint; a repeat changes nothing
+    gone = _admin_data(registry_client, admin, "oauth_client_revoke", {"client_id": public["client_id"]})
+    assert (gone["changed"], gone["client"]["active"]) == (True, False)
+    _, challenge = _pkce()
+    refused = registry_client.get(
+        AUTHORIZE_PATH, params=_auth_params(challenge, client_id=public["client_id"], redirect_uri=REDIRECT)
+    )
+    assert refused.status_code == 400
+    assert (
+        _admin_data(registry_client, admin, "oauth_client_revoke", {"client_id": public["client_id"]})[
+            "changed"
+        ]
+        is False
+    )
+    assert "unknown client" in _admin_error(
+        registry_client, admin, "oauth_client_revoke", {"client_id": "mia_client_nobody"}
+    )
+
+    # a token without the admin scope changes nothing; no secret was ever stored for the public client
+    for name, arguments in (
+        ("oauth_clients_list", {}),
+        ("oauth_client_create", {"name": "x", "redirect_uris": [REDIRECT]}),
+        ("oauth_dcr_set", {"enabled": False}),
+    ):
+        assert "no admin scope" in _admin_error(registry_client, reader, name, arguments)
+    dump = "\n".join(sqlite3.connect(data_dir / "state.sqlite").iterdump())
+    assert "mia_cs_" not in dump

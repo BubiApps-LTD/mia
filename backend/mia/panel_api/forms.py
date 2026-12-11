@@ -11,57 +11,14 @@ the field and the rule that failed, never the value (U-08).
 
 import re
 from collections.abc import Mapping
-from typing import Any
 
 from fastapi import HTTPException, status
-from pydantic import BaseModel, ConfigDict
 
 from mia.connectors.base.spec import ConnectorSpec
+from mia.manage.credentials import CredentialField, credential_fields
+from mia.manage.credentials import credential_properties as _properties
 
 __all__ = ["CredentialField", "credential_fields", "validate_credential"]
-
-
-class CredentialField(BaseModel):
-    """One field of the credential form, from the connector's ``credential_schema``."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    name: str
-    title: str
-    description: str | None
-    required: bool
-    multiline: bool
-    secret: bool
-    """Masked while typed (``writeOnly`` or ``format: password``); never shown again either way."""
-    options: list[str] | None
-    """The allowed values (``enum``): the form shows a choice instead of a text field."""
-
-
-def _properties(spec: ConnectorSpec) -> Mapping[str, Mapping[str, Any]]:
-    properties = spec.auth.credential_schema.get("properties") or {}
-    return {str(k): v if isinstance(v, Mapping) else {} for k, v in properties.items()}
-
-
-def credential_fields(spec: ConnectorSpec | None) -> list[CredentialField]:
-    if spec is None:
-        return []
-    required = set(spec.auth.credential_schema.get("required") or ())
-    fields = []
-    for name, prop in _properties(spec).items():
-        description = prop.get("description")
-        enum = prop.get("enum")
-        fields.append(
-            CredentialField(
-                name=name,
-                title=str(prop.get("title") or name),
-                description=str(description) if description else None,
-                required=name in required,
-                multiline=prop.get("format") == "textarea" or bool(prop.get("multiline")),
-                secret=prop.get("writeOnly") is True or prop.get("format") == "password",
-                options=[str(v) for v in enum] if isinstance(enum, list) else None,
-            )
-        )
-    return fields
 
 
 def _refuse(message: str) -> HTTPException:

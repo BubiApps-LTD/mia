@@ -43,6 +43,7 @@ from tests.unit.test_approval_service import (
 )
 from tests.unit.test_panel_actions_api import Panel, panel  # noqa: F401 - the fixture
 
+OTHER_SESSION = "sess-other"
 LINK = "https://adsmanager.facebook.com/adsmanager/manage/campaigns?act=42&selected_campaign_ids=c1"
 
 
@@ -118,8 +119,124 @@ async def test_verification_reads_back_and_applies_only_when_every_field_holds(s
     assert len(notes) == 2
     assert all(e[2] == f"panel:{SESSION}" for e in notes)
     assert trail[-1][:3] == ("manual_required", "applied", f"panel:{SESSION}")
-    with pytest.raises(ApprovalError, match="only a manual step"):
-        await site.approvals.verify_manual(action_id, session_id=SESSION)
+    # a repeat after a lost answer returns the same applied result; it reads and records nothing
+    again = await site.approvals.verify_manual(action_id, session_id=OTHER_SESSION)
+    assert again == outcome
+    assert len(site.platform.reads) == reads + 3
+    assert events(site, action_id) == trail
+    with pytest.raises(ApprovalError, match="the action is applied; only a manual step"):
+        site.approvals.dismiss_manual(action_id, session_id=SESSION)  # an applied step is not closed again
+
+
+async def test_a_retry_overlapping_the_verification_that_applied_returns_its_result(
+    site: Site,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # P17 review round 1 (P17F-r0-3): the retry's lookup of a stored result runs while the original
+    # verification is still finishing (the step is open), and the original commits "applied" before the
+    # retry checks the step. The retry returns the stored applied result instead of refusing the step.
+    from mia.actions.manual import ManualSteps
+
+    action_id = await manual(site, TWO_FIELDS_S1)
+    site.platform.entities["adset/s1"].update({"daily_budget": "41.00", "countries": "DE,FR"})
+    outcome = await site.approvals.verify_manual(action_id, session_id=SESSION)
+    assert outcome.status == "applied"
+    trail, reads = events(site, action_id), len(site.platform.reads)
+    real = ManualSteps.verified
+    calls: list[str] = []
+
+    def before_the_commit(self: ManualSteps, action: str) -> object:
+        calls.append(action)
+        return None if len(calls) == 1 else real(self, action)  # the first lookup ran before the commit
+
+    monkeypatch.setattr(ManualSteps, "verified", before_the_commit)
+    again = await site.approvals.verify_manual(action_id, session_id=OTHER_SESSION)
+    assert again == outcome
+    assert len(site.platform.reads) == reads
+    assert events(site, action_id) == trail
+
+
+async def test_an_overlapping_verification_that_closes_second_returns_the_stored_result(
+    site: Site,  # noqa: F811
+) -> None:
+    # P17 review round 2 (P17F-r1-P17-05): two verifications both see the step open and both read back a
+    # match. The other one commits "applied" first; this one reaches the closing after that commit. It
+    # returns the stored applied result (the same detail as a later retry), not "moved meanwhile".
+    action_id = await manual(site, TWO_FIELDS_S1)
+    site.platform.entities["adset/s1"].update({"daily_budget": "41.00", "countries": "DE,FR"})
+    other: list[Any] = []
+    reads = 0
+
+    async def overlapped(connection_id: str, source: str, entity: str) -> Any:
+        nonlocal reads
+        reads += 1
+        if reads == 1:  # the other verification runs to its commit while this one reads back
+            other.append(await site.approvals.verify_manual(action_id, session_id=OTHER_SESSION))
+        site.clock.now += timedelta(seconds=1)  # this read-back is later, so its detail would differ
+        return await site.platform.live_read(connection_id, source, entity)
+
+    site.approvals._live_read = overlapped
+    outcome = await site.approvals.verify_manual(action_id, session_id=SESSION)
+    site.approvals._live_read = site.platform.live_read
+    (first,) = other
+    assert first.status == "applied"
+    assert outcome == first
+    trail = events(site, action_id)
+    assert [e[:3] for e in trail if e[1] == "applied"] == [
+        ("manual_required", "applied", f"panel:{OTHER_SESSION}")
+    ]
+    assert await site.approvals.verify_manual(action_id, session_id=SESSION) == first  # a later retry agrees
+    assert events(site, action_id) == trail
+
+
+async def test_two_closings_that_overlap_in_the_database_both_return_the_stored_result(
+    site: Site,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # P17F-r1-P17-05: two matching verifications enter the closing at the same time. One reads the open step
+    # and waits; the other commits "applied" meanwhile. In a deferred transaction the first one's write then
+    # fails on its stale WAL snapshot (SQLITE_BUSY_SNAPSHOT) instead of returning the stored result. Both
+    # must return the same applied result, and the step is applied once.
+    import threading
+
+    from mia.actions.store import ProposalStore
+
+    action_id = await manual(site, TWO_FIELDS_S1)
+    steps = site.approvals._steps()
+    real = ProposalStore.action
+    read_open, other_done = threading.Event(), threading.Event()
+
+    def action(self: ProposalStore, wanted: str, conn: Any = None) -> Any:
+        found = real(self, wanted, conn)
+        if conn is not None and threading.current_thread().name == "first":
+            read_open.set()
+            other_done.wait(1.0)  # the other closing commits now, unless it waits for this one
+        return found
+
+    monkeypatch.setattr(ProposalStore, "action", action)
+    results: dict[str, Any] = {}
+
+    def run(name: str) -> None:
+        detail = f"applied manually in the platform UI; read-back by {name} matches every changed field"
+        try:
+            results[name] = steps._settle(steps.close, action_id, "applied", f"panel:{name}", detail)
+        except Exception as exc:
+            results[name] = exc
+        if name == "second":
+            other_done.set()
+
+    first = threading.Thread(target=run, args=("first",), name="first")
+    first.start()
+    assert read_open.wait(10)
+    second = threading.Thread(target=run, args=("second",), name="second")
+    second.start()
+    first.join(30)
+    second.join(30)
+    assert not isinstance(results["first"], Exception), results["first"]
+    assert not isinstance(results["second"], Exception), results["second"]
+    assert results["first"] == results["second"]
+    assert results["first"].status == "applied"
+    assert [e[:2] for e in events(site, action_id) if e[1] == "applied"] == [("manual_required", "applied")]
 
 
 async def test_a_failed_live_read_keeps_the_step_open(site: Site) -> None:  # noqa: F811
@@ -140,6 +257,8 @@ async def test_a_step_can_be_dismissed_or_expires_and_then_reserves_nothing(site
     assert events(site, first)[-1] == ("manual_required", "cancelled", f"panel:{SESSION}", "done differently")
     with pytest.raises(ApprovalError, match="only a manual step"):
         site.approvals.dismiss_manual(first, session_id=SESSION)
+    with pytest.raises(ApprovalError, match="the action is cancelled; only a manual step"):
+        await site.approvals.verify_manual(first, session_id=SESSION)  # a closed step is not verified
 
     second = await manual(site, TWO_FIELDS_S1)
     assert _reserved(site) == 1  # an open manual step holds its place in the daily action limit
@@ -160,9 +279,12 @@ def _reserved(site: Site) -> int:  # noqa: F811
 
 
 async def test_only_a_manual_step_can_be_verified(site: Site) -> None:  # noqa: F811
-    action_id, _ = await approved(site)
+    action_id, approval = await approved(site)
     with pytest.raises(ApprovalError, match="the action is approved"):
         await site.approvals.verify_manual(action_id, session_id=SESSION)
+    assert (await site.approvals.execute(approval)).status == "applied"
+    with pytest.raises(ApprovalError, match="the action is applied; only a manual step"):
+        await site.approvals.verify_manual(action_id, session_id=SESSION)  # applied through the API
     with pytest.raises(ApprovalError, match="unknown action"):
         await site.approvals.verify_manual("act_none", session_id=SESSION)
 
@@ -207,7 +329,9 @@ async def test_the_panel_shows_the_link_and_verifies_or_dismisses(manual_panel: 
 
     assert ui.post(f"/api/actions/{second}/dismiss-manual", {}).json()["status"] == "cancelled"
     assert ui.post(f"/api/actions/{second}/dismiss-manual", {}).status_code == 409
-    assert ui.post(f"/api/actions/{first}/verify-manual").status_code == 409
+    repeat = ui.post(f"/api/actions/{first}/verify-manual")  # the answer was lost: the same result
+    assert (repeat.status_code, repeat.json()) == (200, done.json())
+    assert ui.post(f"/api/actions/{first}/dismiss-manual", {}).status_code == 409
     assert ui.post("/api/actions/act_none/verify-manual").status_code == 404
     review = ui.client.get(f"/api/actions/proposals/{proposal['proposal_id']}").json()
     assert [a["manual_link"] for a in review["actions"]] == [None, None]

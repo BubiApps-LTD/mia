@@ -324,9 +324,29 @@ def _credential_form(c: _Checker, schema: Mapping[str, Any]) -> None:
                 re.compile(str(pattern))
             except re.error:
                 c.fail(f"{path}.pattern", "is not a valid regular expression")
+        secret_pattern = prop.get("secret_pattern")
+        if secret_pattern is not None:
+            _secret_pattern(c, f"{path}.secret_pattern", secret_pattern)
     required = schema.get("required", [])
     if not isinstance(required, list) or any(r not in properties for r in required):
         c.fail("auth.credential_schema.required", "must list properties of the schema")
+
+
+def _secret_pattern(c: _Checker, path: str, raw: object) -> None:
+    """The shape MCP refuses in a tool argument (P16.12): searched inside free text, so it is unanchored
+    and never matches an empty string."""
+    if not isinstance(raw, str) or not raw:
+        c.fail(path, "must be a non-empty regular expression")
+        return
+    try:
+        compiled = re.compile(raw)
+    except re.error:
+        c.fail(path, "is not a valid regular expression")
+        return
+    if raw.startswith("^") or raw.endswith("$"):
+        c.fail(path, "must not be anchored (it is searched inside free text)")
+    if compiled.search("") is not None:
+        c.fail(path, "must not match an empty string")
 
 
 _GUIDE_TITLE_MAX = 60

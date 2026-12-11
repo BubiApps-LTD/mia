@@ -37,7 +37,7 @@ Connection rows hold no secret: the credential lives in the vault (U-08). A seal
 import json
 import re
 import uuid
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Final
@@ -244,6 +244,11 @@ class ProjectSnapshot:
         """The connection's recorded credential field names; ``None`` when not recorded yet."""
         names = next((n for cid, n in self.credential_fields if cid == connection_id), None)
         return None if names is None else frozenset(names)
+
+
+def checked_text(moment: datetime) -> str:
+    """``connections.credential_checked_at`` text (ISO 8601 UTC, seconds; P15.05)."""
+    return _iso(moment)
 
 
 def _iso(moment: datetime) -> str:
@@ -644,6 +649,19 @@ class ProjectStore:
             if credential is not None:
                 save_in(conn, credential)
 
+    def mark_credential_checked(self, connection_id: str, at: datetime | None = None) -> None:
+        """Record that the connection's credential passed a connection test at ``at`` (default: now, P15.05).
+
+        The connection page reads it to mark an earlier ``auth``/``permission`` sync error resolved."""
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                update(connections)
+                .where(connections.c.connection_id == connection_id)
+                .values(credential_checked_at=checked_text(at if at is not None else self._clock()))
+            )
+        if result.rowcount == 0:
+            raise ProjectNotFoundError(f"connection {connection_id} does not exist")
+
     def renew_connection(self, connection_id: str, *, status: str, expires_at: datetime | None) -> None:
         """A replaced credential was tested: record its status and its expiry (``None`` = none reported)."""
         values = {
@@ -668,11 +686,14 @@ class ProjectStore:
         default_branch: str,
         role: str,
         paths: Iterable[str] = (),
+        within: Collection[str] | None = None,
     ) -> None:
         """Bind GitHub ``repo`` (``owner/name``) to ``project_id`` through the connection ``connection_id``.
 
         The connection must be an account-level ``github`` connection; a repository is bound once per project
         (compared without case, as GitHub does). The connection's ``repo`` part is bound to the project too.
+        ``within`` (a project-restricted caller's projects): a connection a project outside them binds a
+        repository through is "not found", checked in the transaction that saves the binding (U-09).
         """
         name = _repo(repo)
         values = {
@@ -687,6 +708,17 @@ class ProjectStore:
         r = project_repos.c
         with self._engine.begin() as conn:
             self._check_repo_connection(conn, project_id, connection_id)
+            if within is not None:
+                foreign = conn.execute(
+                    select(r.project_id).where(
+                        r.connection_id == connection_id, r.project_id.not_in(sorted(within))
+                    )
+                ).first()
+                if foreign is not None:
+                    raise ProjectNotFoundError(
+                        f"GitHub connection {connection_id!r} not found in this project; "
+                        "connections_list(source=github) lists them"
+                    )
             taken = conn.execute(
                 select(r.repo).where(r.project_id == project_id, func.lower(r.repo) == name.lower())
             ).first()

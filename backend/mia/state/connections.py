@@ -101,6 +101,13 @@ __all__ = [
 ]
 
 RECENT_ERRORS: Final = 10
+"""The newest resolved sync errors a connection page lists (P15.05)."""
+OPEN_ERRORS: Final = 20
+"""The most open sync errors a connection page lists; resolved ones never push an open one out (P15.05)."""
+RESOLVED_ERRORS_FOR: Final = timedelta(days=7)
+"""How long a resolved sync error stays on the connection page (P15.05); the jobs table keeps it."""
+_CREDENTIAL_ERRORS: Final = frozenset({"auth", "permission"})
+"""``jobs.error_kind`` values a passed connection test or any later good job of the connection resolves."""
 _DATA_PULLS: Final = (JobKind.PULL, JobKind.BACKFILL, JobKind.GAP_FILL)
 """Job kinds that write a source's data to the lake (not gap scans, maintenance or repo syncs)."""
 _HISTORY: Final = (JobKind.BACKFILL, JobKind.GAP_FILL)
@@ -247,6 +254,10 @@ class JobFailure:
     window_end: str | None
     failed_at: datetime | None
     error: str
+    job_id: int = 0
+    error_kind: str | None = None
+    resolved_at: datetime | None = None
+    """When a later successful job or passed connection test resolved this error (P15.05); ``None`` = open."""
 
 
 @dataclass(frozen=True)
@@ -659,7 +670,16 @@ class ConnectionStreamStore:
             for sid in {*counts, *done, *due, *pulled, *health, *history}
         }
 
-    def activity(self, connection_id: str, *, recent_errors: int = RECENT_ERRORS) -> ConnectionActivity:
+    def activity(
+        self,
+        connection_id: str,
+        *,
+        recent_errors: int = RECENT_ERRORS,
+        open_errors: int = OPEN_ERRORS,
+    ) -> ConnectionActivity:
+        """Backfill counts, last success per stream and the connection's sync errors (P15.05): every open
+        error (at most ``open_errors``, newest first), then the newest ``recent_errors`` errors resolved in
+        the last ``RESOLVED_ERRORS_FOR`` (newest resolution first). Resolution is read from state only."""
         j = jobs.c
         status = j.status
         with self._engine.connect() as conn:
@@ -684,32 +704,123 @@ class ConnectionStreamStore:
                 .group_by(j.stream)
             ).all()
             error_rows = conn.execute(
-                select(j.stream, j.kind, j.window_start, j.window_end, j.finished_at, j.error)
+                select(
+                    j.job_id,
+                    j.stream,
+                    j.kind,
+                    j.window_start,
+                    j.window_end,
+                    j.finished_at,
+                    j.error,
+                    j.error_kind,
+                )
                 .where(j.source_id == connection_id, status == JobStatus.FAILED.value, j.error.is_not(None))
                 .order_by(j.finished_at.desc(), j.job_id.desc())
-                .limit(recent_errors)
             ).all()
+            oldest = min((r.finished_at for r in error_rows if r.finished_at is not None), default=None)
+            done_rows = (
+                conn.execute(
+                    select(j.stream, j.kind, j.window_start, j.window_end, j.finished_at)
+                    .where(
+                        j.source_id == connection_id,
+                        status == JobStatus.DONE.value,
+                        j.finished_at.is_not(None),
+                        j.finished_at > oldest,
+                    )
+                    .order_by(j.finished_at, j.job_id)
+                ).all()
+                if oldest is not None
+                else []
+            )
+            checked = conn.execute(
+                select(connections.c.credential_checked_at).where(
+                    connections.c.connection_id == connection_id
+                )
+            ).scalar_one_or_none()
         backfill = {}
         for stream, total, done, failed in backfill_rows:
             total, done, failed = int(total), int(done or 0), int(failed or 0)
             backfill[stream] = BackfillProgress(
                 total=total, done=done, failed=failed, pending=total - done - failed
             )
+        checked_at = datetime.fromisoformat(checked) if checked else None
+        successes = [
+            _Done(r.stream, r.kind, r.window_start, r.window_end, from_text(r.finished_at)) for r in done_rows
+        ]
+        failures = [
+            JobFailure(
+                stream=r.stream,
+                kind=r.kind,
+                window_start=r.window_start,
+                window_end=r.window_end,
+                failed_at=from_text(r.finished_at) if r.finished_at is not None else None,
+                error=r.error,
+                job_id=int(r.job_id),
+                error_kind=r.error_kind,
+            )
+            for r in error_rows
+        ]
+        resolved = [replace(f, resolved_at=_resolved_at(f, successes, checked_at)) for f in failures]
+        since = self._clock() - RESOLVED_ERRORS_FOR
+        still_open = [f for f in resolved if f.resolved_at is None][:open_errors]
+        recent = sorted(
+            (f for f in resolved if f.resolved_at is not None and f.resolved_at >= since),
+            key=lambda f: (f.resolved_at, f.job_id),
+            reverse=True,
+        )[:recent_errors]
         return ConnectionActivity(
             backfill=backfill,
             last_success={stream: from_text(at) for stream, at in success_rows if at is not None},
-            errors=tuple(
-                JobFailure(
-                    stream=r.stream,
-                    kind=r.kind,
-                    window_start=r.window_start,
-                    window_end=r.window_end,
-                    failed_at=from_text(r.finished_at) if r.finished_at is not None else None,
-                    error=r.error,
-                )
-                for r in error_rows
-            ),
+            errors=(*still_open, *recent),
         )
+
+
+@dataclass(frozen=True)
+class _Done:
+    stream: str
+    kind: str
+    window_start: str | None
+    window_end: str | None
+    finished_at: datetime
+
+
+_PULL_RESOLVERS: Final = frozenset({JobKind.PULL.value, JobKind.BACKFILL.value})
+"""A failed scheduled or manual pull is resolved by a later good pull or backfill of its stream."""
+
+
+def _resolved_at(failure: JobFailure, successes: list[_Done], checked_at: datetime | None) -> datetime | None:
+    """When ``failure`` was resolved (P15.05), from job and connection state only (U-01); ``None`` = open.
+
+    A credential error (``auth``/``permission``) is resolved by the first later good job of any stream or a
+    later passed connection test; a pull error by the first later good pull or backfill of the same stream;
+    a backfill or gap-fill error by the first later good data job of the same stream whose window covers
+    its window; any other job by a later good job of the same kind and stream."""
+    failed_at = failure.failed_at
+    if failed_at is None:
+        return None
+    later = [d for d in successes if d.finished_at > failed_at]
+    if failure.error_kind in _CREDENTIAL_ERRORS:
+        moments = [d.finished_at for d in later[:1]]
+        if checked_at is not None and checked_at > failed_at:
+            moments.append(checked_at)
+        return min(moments, default=None)
+    same = [d for d in later if d.stream == failure.stream]
+    if failure.kind == JobKind.PULL.value:
+        match = next((d for d in same if d.kind in _PULL_RESOLVERS), None)
+    elif failure.kind in _HISTORY:
+        match = next((d for d in same if d.kind in _DATA_PULLS and _covers(d, failure)), None)
+    else:
+        match = next((d for d in same if d.kind == failure.kind), None)
+    return match.finished_at if match is not None else None
+
+
+def _covers(done: _Done, failure: JobFailure) -> bool:
+    """``done``'s window holds every day of ``failure``'s window (a failure without a window: any window)."""
+    if failure.window_start is None or failure.window_end is None:
+        return True
+    if done.window_start is None or done.window_end is None:
+        return False
+    return done.window_start <= failure.window_start and done.window_end >= failure.window_end
 
 
 def _label(every: timedelta) -> str:

@@ -21,6 +21,7 @@ auth:
           The token of a system user in your own Business Manager with the ads_read permission and the ad
           account assigned to it. No App Review is needed for your own ad accounts.
         pattern: "^[A-Za-z0-9_|.-]{20,}$"
+        secret_pattern: "\\bEAA[A-Za-z0-9]{40,}"
         writeOnly: true
       ad_account_id:
         type: string

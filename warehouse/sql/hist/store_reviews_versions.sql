@@ -299,6 +299,7 @@ versioned AS (
         o.body AS body,
         o.reviewer_nickname AS reviewer_nickname,
         o.territory AS territory,
+        cc.alpha2 AS country,
         o.reviewer_language AS reviewer_language,
         o.app_version AS app_version,
         o.created_at AS created_at,
@@ -315,6 +316,8 @@ versioned AS (
         o.valid_to AS valid_to
     FROM reviews AS o
     LEFT JOIN app_projects AS p ON p.source = o.source AND p.app_ref = o.store_app_ref
+    -- P15.23: the App Store territory as ISO 3166-1 alpha-2 by exact lookup (as core); NULL for Google Play
+    LEFT JOIN link.country_codes AS cc ON o.source = 'app_store_connect' AND cc.alpha3 = o.territory
 ),
 keyed AS (
     -- per key (the core keys): is it still in core, and when did the last version that held it there end
@@ -339,7 +342,7 @@ retracted AS (
         ) OVER (
             PARTITION BY
             k.source, k.account_id, k.review_id, k.review_kind, k.store_app_ref, k.rating, k.title, k.body,
-            k.reviewer_nickname, k.territory, k.reviewer_language, k.app_version, k.created_at,
+            k.reviewer_nickname, k.territory, k.country, k.reviewer_language, k.app_version, k.created_at,
             k.updated_at, k.source_date, k.source_tz, k.reply_body, k.reply_updated_at, k.reply_state, k.project_id
         ) END AS retracted_at
     FROM keyed AS k
@@ -355,6 +358,7 @@ SELECT
     r.body AS body,
     r.reviewer_nickname AS reviewer_nickname,
     r.territory AS territory,
+    r.country AS country,
     r.reviewer_language AS reviewer_language,
     r.app_version AS app_version,
     r.created_at AS created_at,

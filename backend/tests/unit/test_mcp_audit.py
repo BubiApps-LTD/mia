@@ -105,10 +105,13 @@ def site(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[str, Any]]:
 
 
 async def _calls(
-    site: dict[str, Any], who: str, calls: list[tuple[str, dict[str, Any]]]
+    site: dict[str, Any], who: str, calls: list[tuple[str, dict[str, Any]]], mode: str = "auto"
 ) -> list[CallToolResult]:
+    """Tool calls in one session. A 2026-07-28 call without its scope is refused with HTTP 403 before
+    dispatch (P16.07, audited too), so the tests that read a scope refusal's tool error use ``legacy``."""
     http = create_mcp_http_client(headers={"Authorization": f"Bearer {site['tokens'][who]}"})
-    async with http, Client(streamable_http_client(site["url"], http_client=http)) as client:
+    client = Client(streamable_http_client(site["url"], http_client=http), mode=mode)
+    async with http, client:
         return [await client.call_tool(name, args) for name, args in calls]
 
 
@@ -164,7 +167,7 @@ async def test_every_tool_call_is_recorded_with_token_tool_sql_duration_rows_and
 
 
 async def test_scope_refusals_are_recorded_and_the_token_id_separates_callers(site: dict[str, Any]) -> None:
-    (refused,) = await _calls(site, "propose", [("projects_list", {})])
+    (refused,) = await _calls(site, "propose", [("projects_list", {})], mode="legacy")
     assert refused.is_error
     (last,) = _recent(site, token_id=site["ids"]["propose"], limit=1)
     assert last.tool == "projects_list"
@@ -178,7 +181,7 @@ async def test_scope_refusals_are_recorded_and_the_token_id_separates_callers(si
 
 async def test_no_field_of_mcp_calls_holds_a_token_or_its_hash(site: dict[str, Any]) -> None:
     for who in site["tokens"]:
-        await _calls(site, who, [("catalog_list", {"search": "campaign"})])
+        await _calls(site, who, [("catalog_list", {"search": "campaign"})], mode="legacy")
     db = sqlite3.connect(state_path(site["folder"]))
     try:
         rows = db.execute("SELECT * FROM mcp_calls").fetchall()

@@ -6,8 +6,9 @@
 (``mia.lake.barrier``) for a short step: an online SQLite backup of ``state.sqlite``, a hard link of the
 generation file the ``current_generation`` pointer of that copy names, a copy of every lake record
 (``lake/_manifest``, ``lake/_retention``) and a hard link of every lake file a record lists, plus the erasure
-suppression list. No pull or generation is published and no lake file is deleted meanwhile; afterwards the
-hard links pin the files, so hashing and archiving run while the writer goes on. The staging folder is
+suppression list and the erasures pulls owe (``erasure/pending.json``). No pull or generation is published
+and no lake file is deleted meanwhile; afterwards the hard links pin the files, so hashing and archiving run
+while the writer goes on. The staging folder is
 ``<data dir>/backups/.staging-<id>`` (same file system, removed at the end).
 
 **Archive.** One uncompressed tar (the Parquet and DuckDB files are compressed already) written to a
@@ -42,8 +43,9 @@ lake files and records missing from the data folder are added (raw data is never
 U-04; a restore of an older lake brings back no record a newer one replaced), ``state.sqlite`` is replaced
 by the upgraded copy, the generation is put back and copied to ``mia.duckdb``. Afterwards a generation
 that is missing, unreadable or reads lake files that are not there is rebuilt from the lake and published
-(``mia rebuild-warehouse``), and the erasure suppression list becomes the union of the current and the
-backup's list before ``reapply_suppression`` erases the suppressed people again.
+(``mia rebuild-warehouse``), and the erasure suppression list and the erasures pulls owe
+(``erasure/pending.json``, P17 review r2) each become the union of the current and the backup's before
+``reapply_suppression`` erases the suppressed people again, following the owed ids' lake links too.
 """
 
 import json
@@ -63,7 +65,7 @@ from mia import __version__
 from mia.datadir import LAYOUT, WAREHOUSE_FILE, ServiceRunningError, service_stopped
 from mia.lake.barrier import DEFAULT_TIMEOUT, exclusive
 from mia.lake.manifest import MANIFEST_DIR, RETENTION_DIR, LakeIndex
-from mia.lake.suppression import ERASURE_DIR, SUPPRESSION_FILE, add_suppression
+from mia.lake.suppression import ERASURE_DIR, PENDING_FILE, SUPPRESSION_FILE, add_pending, add_suppression
 from mia.lake.writer import FILE_MODE, FOLDER_MODE, fsync_dir, sha256_file
 from mia.state.db import STATE_FILE
 from mia.state.generations import PUBLISHED_DIR, generation_file
@@ -313,9 +315,10 @@ def create_backup(
                 path = lake / rel
                 if path.is_file():
                     _link_or_copy(path, staging / "lake" / rel)
-            suppression = data_dir / ERASURE_DIR / SUPPRESSION_FILE
-            if suppression.is_file():
-                _link_or_copy(suppression, staging / ERASURE_DIR / SUPPRESSION_FILE)
+            for name in (PENDING_FILE, SUPPRESSION_FILE):  # the erasures a pull owes too (P17 review r2)
+                held = data_dir / ERASURE_DIR / name
+                if held.is_file():
+                    _link_or_copy(held, staging / ERASURE_DIR / name)
         # The barrier is released: the hard links pin every file; the slow part runs beside the writer.
         copied = 0
         if incremental and out is not None:
@@ -577,6 +580,43 @@ def _add_missing(lake: Path, sources: Iterable[Path]) -> tuple[int, list[str]]:
     return added, conflicts
 
 
+@dataclass(frozen=True)
+class BackupCheck:
+    archive: Path
+    kind: str
+    generation: int | None
+    generation_intact: bool
+    """False when the backup's generation is missing or damaged: a restore would rebuild the warehouse."""
+    master_key_ids: tuple[str, ...] = ()
+
+
+def check_backup(data_dir: Path, source: Path, *, lake_from: Path | None = None) -> BackupCheck:
+    """``mia restore --dry-run`` (P17.28): every check of a restore and nothing else.
+
+    The archive is extracted to ``<data dir>/backups/.check-<id>``, checked like a restore (format, every
+    member's SHA-256, ``PRAGMA integrity_check``, the lake files its records list) and its ``state.sqlite``
+    copy is upgraded there to this version's head revision; then the staging folder is removed. Nothing in the
+    data folder changes, so the service may keep running. Raises ``BackupError`` when a restore would refuse.
+    """
+    archive, lake_from = _resolve_source(source, lake_from)
+    staging = data_dir / BACKUPS_DIR / f".check-{uuid.uuid4().hex}"
+    staging.mkdir(mode=FOLDER_MODE, parents=True)
+    try:
+        manifest = _extract(archive, staging)
+        intact = _check(staging, manifest, [*_stage_lake(staging, lake_from), data_dir / "lake"])
+        _upgrade_staged_state(staging / STATE_FILE, manifest)
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+    generation = manifest.get("generation")
+    return BackupCheck(
+        archive=archive,
+        kind=str(manifest.get("kind", "")),
+        generation=generation if isinstance(generation, int) else None,
+        generation_intact=intact,
+        master_key_ids=tuple(manifest.get("master_key_ids", [])),
+    )
+
+
 def restore_backup(
     data_dir: Path,
     source: Path,
@@ -635,6 +675,9 @@ def _restore_stopped(data_dir: Path, archive: Path, lake_from: Path | None, time
                 shutil.copyfile(target, warehouse.with_name(f".{warehouse.name}.restore"))
                 os.replace(warehouse.with_name(f".{warehouse.name}.restore"), warehouse)
                 warehouse.with_name(warehouse.name + ".wal").unlink(missing_ok=True)
+            backup_owed = staging / ERASURE_DIR / PENDING_FILE
+            if backup_owed.is_file():  # owed first, as a pull does (P17 review r2): the union of both
+                add_pending(data_dir, json.loads(backup_owed.read_text(encoding="utf-8")).get("hashes", []))
             backup_list = staging / ERASURE_DIR / SUPPRESSION_FILE
             if backup_list.is_file():
                 hashes = json.loads(backup_list.read_text(encoding="utf-8")).get("hashes", [])
@@ -661,6 +704,7 @@ def _settle_generation(data_dir: Path, generation: int | None) -> bool:
     from mia.state import open_state, state_path
     from mia.state.action_log import applied_changes
     from mia.state.generations import GenerationStore
+    from mia.state.live_reads import live_reads
     from mia.state.projects import ProjectStore
     from mia.warehouse.catalog import catalog_dir, load_catalog
     from mia.warehouse.generations import publish_warehouse
@@ -691,6 +735,7 @@ def _settle_generation(data_dir: Path, generation: int | None) -> bool:
             load_catalog(catalog_dir()),
             ProjectStore(engine).snapshot(),
             actions=applied_changes(engine),
+            live_reads=live_reads(engine),
         )
         publish_warehouse(result.path, data_dir, store)
         if generation is not None:
@@ -704,9 +749,12 @@ def _settle_generation(data_dir: Path, generation: int | None) -> bool:
 
 __all__ = [
     "BACKUPS_DIR",
+    "MANIFEST_NAME",
+    "BackupCheck",
     "BackupError",
     "BackupResult",
     "RestoreResult",
+    "check_backup",
     "create_backup",
     "daily_backup",
     "local_backups",

@@ -121,6 +121,8 @@ def _column_notes(column: CatalogColumn) -> str:
         notes.append(f"MCP exposure: {column.mcp_exposure}")
     if column.example:
         notes.append(f"example {column.example}")
+    if column.aliases:
+        notes.append(f"also written as {', '.join(column.aliases)}")
     return "; ".join(notes)
 
 
@@ -235,7 +237,24 @@ def _hints(annotations: Mapping[str, Any]) -> str:
 
 async def _lists() -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
     unused = cast(Any, object())  # registration only reads the service type; no call happens here
-    server = build_server(reader=unused, ga4=unused, sync=unused, repos=unused, actions=unused)
+    server = build_server(
+        reader=unused,
+        ga4=unused,
+        sync=unused,
+        repos=unused,
+        actions=unused,
+        connections=unused,
+        setup=unused,  # setup_status and setup_step are registered only with a setup service (P16.13)
+        human=unused,  # human_step_link (P17.01)
+        sources=unused,  # sources_catalog (P17.02)
+        projects=unused,  # project_create, project_update (P17.11)
+        unassigned=unused,  # unassigned_list, unassigned_assign (P17.17)
+        settings=unused,  # settings_get, settings_set (P17.18)
+        audit_tools=unused,  # logs_get, mcp_calls_list (P17.19)
+        token_tools=unused,  # tokens_list, token_revoke, mcp_bundle_get (P17.20)
+        oauth_tools=unused,  # oauth_clients_list, oauth_client_create, ... (P17.22)
+        ops_tools=unused,  # system_doctor, ... (P17.28), lake_compact, ... (P17.29), person_purge (P17.30)
+    )
     dump: dict[str, Any] = {"mode": "json", "by_alias": True, "exclude_none": True}
     tools = [t.model_dump(**dump) for t in await server.list_tools()]
     prompts = [p.model_dump(**dump) for p in await server.list_prompts()]

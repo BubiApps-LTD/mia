@@ -10,8 +10,9 @@
   crashes, store performance), reviews, sales, earnings and subscription files. The bucket is listed per
   family; an object is downloaded again only when its ``generation`` changed and its MD5 differs from the one
   read last (the caller keeps ``BucketResult.objects`` as the cursor). Each download is one pull
-  (``source_revision`` = ``<object>@<generation>``, window = the file's month) that replaces the older
-  generation of the same object in full. Installs (country files) → ``core.store_installs_daily``, every
+  (``source_revision`` = ``<object>@<generation>``, ``#p<n>`` for the finance families' parse revision,
+  window = the file's month) that replaces the older generation of the same object in full. Installs
+  (country files) → ``core.store_installs_daily``, every
   statistics file (installs, ratings, crashes, store performance) → ``core.play_stats_daily``, ratings →
   ``core.store_ratings_daily`` (P14.20), review files → ``core.store_reviews``; the other families stay in
   ``raw``.
@@ -75,6 +76,7 @@ from mia.connectors.base.spec import RateLimitSpec
 from mia.connectors.google_play.bucket import (
     BUCKET_FAMILIES,
     BUCKET_SCHEMA,
+    GENERATION_DIGITS,
     BucketFamily,
     BucketObject,
     classify,
@@ -82,6 +84,7 @@ from mia.connectors.google_play.bucket import (
     object_rows,
     revision_package,
     schema_of,
+    split_revision,
     to_bucket_batch,
 )
 from mia.connectors.google_play.config import (
@@ -501,8 +504,8 @@ class GooglePlayConnector:
         RELEASES_STREAM,
     }
     """P11.66: the streams whose 403 is one of the ``OPTIONAL_PERMISSIONS`` (P11.40). A connection an older
-    version put on ``auth_error`` for a 403 on one of them is tested again on start
-    (``mia.connectors.stale_auth``)."""
+    version put on ``auth_error`` for a 403 on one of them is tested again by the writer
+    (``mia.connectors.stale_auth``, P15.03)."""
 
     def __init__(
         self,
@@ -670,7 +673,8 @@ class GooglePlayConnector:
         nor moved in the cursor, so binding the package later downloads its files; an object that names no
         package (an account-wide report) is always read. ``None`` reads every package.
         An object with a new generation but the MD5 already read is not downloaded; its cursor moves on.
-        The pull's window is the file's month and its ``source_revision`` ``<object>@<generation>``, so it
+        The pull's window is the file's month and its ``source_revision`` ``<object>@<generation>`` (plus
+        ``#p<n>`` above parse revision 1, P15.21), so it
         replaces the older generation of the same object, even when it has no data line (V-02). Only the
         writer process calls this (T-01).
         """
@@ -1134,15 +1138,20 @@ class GooglePlayConnector:
 
     def bucket_cursor(self, writer: LakeWriter, family: BucketFamily) -> Cursor:
         """The generation of every object of ``family`` the lake already holds for this account: a scheduled
-        bucket pull downloads only objects with a newer generation (V-08)."""
+        bucket pull downloads only objects with a newer generation (V-08). A pull written at a parse
+        revision below the family's does not count, so such an object is read once more (P15.21)."""
         account = self.account_id()
         newest: dict[str, str] = {}
         for record in writer.index().pulls:
             if (record.source, record.stream, record.account_id) != (SOURCE, family.stream, account):
                 continue
-            if not record.complete or record.source_revision is None or "@" not in record.source_revision:
+            parts = split_revision(record.source_revision) if record.complete else None
+            if parts is None:
                 continue
-            name, generation = record.source_revision.rsplit("@", 1)
+            name, generation, parse = parts
+            if parse < family.parse_revision:
+                continue
+            generation = generation.zfill(GENERATION_DIGITS)
             if generation > newest.get(name, ""):
                 newest[name] = generation
         return {name: (generation.lstrip("0") or "0", None) for name, generation in newest.items()}

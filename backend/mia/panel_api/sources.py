@@ -5,8 +5,11 @@
 - ``GET /api/sources``: one card per shipped connector in the wizard's category order (revenue, store,
   ads, analytics, ad revenue, MMP): the step-by-step guide to the official console, the credential form
   generated from ``auth.credential_schema``, the source's constraint notice and its existing connections.
+  Built by ``mia.manage.sources.cards``, the same cards MCP's ``sources_catalog`` serves (P17.02, R-MCP).
 - ``POST /api/sources/{source}/connections``: create a connection with its credential (sealed in the
-  vault, never shown again, U-08). A project-level connection names its owner project.
+  vault, never shown again, U-08). A project-level connection names its owner project. The logic is
+  ``mia.manage.sources.create_connection``, shared with MCP's ``connection_create`` (P17.04), which creates
+  the connection without a key for MIA's single-use credential page.
 - ``POST /api/sources/{source}/connect``: "Test and save" (P11.17 review): test the typed credential first
   and persist it only once the source accepts it, as a new connection or over the named connection's key.
   A failed key leaves nothing behind (no connection, no vault record, the old key and status untouched), so
@@ -41,7 +44,7 @@ import json
 import secrets
 from collections.abc import Mapping
 from datetime import UTC, datetime
-from typing import Annotated, Literal
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, status
 from pydantic import BaseModel, ConfigDict, Field
@@ -50,28 +53,45 @@ from mia.connectors.base.card import (
     NOT_SYNCING,
     CardConnector,
     ReadableError,
-    readable_error,
     syncs_on_schedule,
 )
-from mia.connectors.base.errors import AuthError, ConnectorError, TransientError
-from mia.connectors.base.spec import AuthType, Category, ConnectionLevel, ConnectorSpec
+from mia.connectors.base.errors import ConnectorError, TransientError
+from mia.connectors.base.spec import ConnectorSpec
+from mia.manage.bindings import run_discovery
+from mia.manage.connections import (
+    CALL_TIMEOUT_SECONDS,
+    identity_parts,
+    load_credential,
+    redacted_error,
+    run_connection_test,
+    status_after,
+    timeout_error,
+)
+from mia.manage.sources import (
+    CARD_CATEGORIES,
+    SourceCard,
+    SourceRefusedError,
+    card_source,
+    cards,
+    check_owner,
+    create_connection,
+    is_card,
+    panel_visible,
+)
 from mia.panel_api.auth import require_session
 from mia.panel_api.connections import (
     ConnectionDetail,
     connection_detail,
+    panel_now,
     plan_first_sync,
     source_connectors,
     state_engine,
     vault_of,
 )
-from mia.panel_api.forms import CredentialField, credential_fields, validate_credential
-from mia.scheduler.manual import needs_sign_in
+from mia.panel_api.forms import validate_credential
 from mia.state.connections import credential_record_id, record_credential_fields
-from mia.state.holds import StreamHoldStore
 from mia.state.identity import identity_hash, same_identity, set_identity_hash
-from mia.state.part_names import PartNameStore
 from mia.state.projects import (
-    SELECTOR_TYPES,
     Connection,
     ProjectModelError,
     ProjectNotFoundError,
@@ -81,70 +101,9 @@ from mia.vault import REDACTOR, SealedRecord, Secret
 
 __all__ = ["CARD_CATEGORIES", "router"]
 
-CARD_CATEGORIES: tuple[Category, ...] = (
-    Category.REVENUE,
-    Category.STORE,
-    Category.ADS,
-    Category.ANALYTICS,
-    Category.AD_REVENUE,
-    Category.MMP,
-)
-"""The order of wizard step 6; ``reference`` sources (ECB FX) need no card."""
-
-CALL_TIMEOUT_SECONDS = 60.0
-
 
 class _Body(BaseModel):
     model_config = ConfigDict(extra="forbid")
-
-
-class GuideStepInfo(_Body):
-    text: str
-    url: str | None
-    """The official console page for this step, if it has one."""
-
-
-class GuideLinkInfo(_Body):
-    title: str
-    """The link text: where the guide leads (P13.14), e.g. "Adapty docs: S3 export"."""
-    url: str
-
-
-class CardConnection(_Body):
-    """An existing connection of the source the card can reuse; never a credential (U-08)."""
-
-    connection_id: str
-    display_name: str
-    level: Literal["account", "project"]
-    owner_project_id: str | None
-    status: str
-    credential_set: bool
-    needs_sign_in: bool
-    """An OAuth-user source whose saved client still waits for the browser sign-in (P13.25)."""
-    expires_at: str | None
-    """When the saved token expires, if the source reports it (the catalog tile says "expires in N days")."""
-
-
-class SourceCard(_Body):
-    source: str
-    display_name: str
-    category: Literal["revenue", "store", "ads", "analytics", "ad_revenue", "mmp"]
-    connection_level: Literal["account", "project"]
-    verification: Literal["account", "docs"]
-    """``docs``: checked only against the official API documentation, not yet on a real account (ADR-0033)."""
-    auth_type: Literal["oauth2_user", "service_account", "api_key", "jwt_es256"]
-    notice: str | None
-    """A constraint stated before anything is entered (e.g. TikTok accepts companies only, R-03)."""
-    setup_minutes: int | None
-    """About how long getting the required fields takes (``auth.setup_minutes``); the tile says "~N min"."""
-    guide: list[GuideStepInfo]
-    guides: list[GuideLinkInfo]
-    """The official setup guides (https), each named by its destination."""
-    credential_fields: list[CredentialField]
-    connections: list[CardConnection]
-    syncs: bool
-    """``false``: MIA cannot pull this source on a schedule yet; the card says "Not syncing in this version"
-    and saving a key is refused (P14.08)."""
 
 
 class SourceConnect(_Body):
@@ -235,7 +194,18 @@ def _card_connector(request: Request, source: str) -> CardConnector:
 
 
 def _is_card(spec: ConnectorSpec) -> bool:
-    return spec.category in CARD_CATEGORIES and spec.auth.type is not AuthType.NONE
+    return is_card(spec)
+
+
+_REFUSED_STATUS: dict[str, int] = {
+    "not_found": status.HTTP_404_NOT_FOUND,
+    "conflict": status.HTTP_409_CONFLICT,
+    "invalid": status.HTTP_422_UNPROCESSABLE_CONTENT,
+}
+
+
+def _refused(exc: SourceRefusedError) -> HTTPException:
+    return HTTPException(_REFUSED_STATUS[exc.kind], str(exc))
 
 
 def _check_syncs(connector: CardConnector) -> None:
@@ -256,17 +226,11 @@ def _connection(store: ProjectStore, connection_id: str) -> Connection:
 
 
 def _credential(request: Request, connection: Connection) -> dict[str, str]:
-    vault = vault_of(request)
-    record = credential_record_id(connection.connection_id)
-    if not vault.exists(record):
+    credential = load_credential(vault_of(request), connection.connection_id)
+    if credential is None:
         raise HTTPException(
             status.HTTP_409_CONFLICT, "no credential is saved for this connection; save one first"
         )
-    sealed = vault.get(record)
-    values = json.loads(sealed.reveal())
-    credential = {str(k): str(v) for k, v in values.items()} if isinstance(values, Mapping) else {}
-    for value in credential.values():
-        REDACTOR.register(value)  # each field, not only the whole record (S-01)
     return credential
 
 
@@ -278,38 +242,22 @@ def _sealed(request: Request, connection_id: str, values: dict[str, str]) -> Sea
 
 
 def _card_error(error: ConnectorError, spec: ConnectorSpec) -> CardError:
-    readable: ReadableError = readable_error(error, spec)
-    return CardError(kind=readable.kind, reason=REDACTOR.redact(readable.reason), fix_url=readable.fix_url)
+    readable: ReadableError = redacted_error(error, spec)
+    return CardError(kind=readable.kind, reason=readable.reason, fix_url=readable.fix_url)
 
 
-def _status_after(store: ProjectStore, connection: Connection, error: ConnectorError | None) -> str:
-    """A passed test makes the connection active; a rejected credential marks it ``auth_error``."""
-    if error is None:
-        new = "active"
-    elif isinstance(error, AuthError):
-        new = "auth_error"
-    else:
-        return connection.status
-    if new != connection.status:
-        store.set_connection_status(connection.connection_id, new)
-    return new
+def _status_after(
+    store: ProjectStore, connection: Connection, error: ConnectorError | None, at: datetime
+) -> str:
+    return status_after(store, connection, error, at)
 
 
 def _check_owner(store: ProjectStore, spec: ConnectorSpec, project_id: str | None) -> None:
     """A project-level source names an existing owner project; an account-level one names none."""
-    if spec.connection_level is ConnectionLevel.PROJECT:
-        if project_id is None:
-            raise HTTPException(
-                status.HTTP_422_UNPROCESSABLE_CONTENT, f"{spec.display_name} is connected per project"
-            )
-        if store.snapshot().project(project_id) is None:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, f"project {project_id} does not exist")
-    elif project_id is not None:
-        raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_CONTENT,
-            f"{spec.display_name} is connected once for every project; mark this project's part after"
-            " discovery",
-        )
+    try:
+        check_owner(store, spec, project_id)
+    except SourceRefusedError as exc:
+        raise _refused(exc) from None
 
 
 def _replaced(
@@ -331,24 +279,7 @@ def _replaced(
 
 
 def _identity_parts(spec: ConnectorSpec, values: Mapping[str, str]) -> list[str]:
-    """Who a credential is, never a secret (P11.49): a service-account key's ``client_email`` (the JSON is
-    parsed here, not stored) and the values of the required visible fields that are ids, not choices."""
-    parts: list[str] = []
-    for field in credential_fields(spec):
-        value = values.get(field.name, "").strip()
-        if not value:
-            continue
-        if field.secret:
-            try:
-                parsed = json.loads(value)
-            except ValueError:
-                continue
-            email = parsed.get("client_email") if isinstance(parsed, Mapping) else None
-            if isinstance(email, str) and email.strip():
-                parts.append(f"client_email={email.strip().lower()}")
-        elif field.required and field.options is None:
-            parts.append(f"{field.name}={value}")
-    return parts
+    return identity_parts(spec, values)
 
 
 def _identity(request: Request, spec: ConnectorSpec, values: Mapping[str, str]) -> str | None:
@@ -356,7 +287,7 @@ def _identity(request: Request, spec: ConnectorSpec, values: Mapping[str, str]) 
 
 
 def _timeout(spec: ConnectorSpec) -> TransientError:
-    return TransientError(f"no answer from {spec.display_name} within {int(CALL_TIMEOUT_SECONDS)} seconds")
+    return timeout_error(spec)
 
 
 # --- routes ----------------------------------------------------------------------------------------------
@@ -371,53 +302,12 @@ async def list_source_cards(
     request: Request, project_id: Annotated[str | None, Query(max_length=64)] = None
 ) -> list[SourceCard]:
     """One card per shipped connector in category order; ``project_id`` limits project-level connections."""
-    store = ProjectStore(state_engine(request))
-    snapshot = store.snapshot()
-    if project_id is not None and snapshot.project(project_id) is None:
+    if project_id is not None and ProjectStore(state_engine(request)).snapshot().project(project_id) is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"project {project_id} does not exist")
-    vault = vault_of(request)
-    shipped = [c for c in source_connectors(request).values() if _is_card(c.spec)]
-    shipped.sort(
-        key=lambda c: (CARD_CATEGORIES.index(c.spec.category), c.spec.display_name.lower(), c.spec.id)
+    # the same cards as MCP's sources_catalog (P17.02, mia.manage.sources)
+    return cards(
+        state_engine(request), vault_of(request), source_connectors(request), panel_visible(project_id)
     )
-    cards = []
-    for connector in shipped:
-        spec = connector.spec
-        connections = [
-            CardConnection(
-                connection_id=c.connection_id,
-                display_name=c.display_name,
-                level=c.level,  # type: ignore[arg-type]  # the store admits only LEVELS
-                owner_project_id=c.owner_project_id,
-                status=c.status,
-                credential_set=vault.exists(credential_record_id(c.connection_id)),
-                needs_sign_in=needs_sign_in(vault, spec, c.connection_id),
-                expires_at=(
-                    c.expires_at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ") if c.expires_at else None
-                ),
-            )
-            for c in snapshot.connections
-            if c.source == spec.id
-            and (c.level == "account" or project_id is None or c.owner_project_id == project_id)
-        ]
-        cards.append(
-            SourceCard(
-                source=spec.id,
-                display_name=spec.display_name,
-                category=spec.category.value,  # type: ignore[arg-type]  # filtered by _is_card
-                connection_level=spec.connection_level.value,
-                verification=spec.verification.value,
-                auth_type=spec.auth.type.value,  # type: ignore[arg-type]  # NONE is filtered out
-                notice=spec.auth.notice,
-                setup_minutes=spec.auth.setup_minutes,
-                guide=[GuideStepInfo(text=s.text, url=s.url) for s in spec.auth.steps],
-                guides=[GuideLinkInfo(title=g.title, url=g.url) for g in spec.auth.guides],
-                credential_fields=credential_fields(spec),
-                connections=connections,
-                syncs=syncs_on_schedule(connector),
-            )
-        )
-    return cards
 
 
 @router.post(
@@ -429,28 +319,22 @@ async def create_source_connection(
     source: Annotated[str, Path(min_length=1, max_length=41)], body: SourceConnect, request: Request
 ) -> ConnectionDetail:
     """A new connection with its credential; test and discovery follow on the card."""
-    connector = _card_connector(request, source)
-    spec = connector.spec
-    if not _is_card(spec):
-        raise HTTPException(status.HTTP_404_NOT_FOUND, f"{source} has no source card")
-    _check_syncs(connector)
     store = ProjectStore(state_engine(request))
-    _check_owner(store, spec, body.project_id)
-    values = validate_credential(spec, body.values)
-    connection_id = f"{spec.id.replace('_', '-')}-{secrets.token_hex(4)}"
     try:
-        # the row and its key in one transaction: a refused key leaves no connection without one (review r2)
-        store.add_connection(
-            connection_id,
-            source=spec.id,
-            level=spec.connection_level.value,
+        connector = card_source(source_connectors(request), source)
+        spec = connector.spec
+        check_owner(store, spec, body.project_id)
+        values = validate_credential(spec, body.values)
+        # the shared logic of MCP's connection_create (P17.04); the row and its key in one transaction
+        connection_id = create_connection(
+            store,
+            connector,
             display_name=body.display_name,
-            owner_project_id=body.project_id,
-            status="untested",
-            credential=_sealed(request, connection_id, values),
+            project_id=body.project_id,
+            credential=lambda cid: _sealed(request, cid, values),
         )
-    except ProjectModelError as exc:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
+    except SourceRefusedError as exc:
+        raise _refused(exc) from None
     record_credential_fields(store.engine, connection_id, values)  # names only (P11.52, U-08)
     return connection_detail(request, connection_id)
 
@@ -522,6 +406,7 @@ async def test_and_save(
             else:
                 store.set_connection_status(connection_id, "active", credential=credential)
                 set_identity_hash(state_engine(request), connection_id, identity)
+            store.mark_credential_checked(connection_id, panel_now(request))  # this test passed (P15.05)
         except ProjectNotFoundError as exc:
             raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from None
         except ProjectModelError as exc:
@@ -539,84 +424,64 @@ async def test_and_save(
 
 @router.post("/connections/{connection_id}/test", operation_id="testConnection")
 async def test_connection(connection_id: ConnectionId, request: Request) -> ConnectionTestResult:
-    """Prove the saved credential with the connector's smallest call; a failure says why and where to fix."""
+    """Prove the saved credential with the connector's smallest call; a failure says why and where to fix.
+
+    The steps live in ``mia.manage.connections.run_connection_test``, which MCP ``connection_test`` runs too
+    (P16.04, R-MCP)."""
     store = ProjectStore(state_engine(request))
     connection = _connection(store, connection_id)
     connector = _card_connector(request, connection.source)
     credential = _credential(request, connection)
-    StreamHoldStore(store.engine).release(connection_id)  # P11.39: pressing Test ends the feeds' holds
-    try:
-        check = await asyncio.wait_for(connector.test_connection(credential), CALL_TIMEOUT_SECONDS)
-    except TimeoutError:
-        failure: ConnectorError = _timeout(connector.spec)
-    except ConnectorError as exc:
-        failure = exc
-    else:
-        new_status = _status_after(store, connection, None)
-        record_credential_fields(store.engine, connection_id, credential)  # names only (P11.52, U-08)
-        # P11.49: a connection saved before the guard gets its identity on its next passed test
-        set_identity_hash(store.engine, connection_id, _identity(request, connector.spec, credential))
-        # P13.31 (R-06, V-01): a verified key gets its first sync planned right away, but only where this
-        # process's scheduler pulls connectors: a plan nothing consumes would promise a sync that never
-        # starts (P11.13, P13 review r1)
-        if getattr(request.app.state, "pulls_connectors", False) is True:
-            plan_first_sync(
-                state_engine(request), connection_id, connector.spec, datetime.now(UTC), connector
-            )
-        return ConnectionTestResult(
-            ok=True,
-            message=REDACTOR.redact(check.message),
-            error=None,
-            status=new_status,
-        )
+    outcome = await run_connection_test(
+        store.engine,
+        connector,
+        connection,
+        credential,
+        pulls_connectors=getattr(request.app.state, "pulls_connectors", False) is True,
+        now=panel_now(request),
+        recovery=getattr(request.app.state, "auth_recovery", None),  # sync_status shows it (P16.05)
+    )
+    error = outcome.error
     return ConnectionTestResult(
-        ok=False,
-        message=None,
-        error=_card_error(failure, connector.spec),
-        status=_status_after(store, connection, failure),
+        ok=outcome.ok,
+        message=outcome.message,
+        error=None
+        if error is None
+        else CardError(kind=error.kind, reason=error.reason, fix_url=error.fix_url),
+        status=outcome.status,
     )
 
 
 @router.post("/connections/{connection_id}/discover", operation_id="discoverConnection")
 async def discover_connection(connection_id: ConnectionId, request: Request) -> DiscoveryResult:
-    """What the credential sees, each part with the project it is bound to (if any)."""
+    """What the credential sees, each part with the project it is bound to (if any).
+
+    The steps live in ``mia.manage.bindings.run_discovery``, which MCP ``connection_discover`` runs too
+    (P17.07, R-MCP)."""
     store = ProjectStore(state_engine(request))
     connection = _connection(store, connection_id)
     connector = _card_connector(request, connection.source)
     credential = _credential(request, connection)
-    try:
-        found = await asyncio.wait_for(connector.discover(credential), CALL_TIMEOUT_SECONDS)
-    except TimeoutError:
-        failure: ConnectorError = _timeout(connector.spec)
-    except ConnectorError as exc:
-        failure = exc
-    else:
-        snapshot = store.snapshot()
-        names = {p.project_id: p.name for p in snapshot.projects}
-        owners = {
-            (b.selector_type, b.selector_value): b.project_id
-            for b in snapshot.bindings
-            if b.connection_id == connection_id
-        }
-        parts: dict[tuple[str, str], DiscoveredPartInfo] = {}
-        for part in found:
-            key = (part.selector_type, part.selector_value)
-            if part.selector_type not in SELECTOR_TYPES or key in parts:
-                continue  # a binding type the project model does not know cannot be marked
-            owner = owners.get(key)
-            parts[key] = DiscoveredPartInfo(
-                selector_type=part.selector_type,
-                selector_value=part.selector_value,
-                label=REDACTOR.redact(part.label),
-                name=None if part.name is None else REDACTOR.redact(part.name),
-                detail=None if part.detail is None else REDACTOR.redact(part.detail),
-                project_id=owner,
-                project_name=names.get(owner) if owner is not None else None,
-            )
-        PartNameStore(state_engine(request)).save(
-            connection_id, ((p.selector_type, p.selector_value, p.name, p.detail) for p in parts.values())
+    outcome = await run_discovery(store.engine, connector, connection, credential, now=panel_now(request))
+    if outcome.error is not None:
+        error = outcome.error
+        return DiscoveryResult(
+            ok=False, parts=[], error=CardError(kind=error.kind, reason=error.reason, fix_url=error.fix_url)
         )
-        _status_after(store, connection, None)
-        return DiscoveryResult(ok=True, parts=[parts[k] for k in sorted(parts)], error=None)
-    _status_after(store, connection, failure)
-    return DiscoveryResult(ok=False, parts=[], error=_card_error(failure, connector.spec))
+    names = {p.project_id: p.name for p in store.snapshot().projects}
+    return DiscoveryResult(
+        ok=True,
+        parts=[
+            DiscoveredPartInfo(
+                selector_type=p.selector_type,
+                selector_value=p.selector_value,
+                label=p.label,
+                name=p.name,
+                detail=p.detail,
+                project_id=p.project_id,
+                project_name=names.get(p.project_id) if p.project_id is not None else None,
+            )
+            for p in outcome.parts
+        ],
+        error=None,
+    )
