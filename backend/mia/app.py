@@ -38,7 +38,14 @@ from mia.datadir import ensure_layout, service_lock
 from mia.lake.maintenance import close_windows, maintenance_handler
 from mia.manage.confirm import CONFIRMED_OPERATIONS
 from mia.manage.connections import card_connectors
-from mia.manage.ops import COMPACT_VERSIONS, BackupJobs, MaintenanceJobs, compact_versions_operation
+from mia.manage.ops import (
+    COMPACT_VERSIONS,
+    PERSON_PURGE,
+    BackupJobs,
+    MaintenanceJobs,
+    compact_versions_operation,
+    person_purge_operation,
+)
 from mia.manage.projects import refresh_after_delete
 from mia.manage.publish import published_of
 from mia.manage.setup import DemoLoader
@@ -239,6 +246,19 @@ def create_app(
     # MIA's confirm page (P16.22)
     maintenance = MaintenanceJobs()
     CONFIRMED_OPERATIONS[COMPACT_VERSIONS] = compact_versions_operation(maintenance, folder, REFRESH_LOCK)
+
+    def forget_erased() -> None:
+        # P17.30: what a stopped service loses before `mia purge`: kept MCP result pages, the panel's log
+        # buffer and the query worker with its open generation (the erasure emptied tmp/)
+        reader.forget_results()
+        log_buffer.clear()
+        with workers_lock:
+            query = workers.get("query")
+        if query is not None:
+            query.reset()
+
+    # P17.30: the erasure (V-01 exception) runs only from MIA's confirm page, in this, the writer, process
+    CONFIRMED_OPERATIONS[PERSON_PURGE] = person_purge_operation(folder, REFRESH_LOCK, forget_erased)
     ga4 = Ga4QueryService(
         lambda: app_state.get("engine"),
         reader,

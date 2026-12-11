@@ -59,6 +59,11 @@ bundle: ``tokens_list``, ``token_revoke`` and ``mcp_bundle_get`` (P17.20), and i
   nothing from the call and asks the human on MIA's confirm page (``need_human_confirm``, P16.22,
   ``lake_compact_versions``); the retry with ``requestState`` returns the confirm outcome. Job errors are
   redacted and untrusted (S-08).
+- **person_purge(user_key)** (P17.30; scope ``admin``, all-projects token): ``mia purge --user-key`` (the V-01
+  erasure exception, ``mia.manage.ops.person_purge_operation``). It runs nothing from the call and asks the
+  human on MIA's confirm page (``need_human_confirm``, operation ``person_purge``); the page runs the erasure
+  in this process, the writer (T-01). The key is never echoed: results, the page summary and the audit row
+  show only ``key_hash`` (``mia.manage.ops.key_hash``; ``mia.mcp.secret_guard.mask_personal``).
 """
 
 import base64
@@ -106,6 +111,8 @@ from mia.manage.oauth_clients import (
 )
 from mia.manage.ops import (
     COMPACT_VERSIONS,
+    MAX_USER_KEY,
+    PERSON_PURGE,
     BackupJob,
     BackupJobs,
     DoctorCheck,
@@ -116,6 +123,7 @@ from mia.manage.ops import (
     backup_list,
     current_generation,
     doctor_report,
+    key_hash,
 )
 from mia.manage.settings import (
     HUMAN_STEP,
@@ -179,6 +187,7 @@ __all__ = [
     "OAuthGrantRevokeResult",
     "OAuthToolService",
     "OpsToolService",
+    "PersonPurgeResult",
     "SettingsGetResult",
     "SettingsSetResult",
     "SettingsToolService",
@@ -209,7 +218,7 @@ BACKUP_CREATE: Final = "backup_create"
 BACKUPS_LIST: Final = "backups_list"
 WAREHOUSE_REBUILD: Final = "warehouse_rebuild"
 LAKE_COMPACT: Final = "lake_compact"
-OPS_TOOLS: Final = (SYSTEM_DOCTOR, BACKUP_CREATE, BACKUPS_LIST, WAREHOUSE_REBUILD, LAKE_COMPACT)
+OPS_TOOLS: Final = (SYSTEM_DOCTOR, BACKUP_CREATE, BACKUPS_LIST, WAREHOUSE_REBUILD, LAKE_COMPACT, PERSON_PURGE)
 LOGS_DEFAULT: Final = 50
 LOGS_MAX: Final = 200
 CALLS_DEFAULT: Final = 20
@@ -1246,6 +1255,23 @@ def _maintenance_fields(asked: MaintenanceRequest, provenance: str) -> dict[str,
     }
 
 
+PURGE_HINTS: Final = REVOKE_HINTS
+"""An erasure cannot be undone; a repeat finds nothing more to erase. Nothing runs from the call."""
+
+
+class PersonPurgeResult(_Out):
+    key_hash: str = Field(
+        description="The prefix of the user key's erasure hash: what MIA shows and audits, never the key."
+    )
+    confirm: ConfirmStatus = Field(
+        description="The confirm page's outcome: pending, done, failed or expired."
+    )
+    note: str
+
+
+PURGE_UNTRUSTED: Final = ("confirm.reason",)
+
+
 class OpsToolService:
     """Scope and all-projects checks around ``mia doctor`` and ``mia backup`` (``mia.manage.ops``)."""
 
@@ -1369,6 +1395,43 @@ class OpsToolService:
             confirm=asked_human.model_copy(update={"reason": _opt(asked_human.reason)}),
         )
 
+    def purge(
+        self, caller: Caller, user_key: str, context: Context[Any, Any]
+    ) -> PersonPurgeResult | InputRequiredResult:
+        """Ask the human to confirm ``mia purge --user-key`` on MIA's page; nothing runs from the call."""
+        engine, _ = self._checked(caller, PERSON_PURGE)
+        if not user_key.strip():
+            raise ReadError("user_key is empty: give the person's key as the sources report it")
+        if len(user_key) > MAX_USER_KEY:
+            raise ReadError(f"user_key is longer than {MAX_USER_KEY} characters")
+        vault = self._vault() if self._vault is not None else None
+        if vault is None:
+            raise ReadError("MIA is starting; try again in a moment")
+        hashed = key_hash(user_key)
+        asked_human = need_human_confirm(
+            context,
+            PERSON_PURGE,
+            f"Erase every record of the person whose user key hash starts with {hashed}, and of the ids its "
+            "identity links tie to it, for good (mia purge --user-key)",
+            {"user_key": user_key},
+            engine=engine,
+            vault=vault,
+            principal=caller.token_id,
+            base_url=public_url(engine),
+        )
+        if isinstance(asked_human, InputRequiredResult):
+            return asked_human
+        return PersonPurgeResult(
+            provenance=asked_human.provenance,
+            untrusted=UntrustedFields(fields=list(PURGE_UNTRUSTED)),
+            key_hash=hashed,
+            confirm=asked_human.model_copy(update={"reason": _opt(asked_human.reason)}),
+            note=(
+                "the erasure runs only from MIA's confirm page; confirm.outcome says whether it ran. "
+                "meta.retention_log holds its counts, never the key"
+            ),
+        )
+
 
 def register_ops_tools(server: MCPServer, service: OpsToolService) -> None:
     """Register ``system_doctor``, ``backup_create``, ``backups_list``, ``warehouse_rebuild`` and
@@ -1480,6 +1543,43 @@ def register_ops_tools(server: MCPServer, service: OpsToolService) -> None:
             caller = Caller.of(token)
             outcome: LakeCompactResult | InputRequiredResult = await anyio.to_thread.run_sync(
                 lambda: service.compact(caller, drop_invisible_versions, ctx)
+            )
+        except ReadError as exc:
+            raise ToolError(str(exc)) from exc
+        return outcome
+
+    @server.tool(
+        name=PERSON_PURGE,
+        title="Erase one person's data",
+        description=(
+            "Erase, for good, every record of one person ('mia purge --user-key', the erasure "
+            "exception): the user key and the ids its source-reported identity links tie to it leave "
+            "the lake, the warehouse, caches, logs, the MCP audit and saved proposals, and stay "
+            "suppressed on a re-pull or a restore. It runs nothing from the call: it asks the human to "
+            "confirm on MIA's page; call again with the returned requestState for the outcome. The key "
+            "is never echoed: results show only key_hash. Needs the admin scope and an all-projects "
+            "token."
+        ),
+        annotations=PURGE_HINTS,
+        structured_output=True,
+    )
+    async def person_purge(
+        ctx: Context[Any, Any],
+        user_key: Annotated[
+            str,
+            Field(
+                description=(
+                    "The person's user key as the sources report it (a RevenueCat app user ID, an AppsFlyer "
+                    "customer user ID); never echoed or audited in clear."
+                )
+            ),
+        ],
+    ) -> PersonPurgeResult | InputRequiredResult:
+        token = get_access_token()
+        try:
+            caller = Caller.of(token)
+            outcome: PersonPurgeResult | InputRequiredResult = await anyio.to_thread.run_sync(
+                lambda: service.purge(caller, user_key, ctx)
             )
         except ReadError as exc:
             raise ToolError(str(exc)) from exc

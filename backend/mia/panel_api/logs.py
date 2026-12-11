@@ -135,6 +135,12 @@ class LogBuffer(logging.Handler):
         merged = heapq.merge(reversed(below), reversed(warnings), key=lambda e: e.seq, reverse=True)
         return list(itertools.islice((e for e in merged if e.levelno >= min_level), limit))
 
+    def clear(self) -> None:
+        """Drop every kept record (an erasure in the running service, P17.30)."""
+        with self._lock_entries:
+            self._below_warning.clear()
+            self._warnings.clear()
+
     def install(self) -> None:
         root = logging.getLogger()
         if self not in root.handlers:

@@ -381,6 +381,12 @@ class ResultCache:
                     self._drop(next(iter(self._results)))
             return page
 
+    def clear(self) -> None:
+        """Forget every kept result (an erasure, P17.30: a kept page may hold the erased person's rows)."""
+        with self._lock:
+            self._results.clear()
+            self._cursors.clear()
+
     def next_page(self, binding: Binding, query_id: str, budget: int | None = None) -> Page:
         with self._lock:
             now = self._clock()

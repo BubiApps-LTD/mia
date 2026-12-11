@@ -431,6 +431,9 @@ def setup_markdown(status: SetupStatusResult | None, why_not: str | None = None)
         "`mia rebuild-warehouse` and `mia compact` in MIA's writer process; call again to see the job. "
         "`lake_compact(drop_invisible_versions=true)` drops old versions for good, so only the human "
         "confirms it on MIA's page.",
+        "- `person_purge(user_key)` (scope `admin`, all-projects token) erases one person's data for good "
+        "(`mia purge --user-key`): nothing runs from the call, the human confirms on MIA's page, and the key "
+        "is shown and audited only as its hash prefix.",
         "- `sync_request(connection=...)` queues every stream that is on, like the panel's Sync now; "
         "`stream_history_retry` queues a stream's failed history parts again (scope `sync`).",
         "- `connection_writes_disable` (scope `configure`) deletes an ad connection's write key; "

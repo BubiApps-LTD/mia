@@ -13,6 +13,10 @@ runs, ``MiaMCPServer.call_tool`` scans every string argument (nested lists and o
 On a match the call is refused with ``SECRET_REFUSAL`` (the tool never runs), each argument that held a
 match is audited as ``[redacted]``, and the matched values (and the whole strings that held them) are
 registered with the log redactor so no later log record carries them.
+
+A person's key given to an erasure tool (P17.30, ``PERSONAL_ARGUMENTS``: ``person_purge(user_key)``) is not a
+secret and the call runs, but the key never sits in the audit in clear: ``mask_personal`` replaces it with
+the prefix of its erasure hash (``mia.manage.ops.key_hash``) and registers it with the log redactor.
 """
 
 import re
@@ -24,11 +28,13 @@ from mia.vault import REDACTOR, Redactor
 
 __all__ = [
     "MIA_SECRET_PREFIXES",
+    "PERSONAL_ARGUMENTS",
     "REDACTED_ARGUMENT",
     "SECRET_REFUSAL",
     "builtin_shapes",
     "connector_shapes",
     "find_secrets",
+    "mask_personal",
     "redact_arguments",
     "secret_shapes",
 ]
@@ -130,3 +136,31 @@ def redact_arguments(
                 redactor.register(text)
         cleaned[REDACTED_ARGUMENT if find_secrets(key, patterns) else key] = REDACTED_ARGUMENT
     return cleaned if hit else None
+
+
+PERSONAL_ARGUMENTS: Final[Mapping[str, tuple[str, ...]]] = {"person_purge": ("user_key",)}
+"""Tool arguments that name a person: audited only as their key hash prefix (P17.30)."""
+MIN_REDACTED_KEY: Final = 4
+"""A shorter key is not registered with the log redactor: it would blank common text in every log line."""
+
+
+def mask_personal(
+    tool: str, arguments: Mapping[str, Any], redactor: Redactor = REDACTOR
+) -> dict[str, Any] | None:
+    """``None`` when ``tool`` takes no personal argument; otherwise the arguments as the audit stores them,
+    each personal string replaced by ``[key hash <prefix>]`` after it was registered with ``redactor``."""
+    names = PERSONAL_ARGUMENTS.get(tool)
+    if not names:
+        return None
+    from mia.manage.ops import key_hash
+
+    masked = dict(arguments)
+    for name in names:
+        value = masked.get(name)
+        if isinstance(value, str):
+            if len(value) >= MIN_REDACTED_KEY:
+                redactor.register(value)
+            masked[name] = f"[key hash {key_hash(value)}]"
+        elif value is not None:
+            masked[name] = REDACTED_ARGUMENT
+    return masked

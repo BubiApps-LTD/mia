@@ -20,6 +20,10 @@
   unpublished), queues nothing (T-04).
 - ``compact_versions_operation`` is the confirmed operation ``lake_compact_versions`` (P16.22): dropping
   never-visible versions loses them for good (U-04), so it runs only from MIA's confirm page.
+- ``person_purge_operation`` is the confirmed operation ``person_purge`` (P17.30): ``mia purge --user-key``
+  (``mia.lake.erasure.purge_user_in_service``, the V-01 erasure exception) in the service process under the
+  refresh lock, then the service's in-memory caches are dropped. ``key_hash`` is the prefix of the key's
+  erasure hash: what the agent, the page summary and the audit see instead of the key.
 """
 
 import json
@@ -40,7 +44,9 @@ from mia.demo.generator import VERSION_RULES
 from mia.doctor import run_doctor
 from mia.lake.barrier import BarrierTimeoutError
 from mia.lake.compaction import Compactor, StreamId, VersionRule, release_replaced, rule_from_spec
+from mia.lake.erasure import purge_user_in_service
 from mia.lake.manifest import MANIFEST_DIR, RETENTION_DIR
+from mia.lake.suppression import id_hash
 from mia.manage.confirm import ConfirmedOperation, ConfirmRun
 from mia.manage.settings import BackupSettings, backup_settings
 from mia.state.generations import GenerationStore
@@ -51,6 +57,9 @@ from mia.warehouse.raw import lake_files_in_use
 
 __all__ = [
     "COMPACT_VERSIONS",
+    "KEY_HASH_CHARS",
+    "MAX_USER_KEY",
+    "PERSON_PURGE",
     "BackupJob",
     "BackupJobs",
     "BackupRequest",
@@ -67,6 +76,8 @@ __all__ = [
     "compact_versions_operation",
     "current_generation",
     "doctor_report",
+    "key_hash",
+    "person_purge_operation",
     "version_rules",
 ]
 
@@ -530,5 +541,41 @@ def compact_versions_operation(
             "(stale out-of-order pulls); visible data and every version that was ever current are kept"
         ),
         cli="mia compact --versions",
+        run=run,
+    )
+
+
+# --- erasure (P17.30) -------------------------------------------------------------------------------------
+
+PERSON_PURGE: Final = "person_purge"
+"""The confirmed operation (``mia.manage.confirm``) of ``person_purge``: ``mia purge --user-key``."""
+KEY_HASH_CHARS: Final = 12
+MAX_USER_KEY: Final = 512
+
+
+def key_hash(user_key: str) -> str:
+    """What MIA shows and audits instead of a user key: the prefix of its erasure hash (``id_hash``)."""
+    return id_hash(user_key)[:KEY_HASH_CHARS]
+
+
+def person_purge_operation(
+    folder: Path, lock: AbstractContextManager[Any] | None, forget: Callable[[], None]
+) -> ConfirmedOperation:
+    """The confirmed operation of ``person_purge``: ``mia purge --user-key`` in the service process."""
+
+    def run(confirmed: ConfirmRun) -> None:
+        key = confirmed.payload.get("user_key")
+        if set(confirmed.payload) != {"user_key"} or not isinstance(key, str) or not key:
+            raise ValueError("the confirmed request is not an erasure of one user key")
+        purge_user_in_service(folder, confirmed.engine, key, lock=lock, forget=forget)
+
+    return ConfirmedOperation(
+        name=PERSON_PURGE,
+        title=(
+            "Erase, for good, every record of one person (the user key and the ids its source-reported "
+            "identity links tie to it) from the lake, the warehouse, caches, logs, the MCP audit and saved "
+            "proposals; the ids go on the suppression list so a re-pull or a restore does not bring them back"
+        ),
+        cli="mia purge --user-key -",
         run=run,
     )

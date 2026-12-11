@@ -643,6 +643,10 @@ class ReadService:
         """The query worker on the published generation (T-01), ``None`` while MIA starts."""
         return self._worker()
 
+    def forget_results(self) -> None:
+        """Drop every result kept for ``sql_page`` (an erasure, P17.30)."""
+        self._cache.clear()
+
     def configure_recovery(self, recovery: Callable[[], AuthRecovery | None]) -> None:
         """The writer's credential recovery memory ``sync_status`` lists per connection (P16.05)."""
         self._recovery = recovery

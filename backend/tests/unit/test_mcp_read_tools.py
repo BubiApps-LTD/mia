@@ -207,6 +207,7 @@ async def test_the_ten_read_tools_are_listed_with_schemas_and_read_only_hints(si
             "backups_list",
             "warehouse_rebuild",
             "lake_compact",
+            "person_purge",
         ]
     )
     assert forbidden_tool_names(names) == []
@@ -255,6 +256,7 @@ async def test_the_ten_read_tools_are_listed_with_schemas_and_read_only_hints(si
             "backup_create",  # P17.28
             "warehouse_rebuild",  # P17.29
             "lake_compact",  # P17.29
+            "person_purge",  # P17.30
         )
         assert t.annotations.read_only_hint is (not writes_state), t.name
         # P17.09: disconnect and "Disable writes" delete saved keys; P17.12: project_delete
@@ -268,6 +270,7 @@ async def test_the_ten_read_tools_are_listed_with_schemas_and_read_only_hints(si
             "token_revoke",  # P17.20
             "oauth_client_revoke",  # P17.22
             "oauth_grant_revoke",  # P17.22
+            "person_purge",  # P17.30: an erasure, only after the confirm page
         )
         assert t.annotations.destructive_hint is destructive, t.name
         assert t.description, t.name

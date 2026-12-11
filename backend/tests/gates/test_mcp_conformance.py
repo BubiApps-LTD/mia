@@ -214,6 +214,8 @@ OPS_BACKUP_TOOLS = ("backup_create",)
 # P17.29: mia rebuild-warehouse and mia compact as writer jobs, idempotent while the lake is unchanged
 # (SETTINGS_HINTS); the version drop runs only from MIA's confirm page, never from the call
 OPS_JOB_TOOLS = ("warehouse_rebuild", "lake_compact")
+# P17.30: person_purge erases for good (REDUCE_HINTS) but runs nothing from the call: only MIA's confirm page
+OPS_PURGE_TOOLS = ("person_purge",)
 REPO_TOOLS = ("repo_list", "repo_tree", "repo_search", "repo_read", "repo_log")  # P8.03, read-only
 SYNC_HINTS = {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": True}
 ACTION_HINTS = {
@@ -505,6 +507,7 @@ async def test_lists_are_deterministic_and_name_ordered(site: dict[str, str]) ->
             *OPS_READ_TOOLS,
             *OPS_BACKUP_TOOLS,
             *OPS_JOB_TOOLS,
+            *OPS_PURGE_TOOLS,
         ]
     )
     assert {r["uri"] for r in first["resources"]} == {
@@ -548,6 +551,7 @@ async def test_schemas_are_valid_and_annotations_correct(site: dict[str, str]) -
             *OPS_READ_TOOLS,
             *OPS_BACKUP_TOOLS,
             *OPS_JOB_TOOLS,
+            *OPS_PURGE_TOOLS,
         ):
             assert "project" in required, name  # U-09
         hints = {k: t["annotations"].get(k) for k in READ_HINTS}
@@ -590,6 +594,7 @@ async def test_schemas_are_valid_and_annotations_correct(site: dict[str, str]) -
             or name in CV_SCHEMA_REMOVE_TOOLS
             or name in TOKEN_REVOKE_TOOLS
             or name in OAUTH_REVOKE_TOOLS
+            or name in OPS_PURGE_TOOLS
             else SETUP_HINTS[name]
             if name in SETUP_TOOLS
             else ACTION_HINTS.get(name, READ_HINTS)

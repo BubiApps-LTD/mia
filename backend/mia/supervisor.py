@@ -143,6 +143,12 @@ class QueryWorkerSupervisor:
                 self._worker.kill()
                 self._worker = None
 
+    def reset(self) -> None:
+        """Stop the worker and recreate its temp folder (after an erasure emptied ``tmp/``, P17.30); the next
+        query starts a fresh worker on the current generation."""
+        self.stop()
+        self.temp_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+
     def __enter__(self) -> "QueryWorkerSupervisor":
         self.start()
         return self

@@ -54,7 +54,8 @@
 - Pasted secrets (P16.12, ``mia.mcp.secret_guard``): before dispatch every string argument is scanned for
   a connector's ``secret_pattern``, a PEM private key and MIA's own token shapes; a match refuses the call
   (the tool never runs), audits each holding argument as ``[redacted]`` and registers the value with the
-  log redactor.
+  log redactor. A person's key given to an erasure tool (``person_purge``, P17.30) is audited only as its
+  hash prefix and registered with the log redactor (``mask_personal``).
 - Audit (P3.12, ``mia.mcp.audit``): every ``tools/call``, refused or failed calls included, is written to
   ``mcp_calls`` with its token ID, argument summary, duration, row count and error. The row is written off
   the event loop after the call; a failing audit write is logged and never changes the agent's result.
@@ -117,7 +118,7 @@ from mia.mcp.read_tools import register_read_tools
 from mia.mcp.reader import Caller, ReadError, ReadService
 from mia.mcp.repo_tools import RepoToolService, register_repo_tools
 from mia.mcp.resources import register_prompts, register_resources
-from mia.mcp.secret_guard import SECRET_REFUSAL, redact_arguments
+from mia.mcp.secret_guard import SECRET_REFUSAL, mask_personal, redact_arguments
 from mia.mcp.setup_tools import SetupToolService, register_setup_tools
 from mia.mcp.source_tools import SourceToolService, register_source_tools
 from mia.mcp.sync_tool import SyncRequestService, register_sync_tool
@@ -224,12 +225,14 @@ class MiaMCPServer(MCPServer):
             refusal = CallToolResult(content=[TextContent(type="text", text=SECRET_REFUSAL)], is_error=True)
             await self._audit(name, redacted, token_id, started, None, SECRET_REFUSAL)
             return refusal
+        # P17.30: a person's key is audited only as its hash prefix (and kept out of the logs)
+        audited = mask_personal(name, arguments) or arguments
         try:
             result = await super().call_tool(name, arguments, context)
         except Exception as exc:
-            await self._audit(name, arguments, token_id, started, None, str(exc) or type(exc).__name__)
+            await self._audit(name, audited, token_id, started, None, str(exc) or type(exc).__name__)
             raise
-        await self._audit(name, arguments, token_id, started, _row_count(result), _error_text(result))
+        await self._audit(name, audited, token_id, started, _row_count(result), _error_text(result))
         return result
 
     async def _audit(

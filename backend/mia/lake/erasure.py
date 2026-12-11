@@ -31,6 +31,9 @@
    process: ``purge_user`` and ``reapply_suppression`` hold the service lock exclusive
    (``mia.lake.barrier.offline``) and refuse before anything changed while the service runs, so those
    caches are gone already and a service started meanwhile waits until the erasure is complete.
+6. **From MCP (P17.30).** ``person_purge`` asks the human on MIA's confirm page; the page runs
+   ``purge_user_in_service`` in the service process, the writer (T-01), under the warehouse refresh lock: the
+   same steps, then the service's in-memory caches are dropped (``forget``) instead of a stopped service.
 
 The same key in two sources is treated as the same person: the purge errs on erasing more. A request that
 finds nothing is still logged. ``make_store`` binds the ``erasure:test`` gate to this module.
@@ -42,7 +45,7 @@ import re
 import shutil
 import uuid
 from collections.abc import Callable, Collection, Iterable
-from contextlib import ExitStack
+from contextlib import AbstractContextManager, ExitStack, nullcontext
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -540,6 +543,35 @@ def purge_user(
             engine.dispose()
 
 
+def purge_user_in_service(
+    data_dir: Path,
+    engine: Engine,
+    user_key: str,
+    *,
+    lock: AbstractContextManager[Any] | None,
+    forget: Callable[[], None],
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    new_id: Callable[[], str] = lambda: str(uuid.uuid4()),
+) -> PurgeReport:
+    """The confirmed ``person_purge`` job (P17.30): ``mia purge --user-key`` inside the running service.
+
+    The same erasure as ``purge_user`` (module docstring), run in the writer process (T-01) after the human
+    confirmed it on MIA's page. ``lock`` is the writer's warehouse refresh lock: no rebuild, compaction or
+    retention runs meanwhile, so the erasure's own rebuilds may write ``mia.duckdb``. ``forget`` drops the
+    service's in-memory copies the CLI purge finds gone with the stopped service (MCP result pages, the
+    panel log buffer, the query worker's open generation); it runs even when the erasure fails part way."""
+    if not user_key or not _usable(user_key):
+        raise ValueError("the user key is empty")
+    try:
+        with lock if lock is not None else nullcontext():
+            return _erase(
+                data_dir, engine, {user_key}, setting=PURGE_SETTING, always_record=True, clock=clock,
+                new_id=new_id,
+            )  # fmt: skip
+    finally:
+        forget()
+
+
 def reapply_suppression(
     data_dir: Path,
     *,
@@ -804,6 +836,7 @@ __all__ = [
     "linked_ids",
     "make_store",
     "purge_user",
+    "purge_user_in_service",
     "reapply_suppression",
     "recover_ids",
     "scrub_surfaces",
