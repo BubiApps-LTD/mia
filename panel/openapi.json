@@ -3782,6 +3782,7 @@
                 "read",
                 "sync",
                 "propose",
+                "memory",
                 "configure",
                 "secrets",
                 "admin"
@@ -3858,13 +3859,14 @@
                 "read",
                 "sync",
                 "propose",
+                "memory",
                 "configure",
                 "secrets",
                 "admin"
               ],
               "type": "string"
             },
-            "maxItems": 6,
+            "maxItems": 7,
             "minItems": 1,
             "title": "Scopes",
             "type": "array"
@@ -4096,7 +4098,11 @@
               "enum": [
                 "read",
                 "sync",
-                "propose"
+                "propose",
+                "memory",
+                "configure",
+                "secrets",
+                "admin"
               ],
               "type": "string"
             },

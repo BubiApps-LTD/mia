@@ -153,6 +153,7 @@ SCOPE_LINES: Final = {
     "read": "read your data: browse tables and run queries",
     "sync": "request syncs and test connections; never changes anything at a source",
     "propose": "suggest ad changes (each waits for your approval in the panel) and request syncs",
+    "memory": "Write project memory notes; changes to confirmed notes wait for your approval",
     "configure": "change MIA's setup: projects, apps, bindings and streams; never keys or tokens",
     "secrets": "send you MIA pages where you type a source key; it never sees the key",
     "admin": "manage agent tokens, OAuth clients, backups and retention",

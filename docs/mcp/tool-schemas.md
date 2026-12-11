@@ -14389,7 +14389,11 @@ Each tool's `inputSchema` and `outputSchema` as the MIA MCP server lists them. T
               "enum": [
                 "read",
                 "sync",
-                "propose"
+                "propose",
+                "memory",
+                "configure",
+                "secrets",
+                "admin"
               ],
               "type": "string"
             },
@@ -24138,6 +24142,7 @@ Each tool's `inputSchema` and `outputSchema` as the MIA MCP server lists them. T
                 "read",
                 "sync",
                 "propose",
+                "memory",
                 "configure",
                 "secrets",
                 "admin"
@@ -24321,6 +24326,7 @@ Each tool's `inputSchema` and `outputSchema` as the MIA MCP server lists them. T
                 "read",
                 "sync",
                 "propose",
+                "memory",
                 "configure",
                 "secrets",
                 "admin"

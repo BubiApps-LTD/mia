@@ -118,8 +118,8 @@ from mia.warehouse.raw_current import (
 READ_SCOPE: Final = "read"
 SCOPE_IMPLIED_BY: Final = {"sync": ("propose",)}
 """The one scope implication (ADR-0039): ``propose`` also allows what ``sync`` allows. The scopes
-``configure``, ``secrets`` and ``admin`` (ADR-0045) imply nothing and are implied by nothing; there is never
-an ``approve`` scope (U-02)."""
+``memory`` (ADR-0051), ``configure``, ``secrets`` and ``admin`` (ADR-0045) imply nothing and are implied by
+nothing; there is never an ``approve`` scope (U-02)."""
 PORTFOLIO: Final = "portfolio"
 AUTH_ERROR: Final = "auth_error"  # a connection whose credential the source rejected (J-09)
 NOT_SCHEDULED: Final = "not_scheduled"

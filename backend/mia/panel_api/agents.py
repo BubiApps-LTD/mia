@@ -54,7 +54,7 @@ class _Body(BaseModel):
 
 class McpTokenRequest(_Body):
     name: str = Field(min_length=1, max_length=80)
-    scopes: list[Scope] = Field(default_factory=_read_only, min_length=1, max_length=6)
+    scopes: list[Scope] = Field(default_factory=_read_only, min_length=1, max_length=7)
     projects: list[str] | None = Field(default=None, max_length=500)
     """``None``: all projects; else a non-empty list of project IDs."""
     tables: list[str] | None = Field(default=None, max_length=500)

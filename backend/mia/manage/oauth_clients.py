@@ -38,7 +38,8 @@ __all__ = [
     "set_dcr",
 ]
 
-Scope = Literal["read", "sync", "propose"]
+Scope = Literal["read", "sync", "propose", "memory", "configure", "secrets", "admin"]
+"""Every OAuth grant scope (``mia.oauth.store.SCOPES``); a grant listing never fails on a newer scope."""
 
 
 class UnknownOAuthItemError(LookupError):

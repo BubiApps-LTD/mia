@@ -14723,7 +14723,11 @@ None.
               "enum": [
                 "read",
                 "sync",
-                "propose"
+                "propose",
+                "memory",
+                "configure",
+                "secrets",
+                "admin"
               ],
               "type": "string"
             },
@@ -25412,6 +25416,7 @@ Annotations: read-only no, destructive yes, idempotent yes, open world no.
                 "read",
                 "sync",
                 "propose",
+                "memory",
                 "configure",
                 "secrets",
                 "admin"
@@ -25617,6 +25622,7 @@ None.
                 "read",
                 "sync",
                 "propose",
+                "memory",
                 "configure",
                 "secrets",
                 "admin"

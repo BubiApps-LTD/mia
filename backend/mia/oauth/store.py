@@ -42,7 +42,9 @@ __all__ = [
     "pkce_matches",
 ]
 
-SCOPES: Final = ("read", "sync", "propose", "configure", "secrets", "admin")
+SCOPES: Final = ("read", "sync", "propose", "memory", "configure", "secrets", "admin")
+SCOPE_REQUIRES: Final = {"memory": ("read",)}
+"""As ``mia.mcp.tokens.SCOPE_REQUIRES`` (ADR-0051, P18.12): a grant holds ``memory`` only with ``read``."""
 DEFAULT_SCOPES: Final = ("read",)
 CODE_PREFIX: Final = "mia_ac_"
 ACCESS_PREFIX: Final = "mia_at_"
@@ -107,13 +109,18 @@ def pkce_matches(verifier: str, challenge: str) -> bool:
 
 
 def parse_scopes(value: str | None) -> tuple[str, ...]:
-    """The requested scopes in canonical order; absent = ``read``; unknown ones: ``invalid_scope``."""
+    """The requested scopes in canonical order; absent = ``read``; unknown ones, or ``memory`` without
+    ``read`` (``SCOPE_REQUIRES``): ``invalid_scope``."""
     if value is None or not value.strip():
         return DEFAULT_SCOPES
     chosen = set(value.split())
     unknown = sorted(chosen - set(SCOPES))
     if unknown:
         raise GrantError("invalid_scope", f"unknown scope(s): {' '.join(unknown)}")
+    for scope, needs in SCOPE_REQUIRES.items():
+        missing = [n for n in needs if scope in chosen and n not in chosen]
+        if missing:
+            raise GrantError("invalid_scope", f"the {scope} scope needs the {' and '.join(missing)} scope")
     return tuple(s for s in SCOPES if s in chosen)
 
 

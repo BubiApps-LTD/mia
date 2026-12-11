@@ -32,6 +32,8 @@ the query worker, panel-issued bearer tokens):
   not destructive, idempotent and closed world. Their results start with provenance and match their schema;
   a proposal needs the ``propose`` scope and refuses ``portfolio``; one this version cannot plan is refused
   with a tool error and records nothing (the proposal flow itself: ``tests/unit/test_action_proposals.py``).
+- **Scope matrix (P18.12, ADR-0051):** with a stub ``memory_*`` write tool, every memory write tool needs
+  ``memory``, no other tool needs it, and a ``read memory`` token reaches no tool of another scope.
 """
 
 import json
@@ -47,15 +49,21 @@ from collections.abc import Iterator
 from datetime import UTC, date, datetime
 from typing import Any
 
+import anyio
 import duckdb
 import httpx
 import pytest
 import uvicorn
+from fastapi.testclient import TestClient
+from httpx2 import Response
 from jsonschema import Draft202012Validator  # type: ignore[import-untyped]
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
+from mcp.server.auth.middleware.auth_context import get_access_token
+from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp.shared._httpx_utils import create_mcp_http_client
-from mcp.types import CallToolResult, TextResourceContents
+from mcp.types import CallToolResult, TextResourceContents, ToolAnnotations
 from sqlalchemy import insert
 
 from mia.app import create_app
@@ -64,16 +72,18 @@ from mia.mcp.action_tools import ACTIONS_TOOLS
 from mia.mcp.action_tools import READ_TOOLS as ACTION_READ_TOOLS
 from mia.mcp.guide import SETUP_GUIDE_URI, SETUP_PROMPTS, TOOLS_GUIDE_URI
 from mia.mcp.read_tools import READ_TOOLS
+from mia.mcp.reader import Caller, ReadError
 from mia.mcp.resources import CATALOG_URI, CAVEATS_URI, PROMPTS
-from mia.mcp.server import MCP_PATH
-from mia.mcp.tokens import TokenStore
-from mia.mcp.tools import forbidden_tool_names
+from mia.mcp.server import MCP_PATH, apply_public_url
+from mia.mcp.tokens import SCOPES, TokenStore
+from mia.mcp.tools import TOOL_SCOPES, forbidden_tool_names
 from mia.mcp.untrusted import NOTICE, escape
 from mia.memory.store import MemoryStore, NoteContent, WriteMeta
 from mia.state import open_state, state_path
 from mia.state.generations import PUBLISHED_DIR, GenerationStore, generation_file
 from mia.state.projects import ProjectStore
 from mia.state.schema import jobs
+from mia.state.settings import set_public_url
 from mia.warehouse import catalog_dir, load_catalog, load_models, rebuild_warehouse
 from mia.warehouse.graph import models_dir
 
@@ -999,3 +1009,103 @@ async def test_resources_carry_no_raw_payload(site: dict[str, str]) -> None:
             if uri == CAVEATS_URI:
                 assert escape(CAVEAT) in body
                 assert "untrusted" in body
+
+
+# --- scope matrix (P16.07, P18.12) ------------------------------------------------------------------------
+
+STUB_MEMORY_TOOL = "memory_stub_write"
+MATRIX_ISSUER = "https://mia.example.test"
+
+
+def _matrix_call(client: TestClient, token: str, name: str, *, headers: bool = True) -> Response:
+    """``tools/call`` of ``name`` as a 2026-07-28 client (``Mcp-Name`` set) or a 2025-11-25 one."""
+    arguments = {"project": PUZZLE}
+    if headers:
+        version = "2026-07-28"
+        params: dict[str, Any] = {
+            "name": name,
+            "arguments": arguments,
+            "_meta": {
+                "io.modelcontextprotocol/protocolVersion": version,
+                "io.modelcontextprotocol/clientInfo": {"name": "matrix", "version": "0"},
+                "io.modelcontextprotocol/clientCapabilities": {},
+            },
+        }
+        extra = {"Mcp-Method": "tools/call", "Mcp-Name": name}
+    else:
+        version = "2025-11-25"
+        params = {"name": name, "arguments": arguments}
+        extra = {}
+    return client.post(
+        MCP_PATH,
+        json={"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": params},
+        headers={
+            "Accept": "application/json, text/event-stream",
+            "Authorization": f"Bearer {token}",
+            "MCP-Protocol-Version": version,
+            **extra,
+        },
+    )
+
+
+def test_scope_matrix_with_a_stub_memory_write_tool(monkeypatch: pytest.MonkeyPatch) -> None:
+    """P18.12 (ADR-0051): every ``memory_*`` write tool needs ``memory``; every other non-read tool keeps its
+    own scope, which ``memory`` never reaches. A stub memory write tool stands in until P18.13."""
+    with TestClient(create_app(), base_url=MATRIX_ISSUER) as client:
+        app: Any = client.app
+        set_public_url(app.state.state_engine, MATRIX_ISSUER)
+        apply_public_url(app.state.mcp_server, MATRIX_ISSUER)
+        ProjectStore(app.state.state_engine).create_project("Puzzle Pals", project_id=PUZZLE)
+        server: MCPServer = app.state.mcp_server
+
+        @server.tool(
+            name=STUB_MEMORY_TOOL,
+            description="Stub memory write tool of the scope matrix.",
+            annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False, open_world_hint=False),
+        )
+        async def memory_stub_write(project: str) -> str:
+            try:
+                Caller.of(get_access_token()).require("memory", tool=STUB_MEMORY_TOOL)
+            except ReadError as exc:
+                raise ToolError(str(exc)) from exc
+            return f"wrote a note in {project}"
+
+        monkeypatch.setitem(TOOL_SCOPES, STUB_MEMORY_TOOL, "memory")
+
+        # the rule over the live tool list: memory write tools need memory, nothing else needs memory
+        tools = anyio.run(server.list_tools)
+        assert STUB_MEMORY_TOOL in {t.name for t in tools}
+        for tool in tools:
+            read_only = bool(tool.annotations and tool.annotations.read_only_hint)
+            needed = TOOL_SCOPES[tool.name]
+            if tool.name.startswith("memory_"):  # memory reads need read, memory writes need memory
+                assert needed == ("read" if read_only else "memory"), tool.name
+            else:  # no other tool needs memory; a non-read tool needs its own scope, never read
+                assert needed != "memory", tool.name
+                assert read_only or needed != "read", tool.name
+
+        store = TokenStore(app.state.state_engine)
+        reader = store.create("reader", scopes=["read"]).token
+        notes = store.create("notes", scopes=["read", "memory"]).token
+        everything_else = store.create("no memory", scopes=[s for s in SCOPES if s != "memory"]).token
+
+        # read and every scope but memory: the stub is refused before dispatch and as a tool error
+        for token in (reader, everything_else):
+            refused = _matrix_call(client, token, STUB_MEMORY_TOOL)
+            assert refused.status_code == 403, refused.text
+            assert 'scope="memory"' in refused.headers["www-authenticate"]
+            assert f"{STUB_MEMORY_TOOL} needs memory" in refused.json()["error_description"]
+            legacy = _matrix_call(client, token, STUB_MEMORY_TOOL, headers=False)
+            assert legacy.status_code == 200, legacy.text
+            assert "this token has no memory scope" in legacy.text
+
+        # memory reaches the stub and no tool of another scope
+        allowed = _matrix_call(client, notes, STUB_MEMORY_TOOL)
+        assert allowed.status_code == 200, allowed.text
+        assert f"wrote a note in {PUZZLE}" in allowed.text
+        for name, needed in TOOL_SCOPES.items():
+            if needed in ("read", "memory"):
+                continue
+            refused = _matrix_call(client, notes, name)
+            assert refused.status_code == 403, (name, refused.text)
+            assert f'scope="{needed}"' in refused.headers["www-authenticate"], name

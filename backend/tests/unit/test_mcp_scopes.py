@@ -37,7 +37,7 @@ ISSUER = "https://mia.example.test"
 RESOURCE = f"{ISSUER}/mcp"
 REDIRECT = "https://client.example.test/callback"
 CLIENT = OAuthClient("https://client.example.test/meta.json", "Scope Agent", (REDIRECT,))
-ALL_SIX = ["read", "sync", "propose", "configure", "secrets", "admin"]
+ALL_SCOPES = ["read", "sync", "propose", "memory", "configure", "secrets", "admin"]  # memory: P18.12
 
 
 async def _clients(client_id: str) -> OAuthClient | None:
@@ -104,8 +104,8 @@ async def _tool_names(client: TestClient, caller: Caller) -> list[str]:
 
 
 async def test_new_scopes_are_issued_and_checked_per_call(client: TestClient) -> None:
-    assert list(SCOPES) == ALL_SIX
-    assert list(OAUTH_SCOPES) == ALL_SIX
+    assert list(SCOPES) == ALL_SCOPES
+    assert list(OAUTH_SCOPES) == ALL_SCOPES
     assert DEFAULT_SCOPES == ("read",)
 
     # bearer tokens: the three new scopes round-trip through create and verify, in canonical order
@@ -122,8 +122,8 @@ async def test_new_scopes_are_issued_and_checked_per_call(client: TestClient) ->
     for line in ("configure", "admin"):
         assert f"<li><strong>{line}</strong>" in granted["page"]  # one plain line per requested scope
     assert "<li><strong>read</strong>" not in granted["page"]
-    assert client.get(AS_METADATA_PATH).json()["scopes_supported"] == ALL_SIX
-    assert client.get(PRM_PATH).json()["scopes_supported"] == ALL_SIX
+    assert client.get(AS_METADATA_PATH).json()["scopes_supported"] == ALL_SCOPES
+    assert client.get(PRM_PATH).json()["scopes_supported"] == ALL_SCOPES
 
     # one helper checks a scope: propose implies sync, nothing else implies anything
     configure = Caller("tok-configure", ("configure",), None)
@@ -131,11 +131,11 @@ async def test_new_scopes_are_issued_and_checked_per_call(client: TestClient) ->
         configure.require("admin")
     configure.require("configure")
     Caller("tok-propose", ("propose",), None).require("sync")
-    for scope in ("read", "sync", "propose", "secrets"):
+    for scope in ("read", "sync", "propose", "memory", "secrets"):
         with pytest.raises(ReadError, match=f"no {scope} scope"):
             configure.require(scope)
     admin = Caller("tok-admin", ("admin",), None)
-    for scope in ("configure", "secrets", "propose", "sync", "read"):
+    for scope in ("configure", "secrets", "propose", "memory", "sync", "read"):
         with pytest.raises(ReadError, match=f"no {scope} scope"):
             admin.require(scope)
     with pytest.raises(ValueError, match="unknown scope"):
@@ -146,8 +146,8 @@ async def test_new_scopes_are_issued_and_checked_per_call(client: TestClient) ->
     assert reader == await _tool_names(client, admin)
     assert reader
 
-    # the panel form and the CLI offer all six
-    assert McpTokenRequest(name="x", scopes=ALL_SIX).scopes == ALL_SIX  # type: ignore[arg-type]
+    # the panel form and the CLI offer all seven
+    assert McpTokenRequest(name="x", scopes=ALL_SCOPES).scopes == ALL_SCOPES  # type: ignore[arg-type]
     new = ["--scope", "configure", "--scope", "secrets", "--scope", "admin"]
     args = _parser().parse_args(["mcp-token", "create", "--name", "x", *new])
     assert args.scope == ["configure", "secrets", "admin"]

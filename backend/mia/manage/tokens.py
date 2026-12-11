@@ -42,7 +42,7 @@ __all__ = [
 BUNDLE_FILE_NAME: Final = "mia.mcpb"
 BUNDLE_MEDIA_TYPE: Final = "application/zip"
 
-Scope = Literal["read", "sync", "propose", "configure", "secrets", "admin"]
+Scope = Literal["read", "sync", "propose", "memory", "configure", "secrets", "admin"]
 
 
 class _Body(BaseModel):

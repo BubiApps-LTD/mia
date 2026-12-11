@@ -14,8 +14,9 @@ and keeps the ``Host`` header), and CIMD documents come from a fixture network b
 2. A client pre-registered in the panel asks for ``read`` only, by hand over HTTP (confidential client).
 3. The SDK grant is refreshed down to ``read``.
 
-A read-only token reads the demo data, but **every** tool that is not read-only (the propose and sync
-scopes' tools, checked against ``tools/list``) is refused with nothing changed: no proposal, no sync job.
+A read-only token reads the demo data, but **every** tool that is not read-only (checked against
+``tools/list``) needs its own scope (``propose``, ``sync``, ``memory``, ``configure``, ``secrets``, ``admin``;
+never ``read``, P18.12) and is refused with nothing changed: no proposal, no sync job.
 A 2026-07-28 call is refused with HTTP 403 ``insufficient_scope`` before dispatch (P16.07, ADR-0045).
 The token with the propose scope gets past that check. No approve or execute tool is ever listed (U-02).
 Revoking the grant in the panel ends the remote client's access.
@@ -55,7 +56,7 @@ from mia.connectors.base.fetch import RestrictedFetcher
 from mia.connectors.base.http import Request as FetchRequest
 from mia.connectors.base.http import Response as FetchResponse
 from mia.mcp.server import MCP_PATH, apply_public_url
-from mia.mcp.tools import forbidden_tool_names
+from mia.mcp.tools import TOOL_SCOPES, forbidden_tool_names
 from mia.oauth.cimd import CimdResolver
 from mia.oauth.registry import client_lookup
 from mia.oauth.server import AS_METADATA_PATH, AUTHORIZE_PATH, PRM_PATH, TOKEN_PATH
@@ -411,6 +412,11 @@ async def _read_only_session(port: int, token: str, data_dir: Path) -> set[str]:
         assert forbidden_tool_names(names) == []  # U-02: no approve/execute tool, whatever the scope
         writes = {t.name for t in tools if not (t.annotations and t.annotations.read_only_hint)}
         assert writes == set(WRITE_CALLS), "cover every write tool in WRITE_CALLS"
+        for name in writes:  # a tool without readOnlyHint needs its own scope, never read (P18.12)
+            assert TOOL_SCOPES[name] != "read", name
+            assert NO_SCOPE[name] == f"no {TOOL_SCOPES[name]} scope", name
+            if name.startswith("memory_"):
+                assert TOOL_SCOPES[name] == "memory", name
 
         projects = _ok(await client.call_tool("projects_list", {}))
         assert PUZZLE in {p["project_id"] for p in projects["projects"]}
@@ -476,8 +482,8 @@ async def test_remote_client_flow_and_read_only_tokens_never_reach_write_tools(
     assert storage.client.client_id == AGENT_ID
     assert storage.tokens is not None
     assert storage.tokens.access_token.startswith(ACCESS_PREFIX)
-    # the SDK asks for every scope the metadata lists (P16.06: six); consent grants what was asked
-    assert storage.tokens.scope == "read sync propose configure secrets admin"
+    # the SDK asks for every scope the metadata lists (P16.06, P18.12: seven); consent grants what was asked
+    assert storage.tokens.scope == "read sync propose memory configure secrets admin"
     assert storage.tokens.refresh_token
 
     async with owner.web() as web:

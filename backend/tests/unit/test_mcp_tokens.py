@@ -33,6 +33,7 @@ from sqlalchemy import Engine
 
 from mia import cli
 from mia.app import create_app
+from mia.mcp.reader import Caller, ReadError
 from mia.mcp.server import MCP_PATH
 from mia.mcp.tokens import (
     LOCAL_ENDPOINT,
@@ -128,6 +129,43 @@ def test_a_token_can_hold_the_sync_scope_alone(engine: Engine) -> None:
     store = TokenStore(engine)
     assert store.create("agent", scopes=["sync"]).info.scopes == ("sync",)
     assert store.create("all", scopes=["propose", "sync", "read"]).info.scopes == ("read", "sync", "propose")
+
+
+def test_memory_scope_requires_read(
+    engine: Engine, data_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """P18.12 (ADR-0051): ``memory`` writes notes only; it needs ``read``, implies nothing else and sits after
+    ``propose`` in the canonical order (``read``, ``sync``, ``propose``, ``memory``, ``configure``, ...)."""
+    store = TokenStore(engine)
+    with pytest.raises(TokenError, match="memory scope needs the read scope"):
+        store.create("notes only", scopes=["memory"])
+    with pytest.raises(TokenError, match="memory scope needs the read scope"):
+        store.create("notes and setup", scopes=["memory", "configure"])
+    assert store.list() == []
+    notes = store.create("notes", scopes=["memory", "read"])
+    assert notes.info.scopes == ("read", "memory")
+    wide = store.create("wide", scopes=["admin", "memory", "propose", "read"])
+    assert wide.info.scopes == ("read", "propose", "memory", "admin")
+    verified = store.verify(notes.token)
+    assert verified is not None
+    assert tuple(verified.scopes) == ("read", "memory")
+    caller = Caller.of(verified)
+    caller.require("read")
+    caller.require("memory")
+    for other in ("sync", "propose", "configure", "secrets", "admin"):
+        with pytest.raises(ReadError, match=f"no {other} scope"):
+            caller.require(other)
+    proposer = Caller("tok-propose", ("read", "propose", "configure", "admin"), None)
+    with pytest.raises(ReadError, match="no memory scope"):
+        proposer.require("memory")  # nothing implies memory
+
+    # the CLI offers it, and refuses it without read
+    folder = ["--data-dir", str(data_dir)]
+    rc = cli.main(["mcp-token", "create", "--name", "cli", "--scope", "read", "--scope", "memory", *folder])
+    assert rc == 0
+    assert "scopes: read, memory" in capsys.readouterr().out
+    assert cli.main(["mcp-token", "create", "--name", "bad", "--scope", "memory", *folder]) == 1
+    assert "memory scope needs the read scope" in capsys.readouterr().err
 
 
 def test_tokens_are_unique_per_creation(engine: Engine) -> None:
