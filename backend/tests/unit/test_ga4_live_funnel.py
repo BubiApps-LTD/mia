@@ -17,7 +17,8 @@
 import asyncio
 import copy
 import threading
-from collections.abc import Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
+from contextlib import asynccontextmanager
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -33,7 +34,7 @@ from mia.connectors.ga4 import Ga4Connector
 from mia.connectors.ga4.custom import AGENT_STREAM, DefinitionError, funnel_answer_rows, parse_definition
 from mia.connectors.ga4.fake import DOCS_PROPERTY, FakeGa4Api, docs_credential, docs_key, docs_sample
 from mia.connectors.ga4.reports import QuotaGuard
-from mia.lake.suppression import erasure_lock
+from mia.lake.suppression import add_suppression, erasure_lock, id_hash, pull_admission
 from mia.lake.writer import LakeWriter
 from mia.mcp.budget import _json_cell
 from mia.mcp.ga4_tool import TOOL, Ga4QueryService, refresh_warehouse
@@ -683,3 +684,113 @@ async def test_a_report_waiting_to_write_does_not_hold_the_next_ga4_request(site
     assert seen_during_erasure.is_set()
     assert all(run is not None for _, run in results)
     assert len(LakeWriter(site.folder / "lake").pulls("ga4", AGENT_STREAM)) == 2
+
+
+# --- P17 review round 2: the answer is what the lake stored, and the newest GA4 answer stays current --------
+
+ERASED = "person-erased"
+"""A person's id as a configured GA4 custom dimension reports it (invented)."""
+KEPT = "person-kept"
+BY_USER = {**TOTALS, "dimensions": ["customEvent:user_id"]}
+
+
+class AnsweredGa4:
+    """The fake GA4 that sets ``answered`` once it answered a Data API request."""
+
+    def __init__(self, api: FakeGa4Api) -> None:
+        self.api = api
+        self.answered = threading.Event()
+
+    async def __call__(self, request: Any) -> Any:
+        response = await self.api(request)
+        if "analyticsdata" in str(request.url):
+            self.answered.set()
+        return response
+
+
+async def test_a_row_the_lake_dropped_for_an_erasure_is_not_in_the_answer(site: Site) -> None:
+    # P17F-r1-P17-02: GA4 answers a report by a custom user-id dimension while the person is being erased;
+    # the write reads the erasure's list and drops the person's row, so the page (and the result sql_page
+    # pages through) must hold exactly the stored rows. It held the call's in-memory batch, the person
+    # included, also when the stored pull had no row of them.
+    site.api.properties[0].rows += [  # type: ignore[index]
+        {"dims": {"customEvent:user_id": ERASED}, "metrics": {"activeUsers": "3"}},
+        {"dims": {"customEvent:user_id": KEPT}, "metrics": {"activeUsers": "4"}},
+    ]
+    ga4 = AnsweredGa4(site.api)
+
+    def erase_once_ga4_answered() -> None:
+        ga4.answered.wait(5.0)
+        add_suppression(site.folder, {id_hash(ERASED)}, held=True)  # the erasure's step: the list
+
+    eraser, held = _erasure_beside(site.folder, erase_once_ga4_answered)
+    assert await asyncio.to_thread(held.wait, 5)
+    try:
+        page, run = await site.service(wait=30.0, transport=ga4).run(CALLER, PROJECT, definition=BY_USER)
+    finally:
+        await asyncio.to_thread(eraser.join, 10)
+    assert run is not None
+    assert ga4.answered.is_set()
+    [pull] = LakeWriter(site.folder / "lake").pulls("ga4", AGENT_STREAM)
+    assert pull.rows == 1
+    rows = rows_of(page.structured)
+    assert [r["dimensions"] for r in rows] == ['{"customEvent:user_id":"person-kept"}']
+    assert page.structured["total_rows"] == pull.rows
+    assert ERASED not in page.text
+
+
+class NewerSecondGa4:
+    """The fake GA4 whose second Data API answer is newer: GA4 revised the platform row in between."""
+
+    def __init__(self, api: FakeGa4Api) -> None:
+        self.api, self.requests = api, 0
+
+    async def __call__(self, request: Any) -> Any:
+        if "analyticsdata" in str(request.url):
+            self.requests += 1
+            if self.requests == 2:
+                for row in self.api.properties[0].rows:  # type: ignore[index]
+                    if set(row["dims"]) == {"platform"}:
+                        row["metrics"] = {"activeUsers": "999"}
+            await asyncio.sleep(0.01)  # the two answers are apart in time
+        return await self.api(request)
+
+
+async def test_an_older_answer_written_last_does_not_replace_the_newer_one(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # P17F-r1-P17-03: two calls of one definition and range. The first has GA4's older answer and still
+    # waits for its lake admission (an erasure ran) when the second, answered later, writes; the first then
+    # writes last. core.ga4_report_rows must keep the newer answer: a pull ranks by when GA4 answered it,
+    # not by when its write got in. It ranked by the write, so the older answer became current.
+    entered: list[int] = []
+    second_wrote = asyncio.Event()
+
+    @asynccontextmanager
+    async def ordered(data_dir: Path) -> AsyncIterator[None]:
+        n = len(entered)
+        entered.append(n)
+        if n == 0:
+            await second_wrote.wait()  # still polling for admission while the second call writes
+        async with pull_admission(data_dir):
+            yield
+        if n == 1:
+            second_wrote.set()
+
+    monkeypatch.setattr("mia.mcp.ga4_tool.pull_admission", ordered)
+    service = site.service(wait=60.0, transport=NewerSecondGa4(site.api))
+    results = await asyncio.gather(
+        service.run(CALLER, PROJECT, definition=TOTALS), service.run(CALLER, PROJECT, definition=TOTALS)
+    )
+    await service.published()
+    by_value = {rows_of(page.structured)[0]["value"]: run for page, run in results}
+    assert set(by_value) == {"130.000000000", "999.000000000"}
+    newer = by_value["999.000000000"]
+    assert newer is not None
+    assert len(LakeWriter(site.folder / "lake").pulls("ga4", AGENT_STREAM)) == 2
+    current_sql = (
+        "SELECT pull_id, value FROM core.ga4_report_rows "  # noqa: S608 - the id comes from MIA
+        f"WHERE report_def_id = '{newer.report_def_id}'"
+    )
+    current = site.reader.query(CALLER, PROJECT, current_sql)
+    assert [(str(p), str(v)) for p, v in current.rows] == [(newer.pull_id, "999.000000000")]

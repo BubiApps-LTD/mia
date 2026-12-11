@@ -251,7 +251,30 @@ class LakeWriter:
 
     # -- writing a pull -------------------------------------------------------------------------------------
 
-    def write_pull(self, meta: PullMeta, schema: pa.Schema, batches: Iterable[pa.RecordBatch]) -> PullRecord:
+    def now(self) -> datetime:
+        """The writer's clock as an aware UTC datetime: what ``write_pull`` stamps as ``pulled_at``."""
+        moment = self._clock()
+        if moment.utcoffset() != timedelta(0):
+            raise LakeWriteError("pulled_at must be an aware UTC datetime")
+        return moment.astimezone(UTC)
+
+    def write_pull(
+        self,
+        meta: PullMeta,
+        schema: pa.Schema,
+        batches: Iterable[pa.RecordBatch],
+        *,
+        pulled_at: datetime | None = None,
+        stored: list[pa.RecordBatch] | None = None,
+    ) -> PullRecord:
+        """Write one pull (module docstring) and commit its manifest record.
+
+        ``pulled_at`` (default: ``now()``) is when the source answered, taken from ``now()`` by a caller that
+        waits between the answer and the write (an agent's GA4 report waits for its lake admission): the
+        pull ranks by it (V-02), so an answer that waited never outranks a newer one written meanwhile (P17
+        review round 2). ``stored``, when given, receives every batch as written, after the erasure list and
+        the identity links dropped rows: the rows the lake holds for this pull (for an ``unchanged`` pull, the
+        delivered rows under today's list), never the batches as delivered (P17 review round 2)."""
         _check_name("source", meta.source)
         _check_name("stream", meta.stream)
         partition = self._partition(meta.source, meta.stream, meta.account_id)
@@ -260,8 +283,9 @@ class LakeWriter:
             raise LakeWriteError(f"reserved columns in the pull schema: {', '.join(reserved)}")
         if DATE_COLUMN in schema.names and not pa.types.is_date(schema.field(DATE_COLUMN).type):
             raise LakeWriteError(f"{DATE_COLUMN} must be a date column")
-        pulled_at = self._clock()
-        if pulled_at.utcoffset() != timedelta(0):
+        if pulled_at is None:
+            pulled_at = self.now()
+        elif pulled_at.utcoffset() != timedelta(0):
             raise LakeWriteError("pulled_at must be an aware UTC datetime")
         pulled_at = pulled_at.astimezone(UTC)
         pull_id = self._new_id()
@@ -296,6 +320,8 @@ class LakeWriter:
                     if suppressed and link is not None and delivered.num_rows:
                         columns = [c for c in link_columns(link) if c in schema.names]
                         earlier.append((link, delivered.select(columns)))
+                    if stored is not None:
+                        stored.append(b)
                     rows += b.num_rows
                     if b.num_rows and DATE_COLUMN in b.schema.names:
                         bounds = pc.min_max(b.column(DATE_COLUMN))

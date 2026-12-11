@@ -255,13 +255,25 @@ class _RecordingWriter(LakeWriter):
     def _stamp(self) -> datetime:
         return self._pulled_at
 
-    def write_pull(self, meta: PullMeta, schema: pa.Schema, batches: Iterable[pa.RecordBatch]) -> PullRecord:
-        self._pulled_at = self._now()
+    def now(self) -> datetime:
+        """The job's clock (``_stamp`` serves the stamp of the pull being written)."""
+        return self._now()
+
+    def write_pull(
+        self,
+        meta: PullMeta,
+        schema: pa.Schema,
+        batches: Iterable[pa.RecordBatch],
+        *,
+        pulled_at: datetime | None = None,
+        stored: list[pa.RecordBatch] | None = None,
+    ) -> PullRecord:
+        self._pulled_at = self._now() if pulled_at is None else pulled_at  # taken before the record
         if not record_lake_account(self._engine, self._connection_id, meta.source, meta.account_id):
             raise StopJob(
                 f"connection {self._connection_id} was deleted while its pull ran; nothing is written"
             )
-        record = super().write_pull(meta, schema, batches)
+        record = super().write_pull(meta, schema, batches, pulled_at=self._pulled_at, stored=stored)
         mark_dirty(self._engine, self._marked(), record.pulled_at)
         self.written += 1
         return record

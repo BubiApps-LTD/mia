@@ -175,8 +175,11 @@ CAPABILITIES: Final[Sequence[Mapping[str, str]]] = (
 class AgentPull:
     """One agent definition pull (P15.18): its lake record and the exact rows it wrote (``AGENT_SCHEMA``).
 
-    The batch is the call's answer also when the pull was unchanged (V-08 ``same_as``, no file written): it
-    is identical by content hash, so the tool builds its page from it without reading the lake."""
+    The batch is the rows as stored, after the erasure list dropped any (``LakeWriter.write_pull``'s
+    ``stored``), never GA4's answer as delivered: a row of a person erased while the call waited to write is
+    not in it (P17 review round 2). It is the call's answer also when the pull was unchanged (V-08
+    ``same_as``, no file written): the delivered rows are identical by content hash and filtered by the same
+    list, so the tool builds its page from it without reading the lake."""
 
     record: PullRecord
     batch: pa.RecordBatch
@@ -457,13 +460,16 @@ class Ga4Connector:
         The pull replaces that definition's answer for the same range in full, also when it has no row
         (V-02). Returns the record with the rows written (P15.18). Only the writer process calls this (T-01).
         ``admit`` is entered around the lake write only, after the report was fetched: the agent's call waits
-        there for a running erasure (``mia.lake.suppression.pull_admission``, P17 review R3-1).
+        there for a running erasure (``mia.lake.suppression.pull_admission``, P17 review R3-1). The pull's
+        ``pulled_at`` is when GA4 answered, taken before that wait, so an answer that waited never replaces a
+        newer answer of the same definition and range written meanwhile (P17 review round 2).
         """
         prop = property_id_of(property_id)
         start, end = report.date_range(today)
         rows = await self.run_agent_report(
             client, self._tokens_for(None), prop, report, start, end, quota=quota, before=before, after=after
         )
+        answered = writer.now()  # before the admission wait: the pull ranks by GA4's answer (P17 review r2)
         rows.sort(key=lambda r: (r["source_date"], r["dimensions_json"], r["metric"]))
         meta = PullMeta(
             source=SOURCE,
@@ -474,9 +480,12 @@ class Ga4Connector:
             api_version=API_VERSION if report.kind == "report" else FUNNEL_API_VERSION,
         )
         batch = to_agent_batch(rows)
+        stored: list[pa.RecordBatch] = []
         async with admit():
-            record = writer.write_pull(meta, AGENT_SCHEMA, [batch] if rows else [])
-        return AgentPull(record, batch)
+            record = writer.write_pull(
+                meta, AGENT_SCHEMA, [batch] if rows else [], pulled_at=answered, stored=stored
+            )
+        return AgentPull(record, stored[0] if stored else batch.slice(0, 0))
 
     async def pull_saved_reports_to_lake(
         self,
