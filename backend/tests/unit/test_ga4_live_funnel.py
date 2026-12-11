@@ -33,6 +33,7 @@ from mia.connectors.ga4 import Ga4Connector
 from mia.connectors.ga4.custom import AGENT_STREAM, DefinitionError, funnel_answer_rows, parse_definition
 from mia.connectors.ga4.fake import DOCS_PROPERTY, FakeGa4Api, docs_credential, docs_key, docs_sample
 from mia.connectors.ga4.reports import QuotaGuard
+from mia.lake.suppression import erasure_lock
 from mia.lake.writer import LakeWriter
 from mia.mcp.budget import _json_cell
 from mia.mcp.ga4_tool import TOOL, Ga4QueryService, refresh_warehouse
@@ -564,3 +565,79 @@ async def test_a_ga4_request_past_the_budget_is_refused_and_records_nothing(site
     assert loop.time() - began < 1.0
     assert len(LakeWriter(site.folder / "lake").pulls("ga4", AGENT_STREAM)) == 0
     assert Ga4ToolLedger(site.engine).spent(DOCS_PROPERTY, NOW).today == 0
+
+
+# --- P17 review R3-1: a running erasure and the call's budget ----------------------------------------------
+
+
+class OverlappingGa4:
+    """The fake GA4 whose Data API request takes ``seconds`` of the loop clock; ``overlap`` is set once it
+    ran ``after`` seconds (the erasure beside it ends then)."""
+
+    def __init__(self, api: FakeGa4Api, clock: LoopClock, seconds: float, after: float) -> None:
+        self.api, self.clock, self.seconds, self.after = api, clock, seconds, after
+        self.overlap = threading.Event()
+
+    async def __call__(self, request: Any) -> Any:
+        if "analyticsdata" in str(request.url):
+            self.clock.advance(self.after)
+            self.overlap.set()
+            self.clock.advance(self.seconds - self.after)
+            await asyncio.sleep(0.01)  # a real suspension: a call past its budget is cancelled here
+        return await self.api(request)
+
+
+def _erasure_beside(folder: Path, until: Callable[[], object]) -> tuple[threading.Thread, threading.Event]:
+    """``person_purge`` in a worker thread: holds the erasure lock until ``until`` returns."""
+    held = threading.Event()
+
+    def run() -> None:
+        with erasure_lock(folder):
+            held.set()
+            until()
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    return thread, held
+
+
+async def test_an_erasure_ending_during_the_ga4_request_keeps_the_report(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # the referee's scenario: the call starts with 20 s left on the erasure lock and a report that takes
+    # 25 s; the fetch overlaps the erasure, so the report is stored within the 40 s budget. A fetch that
+    # waited for the erasure first ended at 45 s and stored nothing.
+    budget, request, erasure_left = 40.0, 25.0, 20.0
+    clock = LoopClock(asyncio.get_running_loop(), monkeypatch)
+    ga4 = OverlappingGa4(site.api, clock, request, erasure_left)
+
+    def rest_of_the_erasure() -> None:
+        if not ga4.overlap.wait(2.0):  # the request did not run beside the erasure
+            clock.advance(erasure_left)  # so the erasure's 20 s pass before it starts
+
+    eraser, held = _erasure_beside(site.folder, rest_of_the_erasure)
+    assert await asyncio.to_thread(held.wait, 5)
+    try:
+        page, run = await site.service(wait=budget, transport=ga4).run(CALLER, PROJECT, definition=TOTALS)
+    finally:
+        await asyncio.to_thread(eraser.join, 10)
+    assert run is not None
+    assert page.rows_shown > 0
+    [pull] = LakeWriter(site.folder / "lake").pulls("ga4", AGENT_STREAM)
+    assert pull.status == "written"
+
+
+async def test_an_erasure_outlasting_the_budget_is_named_and_nothing_is_stored(site: Site) -> None:
+    # the report was fetched (its GA4 tokens are spent and recorded) but the erasure still holds the lake:
+    # the call says so instead of "GA4 did not answer", and writes no pull
+    release = threading.Event()
+    eraser, held = _erasure_beside(site.folder, lambda: release.wait(10))
+    assert await asyncio.to_thread(held.wait, 5)
+    try:
+        with pytest.raises(ReadError, match="personal data erasure is running"):
+            await site.service(wait=0.5).run(CALLER, PROJECT, definition=TOTALS)
+    finally:
+        release.set()
+        await asyncio.to_thread(eraser.join, 10)
+    assert LakeWriter(site.folder / "lake").pulls("ga4", AGENT_STREAM) == []
+    assert Ga4ToolLedger(site.engine).spent(DOCS_PROPERTY, NOW).today > 0

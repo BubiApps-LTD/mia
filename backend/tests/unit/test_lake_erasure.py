@@ -615,3 +615,159 @@ def test_an_alias_first_reported_by_a_running_pull_is_erased_too(tmp_path: Path)
         meta, SCHEMA, [_rows(("alias-1", [], None, "alias event"), ("u-2", [], None, "kept"))]
     )
     assert sorted(r["payload"] for r in _values(lake)) == ["kept", "kept"]
+
+
+# --- P17 review R0-2: a link a pull is the first to report after the erasure ------------------------------
+#
+# A connector downloads and parses a whole file before it calls write_pull. When the erasure's link scan
+# ran before that (an offline ``mia purge`` before the pull, or an erasure confirmed while the file
+# downloaded), the scan saw u-1 only. The writer drops the link row (it carries u-1) and must put the
+# source-reported link's other ids on the list too, or a row that carries such an id alone survives.
+
+_T0 = datetime(2026, 1, 5, 10, tzinfo=UTC)
+_ZERO_IDFA = "00000000-0000-0000-0000-000000000000"
+
+
+def _default(field: "pa.Field[Any]") -> Any:
+    kind = field.type
+    if pa.types.is_date(kind):
+        return date(2026, 1, 5)
+    if pa.types.is_timestamp(kind):
+        return _T0
+    if pa.types.is_integer(kind) or pa.types.is_decimal(kind):
+        return 0
+    if pa.types.is_boolean(kind):
+        return False
+    return "UTC" if field.name == "source_tz" else "x"
+
+
+def _raw_batch(schema: pa.Schema, *rows: dict[str, Any]) -> pa.RecordBatch:
+    """Rows of a connector's raw schema: the given values, a default in every other required column."""
+    filled = [{f.name: r.get(f.name, None if f.nullable else _default(f)) for f in schema} for r in rows]
+    return pa.RecordBatch.from_pylist(filled, schema=schema)
+
+
+def _raw_write(
+    lake: Path, clock: Clock, source: str, stream: str, schema: pa.Schema, *rows: dict[str, Any]
+) -> None:
+    meta = PullMeta(source=source, stream=stream, account_id="acc-1")
+    LakeWriter(lake, clock=clock).write_pull(meta, schema, [_raw_batch(schema, *rows)])
+
+
+def _kept(lake: Path, column: str) -> list[Any]:
+    return sorted(r[column] for r in _values(lake) if r.get(column) is not None)
+
+
+def test_an_alias_a_pull_is_the_first_to_report_after_the_erasure_is_erased_too(tmp_path: Path) -> None:
+    # the referee's scenario: the erasure of u-1 ran while the webhook file downloaded (its link scan saw no
+    # link to alias-1); the parsed file then reports the link and an event that carries alias-1 alone
+    from mia.connectors.revenuecat.webhook import WEBHOOK_SCHEMA
+
+    lake = tmp_path / "lake"
+    clock = Clock(datetime(2026, 2, 1, tzinfo=UTC))
+    old = {"event_id": "ev-old", "app_user_id": "u-1", "original_app_user_id": "u-1", "aliases": ["u-1"]}
+    _raw_write(lake, clock, "revenuecat", "webhook_events", WEBHOOK_SCHEMA, old)
+    with erasure_lock(tmp_path):
+        ids = {"u-1"}  # the link scan: the lake does not hold the u-1 -> alias-1 link yet
+        add_suppression(tmp_path, {id_hash(i) for i in ids}, held=True)
+    erase_lake(lake, ids, setting="test", always_record=True, clock=clock)
+    _raw_write(
+        lake, clock, "revenuecat", "webhook_events", WEBHOOK_SCHEMA,
+        {"event_id": "ev-link", "app_user_id": "alias-1", "original_app_user_id": "u-1",
+         "aliases": ["u-1", "alias-1"]},
+        {"event_id": "ev-alias", "app_user_id": "alias-1", "aliases": ["alias-1"]},
+        {"event_id": "ev-other", "app_user_id": "u-2", "original_app_user_id": "u-2", "aliases": ["u-2"]},
+    )  # fmt: skip
+    assert _kept(lake, "event_id") == ["ev-other"]
+    assert load_suppression(tmp_path) == {id_hash("u-1"), id_hash("alias-1")}
+    # a later pull that carries the alias alone drops it too
+    _raw_write(lake, clock, "revenuecat", "webhook_events", WEBHOOK_SCHEMA,
+               {"event_id": "ev-later", "app_user_id": "alias-1", "aliases": ["alias-1"]})  # fmt: skip
+    assert _kept(lake, "event_id") == ["ev-other"]
+
+
+def test_a_transfer_to_another_person_is_never_followed(tmp_path: Path) -> None:
+    # a TRANSFER event carries u-1 and the other customer it moved purchases to: the event goes, the other
+    # customer is another person and keeps every row (the link scan does not follow transfers either)
+    from mia.connectors.revenuecat.webhook import WEBHOOK_SCHEMA
+
+    lake = tmp_path / "lake"
+    clock = Clock(datetime(2026, 2, 1, tzinfo=UTC))
+    add_suppression(tmp_path, {id_hash("u-1")})
+    _raw_write(
+        lake, clock, "revenuecat", "webhook_events", WEBHOOK_SCHEMA,
+        {"event_id": "ev-transfer", "event_type": "TRANSFER", "transferred_from": ["u-1"],
+         "transferred_to": ["other-9"]},
+        {"event_id": "ev-other", "app_user_id": "other-9", "original_app_user_id": "other-9",
+         "aliases": ["other-9"]},
+    )  # fmt: skip
+    assert _kept(lake, "event_id") == ["ev-other"]
+    assert load_suppression(tmp_path) == {id_hash("u-1")}
+
+
+def test_export_aliases_and_record_identity_links_are_followed(tmp_path: Path) -> None:
+    # RevenueCat's export reports u-1's last seen alias (and that alias's own alias, a chain the link scan
+    # follows too); AppsFlyer reports u-1 as the customer user id of an install with its AppsFlyer ID and
+    # IDFV. The all-zero IDFA (no tracking consent) is no identity: it links nobody, and another install
+    # that carries it stays.
+    from mia.connectors.appsflyer.reports import RAW_SCHEMA
+    from mia.connectors.revenuecat.export import TRANSACTIONS_SCHEMA
+
+    lake = tmp_path / "lake"
+    clock = Clock(datetime(2026, 2, 1, tzinfo=UTC))
+    add_suppression(tmp_path, {id_hash("u-1")})
+    _raw_write(
+        lake, clock, "revenuecat", "transactions", TRANSACTIONS_SCHEMA,
+        {"store_transaction_id": "tx-link", "rc_original_app_user_id": "u-1",
+         "rc_last_seen_app_user_id_alias": "alias-2"},
+        {"store_transaction_id": "tx-chain", "rc_original_app_user_id": "alias-2",
+         "rc_last_seen_app_user_id_alias": "alias-3"},
+        {"store_transaction_id": "tx-alias", "rc_original_app_user_id": "alias-3",
+         "rc_last_seen_app_user_id_alias": "alias-3"},
+        {"store_transaction_id": "tx-other", "rc_original_app_user_id": "u-2",
+         "rc_last_seen_app_user_id_alias": "u-2"},
+    )  # fmt: skip
+    assert _kept(lake, "store_transaction_id") == ["tx-other"]
+    af = {"app_id": "id1500000001", "report": "installs_report", "install_time": _T0, "event_time": _T0}
+    _raw_write(
+        lake, clock, "appsflyer", "installs", RAW_SCHEMA,
+        {**af, "appsflyer_id": "af-1", "customer_user_id": "u-1", "idfa": _ZERO_IDFA, "idfv": "idfv-1"},
+        {**af, "appsflyer_id": "af-1", "event_time": _T0 + timedelta(hours=1)},
+        {**af, "appsflyer_id": "af-other", "idfa": _ZERO_IDFA},
+    )  # fmt: skip
+    assert _kept(lake, "appsflyer_id") == ["af-other"]
+    assert load_suppression(tmp_path) == {id_hash(i) for i in ("u-1", "alias-2", "alias-3", "af-1", "idfv-1")}
+
+
+def test_an_id_attribute_is_followed_and_any_other_attribute_is_not(tmp_path: Path) -> None:
+    from mia.connectors.revenuecat.connector import SCHEMAS
+
+    lake = tmp_path / "lake"
+    clock = Clock(datetime(2026, 2, 1, tzinfo=UTC))
+    schema = SCHEMAS["customer_attributes"]
+    add_suppression(tmp_path, {id_hash("u-1")})
+    _raw_write(
+        lake, clock, "revenuecat", "customer_attributes", schema,
+        {"customer_id": "u-1", "name": "$idfv", "value": "idfv-9"},
+        {"customer_id": "u-1", "name": "$campaign", "value": "campaign-7"},
+        {"customer_id": "u-5", "name": "$campaign", "value": "idfv-9"},  # not an id field: never matches
+        {"customer_id": "u-6", "name": "$campaign", "value": "campaign-7"},
+    )  # fmt: skip
+    assert _kept(lake, "customer_id") == ["u-5", "u-6"]
+    assert load_suppression(tmp_path) == {id_hash("u-1"), id_hash("idfv-9")}
+
+
+def test_every_identity_link_column_is_a_raw_column_of_its_stream() -> None:
+    # the writer's link table follows link.user_alias and link.user_identity; a renamed raw column would
+    # silently stop the expansion
+    from mia.connectors.registry import raw_schemas
+    from mia.lake.suppression import IDENTITY_LINKS
+
+    schemas = raw_schemas()
+    for (source, stream), link in IDENTITY_LINKS.items():
+        schema = schemas[f"{source}__{stream}"]
+        for column in (*link.columns, *link.attribute_columns):
+            kind = schema.field(column).type
+            assert pa.types.is_string(kind) or (
+                pa.types.is_list(kind) and pa.types.is_string(kind.value_type)
+            ), (source, stream, column)

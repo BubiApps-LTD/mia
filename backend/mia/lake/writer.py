@@ -30,6 +30,9 @@ Layout (docs/architecture/overview.md, docs/data/storage.md)::
 Erased people (P7.09): a delivered row that carries an id of the erasure suppression list
 (``<data dir>/erasure/suppression.json``, ``mia.lake.suppression``) is dropped before it is written, so a
 re-pull never ingests an erased record again; the content hash is still that of the batches as delivered.
+A row that reports a suppressed id together with another id through the stream's source-reported identity
+link (an alias, an install's other ids) also drops the rows of that id, which joins the list
+(``mia.lake.suppression.IDENTITY_LINKS``, P17 review R0-2).
 
 Compaction and retention (P1.15, ``mia.lake.compaction``) and erasure (P7.09, ``mia.lake.erasure``) add
 their own records; the live files are those
@@ -74,7 +77,14 @@ from mia.lake.manifest import (
     RetentionRecord,
     Status,
 )
-from mia.lake.suppression import drop_suppressed, load_suppression, pull_lock
+from mia.lake.suppression import (
+    IDENTITY_LINKS,
+    drop_linked,
+    extend_suppression,
+    id_hash,
+    load_suppression,
+    pull_lock,
+)
 
 PROVENANCE: Final = ("source", "stream", "account_id", "pulled_at", "pull_id")
 REVISION_COLUMN: Final = "source_revision"
@@ -261,6 +271,7 @@ class LakeWriter:
         with pull_lock(self.lake.parent):
             digest = hashlib.sha256(schema.serialize().to_pybytes())
             suppressed = load_suppression(self.lake.parent)  # the data folder holds the lake and the list
+            link = IDENTITY_LINKS.get((meta.source, meta.stream))
             parts: dict[str, _Part] = {}
             committed: list[Path] = []
             rows = 0
@@ -270,7 +281,9 @@ class LakeWriter:
                     if not b.schema.equals(schema):
                         raise LakeWriteError("a batch does not match the declared pull schema")
                     digest.update(b.serialize().to_pybytes())
-                    b = drop_suppressed(b, suppressed)
+                    b, linked = drop_linked(b, suppressed, link)
+                    if linked:  # P17 review R0-2: an id the source reports as an erased person's own
+                        suppressed = extend_suppression(self.lake.parent, {id_hash(i) for i in linked})
                     rows += b.num_rows
                     if b.num_rows and DATE_COLUMN in b.schema.names:
                         bounds = pc.min_max(b.column(DATE_COLUMN))

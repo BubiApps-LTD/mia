@@ -38,6 +38,23 @@ integer leaf without one (a timestamp, a count, an id's metadata such as ``set_t
 
 The provenance columns are not personal and are never matched.
 
+**A link first reported after the erasure** (P17 review R0-2). The erasure's link scan sees only the links
+the lake held then; a pull that starts later (after an offline ``mia purge``, or one whose file was parsed
+after the scan) can be the first to report that an erased id has an alias or another id. So the writer
+follows the stream's source-reported identity link (``IDENTITY_LINKS``: the raw columns the
+``link.user_alias`` relation ``alias`` and ``link.user_identity`` read): when a row reports a suppressed id
+in one of those columns, the other usable ids it reports there are the same person's (``drop_linked``); they
+are followed from row to row, the rows that carry any of them are dropped, and they are added to the list
+(``extend_suppression``) before the pull's manifest is committed, so later pulls drop them too. Pulls hold
+the list lock shared, so the file itself is read, merged and replaced under a short exclusive ``flock`` on
+the erasure folder (every change of the list takes it) and two pulls never lose each other's ids. Nothing else
+links two ids (V-07): a TRANSFER event's ``transferred_from``/``transferred_to`` ids and a subscription's
+original purchaser are other people, an equal value in any other column is another record's data, and the
+all-zero advertising id identifies nobody. Rows of a newly linked id that the lake already held before the
+link arrived (an earlier pull, an earlier batch of the same pull, or a pull running beside it that read the
+list first) are not rewritten by the writer: ``reapply_suppression`` (run after every restore) finds and
+erases them by their hash on the list.
+
 **A pull beside an erasure** (P17 review r1, r2). ``person_purge`` erases inside the running service while
 pulls run. A pull holds ``list_lock`` shared from its read of the list until its manifest is committed
 (``pull_lock``); the erasure holds it exclusive from its identity step (the warehouse rebuild and the link
@@ -64,13 +81,13 @@ import hashlib
 import json
 import os
 import re
-from collections.abc import AsyncIterator, Collection, Iterator
+from collections.abc import AsyncIterator, Collection, Iterator, Mapping
 from contextlib import asynccontextmanager, contextmanager, nullcontext, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, TypeGuard
 
 import pyarrow as pa
 import pyarrow.compute as pc
@@ -293,9 +310,27 @@ def add_suppression(data_dir: Path, hashes: Collection[str], *, held: bool = Fal
     """Add ``hashes`` to the list (tmp → fsync → rename); returns the whole list. ``held``: the caller holds
     ``erasure_lock`` already."""
     with nullcontext() if held else list_lock(data_dir, exclusive=True):  # no pull is running
-        merged = load_suppression(data_dir) | frozenset(hashes)
-        folder = data_dir / ERASURE_DIR
-        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        return _merge_list(data_dir, hashes)
+
+
+def extend_suppression(data_dir: Path, hashes: Collection[str]) -> frozenset[str]:
+    """Add the ids a running pull found linked to an erased id (``drop_linked``); returns the whole list.
+
+    The pull holds the list lock shared, and so may other pulls that extend the list at the same time: the
+    file itself is read, merged and replaced under its own short lock (module docstring)."""
+    return _merge_list(data_dir, hashes)
+
+
+def _merge_list(data_dir: Path, hashes: Collection[str]) -> frozenset[str]:
+    """Merge ``hashes`` into the list file under an exclusive ``flock`` on the erasure folder: held only to
+    read, merge and replace the file, so two writers never lose each other's ids."""
+    folder = data_dir / ERASURE_DIR
+    fd = _lock_wait(folder, fcntl.LOCK_EX)  # creates the folder (0700)
+    try:
+        current = load_suppression(data_dir)
+        merged = current | frozenset(hashes)
+        if merged == current and suppression_path(data_dir).is_file():
+            return merged
         final = folder / SUPPRESSION_FILE
         tmp = folder / f".{SUPPRESSION_FILE}.tmp"
         with tmp.open("w", encoding="utf-8") as fh:
@@ -304,6 +339,106 @@ def add_suppression(data_dir: Path, hashes: Collection[str], *, held: bool = Fal
             os.fsync(fh.fileno())
         os.replace(tmp, final)
         return merged
+    finally:
+        os.close(fd)
+
+
+# --- source-reported identity links of a raw row (P17 review R0-2) ----------------------------------------
+
+
+@dataclass(frozen=True)
+class IdentityLink:
+    """The raw columns of one stream whose ids its source reports as one person's on one record, as the
+    identity links the erasure follows read them (``link.user_alias`` relation ``alias``,
+    ``link.user_identity``)."""
+
+    columns: tuple[str, ...]
+    """String or list-of-string columns: every id they hold on one row is the same person's."""
+    attribute_columns: tuple[str, ...] = ()
+    """``(name, value)`` columns of a row that is one attribute of the person in ``columns``."""
+    attributes: frozenset[str] = frozenset()
+    """The attribute names whose value is an id of that person (RevenueCat's ``$idfv``, ``$appsflyerId``)."""
+    unless: tuple[str, str] | None = None
+    """``(column, value)``: a row with this value links nothing (a RevenueCat ``TEST`` event)."""
+
+
+_RC_ID_ATTRIBUTES: Final = frozenset(
+    {
+        "$idfa", "$idfv", "$gpsAdId", "$androidId", "$firebaseAppInstanceId", "$appsflyerId", "$adjustId",
+        "$tenjinId", "$kochavaDeviceId", "$mparticleId", "$amplitudeDeviceId", "$amplitudeUserId",
+        "$mixpanelDistinctId", "$onesignalId", "$onesignalUserId", "$airshipChannelId", "$clevertapId",
+        "$brazeAliasName", "$iterableUserId", "$posthogUserId",
+    }
+)  # fmt: skip
+_MMP_IDS: Final = ("appsflyer_id", "customer_user_id", "idfa", "idfv", "advertising_id", "android_id")
+_APPSFLYER_RAW: Final = (
+    "installs", "organic_installs", "in_app_events", "organic_in_app_events", "uninstalls", "ad_revenue"
+)  # fmt: skip
+IDENTITY_LINKS: Final[Mapping[tuple[str, str], IdentityLink]] = {
+    # link.user_alias, relation alias. A TRANSFER event's transferred_from / transferred_to ids are other
+    # people and are not listed; neither is a REST subscription's original purchaser (original_user_key)
+    ("revenuecat", "webhook_events"): IdentityLink(
+        ("original_app_user_id", "app_user_id", "aliases"), unless=("event_type", "TEST")
+    ),
+    ("revenuecat", "transactions"): IdentityLink(
+        ("rc_original_app_user_id", "rc_last_seen_app_user_id_alias")
+    ),
+    # link.user_identity: the ids one record of the source reports together
+    ("revenuecat", "customer_attributes"): IdentityLink(
+        ("customer_id",), attribute_columns=("name", "value"), attributes=_RC_ID_ATTRIBUTES
+    ),
+    ("applovin_max", "user_revenue_daily"): IdentityLink(("user_id", "idfv", "idfa")),
+    **{("appsflyer", stream): IdentityLink(_MMP_IDS) for stream in _APPSFLYER_RAW},
+    ("adjust", "raw_activities"): IdentityLink(("adid", "gps_adid", "idfa", "idfv", "android_id")),
+    ("bigquery_bridge", "events"): IdentityLink(("user_pseudo_id", "user_id")),
+    ("adapty", "events"): IdentityLink(
+        ("profile_id", "customer_user_id", "idfa", "idfv", "advertising_id", "android_id")
+    ),
+}
+"""Raw (source, stream) → the identity link its rows report (``warehouse/sql/link/user_alias.sql`` and
+``user_identity.sql`` read the same columns). Nothing else links two ids (V-07)."""
+
+
+def usable_id(value: object) -> TypeGuard[str]:
+    """Whether ``value`` can identify anybody: not empty and not the all-zero advertising id."""
+    return isinstance(value, str) and value.strip("0-") != ""
+
+
+def _record_ids(batch: pa.RecordBatch, link: IdentityLink) -> list[set[str]]:
+    """The usable ids each row of ``batch`` reports together under ``link``."""
+    names = set(batch.schema.names)
+    groups: list[set[str]] = [set() for _ in range(batch.num_rows)]
+    for column in link.columns:
+        if column not in names:
+            continue
+        for group, value in zip(groups, batch.column(column).to_pylist(), strict=True):
+            group.update(v for v in (value if isinstance(value, list) else [value]) if usable_id(v))
+    if link.attribute_columns and names.issuperset(link.attribute_columns):
+        label, held = (batch.column(c).to_pylist() for c in link.attribute_columns)
+        for group, name, value in zip(groups, label, held, strict=True):
+            if name in link.attributes and usable_id(value):
+                group.add(value)
+    if link.unless is not None and link.unless[0] in names:
+        column, value = link.unless
+        for group, seen in zip(groups, batch.column(column).to_pylist(), strict=True):
+            if seen == value:
+                group.clear()
+    return groups
+
+
+def linked_to(batch: pa.RecordBatch, ids: Collection[str], link: IdentityLink) -> set[str]:
+    """The ids ``batch`` reports linked to one of ``ids`` under ``link``, followed from row to row (an alias
+    of an alias, as the erasure's link scan follows them), without ``ids`` themselves."""
+    found = set(ids)
+    groups = [g for g in _record_ids(batch, link) if len(g) > 1]
+    grown = True
+    while grown:
+        grown = False
+        for group in groups:
+            if not group <= found and not group.isdisjoint(found):
+                found |= group
+                grown = True
+    return found - set(ids)
 
 
 # --- personal id values of a table at any depth -----------------------------------------------------------
@@ -523,13 +658,23 @@ def matching_rows(table: pa.Table | pa.RecordBatch, ids: Collection[str]) -> set
 
 def drop_suppressed(batch: pa.RecordBatch, hashes: Collection[str]) -> pa.RecordBatch:
     """``batch`` without the rows that carry a suppressed id (a re-pull never ingests an erased record)."""
+    return drop_linked(batch, hashes, None)[0]
+
+
+def drop_linked(
+    batch: pa.RecordBatch, hashes: Collection[str], link: IdentityLink | None
+) -> tuple[pa.RecordBatch, frozenset[str]]:
+    """``batch`` without the rows that carry a suppressed id or an id its rows report linked to one under
+    ``link`` (the stream's ``IDENTITY_LINKS`` entry), and those linked ids that are not on the list yet: the
+    caller adds them (``extend_suppression``), so a later pull drops them too (module docstring)."""
     if not hashes or batch.num_rows == 0:
-        return batch
+        return batch, frozenset()
     ids = hashed_values(batch, hashes)
-    rows = matching_rows(batch, ids)
+    linked = frozenset(linked_to(batch, ids, link)) if ids and link is not None else frozenset()
+    rows = matching_rows(batch, ids | linked)
     if not rows:
-        return batch
-    return batch.filter(pa.array([i not in rows for i in range(batch.num_rows)]))
+        return batch, linked
+    return batch.filter(pa.array([i not in rows for i in range(batch.num_rows)])), linked
 
 
 def row_values(table: pa.Table, rows: Collection[int]) -> set[str]:
@@ -545,18 +690,23 @@ def row_values(table: pa.Table, rows: Collection[int]) -> set[str]:
 
 __all__ = [
     "ERASURE_DIR",
+    "IDENTITY_LINKS",
     "ID_VALUE_FIELDS",
     "PERSONAL_ID_FIELDS",
     "PERSONAL_ID_SUFFIXES",
     "SUPPRESSION_FILE",
+    "IdentityLink",
     "PullLockBusyError",
     "add_suppression",
+    "drop_linked",
     "drop_suppressed",
     "erasure_lock",
+    "extend_suppression",
     "field_name",
     "hashed_values",
     "id_hash",
     "id_value_field",
+    "linked_to",
     "load_suppression",
     "matching_rows",
     "personal_id_field",
@@ -566,4 +716,5 @@ __all__ = [
     "row_values",
     "string_leaves",
     "suppression_path",
+    "usable_id",
 ]

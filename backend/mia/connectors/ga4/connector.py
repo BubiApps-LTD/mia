@@ -28,7 +28,7 @@ import json
 import os
 import re
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
-from contextlib import asynccontextmanager
+from contextlib import AbstractAsyncContextManager, asynccontextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -450,11 +450,14 @@ class Ga4Connector:
         quota: QuotaGuard,
         before: Callable[[], None] = lambda: None,
         after: Callable[[Mapping[str, Any]], None] = lambda _: None,
+        admit: Callable[[], AbstractAsyncContextManager[object]] = nullcontext,
     ) -> AgentPull:
         """One pull of an agent definition over its range (account ``<property>:<report_def_id>``).
 
         The pull replaces that definition's answer for the same range in full, also when it has no row
         (V-02). Returns the record with the rows written (P15.18). Only the writer process calls this (T-01).
+        ``admit`` is entered around the lake write only, after the report was fetched: the agent's call waits
+        there for a running erasure (``mia.lake.suppression.pull_admission``, P17 review R3-1).
         """
         prop = property_id_of(property_id)
         start, end = report.date_range(today)
@@ -471,7 +474,8 @@ class Ga4Connector:
             api_version=API_VERSION if report.kind == "report" else FUNNEL_API_VERSION,
         )
         batch = to_agent_batch(rows)
-        record = writer.write_pull(meta, AGENT_SCHEMA, [batch] if rows else [])
+        async with admit():
+            record = writer.write_pull(meta, AGENT_SCHEMA, [batch] if rows else [])
         return AgentPull(record, batch)
 
     async def pull_saved_reports_to_lake(

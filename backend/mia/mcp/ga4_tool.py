@@ -24,7 +24,10 @@ source (``readOnlyHint``, ``openWorldHint``): it changes nothing at Google.
    dimensions, metrics, filters and the ranges with pulls) and sends nothing to GA4.
 5. **Call budget (P14.24):** the wait for the tool's GA4 slot and the GA4 request end within
    ``CALL_BUDGET`` from the call's start, below the 60 s default request timeout of MCP clients; the call
-   never waits for the publish (P15.18).
+   never waits for the publish (P15.18). The lake write waits for a running personal data erasure
+   (``person_purge``) only after GA4 answered, so the request overlaps the erasure instead of queueing
+   behind it; an erasure that outlasts the budget is named in the refusal, and nothing is stored (P17
+   review R3-1).
 
 Refusals reach the agent as tool errors with a safe message. A failing publish never fails the call: it is
 logged with its classified reason, and while publishing is on backoff (P11.32) the page carries a warning
@@ -34,7 +37,8 @@ with that reason and ``retry_after``.
 import asyncio
 import logging
 import threading
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from functools import partial
@@ -409,12 +413,21 @@ class Ga4QueryService:
         except LookupError as exc:
             raise ReadError("no credential is saved for the GA4 connection; the owner saves one") from exc
         pulled: AgentPull | None = None
+        admission = _WriteAdmission(self._lake.parent)
         try:
             # one GA4 request at a time (the ledger is checked against settled spending); the wait for the
-            # lock and the request share the call's budget, and an expiry stores nothing (P14.24)
+            # lock, the request and the lake write's wait for a running erasure share the call's budget, and
+            # an expiry stores nothing (P14.24, P17 review R3-1)
             async with asyncio.timeout_at(deadline), self._lock:
-                pulled = await self._pull(connector, prop, report, today)
+                pulled = await self._pull(connector, prop, report, today, admission)
         except TimeoutError:
+            if pulled is None and admission.waiting:
+                budget = int(self.call_budget.total_seconds())
+                raise ReadError(
+                    "GA4 answered, but a personal data erasure is running and holds the lake past this "
+                    f"call's {budget} s budget: the report was not stored (its GA4 quota tokens are spent). "
+                    "Try again once the erasure has finished"
+                ) from None
             if pulled is None:  # an expiry after the lake write (no await left) still keeps the pull
                 raise ReadError(
                     f"GA4 did not answer within {int(self.call_budget.total_seconds())} s (this call's "
@@ -459,19 +472,26 @@ class Ga4QueryService:
         if current is not None:
             await asyncio.wait({current})
 
-    async def _pull(self, connector: Ga4Connector, prop: str, report: AgentReport, today: date) -> AgentPull:
+    async def _pull(
+        self,
+        connector: Ga4Connector,
+        prop: str,
+        report: AgentReport,
+        today: date,
+        admission: "_WriteAdmission",
+    ) -> AgentPull:
         try:
-            async with pull_admission(self._lake.parent):  # never waits for an erasure on the loop
-                return await connector.pull_agent_report_to_lake(
-                    connector.client(),
-                    LakeWriter(self._lake),
-                    prop,
-                    report,
-                    today,
-                    quota=self.quota,
-                    before=partial(self._check_budget, prop),
-                    after=partial(self._record, prop),
-                )
+            return await connector.pull_agent_report_to_lake(
+                connector.client(),
+                LakeWriter(self._lake),
+                prop,
+                report,
+                today,
+                quota=self.quota,
+                before=partial(self._check_budget, prop),
+                after=partial(self._record, prop),
+                admit=admission,
+            )
         except DefinitionError as exc:
             raise ReadError(str(exc)) from exc
         except RateLimited as exc:
@@ -545,6 +565,25 @@ class Ga4QueryService:
         )
         log.info("source_query_ga4 %s on %s", report.report_def_id, agent_account(prop, report.report_def_id))
         return page, run
+
+
+class _WriteAdmission:
+    """The lake write's admission of one call (P17 review R3-1): entered only after GA4 answered, so the
+    request overlaps a running erasure instead of waiting for it. The write itself still waits for the
+    erasure without blocking the loop (``pull_admission``) and reads the suppression list then, so the
+    erasure's ids are dropped; an agent report feeds no identity link, so the erasure's link scan has nothing
+    to wait for while it downloads."""
+
+    def __init__(self, data_dir: Path) -> None:
+        self.data_dir = data_dir
+        self.waiting = False
+
+    @asynccontextmanager
+    async def __call__(self) -> AsyncIterator[None]:
+        self.waiting = True
+        async with pull_admission(self.data_dir):
+            self.waiting = False
+            yield
 
 
 def _succeeded(task: "asyncio.Future[object]") -> bool:

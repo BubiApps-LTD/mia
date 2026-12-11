@@ -13,7 +13,8 @@
    source-reported links is followed: no similar, case-folded or co-located ids (V-07).
 2. **Suppression list.** The ids go, as salted hashes, into ``<data dir>/erasure/suppression.json``
    (``mia.lake.suppression``) before the lake changes: the lake writer drops a re-pulled row that carries
-   one, and ``reapply_suppression`` erases them again after a restore of an older backup.
+   one (and adds the ids a later pull is the first to report linked to one through the same source-reported
+   links, P17 review R0-2), and ``reapply_suppression`` erases them again after a restore of an older backup.
    Steps 1 and 2 run under ``erasure_lock``: they wait for every running pull, so the link scan sees its
    rows, and no pull starts until the ids are on the list (P17 review r2).
 3. **Lake.** Every live file with a row that holds one of the ids (at any depth, exactly or as a JSON
