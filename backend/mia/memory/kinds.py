@@ -11,7 +11,7 @@
 - Bodies are Markdown without raw HTML; Markdown links go only to ``http(s)``. Code spans and fenced code are
   literal text and are not checked for links or HTML.
 
-``check_note`` is the single check every write path runs before the store (``MemoryService``, P18.05).
+``check_note`` is the first check of the one write pipeline, ``MemoryService`` (P18.05).
 """
 
 import difflib
@@ -20,6 +20,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import replace
 from typing import Final
 
+from mia.memory.budget import MAX_SLUG_BYTES
 from mia.memory.store import MemoryExistsError, MemoryNotFoundError, MemoryStoreError, Note, NoteContent
 
 __all__ = [
@@ -48,7 +49,6 @@ HUB_KINDS: Final = (
 )
 KINDS: Final = (*HUB_KINDS, "topic", "runlog")
 GENERATED_PAGES: Final = ("index", "rules")
-MAX_SLUG_BYTES: Final = 40
 
 _HEADINGS: Final[dict[str, tuple[str, ...]]] = {
     "overview": ("Overview", "What the app is for", "Audience", "Business model", "Positioning"),

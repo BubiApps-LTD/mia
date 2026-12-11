@@ -176,6 +176,8 @@ case "$mode" in
         && run "mcp:parity" $G mcp:parity
       echo "$changed" | grep -qE "^backend/(mia/(mcp|actions|memory)/|$R|tests/gates/test_isolation)" \
         && run "isolation:test" $G isolation:test
+      echo "$changed" | grep -qE "^backend/(mia/memory/|tests/gates/test_memory_budget)|^docs/product/project-memory\.md" \
+        && run "memory:budget" $G memory:budget
       echo "$changed" | grep -qE "^backend/(mia/(repos|mcp/repo_tools)|tests/gates/test_repo\.py)" && run "repo:test" $G repo:test
       echo "$changed" | grep -qE "^backend/(mia/(panel_api/|app|state/schema)|tests/gates/test_panel_security)" \
         && run "panel:security" $G panel:security
@@ -229,7 +231,7 @@ case "$mode" in
       run "egress:test" $G egress:test
       run "ssrf:test" $G ssrf:test
       run "oauth:test" $G oauth:test
-      for g in replacement:test erasure:test writes:recovery mcp:budget mcp:conformance mcp:parity isolation:test connector:contract \
+      for g in replacement:test erasure:test writes:recovery mcp:budget mcp:conformance mcp:parity isolation:test memory:budget connector:contract \
         warehouse:rebuild migrations:test panel:security repo:test; do run "$g" $G "$g"; done
       # One worker per core (P0.18): the serial suite took ~17 min; perf:bench timings run alone afterwards.
       run "pytest" bash -c "cd backend && uv run pytest -q -n \"${MIA_PYTEST_WORKERS:-auto}\" --dist loadfile --ignore=tests/perf"

@@ -1,6 +1,6 @@
 # Project memory
 
-> Last updated: 2026-12-12 — P18.04 · Plan: [P18–P19 task specs](project-memory-tasks.md) · ADR: [0050](../architecture/adr/0050-project-memory-store-and-note-model.md)
+> Last updated: 2026-12-12 — P18.05 (budgets); 2026-12-12 — P18.04 · Plan: [P18–P19 task specs](project-memory-tasks.md) · ADR: [0050](../architecture/adr/0050-project-memory-store-and-note-model.md)
 
 Each project keeps curated Markdown notes that agents and the owner write and read: what the app is for, ads, revenue, decisions and a runlog. MIA computes nothing into them (U-01); they are untrusted text, served escaped with provenance (U-03, S-08). Storage and revisions: [storage](../data/storage.md) and ADR-0050.
 
@@ -37,6 +37,36 @@ Code: `backend/mia/memory/kinds.py`. Every write runs `check_note` before it rea
 
 - No raw HTML (tags, comments, processing instructions): refused with `memory_markdown`. Comparison text such as `CPI < 2` is not HTML.
 - Markdown links, images, reference definitions and autolinks go only to `http://` or `https://`; link notes with `[[slug]]`.
+
+## Budgets
+
+Code: `backend/mia/memory/budget.py` (ADR-0054). `backend/mia/memory/service.py` (`MemoryService`) is the one write pipeline for every author (agent, owner, import, system): inside the write's transaction it runs the kind and link checks, then the budget checks on the note as it would be after the write, then, for an agent, the write rate. A write that would break a limit is refused with `memory_budget`, naming the limit, the would-be size and the way out (the largest sections of the note, or the notes to archive or merge, oldest first); nothing is cut silently and nothing is written. Sizes are UTF-8 bytes, so a Turkish or Japanese body counts its bytes, not its characters; tokens are reported as one per three bytes.
+
+- Archiving checks only the archive cap, so it stays the way out of every other limit; restore and revert are measured like any write.
+- Runlog entries are the runlog's list item lines (`- ...`).
+- The rate counts an agent's revisions and held writes per token and project over the last hour.
+- The index and the brief are bounded by construction: their limits are the sums of the maxima of their parts.
+
+The table is generated from the constants (`limits_table()`); `memory:budget` checks that it matches.
+
+<!-- memory-budget:begin -->
+| Limit | Value |
+|---|---|
+| `slug` / `title` | ≤ 40 B / ≤ 80 B |
+| `summary` | one line, 20–100 B |
+| `overview` body | ≤ 2,000 B (~667 tokens) |
+| `runlog` body | ≤ 6,000 B and ≤ 20 entries; entry ≤ 300 B |
+| any other note body | ≤ 4,000 B (~1,333 tokens) |
+| line in a body | ≤ 500 B |
+| active notes per project (hubs, topics and the runlog) | ≤ 30 |
+| active body bytes per project | ≤ 80,000 B (~26,667 tokens) |
+| generated index | ≤ 30 lines × ≤ 180 B + 200 B header = ≤ 5,600 B |
+| brief = header + overview + index + last 3 runlog entries | ≤ 200 + 2,000 + 5,400 + 900 = **≤ 8,500 B (~2,833 tokens)** |
+| archived bytes per project (archived notes + runlog months) | ≤ 1,000,000 B |
+| answers of `memory_read`, `memory_search`, `memory_history`, `memory_export` | ≤ 12,000 B per call, paged |
+| revisions | every revision of the last 365 days and the newest 50 per note are kept |
+| agent writes per token and project | ≤ 60 per hour |
+<!-- memory-budget:end -->
 
 ## Templates
 
