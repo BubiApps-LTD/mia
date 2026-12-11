@@ -796,3 +796,112 @@ human_links = Table(
     ),
     Index("ix_human_links_expires_at", "expires_at"),
 )
+
+# --- project memory (revision 0036, P18.03, ADR-0050) ------------------------------------------------------
+# ``memory_notes`` holds the current state of each note; ``memory_revisions`` one full snapshot per write,
+# append-only by trigger (UPDATE and DELETE pass only while the project is named in ``project_deletions`` or
+# the note in ``memory_note_deletions``); ``memory_proposals`` the writes held for review (ADR-0052). The
+# FTS5 external-content table ``memory_fts`` (title, summary, body; rowid = ``note_id``) is not modelled here:
+# ``mia.memory.store`` keeps it with raw SQL in the write's own transaction.
+
+MEMORY_AUTHOR_KINDS = ("agent", "owner", "import", "system")
+MEMORY_ACTIONS = ("create", "update", "archive", "restore", "revert", "delete")
+
+
+def _memory_snapshot() -> list[Column]:  # type: ignore[type-arg]
+    """The note fields every revision and proposal carries in full."""
+    return [
+        Column("kind", Text, nullable=False),  # hub kind, ``topic`` or ``runlog`` (P18.04)
+        Column("title", Text, nullable=False),
+        Column("summary", Text, nullable=False),  # one line: the note's index line
+        Column("body", Text, nullable=False),  # Markdown
+        Column("status", Text, nullable=False),  # active / archived
+        Column("verified_at", Text),  # ISO 8601 UTC
+        Column("review_by", Text),  # ISO date
+        Column("as_of", Text),  # ISO date the facts describe
+        Column("supersedes", Text),  # slug
+        Column("links", Text, nullable=False),  # JSON list of linked slugs
+    ]
+
+
+def _memory_author() -> list[Column]:  # type: ignore[type-arg]
+    return [
+        Column("author_kind", Text, nullable=False),  # one of MEMORY_AUTHOR_KINDS
+        Column("actor", Text),  # token ID, OAuth client or panel session
+        Column("client_name", Text),  # self-reported MCP client name, at most 64 bytes, served escaped
+        Column("reason", Text),  # required for agents
+        Column("sources", Text, nullable=False),  # JSON list: conversation, sql:<id>, repo:..., panel ...
+        Column("created_at", Text, nullable=False),  # ISO 8601 UTC
+    ]
+
+
+_MEMORY_AUTHOR_CHECK = "author_kind IN ('agent', 'owner', 'import', 'system')"
+_MEMORY_ACTION_CHECK = "action IN ('create', 'update', 'archive', 'restore', 'revert', 'delete')"
+
+memory_notes = Table(
+    "memory_notes",
+    metadata,
+    Column("note_id", Integer, primary_key=True),  # rowid of the full-text index
+    Column("project_id", Text, ForeignKey("projects.project_id", ondelete="RESTRICT"), nullable=False),
+    Column("slug", Text, nullable=False),
+    *_memory_snapshot(),
+    Column("confirmed_revision", Integer),  # the revision a person confirmed, or NULL
+    Column("current_revision", Integer, nullable=False),
+    Column("created_at", Text, nullable=False),
+    Column("updated_at", Text, nullable=False),
+    UniqueConstraint("project_id", "slug", name="uq_memory_notes_project_slug"),
+    CheckConstraint("status IN ('active', 'archived')", name="ck_memory_notes_status"),
+)
+
+memory_revisions = Table(
+    "memory_revisions",
+    metadata,
+    Column("revision_id", Integer, primary_key=True),
+    Column("note_id", Integer, ForeignKey("memory_notes.note_id", ondelete="RESTRICT"), nullable=False),
+    Column("project_id", Text, nullable=False),
+    Column("slug", Text, nullable=False),
+    Column("revision", Integer, nullable=False),  # 1, 2, 3 ... per note
+    Column("base_revision", Integer),  # the revision the writer read; NULL on create
+    Column("action", Text, nullable=False),  # one of MEMORY_ACTIONS
+    Column("reverted_from", Integer),  # revert: the revision whose snapshot was copied
+    *_memory_snapshot(),
+    *_memory_author(),
+    UniqueConstraint("note_id", "revision", name="uq_memory_revisions_note_revision"),
+    CheckConstraint(_MEMORY_AUTHOR_CHECK, name="ck_memory_revisions_author_kind"),
+    CheckConstraint(_MEMORY_ACTION_CHECK, name="ck_memory_revisions_action"),
+    CheckConstraint(
+        "author_kind <> 'agent' OR (reason IS NOT NULL AND reason <> '')",
+        name="ck_memory_revisions_agent_reason",
+    ),
+    Index("ix_memory_revisions_project_id", "project_id", "created_at"),
+)
+
+memory_proposals = Table(
+    "memory_proposals",
+    metadata,
+    Column("proposal_id", Text, primary_key=True),
+    Column("project_id", Text, ForeignKey("projects.project_id", ondelete="RESTRICT"), nullable=False),
+    Column("slug", Text, nullable=False),
+    Column("note_id", Integer),  # NULL when the held write creates the note
+    Column("base_revision", Integer),
+    Column("action", Text, nullable=False),
+    Column("reverted_from", Integer),
+    *_memory_snapshot(),
+    *_memory_author(),
+    Column("proposal_status", Text, nullable=False),  # pending / approved / rejected
+    Column("decided_at", Text),  # ISO 8601 UTC of the panel decision
+    Column("decided_by", Text),  # panel session
+    Column("decision_note", Text),
+    CheckConstraint(_MEMORY_AUTHOR_CHECK, name="ck_memory_proposals_author_kind"),
+    CheckConstraint(_MEMORY_ACTION_CHECK, name="ck_memory_proposals_action"),
+    CheckConstraint(
+        "proposal_status IN ('pending', 'approved', 'rejected')", name="ck_memory_proposals_status"
+    ),
+    Index("ix_memory_proposals_project_id", "project_id", "proposal_status", "created_at"),
+)
+
+memory_note_deletions = Table(
+    "memory_note_deletions",
+    metadata,
+    Column("note_id", Integer, primary_key=True),
+)

@@ -174,7 +174,7 @@ case "$mode" in
         && run "mcp:conformance" $G mcp:conformance
       echo "$changed" | grep -qE "^backend/(mia/(mcp|panel_api|app|cli|state/setup)|tests/gates/test_mcp_parity)|^docs/mcp/(panel-parity|tools|tool-schemas)\.md|^docs/panel/panel\.md|^panel/openapi\.json|^TODO\.md" \
         && run "mcp:parity" $G mcp:parity
-      echo "$changed" | grep -qE "^backend/(mia/(mcp|actions)/|$R|tests/gates/test_isolation)" \
+      echo "$changed" | grep -qE "^backend/(mia/(mcp|actions|memory)/|$R|tests/gates/test_isolation)" \
         && run "isolation:test" $G isolation:test
       echo "$changed" | grep -qE "^backend/(mia/(repos|mcp/repo_tools)|tests/gates/test_repo\.py)" && run "repo:test" $G repo:test
       echo "$changed" | grep -qE "^backend/(mia/(panel_api/|app|state/schema)|tests/gates/test_panel_security)" \
@@ -184,7 +184,7 @@ case "$mode" in
         && run "connector:contract" $G connector:contract
       echo "$changed" | grep -qE "^(warehouse/|backend/(mia/warehouse/|$R|tests/gates/test_warehouse_rebuild))" \
         && run "warehouse:rebuild" $G warehouse:rebuild
-      echo "$changed" | grep -qE "^backend/(migrations/|mia/state/|$R|tests/gates/test_migrations)" \
+      echo "$changed" | grep -qE "^backend/(migrations/|mia/(state|memory)/|$R|tests/gates/test_migrations)" \
         && run "migrations:test" $G migrations:test
     fi
     if echo "$changed" | grep -qE '^(Dockerfile|\.dockerignore|deploy/)'; then
