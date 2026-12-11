@@ -446,13 +446,15 @@ def test_smoke(root):
 
 VERIFY = os.path.join(REPO, 'infra', 'scripts', 'verify.sh')
 # A stand-in for the gate entry point, uv and pnpm: it logs the start and end of every call with a timestamp,
-# sleeps (longer for FAKE_SLOW) so steps overlap when they run side by side, and fails the calls matching FAKE_FAIL.
+# sleeps (longer for FAKE_SLOW) so steps overlap when they run side by side, fails the calls matching FAKE_FAIL
+# and kills the lane shell that runs the calls matching FAKE_KILL.
 FAKE_STEP = """#!/usr/bin/env bash
 label="$(basename "$0") $*"
 echo "start|$label|$(date +%s.%N)" >> "$FAKE_LOG"
 if [[ $label =~ $FAKE_SLOW ]]; then sleep 1.2; else sleep 0.2; fi
 echo "end|$label|$(date +%s.%N)" >> "$FAKE_LOG"
 echo "output of $label"
+if [[ -n ${FAKE_KILL:-} && $label =~ $FAKE_KILL ]]; then kill -9 "$PPID"; fi
 if [[ $label =~ $FAKE_FAIL ]]; then echo "boom $label"; exit 1; fi
 """
 # The K1 steps a change to backend/mia/mcp/ and panel/package.json queues, in verify.sh's step order.
@@ -569,10 +571,23 @@ def test_verify_task_bash32(root):
         'FAIL' if n == 'mcp:conformance' else 'PASS' for n in K1_ORDER], summary
 
 
+def test_verify_task_dead_lane(root):
+    # P17 review r2 (P17F-r2-gate-lane-exit): a lane's worker shell killed before it writes its end marker
+    # must not keep its slot: with VERIFY_JOBS=1 the next lanes still run, the run ends and the step of the
+    # dead lane is reported as not finished.
+    _k1_repo(root)
+    code, out, summary, _spans = _k1(root, 1, FAKE_KILL='^gate mcp:conformance')
+    assert code == 1, out
+    assert [ln.rsplit(' (', 1)[0] if not ln.endswith('(did not finish)') else ln for ln in summary] == [
+        'FAIL mcp:conformance (did not finish)' if n == 'mcp:conformance' else f'PASS {n}' for n in K1_ORDER
+    ], summary
+
+
 def main():
     for test in (test_lang, test_lang_panel_ui, test_spdx, test_metrics_guard, test_blueprint, test_links,
                  test_commands, test_triggers,
-                 test_container, test_image_size, test_smoke, test_verify_task_lanes, test_verify_task_bash32):
+                 test_container, test_image_size, test_smoke, test_verify_task_lanes, test_verify_task_bash32,
+                 test_verify_task_dead_lane):
         with tempfile.TemporaryDirectory() as root:
             test(root)
     print('gate tests passed')

@@ -64,8 +64,8 @@ run_lane() {
   done
 }
 run_queue() {  # bash 3.2 (macOS): no associative arrays and no `wait -n`, so lanes are indexed and polled
-  local jobs=${VERIFY_JOBS:-} cpus i k lane l c running started=0 res
-  local lanes=() costs=() order=()
+  local jobs=${VERIFY_JOBS:-} cpus i k lane c running started=0 res
+  local lanes=() costs=() order=() pids=()
   cpus=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
   [[ $jobs =~ ^[1-9][0-9]*$ ]] || jobs=$(( cpus / 2 > 2 ? cpus / 2 : 2 ))
   [ "$jobs" -le 6 ] || jobs=6
@@ -79,15 +79,19 @@ run_queue() {  # bash 3.2 (macOS): no associative arrays and no `wait -n`, so la
   [ "${#lanes[@]}" -eq 0 ] || order=($(for k in "${!lanes[@]}"; do echo "${costs[$k]} ${lanes[$k]}"; done \
     | sort -k1,1nr -k2,2 | cut -d' ' -f2))
   for lane in ${order[@]+"${order[@]}"}; do
-    while :; do  # a free slot: fewer lanes started than ended plus VERIFY_JOBS
-      running=$started
-      for l in "$logdir"/lane-*.end; do [ -e "$l" ] && running=$((running - 1)); done
+    while :; do  # a free slot: fewer lanes running than VERIFY_JOBS
+      running=0
+      for c in ${pids[@]+"${!pids[@]}"}; do
+        # a lane runs until it writes its end marker; one whose shell died without it (killed) ended too
+        [ -e "$logdir/lane-$c.end" ] || ! kill -0 "${pids[$c]}" 2>/dev/null || running=$((running + 1))
+      done
       [ "$running" -ge "$jobs" ] || break
       sleep 0.1
     done
     started=$((started + 1))
     c=$started
     { run_lane "$lane"; : >"$logdir/lane-$c.end"; } &
+    pids[$c]=$!
   done
   wait
   for i in "${!q_name[@]}"; do
