@@ -470,13 +470,20 @@ class RepoToolService:
         return project
 
     @staticmethod
-    def _usable(store: ProjectStore, project: str, connection: str) -> str:
-        """A GitHub connection the project may use; any other is "not found" (U-09)."""
+    def _usable(caller: Caller, store: ProjectStore, project: str, connection: str) -> str:
+        """A GitHub connection the project may use; any other is "not found" (U-09).
+
+        For a project-restricted token the account connection must also be one no project outside the
+        token's set binds a repository through (P17 review r1): its reach (the private repository names its
+        GitHub token reads) and its repositories belong to those projects. A fresh connection is usable."""
+        snapshot = store.snapshot()
         usable = {
             c.connection_id
-            for c in usable_connections(store.snapshot(), project)
+            for c in usable_connections(snapshot, project)
             if c.source == GITHUB and c.level == "account"
         }
+        if caller.projects is not None:
+            usable -= {r.connection_id for r in snapshot.repos if not caller.may_read(r.project_id)}
         if connection not in usable:
             raise ReadError(
                 f"GitHub connection {escape(str(connection)[:64])!r} not found in this project; "
@@ -495,7 +502,7 @@ class RepoToolService:
         caller.require_read()
         store = self._store()
         project_id = self._own(caller, store, project)
-        connection_id = self._usable(store, project_id, connection)
+        connection_id = self._usable(caller, store, project_id, connection)
         try:
             found = await readable_repos(
                 self._api(), store, self._admin_vault(), connection_id, visible=caller.projects
@@ -547,7 +554,7 @@ class RepoToolService:
         caller.require(CONFIGURE_SCOPE, tool=PROJECT_REPO_ADD)
         store = self._store()
         project_id = self._own(caller, store, project)
-        connection_id = self._usable(store, project_id, connection)
+        connection_id = self._usable(caller, store, project_id, connection)
         try:
             await add_repo(
                 self._api(),

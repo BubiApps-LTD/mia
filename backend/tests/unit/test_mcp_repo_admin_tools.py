@@ -36,6 +36,7 @@ from tests.unit.test_repo_sync import T0, git, make_remote
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
 TOKEN = "github_pat_11ACME0000000000000000_acmeacmeacmeacmeacmeacme"  # noqa: S105 - synthetic
+TOKEN_B = "github_pat_11BRAVO000000000000000_bravobravobravobravobravo"  # noqa: S105 - synthetic
 PROJECT_A = "prj-a"
 PROJECT_B = "prj-b"
 NOTES = "acme/notes-ios"
@@ -49,7 +50,9 @@ TOOLS = ("github_repos_list", "project_repo_add", "project_repo_update", "projec
 @pytest.fixture
 def github() -> FakeGitHubApi:
     repos = [repo(NOTES), repo(MONO, default_branch="develop"), repo("acme/site", private=False)]
-    return FakeGitHubApi(tokens={TOKEN: FakeToken("octo-owner", repos)})
+    return FakeGitHubApi(
+        tokens={TOKEN: FakeToken("octo-owner", repos), TOKEN_B: FakeToken("bravo-owner", repos)}
+    )
 
 
 @pytest.fixture
@@ -125,12 +128,15 @@ async def test_project_repos_over_mcp_match_the_panel(
     connected = _send(site, "POST", "/api/github/connections", {"token": TOKEN})
     assert connected.status_code == 201, connected.text
     conn = connected.json()["connection_id"]
-    # a repository of project B, bound in the panel
+    # a repository of project B, bound in the panel through B's own GitHub connection (a connection only
+    # another project binds through is not usable by a project-A token, see the next test)
+    connected_b = _send(site, "POST", "/api/github/connections", {"token": TOKEN_B})
+    assert connected_b.status_code == 201, connected_b.text
     bound_b = _send(
         site,
         "POST",
         f"/api/projects/{PROJECT_B}/repos",
-        {"connection_id": conn, "repo": MONO, "role": "shared"},
+        {"connection_id": connected_b.json()["connection_id"], "repo": MONO, "role": "shared"},
     )
     assert bound_b.status_code == 201, bound_b.text
 
@@ -239,6 +245,36 @@ async def test_project_repos_over_mcp_match_the_panel(
         "GET /repos/acme/mono",
         "GET /repos/acme/hidden",
     }
+
+
+async def test_a_restricted_token_cannot_use_another_projects_github_connection(site: TestClient) -> None:
+    """P17 review r1: a GitHub connection only project B binds through is not project A's to use (U-09).
+
+    Filtering B's names out of the result is not enough: the connection's reach (the private repository
+    names its token can read) and its repositories would still serve project A."""
+    connected = _send(site, "POST", "/api/github/connections", {"token": TOKEN})
+    assert connected.status_code == 201, connected.text
+    conn = connected.json()["connection_id"]
+    # a fresh connection no project binds through is usable, so a restricted token can start
+    fresh = await _data(site, READ_A, "github_repos_list", {"project": PROJECT_A, "connection": conn})
+    assert [r["full_name"] for r in fresh["repos"]] == ["acme/mono", "acme/notes-ios", "acme/site"]
+    bound_b = _send(
+        site, "POST", f"/api/projects/{PROJECT_B}/repos", {"connection_id": conn, "repo": MONO, "role": "app"}
+    )
+    assert bound_b.status_code == 201, bound_b.text
+    assert "not found" in await _refused(
+        site, READ_A, "github_repos_list", {"project": PROJECT_A, "connection": conn}
+    )
+    assert "not found" in await _refused(
+        site,
+        CONFIGURE_A,
+        "project_repo_add",
+        {"project": PROJECT_A, "connection": conn, "repo": MONO, "role": "app"},
+    )
+    assert _send(site, "GET", f"/api/projects/{PROJECT_A}/repos").json() == []
+    # an all-projects token is the panel's view: the shared account connection serves every project
+    listed = await _data(site, CONFIGURE_ALL, "github_repos_list", {"project": PROJECT_A, "connection": conn})
+    assert [r["full_name"] for r in listed["repos"]] == ["acme/mono", "acme/notes-ios", "acme/site"]
 
 
 ADMIN_ALL = Caller("tok-admin", ("read", "admin"), None)
