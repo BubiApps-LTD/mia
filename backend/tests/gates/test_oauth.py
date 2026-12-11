@@ -318,6 +318,50 @@ def test_consent_needs_the_totp_code_when_enabled(client: TestClient) -> None:
     assert "code" in _query(ok)
 
 
+def test_a_replayed_totp_code_keeps_the_project_choice(client: TestClient) -> None:
+    """P17 review (R1-1): with TOTP on, the code that opened the project list is used up. Allowing with the
+    chosen projects and that same code is refused (no replay), but the answer keeps the choice, so the next
+    code completes the consent in one step instead of reopening the list. No project name is shown."""
+    ProjectStore(_engine(client)).create_project("Secret Launch", project_id="prj-secret")
+    ProjectStore(_engine(client)).create_project("Other", project_id="prj-other")
+    auth = client.app.state.panel_auth  # type: ignore[attr-defined]
+    assert isinstance(auth, PanelAuth)
+    enrollment = auth.begin_totp()
+    step = int(datetime.now(UTC).timestamp()) // 30
+    auth.enable_totp(totp_code(enrollment.secret, step - 1))
+    verifier, challenge = _pkce()
+    first = totp_code(enrollment.secret, step)
+    listed = _consent(client, _auth_params(challenge), project_access="chosen", totp_code=first)
+    assert (listed.status_code, "location" in listed.headers) == (200, False)
+    assert 'name="project" value="prj-secret"' in listed.text
+
+    replayed = _consent(
+        client, _auth_params(challenge), project_access="chosen", project="prj-secret", totp_code=first
+    )
+    assert replayed.status_code == 403, replayed.text  # the used code is still refused
+    assert "location" not in replayed.headers
+    assert 'name="project_access" value="chosen" checked' in replayed.text
+    assert '<input type="hidden" name="project" value="prj-secret">' in replayed.text  # the choice is kept
+    assert "Secret Launch" not in replayed.text  # still no project named before the password
+    assert "prj-other" not in replayed.text
+
+    # the next code, with the form as returned, completes the consent in one step
+    query = _query(
+        _consent(
+            client,
+            _auth_params(challenge),
+            project_access="chosen",
+            project="prj-secret",
+            totp_code=totp_code(enrollment.secret, step + 1),
+        )
+    )
+    granted = _exchange(client, query["code"], verifier)
+    assert granted.status_code == 200, granted.text
+    seen = OAuthStore(_engine(client)).verify(granted.json()["access_token"], RESOURCE)
+    assert seen is not None
+    assert seen.projects == ["prj-secret"]
+
+
 def test_cross_origin_consent_is_refused(client: TestClient) -> None:
     _, challenge = _pkce()
     response = client.post(
