@@ -94,7 +94,7 @@ Every tool takes a `project` (or resolves one) and every result starts with `pro
 
 ## action_verify_manual
 
-**Verify a manual step.** Read back a manual step (manual_required: the user applies the change in the platform UI) from the ad platform's API: it becomes applied only when every changed field holds, else it stays open and the read-back is kept in the audit log. Nothing is sent to the ad account.
+**Verify a manual step.** Read back a manual step (manual_required: the user applies the change in the platform UI) from the ad platform's API: it becomes applied only when every changed field holds, else it stays open and the read-back is kept in the audit log. Nothing is sent to the ad account. A repeat on a step it already applied returns that result again.
 
 Annotations: read-only no, destructive no, idempotent yes, open world yes.
 

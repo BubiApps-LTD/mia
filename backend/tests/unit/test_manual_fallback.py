@@ -43,6 +43,7 @@ from tests.unit.test_approval_service import (
 )
 from tests.unit.test_panel_actions_api import Panel, panel  # noqa: F401 - the fixture
 
+OTHER_SESSION = "sess-other"
 LINK = "https://adsmanager.facebook.com/adsmanager/manage/campaigns?act=42&selected_campaign_ids=c1"
 
 
@@ -118,8 +119,13 @@ async def test_verification_reads_back_and_applies_only_when_every_field_holds(s
     assert len(notes) == 2
     assert all(e[2] == f"panel:{SESSION}" for e in notes)
     assert trail[-1][:3] == ("manual_required", "applied", f"panel:{SESSION}")
-    with pytest.raises(ApprovalError, match="only a manual step"):
-        await site.approvals.verify_manual(action_id, session_id=SESSION)
+    # a repeat after a lost answer returns the same applied result; it reads and records nothing
+    again = await site.approvals.verify_manual(action_id, session_id=OTHER_SESSION)
+    assert again == outcome
+    assert len(site.platform.reads) == reads + 3
+    assert events(site, action_id) == trail
+    with pytest.raises(ApprovalError, match="the action is applied; only a manual step"):
+        site.approvals.dismiss_manual(action_id, session_id=SESSION)  # an applied step is not closed again
 
 
 async def test_a_failed_live_read_keeps_the_step_open(site: Site) -> None:  # noqa: F811
@@ -140,6 +146,8 @@ async def test_a_step_can_be_dismissed_or_expires_and_then_reserves_nothing(site
     assert events(site, first)[-1] == ("manual_required", "cancelled", f"panel:{SESSION}", "done differently")
     with pytest.raises(ApprovalError, match="only a manual step"):
         site.approvals.dismiss_manual(first, session_id=SESSION)
+    with pytest.raises(ApprovalError, match="the action is cancelled; only a manual step"):
+        await site.approvals.verify_manual(first, session_id=SESSION)  # a closed step is not verified
 
     second = await manual(site, TWO_FIELDS_S1)
     assert _reserved(site) == 1  # an open manual step holds its place in the daily action limit
@@ -160,9 +168,12 @@ def _reserved(site: Site) -> int:  # noqa: F811
 
 
 async def test_only_a_manual_step_can_be_verified(site: Site) -> None:  # noqa: F811
-    action_id, _ = await approved(site)
+    action_id, approval = await approved(site)
     with pytest.raises(ApprovalError, match="the action is approved"):
         await site.approvals.verify_manual(action_id, session_id=SESSION)
+    assert (await site.approvals.execute(approval)).status == "applied"
+    with pytest.raises(ApprovalError, match="the action is applied; only a manual step"):
+        await site.approvals.verify_manual(action_id, session_id=SESSION)  # applied through the API
     with pytest.raises(ApprovalError, match="unknown action"):
         await site.approvals.verify_manual("act_none", session_id=SESSION)
 
@@ -207,7 +218,9 @@ async def test_the_panel_shows_the_link_and_verifies_or_dismisses(manual_panel: 
 
     assert ui.post(f"/api/actions/{second}/dismiss-manual", {}).json()["status"] == "cancelled"
     assert ui.post(f"/api/actions/{second}/dismiss-manual", {}).status_code == 409
-    assert ui.post(f"/api/actions/{first}/verify-manual").status_code == 409
+    repeat = ui.post(f"/api/actions/{first}/verify-manual")  # the answer was lost: the same result
+    assert (repeat.status_code, repeat.json()) == (200, done.json())
+    assert ui.post(f"/api/actions/{first}/dismiss-manual", {}).status_code == 409
     assert ui.post("/api/actions/act_none/verify-manual").status_code == 404
     review = ui.client.get(f"/api/actions/proposals/{proposal['proposal_id']}").json()
     assert [a["manual_link"] for a in review["actions"]] == [None, None]

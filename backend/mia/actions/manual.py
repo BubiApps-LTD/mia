@@ -7,7 +7,9 @@ is released. :class:`ManualSteps` holds the parts of that fallback that send not
 direct link into the platform UI (:meth:`ManualSteps.link`), closing the step as ``cancelled``
 (:meth:`ManualSteps.dismiss`) and the read-back verification (:meth:`ManualSteps.verify`, P17.26): it reads
 the entity through the read-only live path and moves the step to ``applied`` only when every changed field
-holds; otherwise the read-back is audited and the step stays open. Nothing is ever sent.
+holds; otherwise the read-back is audited and the step stays open. A repeat on a step an earlier
+verification already applied (the caller lost that answer) returns the same ``applied`` result and reads
+or records nothing (:meth:`ManualSteps.verified`). Nothing is ever sent.
 
 It imports neither ``mia.actions.approval`` nor ``mia.actions.executor``, so the panel (through
 ``ApprovalService``) and MCP (through ``ProposalService``, ``writes-mcp-no-approval``) run the same code.
@@ -26,6 +28,7 @@ from mia.actions.store import ActionRecord, ProposalStore, iso, plain
 from mia.connectors.base.live import EntityNotFoundError, LiveEntity
 
 MANUAL: Final = "manual_required"
+APPLIED: Final = "applied"
 MAX_DETAIL: Final = 500
 
 ManualLink = Callable[[str, str, str, str], Awaitable[str | None]]
@@ -100,6 +103,20 @@ class ManualSteps:
             raise self._error(f"the action is {action.status}; only a manual step can be verified or closed")
         return action
 
+    def verified(self, action_id: str) -> Outcome | None:
+        """The result of the verification that applied ``action_id``, if one did; else ``None``.
+
+        ``applied`` is final and only :meth:`verify` moves a manual step there, so the action's
+        ``manual_required → applied`` event is that result: a repeat returns it instead of a refusal."""
+        store = self._store()
+        action = store.action(action_id)
+        if action is None or action.status != APPLIED:
+            return None
+        closing = [e for e in store.events([action_id]) if e.to_status == APPLIED]
+        if not closing or closing[-1].from_status != MANUAL:
+            return None
+        return Outcome(action_id, APPLIED, closing[-1].detail)
+
     async def link(self, action_id: str) -> str | None:
         """The direct link that opens a ``manual_required`` action's entity in the platform UI, if known."""
         action = await anyio.to_thread.run_sync(self._store().action, action_id)
@@ -114,7 +131,11 @@ class ManualSteps:
         """Read back a change the user applied in the platform UI; ``applied`` when every field holds.
 
         Nothing is sent. A read-back that does not match yet (or fails) keeps the step open and is audited
-        with ``actor``; a step that is not open is refused."""
+        with ``actor``; a repeat on a step this verification already applied returns that result unchanged
+        (nothing read, nothing recorded); any other step that is not open is refused."""
+        done = await anyio.to_thread.run_sync(self.verified, action_id)
+        if done is not None:
+            return done
         action = await anyio.to_thread.run_sync(self.open_step, action_id)
         try:
             live = await read(action.connection_id, action.source, action.entity)
@@ -135,9 +156,7 @@ class ManualSteps:
                 detail = (
                     f"applied manually in the platform UI; read-back at {when} matches every changed field"
                 )
-                return await anyio.to_thread.run_sync(
-                    partial(self.close, action_id, "applied", actor, detail)
-                )
+                return await anyio.to_thread.run_sync(partial(self.close, action_id, APPLIED, actor, detail))
             elif matching:
                 note = (
                     f"not verified: read-back at {when} shows {', '.join(matching)} applied, "

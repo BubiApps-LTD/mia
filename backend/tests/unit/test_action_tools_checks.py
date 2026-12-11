@@ -293,8 +293,16 @@ async def test_undo_proposes_and_verify_reads_back_without_writing(panel: Panel)
     trail = _events(panel, manual)
     assert trail[-2][:3] == ("manual_required", "manual_required", "token:tok-all")
     assert trail[-1][:3] == ("manual_required", "applied", "token:tok-all")
-    with pytest.raises(ProposalError, match="only a manual step"):
-        await mcp.verify_manual(CALLER, "p1", manual)
+    # P17 review: the client lost that answer and repeats the call; the same applied result comes back,
+    # nothing is read or written again and the audit trail is unchanged
+    reads = len(panel.platform.reads)
+    again = await mcp.verify_manual(CALLER, "p1", manual)
+    VerifyResult.model_validate(again)
+    assert again == done
+    assert len(panel.platform.reads) == reads
+    assert _events(panel, manual) == trail
+    with pytest.raises(ProposalError, match="the action is applied; only a manual step"):
+        await mcp.verify_manual(CALLER, "p1", pause)  # applied through the API, never a manual step
 
     # neither tool wrote to the platform nor created an approval (U-02)
     assert len(panel.platform.sent) == sent
