@@ -14,10 +14,11 @@ import asyncio
 import threading
 import time
 from collections.abc import Awaitable, Callable, Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import pyarrow.parquet as pq
 import pytest
 from sqlalchemy import Engine
 
@@ -29,6 +30,7 @@ from mia.lake.suppression import (
     add_suppression,
     erasure_lock,
     id_hash,
+    load_pending,
     load_suppression,
     pull_admission,
 )
@@ -174,6 +176,78 @@ async def test_the_erasure_waits_for_an_admitted_pull_that_is_still_downloading(
     assert beat.longest < STALL
     assert sorted(r["payload"] for r in _values(lake)) == ["kept"]
     assert load_suppression(data_dir) == {id_hash("u-1"), id_hash("alias-1")}
+
+
+async def test_a_pull_that_links_an_erased_persons_alias_reads_no_lake_file_on_the_loop(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # P17 review r2 (P17F-r1-P17-04): a scheduled pull reports a new alias of an erased person on an
+    # installation whose lake holds months of identity-bearing files. The write_pull the connector calls on
+    # the loop follows the link only through this pull's own rows; the lake's links are followed by the
+    # in-service erasure job in a worker thread (owed through the pending list)
+    from mia.connectors.revenuecat.export import TRANSACTIONS_SCHEMA
+    from tests.unit.test_lake_erasure import _raw_batch
+
+    lake = data_dir / "lake"
+    clock = Clock(datetime(2026, 2, 1, tzinfo=UTC))
+    add_suppression(data_dir, {id_hash("u-1")})
+    meta = PullMeta(source="revenuecat", stream="transactions", account_id="acc-1")
+    schema = TRANSACTIONS_SCHEMA
+    for n in range(3):  # earlier pulls: identity links the lake holds
+        row = {"store_transaction_id": f"tx-{n}", "rc_original_app_user_id": f"alias-{n}",
+               "rc_last_seen_app_user_id_alias": f"alias-{n + 1}"}  # fmt: skip
+        LakeWriter(lake, clock=clock).write_pull(meta, schema, [_raw_batch(schema, row)])
+    stored = set(LakeWriter(lake).visible_files())
+    read: list[Path] = []
+    for name in ("read_table", "read_schema", "ParquetFile"):
+        real = getattr(pq, name)
+
+        def spy(source: Any, *args: Any, _real: Any = real, **kwargs: Any) -> Any:
+            read.append(Path(source))
+            return _real(source, *args, **kwargs)
+
+        monkeypatch.setattr(pq, name, spy)
+
+    link = {"store_transaction_id": "tx-link", "rc_original_app_user_id": "u-1",
+            "rc_last_seen_app_user_id_alias": "alias-0"}  # fmt: skip
+    async with pull_admission(data_dir):
+        LakeWriter(lake, clock=clock).write_pull(meta, schema, [_raw_batch(schema, link)])
+    assert not stored & set(read), "the pull read the lake's files on the event loop"
+    assert load_suppression(data_dir) == {id_hash("u-1"), id_hash("alias-0")}
+    assert load_pending(data_dir) == {id_hash("alias-0")}
+
+
+async def test_the_publisher_runs_the_owed_erasure_in_its_worker_thread(data_dir: Path) -> None:
+    # P17 review r2: the erasure a pull owes (the rows the lake held of a newly linked id) runs in the
+    # publisher's worker thread, never on the loop, every tick; the app wires it to the in-service erasure
+    from mia.warehouse.publisher import Publisher
+
+    calls: list[bool] = []
+    loop = asyncio.get_running_loop()
+    stop = asyncio.Event()
+
+    def owed(_engine: Engine) -> None:
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            calls.append(True)  # a worker thread
+        else:
+            calls.append(False)
+        if len(calls) >= 2:  # two ticks ran it
+            loop.call_soon_threadsafe(stop.set)
+
+    engine = open_state(state_path(data_dir))
+    try:
+        publisher = Publisher(lambda _engine: 1, data_dir / "lake", erase_pending=owed)
+        await asyncio.wait_for(publisher.run(engine, stop, timedelta(milliseconds=20)), 30)
+    finally:
+        engine.dispose()
+    assert len(calls) >= 2
+    assert all(calls), "the owed erasure ran on the event loop"
+
+    from mia.app import create_app
+
+    assert create_app().state.publisher.erase_pending is not None
 
 
 @pytest.fixture

@@ -50,13 +50,18 @@ the list lock shared, so the file itself is read, merged and replaced under a sh
 the erasure folder (every change of the list takes it) and two pulls never lose each other's ids. Nothing else
 links two ids (V-07): a TRANSFER event's ``transferred_from``/``transferred_to`` ids and a subscription's
 original purchaser are other people, an equal value in any other column is another record's data, and the
-all-zero advertising id identifies nobody. A newly linked id's own links that the lake or an earlier batch
-of the same pull already held are followed as well (``linked_elsewhere``, P17 review round 1: B linked to C
-in an earlier file is found once a later file links the erased A to B, so C joins the list with B). Rows
-of a newly linked id that the lake already held before the
-link arrived (an earlier pull, an earlier batch of the same pull, or a pull running beside it that read the
-list first) are not rewritten by the writer: ``reapply_suppression`` (run after every restore) finds and
-erases them by their hash on the list.
+all-zero advertising id identifies nobody. A newly linked id's own links that an earlier batch of the same
+pull reported are followed at once (``linked_elsewhere`` over the pull's link columns, P17 review round 1),
+and before its manifest is committed the writer drops, from what it staged, every row with an id the list
+gained after the row was staged (P17 review r2): a pull never commits an id it found erased.
+
+**The erasure a pull owes** (P17 review r2). The rows of a newly linked id that the lake already held (an
+earlier pull, or a pull beside it that read the list first) and the ids the lake's links tie to it (B linked
+to C in an earlier file, then a later file links the erased A to B) are not the writer's to find: it runs on
+the event loop and never reads the lake's files. It records the ids as owed (``owe_erasure``: their hashes
+in ``erasure/pending.json``, the ids only in this process's memory), and the service's publisher runs
+``mia.lake.erasure.erase_pending_in_service`` in its worker thread: ``person_purge``'s erasure seeded with
+them, following the lake's links too (``mia.lake.erasure.lake_links``).
 
 **A pull beside an erasure** (P17 review r1, r2). ``person_purge`` erases inside the running service while
 pulls run. A pull holds ``list_lock`` shared from its read of the list until its manifest is committed
@@ -84,6 +89,7 @@ import hashlib
 import json
 import os
 import re
+import threading
 from collections.abc import AsyncIterator, Callable, Collection, Iterable, Iterator, Mapping
 from contextlib import asynccontextmanager, contextmanager, nullcontext, suppress
 from contextvars import ContextVar
@@ -97,6 +103,7 @@ import pyarrow.compute as pc
 
 ERASURE_DIR: Final = "erasure"
 SUPPRESSION_FILE: Final = "suppression.json"
+PENDING_FILE: Final = "pending.json"
 _SALT: Final = b"mia-erasure-v1\x00"
 _GATE_DIR: Final = "_manifest"  # mia.lake.manifest.MANIFEST_DIR: a folder every lake has
 _POLL_FIRST: Final = 0.05
@@ -154,11 +161,7 @@ def suppression_path(data_dir: Path) -> Path:
 
 def load_suppression(data_dir: Path) -> frozenset[str]:
     """The suppressed id hashes of the data folder (empty when nobody was erased)."""
-    path = suppression_path(data_dir)
-    if not path.is_file():
-        return frozenset()
-    data = json.loads(path.read_text(encoding="utf-8"))
-    return frozenset(data.get("hashes", []))
+    return _load_file(data_dir, SUPPRESSION_FILE)
 
 
 class PullLockBusyError(RuntimeError):
@@ -325,17 +328,36 @@ def extend_suppression(data_dir: Path, hashes: Collection[str]) -> frozenset[str
 
 
 def _merge_list(data_dir: Path, hashes: Collection[str]) -> frozenset[str]:
-    """Merge ``hashes`` into the list file under an exclusive ``flock`` on the erasure folder: held only to
-    read, merge and replace the file, so two writers never lose each other's ids."""
+    return _merge_file(data_dir, SUPPRESSION_FILE, hashes, require_file=True)
+
+
+def _load_file(data_dir: Path, name: str) -> frozenset[str]:
+    path = data_dir / ERASURE_DIR / name
+    if not path.is_file():
+        return frozenset()
+    return frozenset(json.loads(path.read_text(encoding="utf-8")).get("hashes", []))
+
+
+def _merge_file(
+    data_dir: Path,
+    name: str,
+    hashes: Collection[str],
+    *,
+    remove: Collection[str] = (),
+    require_file: bool = False,
+) -> frozenset[str]:
+    """Merge ``hashes`` into (and take ``remove`` out of) the hash file ``name`` of the erasure folder under
+    an exclusive ``flock`` on that folder: held only to read, merge and replace the file, so two writers
+    never lose each other's ids. ``require_file``: the file is written even when nothing changed."""
     folder = data_dir / ERASURE_DIR
     fd = _lock_wait(folder, fcntl.LOCK_EX)  # creates the folder (0700)
     try:
-        current = load_suppression(data_dir)
-        merged = current | frozenset(hashes)
-        if merged == current and suppression_path(data_dir).is_file():
+        current = _load_file(data_dir, name)
+        merged = (current | frozenset(hashes)) - frozenset(remove)
+        if merged == current and (not require_file or (folder / name).is_file()):
             return merged
-        final = folder / SUPPRESSION_FILE
-        tmp = folder / f".{SUPPRESSION_FILE}.tmp"
+        final = folder / name
+        tmp = folder / f".{name}.tmp"
         with tmp.open("w", encoding="utf-8") as fh:
             json.dump({"version": 1, "hashes": sorted(merged)}, fh)
             fh.flush()
@@ -344,6 +366,50 @@ def _merge_list(data_dir: Path, hashes: Collection[str]) -> frozenset[str]:
         return merged
     finally:
         os.close(fd)
+
+
+# --- the erasure a pull owes for the rows the lake held of an id it linked (P17 review r2) ------------------
+
+_PENDING_IDS: dict[str, str] = {}
+"""Hash → id of the owed ids this process linked: the id is never written as text, so the erasure job finds
+it here, or by its hash in the lake after a restart (``mia.lake.erasure.recover_ids``)."""
+_PENDING_LOCK: Final = threading.Lock()
+
+
+def pending_path(data_dir: Path) -> Path:
+    return data_dir / ERASURE_DIR / PENDING_FILE
+
+
+def load_pending(data_dir: Path) -> frozenset[str]:
+    """The hashes of the ids a pull linked to an erased person whose earlier rows are not erased yet."""
+    return _load_file(data_dir, PENDING_FILE)
+
+
+def owe_erasure(data_dir: Path, ids: Collection[str]) -> None:
+    """Record that the rows the lake already holds of ``ids`` (and of the ids the lake links to them) are
+    owed an erasure (module docstring): their hashes go to ``erasure/pending.json`` (durable, so a restart
+    still owes it), the ids themselves only to this process's memory."""
+    wanted = {id_hash(i): i for i in ids}
+    if not wanted:
+        return
+    with _PENDING_LOCK:
+        _PENDING_IDS.update(wanted)
+    _merge_file(data_dir, PENDING_FILE, wanted)
+
+
+def pending_ids(hashes: Collection[str]) -> dict[str, str]:
+    """Hash → id of the owed ids among ``hashes`` this process still knows as text."""
+    with _PENDING_LOCK:
+        return {h: _PENDING_IDS[h] for h in hashes if h in _PENDING_IDS}
+
+
+def settle_pending(data_dir: Path, hashes: Collection[str]) -> None:
+    """The erasure owed for ``hashes`` ran: they leave the pending file and this process's memory."""
+    with _PENDING_LOCK:
+        for h in hashes:
+            _PENDING_IDS.pop(h, None)
+    if hashes and pending_path(data_dir).is_file():
+        _merge_file(data_dir, PENDING_FILE, (), remove=hashes)
 
 
 # --- source-reported identity links of a raw row (P17 review R0-2) ----------------------------------------
@@ -722,12 +788,12 @@ def drop_suppressed(batch: pa.RecordBatch, hashes: Collection[str]) -> pa.Record
     return drop_linked(batch, hashes, None)[0]
 
 
-def drop_linked(
-    batch: pa.RecordBatch,
+def drop_linked[T: (pa.RecordBatch, pa.Table)](
+    batch: T,
     hashes: Collection[str],
     link: IdentityLink | None,
     elsewhere: Callable[[set[str]], set[str]] | None = None,
-) -> tuple[pa.RecordBatch, frozenset[str]]:
+) -> tuple[T, frozenset[str]]:
     """``batch`` without the rows that carry a suppressed id or an id its rows report linked to one under
     ``link`` (the stream's ``IDENTITY_LINKS`` entry), and those linked ids that are not on the list yet: the
     caller adds them (``extend_suppression``), so a later pull drops them too (module docstring).
@@ -768,6 +834,7 @@ __all__ = [
     "ERASURE_DIR",
     "IDENTITY_LINKS",
     "ID_VALUE_FIELDS",
+    "PENDING_FILE",
     "PERSONAL_ID_FIELDS",
     "PERSONAL_ID_SUFFIXES",
     "SUPPRESSION_FILE",
@@ -785,13 +852,18 @@ __all__ = [
     "link_columns",
     "linked_elsewhere",
     "linked_to",
+    "load_pending",
     "load_suppression",
     "matching_rows",
+    "owe_erasure",
+    "pending_ids",
+    "pending_path",
     "personal_id_field",
     "personal_leaves",
     "pull_admission",
     "pull_lock",
     "row_values",
+    "settle_pending",
     "string_leaves",
     "suppression_path",
     "usable_id",

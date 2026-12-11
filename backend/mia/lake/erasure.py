@@ -37,6 +37,11 @@
 6. **From MCP (P17.30).** ``person_purge`` asks the human on MIA's confirm page; the page runs
    ``purge_user_in_service`` in the service process, the writer (T-01), under the warehouse refresh lock: the
    same steps, then the service's in-memory caches are dropped (``forget``) instead of a stopped service.
+7. **Owed by a pull (P17 review r2).** A pull that links an id to an erased person puts it on the list and
+   owes the erasure of the rows the lake already held of it (``mia.lake.suppression.owe_erasure``).
+   ``erase_pending_in_service`` runs it in the service's publisher thread: the same steps as 6, seeded with
+   those ids, also following the source-reported links of every lake file of a linked stream
+   (``lake_links``), with the setting ``identity link reported after an erasure``.
 
 The same key in two sources is treated as the same person: the purge errs on erasing more. A request that
 finds nothing is still logged. ``make_store`` binds the ``erasure:test`` gate to this module.
@@ -47,7 +52,7 @@ import os
 import re
 import shutil
 import uuid
-from collections.abc import Callable, Collection, Iterable
+from collections.abc import Callable, Collection, Iterable, Iterator
 from contextlib import AbstractContextManager, ExitStack, nullcontext
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
@@ -62,13 +67,20 @@ from sqlalchemy import Engine, select, update
 from mia.lake.barrier import offline, publishing
 from mia.lake.manifest import RETENTION_DIR, ErasureRecord, LakeFile, LakeIndex, Rewrite
 from mia.lake.suppression import (
+    IDENTITY_LINKS,
+    IdentityLink,
     add_suppression,
     erasure_lock,
     hashed_values,
     id_hash,
+    link_columns,
+    linked_elsewhere,
+    load_pending,
     load_suppression,
     matching_rows,
+    pending_ids,
     row_values,
+    settle_pending,
 )
 from mia.lake.writer import COMPRESSION, LakeWriter, commit_file, fsync_dir, sha256_file
 
@@ -77,6 +89,8 @@ if TYPE_CHECKING:
 
 PURGE_SETTING: Final = "mia purge --user-key"
 RESTORE_SETTING: Final = "erasure suppression list"
+LINK_SETTING: Final = "identity link reported after an erasure"
+"""The setting of an erasure a pull owed (``erase_pending_in_service``, P17 review r2)."""
 SCRUBBED: Final = "[erased]"
 MIN_DERIVED: Final = 6
 """Values found only in erased rows are scrubbed from text when at least this long (ids, payloads)."""
@@ -278,6 +292,32 @@ def erase_lake(
             fsync_dir(folder)
     derived = {v for v in erased_values - kept_values if len(v) >= MIN_DERIVED}
     return LakeErasure(record, frozenset({*ids, *derived}))
+
+
+def lake_links(lake: Path, ids: Collection[str]) -> set[str]:
+    """The ids the live files of every stream with a source-reported identity link (``IDENTITY_LINKS``) report
+    linked to ``ids``, followed from row to row and file to file, without ``ids`` (P17 review round 1).
+
+    Reads every such file's link columns, once per pass: the erasure a pull owes runs it in a worker thread
+    under ``erasure_lock``, never a pull on the event loop (P17 review r2, P17F-r1-P17-04)."""
+    index = LakeIndex.read(lake)
+
+    def stored() -> Iterator[tuple[IdentityLink, pa.Table]]:
+        for f in index.live_files():
+            parts = Path(f.path).parts
+            if len(parts) < 2 or not (parts[0].startswith("source=") and parts[1].startswith("stream=")):
+                continue
+            link = IDENTITY_LINKS.get((parts[0].removeprefix("source="), parts[1].removeprefix("stream=")))
+            if link is None:
+                continue
+            path = f.absolute(lake)
+            try:
+                names = set(pq.read_schema(path).names)
+                yield link, pq.read_table(path, columns=[c for c in link_columns(link) if c in names])
+            except FileNotFoundError:  # gone since the index was read: no rows left
+                continue
+
+    return linked_elsewhere(stored, ids)
 
 
 def recover_ids(lake: Path, hashes: Collection[str]) -> set[str]:
@@ -503,6 +543,7 @@ def _erase(
     always_record: bool,
     clock: Callable[[], datetime],
     new_id: Callable[[], str],
+    follow_lake: bool = False,
 ) -> PurgeReport:
     from mia.datadir import WAREHOUSE_FILE
 
@@ -512,6 +553,8 @@ def _erase(
     with erasure_lock(data_dir):
         _rebuild(data_dir, engine)  # fresh identity links; refuses while the writer holds mia.duckdb (T-01)
         ids = linked_ids(data_dir / WAREHOUSE_FILE, seeds)
+        if follow_lake and ids:  # an owed erasure (P17 review r2): the writer's links, in every account
+            ids |= lake_links(lake, ids)
         hashes = (
             add_suppression(data_dir, {id_hash(i) for i in ids}, held=True)
             if ids
@@ -583,6 +626,50 @@ def purge_user_in_service(
         forget()
 
 
+def erase_pending_in_service(
+    data_dir: Path,
+    engine: Engine,
+    *,
+    lock: AbstractContextManager[Any] | None,
+    forget: Callable[[], None],
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    new_id: Callable[[], str] = lambda: str(uuid.uuid4()),
+) -> PurgeReport | None:
+    """The erasure a pull owes (P17 review r2): ``None`` at once when none is owed (one file check).
+
+    A pull that linked an id to an erased person dropped that id's rows from its own data and put it on the
+    list, but the lake may already hold rows of it, and of the ids the lake links to it, from earlier pulls
+    (``mia.lake.suppression.owe_erasure``). This erases them as ``person_purge`` erases a person: the same
+    steps (``purge_user_in_service``: under ``lock``, then ``forget``), seeded with the owed ids (known in
+    this process, else found by their hash in the lake) and following the lake's source-reported links in
+    every account too (``lake_links``). The service's publisher runs it in its worker thread every tick,
+    never on the event loop; the ids it settles leave ``erasure/pending.json`` only after it succeeded."""
+    if not load_pending(data_dir):
+        return None
+    ran = False
+    try:
+        with lock if lock is not None else nullcontext():
+            owed = load_pending(data_dir)
+            known = pending_ids(owed)
+            seeds = set(known.values())
+            missing = owed - known.keys()
+            if missing:  # linked before a restart: the ids are found again by their hash in the lake
+                seeds |= recover_ids(data_dir / "lake", missing)
+            if not seeds:  # the lake holds no row of them (nor so a link from them)
+                settle_pending(data_dir, owed)
+                return None
+            ran = True
+            report = _erase(
+                data_dir, engine, seeds, setting=LINK_SETTING, always_record=False, clock=clock,
+                new_id=new_id, follow_lake=True,
+            )  # fmt: skip
+            settle_pending(data_dir, owed)
+            return report
+    finally:
+        if ran:
+            forget()
+
+
 def reapply_suppression(
     data_dir: Path,
     *,
@@ -599,13 +686,16 @@ def reapply_suppression(
         hashes = load_suppression(data_dir)
         if not hashes:
             return None
+        owed = load_pending(data_dir)  # on the list too: this erases them (P17 review r2)
         engine = open_state(state_path(data_dir))
         try:
             seeds = recover_ids(data_dir / "lake", hashes)
-            return _erase(
+            report = _erase(
                 data_dir, engine, seeds, setting=RESTORE_SETTING, always_record=False, clock=clock,
-                new_id=new_id,
+                new_id=new_id, follow_lake=bool(owed),
             )  # fmt: skip
+            settle_pending(data_dir, owed)
+            return report
         finally:
             engine.dispose()
 
@@ -835,6 +925,7 @@ def make_store(data_dir: Path) -> DataFolderStore:
 
 
 __all__ = [
+    "LINK_SETTING",
     "MIN_DERIVED",
     "PURGE_SETTING",
     "RESTORE_SETTING",
@@ -844,6 +935,8 @@ __all__ = [
     "PurgeReport",
     "clear_cache",
     "erase_lake",
+    "erase_pending_in_service",
+    "lake_links",
     "linked_ids",
     "make_store",
     "purge_user",

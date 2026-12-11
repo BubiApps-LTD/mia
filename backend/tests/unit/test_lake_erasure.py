@@ -763,34 +763,117 @@ def test_a_link_the_lake_already_held_is_followed_when_a_later_pull_links_its_id
     # transaction of alias-c alone. The source has reported the whole chain u-1 -> alias-b -> alias-c, so
     # alias-c is the erased person's id too and file 3's transaction is never ingested. An AppsFlyer install
     # the lake held for alias-c brings its IDFV along (link.user_identity, another stream).
+    # P17 review r2 (P17F-r1-P17-01, -04): the rows the lake already held of the chain (file 1's link, the
+    # install) are erased too, from the lake and the published warehouse, and the lake is read for the chain
+    # by the in-service erasure job off the event loop (``erase_pending_in_service``, run by the publisher's
+    # worker thread), never by the pull's synchronous write_pull.
     from mia.connectors.appsflyer.reports import RAW_SCHEMA
+    from mia.connectors.revenuecat.export import TRANSACTIONS_SCHEMA
+    from mia.lake.erasure import erase_pending_in_service
+    from mia.lake.suppression import load_pending
+    from mia.state import open_state, state_path
+
+    store = make_store(tmp_path)  # a data folder whose project binds the AppsFlyer app and RevenueCat project
+    lake = tmp_path / "lake"
+    clock = Clock(datetime(2026, 2, 1, tzinfo=UTC))
+
+    def write(source: str, stream: str, schema: pa.Schema, *rows: dict[str, Any]) -> None:
+        account = "id1500000001" if source == "appsflyer" else "proj-erasure"
+        meta = PullMeta(source=source, stream=stream, account_id=account)
+        LakeWriter(lake, clock=clock).write_pull(meta, schema, [_raw_batch(schema, *rows)])
+
+    add_suppression(tmp_path, {id_hash("u-1")})
+    af = {"app_id": "id1500000001", "report": "installs_report", "install_time": _T0, "event_time": _T0}
+    write(
+        "appsflyer", "installs", RAW_SCHEMA,
+        {**af, "appsflyer_id": "af-c", "customer_user_id": "alias-c", "idfv": "idfv-c"},
+        {**af, "appsflyer_id": "af-other", "customer_user_id": "u-2"},
+    )  # fmt: skip
+    tx = "revenuecat", "transactions", TRANSACTIONS_SCHEMA
+    write(*tx, {"store_transaction_id": "tx-1", "rc_original_app_user_id": "alias-b",
+                "rc_last_seen_app_user_id_alias": "alias-c"})  # fmt: skip
+    write(*tx, {"store_transaction_id": "tx-2", "rc_original_app_user_id": "u-1",
+                "rc_last_seen_app_user_id_alias": "alias-b"})  # fmt: skip
+    assert load_suppression(tmp_path) == {id_hash("u-1"), id_hash("alias-b")}
+    assert load_pending(tmp_path) == {id_hash("alias-b")}  # owed: the rows the lake held before the link
+    store._build()  # the published warehouse serves the earlier pulls' rows of the chain until the job ran
+    assert [line for line in store.surfaces()["core"] if "alias-c" in line]
+
+    forgot: list[bool] = []
+    engine = open_state(state_path(tmp_path))
+    try:
+        report = erase_pending_in_service(tmp_path, engine, lock=None, forget=lambda: forgot.append(True))
+        assert report is not None
+        assert report.rows == 2  # file 1's link and alias-c's install
+        assert erase_pending_in_service(tmp_path, engine, lock=None, forget=lambda: None) is None
+    finally:
+        engine.dispose()
+    assert forgot == [True]
+    assert load_pending(tmp_path) == frozenset()
+    assert load_suppression(tmp_path) == {id_hash(i) for i in ("u-1", "alias-b", "alias-c", "af-c", "idfv-c")}
+    assert _kept(lake, "store_transaction_id") == []
+    assert _kept(lake, "appsflyer_id") == ["af-other"]
+    surfaces = store.surfaces()
+    for erased in ("alias-b", "alias-c", "af-c", "idfv-c"):
+        assert not [line for line in surfaces["lake"] + surfaces["core"] if erased in line], erased
+
+    write(*tx, {"store_transaction_id": "tx-3", "rc_original_app_user_id": "alias-c",
+                "rc_last_seen_app_user_id_alias": "alias-c"},
+          {"store_transaction_id": "tx-4", "rc_original_app_user_id": "u-2",
+           "rc_last_seen_app_user_id_alias": "u-2"})  # fmt: skip
+    assert _kept(lake, "store_transaction_id") == ["tx-4"]
+    write("appsflyer", "installs", RAW_SCHEMA, {**af, "appsflyer_id": "af-x", "idfv": "idfv-c"})
+    assert "af-x" not in _kept(lake, "appsflyer_id")
+
+
+def test_nothing_a_pull_staged_before_it_linked_an_id_is_committed(tmp_path: Path) -> None:
+    # P17 review r2 (P17F-r1-P17-01): batch 1 carries alias-c alone (a month earlier), batch 2 links alias-b
+    # to alias-c and batch 3 links the erased u-1 to alias-b, so the writer puts alias-b and alias-c on the
+    # list at batch 3. Batches 1 and 2 were staged before: the pull never commits them.
     from mia.connectors.revenuecat.export import TRANSACTIONS_SCHEMA
 
     lake = tmp_path / "lake"
     clock = Clock(datetime(2026, 2, 1, tzinfo=UTC))
     add_suppression(tmp_path, {id_hash("u-1")})
-    af = {"app_id": "id1500000001", "report": "installs_report", "install_time": _T0, "event_time": _T0}
-    _raw_write(
-        lake, clock, "appsflyer", "installs", RAW_SCHEMA,
-        {**af, "appsflyer_id": "af-c", "customer_user_id": "alias-c", "idfv": "idfv-c"},
-        {**af, "appsflyer_id": "af-other", "customer_user_id": "u-2"},
+    rows = (
+        {"store_transaction_id": "tx-0", "rc_original_app_user_id": "alias-c",
+         "rc_last_seen_app_user_id_alias": "alias-c", "source_date": date(2025, 12, 20)},
+        {"store_transaction_id": "tx-1", "rc_original_app_user_id": "alias-b",
+         "rc_last_seen_app_user_id_alias": "alias-c"},
+        {"store_transaction_id": "tx-2", "rc_original_app_user_id": "u-1",
+         "rc_last_seen_app_user_id_alias": "alias-b"},
+        {"store_transaction_id": "tx-4", "rc_original_app_user_id": "u-2",
+         "rc_last_seen_app_user_id_alias": "u-2", "source_date": date(2026, 1, 7)},
     )  # fmt: skip
-    tx = "revenuecat", "transactions", TRANSACTIONS_SCHEMA
-    _raw_write(lake, clock, *tx, {"store_transaction_id": "tx-1", "rc_original_app_user_id": "alias-b",
-                                  "rc_last_seen_app_user_id_alias": "alias-c"})  # fmt: skip
-    _raw_write(lake, clock, *tx, {"store_transaction_id": "tx-2", "rc_original_app_user_id": "u-1",
-                                  "rc_last_seen_app_user_id_alias": "alias-b"})  # fmt: skip
-    assert load_suppression(tmp_path) == {id_hash(i) for i in ("u-1", "alias-b", "alias-c", "af-c", "idfv-c")}
-    _raw_write(lake, clock, *tx, {"store_transaction_id": "tx-3", "rc_original_app_user_id": "alias-c",
-                                  "rc_last_seen_app_user_id_alias": "alias-c"},
-               {"store_transaction_id": "tx-4", "rc_original_app_user_id": "u-2",
-                "rc_last_seen_app_user_id_alias": "u-2"})  # fmt: skip
-    assert "tx-3" not in _kept(lake, "store_transaction_id")
-    assert "tx-4" in _kept(lake, "store_transaction_id")
-    _raw_write(
-        lake, clock, "appsflyer", "installs", RAW_SCHEMA, {**af, "appsflyer_id": "af-x", "idfv": "idfv-c"}
+    meta = PullMeta(source="revenuecat", stream="transactions", account_id="acc-1")
+    record = LakeWriter(lake, clock=clock).write_pull(
+        meta, TRANSACTIONS_SCHEMA, [_raw_batch(TRANSACTIONS_SCHEMA, r) for r in rows]
     )
-    assert "af-x" not in _kept(lake, "appsflyer_id")
+    assert _kept(lake, "store_transaction_id") == ["tx-4"]
+    assert record.rows == 1
+    assert [(f.month, f.rows) for f in record.files] == [("2026-01", 1)]  # December's part held only tx-0
+    assert (record.data_start, record.data_end) == (date(2026, 1, 7), date(2026, 1, 7))
+    assert load_suppression(tmp_path) == {id_hash(i) for i in ("u-1", "alias-b", "alias-c")}
+
+
+def test_an_id_a_pull_beside_it_put_on_the_list_is_not_committed(tmp_path: Path) -> None:
+    # P17 review r2: a pull running beside this one finds alias-9 linked to the erased u-1 and puts it on
+    # the list after this pull staged a row of alias-9: this pull does not commit that row
+    from mia.lake.suppression import extend_suppression
+
+    lake = tmp_path / "lake"
+    clock = Clock(datetime(2026, 2, 1, tzinfo=UTC))
+    add_suppression(tmp_path, {id_hash("u-1")})
+
+    def delivery() -> Any:
+        yield _rows(("alias-9", [], None, "staged"), ("u-2", [], None, "kept"))
+        extend_suppression(tmp_path, {id_hash("alias-9")})
+        yield _rows(("u-3", [], None, "kept too"))
+
+    meta = PullMeta(source="demo", stream="events", account_id="acc")
+    record = LakeWriter(lake, clock=clock).write_pull(meta, SCHEMA, delivery())
+    assert sorted(r["payload"] for r in _values(lake)) == ["kept", "kept too"]
+    assert record.rows == 2
 
 
 def test_a_link_an_earlier_batch_of_the_same_pull_reported_is_followed(tmp_path: Path) -> None:

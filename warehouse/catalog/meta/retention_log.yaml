@@ -17,7 +17,7 @@ columns:
   - {name: retention_id, type: VARCHAR, description: Id of the deletion.}
   - {name: deleted_at, type: TIMESTAMP WITH TIME ZONE, description: When the data was deleted (UTC).}
   - {name: reason, type: VARCHAR, description: "Why: retention (the user's retention setting) or erasure (a personal data erasure)."}
-  - {name: setting, type: VARCHAR, description: "The setting or command that applied, e.g. retention.deep_mode_months, mia purge --user-key, or erasure suppression list (an erasure applied again after a restore)."}
+  - {name: setting, type: VARCHAR, description: "The setting or command that applied, e.g. retention.deep_mode_months, mia purge --user-key, erasure suppression list (an erasure applied again after a restore), or identity link reported after an erasure (the rows of an id a later pull linked to an erased person)."}
   - {name: months_kept, type: INTEGER, description: The number of months the setting kept; NULL for an erasure., unit: months}
   - {name: source, type: VARCHAR, description: Source whose data was deleted; NULL for an erasure (every source).}
   - {name: stream, type: VARCHAR, description: Stream whose data was deleted; NULL for an erasure.}

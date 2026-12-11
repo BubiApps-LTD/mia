@@ -35,6 +35,7 @@ from mia.connectors.pulls import ConnectionPulls, named_lake_accounts, shipped_c
 from mia.connectors.registry import connector_by_id
 from mia.connectors.stale_auth import AuthRecovery, RecheckBackoff, recheck_auth_errors_loop
 from mia.datadir import ensure_layout, service_lock
+from mia.lake.erasure import erase_pending_in_service
 from mia.lake.maintenance import close_windows, maintenance_handler
 from mia.manage.confirm import CONFIRMED_OPERATIONS
 from mia.manage.connections import card_connectors
@@ -259,6 +260,11 @@ def create_app(
 
     # P17.30: the erasure (V-01 exception) runs only from MIA's confirm page, in this, the writer, process
     CONFIRMED_OPERATIONS[PERSON_PURGE] = person_purge_operation(folder, REFRESH_LOCK, forget_erased)
+    # P17 review r2: the erasure a pull owes for the rows the lake held of an id it linked to an erased person
+    # runs the same way, in the publisher's worker thread (never on the event loop)
+    publisher.erase_pending = lambda engine: erase_pending_in_service(
+        folder, engine, lock=REFRESH_LOCK, forget=forget_erased
+    )
     ga4 = Ga4QueryService(
         lambda: app_state.get("engine"),
         reader,

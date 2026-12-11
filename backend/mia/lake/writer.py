@@ -32,7 +32,11 @@ Erased people (P7.09): a delivered row that carries an id of the erasure suppres
 re-pull never ingests an erased record again; the content hash is still that of the batches as delivered.
 A row that reports a suppressed id together with another id through the stream's source-reported identity
 link (an alias, an install's other ids) also drops the rows of that id, which joins the list
-(``mia.lake.suppression.IDENTITY_LINKS``, P17 review R0-2).
+(``mia.lake.suppression.IDENTITY_LINKS``, P17 review R0-2). When the list grew after a row was staged (an id
+this pull linked later, or one a pull beside it linked), the staged files are filtered again before the
+manifest is committed; the rows the lake already held of a newly linked id are owed an erasure that runs off
+the event loop (``mia.lake.suppression.owe_erasure``, P17 review r2). The writer never reads the lake's other
+files for it.
 
 Compaction and retention (P1.15, ``mia.lake.compaction``) and erasure (P7.09, ``mia.lake.erasure``) add
 their own records; the live files are those
@@ -54,7 +58,7 @@ import os
 import re
 import threading
 import uuid
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -86,6 +90,7 @@ from mia.lake.suppression import (
     link_columns,
     linked_elsewhere,
     load_suppression,
+    owe_erasure,
     pull_lock,
 )
 
@@ -304,9 +309,13 @@ class LakeWriter:
             rows = 0
             days: list[date] = []  # the oldest and newest source_date delivered (P14.15)
             earlier: list[tuple[IdentityLink, pa.RecordBatch]] = []  # this pull's links (P17 review round 1)
+            learned: set[str] = set()  # the ids this pull put on the list (P17 review r2)
+            staged_with: frozenset[str] | None = None  # the list the first staged row was checked against
 
             def elsewhere(ids: set[str]) -> set[str]:
-                return self._linked_elsewhere(ids, earlier)
+                # P17 review r2 (P17F-r1-P17-04): only this pull's own rows, never the lake's files: this runs
+                # on the event loop. The lake's links are followed by the erasure the pull owes (below)
+                return linked_elsewhere(lambda: earlier, ids)
 
             try:
                 for b in batches:
@@ -316,6 +325,7 @@ class LakeWriter:
                     delivered = b
                     b, linked = drop_linked(b, suppressed, link, elsewhere)
                     if linked:  # P17 review R0-2: an id the source reports as an erased person's own
+                        learned |= linked
                         suppressed = extend_suppression(self.lake.parent, {id_hash(i) for i in linked})
                     if suppressed and link is not None and delivered.num_rows:
                         columns = [c for c in link_columns(link) if c in schema.names]
@@ -326,6 +336,8 @@ class LakeWriter:
                     if b.num_rows and DATE_COLUMN in b.schema.names:
                         bounds = pc.min_max(b.column(DATE_COLUMN))
                         days += [d for d in (bounds["min"].as_py(), bounds["max"].as_py()) if d is not None]
+                    if b.num_rows and staged_with is None:
+                        staged_with = suppressed
                     for month, sub in self._by_month(b, pulled_at):
                         part = parts.get(month) or self._open_part(parts, partition, month, name, out_schema)
                         part.writer.write_batch(
@@ -334,6 +346,13 @@ class LakeWriter:
                         part.rows += sub.num_rows
                 for part in parts.values():
                     part.writer.close()
+                # P17 review r2 (P17F-r1-P17-01): the list may have grown after a row was staged (an id this
+                # pull linked later, or one a pull beside it linked): no staged row that carries one of
+                # them is committed
+                if staged_with is not None and load_suppression(self.lake.parent) != staged_with:
+                    rows, days = self._refilter(parts, link, elsewhere, learned)
+                if learned:  # the rows the lake already holds of them are owed an erasure (off the loop)
+                    owe_erasure(self.lake.parent, learned)
                 content_hash = digest.hexdigest()
                 baseline = self._baseline(meta, content_hash) if meta.complete else None
                 if baseline is not None:
@@ -389,31 +408,45 @@ class LakeWriter:
 
     # -- internals ------------------------------------------------------------------------------------------
 
-    def _linked_elsewhere(
-        self, ids: set[str], earlier: list[tuple[IdentityLink, pa.RecordBatch]]
-    ) -> set[str]:
-        """The ids that the live lake files of every linked stream and ``earlier`` (this pull's batches so
-        far) report linked to ``ids`` (P17 review round 1, ``mia.lake.suppression.linked_elsewhere``)."""
-        lake = self.lake
+    def _refilter(
+        self,
+        parts: dict[str, _Part],
+        link: IdentityLink | None,
+        elsewhere: Callable[[set[str]], set[str]],
+        learned: set[str],
+    ) -> tuple[int, list[date]]:
+        """Drop from the staged (closed) parts every row that carries an id of the list as it is now, and the
+        rows of the ids they report linked to one (added to ``learned`` and the list), until nothing more is
+        found (P17 review r2). Returns the rows kept and the oldest and newest ``source_date`` kept.
 
-        def stored() -> Iterator[tuple[IdentityLink, pa.Table | pa.RecordBatch]]:
-            yield from earlier
-            for f in self.index().live_files():
-                parts = Path(f.path).parts
-                if len(parts) < 2 or not (parts[0].startswith("source=") and parts[1].startswith("stream=")):
+        Reads only this pull's own staged files; a part left without rows is removed."""
+        suppressed = load_suppression(self.lake.parent)
+        while True:
+            found: set[str] = set()
+            for month in sorted(parts):
+                part = parts[month]
+                table = pq.read_table(part.tmp)
+                kept, linked = drop_linked(table, suppressed, link, elsewhere)
+                found |= linked - learned
+                if kept.num_rows == table.num_rows:
                     continue
-                source, stream = parts[0].removeprefix("source="), parts[1].removeprefix("stream=")
-                link = IDENTITY_LINKS.get((source, stream))
-                if link is None:
-                    continue
-                path = f.absolute(lake)
-                try:
-                    names = set(pq.read_schema(path).names)
-                    yield link, pq.read_table(path, columns=[c for c in link_columns(link) if c in names])
-                except FileNotFoundError:  # retention removed it after the index was read: no rows left
-                    continue
-
-        return linked_elsewhere(stored, ids)
+                part.tmp.unlink()
+                if kept.num_rows:
+                    pq.write_table(kept, part.tmp, compression=COMPRESSION)
+                    part.rows = kept.num_rows
+                else:
+                    del parts[month]
+            if not found:
+                break
+            learned |= found
+            suppressed = extend_suppression(self.lake.parent, {id_hash(i) for i in found})
+        days: list[date] = []
+        for part in parts.values():
+            names = pq.read_schema(part.tmp).names
+            if DATE_COLUMN in names:
+                bounds = pc.min_max(pq.read_table(part.tmp, columns=[DATE_COLUMN]).column(DATE_COLUMN))
+                days += [d for d in (bounds["min"].as_py(), bounds["max"].as_py()) if d is not None]
+        return sum(p.rows for p in parts.values()), days
 
     @staticmethod
     def _partition(source: str, stream: str, account_id: str) -> Path:

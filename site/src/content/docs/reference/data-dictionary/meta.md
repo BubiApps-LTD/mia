@@ -202,7 +202,7 @@ Deletions of raw lake data under the user's retention policy and personal data e
 | `retention_id` | VARCHAR | Id of the deletion. |  |
 | `deleted_at` | TIMESTAMP WITH TIME ZONE | When the data was deleted (UTC). |  |
 | `reason` | VARCHAR | Why: retention (the user's retention setting) or erasure (a personal data erasure). |  |
-| `setting` | VARCHAR | The setting or command that applied, e.g. retention.deep_mode_months, mia purge --user-key, or erasure suppression list (an erasure applied again after a restore). |  |
+| `setting` | VARCHAR | The setting or command that applied, e.g. retention.deep_mode_months, mia purge --user-key, erasure suppression list (an erasure applied again after a restore), or identity link reported after an erasure (the rows of an id a later pull linked to an erased person). |  |
 | `months_kept` | INTEGER | The number of months the setting kept; NULL for an erasure. | unit months |
 | `source` | VARCHAR | Source whose data was deleted; NULL for an erasure (every source). |  |
 | `stream` | VARCHAR | Stream whose data was deleted; NULL for an erasure. |  |

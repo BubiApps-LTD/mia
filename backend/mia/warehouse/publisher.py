@@ -48,6 +48,11 @@ of hundreds of chunks ran hundreds of rebuilds. Now:
 
 A failed rebuild leaves the flag set; P11.32's publish state and backoff (``refresh_warehouse``) decide when
 the next attempt builds anything. The last good generation keeps serving (ADR-0022).
+
+**An owed erasure** (P17 review r2). A pull that links an id to an erased person owes the erasure of the rows
+the lake already held of it (``mia.lake.erasure.erase_pending_in_service``). Every tick runs it first, in the
+publisher's worker thread (never on the event loop), when one is owed; a failure is retried after 30 s,
+doubling up to an hour.
 """
 
 import asyncio
@@ -76,6 +81,8 @@ __all__ = [
     "CAP_KEY",
     "DEFAULT_CAP",
     "DIRTY_SINCE_KEY",
+    "ERASE_RETRY_FIRST",
+    "ERASE_RETRY_MAX",
     "PUBLISHED_MARKS_KEY",
     "PUBLISHED_PULLED_AT_KEY",
     "Dirty",
@@ -111,6 +118,9 @@ DEFAULT_CAP: Final = timedelta(minutes=10)
 """The freshness bound: a pull is published at most this long after it was written, also while a long
 backfill keeps the queue busy."""
 DEFAULT_POLL: Final = timedelta(seconds=5)
+ERASE_RETRY_FIRST: Final = timedelta(seconds=30)
+ERASE_RETRY_MAX: Final = timedelta(hours=1)
+"""The retry delay of an owed erasure that failed (``Publisher.erase_pending``): doubling up to this."""
 
 BUSY_KINDS: Final = frozenset({JobKind.PULL, JobKind.BACKFILL, JobKind.GAP_FILL})
 """The job kinds that write a connection's data to the lake (``mia.connectors.pulls.PULL_KINDS``)."""
@@ -360,12 +370,18 @@ class Publisher:
         clock: Callable[[], datetime] = utc_now,
         held: Held | None = None,
         history_paused: Callable[[], Collection[str]] | None = None,
+        erase_pending: Callable[[Engine], object] | None = None,
     ) -> None:
         self._refresh = refresh
         self._lake = lake
         self._clock = clock
         self.held = held
         self.history_paused = history_paused  # P11.55: their queued backfill chunks wait
+        self.erase_pending = erase_pending
+        """The erasure a pull owes (``mia.lake.erasure.erase_pending_in_service``, P17 review r2): run first
+        in every tick, in the publisher's worker thread, never on the event loop."""
+        self._erase_failures = 0
+        self._erase_retry_at: datetime | None = None
         self._requested = False
         self._wake: asyncio.Event | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -445,8 +461,29 @@ class Publisher:
             return True
         return self._requested and not self._busy(queue, now, manual_only=True)
 
+    def _erase_owed(self, engine: Engine) -> None:
+        """Run the erasure a pull owes (``erase_pending``); a failure is logged and retried with a growing
+        delay (30 s doubling to an hour), so a refused rebuild does not repeat every tick. Never raises."""
+        if self.erase_pending is None:
+            return
+        now = self._clock()
+        if self._erase_retry_at is not None and now < self._erase_retry_at:
+            return
+        try:
+            self.erase_pending(engine)
+        except Exception:
+            self._erase_failures += 1
+            delay = min(ERASE_RETRY_FIRST * 2 ** (self._erase_failures - 1), ERASE_RETRY_MAX)
+            self._erase_retry_at = now + delay
+            log.exception("erasing the rows of an id a pull linked to an erased person failed; retried later")
+        else:
+            self._erase_failures = 0
+            self._erase_retry_at = None
+
     def tick(self, engine: Engine) -> int | None:
-        """Publish when due; returns the published generation, else ``None``. Never raises."""
+        """Run an owed erasure, then publish when due; returns the published generation, else ``None``.
+        Never raises."""
+        self._erase_owed(engine)
         if not self.due(engine):
             return None
         self._requested = False
