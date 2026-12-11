@@ -641,3 +641,45 @@ async def test_an_erasure_outlasting_the_budget_is_named_and_nothing_is_stored(s
         await asyncio.to_thread(eraser.join, 10)
     assert LakeWriter(site.folder / "lake").pulls("ga4", AGENT_STREAM) == []
     assert Ga4ToolLedger(site.engine).spent(DOCS_PROPERTY, NOW).today > 0
+
+
+class CountingGa4:
+    """The fake GA4 that counts its Data API requests; ``both`` is set once two of them ran."""
+
+    def __init__(self, api: FakeGa4Api) -> None:
+        self.api, self.requests = api, 0
+        self.both = threading.Event()
+
+    async def __call__(self, request: Any) -> Any:
+        if "analyticsdata" in str(request.url):
+            self.requests += 1
+            if self.requests >= 2:
+                self.both.set()
+        return await self.api(request)
+
+
+async def test_a_report_waiting_to_write_does_not_hold_the_next_ga4_request(site: Site) -> None:
+    # P17 review round 1 (P17F-r0-2): the first call has its answer and settled its quota but waits for a
+    # running erasure to write. A second call's GA4 request must run beside that wait, not after the
+    # erasure: only its own write waits. With the service-wide GA4 lock held through the first call's write
+    # wait, the second request ran only after the erasure ended.
+    ga4 = CountingGa4(site.api)
+    seen_during_erasure = threading.Event()
+
+    def until_both_requests_ran() -> None:
+        if ga4.both.wait(5.0):
+            seen_during_erasure.set()
+
+    eraser, held = _erasure_beside(site.folder, until_both_requests_ran)
+    assert await asyncio.to_thread(held.wait, 5)
+    service = site.service(wait=30.0, transport=ga4)
+    try:
+        other = {**TOTALS, "dimensions": ["country"]}
+        results = await asyncio.gather(
+            service.run(CALLER, PROJECT, definition=TOTALS), service.run(CALLER, PROJECT, definition=other)
+        )
+    finally:
+        await asyncio.to_thread(eraser.join, 10)
+    assert seen_during_erasure.is_set()
+    assert all(run is not None for _, run in results)
+    assert len(LakeWriter(site.folder / "lake").pulls("ga4", AGENT_STREAM)) == 2

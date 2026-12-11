@@ -413,12 +413,14 @@ class Ga4QueryService:
         except LookupError as exc:
             raise ReadError("no credential is saved for the GA4 connection; the owner saves one") from exc
         pulled: AgentPull | None = None
-        admission = _WriteAdmission(self._lake.parent)
+        admission = _WriteAdmission(self._lake.parent, _HeldLock(self._lock))
         try:
             # one GA4 request at a time (the ledger is checked against settled spending); the wait for the
             # lock, the request and the lake write's wait for a running erasure share the call's budget, and
-            # an expiry stores nothing (P14.24, P17 review R3-1)
-            async with asyncio.timeout_at(deadline), self._lock:
+            # an expiry stores nothing (P14.24, P17 review R3-1). The lock is let go once GA4 answered and
+            # the spending is settled, before the write waits for an erasure: the next call's request runs
+            # meanwhile (P17 review round 1)
+            async with asyncio.timeout_at(deadline), admission.request:
                 pulled = await self._pull(connector, prop, report, today, admission)
         except TimeoutError:
             if pulled is None and admission.waiting:
@@ -567,19 +569,42 @@ class Ga4QueryService:
         return page, run
 
 
+class _HeldLock:
+    """The service's GA4 request lock for one call: taken on entry, let go by ``release`` (once GA4
+    answered) or on exit, whichever comes first."""
+
+    def __init__(self, lock: asyncio.Lock) -> None:
+        self._lock, self._held = lock, False
+
+    async def __aenter__(self) -> None:
+        await self._lock.acquire()
+        self._held = True
+
+    async def __aexit__(self, *exc: object) -> None:
+        self.release()
+
+    def release(self) -> None:
+        if self._held:
+            self._held = False
+            self._lock.release()
+
+
 class _WriteAdmission:
     """The lake write's admission of one call (P17 review R3-1): entered only after GA4 answered, so the
-    request overlaps a running erasure instead of waiting for it. The write itself still waits for the
-    erasure without blocking the loop (``pull_admission``) and reads the suppression list then, so the
-    erasure's ids are dropped; an agent report feeds no identity link, so the erasure's link scan has nothing
-    to wait for while it downloads."""
+    request overlaps a running erasure instead of waiting for it. Entering it first lets go of the service's
+    GA4 request lock (the answer is in and its spending settled), so another call's request never waits for
+    this call's write (P17 review round 1). The write itself still waits for the erasure without blocking the
+    loop (``pull_admission``) and reads the suppression list then, so the erasure's ids are dropped; an agent
+    report feeds no identity link, so the erasure's link scan has nothing to wait for while it downloads."""
 
-    def __init__(self, data_dir: Path) -> None:
+    def __init__(self, data_dir: Path, request: _HeldLock) -> None:
         self.data_dir = data_dir
+        self.request = request
         self.waiting = False
 
     @asynccontextmanager
     async def __call__(self) -> AsyncIterator[None]:
+        self.request.release()
         self.waiting = True
         async with pull_admission(self.data_dir):
             self.waiting = False
