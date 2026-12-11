@@ -43,8 +43,11 @@ of hundreds of chunks ran hundreds of rebuilds. Now:
   Without a published generation the job waits for the first publish like any other. ``JobQueue.claim``
   clears the mark, so a job run again (a crash between the mark and ``done``) is marked by what that run does.
 - **Recovery.** On start the publisher compares the lake's newest ``pulled_at`` (manifest file names) with
-  ``warehouse.published_pulled_at`` (before P11.33: the current generation's ``published_at``); a newer
-  pull marks the lake dirty, so a flag lost in a crash is published once.
+  ``warehouse.published_pulled_at`` (before P11.33: the current generation's ``published_at``), and the
+  number of pull records with ``warehouse.published_pulls``, the number the newest publish saw before its
+  rebuild: a newer pull, or a pull committed with an older ``pulled_at`` than one already published (an
+  agent's GA4 answer that waited for its lake write, P17 review r2), marks the lake dirty, so a flag lost in
+  a crash is published once. Pull records are never deleted, so their number only grows.
 
 A failed rebuild leaves the flag set; P11.32's publish state and backoff (``refresh_warehouse``) decide when
 the next attempt builds anything. The last good generation keeps serving (ADR-0022).
@@ -85,8 +88,10 @@ __all__ = [
     "ERASE_RETRY_MAX",
     "PUBLISHED_MARKS_KEY",
     "PUBLISHED_PULLED_AT_KEY",
+    "PUBLISHED_PULLS_KEY",
     "Dirty",
     "Publisher",
+    "lake_pulls",
     "mark_deferred_jobs",
     "mark_dirty",
     "mark_job_published_now",
@@ -103,6 +108,8 @@ DIRTY_SINCE_KEY: Final = "warehouse.dirty_since"
 DIRTY_PULLED_AT_KEY: Final = "warehouse.dirty_pulled_at"
 DIRTY_MARKS_KEY: Final = "warehouse.dirty_marks"
 PUBLISHED_PULLED_AT_KEY: Final = "warehouse.published_pulled_at"
+PUBLISHED_PULLS_KEY: Final = "warehouse.published_pulls"
+"""The number of lake pull records the newest successful publish saw before its rebuild (P17 review r2)."""
 DEFERRED_JOBS_KEY: Final = "warehouse.deferred_jobs"
 """Jobs that wrote nothing while the lake was dirty (P11 review r2): ``[job_id, started_at, marks]`` each,
 where ``marks`` is the dirty counter after the job's deferral; a rebuild that read a counter at least that
@@ -179,15 +186,21 @@ def mark_dirty(engine: Engine, now: datetime, pulled_at: datetime | None = None)
         set_setting(engine, DIRTY_MARKS_KEY, (marks if isinstance(marks, int) else 0) + 1)
 
 
-def _published(engine: Engine, generation: int, marks: int, newest: datetime | None) -> bool:
+def _published(
+    engine: Engine, generation: int, marks: int, newest: datetime | None, pulls: int | None = None
+) -> bool:
     """After a successful publish: clear the flag unless a write marked it since ``marks`` was read.
 
     The publish (``generation`` and the counter its rebuild read) is recorded first, so the deferred jobs
-    it holds are marked on the next start when the process stops before ``mark_deferred_jobs`` (P11.69)."""
+    it holds are marked on the next start when the process stops before ``mark_deferred_jobs`` (P11.69).
+    ``newest`` and ``pulls``: the lake's newest ``pulled_at`` and number of pull records before the
+    rebuild (``recover``)."""
     with _LOCK:
         set_setting(engine, PUBLISHED_MARKS_KEY, [int(generation), int(marks)])
         if newest is not None:
             set_setting(engine, PUBLISHED_PULLED_AT_KEY, _iso(newest))
+        if pulls is not None:
+            set_setting(engine, PUBLISHED_PULLS_KEY, int(pulls))
         current = get_setting(engine, DIRTY_MARKS_KEY)
         if (current if isinstance(current, int) else 0) != marks:
             return False
@@ -339,13 +352,16 @@ def publish_cap(engine: Engine) -> timedelta:
     return DEFAULT_CAP
 
 
-def newest_lake_pull(lake: Path) -> datetime | None:
-    """The newest ``pulled_at`` of the lake's pull records, read from the manifest file names."""
+def lake_pulls(lake: Path) -> tuple[datetime | None, int]:
+    """The newest ``pulled_at`` of the lake's pull records and their number, read from the manifest file
+    names (one listing)."""
     root = lake / MANIFEST_DIR
     if not root.is_dir():
-        return None
+        return None, 0
     newest: datetime | None = None
+    count = 0
     for path in root.rglob("pull=*.json"):
+        count += 1
         stamp = path.name.removeprefix("pull=").split("-", 1)[0]
         try:
             moment = datetime.strptime(stamp, _STAMP).replace(tzinfo=UTC)
@@ -353,7 +369,12 @@ def newest_lake_pull(lake: Path) -> datetime | None:
             continue
         if newest is None or moment > newest:
             newest = moment
-    return newest
+    return newest, count
+
+
+def newest_lake_pull(lake: Path) -> datetime | None:
+    """The newest ``pulled_at`` of the lake's pull records, read from the manifest file names."""
+    return lake_pulls(lake)[0]
 
 
 # --- the publisher ------------------------------------------------------------------------------------------
@@ -407,11 +428,11 @@ class Publisher:
     def _publish(self, engine: Engine) -> int:
         dirty = read_dirty(engine)
         marks = dirty.marks if dirty is not None else 0
-        newest = newest_lake_pull(self._lake)
+        newest, pulls = lake_pulls(self._lake)
         started = self._clock()
         set_setting(engine, BUILD_STARTED_KEY, _iso(started))
         generation = self._refresh(engine)
-        _published(engine, generation, marks, newest)
+        _published(engine, generation, marks, newest, pulls)
         mark_published_jobs(engine, generation, started)
         mark_deferred_jobs(engine, generation, marks)
         return generation
@@ -497,7 +518,9 @@ class Publisher:
         return None
 
     def recover(self, engine: Engine) -> bool:
-        """After a restart: mark the lake dirty when it holds a pull newer than the published one.
+        """After a restart: mark the lake dirty when it holds a pull the published warehouse does not: one
+        newer than the published one, or more pull records than the newest publish saw (a pull committed
+        with an older ``pulled_at``, P17 review r2).
 
         It first settles the deferred jobs the newest publish already holds (``settle_deferred_jobs``)."""
         settled = settle_deferred_jobs(engine)
@@ -505,14 +528,16 @@ class Publisher:
             log.info("marked %d deferred job(s) the published warehouse already holds", settled)
         if read_dirty(engine) is not None:
             return False
-        newest = newest_lake_pull(self._lake)
+        newest, pulls = lake_pulls(self._lake)
         if newest is None:
             return False
         published = _parse(get_setting(engine, PUBLISHED_PULLED_AT_KEY))
         if published is None:
             current = GenerationStore(engine).current()
             published = current.published_at if current is not None else None
-        if published is not None and newest <= published:
+        seen = get_setting(engine, PUBLISHED_PULLS_KEY)
+        more = isinstance(seen, int) and not isinstance(seen, bool) and pulls > seen
+        if published is not None and newest <= published and not more:
             return False
         mark_dirty(engine, self._clock(), newest)
         log.info("the lake holds a pull the published warehouse does not; it is published")

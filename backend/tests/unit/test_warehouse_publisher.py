@@ -364,3 +364,36 @@ async def test_after_a_restart_an_unpublished_pull_is_published_once(engine: Eng
         [pa.RecordBatch.from_pylist([{**rows[0], "source_date": date(2026, 11, 2)}], schema=SCHEMA)],
     )
     assert Publisher(refreshes, data_dir / "lake").recover(engine)
+
+
+async def test_after_a_restart_a_pull_committed_with_an_older_answer_time_is_published(
+    engine: Engine, data_dir: Path
+) -> None:
+    # P17F-r2-ga4-publish-recovery: an agent's GA4 pull is stamped with GA4's answer time (P17 review r2).
+    # An older answer commits after a newer one was published, and the service stops before the publish
+    # that marks the lake dirty. The lake's newest pulled_at is unchanged, yet the lake holds a pull the
+    # published warehouse does not: the restarted publisher publishes it.
+    refreshes = Refreshes(data_dir)
+    writer = LakeWriter(data_dir / "lake")
+    answered = writer.now()  # GA4 answered the older call first; its lake write waited
+    rows = [{"source_date": date(2026, 11, 1), "campaign_id": "c-1", "impressions": 3}]
+    day = date(2026, 11, 1)
+    writer.write_pull(
+        PullMeta(SPEC.id, STREAM, "act_1", window_start=day, window_end=day),
+        SCHEMA,
+        [pa.RecordBatch.from_pylist(rows, schema=SCHEMA)],
+    )
+    Publisher(refreshes, data_dir / "lake").publish(engine)
+    older = writer.write_pull(
+        PullMeta(SPEC.id, STREAM, "act_2", window_start=day, window_end=day),
+        SCHEMA,
+        [pa.RecordBatch.from_pylist(rows, schema=SCHEMA)],
+        pulled_at=answered,
+    )
+    assert read_dirty(engine) is None  # stopped before the publish marked it
+
+    restarted = Publisher(refreshes, data_dir / "lake")
+    assert restarted.recover(engine)
+    assert restarted.tick(engine) is not None
+    assert older.pull_id in _published_pulls(data_dir, engine)
+    assert not Publisher(refreshes, data_dir / "lake").recover(engine)
