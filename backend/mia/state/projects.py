@@ -37,7 +37,7 @@ Connection rows hold no secret: the credential lives in the vault (U-08). A seal
 import json
 import re
 import uuid
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Final
@@ -686,11 +686,14 @@ class ProjectStore:
         default_branch: str,
         role: str,
         paths: Iterable[str] = (),
+        within: Collection[str] | None = None,
     ) -> None:
         """Bind GitHub ``repo`` (``owner/name``) to ``project_id`` through the connection ``connection_id``.
 
         The connection must be an account-level ``github`` connection; a repository is bound once per project
         (compared without case, as GitHub does). The connection's ``repo`` part is bound to the project too.
+        ``within`` (a project-restricted caller's projects): a connection a project outside them binds a
+        repository through is "not found", checked in the transaction that saves the binding (U-09).
         """
         name = _repo(repo)
         values = {
@@ -705,6 +708,17 @@ class ProjectStore:
         r = project_repos.c
         with self._engine.begin() as conn:
             self._check_repo_connection(conn, project_id, connection_id)
+            if within is not None:
+                foreign = conn.execute(
+                    select(r.project_id).where(
+                        r.connection_id == connection_id, r.project_id.not_in(sorted(within))
+                    )
+                ).first()
+                if foreign is not None:
+                    raise ProjectNotFoundError(
+                        f"GitHub connection {connection_id!r} not found in this project; "
+                        "connections_list(source=github) lists them"
+                    )
             taken = conn.execute(
                 select(r.repo).where(r.project_id == project_id, func.lower(r.repo) == name.lower())
             ).first()

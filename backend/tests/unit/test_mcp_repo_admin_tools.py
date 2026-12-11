@@ -24,6 +24,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from sqlalchemy import Engine
 
 from mia.app import create_app
+from mia.connectors.base.http import Request, Response
 from mia.connectors.github import GitHubApi
 from mia.connectors.github.fake import FakeGitHubApi, FakeToken, repo
 from mia.mcp.reader import Caller
@@ -275,6 +276,34 @@ async def test_a_restricted_token_cannot_use_another_projects_github_connection(
     # an all-projects token is the panel's view: the shared account connection serves every project
     listed = await _data(site, CONFIGURE_ALL, "github_repos_list", {"project": PROJECT_A, "connection": conn})
     assert [r["full_name"] for r in listed["repos"]] == ["acme/mono", "acme/notes-ios", "acme/site"]
+
+
+async def test_a_connection_bound_to_another_project_during_the_github_call_is_refused(
+    site: TestClient, github: FakeGitHubApi
+) -> None:
+    """P17 review r2: the scope check of ``project_repo_add`` holds until the binding is saved.
+
+    The panel binds the connection to project B while the restricted token's call waits for GitHub; the
+    binding the call then saves for project A would put B's connection under A (U-09)."""
+    connected = _send(site, "POST", "/api/github/connections", {"token": TOKEN})
+    assert connected.status_code == 201, connected.text
+    conn = connected.json()["connection_id"]
+    engine: Engine = site.app.state.state_engine  # type: ignore[attr-defined]
+
+    async def racing(request: Request) -> Response:
+        if request.url.split("?")[0].endswith(f"/repos/{MONO}"):  # the call's GitHub lookup
+            ProjectStore(engine).bind_repo(PROJECT_B, conn, NOTES, default_branch="main", role="app")
+        return await github(request)
+
+    site.app.state.github_api = GitHubApi(transport=racing)  # type: ignore[attr-defined]
+    assert "not found" in await _refused(
+        site,
+        CONFIGURE_A,
+        "project_repo_add",
+        {"project": PROJECT_A, "connection": conn, "repo": MONO, "role": "app"},
+    )
+    assert _send(site, "GET", f"/api/projects/{PROJECT_A}/repos").json() == []
+    assert [r["repo"] for r in _send(site, "GET", f"/api/projects/{PROJECT_B}/repos").json()] == [NOTES]
 
 
 ADMIN_ALL = Caller("tok-admin", ("read", "admin"), None)

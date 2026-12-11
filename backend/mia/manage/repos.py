@@ -204,8 +204,12 @@ async def add_repo(
     repo: str,
     role: str,
     paths: Iterable[str] = (),
+    within: Collection[str] | None = None,
 ) -> None:
-    """Bind a repository the connection's token can read, looked up on GitHub for its canonical name."""
+    """Bind a repository the connection's token can read, looked up on GitHub for its canonical name.
+
+    ``within``: a project-restricted caller's projects; the store checks them again when it saves the
+    binding, after the GitHub call (``ProjectStore.bind_repo``)."""
     snapshot = store.snapshot()
     if snapshot.project(project_id) is None:
         raise ProjectNotFoundError(f"project {project_id} does not exist")
@@ -220,6 +224,7 @@ async def add_repo(
         default_branch=found.default_branch,
         role=role,
         paths=wanted,
+        within=within,
     )
 
 

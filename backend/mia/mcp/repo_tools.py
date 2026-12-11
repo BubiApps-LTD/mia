@@ -565,6 +565,7 @@ class RepoToolService:
                 repo=repo,
                 role=role,
                 paths=paths or [],
+                within=caller.projects,  # P17 review r2: checked again as the binding is saved
             )
         except (ProjectModelError, GitHubCallError) as exc:
             raise self._refusal(exc) from None
