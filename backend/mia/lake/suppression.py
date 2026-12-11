@@ -50,7 +50,10 @@ the list lock shared, so the file itself is read, merged and replaced under a sh
 the erasure folder (every change of the list takes it) and two pulls never lose each other's ids. Nothing else
 links two ids (V-07): a TRANSFER event's ``transferred_from``/``transferred_to`` ids and a subscription's
 original purchaser are other people, an equal value in any other column is another record's data, and the
-all-zero advertising id identifies nobody. Rows of a newly linked id that the lake already held before the
+all-zero advertising id identifies nobody. A newly linked id's own links that the lake or an earlier batch
+of the same pull already held are followed as well (``linked_elsewhere``, P17 review round 1: B linked to C
+in an earlier file is found once a later file links the erased A to B, so C joins the list with B). Rows
+of a newly linked id that the lake already held before the
 link arrived (an earlier pull, an earlier batch of the same pull, or a pull running beside it that read the
 list first) are not rewritten by the writer: ``reapply_suppression`` (run after every restore) finds and
 erases them by their hash on the list.
@@ -81,7 +84,7 @@ import hashlib
 import json
 import os
 import re
-from collections.abc import AsyncIterator, Collection, Iterator, Mapping
+from collections.abc import AsyncIterator, Callable, Collection, Iterable, Iterator, Mapping
 from contextlib import asynccontextmanager, contextmanager, nullcontext, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -404,7 +407,7 @@ def usable_id(value: object) -> TypeGuard[str]:
     return isinstance(value, str) and value.strip("0-") != ""
 
 
-def _record_ids(batch: pa.RecordBatch, link: IdentityLink) -> list[set[str]]:
+def _record_ids(batch: pa.RecordBatch | pa.Table, link: IdentityLink) -> list[set[str]]:
     """The usable ids each row of ``batch`` reports together under ``link``."""
     names = set(batch.schema.names)
     groups: list[set[str]] = [set() for _ in range(batch.num_rows)]
@@ -426,17 +429,75 @@ def _record_ids(batch: pa.RecordBatch, link: IdentityLink) -> list[set[str]]:
     return groups
 
 
-def linked_to(batch: pa.RecordBatch, ids: Collection[str], link: IdentityLink) -> set[str]:
-    """The ids ``batch`` reports linked to one of ``ids`` under ``link``, followed from row to row (an alias
-    of an alias, as the erasure's link scan follows them), without ``ids`` themselves."""
+def _close(groups: Collection[set[str]], ids: Collection[str]) -> set[str]:
+    """The ids ``groups`` tie to one of ``ids``, followed from group to group, without ``ids`` themselves."""
     found = set(ids)
-    groups = [g for g in _record_ids(batch, link) if len(g) > 1]
     grown = True
     while grown:
         grown = False
         for group in groups:
             if not group <= found and not group.isdisjoint(found):
                 found |= group
+                grown = True
+    return found - set(ids)
+
+
+def linked_to(batch: pa.RecordBatch, ids: Collection[str], link: IdentityLink) -> set[str]:
+    """The ids ``batch`` reports linked to one of ``ids`` under ``link``, followed from row to row (an alias
+    of an alias, as the erasure's link scan follows them), without ``ids`` themselves."""
+    return _close([g for g in _record_ids(batch, link) if len(g) > 1], ids)
+
+
+def link_columns(link: IdentityLink) -> tuple[str, ...]:
+    """The raw columns ``link`` reads (its id, attribute and ``unless`` columns)."""
+    extra = (link.unless[0],) if link.unless is not None else ()
+    return tuple(dict.fromkeys((*link.columns, *link.attribute_columns, *extra)))
+
+
+def _touching(table: pa.Table | pa.RecordBatch, link: IdentityLink, ids: Collection[str]) -> Any:
+    """The rows of ``table`` that hold one of ``ids`` in a column ``link`` reads (a cheap filter before the
+    rows are read as Python values)."""
+    wanted = pa.array(sorted(ids), pa.string())
+    mask: Any = pa.array([False] * table.num_rows)
+    for column in (*link.columns, *link.attribute_columns):
+        if column not in table.schema.names:
+            continue
+        held: Any = table.column(column)
+        arr: Any = held.combine_chunks() if isinstance(held, pa.ChunkedArray) else held
+        if pa.types.is_list(arr.type) or pa.types.is_large_list(arr.type):
+            parents = pc.list_parent_indices(arr)
+            hit = pc.fill_null(pc.is_in(pc.list_flatten(arr), value_set=wanted), False)
+            flags = [False] * table.num_rows
+            for row in parents.filter(hit).to_pylist():
+                flags[row] = True
+            mask = pc.or_(mask, pa.array(flags))
+        elif pa.types.is_string(arr.type) or pa.types.is_large_string(arr.type):
+            mask = pc.or_(mask, pc.fill_null(pc.is_in(arr.cast(pa.string()), value_set=wanted), False))
+    return mask
+
+
+def linked_elsewhere(
+    tables: Callable[[], Iterable[tuple[IdentityLink, pa.Table | pa.RecordBatch]]], ids: Collection[str]
+) -> set[str]:
+    """The ids the rows of ``tables`` (each with its stream's identity link) report linked to one of ``ids``,
+    followed from row to row and from table to table, without ``ids`` themselves (P17 review round 1: a
+    link the lake, or an earlier batch of the same pull, held before one of ``ids`` was linked to an erased
+    person). ``tables`` is called again for every pass until a pass finds nothing new."""
+    found = set(ids)
+    if not found:
+        return set()
+    grown = True
+    while grown:
+        grown = False
+        for link, table in tables():
+            if table.num_rows == 0:
+                continue
+            rows = table.filter(_touching(table, link, found))
+            if rows.num_rows == 0:
+                continue
+            more = _close([g for g in _record_ids(rows, link) if len(g) > 1], found)
+            if more:
+                found |= more
                 grown = True
     return found - set(ids)
 
@@ -662,15 +723,30 @@ def drop_suppressed(batch: pa.RecordBatch, hashes: Collection[str]) -> pa.Record
 
 
 def drop_linked(
-    batch: pa.RecordBatch, hashes: Collection[str], link: IdentityLink | None
+    batch: pa.RecordBatch,
+    hashes: Collection[str],
+    link: IdentityLink | None,
+    elsewhere: Callable[[set[str]], set[str]] | None = None,
 ) -> tuple[pa.RecordBatch, frozenset[str]]:
     """``batch`` without the rows that carry a suppressed id or an id its rows report linked to one under
     ``link`` (the stream's ``IDENTITY_LINKS`` entry), and those linked ids that are not on the list yet: the
-    caller adds them (``extend_suppression``), so a later pull drops them too (module docstring)."""
+    caller adds them (``extend_suppression``), so a later pull drops them too (module docstring).
+
+    ``elsewhere`` returns the ids that rows outside ``batch`` (the lake, earlier batches of the pull) report
+    linked to newly linked ids; they are linked too, and the batch's rows are followed from them again."""
     if not hashes or batch.num_rows == 0:
         return batch, frozenset()
     ids = hashed_values(batch, hashes)
-    linked = frozenset(linked_to(batch, ids, link)) if ids and link is not None else frozenset()
+    found: set[str] = set()
+    if ids and link is not None:
+        groups = [g for g in _record_ids(batch, link) if len(g) > 1]
+        new = _close(groups, ids)
+        while new:
+            found |= new
+            if elsewhere is not None:
+                found |= elsewhere(new) - ids
+            new = _close(groups, ids | found)
+    linked = frozenset(found)
     rows = matching_rows(batch, ids | linked)
     if not rows:
         return batch, linked
@@ -706,6 +782,8 @@ __all__ = [
     "hashed_values",
     "id_hash",
     "id_value_field",
+    "link_columns",
+    "linked_elsewhere",
     "linked_to",
     "load_suppression",
     "matching_rows",

@@ -757,6 +757,66 @@ def test_an_id_attribute_is_followed_and_any_other_attribute_is_not(tmp_path: Pa
     assert load_suppression(tmp_path) == {id_hash("u-1"), id_hash("idfv-9")}
 
 
+def test_a_link_the_lake_already_held_is_followed_when_a_later_pull_links_its_id(tmp_path: Path) -> None:
+    # P17 review round 1 (P17F-r0-1): after u-1 was erased, export file 1 links alias-b to alias-c (stored:
+    # neither is on the list), file 2 links u-1 to alias-b (alias-b goes on the list) and file 3 carries a
+    # transaction of alias-c alone. The source has reported the whole chain u-1 -> alias-b -> alias-c, so
+    # alias-c is the erased person's id too and file 3's transaction is never ingested. An AppsFlyer install
+    # the lake held for alias-c brings its IDFV along (link.user_identity, another stream).
+    from mia.connectors.appsflyer.reports import RAW_SCHEMA
+    from mia.connectors.revenuecat.export import TRANSACTIONS_SCHEMA
+
+    lake = tmp_path / "lake"
+    clock = Clock(datetime(2026, 2, 1, tzinfo=UTC))
+    add_suppression(tmp_path, {id_hash("u-1")})
+    af = {"app_id": "id1500000001", "report": "installs_report", "install_time": _T0, "event_time": _T0}
+    _raw_write(
+        lake, clock, "appsflyer", "installs", RAW_SCHEMA,
+        {**af, "appsflyer_id": "af-c", "customer_user_id": "alias-c", "idfv": "idfv-c"},
+        {**af, "appsflyer_id": "af-other", "customer_user_id": "u-2"},
+    )  # fmt: skip
+    tx = "revenuecat", "transactions", TRANSACTIONS_SCHEMA
+    _raw_write(lake, clock, *tx, {"store_transaction_id": "tx-1", "rc_original_app_user_id": "alias-b",
+                                  "rc_last_seen_app_user_id_alias": "alias-c"})  # fmt: skip
+    _raw_write(lake, clock, *tx, {"store_transaction_id": "tx-2", "rc_original_app_user_id": "u-1",
+                                  "rc_last_seen_app_user_id_alias": "alias-b"})  # fmt: skip
+    assert load_suppression(tmp_path) == {id_hash(i) for i in ("u-1", "alias-b", "alias-c", "af-c", "idfv-c")}
+    _raw_write(lake, clock, *tx, {"store_transaction_id": "tx-3", "rc_original_app_user_id": "alias-c",
+                                  "rc_last_seen_app_user_id_alias": "alias-c"},
+               {"store_transaction_id": "tx-4", "rc_original_app_user_id": "u-2",
+                "rc_last_seen_app_user_id_alias": "u-2"})  # fmt: skip
+    assert "tx-3" not in _kept(lake, "store_transaction_id")
+    assert "tx-4" in _kept(lake, "store_transaction_id")
+    _raw_write(
+        lake, clock, "appsflyer", "installs", RAW_SCHEMA, {**af, "appsflyer_id": "af-x", "idfv": "idfv-c"}
+    )
+    assert "af-x" not in _kept(lake, "appsflyer_id")
+
+
+def test_a_link_an_earlier_batch_of_the_same_pull_reported_is_followed(tmp_path: Path) -> None:
+    # the same chain inside one pull: batch 1 links alias-b to alias-c, batch 2 links u-1 to alias-b, batch
+    # 3 carries alias-c alone
+    from mia.connectors.revenuecat.export import TRANSACTIONS_SCHEMA
+
+    lake = tmp_path / "lake"
+    clock = Clock(datetime(2026, 2, 1, tzinfo=UTC))
+    add_suppression(tmp_path, {id_hash("u-1")})
+    rows = (
+        {"store_transaction_id": "tx-1", "rc_original_app_user_id": "alias-b",
+         "rc_last_seen_app_user_id_alias": "alias-c"},
+        {"store_transaction_id": "tx-2", "rc_original_app_user_id": "u-1",
+         "rc_last_seen_app_user_id_alias": "alias-b"},
+        {"store_transaction_id": "tx-3", "rc_original_app_user_id": "alias-c",
+         "rc_last_seen_app_user_id_alias": "alias-c"},
+    )  # fmt: skip
+    meta = PullMeta(source="revenuecat", stream="transactions", account_id="acc-1")
+    LakeWriter(lake, clock=clock).write_pull(
+        meta, TRANSACTIONS_SCHEMA, [_raw_batch(TRANSACTIONS_SCHEMA, r) for r in rows]
+    )
+    assert "tx-3" not in _kept(lake, "store_transaction_id")
+    assert load_suppression(tmp_path) == {id_hash(i) for i in ("u-1", "alias-b", "alias-c")}
+
+
 def test_every_identity_link_column_is_a_raw_column_of_its_stream() -> None:
     # the writer's link table follows link.user_alias and link.user_identity; a renamed raw column would
     # silently stop the expansion

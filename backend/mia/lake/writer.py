@@ -54,7 +54,7 @@ import os
 import re
 import threading
 import uuid
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -79,9 +79,12 @@ from mia.lake.manifest import (
 )
 from mia.lake.suppression import (
     IDENTITY_LINKS,
+    IdentityLink,
     drop_linked,
     extend_suppression,
     id_hash,
+    link_columns,
+    linked_elsewhere,
     load_suppression,
     pull_lock,
 )
@@ -276,14 +279,23 @@ class LakeWriter:
             committed: list[Path] = []
             rows = 0
             days: list[date] = []  # the oldest and newest source_date delivered (P14.15)
+            earlier: list[tuple[IdentityLink, pa.RecordBatch]] = []  # this pull's links (P17 review round 1)
+
+            def elsewhere(ids: set[str]) -> set[str]:
+                return self._linked_elsewhere(ids, earlier)
+
             try:
                 for b in batches:
                     if not b.schema.equals(schema):
                         raise LakeWriteError("a batch does not match the declared pull schema")
                     digest.update(b.serialize().to_pybytes())
-                    b, linked = drop_linked(b, suppressed, link)
+                    delivered = b
+                    b, linked = drop_linked(b, suppressed, link, elsewhere)
                     if linked:  # P17 review R0-2: an id the source reports as an erased person's own
                         suppressed = extend_suppression(self.lake.parent, {id_hash(i) for i in linked})
+                    if suppressed and link is not None and delivered.num_rows:
+                        columns = [c for c in link_columns(link) if c in schema.names]
+                        earlier.append((link, delivered.select(columns)))
                     rows += b.num_rows
                     if b.num_rows and DATE_COLUMN in b.schema.names:
                         bounds = pc.min_max(b.column(DATE_COLUMN))
@@ -350,6 +362,32 @@ class LakeWriter:
                 raise
 
     # -- internals ------------------------------------------------------------------------------------------
+
+    def _linked_elsewhere(
+        self, ids: set[str], earlier: list[tuple[IdentityLink, pa.RecordBatch]]
+    ) -> set[str]:
+        """The ids that the live lake files of every linked stream and ``earlier`` (this pull's batches so
+        far) report linked to ``ids`` (P17 review round 1, ``mia.lake.suppression.linked_elsewhere``)."""
+        lake = self.lake
+
+        def stored() -> Iterator[tuple[IdentityLink, pa.Table | pa.RecordBatch]]:
+            yield from earlier
+            for f in self.index().live_files():
+                parts = Path(f.path).parts
+                if len(parts) < 2 or not (parts[0].startswith("source=") and parts[1].startswith("stream=")):
+                    continue
+                source, stream = parts[0].removeprefix("source="), parts[1].removeprefix("stream=")
+                link = IDENTITY_LINKS.get((source, stream))
+                if link is None:
+                    continue
+                path = f.absolute(lake)
+                try:
+                    names = set(pq.read_schema(path).names)
+                    yield link, pq.read_table(path, columns=[c for c in link_columns(link) if c in names])
+                except FileNotFoundError:  # retention removed it after the index was read: no rows left
+                    continue
+
+        return linked_elsewhere(stored, ids)
 
     @staticmethod
     def _partition(source: str, stream: str, account_id: str) -> Path:
