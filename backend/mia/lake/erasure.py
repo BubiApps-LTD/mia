@@ -14,6 +14,8 @@
 2. **Suppression list.** The ids go, as salted hashes, into ``<data dir>/erasure/suppression.json``
    (``mia.lake.suppression``) before the lake changes: the lake writer drops a re-pulled row that carries
    one, and ``reapply_suppression`` erases them again after a restore of an older backup.
+   Steps 1 and 2 run under ``erasure_lock``: they wait for every running pull, so the link scan sees its
+   rows, and no pull starts until the ids are on the list (P17 review r2).
 3. **Lake.** Every live file with a row that holds one of the ids (at any depth, exactly or as a JSON
    string) is rewritten without those rows as a new file listed by an erasure record
    (``_retention/erasure=…json``, ``mia.lake.manifest.ErasureRecord``), committed before the old files are
@@ -60,6 +62,7 @@ from mia.lake.barrier import offline, publishing
 from mia.lake.manifest import RETENTION_DIR, ErasureRecord, LakeFile, LakeIndex, Rewrite
 from mia.lake.suppression import (
     add_suppression,
+    erasure_lock,
     hashed_values,
     id_hash,
     load_suppression,
@@ -503,9 +506,16 @@ def _erase(
     from mia.datadir import WAREHOUSE_FILE
 
     lake = data_dir / "lake"
-    _rebuild(data_dir, engine)  # fresh identity links; refuses while the writer holds mia.duckdb (T-01)
-    ids = linked_ids(data_dir / WAREHOUSE_FILE, seeds)
-    hashes = add_suppression(data_dir, {id_hash(i) for i in ids}) if ids else load_suppression(data_dir)
+    # P17 review r2: no pull runs from the link scan until the ids are on the list, so the scan sees every
+    # running pull's rows (an alias it is the first to report) and every later pull drops the ids
+    with erasure_lock(data_dir):
+        _rebuild(data_dir, engine)  # fresh identity links; refuses while the writer holds mia.duckdb (T-01)
+        ids = linked_ids(data_dir / WAREHOUSE_FILE, seeds)
+        hashes = (
+            add_suppression(data_dir, {id_hash(i) for i in ids}, held=True)
+            if ids
+            else load_suppression(data_dir)
+        )
     erased = erase_lake(lake, ids, setting=setting, always_record=always_record, clock=clock, new_id=new_id)
     LakeWriter(lake).sweep()
     _republish(data_dir, engine, _rebuild(data_dir, engine))

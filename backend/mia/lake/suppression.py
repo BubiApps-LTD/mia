@@ -38,12 +38,14 @@ integer leaf without one (a timestamp, a count, an id's metadata such as ``set_t
 
 The provenance columns are not personal and are never matched.
 
-**A pull beside an erasure** (P17 review r1). ``person_purge`` erases inside the running service, so a pull
-may have read the list before the person was added and commit after the erasure's scan of the lake. A
-pull therefore reads the list again when it commits and drops the newly suppressed rows then; it holds
-``list_lock`` shared from that second read until its manifest is committed, and ``add_suppression`` holds
-it exclusive. Either the pull commits before the person is added (the erasure's scan, which follows,
-erases its rows) or its second read sees the person.
+**A pull beside an erasure** (P17 review r1, r2). ``person_purge`` erases inside the running service while
+pulls run. A pull holds ``list_lock`` shared from its read of the list until its manifest is committed
+(``pull_lock``); the erasure holds it exclusive from its identity step (the warehouse rebuild and the link
+scan) until the new ids are on the list (``erasure_lock``). So the erasure waits for every running pull,
+its link scan sees each one's rows (an alias a running pull is the first to report is found and erased
+too), and every pull that starts later drops the erased ids. A gate taken before the list lock (``flock``
+on the lake's manifest folder) keeps new pulls out while an erasure waits, so a stream of overlapping pulls
+cannot hold it off.
 """
 
 import fcntl
@@ -52,7 +54,7 @@ import json
 import os
 import re
 from collections.abc import Collection, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Final
@@ -63,6 +65,7 @@ import pyarrow.compute as pc
 ERASURE_DIR: Final = "erasure"
 SUPPRESSION_FILE: Final = "suppression.json"
 _SALT: Final = b"mia-erasure-v1\x00"
+_GATE_DIR: Final = "_manifest"  # mia.lake.manifest.MANIFEST_DIR: a folder every lake has
 _NOT_PERSONAL: Final = frozenset(
     {"source", "stream", "account_id", "pulled_at", "pull_id", "source_revision"}
 )
@@ -125,11 +128,9 @@ def load_suppression(data_dir: Path) -> frozenset[str]:
 
 @contextmanager
 def list_lock(data_dir: Path, *, exclusive: bool = False) -> Iterator[None]:
-    """An advisory ``flock`` on the lake folder (no lock file): a pull's commit holds it shared, a change of
+    """An advisory ``flock`` on the lake folder (no lock file): a running pull holds it shared, a change of
     the list exclusive (module docstring). It holds across processes and threads (one descriptor each)."""
-    lake = data_dir / "lake"
-    lake.mkdir(mode=0o700, parents=True, exist_ok=True)
-    fd = os.open(lake, os.O_RDONLY | os.O_DIRECTORY)
+    fd = _open_dir(data_dir / "lake")
     try:
         fcntl.flock(fd, fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH)
         yield
@@ -137,9 +138,52 @@ def list_lock(data_dir: Path, *, exclusive: bool = False) -> Iterator[None]:
         os.close(fd)  # closing the descriptor releases the lock
 
 
-def add_suppression(data_dir: Path, hashes: Collection[str]) -> frozenset[str]:
-    """Add ``hashes`` to the list (tmp → fsync → rename); returns the whole list."""
-    with list_lock(data_dir, exclusive=True):  # no pull is between its second read and its commit
+def _open_dir(path: Path) -> int:
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+
+
+def _gate(data_dir: Path) -> int:
+    """The gate's descriptor, locked exclusive (module docstring): a pull passes it, an erasure holds it."""
+    fd = _open_dir(data_dir / "lake" / _GATE_DIR)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+@contextmanager
+def pull_lock(data_dir: Path) -> Iterator[None]:
+    """Held by a pull from its read of the list until its manifest is committed (module docstring)."""
+    gate = _gate(data_dir)  # waits while an erasure waits or runs
+    try:
+        with list_lock(data_dir):
+            os.close(gate)
+            gate = -1
+            yield
+    finally:
+        if gate >= 0:
+            os.close(gate)
+
+
+@contextmanager
+def erasure_lock(data_dir: Path) -> Iterator[None]:
+    """Held by an erasure from its identity step until its ids are on the list (``add_suppression`` with
+    ``held=True``): no pull runs meanwhile (module docstring)."""
+    gate = _gate(data_dir)
+    try:
+        with list_lock(data_dir, exclusive=True):
+            yield
+    finally:
+        os.close(gate)
+
+
+def add_suppression(data_dir: Path, hashes: Collection[str], *, held: bool = False) -> frozenset[str]:
+    """Add ``hashes`` to the list (tmp → fsync → rename); returns the whole list. ``held``: the caller holds
+    ``erasure_lock`` already."""
+    with nullcontext() if held else list_lock(data_dir, exclusive=True):  # no pull is running
         merged = load_suppression(data_dir) | frozenset(hashes)
         folder = data_dir / ERASURE_DIR
         folder.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -398,6 +442,7 @@ __all__ = [
     "SUPPRESSION_FILE",
     "add_suppression",
     "drop_suppressed",
+    "erasure_lock",
     "field_name",
     "hashed_values",
     "id_hash",
@@ -406,6 +451,7 @@ __all__ = [
     "matching_rows",
     "personal_id_field",
     "personal_leaves",
+    "pull_lock",
     "row_values",
     "string_leaves",
     "suppression_path",

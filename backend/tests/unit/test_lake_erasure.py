@@ -10,6 +10,7 @@ scrubbed by whole ids, files a compaction replaced go too, and the command line 
 
 import io
 import json
+import threading
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -23,7 +24,7 @@ from mia.cli import main
 from mia.lake import LakeIndex, LakeWriter, PullMeta
 from mia.lake.compaction import Compactor, apply_retention
 from mia.lake.erasure import SCRUBBED, erase_lake, linked_ids, make_store, scrub_text
-from mia.lake.suppression import add_suppression, id_hash, load_suppression, matching_rows
+from mia.lake.suppression import add_suppression, erasure_lock, id_hash, load_suppression, matching_rows
 from tests.gates.test_erasure import ALICE, ALICE_DEVICE_ONLY, BOB
 
 
@@ -552,18 +553,65 @@ def test_integer_ids_in_the_ga4_export_match_and_integer_metadata_does_not() -> 
     assert hashed_values(ids, {id_hash("42"), id_hash("9")}) == {"42", "9"}
 
 
+def _erase_beside(lake: Path, clock: Clock, wait: threading.Event) -> threading.Thread:
+    """``person_purge`` in another thread: under the erasure lock it reads the identity links the lake
+    holds (here: the aliases a row of u-1 reports), adds the ids to the list and then erases the lake."""
+
+    def run() -> None:
+        with erasure_lock(lake.parent):
+            wait.set()
+            rows = _values(lake)
+            ids = {"u-1"} | {a for r in rows if r["user_id"] == "u-1" for a in r["aliases"]}
+            add_suppression(lake.parent, {id_hash(i) for i in ids}, held=True)
+        erase_lake(lake, ids, setting="test", always_record=True, clock=clock)
+
+    return threading.Thread(target=run, daemon=True)
+
+
 def test_a_pull_running_during_an_erasure_never_brings_the_person_back(tmp_path: Path) -> None:
     # P17 review r1: the pull read the suppression list before the erasure added the person, and its scan of
-    # the lake ran before the pull committed; the pull must check the list again when it commits
+    # the lake ran before the pull committed. P17 review r2: the erasure waits for the running pull, so its
+    # scan sees the pull's rows and the list the pull reads is the erasure's.
     lake = tmp_path / "lake"
     clock = Clock(datetime(2026, 2, 1, tzinfo=UTC))
+    entered = threading.Event()
+    eraser = _erase_beside(lake, clock, entered)
 
     def delivery() -> Any:
         yield _rows(("u-1", [], None, "erased"), ("u-2", [], None, "kept"))
-        add_suppression(tmp_path, {id_hash("u-1")})  # person_purge confirmed while the pull runs
-        erase_lake(lake, {"u-1"}, setting="test", always_record=True, clock=clock)
+        eraser.start()  # person_purge confirmed while the pull runs
+        assert not entered.wait(0.5), "the erasure scanned the lake while a pull was still running"
 
     meta = PullMeta(source="demo", stream="events", account_id="acc")
-    record = LakeWriter(lake, clock=clock).write_pull(meta, SCHEMA, delivery())
+    LakeWriter(lake, clock=clock).write_pull(meta, SCHEMA, delivery())
+    eraser.join(30)
+    assert not eraser.is_alive()
     assert [r["payload"] for r in _values(lake)] == ["kept"]
-    assert record.rows == 1
+
+
+def test_an_alias_first_reported_by_a_running_pull_is_erased_too(tmp_path: Path) -> None:
+    # P17 review r2: the running pull is the first to report that alias-1 is u-1's alias, and it delivers an
+    # event that carries alias-1 alone. The erasure's identity step must see that link: dropping only the
+    # rows of u-1 would keep the alias's event and lose the link that finds it.
+    lake = tmp_path / "lake"
+    clock = Clock(datetime(2026, 2, 1, tzinfo=UTC))
+    entered = threading.Event()
+    eraser = _erase_beside(lake, clock, entered)
+
+    def delivery() -> Any:
+        yield _rows(("u-1", ["alias-1"], None, "link"), ("alias-1", [], None, "alias event"))
+        eraser.start()
+        entered.wait(0.5)
+        yield _rows(("u-2", [], None, "kept"))
+
+    meta = PullMeta(source="demo", stream="events", account_id="acc")
+    LakeWriter(lake, clock=clock).write_pull(meta, SCHEMA, delivery())
+    eraser.join(30)
+    assert not eraser.is_alive()
+    assert [r["payload"] for r in _values(lake)] == ["kept"]
+    assert load_suppression(tmp_path) == {id_hash("u-1"), id_hash("alias-1")}
+    # a re-pull of the same window does not bring the alias's event back
+    LakeWriter(lake, clock=clock).write_pull(
+        meta, SCHEMA, [_rows(("alias-1", [], None, "alias event"), ("u-2", [], None, "kept"))]
+    )
+    assert sorted(r["payload"] for r in _values(lake)) == ["kept", "kept"]

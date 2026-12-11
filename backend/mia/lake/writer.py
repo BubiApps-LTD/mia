@@ -74,7 +74,7 @@ from mia.lake.manifest import (
     RetentionRecord,
     Status,
 )
-from mia.lake.suppression import drop_suppressed, list_lock, load_suppression
+from mia.lake.suppression import drop_suppressed, load_suppression, pull_lock
 
 PROVENANCE: Final = ("source", "stream", "account_id", "pulled_at", "pull_id")
 REVISION_COLUMN: Final = "source_revision"
@@ -256,35 +256,34 @@ class LakeWriter:
         name = f"pull={pulled_at.strftime(_STAMP)}-{pull_id}"
         out_schema = self._output_schema(schema)
 
-        digest = hashlib.sha256(schema.serialize().to_pybytes())
-        suppressed = load_suppression(self.lake.parent)  # the data folder holds the lake and the list
-        parts: dict[str, _Part] = {}
-        committed: list[Path] = []
-        rows = 0
-        days: list[date] = []  # the oldest and newest source_date delivered (P14.15)
-        try:
-            for b in batches:
-                if not b.schema.equals(schema):
-                    raise LakeWriteError("a batch does not match the declared pull schema")
-                digest.update(b.serialize().to_pybytes())
-                b = drop_suppressed(b, suppressed)
-                rows += b.num_rows
-                if b.num_rows and DATE_COLUMN in b.schema.names:
-                    bounds = pc.min_max(b.column(DATE_COLUMN))
-                    days += [d for d in (bounds["min"].as_py(), bounds["max"].as_py()) if d is not None]
-                for month, sub in self._by_month(b, pulled_at):
-                    part = parts.get(month) or self._open_part(parts, partition, month, name, out_schema)
-                    part.writer.write_batch(self._with_provenance(sub, meta, pulled_at, pull_id, out_schema))
-                    part.rows += sub.num_rows
-            for part in parts.values():
-                part.writer.close()
-            content_hash = digest.hexdigest()
-            # P17 review r1: an erasure may have added a person since the list was read above
-            with list_lock(self.lake.parent):  # held until the manifest is committed (mia.lake.suppression)
-                latest = load_suppression(self.lake.parent)
-                if latest - suppressed:
-                    rows, days = self._drop_late(parts, latest)
-
+        # P17 review r1, r2: held from the read of the erasure list until the manifest is committed, so an
+        # erasure waits for this pull and its link scan sees the rows (mia.lake.suppression)
+        with pull_lock(self.lake.parent):
+            digest = hashlib.sha256(schema.serialize().to_pybytes())
+            suppressed = load_suppression(self.lake.parent)  # the data folder holds the lake and the list
+            parts: dict[str, _Part] = {}
+            committed: list[Path] = []
+            rows = 0
+            days: list[date] = []  # the oldest and newest source_date delivered (P14.15)
+            try:
+                for b in batches:
+                    if not b.schema.equals(schema):
+                        raise LakeWriteError("a batch does not match the declared pull schema")
+                    digest.update(b.serialize().to_pybytes())
+                    b = drop_suppressed(b, suppressed)
+                    rows += b.num_rows
+                    if b.num_rows and DATE_COLUMN in b.schema.names:
+                        bounds = pc.min_max(b.column(DATE_COLUMN))
+                        days += [d for d in (bounds["min"].as_py(), bounds["max"].as_py()) if d is not None]
+                    for month, sub in self._by_month(b, pulled_at):
+                        part = parts.get(month) or self._open_part(parts, partition, month, name, out_schema)
+                        part.writer.write_batch(
+                            self._with_provenance(sub, meta, pulled_at, pull_id, out_schema)
+                        )
+                        part.rows += sub.num_rows
+                for part in parts.values():
+                    part.writer.close()
+                content_hash = digest.hexdigest()
                 baseline = self._baseline(meta, content_hash) if meta.complete else None
                 if baseline is not None:
                     self._discard(parts)
@@ -331,11 +330,11 @@ class LakeWriter:
                 )
                 self._commit_manifest(partition, name, record)
                 return record
-        except BaseException:
-            self._discard(parts)
-            for path in committed:  # renamed but never listed: not part of the lake
-                path.unlink(missing_ok=True)
-            raise
+            except BaseException:
+                self._discard(parts)
+                for path in committed:  # renamed but never listed: not part of the lake
+                    path.unlink(missing_ok=True)
+                raise
 
     # -- internals ------------------------------------------------------------------------------------------
 
@@ -403,29 +402,6 @@ class LakeWriter:
         part = _Part(month, tmp, final, pq.ParquetWriter(tmp, schema, compression=COMPRESSION))
         parts[month] = part
         return part
-
-    @staticmethod
-    def _drop_late(parts: dict[str, _Part], hashes: frozenset[str]) -> tuple[int, list[date]]:
-        """Drop from the written parts the rows of people suppressed while the pull ran; the rows and the
-        oldest and newest ``source_date`` that remain."""
-        days: list[date] = []
-        for month in list(parts):
-            part = parts[month]
-            table = pq.read_table(part.tmp)
-            kept = pa.Table.from_batches(
-                [drop_suppressed(b, hashes) for b in table.to_batches()], schema=table.schema
-            )
-            if not kept.num_rows:
-                part.tmp.unlink(missing_ok=True)
-                del parts[month]
-                continue
-            if kept.num_rows < table.num_rows:
-                pq.write_table(kept, part.tmp, compression=COMPRESSION)
-            part.rows = kept.num_rows
-            if DATE_COLUMN in kept.schema.names:
-                bounds = pc.min_max(kept.column(DATE_COLUMN))
-                days += [d for d in (bounds["min"].as_py(), bounds["max"].as_py()) if d is not None]
-        return sum(p.rows for p in parts.values()), days
 
     @staticmethod
     def _discard(parts: dict[str, _Part]) -> None:
