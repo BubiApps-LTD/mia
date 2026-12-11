@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""Installation operations shared by the CLI and MCP (P17.28): the doctor report and backups.
+"""Installation operations shared by the CLI and MCP (P17.28, P17.29): doctor, backups, rebuild, compaction.
 
 - ``doctor_report`` is the body of ``mia doctor --json`` (``mia.doctor.run_doctor``), already redacted (S-01).
 - ``BackupJobs`` runs ``mia backup`` without ``--out`` (``mia.backup.create_backup`` then ``prune_local`` to
@@ -10,38 +10,64 @@
   current generation, a request queues nothing. A failed job may be asked again.
 - ``backup_list`` is the Settings page's backup part (``mia.manage.settings.backup_settings``) plus the
   current generation and the newest job, so its progress is visible.
+- ``compact_lake`` is the body of ``mia compact [--versions]``: ``Compactor.compact`` then the release of the
+  files it replaced that no reader names (``version_rules`` gives ``--versions`` the declared replacement
+  rules). ``MaintenanceJobs`` runs ``mia rebuild-warehouse`` (through the writer's one publish path,
+  ``Publisher.publish``: the same ``rebuild_warehouse`` and ``publish_warehouse``) and ``mia compact`` as jobs
+  of the service process under the warehouse refresh lock (T-01, P11.30). A request while a job of that kind
+  is queued or running, or after one is done while the lake holds no new record (pull, compaction, retention
+  or erasure; for a rebuild also while the published generation is the one it built and nothing is
+  unpublished), queues nothing (T-04).
+- ``compact_versions_operation`` is the confirmed operation ``lake_compact_versions`` (P16.22): dropping
+  never-visible versions loses them for good (U-04), so it runs only from MIA's confirm page.
 """
 
 import json
 import tarfile
 import threading
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
+from contextlib import AbstractContextManager, nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Final, Literal
+from typing import Any, Final, Literal
 
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import Engine
 
 from mia.backup import MANIFEST_NAME, BackupError, create_backup, local_backups, prune_local
+from mia.connectors.registry import CONNECTORS, ConnectorFactory
+from mia.demo.generator import VERSION_RULES
 from mia.doctor import run_doctor
 from mia.lake.barrier import BarrierTimeoutError
+from mia.lake.compaction import Compactor, StreamId, VersionRule, release_replaced, rule_from_spec
+from mia.lake.manifest import MANIFEST_DIR, RETENTION_DIR
+from mia.manage.confirm import ConfirmedOperation, ConfirmRun
 from mia.manage.settings import BackupSettings, backup_settings
 from mia.state.generations import GenerationStore
 from mia.state.settings import backup_keep
 from mia.vault import REDACTOR
+from mia.warehouse.publisher import newest_lake_pull, read_dirty
+from mia.warehouse.raw import lake_files_in_use
 
 __all__ = [
+    "COMPACT_VERSIONS",
     "BackupJob",
     "BackupJobs",
     "BackupRequest",
     "BackupsState",
+    "CompactionSummary",
     "DoctorCheck",
     "DoctorReport",
+    "MaintenanceJob",
+    "MaintenanceJobs",
+    "MaintenanceRequest",
     "backup_generation",
     "backup_list",
+    "compact_lake",
+    "compact_versions_operation",
     "current_generation",
     "doctor_report",
+    "version_rules",
 ]
 
 JobStatus = Literal["queued", "running", "done", "failed"]
@@ -235,4 +261,274 @@ def backup_list(engine: Engine, folder: Path, jobs: BackupJobs) -> BackupsState:
         generation=current_generation(engine),
         backups=backup_settings(engine, folder),
         job=jobs.job,
+    )
+
+
+# --- warehouse rebuild and lake compaction (P17.29) ---------------------------------------------------------
+
+COMPACT_VERSIONS: Final = "lake_compact_versions"
+"""The confirmed operation (``mia.manage.confirm``) of ``lake_compact(drop_invisible_versions=true)``."""
+CONFIRM_ACTOR: Final = "confirm page"
+"""``requested_by`` of the compaction the human confirmed on MIA's page."""
+MaintenanceKind = Literal["warehouse_rebuild", "lake_compact"]
+
+
+def version_rules(connectors: Sequence[ConnectorFactory] = CONNECTORS) -> dict[StreamId, VersionRule]:
+    """The declared replacement rule of every known stream: the demo streams and the registered connectors."""
+    rules: dict[StreamId, VersionRule] = dict(VERSION_RULES)
+    for factory in connectors:
+        connector = factory()
+        spec = getattr(connector, "spec", None)
+        for stream in getattr(spec, "streams", ()):
+            rules[(connector.id, stream.name)] = rule_from_spec(stream.replacement)
+    return rules
+
+
+class CompactionSummary(_Body):
+    """What ``mia compact`` prints."""
+
+    months_compacted: int
+    months_open: int
+    """Month partitions left alone: their window has not closed (and they are under the file threshold)."""
+    files_before: int
+    files_after: int
+    """Live lake files before and after."""
+    replaced_released: int | None
+    """Replaced files deleted because no reader names them; None when a reader could not be checked."""
+    version_rows_dropped: int | None
+    """Never-visible version rows dropped (``--versions``); None when versions were not asked for."""
+    unruled: list[str]
+    """``source/stream`` that ``--versions`` left alone: no declared replacement rule."""
+
+
+def compact_lake(
+    folder: Path,
+    *,
+    versions: bool = False,
+    rules: Mapping[StreamId, VersionRule] | None = None,
+    lock: AbstractContextManager[Any] | None = None,
+) -> CompactionSummary:
+    """``mia compact [--versions]`` of the data folder ``folder``, under ``lock`` (the writer's refresh
+    lock) when given."""
+    with lock if lock is not None else nullcontext():
+        report = Compactor(folder / "lake").compact(
+            versions=versions, rules=(rules if rules is not None else version_rules()) if versions else None
+        )
+        in_use = lake_files_in_use(folder)
+        released = None if in_use is None else len(release_replaced(folder / "lake", in_use))
+    return CompactionSummary(
+        months_compacted=len(report.compacted),
+        months_open=report.open_months,
+        files_before=report.files_before,
+        files_after=report.files_after,
+        replaced_released=released,
+        version_rows_dropped=sum(c.dropped_rows for c in report.compacted) if versions else None,
+        unruled=[f"{s}/{t}" for s, t in report.unruled] if versions else [],
+    )
+
+
+class MaintenanceJob(_Body):
+    kind: MaintenanceKind
+    status: JobStatus
+    requested_by: str | None
+    """``mcp:<token id>``, ``oauth:<client>`` or ``confirm page``."""
+    queued_at: str
+    started_at: str | None = None
+    finished_at: str | None = None
+    lake_records: str | None = None
+    """The lake's committed records when asked for (a compaction: after it ran). A new pull, compaction,
+    retention or erasure record lets the next request run again."""
+    generation: int | None = None
+    """A rebuild: the generation it published. A compaction: the published generation when asked for."""
+    compaction: CompactionSummary | None = None
+    """A compaction's result once done."""
+    error: str | None = None
+    """Redacted (S-01)."""
+
+
+class MaintenanceRequest(_Body):
+    queued: bool
+    generation: int | None
+    job: MaintenanceJob
+    note: str
+
+
+Publish = Callable[[Engine], int]
+
+
+class MaintenanceJobs:
+    """The service's rebuild and compaction jobs: one per kind at a time, run off the event loop."""
+
+    def __init__(self, *, clock: Callable[[], datetime] | None = None) -> None:
+        self._clock = clock or (lambda: datetime.now(UTC))
+        self._lock = threading.Lock()
+        self._jobs: dict[str, MaintenanceJob] = {}
+        self._threads: dict[str, threading.Thread] = {}
+
+    def job(self, kind: MaintenanceKind) -> MaintenanceJob | None:
+        with self._lock:
+            return self._jobs.get(kind)
+
+    def _stamp(self, folder: Path) -> str:
+        """The lake's committed records: pulls, compactions, retention and erasure (a new one changes it)."""
+        lake = folder / "lake"
+        roots = [lake / MANIFEST_DIR, lake / RETENTION_DIR]
+        count = sum(1 for root in roots if root.is_dir() for _ in root.rglob("*.json"))
+        newest = newest_lake_pull(lake)
+        return f"{count} records, newest pull {'none' if newest is None else _iso(newest)}"
+
+    def _current(
+        self, kind: MaintenanceKind, engine: Engine, folder: Path
+    ) -> tuple[MaintenanceJob, str] | None:
+        """The job a request returns instead of queueing a new one, with the reason."""
+        job = self._jobs.get(kind)
+        if job is None:
+            return None
+        if job.status in ("queued", "running"):
+            return job, f"a {kind} job is {job.status} already; nothing was queued"
+        # a done job stands while the lake holds no new record (T-04); a failed one may be asked again
+        if job.status != "done" or job.lake_records != self._stamp(folder):
+            return None
+        if kind == "warehouse_rebuild" and (
+            job.generation != current_generation(engine) or read_dirty(engine) is not None
+        ):
+            return None
+        return job, f"the {kind} job is done and the lake has not changed since; nothing was queued"
+
+    def request_rebuild(
+        self, engine: Engine, folder: Path, requested_by: str, publish: Publish
+    ) -> MaintenanceRequest:
+        """Queue ``mia rebuild-warehouse`` (rebuild and publish) through the writer's publish path."""
+
+        def run() -> dict[str, object]:
+            return {"generation": publish(engine)}
+
+        return self._request("warehouse_rebuild", engine, folder, requested_by, run)
+
+    def request_compact(
+        self, engine: Engine, folder: Path, requested_by: str, lock: AbstractContextManager[Any] | None
+    ) -> MaintenanceRequest:
+        """Queue ``mia compact`` (no version drop) under the writer's refresh lock."""
+
+        def run() -> dict[str, object]:
+            return {"compaction": compact_lake(folder, lock=lock)}
+
+        return self._request("lake_compact", engine, folder, requested_by, run)
+
+    def compact_versions_now(
+        self, engine: Engine, folder: Path, lock: AbstractContextManager[Any] | None
+    ) -> CompactionSummary:
+        """``mia compact --versions`` now, in the calling thread (the confirm page's writer job)."""
+        job = MaintenanceJob(
+            kind="lake_compact",
+            status="running",
+            requested_by=CONFIRM_ACTOR,
+            queued_at=_iso(self._clock()),
+            started_at=_iso(self._clock()),
+            lake_records=self._stamp(folder),
+            generation=current_generation(engine),
+        )
+        with self._lock:
+            running = self._jobs.get("lake_compact")
+            if running is not None and running.status in ("queued", "running"):
+                raise RuntimeError("a lake_compact job is running; confirm again when it has ended")
+            self._jobs["lake_compact"] = job
+        try:
+            summary = compact_lake(folder, versions=True, lock=lock)
+        except Exception as exc:
+            self._update("lake_compact", status="failed", finished_at=_iso(self._clock()), error=_why(exc))
+            raise
+        self._update(
+            "lake_compact",
+            status="done",
+            finished_at=_iso(self._clock()),
+            compaction=summary,
+            lake_records=self._stamp(folder),
+        )
+        return summary
+
+    def _request(
+        self,
+        kind: MaintenanceKind,
+        engine: Engine,
+        folder: Path,
+        requested_by: str,
+        run: Callable[[], dict[str, object]],
+    ) -> MaintenanceRequest:
+        generation = current_generation(engine)
+        with self._lock:
+            found = self._current(kind, engine, folder)
+            if found is not None:
+                job, note = found
+                return MaintenanceRequest(queued=False, generation=generation, job=job, note=note)
+            queued = MaintenanceJob(
+                kind=kind,
+                status="queued",
+                requested_by=requested_by,
+                queued_at=_iso(self._clock()),
+                lake_records=self._stamp(folder),
+                generation=generation if kind == "lake_compact" else None,
+            )
+            self._jobs[kind] = queued
+            thread = threading.Thread(
+                target=self._run, args=(kind, folder, run), name=f"mia-{kind}", daemon=True
+            )
+            self._threads[kind] = thread
+            thread.start()
+        return MaintenanceRequest(
+            queued=True,
+            generation=generation,
+            job=queued,
+            note=f"queued in MIA's writer process; call {kind} again to see its status",
+        )
+
+    def _update(self, kind: str, **fields: object) -> None:
+        with self._lock:
+            job = self._jobs.get(kind)
+            if job is not None:
+                self._jobs[kind] = job.model_copy(update=fields)
+
+    def _run(self, kind: str, folder: Path, run: Callable[[], dict[str, object]]) -> None:
+        self._update(kind, status="running", started_at=_iso(self._clock()))
+        try:
+            result = run()
+        except Exception as exc:  # the job's outcome, recorded for the agent (redacted)
+            self._update(kind, status="failed", finished_at=_iso(self._clock()), error=_why(exc))
+            return
+        if kind == "lake_compact":  # its own compaction records are not a change the next request redoes
+            result = {**result, "lake_records": self._stamp(folder)}
+        self._update(kind, status="done", finished_at=_iso(self._clock()), **result)
+
+    def wait(self, kind: MaintenanceKind, timeout: float | None = None) -> MaintenanceJob | None:
+        """Wait for the job of ``kind`` to end (tests, shutdown)."""
+        with self._lock:
+            thread = self._threads.get(kind)
+        if thread is not None:
+            thread.join(timeout)
+        return self.job(kind)
+
+
+def _why(exc: BaseException) -> str:
+    return REDACTOR.redact(f"{type(exc).__name__}: {exc}")[:500]
+
+
+def compact_versions_operation(
+    jobs: MaintenanceJobs, folder: Path, lock: AbstractContextManager[Any] | None
+) -> ConfirmedOperation:
+    """The confirmed operation of ``lake_compact(drop_invisible_versions=true)``: ``mia compact
+    --versions``."""
+
+    def run(confirmed: ConfirmRun) -> None:
+        if confirmed.payload != {"drop_invisible_versions": True}:
+            raise ValueError("the confirmed request is not a version drop")
+        jobs.compact_versions_now(confirmed.engine, folder, lock)
+
+    return ConfirmedOperation(
+        name=COMPACT_VERSIONS,
+        title=(
+            "Compact the lake and drop, for good, the versions that were never visible at any as_of instant "
+            "(stale out-of-order pulls); visible data and every version that was ever current are kept"
+        ),
+        cli="mia compact --versions",
+        run=run,
     )

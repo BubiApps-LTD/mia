@@ -427,6 +427,10 @@ def setup_markdown(status: SetupStatusResult | None, why_not: str | None = None)
         "`backup_create` queues `mia backup` (a local backup) in MIA's writer process once per generation "
         "and `backups_list` shows the backup files and the job's progress. A restore is a shell step "
         "(`mia restore`, service stopped).",
+        "- `warehouse_rebuild` and `lake_compact` (scope `admin`, all-projects token) run "
+        "`mia rebuild-warehouse` and `mia compact` in MIA's writer process; call again to see the job. "
+        "`lake_compact(drop_invisible_versions=true)` drops old versions for good, so only the human "
+        "confirms it on MIA's page.",
         "- `sync_request(connection=...)` queues every stream that is on, like the panel's Sync now; "
         "`stream_history_retry` queues a stream's failed history parts again (scope `sync`).",
         "- `connection_writes_disable` (scope `configure`) deletes an ad connection's write key; "

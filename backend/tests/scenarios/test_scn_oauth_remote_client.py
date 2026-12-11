@@ -120,6 +120,8 @@ NO_SCOPE: dict[str, str] = {
     "actions_undo_propose": NO_PROPOSE,  # P17.26
     "action_verify_manual": NO_PROPOSE,  # P17.26
     "backup_create": "no admin scope",  # P17.28
+    "warehouse_rebuild": "no admin scope",  # P17.29
+    "lake_compact": "no admin scope",  # P17.29
 }
 # A well-formed call per tool that is not read-only; the set is checked against tools/list, so a new write
 # tool fails this scenario until it is covered here.
@@ -199,6 +201,8 @@ WRITE_CALLS: dict[str, dict[str, Any]] = {
     "actions_undo_propose": {"project": PUZZLE, "action_id": "act_does_not_exist"},  # P17.26
     "action_verify_manual": {"project": PUZZLE, "action_id": "act_does_not_exist"},  # P17.26
     "backup_create": {},  # P17.28
+    "warehouse_rebuild": {},  # P17.29
+    "lake_compact": {},  # P17.29
 }
 
 

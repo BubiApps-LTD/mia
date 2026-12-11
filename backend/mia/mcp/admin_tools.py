@@ -51,19 +51,35 @@ bundle: ``tokens_list``, ``token_revoke`` and ``mcp_bundle_get`` (P17.20), and i
   the writer (T-01, U-06), at a generation boundary; a second call in the same generation queues nothing.
   ``backups_list`` is the Settings page's backups part with the current generation and the newest job. Check
   details, the backup folder, file names and job errors are file text: untrusted (S-08), served escaped.
+- **warehouse_rebuild()** and **lake_compact(drop_invisible_versions=false)** (P17.29; scope ``admin``,
+  all-projects token): ``mia.manage.ops.MaintenanceJobs``. ``mia rebuild-warehouse`` (through the writer's
+  publish path) and ``mia compact`` run as jobs of this process, the writer (T-01), under the warehouse
+  refresh lock; a call while one runs, or after one is done while the lake has no new record, queues nothing
+  (T-04) and returns that job. ``drop_invisible_versions=true`` loses versions for good (U-04): it runs
+  nothing from the call and asks the human on MIA's confirm page (``need_human_confirm``, P16.22,
+  ``lake_compact_versions``); the retry with ``requestState`` returns the confirm outcome. Job errors are
+  redacted and untrusted (S-08).
 """
 
 import base64
 import hashlib
 from collections.abc import Callable
+from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Annotated, Any, Final, Literal
 
 import anyio
 from mcp.server.auth.middleware.auth_context import get_access_token
-from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
-from mcp.types import BlobResourceContents, CallToolResult, EmbeddedResource, TextContent, ToolAnnotations
+from mcp.types import (
+    BlobResourceContents,
+    CallToolResult,
+    EmbeddedResource,
+    InputRequiredResult,
+    TextContent,
+    ToolAnnotations,
+)
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import Engine
 
@@ -88,7 +104,19 @@ from mia.manage.oauth_clients import (
     revoke_grant,
     set_dcr,
 )
-from mia.manage.ops import BackupJob, BackupJobs, DoctorCheck, backup_list, doctor_report
+from mia.manage.ops import (
+    COMPACT_VERSIONS,
+    BackupJob,
+    BackupJobs,
+    DoctorCheck,
+    MaintenanceJob,
+    MaintenanceJobs,
+    MaintenanceRequest,
+    Publish,
+    backup_list,
+    current_generation,
+    doctor_report,
+)
 from mia.manage.settings import (
     HUMAN_STEP,
     MAX_DEEP_MODE_MONTHS,
@@ -120,6 +148,7 @@ from mia.manage.tokens import (
     token_info,
 )
 from mia.mcp.budget import BYTES_PER_TOKEN, DEFAULT_BUDGET
+from mia.mcp.elicit import ConfirmStatus, need_human_confirm
 from mia.mcp.human_tools import LOOPBACK_ORIGIN, STEP_PAGES
 from mia.mcp.read_tools import READ_ONLY, UntrustedFields
 from mia.mcp.reader import Caller, ReadError
@@ -127,6 +156,7 @@ from mia.mcp.tokens import TokenError, TokenStore
 from mia.mcp.untrusted import escape
 from mia.oauth.registry import MAX_REDIRECT_URIS, NAME_MAX, RegistrationError
 from mia.state.settings import MAX_BACKUP_KEEP, SettingError, oauth_dcr_enabled, public_url
+from mia.vault import Vault
 from mia.vault.master import LoadedMasterKey
 
 __all__ = [
@@ -138,6 +168,7 @@ __all__ = [
     "AuditToolService",
     "BackupCreateResult",
     "BackupsListResult",
+    "LakeCompactResult",
     "LogsGetResult",
     "McpBundleGetResult",
     "McpCallsListResult",
@@ -155,6 +186,7 @@ __all__ = [
     "TokenRevokeResult",
     "TokenToolService",
     "TokensListResult",
+    "WarehouseRebuildResult",
     "register_admin_tools",
     "register_audit_tools",
     "register_oauth_tools",
@@ -175,7 +207,9 @@ TOKEN_TOOLS: Final = (TOKENS_LIST, TOKEN_REVOKE, MCP_BUNDLE_GET)
 SYSTEM_DOCTOR: Final = "system_doctor"
 BACKUP_CREATE: Final = "backup_create"
 BACKUPS_LIST: Final = "backups_list"
-OPS_TOOLS: Final = (SYSTEM_DOCTOR, BACKUP_CREATE, BACKUPS_LIST)
+WAREHOUSE_REBUILD: Final = "warehouse_rebuild"
+LAKE_COMPACT: Final = "lake_compact"
+OPS_TOOLS: Final = (SYSTEM_DOCTOR, BACKUP_CREATE, BACKUPS_LIST, WAREHOUSE_REBUILD, LAKE_COMPACT)
 LOGS_DEFAULT: Final = 50
 LOGS_MAX: Final = 200
 CALLS_DEFAULT: Final = 20
@@ -1163,6 +1197,55 @@ def _safe_job(job: BackupJob) -> BackupJob:
     return job.model_copy(update={"file": _opt(job.file), "error": _opt(job.error)})
 
 
+def _requested_by(caller: Caller) -> str:
+    return f"oauth:{caller.oauth_client}" if caller.oauth_client else f"mcp:{caller.token_id}"
+
+
+REBUILD_PROVENANCE: Final = (
+    "provenance: MIA's writer process: mia rebuild-warehouse (the raw lake rebuilt into mia.duckdb and "
+    "published as a generation), the job's state read now"
+)
+COMPACT_PROVENANCE: Final = (
+    "provenance: MIA's writer process: mia compact over the raw lake (closed months merged into one file "
+    "each, replaced files released), the job's state read now"
+)
+MAINTENANCE_UNTRUSTED: Final = ("job.error", "confirm.reason")
+
+
+class _MaintenanceOut(_Out):
+    queued: bool = Field(description="True when a new job was queued now.")
+    generation: int | None = Field(description="The published generation MCP answers from now.")
+    note: str
+
+
+class WarehouseRebuildResult(_MaintenanceOut):
+    job: MaintenanceJob = Field(description="The queued, running or newest rebuild job.")
+
+
+class LakeCompactResult(_MaintenanceOut):
+    job: MaintenanceJob | None = Field(
+        description="The queued, running or newest compaction job (null: none since the start)."
+    )
+    confirm: ConfirmStatus | None = Field(
+        description="drop_invisible_versions=true retried with requestState: the confirm page's outcome."
+    )
+
+
+def _safe_maintenance(job: MaintenanceJob) -> MaintenanceJob:
+    return job.model_copy(update={"error": _opt(job.error)})
+
+
+def _maintenance_fields(asked: MaintenanceRequest, provenance: str) -> dict[str, Any]:
+    return {
+        "provenance": provenance,
+        "untrusted": UntrustedFields(fields=list(MAINTENANCE_UNTRUSTED[:1])),
+        "queued": asked.queued,
+        "generation": asked.generation,
+        "job": _safe_maintenance(asked.job),
+        "note": asked.note,
+    }
+
+
 class OpsToolService:
     """Scope and all-projects checks around ``mia doctor`` and ``mia backup`` (``mia.manage.ops``)."""
 
@@ -1173,11 +1256,19 @@ class OpsToolService:
         data_dir: Callable[[], Path | None],
         key_path: Callable[[], Path | None],
         jobs: BackupJobs,
+        maintenance: MaintenanceJobs | None = None,
+        publish: Publish | None = None,
+        lock: AbstractContextManager[Any] | None = None,
+        vault: Callable[[], Vault | None] | None = None,
     ) -> None:
         self._engine = engine
         self._data_dir = data_dir
         self._key_path = key_path
         self.jobs = jobs
+        self.maintenance = maintenance if maintenance is not None else MaintenanceJobs()
+        self._publish = publish
+        self._lock = lock
+        self._vault = vault
 
     def _checked(self, caller: Caller, tool: str) -> tuple[Engine, Path]:
         caller.require(ADMIN_SCOPE, tool=tool)
@@ -1208,8 +1299,7 @@ class OpsToolService:
     def create(self, caller: Caller) -> BackupCreateResult:
         """Queue ``mia backup`` (local) in the writer process, once per generation."""
         engine, folder = self._checked(caller, BACKUP_CREATE)
-        by = f"oauth:{caller.oauth_client}" if caller.oauth_client else f"mcp:{caller.token_id}"
-        asked = self.jobs.request(engine, folder, by)
+        asked = self.jobs.request(engine, folder, _requested_by(caller))
         return BackupCreateResult(
             provenance=BACKUPS_PROVENANCE,
             untrusted=UntrustedFields(fields=list(BACKUP_UNTRUSTED)),
@@ -1234,9 +1324,55 @@ class OpsToolService:
             job=None if state.job is None else _safe_job(state.job),
         )
 
+    def rebuild(self, caller: Caller) -> WarehouseRebuildResult:
+        """Queue ``mia rebuild-warehouse`` in the writer process, unless one runs or the lake is unchanged."""
+        engine, folder = self._checked(caller, WAREHOUSE_REBUILD)
+        if self._publish is None:
+            raise ReadError("MIA is starting; try again in a moment")
+        asked = self.maintenance.request_rebuild(engine, folder, _requested_by(caller), self._publish)
+        return WarehouseRebuildResult(**_maintenance_fields(asked, REBUILD_PROVENANCE))
+
+    def compact(
+        self, caller: Caller, drop_invisible_versions: bool, context: Context[Any, Any]
+    ) -> LakeCompactResult | InputRequiredResult:
+        """Queue ``mia compact``; the version drop goes to MIA's confirm page and runs nothing from here."""
+        engine, folder = self._checked(caller, LAKE_COMPACT)
+        if not drop_invisible_versions:
+            asked = self.maintenance.request_compact(engine, folder, _requested_by(caller), self._lock)
+            return LakeCompactResult(**_maintenance_fields(asked, COMPACT_PROVENANCE), confirm=None)
+        vault = self._vault() if self._vault is not None else None
+        if vault is None:
+            raise ReadError("MIA is starting; try again in a moment")
+        asked_human = need_human_confirm(
+            context,
+            COMPACT_VERSIONS,
+            "Compact the lake and drop its never-visible versions for good (mia compact --versions)",
+            {"drop_invisible_versions": True},
+            engine=engine,
+            vault=vault,
+            principal=caller.token_id,
+            base_url=public_url(engine),
+        )
+        if isinstance(asked_human, InputRequiredResult):
+            return asked_human
+        job = self.maintenance.job("lake_compact")
+        return LakeCompactResult(
+            provenance=asked_human.provenance,
+            untrusted=UntrustedFields(fields=list(MAINTENANCE_UNTRUSTED)),
+            queued=False,
+            generation=current_generation(engine),
+            job=None if job is None else _safe_maintenance(job),
+            note=(
+                "the version drop runs only from MIA's confirm page; confirm.outcome says whether it ran, "
+                "job is the newest compaction"
+            ),
+            confirm=asked_human.model_copy(update={"reason": _opt(asked_human.reason)}),
+        )
+
 
 def register_ops_tools(server: MCPServer, service: OpsToolService) -> None:
-    """Register ``system_doctor``, ``backup_create`` and ``backups_list`` on ``server``."""
+    """Register ``system_doctor``, ``backup_create``, ``backups_list``, ``warehouse_rebuild`` and
+    ``lake_compact`` on ``server``."""
 
     async def run(fn: Callable[..., Any]) -> Any:
         token = get_access_token()
@@ -1294,3 +1430,57 @@ def register_ops_tools(server: MCPServer, service: OpsToolService) -> None:
     async def backups_list() -> BackupsListResult:
         result: BackupsListResult = await run(service.list)
         return result
+
+    @server.tool(
+        name=WAREHOUSE_REBUILD,
+        title="Rebuild the warehouse",
+        description=(
+            "Queue 'mia rebuild-warehouse' in MIA's writer process: mia.duckdb is rebuilt from the raw lake "
+            "with the current bindings and published as a new generation (after a restore, corruption or a "
+            "model change). Deterministic: a call while the job runs, or after it is done while the lake "
+            "has not changed, queues nothing and returns the job; call again to see its status. Needs the "
+            "admin scope and an all-projects token."
+        ),
+        annotations=BACKUP_HINTS,
+        structured_output=True,
+    )
+    async def warehouse_rebuild() -> WarehouseRebuildResult:
+        result: WarehouseRebuildResult = await run(service.rebuild)
+        return result
+
+    @server.tool(
+        name=LAKE_COMPACT,
+        title="Compact the lake",
+        description=(
+            "Queue 'mia compact' in MIA's writer process: each closed month of the raw lake (and an open "
+            "month above 64 files) is merged into one file, every version kept; the daily maintenance does "
+            "the same. A call while it runs, or after it is done while the lake has not changed, queues "
+            "nothing and returns the job. drop_invisible_versions=true ('mia compact --versions') also "
+            "drops, for good, versions never visible at any as_of instant: it runs nothing from the call and "
+            "asks the human to confirm on MIA's page; call again with the returned requestState for the "
+            "outcome. Needs the admin scope and an all-projects token."
+        ),
+        annotations=BACKUP_HINTS,
+        structured_output=True,
+    )
+    async def lake_compact(
+        ctx: Context[Any, Any],
+        drop_invisible_versions: Annotated[
+            bool,
+            Field(
+                description=(
+                    "Also drop never-visible versions for good (U-04); only after the human confirms on "
+                    "MIA's page."
+                )
+            ),
+        ] = False,
+    ) -> LakeCompactResult | InputRequiredResult:
+        token = get_access_token()
+        try:
+            caller = Caller.of(token)
+            outcome: LakeCompactResult | InputRequiredResult = await anyio.to_thread.run_sync(
+                lambda: service.compact(caller, drop_invisible_versions, ctx)
+            )
+        except ReadError as exc:
+            raise ToolError(str(exc)) from exc
+        return outcome

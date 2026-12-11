@@ -36,8 +36,9 @@ from mia.connectors.registry import connector_by_id
 from mia.connectors.stale_auth import AuthRecovery, RecheckBackoff, recheck_auth_errors_loop
 from mia.datadir import ensure_layout, service_lock
 from mia.lake.maintenance import close_windows, maintenance_handler
+from mia.manage.confirm import CONFIRMED_OPERATIONS
 from mia.manage.connections import card_connectors
-from mia.manage.ops import BackupJobs
+from mia.manage.ops import COMPACT_VERSIONS, BackupJobs, MaintenanceJobs, compact_versions_operation
 from mia.manage.projects import refresh_after_delete
 from mia.manage.publish import published_of
 from mia.manage.setup import DemoLoader
@@ -234,6 +235,10 @@ def create_app(
     app_ref: dict[str, FastAPI] = {}
     # P11.33: the one warehouse publisher of the writer; every publish goes through it (and the refresh lock)
     publisher = Publisher(lambda engine: refresh_warehouse(folder, engine), folder / "lake")
+    # P17.29: rebuild and compaction jobs of this, the writer, process; the version drop (U-04) runs only from
+    # MIA's confirm page (P16.22)
+    maintenance = MaintenanceJobs()
+    CONFIRMED_OPERATIONS[COMPACT_VERSIONS] = compact_versions_operation(maintenance, folder, REFRESH_LOCK)
     ga4 = Ga4QueryService(
         lambda: app_state.get("engine"),
         reader,
@@ -514,12 +519,17 @@ def create_app(
         token_tools=TokenToolService(lambda: app_state.get("engine")),
         # P17.22: the Agents page's OAuth section, through mia.manage.oauth_clients
         oauth_tools=OAuthToolService(lambda: app_state.get("engine")),
-        # P17.28: mia doctor --json and mia backup (local) as a job of this, the writer, process
+        # P17.28: mia doctor --json and mia backup (local) as a job of this, the writer, process;
+        # P17.29: mia rebuild-warehouse (through the publisher) and mia compact under the refresh lock
         ops_tools=OpsToolService(
             lambda: app_state.get("engine"),
             data_dir=lambda: _app_attr("data_dir"),
             key_path=lambda: key_path,
             jobs=BackupJobs(),
+            maintenance=maintenance,
+            publish=publisher.publish,
+            lock=REFRESH_LOCK,
+            vault=sync_vault,
         ),
         # P16.09: requestState is sealed under a key derived from the master key, so it survives a restart
         state_key=lambda: loaded.key.material() if (loaded := _app_attr("master_key")) is not None else None,

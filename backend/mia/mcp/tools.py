@@ -85,6 +85,8 @@ TOOLS: tuple[str, ...] = (
     "system_doctor",
     "backup_create",
     "backups_list",
+    "warehouse_rebuild",
+    "lake_compact",
 )
 """Registered tool names: the read tools (P3.07, ``mia.mcp.read_tools.READ_TOOLS``),
 ``source_query_ga4`` (P5.02, ``mia.mcp.ga4_tool``), ``sync_request`` (P8.02, ``mia.mcp.sync_tool``) and the
@@ -111,7 +113,8 @@ page tools ``tokens_list``, ``token_revoke`` and ``mcp_bundle_get`` (P17.20,
 ``mia.mcp.admin_tools.OAUTH_TOOLS``) and the Guardrails page tools ``guardrails_get`` and the tighten-only
 ``guardrails_set`` (P17.24, ``mia.mcp.action_tools.ACTIONS_TOOLS``) and ``actions_undo_propose`` with
 ``action_verify_manual`` (P17.26, ``mia.mcp.action_tools.ACTIONS_TOOLS``) and the installation tools
-``system_doctor``, ``backup_create`` and ``backups_list`` (P17.28, ``mia.mcp.admin_tools.OPS_TOOLS``)."""
+``system_doctor``, ``backup_create`` and ``backups_list`` (P17.28) with ``warehouse_rebuild`` and
+``lake_compact`` (P17.29, ``mia.mcp.admin_tools.OPS_TOOLS``)."""
 
 TOOL_SCOPES: dict[str, str] = {
     **dict.fromkeys(TOOLS, "read"),
@@ -145,6 +148,8 @@ TOOL_SCOPES: dict[str, str] = {
     "system_doctor": "admin",
     "backup_create": "admin",
     "backups_list": "admin",
+    "warehouse_rebuild": "admin",
+    "lake_compact": "admin",
     "logs_get": "admin",
     "mcp_calls_list": "admin",
     "tokens_list": "admin",

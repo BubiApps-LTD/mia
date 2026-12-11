@@ -61,13 +61,15 @@ from mia.connectors.livecheck import (
 )
 from mia.connectors.registry import CONNECTORS, ConnectorFactory, connector_by_id
 from mia.datadir import WAREHOUSE_FILE, init_data_dir
-from mia.demo.generator import VERSION_RULES, write_demo
+from mia.demo.generator import write_demo
 from mia.demo.identity import DEFAULT_SEED
 from mia.doctor import run_doctor
 from mia.lake import LakeWriteError
 from mia.lake.barrier import BarrierTimeoutError, ServiceRunningError, offline
-from mia.lake.compaction import Compactor, StreamId, VersionRule, release_replaced, rule_from_spec
+from mia.lake.compaction import release_replaced
 from mia.lake.erasure import purge_user
+from mia.manage.ops import compact_lake
+from mia.manage.ops import version_rules as version_rules  # re-exported: `mia compact` and tests use it
 from mia.mcp import bridge
 from mia.mcp.audit import RECENT_DEFAULT, RECENT_MAX, AuditLog
 from mia.mcp.mcpb import build_mcpb
@@ -192,17 +194,6 @@ def _release_replaced(folder: Path) -> None:
         print(f"replaced lake files deleted: {len(released)}")
 
 
-def version_rules(connectors: Sequence[ConnectorFactory] = CONNECTORS) -> dict[StreamId, VersionRule]:
-    """The declared replacement rule of every known stream: the demo streams and the registered connectors."""
-    rules: dict[StreamId, VersionRule] = dict(VERSION_RULES)
-    for factory in connectors:
-        connector = factory()
-        spec = getattr(connector, "spec", None)
-        for stream in getattr(spec, "streams", ()):
-            rules[(connector.id, stream.name)] = rule_from_spec(stream.replacement)
-    return rules
-
-
 def _compact(args: argparse.Namespace, connectors: Sequence[ConnectorFactory]) -> int:
     # P11.30: the running service compacts in its daily lake_maintenance job under its refresh lock; a
     # second process would race its rebuilds, so mia compact runs only while the service is stopped.
@@ -219,18 +210,21 @@ def _compact(args: argparse.Namespace, connectors: Sequence[ConnectorFactory]) -
 
 
 def _compact_offline(args: argparse.Namespace, connectors: Sequence[ConnectorFactory]) -> int:
-    report = Compactor(_folder(args) / "lake").compact(
-        versions=args.versions, rules=version_rules(connectors) if args.versions else None
+    # P17.29: the same code as lake_compact over MCP (mia.manage.ops.compact_lake)
+    summary = compact_lake(
+        _folder(args), versions=args.versions, rules=version_rules(connectors) if args.versions else None
     )
-    print(f"months compacted: {len(report.compacted)}, months still open: {report.open_months}")
-    print(f"lake files: {report.files_before} -> {report.files_after}")
+    print(f"months compacted: {summary.months_compacted}, months still open: {summary.months_open}")
+    print(f"lake files: {summary.files_before} -> {summary.files_after}")
     if args.versions:
-        dropped = sum(c.dropped_rows for c in report.compacted)
-        print(f"never-visible version rows dropped: {dropped}")
-        if report.unruled:
-            names = ", ".join(f"{s}/{t}" for s, t in report.unruled)
+        print(f"never-visible version rows dropped: {summary.version_rows_dropped}")
+        if summary.unruled:
+            names = ", ".join(summary.unruled)
             print(f"streams without a declared replacement rule (versions kept): {names}")
-    _release_replaced(_folder(args))
+    if summary.replaced_released is None:
+        print("replaced lake files kept: a warehouse or generation is open in another process")
+    elif summary.replaced_released:
+        print(f"replaced lake files deleted: {summary.replaced_released}")
     return 0
 
 
