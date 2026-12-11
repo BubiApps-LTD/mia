@@ -13,6 +13,8 @@ import base64
 import functools
 import json
 import shutil
+import threading
+import time
 from collections.abc import Iterator
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -219,17 +221,40 @@ def _live(lake: Path) -> tuple[int, int]:
     return len(files), sum(f.rows for f in files)
 
 
+JOB_DEADLINE = 300.0
+"""Seconds a maintenance job may run in these tests. A full rebuild of the four-month demo takes about 20 s on
+a quiet machine and is CPU bound, so it ran past the old fixed 30 s of polls under K2's ``-n auto`` load (P17
+review round 2); a job that never ends still fails, with its state."""
+
+
+def _job_thread(tool: str) -> threading.Thread | None:
+    """The running thread of the ``tool`` job (``MaintenanceJobs`` names it ``mia-<kind>``), if any."""
+    return next((t for t in threading.enumerate() if t.name == f"mia-{tool}" and t.is_alive()), None)
+
+
 async def _settled(client: TestClient, tool: str, args: dict[str, Any] | None = None) -> list[dict[str, Any]]:
-    """Call ``tool`` until its job ended; every answer in order."""
+    """Call ``tool`` until its job ended; every answer in order. Between calls it waits on the job's thread
+    (its completion signal), so a slow job is waited for and a finished one is seen at once."""
     seen: list[dict[str, Any]] = []
-    for _ in range(600):
+    deadline = time.monotonic() + JOB_DEADLINE
+    gone = 0  # answers in a row that were not final while no job thread ran
+    while True:
         result = await _call(client, ADMIN_ALL, tool, args or {})
         assert not result.is_error, result.content
         seen.append(dict(result.structured_content))
-        if seen[-1]["job"]["status"] in ("done", "failed"):
+        job = seen[-1]["job"]
+        if job["status"] in ("done", "failed"):
             return seen
-        await anyio.sleep(0.05)
-    raise AssertionError(f"the {tool} job did not end")
+        thread = _job_thread(tool)
+        gone = gone + 1 if thread is None else 0
+        if gone > 1:  # the thread had ended before the first of these answers: the job can never end
+            raise AssertionError(f"the {tool} job thread ended but the job stayed {job['status']}: {job}")
+        if time.monotonic() > deadline:
+            raise AssertionError(f"the {tool} job did not end within {JOB_DEADLINE:.0f} s: {job}")
+        if thread is None:
+            await anyio.sleep(0.05)
+        else:
+            await anyio.to_thread.run_sync(thread.join, 0.5)
 
 
 async def test_rebuild_and_compact_over_mcp_run_as_writer_jobs(

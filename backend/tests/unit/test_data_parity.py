@@ -68,6 +68,11 @@ def demo(data_dir: Path) -> Iterator[TestClient]:
                         reason="the source's retention window closed", detected_at=now, updated_at=now,
                     )
                 )  # fmt: skip
+        # P17 review round 2: the state provenance says when it was read, to the second ("read <now>"); the
+        # panel route and the MCP tool read one after the other, so a second boundary between them made the
+        # comparison flaky under load. One frozen instant for every read keeps the comparison exact.
+        read_at = datetime.now(UTC)
+        client.app.state.read_service._clock = lambda: read_at  # type: ignore[attr-defined]
         yield client
 
 
