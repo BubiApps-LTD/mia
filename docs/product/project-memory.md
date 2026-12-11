@@ -1,6 +1,6 @@
 # Project memory
 
-> Last updated: 2026-12-12 — P18.05 (budgets); 2026-12-12 — P18.04 · Plan: [P18–P19 task specs](project-memory-tasks.md) · ADR: [0050](../architecture/adr/0050-project-memory-store-and-note-model.md)
+> Last updated: 2026-12-12 — P18.06 (screening); 2026-12-12 — P18.05 (budgets); 2026-12-12 — P18.04 · Plan: [P18–P19 task specs](project-memory-tasks.md) · ADR: [0050](../architecture/adr/0050-project-memory-store-and-note-model.md)
 
 Each project keeps curated Markdown notes that agents and the owner write and read: what the app is for, ads, revenue, decisions and a runlog. MIA computes nothing into them (U-01); they are untrusted text, served escaped with provenance (U-03, S-08). Storage and revisions: [storage](../data/storage.md) and ADR-0050.
 
@@ -67,6 +67,22 @@ The table is generated from the constants (`limits_table()`); `memory:budget` ch
 | revisions | every revision of the last 365 days and the newest 50 per note are kept |
 | agent writes per token and project | ≤ 60 per hour |
 <!-- memory-budget:end -->
+
+## Screening
+
+Code: `backend/mia/memory/screen.py` (P18.06). History keeps every revision, so `MemoryService` screens the title, summary and body of every create, update, restore and revert (archive does not change the text) inside the write's transaction, after the budget checks. A refusal is `memory_screen`; it names each rule with its field and line and the way out, never the matched text, and nothing logs the text.
+
+| Rule | Refused |
+|---|---|
+| `secret` | a value the vault holds, in plain, URL-encoded, hex or base64 form (`mia.vault.redact.forms`). Every vault record is opened for each write (`Vault.matcher`), so a key saved before the process started is caught; each field of a connection credential is matched on its own. Values the process redactor knows count too |
+| `credential` | private key blocks, `github_pat_`/`ghp_`, `sk-`, `sk_live_`/`rk_live_`, `AKIA`/`ASIA`, `AIza`, `xox?-`, JWTs, `password=`/`secret:`-style assignments whose value holds a digit or symbol, MIA's own `mia_` tokens (`mia_at_`, `mia_rt_`, `mia_setup_`, ...) |
+| `personal_data` | e-mail addresses (except the support addresses the owner allow-lists, P19.05), phone numbers, advertising IDs (every UUID-shaped string: IDFA/GAID) |
+| `instruction` | `ignore previous instructions`-style text, `system prompt`, `you must call/run/approve`, an MCP tool name followed by `(` or `{`, role tags such as `<system>` |
+| `hidden_text` | zero-width, bidirectional control and Unicode tag characters |
+| `markdown_image` | a Markdown image (the reader's client would fetch it on its own) |
+| `encoded_run` | a base64 or hex run of 201 characters or more that mixes letters and digits or cases |
+
+`MemoryService(engine, vault=..., allowed_addresses=...)`: the app passes its vault; without one only the process redactor's values are matched.
 
 ## Templates
 
