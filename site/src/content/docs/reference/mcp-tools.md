@@ -86,7 +86,7 @@ Every tool takes a `project` (or resolves one) and every result starts with `pro
 
 ## actions_cancel
 
-**Cancel a proposal.** Cancel the pending actions of a proposal (all, or the given action_ids).
+**Cancel a proposal.** Cancel the pending actions of a proposal and close its manual steps (manual_required: the user will not apply them in the platform UI), all or the given action_ids, with an optional reason kept in the audit log. Nothing is sent to the ad platform.
 
 Annotations: read-only no, destructive no, idempotent yes, open world no.
 
@@ -96,7 +96,8 @@ Annotations: read-only no, destructive no, idempotent yes, open world no.
 |---|---|---|---|
 | `project` | string | yes | Project ID (see project_resolve / projects_list), or 'portfolio' for a token for all projects. |
 | `proposal_id` | string | yes | A proposal ID from actions_propose or actions_list. |
-| `action_ids` | array of string | no | Only these actions (default: all pending). |
+| `action_ids` | array of string | no | Only these actions (default: all pending and manual steps). |
+| `reason` | string | no | Why, kept in the action audit log. |
 
 **Result**
 
@@ -115,7 +116,7 @@ Annotations: read-only no, destructive no, idempotent yes, open world no.
 | `actions` | array of ActionDetail |  |
 | `notice` | string |  |
 | `notes` | array of string | What was left out to fit the budget. |
-| `cancelled` | array of string | Actions this call cancelled (pending ones only). |
+| `cancelled` | array of string | Actions this call cancelled: pending ones and closed manual steps (manual_required). |
 
 <details>
 <summary>JSON schemas</summary>
@@ -147,8 +148,22 @@ Annotations: read-only no, destructive no, idempotent yes, open world no.
           }
         ],
         "default": null,
-        "description": "Only these actions (default: all pending).",
+        "description": "Only these actions (default: all pending and manual steps).",
         "title": "Action Ids"
+      },
+      "reason": {
+        "anyOf": [
+          {
+            "maxLength": 500,
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Why, kept in the action audit log.",
+        "title": "Reason"
       }
     },
     "required": [
@@ -258,6 +273,31 @@ Annotations: read-only no, destructive no, idempotent yes, open world no.
             "description": "Approving it needs re-authentication (budget increase, adding countries, starting a paused campaign).",
             "title": "Reauthentication Required",
             "type": "boolean"
+          },
+          "approve_all_eligible": {
+            "default": false,
+            "description": "The panel's approve-all covers it: pending, no re-authentication, all guardrails pass.",
+            "title": "Approve All Eligible",
+            "type": "boolean"
+          },
+          "undo_available": {
+            "default": false,
+            "description": "Applied with a stored inverse: the panel can propose its undo.",
+            "title": "Undo Available",
+            "type": "boolean"
+          },
+          "manual_link": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "manual_required only (actions_get): the entity's page in the platform UI, where the user applies the change; MIA sends nothing for a manual step.",
+            "title": "Manual Link"
           },
           "truncated": {
             "default": false,
@@ -403,7 +443,7 @@ Annotations: read-only no, destructive no, idempotent yes, open world no.
         "type": "array"
       },
       "cancelled": {
-        "description": "Actions this call cancelled (pending ones only).",
+        "description": "Actions this call cancelled: pending ones and closed manual steps (manual_required).",
         "items": {
           "type": "string"
         },
@@ -570,7 +610,7 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
 
 ## actions_get
 
-**Proposal.** One proposal: per action the before/after diff from the live read, params, inverse, warnings and status; the rationale, evidence snapshots and the audit log.
+**Proposal.** One proposal as the panel review shows it: per action the before/after diff from the live read, params, inverse, warnings, status, guardrail results, whether approving needs re-authentication or fits approve-all, whether undo is available and, for a manual step, the platform UI link; the rationale, evidence snapshots and the audit log.
 
 Annotations: read-only yes, destructive no, idempotent yes, open world no.
 
@@ -725,6 +765,31 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
             "description": "Approving it needs re-authentication (budget increase, adding countries, starting a paused campaign).",
             "title": "Reauthentication Required",
             "type": "boolean"
+          },
+          "approve_all_eligible": {
+            "default": false,
+            "description": "The panel's approve-all covers it: pending, no re-authentication, all guardrails pass.",
+            "title": "Approve All Eligible",
+            "type": "boolean"
+          },
+          "undo_available": {
+            "default": false,
+            "description": "Applied with a stored inverse: the panel can propose its undo.",
+            "title": "Undo Available",
+            "type": "boolean"
+          },
+          "manual_link": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "manual_required only (actions_get): the entity's page in the platform UI, where the user applies the change; MIA sends nothing for a manual step.",
+            "title": "Manual Link"
           },
           "truncated": {
             "default": false,
@@ -1452,6 +1517,31 @@ Annotations: read-only no, destructive no, idempotent no, open world yes.
             "description": "Approving it needs re-authentication (budget increase, adding countries, starting a paused campaign).",
             "title": "Reauthentication Required",
             "type": "boolean"
+          },
+          "approve_all_eligible": {
+            "default": false,
+            "description": "The panel's approve-all covers it: pending, no re-authentication, all guardrails pass.",
+            "title": "Approve All Eligible",
+            "type": "boolean"
+          },
+          "undo_available": {
+            "default": false,
+            "description": "Applied with a stored inverse: the panel can propose its undo.",
+            "title": "Undo Available",
+            "type": "boolean"
+          },
+          "manual_link": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "manual_required only (actions_get): the entity's page in the platform UI, where the user applies the change; MIA sends nothing for a manual step.",
+            "title": "Manual Link"
           },
           "truncated": {
             "default": false,

@@ -298,8 +298,21 @@ def create_app(
         engine = app_state.get("engine")
         return public_url(engine) if engine is not None else None
 
+    # P9.10/P17.25: a manual_required action links to its entity in the platform UI; the account ID comes from
+    # the connection's read credential (never shown itself, U-08).
+    async def ui_link(connection_id: str, source: str, entity: str, campaign_id: str) -> str | None:
+        values = await anyio.to_thread.run_sync(credential, connection_id)
+        connector = type(connector_by_id(source))(values)  # type: ignore[call-arg]
+        link = getattr(connector, "ui_link", None)
+        found = None if link is None else link(entity, campaign_id)
+        return found if isinstance(found, str) else None
+
     proposals = ProposalService(
-        lambda: app_state.get("engine"), live_read, reader.campaign_assignment, panel_base=panel_base
+        lambda: app_state.get("engine"),
+        live_read,
+        reader.campaign_assignment,
+        panel_base=panel_base,
+        ui_link=ui_link,
     )
 
     # P9.03: approved actions are sent through the connector's ``apply_write`` (the platform write tasks
@@ -327,15 +340,6 @@ def create_app(
             if not vault.exists(APPROVAL_KEY_RECORD):
                 vault.put(APPROVAL_KEY_RECORD, secrets.token_hex(APPROVAL_KEY_BYTES))
             return bytes.fromhex(vault.get(APPROVAL_KEY_RECORD).reveal())
-
-    # P9.10: a manual_required action links to its entity in the platform UI; the account ID comes from
-    # the connection's read credential (never shown itself, U-08).
-    async def ui_link(connection_id: str, source: str, entity: str, campaign_id: str) -> str | None:
-        values = await anyio.to_thread.run_sync(credential, connection_id)
-        connector = type(connector_by_id(source))(values)  # type: ignore[call-arg]
-        link = getattr(connector, "ui_link", None)
-        found = None if link is None else link(entity, campaign_id)
-        return found if isinstance(found, str) else None
 
     approvals = ApprovalService(
         lambda: app_state.get("engine"),

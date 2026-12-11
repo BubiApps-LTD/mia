@@ -34,8 +34,22 @@ Each tool's `inputSchema` and `outputSchema` as the MIA MCP server lists them. T
           }
         ],
         "default": null,
-        "description": "Only these actions (default: all pending).",
+        "description": "Only these actions (default: all pending and manual steps).",
         "title": "Action Ids"
+      },
+      "reason": {
+        "anyOf": [
+          {
+            "maxLength": 500,
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Why, kept in the action audit log.",
+        "title": "Reason"
       }
     },
     "required": [
@@ -145,6 +159,31 @@ Each tool's `inputSchema` and `outputSchema` as the MIA MCP server lists them. T
             "description": "Approving it needs re-authentication (budget increase, adding countries, starting a paused campaign).",
             "title": "Reauthentication Required",
             "type": "boolean"
+          },
+          "approve_all_eligible": {
+            "default": false,
+            "description": "The panel's approve-all covers it: pending, no re-authentication, all guardrails pass.",
+            "title": "Approve All Eligible",
+            "type": "boolean"
+          },
+          "undo_available": {
+            "default": false,
+            "description": "Applied with a stored inverse: the panel can propose its undo.",
+            "title": "Undo Available",
+            "type": "boolean"
+          },
+          "manual_link": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "manual_required only (actions_get): the entity's page in the platform UI, where the user applies the change; MIA sends nothing for a manual step.",
+            "title": "Manual Link"
           },
           "truncated": {
             "default": false,
@@ -290,7 +329,7 @@ Each tool's `inputSchema` and `outputSchema` as the MIA MCP server lists them. T
         "type": "array"
       },
       "cancelled": {
-        "description": "Actions this call cancelled (pending ones only).",
+        "description": "Actions this call cancelled: pending ones and closed manual steps (manual_required).",
         "items": {
           "type": "string"
         },
@@ -552,6 +591,31 @@ Each tool's `inputSchema` and `outputSchema` as the MIA MCP server lists them. T
             "description": "Approving it needs re-authentication (budget increase, adding countries, starting a paused campaign).",
             "title": "Reauthentication Required",
             "type": "boolean"
+          },
+          "approve_all_eligible": {
+            "default": false,
+            "description": "The panel's approve-all covers it: pending, no re-authentication, all guardrails pass.",
+            "title": "Approve All Eligible",
+            "type": "boolean"
+          },
+          "undo_available": {
+            "default": false,
+            "description": "Applied with a stored inverse: the panel can propose its undo.",
+            "title": "Undo Available",
+            "type": "boolean"
+          },
+          "manual_link": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "manual_required only (actions_get): the entity's page in the platform UI, where the user applies the change; MIA sends nothing for a manual step.",
+            "title": "Manual Link"
           },
           "truncated": {
             "default": false,
@@ -1216,6 +1280,31 @@ Each tool's `inputSchema` and `outputSchema` as the MIA MCP server lists them. T
             "description": "Approving it needs re-authentication (budget increase, adding countries, starting a paused campaign).",
             "title": "Reauthentication Required",
             "type": "boolean"
+          },
+          "approve_all_eligible": {
+            "default": false,
+            "description": "The panel's approve-all covers it: pending, no re-authentication, all guardrails pass.",
+            "title": "Approve All Eligible",
+            "type": "boolean"
+          },
+          "undo_available": {
+            "default": false,
+            "description": "Applied with a stored inverse: the panel can propose its undo.",
+            "title": "Undo Available",
+            "type": "boolean"
+          },
+          "manual_link": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "manual_required only (actions_get): the entity's page in the platform UI, where the user applies the change; MIA sends nothing for a manual step.",
+            "title": "Manual Link"
           },
           "truncated": {
             "default": false,

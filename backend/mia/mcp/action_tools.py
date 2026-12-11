@@ -37,6 +37,7 @@ from mcp.types import CallToolResult, TextContent, ToolAnnotations
 from pydantic import BaseModel, ConfigDict, Field
 
 from mia.actions.guardrails import GuardrailChange, GuardrailError, GuardrailStore
+from mia.actions.manual import MANUAL, MAX_DETAIL
 from mia.actions.proposals import (
     EVIDENCE_ACCESS,
     LIST_DEFAULT,
@@ -206,6 +207,18 @@ class ActionDetail(BaseModel):
         description="Approving it needs re-authentication (budget increase, adding countries, starting a "
         "paused campaign).",
     )
+    approve_all_eligible: bool = Field(
+        default=False,
+        description="The panel's approve-all covers it: pending, no re-authentication, all guardrails pass.",
+    )
+    undo_available: bool = Field(
+        default=False, description="Applied with a stored inverse: the panel can propose its undo."
+    )
+    manual_link: str | None = Field(
+        default=None,
+        description="manual_required only (actions_get): the entity's page in the platform UI, where the "
+        "user applies the change; MIA sends nothing for a manual step.",
+    )
     truncated: bool = Field(
         default=False,
         description="params, before, diff, inverse, warnings or guardrails were cut to fit the token budget; "
@@ -246,7 +259,9 @@ class ProposeResult(ProposalDetail):
 
 
 class CancelResult(ProposalDetail):
-    cancelled: list[str] = Field(description="Actions this call cancelled (pending ones only).")
+    cancelled: list[str] = Field(
+        description="Actions this call cancelled: pending ones and closed manual steps (manual_required)."
+    )
 
 
 class GetResult(ProposalDetail):
@@ -596,15 +611,25 @@ class ActionToolService:
         return _fit(self._head(caller, data))
 
     def cancel(
-        self, caller: Caller, project: str, proposal_id: str, action_ids: list[str] | None
+        self,
+        caller: Caller,
+        project: str,
+        proposal_id: str,
+        action_ids: list[str] | None,
+        reason: str | None = None,
     ) -> dict[str, Any]:
         proposer = self._proposer(caller, PROPOSE_SCOPE)
-        data = self._proposals.cancel(proposer, self._one(project), proposal_id, action_ids)
+        data = self._proposals.cancel(proposer, self._one(project), proposal_id, action_ids, reason)
         return _fit(self._head(caller, data))
 
-    def get(self, caller: Caller, project: str, proposal_id: str) -> dict[str, Any]:
+    async def get(self, caller: Caller, project: str, proposal_id: str) -> dict[str, Any]:
+        """The panel's proposal review (``getProposalReview``, P17.25) with each manual step's link."""
         proposer = self._proposer(caller, READ_SCOPE)
-        return _fit(self._head(caller, self._proposals.get(proposer, self._one(project), proposal_id)))
+        data = await anyio.to_thread.run_sync(self._proposals.get, proposer, self._one(project), proposal_id)
+        for action in data["actions"]:
+            manual = action["status"] == MANUAL
+            action["manual_link"] = await self._proposals.manual_link(action["action_id"]) if manual else None
+        return _fit(await anyio.to_thread.run_sync(self._head, caller, data))
 
     def list_actions(
         self, caller: Caller, project: str, statuses: list[str] | None, limit: int | None
@@ -868,14 +893,21 @@ def register_action_tools(server: MCPServer, service: ActionToolService) -> None
         name="actions_get",
         title="Proposal",
         description=(
-            "One proposal: per action the before/after diff from the live read, params, inverse, warnings "
-            "and status; the rationale, evidence snapshots and the audit log."
+            "One proposal as the panel review shows it: per action the before/after diff from the live "
+            "read, params, inverse, warnings, status, guardrail results, whether approving needs "
+            "re-authentication or fits approve-all, whether undo is available and, for a manual step, the "
+            "platform UI link; the rationale, evidence snapshots and the audit log."
         ),
         annotations=READ_ONLY,
         structured_output=True,
     )
     async def actions_get(project: Project, proposal_id: ProposalId) -> Annotated[CallToolResult, GetResult]:
-        return await sync(service.get, project, proposal_id)
+        who = caller()
+        try:
+            data = await service.get(who, project, proposal_id)
+        except (ReadError, ProposalError) as exc:
+            raise ToolError(str(exc)) from exc
+        return _result(data)
 
     @server.tool(
         name="live_entity_get",
@@ -945,7 +977,11 @@ def register_action_tools(server: MCPServer, service: ActionToolService) -> None
     @server.tool(
         name="actions_cancel",
         title="Cancel a proposal",
-        description="Cancel the pending actions of a proposal (all, or the given action_ids).",
+        description=(
+            "Cancel the pending actions of a proposal and close its manual steps (manual_required: the "
+            "user will not apply them in the platform UI), all or the given action_ids, with an optional "
+            "reason kept in the audit log. Nothing is sent to the ad platform."
+        ),
         annotations=CANCEL_HINTS,
         structured_output=True,
     )
@@ -953,10 +989,15 @@ def register_action_tools(server: MCPServer, service: ActionToolService) -> None
         project: Project,
         proposal_id: ProposalId,
         action_ids: Annotated[
-            list[str] | None, Field(default=None, description="Only these actions (default: all pending).")
+            list[str] | None,
+            Field(default=None, description="Only these actions (default: all pending and manual steps)."),
+        ] = None,
+        reason: Annotated[
+            str | None,
+            Field(default=None, max_length=MAX_DETAIL, description="Why, kept in the action audit log."),
         ] = None,
     ) -> Annotated[CallToolResult, CancelResult]:
-        return await sync(service.cancel, project, proposal_id, action_ids)
+        return await sync(service.cancel, project, proposal_id, action_ids, reason)
 
     @server.tool(
         name=GUARDRAILS_GET,

@@ -36,8 +36,9 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 from sqlalchemy import Engine
 
 from mia.actions import catalog, state_machine
-from mia.actions.approval import MANUAL, ApprovalError, ApprovalService, Outcome
+from mia.actions.approval import ApprovalError, ApprovalService
 from mia.actions.guardrails import APPLIED, GuardrailError
+from mia.actions.manual import MANUAL, Outcome
 from mia.actions.proposals import EVIDENCE_ACCESS, ProposalError, ProposalService, Proposer
 from mia.actions.store import ActionRecord, ProposalStore
 from mia.manage.guardrails import WriteSettings, write_settings
@@ -254,11 +255,7 @@ def _project_name(snapshot: ProjectSnapshot, project_id: str) -> str:
 
 
 def _eligible(action: Mapping[str, Any]) -> bool:
-    return (
-        action["status"] == state_machine.PENDING
-        and not action["reauthentication_required"]
-        and all(c.get("result") == "pass" for c in action["guardrails"])
-    )
+    return bool(action["approve_all_eligible"])  # mia.actions.proposals.approve_all_eligible (P17.25)
 
 
 def _outcome(outcome: Outcome) -> ActionOutcome:
@@ -367,7 +364,7 @@ async def get_proposal(proposal_id: str, request: Request) -> ProposalReview:
                 guardrails=[GuardrailCheck(**c) for c in a["guardrails"]],
                 reauthentication_required=a["reauthentication_required"],
                 approve_all_eligible=_eligible(a),
-                undo_available=a["status"] in APPLIED and bool(a["inverse"]),
+                undo_available=a["undo_available"],
                 platform_notes=(
                     list(catalog.PLATFORM_CONSTRAINTS.get(a["source"], ()))
                     if a["action_type"] == "set_daily_budget"

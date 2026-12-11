@@ -79,7 +79,7 @@ async def test_the_fifty_keyword_proposal_fits_the_default_budget_and_says_it_wa
     pid = data["proposal_id"]
     results: list[tuple[type[BaseModel], dict[str, Any]]] = [
         (ProposeResult, data),
-        (GetResult, service.get(CALLER, apple.PROJECT, pid)),
+        (GetResult, await service.get(CALLER, apple.PROJECT, pid)),
         (CancelResult, service.cancel(CALLER, apple.PROJECT, pid, None)),
     ]
     for model, result in results:

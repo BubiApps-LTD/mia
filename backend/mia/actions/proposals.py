@@ -29,6 +29,11 @@ the panel (U-02) and execution only through ``ApprovalService`` (P9.03); this mo
 
 The proposal is then written with every action in ``pending_approval``, a payload digest per action (the
 approval is bound to it, P9.03) and one audit event each. Pending actions expire 24 hours after the proposal.
+
+``get`` shows what the panel review shows per action (P17.25): the guardrail results, whether approving needs
+re-authentication, whether "approve all" covers it, whether undo is available and, for a ``manual_required``
+action, the direct link into the platform UI (``manual_link``). ``cancel`` takes a reason (kept in the audit
+event) and closes a ``manual_required`` step as ``cancelled`` too (``mia.actions.manual``); it sends nothing.
 """
 
 import secrets
@@ -44,6 +49,7 @@ from sqlalchemy import Engine
 
 from mia.actions import catalog, state_machine
 from mia.actions.guardrails import (
+    APPLIED,
     LIMIT_DEFAULTS,
     PERCENT_LIMITS,
     GuardrailSettings,
@@ -54,6 +60,7 @@ from mia.actions.guardrails import (
     evaluate,
     reservation,
 )
+from mia.actions.manual import MANUAL, ManualLink, ManualSteps, reason_detail
 from mia.actions.platforms import WRITE_SPECS
 from mia.actions.spec import ActionRejectedError, Impact, PartialInverse, WriteSpecs
 from mia.actions.store import (
@@ -99,6 +106,15 @@ Assignment = Callable[[str, str], str | None]
 """(source, campaign_id) -> the project the published ``link.campaign_app`` assigns it to, or ``None``."""
 EvidenceRun = Callable[[str], Mapping[str, Any]]
 """SQL -> a result snapshot, run in the proposal's project scope with the proposer's permissions."""
+
+
+def approve_all_eligible(action: ActionRecord) -> bool:
+    """The panel's "approve all" covers it: pending, no re-authentication needed, every guardrail passed."""
+    return (
+        action.status == state_machine.PENDING
+        and not action.reauth_required
+        and all(c.get("result") == "pass" for c in action.guardrails)
+    )
 
 
 class ProposalError(ValueError):
@@ -192,8 +208,10 @@ class ProposalService:
         clock: Callable[[], datetime] | None = None,
         lifetime: timedelta = LIFETIME,
         panel_base: Callable[[], str | None] | None = None,
+        ui_link: ManualLink | None = None,
     ) -> None:
         self._state = state
+        self._ui_link = ui_link
         self._live_read = live_read
         self._assignment = assignment
         self._specs = specs
@@ -214,6 +232,13 @@ class ProposalService:
 
     def guardrails(self) -> GuardrailStore:
         return GuardrailStore(self._engine(), self._clock)
+
+    def _steps(self) -> ManualSteps:
+        return ManualSteps(self._engine, self._clock, self._ui_link, ProposalError)
+
+    async def manual_link(self, action_id: str) -> str | None:
+        """A ``manual_required`` action's page in the platform UI, as the panel review shows it (P17.25)."""
+        return await self._steps().link(action_id)
 
     def _project(self, proposer: Proposer, project: str) -> ProjectSnapshot:
         if not isinstance(project, str) or not project.strip():
@@ -589,10 +614,18 @@ class ProposalService:
     # --- cancel -----------------------------------------------------------------------------------------
 
     def cancel(
-        self, proposer: Proposer, project: str, proposal_id: str, action_ids: Sequence[str] | None = None
+        self,
+        proposer: Proposer,
+        project: str,
+        proposal_id: str,
+        action_ids: Sequence[str] | None = None,
+        reason: str | None = None,
     ) -> dict[str, Any]:
-        """Cancel the pending actions of a proposal (all, or ``action_ids``); repeatable."""
+        """Cancel the pending actions and close the manual steps of a proposal (all, or ``action_ids``);
+        repeatable. ``reason`` is kept as the audit detail; nothing is sent to the platform (P17.25)."""
         self._project(proposer, project)
+        if reason is not None and not isinstance(reason, str):
+            raise ProposalError("reason must be text")
         self.expire_due()
         record = self._visible(proposer, project, proposal_id)
         known = {a.action_id for a in record.actions}
@@ -601,20 +634,27 @@ class ProposalService:
             raise ProposalError("action_ids must be actions of this proposal")
         store = self._store()
         now = self._clock()
+        steps = self._steps()
         cancelled: list[str] = []
         for a in record.actions:
-            if a.action_id in wanted and a.status == state_machine.PENDING:
+            if a.action_id not in wanted:
+                continue
+            if a.status == state_machine.PENDING:
                 try:
                     store.transition(
                         a.action_id,
                         "cancelled",
                         actor=proposer.actor,
                         now=now,
-                        detail="cancelled by the agent",
+                        detail=reason_detail(reason, "cancelled by the agent"),
                     )
                 except state_machine.TransitionError:  # pragma: no cover - moved meanwhile (e.g. approved)
                     continue
                 cancelled.append(a.action_id)
+            elif a.status == MANUAL:
+                detail = reason_detail(reason, "not applied; closed by the agent")
+                if steps.close(a.action_id, "cancelled", proposer.actor, detail).status == "cancelled":
+                    cancelled.append(a.action_id)
         return {**self._view(proposal_id), "cancelled": cancelled}
 
     # --- read -------------------------------------------------------------------------------------------
@@ -719,6 +759,8 @@ class ProposalService:
                     "payload_digest": a.payload_digest,
                     "guardrails": a.guardrails,
                     "reauthentication_required": a.reauth_required,
+                    "approve_all_eligible": approve_all_eligible(a),
+                    "undo_available": a.status in APPLIED and bool(a.inverse),
                 }
                 for a in record.actions
             ],
