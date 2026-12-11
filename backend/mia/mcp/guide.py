@@ -416,6 +416,10 @@ def setup_markdown(status: SetupStatusResult | None, why_not: str | None = None)
         "never a secret; `oauth_client_create` adds a public client; `oauth_client_revoke` and "
         "`oauth_grant_revoke` cut access; `oauth_dcr_set(enabled=false)` turns registration off. A "
         "confidential client or registration on is the human's step: the tool returns the Agents page.",
+        "- `guardrails_get` (scope `read`) shows the write guardrails for a project; `guardrails_set` (scope "
+        "`admin`) only tightens: the master switch off, disabling, a lower limit, ceiling or account limit "
+        "apply at once; switching on, enabling, raising or removing returns the Guardrails page for the "
+        "human. The switch, enablement and numeric limits need an all-projects token.",
         "- `sync_request(connection=...)` queues every stream that is on, like the panel's Sync now; "
         "`stream_history_retry` queues a stream's failed history parts again (scope `sync`).",
         "- `connection_writes_disable` (scope `configure`) deletes an ad connection's write key; "

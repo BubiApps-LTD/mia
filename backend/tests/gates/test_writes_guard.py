@@ -24,6 +24,7 @@ import subprocess
 import sys
 import tomllib
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -418,3 +419,167 @@ def test_write_key_link_stores_only_the_write_record(
     modules = _mia_modules()
     modules["mia.mcp.connection_tools"] += "\n" + planted
     assert "mia.mcp.connection_tools" in write_record_users(modules) - set(WRITE_RECORD_USERS)
+
+
+# --- 6. guardrails over MCP only tighten (P17.24, S-05) ----------------------------------------------------
+
+
+def _real_tree_contracts() -> str:
+    """``lint-imports`` on the real tree for the two writes contracts: empty when they hold."""
+    lint_imports = Path(sys.executable).with_name("lint-imports")
+    contracts = [arg for c in WRITES_CONTRACTS for arg in ("--contract", c)]
+    result = subprocess.run(  # noqa: S603 - fixed local executable
+        [str(lint_imports), "--no-cache", *contracts],
+        cwd=BACKEND,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return "" if result.returncode == 0 else result.stdout + result.stderr
+
+
+async def test_guardrails_over_mcp_only_tighten() -> None:
+    """``guardrails_get`` shows the Guardrails page; ``guardrails_set`` applies only stricter values.
+
+    Lowering a limit writes one ``write_setting_events`` row with the actor ``mcp:<token_id>``; raising it,
+    enabling an action type and switching on change no setting, record no event and return the
+    ``human_step_link(step=guardrails)`` page. Switching off takes effect: a later ``actions_propose`` is
+    refused. A restricted token changes no installation-wide setting and no limit of a shared account (U-09).
+    The writes contracts still hold on the real tree (the new code reaches neither approval nor executor)."""
+    from mcp.server.auth.middleware.auth_context import auth_context_var
+    from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
+    from mcp.server.mcpserver.exceptions import ToolError
+    from mcp.types import CallToolResult
+
+    from mia.actions.guardrails import LIMIT_DEFAULTS, GuardrailSettings
+    from mia.mcp.action_tools import ActionToolService
+    from mia.mcp.reader import Caller
+    from mia.mcp.scope import CONNECTION, SOURCE, make_service
+    from mia.mcp.server import build_server
+    from tests.gates.test_isolation import FIXTURE
+
+    admin = Caller("tok-admin", ("read", "propose", "admin"), None)
+    restricted = Caller("tok-admin-p1", ("read", "propose", "admin"), ("p1",))
+    reader = Caller("tok-reader", ("read",), ("p1",))
+    page = "/actions/guardrails"
+    site = make_service(FIXTURE)
+    try:
+        server = build_server(actions=ActionToolService(site.proposals, site.reader))
+        rules = site.proposals.guardrails()
+
+        async def call(caller: Caller, tool: str, args: dict[str, Any]) -> dict[str, Any]:
+            marker = auth_context_var.set(AuthenticatedUser(caller.access_token()))
+            try:
+                result = await server.call_tool(tool, args)
+            finally:
+                auth_context_var.reset(marker)
+            assert isinstance(result, CallToolResult)
+            assert not result.is_error, result.content
+            data: dict[str, Any] = dict(result.structured_content or {})
+            assert list(data)[:2] == ["provenance", "untrusted"]  # U-03, S-08
+            return data
+
+        async def refused(caller: Caller, tool: str, args: dict[str, Any]) -> str:
+            marker = auth_context_var.set(AuthenticatedUser(caller.access_token()))
+            try:
+                with pytest.raises(ToolError) as info:
+                    await server.call_tool(tool, args)
+            finally:
+                auth_context_var.reset(marker)
+            return str(info.value)
+
+        def state() -> tuple[GuardrailSettings, int]:
+            return rules.settings(), len(rules.events())
+
+        # the page as the panel shows it, for a read-only token of the project
+        got = await call(reader, "guardrails_get", {"project": "p1"})
+        assert got["master_switch"] is True  # the fixture turned writes on
+        limits = {item["name"]: item for item in got["limits"]}
+        assert limits["actions_applied_per_day"] == {
+            "name": "actions_applied_per_day",
+            "value": LIMIT_DEFAULTS["actions_applied_per_day"],
+            "default": LIMIT_DEFAULTS["actions_applied_per_day"],
+            "min": 1,
+            "max": 1000,
+            "percent": False,
+        }
+        assert str(got["guardrails_page"]).endswith(page)
+        assert "no admin scope" in await refused(
+            reader, "guardrails_set", {"project": "p1", "change": {"setting": "master_switch", "on": False}}
+        )
+
+        # lowering a limit applies: one event with the MCP actor
+        _, events = state()
+        lowered = await call(
+            admin,
+            "guardrails_set",
+            {"project": "p1", "change": {"setting": "limit", "name": "actions_applied_per_day", "value": 20}},
+        )
+        assert lowered["outcome"] == "applied"
+        assert rules.settings().limits["actions_applied_per_day"] == 20
+        new = rules.events()[events:]
+        assert len(new) == 1
+        assert new[0]["actor"] == "mcp:tok-admin"
+        assert new[0]["setting"] == "writes.limits:actions_applied_per_day"
+        assert lowered["events"][0]["actor"] == "mcp:tok-admin"
+
+        # raising it, enabling an action type and a first account limit change nothing and give the page
+        for change in (
+            {"setting": "limit", "name": "actions_applied_per_day", "value": 40},
+            {"setting": "enablement", "platform": SOURCE, "action_type": "set_daily_budget", "on": True},
+            {"setting": "account_limit", "connection_id": CONNECTION, "amount": "10.00", "currency": "USD"},
+        ):
+            before = state()
+            answer = await call(admin, "guardrails_set", {"project": "p1", "change": change})
+            assert answer["outcome"] == "human", change
+            step = answer["human_step"]
+            assert step["step"] == "guardrails", change
+            assert str(step["url"]).endswith(page), change
+            assert state() == before, change
+
+        # a bad value is a tool error naming the rule, and changes nothing
+        before = state()
+        bad = {"setting": "limit", "name": "actions_applied_per_day", "value": 0}
+        assert "from 1 to 1000" in await refused(admin, "guardrails_set", {"project": "p1", "change": bad})
+        assert state() == before
+
+        # a restricted token changes no installation-wide setting and no limit of the shared account
+        off = {"setting": "master_switch", "on": False}
+        assert "all-projects token" in await refused(
+            restricted, "guardrails_set", {"project": "p1", "change": off}
+        )
+        shared = {
+            "setting": "account_limit",
+            "connection_id": CONNECTION,
+            "amount": "1.00",
+            "currency": "USD",
+        }
+        assert "all-projects token" in await refused(
+            restricted, "guardrails_set", {"project": "p1", "change": shared}
+        )
+        assert state() == before
+
+        # switching off takes effect at once; a later proposal is refused
+        _, events = state()
+        switched = await call(admin, "guardrails_set", {"project": "p1", "change": off})
+        assert switched["outcome"] == "applied"
+        assert switched["master_switch"] is False
+        assert rules.settings().master_switch is False
+        assert [e["actor"] for e in rules.events()[events:]] == ["mcp:tok-admin"]
+        pause = {"source": SOURCE, "entity": "campaign/c-alpha", "action_type": "set_status"}
+        proposal = {"project": "p1", "actions": [{**pause, "params": {"status": "paused"}}], "rationale": "x"}
+        assert "master switch is off" in await refused(admin, "actions_propose", proposal)
+
+        # switching on again is the human's step
+        before = state()
+        on = await call(
+            admin, "guardrails_set", {"project": "p1", "change": {"setting": "master_switch", "on": True}}
+        )
+        assert on["outcome"] == "human"
+        assert on["master_switch"] is False
+        assert state() == before
+    finally:
+        site.close()
+
+    # the writes contracts still hold on the real tree
+    assert _real_tree_contracts() == ""

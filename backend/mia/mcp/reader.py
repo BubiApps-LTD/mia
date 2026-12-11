@@ -639,6 +639,10 @@ class ReadService:
         self._connectors: Callable[[], Mapping[str, object]] | None = None
         self._recovery: Callable[[], AuthRecovery | None] = lambda: None
 
+    def query_worker(self) -> Worker | None:
+        """The query worker on the published generation (T-01), ``None`` while MIA starts."""
+        return self._worker()
+
     def configure_recovery(self, recovery: Callable[[], AuthRecovery | None]) -> None:
         """The writer's credential recovery memory ``sync_status`` lists per connection (P16.05)."""
         self._recovery = recovery

@@ -116,6 +116,7 @@ NO_SCOPE: dict[str, str] = {
     "oauth_client_revoke": "no admin scope",  # P17.22
     "oauth_grant_revoke": "no admin scope",  # P17.22
     "oauth_dcr_set": "no admin scope",  # P17.22
+    "guardrails_set": "no admin scope",  # P17.24
 }
 # A well-formed call per tool that is not read-only; the set is checked against tools/list, so a new write
 # tool fails this scenario until it is covered here.
@@ -191,6 +192,7 @@ WRITE_CALLS: dict[str, dict[str, Any]] = {
     "oauth_client_revoke": {"client_id": "mia_client_does_not_exist"},  # P17.22
     "oauth_grant_revoke": {"grant_id": "grant_does_not_exist"},  # P17.22
     "oauth_dcr_set": {"enabled": False},  # P17.22
+    "guardrails_set": {"project": PUZZLE, "change": {"setting": "master_switch", "on": False}},  # P17.24
 }
 
 

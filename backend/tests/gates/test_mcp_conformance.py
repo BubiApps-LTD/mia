@@ -204,6 +204,9 @@ OAUTH_CREATE_TOOLS = ("oauth_client_create",)
 OAUTH_REVOKE_TOOLS = ("oauth_client_revoke", "oauth_grant_revoke")
 OAUTH_SET_TOOLS = ("oauth_dcr_set",)
 OAUTH_TOOLS = (*OAUTH_READ_TOOLS, *OAUTH_CREATE_TOOLS, *OAUTH_REVOKE_TOOLS, *OAUTH_SET_TOOLS)
+# P17.24: guardrails_set only tightens MIA's own write settings, idempotently (SETTINGS_HINTS); guardrails_get
+# is one of the action read tools (READ_HINTS); both take project (U-09)
+GUARDRAIL_SET_TOOLS = ("guardrails_set",)
 REPO_TOOLS = ("repo_list", "repo_tree", "repo_search", "repo_read", "repo_log")  # P8.03, read-only
 SYNC_HINTS = {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": True}
 ACTION_HINTS = {
@@ -550,6 +553,7 @@ async def test_schemas_are_valid_and_annotations_correct(site: dict[str, str]) -
             or name in UNASSIGNED_ASSIGN_TOOLS
             or name in ADMIN_SET_TOOLS
             or name in OAUTH_SET_TOOLS
+            or name in GUARDRAIL_SET_TOOLS
             else REDUCE_HINTS
             if name in REDUCE_TOOLS
             or name in APP_REMOVE_TOOLS

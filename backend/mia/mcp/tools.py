@@ -78,6 +78,8 @@ TOOLS: tuple[str, ...] = (
     "oauth_client_revoke",
     "oauth_grant_revoke",
     "oauth_dcr_set",
+    "guardrails_get",
+    "guardrails_set",
 )
 """Registered tool names: the read tools (P3.07, ``mia.mcp.read_tools.READ_TOOLS``),
 ``source_query_ga4`` (P5.02, ``mia.mcp.ga4_tool``), ``sync_request`` (P8.02, ``mia.mcp.sync_tool``) and the
@@ -101,7 +103,8 @@ audit tools ``logs_get`` and ``mcp_calls_list`` (P17.19, ``mia.mcp.admin_tools.A
 page tools ``tokens_list``, ``token_revoke`` and ``mcp_bundle_get`` (P17.20,
 ``mia.mcp.admin_tools.TOKEN_TOOLS``) and the OAuth tools ``oauth_clients_list``, ``oauth_client_create``,
 ``oauth_client_revoke``, ``oauth_grant_revoke`` and ``oauth_dcr_set`` (P17.22,
-``mia.mcp.admin_tools.OAUTH_TOOLS``)."""
+``mia.mcp.admin_tools.OAUTH_TOOLS``) and the Guardrails page tools ``guardrails_get`` and the tighten-only
+``guardrails_set`` (P17.24, ``mia.mcp.action_tools.ACTIONS_TOOLS``)."""
 
 TOOL_SCOPES: dict[str, str] = {
     **dict.fromkeys(TOOLS, "read"),
@@ -141,6 +144,7 @@ TOOL_SCOPES: dict[str, str] = {
     "oauth_client_revoke": "admin",
     "oauth_grant_revoke": "admin",
     "oauth_dcr_set": "admin",
+    "guardrails_set": "admin",
     "actions_propose": "propose",
     "actions_cancel": "propose",
 }
