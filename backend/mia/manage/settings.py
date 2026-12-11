@@ -42,8 +42,8 @@ from mia.state.settings import (
     get_setting,
     normalize_public_url,
     public_url,
-    set_backup_keep,
-    set_deep_mode_retention_months,
+    raise_backup_keep,
+    raise_deep_mode_retention_months,
     set_update_check_enabled,
     update_check_enabled,
 )
@@ -402,14 +402,39 @@ def apply_safe(
     *,
     backups_keep: int | None = None,
     deep_mode_months: int | None = None,
-) -> None:
-    """Apply the ``apply`` changes of ``classify_change`` with the panel's setters; nothing else."""
+) -> list[SettingChange]:
+    """Apply the ``apply`` changes of ``classify_change`` with the panel's setters; nothing else.
+
+    A raise is checked again as it is written (P17 review r1): when the human changed the setting meanwhile,
+    a value that is no longer a raise is not written and its change comes back as ``same`` or ``human``.
+    Returns the changes as they ended."""
+    done: list[SettingChange] = []
     for change in changes:
         if change.outcome != "apply":
+            done.append(change)
             continue
         if change.setting == "backups_keep" and backups_keep is not None:
-            set_backup_keep(engine, backups_keep)
+            kept = raise_backup_keep(engine, backups_keep)
+            change = _raced(change, kept, backups_keep, "keeping fewer backups deletes the oldest ones")
         elif change.setting == "deep_mode_months" and deep_mode_months is not None:
-            set_deep_mode_retention_months(engine, deep_mode_months)
+            months = raise_deep_mode_retention_months(engine, deep_mode_months)
+            change = _raced(
+                change,
+                months,
+                deep_mode_months,
+                "a shorter retention deletes older deep mode events for good",
+            )
         elif change.setting == "update_check":
             set_update_check_enabled(engine, False)
+        done.append(change)
+    return done
+
+
+def _raced(change: SettingChange, result: tuple[int, bool], wanted: int, lower: str) -> SettingChange:
+    """``change`` after its conditional write: applied, or what the human's meanwhile value made it."""
+    stored, written = result
+    if written:
+        return change
+    if stored == wanted:
+        return SettingChange(change.setting, "same", "already kept (changed meanwhile)")
+    return SettingChange(change.setting, "human", f"changed meanwhile; {lower}")

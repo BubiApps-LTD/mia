@@ -393,7 +393,8 @@ class SettingsToolService:
                 compaction=None if retention is None else retention.compaction,
                 update_check=update_check,
             )
-            apply_safe(engine, changes, backups_keep=backups_keep, deep_mode_months=months)
+            # a raise is checked again as it is written: a human change meanwhile is not undone
+            changes = apply_safe(engine, changes, backups_keep=backups_keep, deep_mode_months=months)
         except SettingError as exc:
             raise ReadError(escape(str(exc))) from None
         origin = (public_url(engine) or LOOPBACK_ORIGIN).rstrip("/")

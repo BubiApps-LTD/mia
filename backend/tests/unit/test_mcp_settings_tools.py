@@ -166,3 +166,34 @@ async def test_settings_over_mcp_apply_only_safe_changes(site: TestClient) -> No
     assert "no admin scope" in await _refused(site, READ_ALL, "settings_get", {})
     assert "no admin scope" in await _refused(site, READ_ALL, "settings_set", {"backups_keep": 90})
     assert backup_keep(engine) == keep + 3
+
+
+def test_a_safe_raise_is_checked_again_when_it_is_written(tmp_path: Path) -> None:
+    """P17 review r1: ``settings_set`` sorted 7 -> 10 backups as safe, then the panel saved 20 before the
+    write. Writing 10 then would be a reduction the human never approved, so it is not written."""
+    from mia.manage.settings import apply_safe, classify_change
+    from mia.state import open_state, state_path
+    from mia.state.settings import (
+        backup_keep,
+        deep_mode_retention_months,
+        set_backup_keep,
+        set_deep_mode_retention_months,
+    )
+
+    engine = open_state(state_path(tmp_path))
+    try:
+        set_backup_keep(engine, 7)
+        set_deep_mode_retention_months(engine, 25)
+        changes = classify_change(engine, backups_keep=10, deep_mode_months=30)
+        assert [c.outcome for c in changes] == ["apply", "apply"]
+        set_backup_keep(engine, 20)  # the panel, meanwhile
+        set_deep_mode_retention_months(engine, 30)
+        done = apply_safe(engine, changes, backups_keep=10, deep_mode_months=30)
+        assert backup_keep(engine) == 20
+        assert deep_mode_retention_months(engine) == 30
+        assert [(c.setting, c.outcome) for c in done] == [
+            ("backups_keep", "human"),
+            ("deep_mode_months", "same"),
+        ]
+    finally:
+        engine.dispose()
