@@ -48,7 +48,7 @@ from mia.state.projects import (
     ProjectStore,
     normalize_repo_paths,
 )
-from mia.state.settings import read_deny, set_read_deny
+from mia.state.settings import add_read_deny_patterns, read_deny, set_read_deny
 from mia.vault import REDACTOR, Vault
 
 __all__ = [
@@ -268,7 +268,6 @@ def add_read_deny(engine: Engine, patterns: Iterable[str]) -> tuple[ReadDenyView
 
     Returns the list after the call and the normalized patterns that were not in it before. Raises
     ``SettingError`` for a malformed pattern or too many; nothing is stored then."""
-    before = read_deny(engine)
-    after = before if not (wanted := list(patterns)) else set_read_deny(engine, [*before, *wanted])
+    before, after = add_read_deny_patterns(engine, patterns)  # a concurrent addition is kept (S-04)
     known = set(before)
     return ReadDenyView(built_in=tuple(DENY), extra=tuple(after)), [p for p in after if p not in known]

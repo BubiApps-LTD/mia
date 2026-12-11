@@ -39,11 +39,12 @@ Values are JSON text; an absent key means the default.
 import json
 import re
 import secrets
+from collections.abc import Iterable
 from datetime import UTC, datetime
 from typing import Any, Final
 from urllib.parse import urlsplit
 
-from sqlalchemy import Engine, delete, select
+from sqlalchemy import Engine, delete, select, update
 from sqlalchemy.dialects.sqlite import insert
 
 from mia.state.schema import settings
@@ -266,6 +267,38 @@ def set_read_deny(engine: Engine, patterns: object) -> list[str]:
     value = normalize_read_deny(patterns)
     set_setting(engine, READ_DENY_KEY, value)
     return value
+
+
+def add_read_deny_patterns(engine: Engine, patterns: Iterable[str]) -> tuple[list[str], list[str]]:
+    """Add ``patterns`` to the stored additions, never dropping one another writer added meanwhile.
+
+    A compare-and-set on the stored text (P17 review r1, S-04): the write lands only if the list is still
+    the one read, otherwise the list is read again and the addition retried. Returns ``(before, after)``.
+    Raises ``SettingError`` for a malformed pattern or too many; nothing is stored then."""
+    wanted = list(patterns)
+    while True:
+        with engine.connect() as conn:
+            raw = conn.execute(
+                select(settings.c.value).where(settings.c.key == READ_DENY_KEY)
+            ).scalar_one_or_none()
+        before = [] if raw is None else normalize_read_deny(json.loads(raw))
+        after = normalize_read_deny([*before, *wanted])
+        if after == before:
+            return before, after
+        value = json.dumps(after, sort_keys=True)
+        now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        with engine.begin() as conn:
+            if raw is None:
+                stmt = insert(settings).values(key=READ_DENY_KEY, value=value, updated_at=now)
+                done = conn.execute(stmt.on_conflict_do_nothing(index_elements=[settings.c.key]))
+            else:
+                done = conn.execute(
+                    update(settings)
+                    .where(settings.c.key == READ_DENY_KEY, settings.c.value == raw)
+                    .values(value=value, updated_at=now)
+                )
+        if done.rowcount == 1:
+            return before, after
 
 
 MAX_CONCURRENCY_KEY: Final = "scheduler.max_concurrency"
