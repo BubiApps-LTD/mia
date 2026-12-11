@@ -74,7 +74,7 @@ from mia.lake.manifest import (
     RetentionRecord,
     Status,
 )
-from mia.lake.suppression import drop_suppressed, load_suppression
+from mia.lake.suppression import drop_suppressed, list_lock, load_suppression
 
 PROVENANCE: Final = ("source", "stream", "account_id", "pulled_at", "pull_id")
 REVISION_COLUMN: Final = "source_revision"
@@ -279,53 +279,58 @@ class LakeWriter:
             for part in parts.values():
                 part.writer.close()
             content_hash = digest.hexdigest()
+            # P17 review r1: an erasure may have added a person since the list was read above
+            with list_lock(self.lake.parent):  # held until the manifest is committed (mia.lake.suppression)
+                latest = load_suppression(self.lake.parent)
+                if latest - suppressed:
+                    rows, days = self._drop_late(parts, latest)
 
-            baseline = self._baseline(meta, content_hash) if meta.complete else None
-            if baseline is not None:
-                self._discard(parts)
-                status: Status = "unchanged"
-                same_as = baseline.same_as or baseline.pull_id
-                files: tuple[LakeFile, ...] = ()
-            else:
-                status = "empty" if rows == 0 else "written"
-                same_as = None
-                files_list = []
-                for month in sorted(parts):
-                    part = parts[month]
-                    commit_file(part.tmp, part.final)
-                    committed.append(part.final)
-                    files_list.append(
-                        LakeFile(
-                            path=part.final.relative_to(self.lake).as_posix(),
-                            month=month,
-                            rows=part.rows,
-                            bytes=part.final.stat().st_size,
-                            sha256=sha256_file(part.final),
+                baseline = self._baseline(meta, content_hash) if meta.complete else None
+                if baseline is not None:
+                    self._discard(parts)
+                    status: Status = "unchanged"
+                    same_as = baseline.same_as or baseline.pull_id
+                    files: tuple[LakeFile, ...] = ()
+                else:
+                    status = "empty" if rows == 0 else "written"
+                    same_as = None
+                    files_list = []
+                    for month in sorted(parts):
+                        part = parts[month]
+                        commit_file(part.tmp, part.final)
+                        committed.append(part.final)
+                        files_list.append(
+                            LakeFile(
+                                path=part.final.relative_to(self.lake).as_posix(),
+                                month=month,
+                                rows=part.rows,
+                                bytes=part.final.stat().st_size,
+                                sha256=sha256_file(part.final),
+                            )
                         )
-                    )
-                files = tuple(files_list)
-            record = PullRecord(
-                pull_id=pull_id,
-                source=meta.source,
-                stream=meta.stream,
-                account_id=meta.account_id,
-                pulled_at=pulled_at,
-                window_start=meta.window_start,
-                window_end=meta.window_end,
-                source_revision=meta.source_revision,
-                complete=meta.complete,
-                api_version=meta.api_version,
-                content_hash=content_hash,
-                rows=rows,
-                status=status,
-                same_as=same_as,
-                files=files,
-                store_app_ref=meta.store_app_ref,
-                data_start=min(days) if days else None,
-                data_end=max(days) if days else None,
-            )
-            self._commit_manifest(partition, name, record)
-            return record
+                    files = tuple(files_list)
+                record = PullRecord(
+                    pull_id=pull_id,
+                    source=meta.source,
+                    stream=meta.stream,
+                    account_id=meta.account_id,
+                    pulled_at=pulled_at,
+                    window_start=meta.window_start,
+                    window_end=meta.window_end,
+                    source_revision=meta.source_revision,
+                    complete=meta.complete,
+                    api_version=meta.api_version,
+                    content_hash=content_hash,
+                    rows=rows,
+                    status=status,
+                    same_as=same_as,
+                    files=files,
+                    store_app_ref=meta.store_app_ref,
+                    data_start=min(days) if days else None,
+                    data_end=max(days) if days else None,
+                )
+                self._commit_manifest(partition, name, record)
+                return record
         except BaseException:
             self._discard(parts)
             for path in committed:  # renamed but never listed: not part of the lake
@@ -398,6 +403,29 @@ class LakeWriter:
         part = _Part(month, tmp, final, pq.ParquetWriter(tmp, schema, compression=COMPRESSION))
         parts[month] = part
         return part
+
+    @staticmethod
+    def _drop_late(parts: dict[str, _Part], hashes: frozenset[str]) -> tuple[int, list[date]]:
+        """Drop from the written parts the rows of people suppressed while the pull ran; the rows and the
+        oldest and newest ``source_date`` that remain."""
+        days: list[date] = []
+        for month in list(parts):
+            part = parts[month]
+            table = pq.read_table(part.tmp)
+            kept = pa.Table.from_batches(
+                [drop_suppressed(b, hashes) for b in table.to_batches()], schema=table.schema
+            )
+            if not kept.num_rows:
+                part.tmp.unlink(missing_ok=True)
+                del parts[month]
+                continue
+            if kept.num_rows < table.num_rows:
+                pq.write_table(kept, part.tmp, compression=COMPRESSION)
+            part.rows = kept.num_rows
+            if DATE_COLUMN in kept.schema.names:
+                bounds = pc.min_max(kept.column(DATE_COLUMN))
+                days += [d for d in (bounds["min"].as_py(), bounds["max"].as_py()) if d is not None]
+        return sum(p.rows for p in parts.values()), days
 
     @staticmethod
     def _discard(parts: dict[str, _Part]) -> None:

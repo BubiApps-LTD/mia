@@ -37,13 +37,22 @@ its decimal text (GA4's ``int_value`` of a ``user_id`` parameter, a numeric ``us
 integer leaf without one (a timestamp, a count, an id's metadata such as ``set_timestamp_micros``) never is.
 
 The provenance columns are not personal and are never matched.
+
+**A pull beside an erasure** (P17 review r1). ``person_purge`` erases inside the running service, so a pull
+may have read the list before the person was added and commit after the erasure's scan of the lake. A
+pull therefore reads the list again when it commits and drops the newly suppressed rows then; it holds
+``list_lock`` shared from that second read until its manifest is committed, and ``add_suppression`` holds
+it exclusive. Either the pull commits before the person is added (the erasure's scan, which follows,
+erases its rows) or its second read sees the person.
 """
 
+import fcntl
 import hashlib
 import json
 import os
 import re
 from collections.abc import Collection, Iterator
+from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Final
@@ -114,19 +123,34 @@ def load_suppression(data_dir: Path) -> frozenset[str]:
     return frozenset(data.get("hashes", []))
 
 
+@contextmanager
+def list_lock(data_dir: Path, *, exclusive: bool = False) -> Iterator[None]:
+    """An advisory ``flock`` on the lake folder (no lock file): a pull's commit holds it shared, a change of
+    the list exclusive (module docstring). It holds across processes and threads (one descriptor each)."""
+    lake = data_dir / "lake"
+    lake.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd = os.open(lake, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH)
+        yield
+    finally:
+        os.close(fd)  # closing the descriptor releases the lock
+
+
 def add_suppression(data_dir: Path, hashes: Collection[str]) -> frozenset[str]:
     """Add ``hashes`` to the list (tmp → fsync → rename); returns the whole list."""
-    merged = load_suppression(data_dir) | frozenset(hashes)
-    folder = data_dir / ERASURE_DIR
-    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-    final = folder / SUPPRESSION_FILE
-    tmp = folder / f".{SUPPRESSION_FILE}.tmp"
-    with tmp.open("w", encoding="utf-8") as fh:
-        json.dump({"version": 1, "hashes": sorted(merged)}, fh)
-        fh.flush()
-        os.fsync(fh.fileno())
-    os.replace(tmp, final)
-    return merged
+    with list_lock(data_dir, exclusive=True):  # no pull is between its second read and its commit
+        merged = load_suppression(data_dir) | frozenset(hashes)
+        folder = data_dir / ERASURE_DIR
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        final = folder / SUPPRESSION_FILE
+        tmp = folder / f".{SUPPRESSION_FILE}.tmp"
+        with tmp.open("w", encoding="utf-8") as fh:
+            json.dump({"version": 1, "hashes": sorted(merged)}, fh)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, final)
+        return merged
 
 
 # --- personal id values of a table at any depth -----------------------------------------------------------

@@ -550,3 +550,20 @@ def test_integer_ids_in_the_ga4_export_match_and_integer_metadata_does_not() -> 
     )
     assert matching_rows(ids, {"42"}) == {0}
     assert hashed_values(ids, {id_hash("42"), id_hash("9")}) == {"42", "9"}
+
+
+def test_a_pull_running_during_an_erasure_never_brings_the_person_back(tmp_path: Path) -> None:
+    # P17 review r1: the pull read the suppression list before the erasure added the person, and its scan of
+    # the lake ran before the pull committed; the pull must check the list again when it commits
+    lake = tmp_path / "lake"
+    clock = Clock(datetime(2026, 2, 1, tzinfo=UTC))
+
+    def delivery() -> Any:
+        yield _rows(("u-1", [], None, "erased"), ("u-2", [], None, "kept"))
+        add_suppression(tmp_path, {id_hash("u-1")})  # person_purge confirmed while the pull runs
+        erase_lake(lake, {"u-1"}, setting="test", always_record=True, clock=clock)
+
+    meta = PullMeta(source="demo", stream="events", account_id="acc")
+    record = LakeWriter(lake, clock=clock).write_pull(meta, SCHEMA, delivery())
+    assert [r["payload"] for r in _values(lake)] == ["kept"]
+    assert record.rows == 1
