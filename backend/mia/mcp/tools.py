@@ -33,6 +33,8 @@ TOOLS: tuple[str, ...] = (
     "live_entity_get",
     "actions_propose",
     "actions_cancel",
+    "actions_undo_propose",
+    "action_verify_manual",
     "connection_test",
     "connection_credential_link",
     "setup_status",
@@ -104,7 +106,8 @@ page tools ``tokens_list``, ``token_revoke`` and ``mcp_bundle_get`` (P17.20,
 ``mia.mcp.admin_tools.TOKEN_TOOLS``) and the OAuth tools ``oauth_clients_list``, ``oauth_client_create``,
 ``oauth_client_revoke``, ``oauth_grant_revoke`` and ``oauth_dcr_set`` (P17.22,
 ``mia.mcp.admin_tools.OAUTH_TOOLS``) and the Guardrails page tools ``guardrails_get`` and the tighten-only
-``guardrails_set`` (P17.24, ``mia.mcp.action_tools.ACTIONS_TOOLS``)."""
+``guardrails_set`` (P17.24, ``mia.mcp.action_tools.ACTIONS_TOOLS``) and ``actions_undo_propose`` with
+``action_verify_manual`` (P17.26, ``mia.mcp.action_tools.ACTIONS_TOOLS``)."""
 
 TOOL_SCOPES: dict[str, str] = {
     **dict.fromkeys(TOOLS, "read"),
@@ -147,6 +150,8 @@ TOOL_SCOPES: dict[str, str] = {
     "guardrails_set": "admin",
     "actions_propose": "propose",
     "actions_cancel": "propose",
+    "actions_undo_propose": "propose",
+    "action_verify_manual": "propose",
 }
 """The scope each tool needs (P16.07): the one table the pre-dispatch step-up check (``mia.mcp.server``)
 and the guide (P16.16) read. The tools run the same check themselves (``Caller.require``), so a call that

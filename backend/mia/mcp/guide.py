@@ -420,6 +420,9 @@ def setup_markdown(status: SetupStatusResult | None, why_not: str | None = None)
         "`admin`) only tightens: the master switch off, disabling, a lower limit, ceiling or account limit "
         "apply at once; switching on, enabling, raising or removing returns the Guardrails page for the "
         "human. The switch, enablement and numeric limits need an all-projects token.",
+        "- `actions_undo_propose` (scope `propose`) proposes an applied action's undo as a new proposal the "
+        "human approves in the panel; `action_verify_manual` (scope `propose`) reads a manual step back and "
+        "marks it applied only when every field holds. Neither sends anything to the ad account.",
         "- `sync_request(connection=...)` queues every stream that is on, like the panel's Sync now; "
         "`stream_history_retry` queues a stream's failed history parts again (scope `sync`).",
         "- `connection_writes_disable` (scope `configure`) deletes an ad connection's write key; "

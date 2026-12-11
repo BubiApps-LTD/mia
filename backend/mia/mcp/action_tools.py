@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """The proposal tools (P9.01, docs/mcp/tools.md): ``actions_capabilities``, ``actions_list``,
-``actions_get`` (``read`` scope, read-only), ``actions_propose`` and ``actions_cancel`` (``propose`` scope),
-and ``live_entity_get`` (P9.18, ``read`` scope, read-only, open world): the current state of one bound ad
-entity from the platform's API, kept in ``hist.live_entity_reads``.
+``actions_get`` (``read`` scope, read-only), ``actions_propose``, ``actions_cancel``, ``actions_undo_propose``
+and ``action_verify_manual`` (``propose`` scope, P17.26), and ``live_entity_get`` (P9.18, ``read`` scope,
+read-only, open world): the current state of one bound ad entity from the platform's API, kept in
+``hist.live_entity_reads``.
 
 The Guardrails page (P17.24, ``mia.manage.guardrails``): ``guardrails_get`` (``read`` scope, read-only) is the
 panel's ``getWriteSettings`` for one project: the master switch, per platform the action types with their
@@ -15,6 +16,11 @@ change nothing and return the ``human_step_link(step=guardrails)`` page. The swi
 numeric limits serve every project, so changing them needs an all-projects token; a restricted token changes
 only a ceiling or account limit no other project uses (U-09). Connection and account names, entities and the
 event values are typed by people or reported by the source: escaped and marked untrusted (S-08).
+
+``actions_undo_propose`` records an applied action's stored inverse as a new proposal of the token (the
+panel's ``undoAction``); ``action_verify_manual`` reads a ``manual_required`` step back and marks it
+``applied`` only when every changed field holds (the panel's ``verifyManualAction``, ``mia.actions.manual``).
+Neither sends anything to the ad account.
 
 A proposal has no effect on an ad account: it waits for a per-action approval in the panel (U-02). There is
 deliberately no approve or execute tool, and this module reaches neither ``ApprovalService`` nor the
@@ -108,7 +114,25 @@ UNTRUSTED_FIELDS: Final = (
     "actions[].diff[].before",
     "actions[].warnings",
 )
-ACTIONS_TOOLS: Final = (*READ_TOOLS, "actions_propose", "actions_cancel", GUARDRAILS_SET)
+UNDO_PROPOSE: Final = "actions_undo_propose"
+VERIFY_MANUAL: Final = "action_verify_manual"
+VERIFY_HINTS: Final = ToolAnnotations(
+    read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=True
+)
+"""Reads the ad platform (open world) and sends nothing; it only moves MIA's own record of a manual step to
+``applied`` once the read-back matches, so the same call again changes nothing more (idempotent)."""
+VERIFY_PROVENANCE: Final = (
+    "provenance: a live read of the entity from the {source} API through connection {connection}, compared "
+    "with the action's expected values in state.sqlite; nothing was sent to the platform"
+)
+ACTIONS_TOOLS: Final = (
+    *READ_TOOLS,
+    "actions_propose",
+    "actions_cancel",
+    UNDO_PROPOSE,
+    VERIFY_MANUAL,
+    GUARDRAILS_SET,
+)
 """Every tool this module registers (``live_entity_get`` and ``guardrails_get`` are read tools)."""
 ADMIN_SCOPE: Final = "admin"
 GUARDRAILS_STEP: Final = "guardrails"
@@ -262,6 +286,21 @@ class CancelResult(ProposalDetail):
     cancelled: list[str] = Field(
         description="Actions this call cancelled: pending ones and closed manual steps (manual_required)."
     )
+
+
+class UndoResult(ProposalDetail):
+    replayed: bool = Field(description="True when an undo of this action by this token was still pending.")
+    undo_of: str = Field(description="The applied action this proposal undoes.")
+
+
+class VerifyResult(_Out):
+    project_id: str
+    action_id: str
+    status: str = Field(
+        description="applied when the read-back matches every changed field; else still manual_required."
+    )
+    verified: bool = Field(description="True when this read-back marked the step applied.")
+    detail: str | None = Field(description="What the read-back showed, as kept in the audit log.")
 
 
 class GetResult(ProposalDetail):
@@ -622,6 +661,31 @@ class ActionToolService:
         data = self._proposals.cancel(proposer, self._one(project), proposal_id, action_ids, reason)
         return _fit(self._head(caller, data))
 
+    async def undo(self, caller: Caller, project: str, action_id: str) -> dict[str, Any]:
+        """The panel's ``undoAction`` (P17.26): a new proposal from the stored inverse, by this token."""
+        proposer = self._proposer(caller, PROPOSE_SCOPE)
+        data = await self._proposals.propose_undo(
+            proposer, self._one(project), action_id, requested="by the agent"
+        )
+        data = {**data, "undo_of": action_id}
+        return _fit(await anyio.to_thread.run_sync(self._head, caller, data))
+
+    async def verify_manual(self, caller: Caller, project: str, action_id: str) -> dict[str, Any]:
+        """The panel's ``verifyManualAction`` (P17.26): read back a manual step; nothing is sent."""
+        proposer = self._proposer(caller, PROPOSE_SCOPE)
+        project = self._one(project)
+        outcome = await self._proposals.verify_manual(proposer, project, action_id)
+        action = await anyio.to_thread.run_sync(self._proposals.action, proposer, project, action_id)
+        return {
+            "provenance": VERIFY_PROVENANCE.format(source=action.source, connection=action.connection_id),
+            "untrusted": field_mark([]),
+            "project_id": project,
+            "action_id": action_id,
+            "status": outcome.status,
+            "verified": outcome.status == "applied",
+            "detail": outcome.detail,
+        }
+
     async def get(self, caller: Caller, project: str, proposal_id: str) -> dict[str, Any]:
         """The panel's proposal review (``getProposalReview``, P17.25) with each manual step's link."""
         proposer = self._proposer(caller, READ_SCOPE)
@@ -834,6 +898,7 @@ class ActionToolService:
 
 
 ProposalId = Annotated[str, Field(description="A proposal ID from actions_propose or actions_list.")]
+ActionId = Annotated[str, Field(max_length=200, description="An action ID from actions_get.")]
 
 
 def register_action_tools(server: MCPServer, service: ActionToolService) -> None:
@@ -998,6 +1063,49 @@ def register_action_tools(server: MCPServer, service: ActionToolService) -> None
         ] = None,
     ) -> Annotated[CallToolResult, CancelResult]:
         return await sync(service.cancel, project, proposal_id, action_ids, reason)
+
+    @server.tool(
+        name=UNDO_PROPOSE,
+        title="Propose an undo",
+        description=(
+            "Propose the undo of an applied action: its stored inverse (back to the values read before it) "
+            "becomes a new proposal, which the user approves action by action in the MIA panel like any "
+            "other. Nothing changes on the ad account without that approval. Repeating the call returns "
+            "the still-pending undo."
+        ),
+        annotations=PROPOSE_HINTS,
+        structured_output=True,
+    )
+    async def actions_undo_propose(
+        project: Project, action_id: ActionId
+    ) -> Annotated[CallToolResult, UndoResult]:
+        who = caller()
+        try:
+            data = await service.undo(who, project, action_id)
+        except (ReadError, ProposalError) as exc:
+            raise ToolError(str(exc)) from exc
+        return _result(data)
+
+    @server.tool(
+        name=VERIFY_MANUAL,
+        title="Verify a manual step",
+        description=(
+            "Read back a manual step (manual_required: the user applies the change in the platform UI) "
+            "from the ad platform's API: it becomes applied only when every changed field holds, else it "
+            "stays open and the read-back is kept in the audit log. Nothing is sent to the ad account."
+        ),
+        annotations=VERIFY_HINTS,
+        structured_output=True,
+    )
+    async def action_verify_manual(
+        project: Project, action_id: ActionId
+    ) -> Annotated[CallToolResult, VerifyResult]:
+        who = caller()
+        try:
+            data = await service.verify_manual(who, project, action_id)
+        except (ReadError, ProposalError) as exc:
+            raise ToolError(str(exc)) from exc
+        return _result(data)
 
     @server.tool(
         name=GUARDRAILS_GET,

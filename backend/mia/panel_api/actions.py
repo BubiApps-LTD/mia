@@ -37,7 +37,7 @@ from sqlalchemy import Engine
 
 from mia.actions import catalog, state_machine
 from mia.actions.approval import ApprovalError, ApprovalService
-from mia.actions.guardrails import APPLIED, GuardrailError
+from mia.actions.guardrails import GuardrailError
 from mia.actions.manual import MANUAL, Outcome
 from mia.actions.proposals import EVIDENCE_ACCESS, ProposalError, ProposalService, Proposer
 from mia.actions.store import ActionRecord, ProposalStore
@@ -53,7 +53,6 @@ APPROVE_ALL_MAX: Final = 10
 PANEL_TOKEN: Final = "panel"  # noqa: S105 - a proposer ID, not a secret
 """The proposer of undo proposals: not an MCP token, so no agent can replay or cancel them."""
 LIST_MAX: Final = 100
-UNDO_KEYS: Final = 100
 
 Session = Annotated[PanelSession, Depends(require_session)]
 
@@ -517,34 +516,12 @@ async def undo_action(action_id: str, session: Session, request: Request) -> Und
     """Propose the stored inverse of an applied action as a new proposal (the same approval flow)."""
     service = _proposals(request)
     action = await anyio.to_thread.run_sync(_action, request, action_id)
-    if action.status not in APPLIED or not action.inverse:
-        raise HTTPException(status.HTTP_409_CONFLICT, f"the action is {action.status}; only an applied one")
     proposer = Proposer(PANEL_TOKEN, None, by=_actor(session))
-    key = await anyio.to_thread.run_sync(_undo_key, service, ProposalStore(_engine(request)), action)
-    rationale = (
-        f"Undo of action {action.action_id} ({action.action_type} on {action.entity}), requested in the "
-        f"panel: back to the values read before it. {catalog.UNDO_NOTICE}"
-    )
     try:
-        undo = await service.undo_input(action)
-        result = await service.propose(proposer, action.project_id, [undo], rationale, idempotency_key=key)
+        result = await service.propose_undo(proposer, action.project_id, action_id, requested="in the panel")
     except ProposalError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
     return UndoResult(proposal_id=result["proposal_id"], replayed=bool(result["replayed"]))
-
-
-def _undo_key(service: ProposalService, store: ProposalStore, action: ActionRecord) -> str:
-    """The idempotency key of the undo: the still-pending earlier undo is replayed, else a fresh key."""
-    service.expire_due()
-    for n in range(1, UNDO_KEYS + 1):
-        key = f"undo:{action.action_id}:{n}"
-        found = store.by_idempotency_key(PANEL_TOKEN, action.project_id, key)
-        if found is None:
-            return key
-        record = store.get(found)
-        if record is not None and any(a.status == state_machine.PENDING for a in record.actions):
-            return key
-    raise HTTPException(status.HTTP_409_CONFLICT, "this action was undone too many times")
 
 
 # --- guardrail settings ----------------------------------------------------------------------------------

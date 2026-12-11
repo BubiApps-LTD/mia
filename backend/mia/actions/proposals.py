@@ -34,6 +34,11 @@ approval is bound to it, P9.03) and one audit event each. Pending actions expire
 re-authentication, whether "approve all" covers it, whether undo is available and, for a ``manual_required``
 action, the direct link into the platform UI (``manual_link``). ``cancel`` takes a reason (kept in the audit
 event) and closes a ``manual_required`` step as ``cancelled`` too (``mia.actions.manual``); it sends nothing.
+
+``propose_undo`` (P17.26) records an applied action's stored inverse as a new proposal of the caller, which
+waits for its own per-action approval like any other; a still-pending earlier undo by the same proposer is
+replayed. ``verify_manual`` reads a ``manual_required`` step back through the live read and marks it
+``applied`` only when every changed field holds (``mia.actions.manual``). The panel and MCP share both.
 """
 
 import secrets
@@ -60,7 +65,7 @@ from mia.actions.guardrails import (
     evaluate,
     reservation,
 )
-from mia.actions.manual import MANUAL, ManualLink, ManualSteps, reason_detail
+from mia.actions.manual import MANUAL, ManualLink, ManualSteps, Outcome, reason_detail
 from mia.actions.platforms import WRITE_SPECS
 from mia.actions.spec import ActionRejectedError, Impact, PartialInverse, WriteSpecs
 from mia.actions.store import (
@@ -99,6 +104,9 @@ WRITES_NOT_ENABLED: Final = (
     'writes are not enabled for this connection; the user completes "Enable writes" for it on the '
     "panel's Connections page (a separate write credential, D-13)"
 )
+
+UNDO_KEYS: Final = 100
+"""How many undo proposals one proposer may record for one applied action."""
 
 LiveRead = Callable[[str, str, str], Awaitable[LiveEntity]]
 """(connection_id, source, entity) -> the entity's live state; ``EntityNotFoundError`` outside the account."""
@@ -610,6 +618,54 @@ class ProposalService:
             params=params,
             connection_id=action.connection_id,
         )
+
+    def action(self, proposer: Proposer, project: str, action_id: str) -> ActionRecord:
+        """The action ``action_id`` of ``project`` as the proposer may see it; refused for any other project
+        (U-09)."""
+        self._project(proposer, project)
+        action = self._store().action(action_id) if isinstance(action_id, str) else None
+        if action is None or action.project_id != project:
+            raise ProposalError("unknown action in this project; see actions_get")
+        return action
+
+    def _undo_key(self, proposer: Proposer, action: ActionRecord) -> str:
+        """The idempotency key of an undo: the proposer's still-pending earlier undo is replayed, else a
+        fresh key."""
+        self.expire_due()
+        store = self._store()
+        for n in range(1, UNDO_KEYS + 1):
+            key = f"undo:{action.action_id}:{n}"
+            found = store.by_idempotency_key(proposer.token_id, action.project_id, key)
+            if found is None:
+                return key
+            record = store.get(found)
+            if record is not None and any(a.status == state_machine.PENDING for a in record.actions):
+                return key
+        raise ProposalError("this action was undone too many times")
+
+    async def propose_undo(
+        self, proposer: Proposer, project: str, action_id: str, *, requested: str
+    ) -> dict[str, Any]:
+        """Propose the stored inverse of an applied action as a new proposal (P9.04, P17.26): it needs its
+        own per-action approval in the panel like any proposal (U-02); ``requested`` names who asked."""
+        action = await anyio.to_thread.run_sync(self.action, proposer, project, action_id)
+        if action.status not in APPLIED or not action.inverse:
+            raise ProposalError(f"the action is {action.status}; only an applied one can be undone")
+        key = await anyio.to_thread.run_sync(self._undo_key, proposer, action)
+        rationale = (
+            f"Undo of action {action.action_id} ({action.action_type} on {action.entity}), requested "
+            f"{requested}: back to the values read before it. {catalog.UNDO_NOTICE}"
+        )
+        undo = await self.undo_input(action)
+        return await self.propose(proposer, action.project_id, [undo], rationale, idempotency_key=key)
+
+    # --- manual steps -----------------------------------------------------------------------------------
+
+    async def verify_manual(self, proposer: Proposer, project: str, action_id: str) -> Outcome:
+        """Read back a manual step the user applied in the platform UI; ``applied`` only when every changed
+        field holds, else it stays ``manual_required`` with the read-back audited. Nothing is sent."""
+        await anyio.to_thread.run_sync(self.action, proposer, project, action_id)
+        return await self._steps().verify(action_id, actor=proposer.actor, read=self._live_read)
 
     # --- cancel -----------------------------------------------------------------------------------------
 

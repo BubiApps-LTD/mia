@@ -38,7 +38,7 @@ MIA never sends anything for a manual step.
 import hashlib
 import hmac
 import secrets
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
@@ -52,7 +52,7 @@ from sqlalchemy.exc import IntegrityError
 from mia.actions import executor, state_machine
 from mia.actions.dispatch import Dispatcher, DispatchRequest
 from mia.actions.guardrails import GuardrailStore, GuardrailViolation, Planned, evaluate, reservation
-from mia.actions.manual import ManualLink, ManualSteps, Outcome, reason_detail, short
+from mia.actions.manual import ManualLink, ManualSteps, Outcome, changed_held, compare, reason_detail, short
 from mia.actions.platforms import WRITE_SPECS
 from mia.actions.proposals import STATUS_FIELD, Assignment, LiveRead, assigned
 from mia.actions.spec import ActionRejectedError, Impact, WriteSpecs
@@ -97,26 +97,6 @@ def sign(
     """Hex HMAC-SHA256 of an approval's fixed fields under the installation's approval key."""
     message = dumps([approval_id, action_id, payload_digest, session_id, approved_at, bool(reauthenticated)])
     return hmac.new(key, message.encode(), hashlib.sha256).hexdigest()
-
-
-def compare(expected: Mapping[str, Any], live: Mapping[str, Any]) -> tuple[list[str], list[str]]:
-    """(matching, differing) fields of ``expected`` against the live values (both as plain JSON)."""
-    fields = sorted(expected)
-    now = plain({f: live.get(f) for f in fields})
-    matching = [f for f in fields if now[f] == expected[f]]
-    return matching, [f for f in fields if f not in matching]
-
-
-def changed_held(action: ActionRecord, live: Mapping[str, Any]) -> tuple[list[str], list[str]]:
-    """(changed fields that hold their proposed value, fields of ``after`` that differ from it).
-
-    Only a field whose proposed value differs from its value before can count as applied: an unchanged
-    field kept in ``after`` (a routing or strategy dependency such as the budget resource) holds whether
-    or not anything was applied. It still counts against ``applied`` when its live value moved: the
-    changed values were then read through another resource or strategy (a campaign moved to another
-    budget of the same amount), so the read-back does not confirm them on the entity MIA wrote to."""
-    matching, differing = compare(action.after, live)
-    return [f for f in matching if action.before.get(f) != action.after[f]], differing
 
 
 def _write_lock(conn: SAConnection) -> None:
@@ -596,9 +576,6 @@ class ApprovalService:
         """The send-nothing manual-step code (``mia.actions.manual``, shared with MCP since P17.25)."""
         return ManualSteps(self._engine, self._clock, self._ui_link, ApprovalError)
 
-    def _manual(self, action_id: str) -> ActionRecord:
-        return self._steps().open_step(action_id)
-
     async def manual_link(self, action_id: str) -> str | None:
         """The direct link that opens a ``manual_required`` action's entity in the platform UI, if known."""
         return await self._steps().link(action_id)
@@ -609,42 +586,7 @@ class ApprovalService:
         Nothing is sent. A read-back that does not match yet (or fails) keeps the step open and is audited."""
         if not isinstance(session_id, str) or not session_id:
             raise ApprovalError("a verification needs the panel session")
-        action = await anyio.to_thread.run_sync(self._manual, action_id)
-        actor = f"panel:{session_id}"
-        try:
-            live = await self._live_read(action.connection_id, action.source, action.entity)
-        except EntityNotFoundError:
-            note = "not verified: the entity is no longer in the account"
-        except Exception as exc:
-            note = f"not verified: the live read failed ({type(exc).__name__})"
-        else:
-            moved = (
-                action.entity_kind != "campaign"
-                and str(live.fields.get("campaign_id") or "") != action.campaign_id
-            )
-            matching, differing = changed_held(action, live.fields)
-            when = iso(live.read_at)
-            if moved:
-                note = "not verified: the entity moved to another campaign"
-            elif not differing:
-                return await anyio.to_thread.run_sync(
-                    partial(
-                        self._close_manual,
-                        action_id,
-                        "applied",
-                        actor,
-                        f"applied manually in the platform UI; read-back at {when} matches "
-                        "every changed field",
-                    )
-                )
-            elif matching:
-                note = (
-                    f"not verified: read-back at {when} shows {', '.join(matching)} applied, "
-                    f"{', '.join(differing)} not yet"
-                )
-            else:
-                note = f"not verified: read-back at {when} shows no change yet ({', '.join(differing)})"
-        return await anyio.to_thread.run_sync(partial(self._note_manual, action_id, actor, note))
+        return await self._steps().verify(action_id, actor=f"panel:{session_id}", read=self._live_read)
 
     def dismiss_manual(self, action_id: str, *, session_id: str, reason: str | None = None) -> Outcome:
         """Close a manual step the user will not apply (``cancelled``); nothing was or will be sent."""
@@ -652,12 +594,6 @@ class ApprovalService:
             raise ApprovalError("closing a manual step needs the panel session")
         detail = reason_detail(reason, "not applied; closed in the panel")
         return self._steps().dismiss(action_id, actor=f"panel:{session_id}", detail=detail)
-
-    def _close_manual(self, action_id: str, new: str, actor: str, detail: str) -> Outcome:
-        return self._steps().close(action_id, new, actor, detail)
-
-    def _note_manual(self, action_id: str, actor: str, detail: str) -> Outcome:
-        return self._steps().note(action_id, actor, detail)
 
     # --- reconciliation -----------------------------------------------------------------------------------
 

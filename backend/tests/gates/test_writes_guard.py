@@ -137,7 +137,17 @@ def test_tool_check_fails_on_a_planted_tool(name: str) -> None:
     assert forbidden_tool_names(["actions_propose", name]) == [name]
 
 
-@pytest.mark.parametrize("name", ["actions_propose", "actions_cancel", "actions_capabilities", "actions_get"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "actions_propose",
+        "actions_cancel",
+        "actions_capabilities",
+        "actions_get",
+        "actions_undo_propose",  # P17.26: a new proposal, approved in the panel
+        "action_verify_manual",  # P17.26: a read-back, nothing is sent
+    ],
+)
 def test_tool_check_allows_proposal_tools(name: str) -> None:
     assert forbidden_tool_names([name]) == []
 

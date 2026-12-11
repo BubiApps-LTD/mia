@@ -13,7 +13,7 @@ Scopes:
 
 ## Provenance discipline
 
-Results start with provenance (`last_pull`, `caveats`): cite it; say first if a source is stale (`sync_request`, poll `sync_status`) or failed. On `auth_error`, `connection_test` re-tests, `connection_credential_link` gets a new key.
+Results start with provenance (`last_pull`, `caveats`): cite it; say first if a source is stale (`sync_request`, `sync_status`) or failed. On `auth_error`, `connection_test` re-tests, `connection_credential_link` gets a new key.
 
 ## Time and money
 
@@ -21,7 +21,7 @@ Align days by `source_date`/`source_tz`; name your zone. App revenue is RevenueC
 
 ## Restatement and maturity
 
-Days in `restatement_window` are provisional. Current `hist` rows have valid_to = 'infinity' (never NULL): filter on it. Flag young cohorts.
+Days in `restatement_window` are provisional. Current `hist` rows have valid_to = 'infinity', never NULL. Flag young cohorts.
 
 ## Attribution and capabilities
 
@@ -33,7 +33,7 @@ Show weak matches; read repo/platform docs.
 
 ## Writes
 
-Read `live_entity_get`, respect `actions_capabilities`, then `actions_propose` with rationale and evidence; check before/after. Never call a proposal approved or applied before MIA does.
+Check `live_entity_get`, `actions_capabilities`, then `actions_propose` with rationale, evidence. Never call a proposal approved or applied before MIA does.
 
 ## Code
 

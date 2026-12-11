@@ -222,6 +222,20 @@ ACTION_HINTS = {
         "idempotentHint": True,
         "openWorldHint": False,
     },
+    # P17.26: the undo records a new proposal like actions_propose; verification reads the platform and
+    # only moves MIA's own record of a manual step, idempotently
+    "actions_undo_propose": {
+        "readOnlyHint": False,
+        "destructiveHint": False,
+        "idempotentHint": False,
+        "openWorldHint": True,
+    },
+    "action_verify_manual": {
+        "readOnlyHint": False,
+        "destructiveHint": False,
+        "idempotentHint": True,
+        "openWorldHint": True,
+    },
     # P9.18: reads the ad platform (open world), changes nothing there, each read is kept
     "live_entity_get": SOURCE_HINTS,
 }

@@ -359,10 +359,10 @@ def test_an_undocumented_tool_fails(facts: dict[str, Any]) -> None:
 
 def test_a_planned_row_whose_task_is_checked_fails(facts: dict[str, Any]) -> None:
     tree: Tree = facts["tree"]
-    todo = re.sub(r"^- \[ \] (.*?\*\*P17\.26 —)", r"- [x] \1", tree.todo, count=1, flags=re.MULTILINE)
+    todo = re.sub(r"^- \[ \] (.*?\*\*P17\.28 —)", r"- [x] \1", tree.todo, count=1, flags=re.MULTILINE)
     assert todo != tree.todo
     problems = _problems(facts, replace(tree, todo=todo))
-    assert any("stale planned row: P17.26" in p for p in problems), problems
+    assert any("stale planned row: P17.28" in p for p in problems), problems
 
 
 def test_a_drifted_tool_registry_fails(facts: dict[str, Any]) -> None:
