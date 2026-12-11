@@ -156,6 +156,39 @@ async def test_a_retry_overlapping_the_verification_that_applied_returns_its_res
     assert events(site, action_id) == trail
 
 
+async def test_an_overlapping_verification_that_closes_second_returns_the_stored_result(
+    site: Site,  # noqa: F811
+) -> None:
+    # P17 review round 2 (P17F-r1-P17-05): two verifications both see the step open and both read back a
+    # match. The other one commits "applied" first; this one reaches the closing after that commit. It
+    # returns the stored applied result (the same detail as a later retry), not "moved meanwhile".
+    action_id = await manual(site, TWO_FIELDS_S1)
+    site.platform.entities["adset/s1"].update({"daily_budget": "41.00", "countries": "DE,FR"})
+    other: list[Any] = []
+    reads = 0
+
+    async def overlapped(connection_id: str, source: str, entity: str) -> Any:
+        nonlocal reads
+        reads += 1
+        if reads == 1:  # the other verification runs to its commit while this one reads back
+            other.append(await site.approvals.verify_manual(action_id, session_id=OTHER_SESSION))
+        site.clock.now += timedelta(seconds=1)  # this read-back is later, so its detail would differ
+        return await site.platform.live_read(connection_id, source, entity)
+
+    site.approvals._live_read = overlapped
+    outcome = await site.approvals.verify_manual(action_id, session_id=SESSION)
+    site.approvals._live_read = site.platform.live_read
+    (first,) = other
+    assert first.status == "applied"
+    assert outcome == first
+    trail = events(site, action_id)
+    assert [e[:3] for e in trail if e[1] == "applied"] == [
+        ("manual_required", "applied", f"panel:{OTHER_SESSION}")
+    ]
+    assert await site.approvals.verify_manual(action_id, session_id=SESSION) == first  # a later retry agrees
+    assert events(site, action_id) == trail
+
+
 async def test_a_failed_live_read_keeps_the_step_open(site: Site) -> None:  # noqa: F811
     action_id = await manual(site)
     del site.platform.entities["campaign/c1"]

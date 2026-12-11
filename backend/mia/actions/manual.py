@@ -9,7 +9,8 @@ direct link into the platform UI (:meth:`ManualSteps.link`), closing the step as
 the entity through the read-only live path and moves the step to ``applied`` only when every changed field
 holds; otherwise the read-back is audited and the step stays open. A repeat on a step an earlier
 verification already applied (the caller lost that answer) returns the same ``applied`` result and reads
-or records nothing (:meth:`ManualSteps.verified`). Nothing is ever sent.
+or records nothing (:meth:`ManualSteps.verified`); so does a verification that overlaps the one that
+applied it, whichever point it reached. Nothing is ever sent.
 
 It imports neither ``mia.actions.approval`` nor ``mia.actions.executor``, so the panel (through
 ``ApprovalService``) and MCP (through ``ProposalService``, ``writes-mcp-no-approval``) run the same code.
@@ -29,6 +30,7 @@ from mia.connectors.base.live import EntityNotFoundError, LiveEntity
 
 MANUAL: Final = "manual_required"
 APPLIED: Final = "applied"
+MOVED: Final = "moved meanwhile"
 MAX_DETAIL: Final = 500
 
 ManualLink = Callable[[str, str, str, str], Awaitable[str | None]]
@@ -171,7 +173,9 @@ class ManualSteps:
                 detail = (
                     f"applied manually in the platform UI; read-back at {when} matches every changed field"
                 )
-                return await anyio.to_thread.run_sync(partial(self.close, action_id, APPLIED, actor, detail))
+                return await anyio.to_thread.run_sync(
+                    partial(self._settle, self.close, action_id, APPLIED, actor, detail)
+                )
             elif matching:
                 note = (
                     f"not verified: read-back at {when} shows {', '.join(matching)} applied, "
@@ -179,7 +183,16 @@ class ManualSteps:
                 )
             else:
                 note = f"not verified: read-back at {when} shows no change yet ({', '.join(differing)})"
-        return await anyio.to_thread.run_sync(partial(self.note, action_id, actor, note))
+        return await anyio.to_thread.run_sync(partial(self._settle, self.note, action_id, actor, note))
+
+    def _settle(self, write: Callable[..., Outcome], action_id: str, *args: str) -> Outcome:
+        """Run a verification's closing or note; when another verification applied the step after this one
+        found it open (an overlapping retry, P17 review round 2), return that stored result, the same one a
+        later retry returns, instead of ``moved meanwhile``."""
+        outcome = write(action_id, *args)
+        if outcome.status != APPLIED or outcome.detail != MOVED:
+            return outcome
+        return self.verified(action_id) or outcome
 
     def dismiss(self, action_id: str, *, actor: str, detail: str) -> Outcome:
         """Close a manual step that will not be applied (``cancelled``); nothing was or will be sent."""
@@ -192,7 +205,7 @@ class ManualSteps:
         with self._engine().begin() as conn:
             current = store.action(action_id, conn)
             if current is None or current.status != MANUAL:
-                return Outcome(action_id, current.status if current else "unknown", "moved meanwhile")
+                return Outcome(action_id, current.status if current else "unknown", MOVED)
             store.move(conn, action_id, new, actor=actor, now=self._clock(), detail=short(detail))
         return Outcome(action_id, new, detail)
 
@@ -202,6 +215,6 @@ class ManualSteps:
         with self._engine().begin() as conn:
             current = store.action(action_id, conn)
             if current is None or current.status != MANUAL:
-                return Outcome(action_id, current.status if current else "unknown", "moved meanwhile")
+                return Outcome(action_id, current.status if current else "unknown", MOVED)
             store.note(conn, action_id, actor=actor, now=self._clock(), detail=short(detail))
         return Outcome(action_id, MANUAL, detail)
