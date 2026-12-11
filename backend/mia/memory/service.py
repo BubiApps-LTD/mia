@@ -14,7 +14,13 @@ write runs, in order and inside the write's own ``BEGIN IMMEDIATE`` transaction 
    write: every vault value (each record is opened before the transaction starts), the values the process
    redactor knows, credential shapes, personal data, instruction-like and hidden text; archive only (the text
    does not change) skips it;
-5. the checks later tasks plug in here (figures P18.07, duplicates P18.09).
+5. on create, the near-duplicate check (``mia.memory.freshness.check_duplicate``, P18.09);
+6. the checks later tasks plug in here (figures P18.07).
+
+Verification dates (P18.09): a create, a person's (owner's) write and an update with ``verified=True`` set
+``verified_at`` to today and ``review_by`` to its default (``mia.memory.freshness.review_by``); an import
+keeps the dates it carries; any other write keeps the note's dates, so an agent cannot set or move them
+silently.
 
 A refused write raises the check's error and changes nothing. Every write names one project (U-09).
 
@@ -31,12 +37,13 @@ import re
 from collections import defaultdict
 from collections.abc import Collection, Sequence
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any, Final
 
 from sqlalchemy import Connection, Engine, func, select, union_all
 
 from mia.memory import budget
+from mia.memory.freshness import check_duplicate, review_by
 from mia.memory.kinds import TEMPLATES, check_entry, check_note, link_targets
 from mia.memory.screen import screen, vault_matcher
 from mia.memory.store import (
@@ -88,6 +95,23 @@ def _note_content(note: Note) -> NoteContent:
         supersedes=note.supersedes,
         links=note.links,
     )
+
+
+def _dated(
+    content: NoteContent, meta: WriteMeta, existing: Note | None, now: datetime, *, verified: bool
+) -> NoteContent:
+    """``content`` with the verification dates this write may set (P18.09)."""
+    today = now.date()
+    if meta.author_kind == "import" and content.verified_at is not None:
+        due = (
+            content.review_by or review_by(content.kind, date.fromisoformat(content.verified_at)).isoformat()
+        )
+        return replace(content, review_by=due)
+    if existing is None or verified or meta.author_kind in ("owner", "import"):
+        return replace(
+            content, verified_at=today.isoformat(), review_by=review_by(content.kind, today).isoformat()
+        )
+    return replace(content, verified_at=existing.verified_at, review_by=existing.review_by)
 
 
 def _body(lines: Sequence[str]) -> str:
@@ -148,11 +172,20 @@ class MemoryService:
         return (REDACTOR,) if self.vault is None else (REDACTOR, vault_matcher(self.vault))
 
     def create(
-        self, project_id: str, slug: str, content: NoteContent, meta: WriteMeta, *, now: datetime
+        self,
+        project_id: str,
+        slug: str,
+        content: NoteContent,
+        meta: WriteMeta,
+        *,
+        now: datetime,
+        distinct_from: Collection[str] = (),
     ) -> Note:
+        """Create a note; ``distinct_from`` lets near-duplicates of the named notes through, with a reason."""
         now = now.astimezone(UTC)
+        content = _dated(content, meta, None, now, verified=False)
         checked = check_note(self.store.list(project_id, include_archived=True), slug, content, creating=True)
-        guard = self._guard(project_id, slug, "create", meta, now)
+        guard = self._guard(project_id, slug, "create", meta, now, distinct_from=tuple(distinct_from))
         return self.store.create(project_id, slug, checked, meta, now=now, guard=guard)
 
     def update(
@@ -164,11 +197,15 @@ class MemoryService:
         base_revision: int,
         meta: WriteMeta,
         now: datetime,
+        verified: bool = False,
     ) -> Note:
+        """Replace a note's content. ``verified`` (``memory_edit``'s ``verified: true``) moves ``verified_at``
+        to today."""
         now = now.astimezone(UTC)
-        checked = check_note(
-            self.store.list(project_id, include_archived=True), slug, content, creating=False
-        )
+        notes = self.store.list(project_id, include_archived=True)
+        existing = next((n for n in notes if n.slug == slug), None)
+        content = _dated(content, meta, existing, now, verified=verified)
+        checked = check_note(notes, slug, content, creating=False)
         guard = self._guard(project_id, slug, "update", meta, now)
         return self.store.update(
             project_id, slug, checked, base_revision=base_revision, meta=meta, now=now, guard=guard
@@ -341,7 +378,16 @@ class MemoryService:
 
         return guard
 
-    def _guard(self, project_id: str, slug: str, action: str, meta: WriteMeta, now: datetime) -> Guard:
+    def _guard(
+        self,
+        project_id: str,
+        slug: str,
+        action: str,
+        meta: WriteMeta,
+        now: datetime,
+        *,
+        distinct_from: tuple[str, ...] = (),
+    ) -> Guard:
         matchers = () if action == "archive" else self._matchers()  # vault records opened outside the write
         allowed = self.allowed_addresses
 
@@ -355,6 +401,8 @@ class MemoryService:
             budget.check_write(notes, slug, content, status=values["status"], action=action)
             if meta.author_kind == "agent":
                 budget.check_rate(_agent_writes(conn, project_id, meta.actor, now))
+            if action == "create":
+                check_duplicate(notes, slug, content, distinct_from=distinct_from, reason=meta.reason)
             if action != "archive":
                 screen(content, matchers=matchers, allowed_addresses=allowed)
 

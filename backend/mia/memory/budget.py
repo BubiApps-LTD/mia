@@ -22,7 +22,9 @@ from mia.memory.store import MemoryStoreError, Note, NoteContent
 __all__ = [
     "BRIEF_HEADER_BYTES",
     "BRIEF_RUNLOG_ENTRIES",
+    "DUPLICATE_JACCARD",
     "INDEX_HEADER_BYTES",
+    "LONG_REVIEW_KINDS",
     "MAX_ACTIVE_BODY_BYTES",
     "MAX_ACTIVE_NOTES",
     "MAX_AGENT_WRITES_PER_HOUR",
@@ -42,6 +44,8 @@ __all__ = [
     "MAX_TITLE_BYTES",
     "MIN_SUMMARY_BYTES",
     "RATE_WINDOW",
+    "REVIEW_DAYS",
+    "REVIEW_DAYS_LONG",
     "REVISION_KEEP_DAYS",
     "REVISION_KEEP_NEWEST",
     "MemoryBudgetError",
@@ -85,6 +89,11 @@ REVISION_KEEP_DAYS: Final = 365
 REVISION_KEEP_NEWEST: Final = 50
 MAX_AGENT_WRITES_PER_HOUR: Final = 60
 RATE_WINDOW: Final = timedelta(hours=1)
+# Staleness and near-duplicates (P18.09, ``mia.memory.freshness``).
+REVIEW_DAYS: Final = 90
+REVIEW_DAYS_LONG: Final = 180
+LONG_REVIEW_KINDS: Final = ("decisions", "glossary", "conventions")
+DUPLICATE_JACCARD: Final = 0.6
 
 _HEADING: Final = re.compile(r"^ {0,3}#{1,6}[ \t]+(.*?)[ \t#]*$")
 _ENTRY: Final = re.compile(r"^- ")
@@ -370,6 +379,15 @@ def limits_table() -> str:
             f" {REVISION_KEEP_NEWEST:,} per note are kept",
         ),
         ("agent writes per token and project", f"≤ {MAX_AGENT_WRITES_PER_HOUR:,} per hour"),
+        (
+            "review by (stale after)",
+            f"`verified_at` + {REVIEW_DAYS} days; + {REVIEW_DAYS_LONG} days for"
+            f" {', '.join(f'`{k}`' for k in LONG_REVIEW_KINDS)}; the runlog is never stale",
+        ),
+        (
+            "near-duplicate on create (title + summary words, Jaccard)",
+            f"≥ {DUPLICATE_JACCARD} refused unless `distinct_from` names the note, with a reason",
+        ),
     ]
     lines = ["| Limit | Value |", "|---|---|", *(f"| {name} | {value} |" for name, value in rows)]
     return "\n".join(lines) + "\n"

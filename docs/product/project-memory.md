@@ -1,6 +1,6 @@
 # Project memory
 
-> Last updated: 2026-12-12 — P18.08 (runlog rotation); 2026-12-12 — P18.06 (screening); 2026-12-12 — P18.05 (budgets); 2026-12-12 — P18.04 · Plan: [P18–P19 task specs](project-memory-tasks.md) · ADR: [0050](../architecture/adr/0050-project-memory-store-and-note-model.md)
+> Last updated: 2026-12-12 — P18.09 (staleness, near-duplicates); 2026-12-12 — P18.08 (runlog rotation); 2026-12-12 — P18.06 (screening); 2026-12-12 — P18.05 (budgets); 2026-12-12 — P18.04 · Plan: [P18–P19 task specs](project-memory-tasks.md) · ADR: [0050](../architecture/adr/0050-project-memory-store-and-note-model.md)
 
 Each project keeps curated Markdown notes that agents and the owner write and read: what the app is for, ads, revenue, decisions and a runlog. MIA computes nothing into them (U-01); they are untrusted text, served escaped with provenance (U-03, S-08). Storage and revisions: [storage](../data/storage.md) and ADR-0050.
 
@@ -66,6 +66,8 @@ The table is generated from the constants (`limits_table()`); `memory:budget` ch
 | answers of `memory_read`, `memory_search`, `memory_history`, `memory_export` | ≤ 12,000 B per call, paged |
 | revisions | every revision of the last 365 days and the newest 50 per note are kept |
 | agent writes per token and project | ≤ 60 per hour |
+| review by (stale after) | `verified_at` + 90 days; + 180 days for `decisions`, `glossary`, `conventions`; the runlog is never stale |
+| near-duplicate on create (title + summary words, Jaccard) | ≥ 0.6 refused unless `distinct_from` names the note, with a reason |
 <!-- memory-budget:end -->
 
 ## Runlog
@@ -76,6 +78,15 @@ Code: `MemoryService.log(project, text, refs, meta, now=...)` in `backend/mia/me
 - Only the new entry's links are checked: `refs` and any `[[slug]]` in the text must name an active note of the project (`memory_link`); older entries may link notes archived since. The whole runlog is screened like any write, and an agent's entry counts once against its hourly rate.
 - **Rotation:** when the runlog would pass 20 entries or 6,000 B, its oldest entries move, in the same transaction, to the archived page `runlog-YYYY-MM` of each entry's month (created on first use; title `Runlog YYYY-MM`). Each move is a system revision of that page, so it does not count against an agent's rate.
 - **Archive cap:** whenever a write (a rotation, an archive, an edit of an archived note) would leave the project's archived notes over 1,000,000 B, the oldest archived runlog month that still holds entries is dropped first: a system revision with action `delete` empties its body (history keeps it for the revision retention period). When no month is left and the write still does not fit, it is refused with `memory_budget` and "delete an archived note"; a refused write rolls back its drops too.
+
+## Staleness and near-duplicates
+
+Code: `backend/mia/memory/freshness.py` (P18.09); the thresholds are the constants `REVIEW_DAYS`, `REVIEW_DAYS_LONG`, `LONG_REVIEW_KINDS` and `DUPLICATE_JACCARD` in `backend/mia/memory/budget.py`, listed in the limits table above.
+
+- **Review dates:** `review_by` defaults to `verified_at` + 90 days (the hubs other than `decisions`, `glossary` and `conventions`, and topics) or + 180 days (those three). `MemoryService` sets `verified_at` to today on a create, on a person's (owner's) write and on an update with `verified=True` (`memory_edit` with `verified: true`, P18.13; a confirm in the panel, P19); an import keeps the dates it carries; any other write keeps the note's dates, so an agent cannot set or move them except by `verified`.
+- **Stale:** a note is `stale` when today is past its `review_by` (`is_stale`); on `review_by` itself it is not. The system-kept runlog is never stale. The index shows the flag (P18.10).
+- **Near-duplicates:** on create, the word sets of title + summary (lowercased, split on anything that is not a letter or digit, any script) are compared with every active note of the project by exact Jaccard; 0.6 or more is refused with `memory_duplicate: looks like [[x]]; update it with memory_edit, or pass distinct_from: ["x"] with a reason`. `create(..., distinct_from=[...])` lets the named notes through when the write has a reason. Archived notes and other projects are not compared; updates are not checked.
+- **Supersedes:** `supersedes` names an older note of the same project (active or archived, not the note itself; else `memory_link`). The older note is flagged `superseded by [[new]]` (`superseded_by`, `flags`); nothing is deleted.
 
 ## Screening
 

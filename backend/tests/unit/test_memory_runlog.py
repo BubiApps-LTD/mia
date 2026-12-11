@@ -59,8 +59,10 @@ def _fill(size: int, line: int = 100) -> str:
     return "".join(lines)
 
 
-def _topic(body: str = "Facts.") -> NoteContent:
-    return NoteContent(kind="topic", title="Topic", summary=SUMMARY, body=body)
+def _topic(body: str = "Facts.", *, title: str = "Topic") -> NoteContent:
+    """A topic; distinct titles also give distinct summaries, so they are no near-duplicates (P18.09)."""
+    summary = SUMMARY if title == "Topic" else f"What {title} holds".ljust(20, ".")
+    return NoteContent(kind="topic", title=title, summary=summary, body=body)
 
 
 def test_first_entry_creates_the_runlog(tmp_path: Path) -> None:
@@ -185,9 +187,9 @@ def test_archive_cap_drops_the_oldest_month_then_refuses(tmp_path: Path) -> None
             now=NOW,
         )
         service.store.archive("proj-a", slug, base_revision=1, meta=IMPORT, now=NOW)
-    service.create("proj-a", "first", _topic(_fill(2_000)), OWNER, now=NOW)
-    service.create("proj-a", "second", _topic(_fill(3_000)), OWNER, now=NOW)
-    service.create("proj-a", "third", _topic(_fill(1_000)), OWNER, now=NOW)
+    service.create("proj-a", "first", _topic(_fill(2_000), title="First"), OWNER, now=NOW)
+    service.create("proj-a", "second", _topic(_fill(3_000), title="Second"), OWNER, now=NOW)
+    service.create("proj-a", "third", _topic(_fill(1_000), title="Third"), OWNER, now=NOW)
 
     # 998,751 + 2,000 = 1,000,751 B: the oldest month (2026-09) is dropped as a system revision
     service.archive("proj-a", "first", base_revision=1, meta=OWNER, now=NOW)

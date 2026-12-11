@@ -70,6 +70,12 @@ def _topic(body: str = "Facts.", *, title: str = "Topic", summary: str = SUMMARY
     return NoteContent(kind="topic", title=title, summary=summary, body=body)
 
 
+def _distinct(slug: str, body: str = "Facts.", *, summary_bytes: int = 30) -> NoteContent:
+    """A topic whose title and summary share no word with another slug's (no near-duplicate, P18.09)."""
+    token = slug.replace("-", "")
+    return _topic(body, title=token, summary=(token + "summary").ljust(summary_bytes, "s"))
+
+
 def _assert_refused(caught: pytest.ExceptionInfo[MemoryBudgetError], limit: int, size: int) -> None:
     err = caught.value
     assert err.code == "memory_budget"
@@ -265,7 +271,8 @@ def test_active_note_count_limit(tmp_path: Path, delta: int) -> None:
     service, _ = _service(tmp_path)
     count = budget.MAX_ACTIVE_NOTES + delta
     for i in range(count - 1):
-        service.create("proj-a", f"note-{i:02d}", _topic(), IMPORT, now=NOW + timedelta(minutes=i))
+        slug = f"note-{i:02d}"
+        service.create("proj-a", slug, _distinct(slug), IMPORT, now=NOW + timedelta(minutes=i))
     if delta <= 0:
         service.create("proj-a", "last", _topic(), IMPORT, now=NOW + timedelta(hours=1))
         return
@@ -289,9 +296,8 @@ def test_active_body_bytes_limit(tmp_path: Path, delta: int) -> None:
     service, _ = _service(tmp_path)
     total = budget.MAX_ACTIVE_BODY_BYTES + delta
     for i in range(20):  # 20 x 3,999 B = 79,980 B
-        service.create(
-            "proj-a", f"note-{i:02d}", _topic(_fill(3_999)), IMPORT, now=NOW + timedelta(minutes=i)
-        )
+        slug = f"note-{i:02d}"
+        service.create("proj-a", slug, _distinct(slug, _fill(3_999)), IMPORT, now=NOW + timedelta(minutes=i))
     rest = total - 79_980
     if delta <= 0:
         service.create("proj-a", "last", _topic(_fill(rest)), IMPORT, now=NOW + timedelta(hours=1))
@@ -353,7 +359,7 @@ def test_a_full_project_renders_a_brief_within_its_bound(tmp_path: Path) -> None
     for i in range(28):
         slug = f"topic-{i:02d}-" + "z" * (budget.MAX_SLUG_BYTES - 9)
         size = per_note if i else budget.MAX_ACTIVE_BODY_BYTES - used - 27 * per_note
-        service.create("proj-a", slug, _topic(_fill(size), summary="s" * 100), IMPORT, now=NOW)
+        service.create("proj-a", slug, _distinct(slug, _fill(size), summary_bytes=100), IMPORT, now=NOW)
     notes = service.store.list("proj-a")
     assert len(notes) == budget.MAX_ACTIVE_NOTES
     assert sum(len(n.body.encode()) for n in notes) == budget.MAX_ACTIVE_BODY_BYTES

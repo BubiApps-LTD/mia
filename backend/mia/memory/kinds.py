@@ -212,7 +212,21 @@ def check_note(notes: Sequence[Note], slug: str, content: NoteContent, *, creati
                 f"memory_kind: note {slug!r} is of kind {existing.kind!r}; a note's kind does not change"
             )
     _check_markdown(content.body)
+    _check_supersedes(notes, slug, content.supersedes)
     return replace(content, links=_check_links(notes, slug, content.body))
+
+
+def _check_supersedes(notes: Sequence[Note], slug: str, supersedes: str | None) -> None:
+    """``supersedes`` names another note of this project, active or archived (P18.09); nothing is deleted."""
+    if supersedes is None:
+        return
+    if supersedes == slug:
+        raise MemoryLinkError(f"memory_link: note {slug!r} cannot supersede itself")
+    if not any(n.slug == supersedes for n in notes):
+        raise MemoryLinkError(
+            f"memory_link: supersedes [[{supersedes}]] names no note in this project; name the older note"
+            " this one replaces"
+        )
 
 
 def check_entry(notes: Sequence[Note], entry: str) -> tuple[str, ...]:
