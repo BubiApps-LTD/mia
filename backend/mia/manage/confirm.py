@@ -13,7 +13,9 @@ page (``mia.panel_api.confirm_page``), behind the panel session and a re-authent
   under the link's record (``human_link.<hash>``, swept with the link), so a payload such as a user key never
   sits in clear in ``state.sqlite`` (U-08/S-01). The link stores only its digest (``request_digest``).
 - ``open_request`` reads it back on the page; ``None`` when it is missing or no longer matches the link's
-  digest (a changed payload is refused, never run).
+  digest (a changed payload is refused, never run). The page gets ``ConfirmedOperation.view`` of the
+  payload, never a field the operation keeps server-side (P17 review: ``person_purge`` shows only the key's
+  hash prefix).
 - ``run_confirmed`` runs the job in the writer process (T-01), one confirmed job at a time.
 """
 
@@ -67,6 +69,14 @@ class ConfirmedOperation:
     """The CLI command that does the same, for a client that cannot open MIA's page."""
     run: Callable[[ConfirmRun], None]
     """The writer job; an exception is the ``failed`` outcome with its redacted reason."""
+    shown: Callable[[Mapping[str, Any]], dict[str, Any]] | None = None
+    """What the page gets of the payload; ``None`` shows it whole. An operation whose payload holds what
+    must never reach a browser (``person_purge``'s user key, U-08) shows a stand-in such as its hash
+    prefix; the job still gets the sealed payload, which stays server-side."""
+
+    def view(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+        """The payload as the confirm page shows it."""
+        return dict(payload) if self.shown is None else self.shown(payload)
 
 
 CONFIRMED_OPERATIONS: Final[MutableMapping[str, ConfirmedOperation]] = {}

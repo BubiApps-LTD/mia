@@ -12,7 +12,9 @@ tool call; the job runs only from here.
   first.
 - ``GET /api/confirm/{link_id}``: behind ``require_session``. The live ``confirm`` link and its sealed
   request: the operation's title (written by MIA) and the summary and payload (written from the agent's
-  arguments, marked untrusted, S-08), plus the digest.
+  arguments, marked untrusted, S-08), plus the digest. The payload is the operation's view of it
+  (``ConfirmedOperation.view``): ``person_purge`` shows the user key's hash prefix, never the key, which
+  stays sealed server-side for the job (P17 review, U-08).
   A request whose digest no longer matches the link is a 409.
 - ``POST /api/confirm/{link_id}``: behind ``require_session`` with the CSRF header. The body carries the
   digest the human saw and a re-authentication (``password``, or ``totp_code`` with TOTP on; the
@@ -121,7 +123,7 @@ async def confirm_form(link_id: LinkId, request: Request, response: Response) ->
         operation=opened.operation,
         title=CONFIRMED_OPERATIONS[opened.operation].title,
         summary=opened.summary,
-        payload=dict(opened.payload),
+        payload=CONFIRMED_OPERATIONS[opened.operation].view(opened.payload),
         untrusted=["summary", "payload"],
         digest=link.payload_digest or "",
         expires_at=link.expires_at,

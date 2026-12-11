@@ -578,4 +578,11 @@ def person_purge_operation(
         ),
         cli="mia purge --user-key -",
         run=run,
+        shown=_purge_view,
     )
+
+
+def _purge_view(payload: Mapping[str, Any]) -> dict[str, Any]:
+    """What the confirm page shows of an erasure: the key's hash prefix, never the key (U-08)."""
+    key = payload.get("user_key")
+    return {"user_key_hash": key_hash(key) if isinstance(key, str) else None}

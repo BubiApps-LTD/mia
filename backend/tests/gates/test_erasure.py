@@ -316,9 +316,13 @@ async def test_person_purge_over_mcp_confirms_and_never_audits_the_key(
         session = site.cookies.get(SESSION_COOKIE)
         assert session is not None
         headers = {CSRF_HEADER: csrf_token(session)}
-        shown = site.get(f"/api/confirm/{link}").json()
+        form = site.get(f"/api/confirm/{link}")
+        assert form.status_code == 200, form.text
+        assert "user-alice" not in form.text  # P17 review: the page gets the hash prefix, never the key
+        shown = form.json()
         assert shown["operation"] == "person_purge"
         assert prefix in shown["summary"]
+        assert shown["payload"] == {"user_key_hash": prefix}
         body = {"digest": shown["digest"], "password": PASSWORD}
         confirmed = site.post(f"/api/confirm/{link}", json=body, headers=headers)
         assert confirmed.status_code == 200, confirmed.text
