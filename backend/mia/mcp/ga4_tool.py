@@ -64,6 +64,7 @@ from mia.connectors.ga4.custom import (
     parse_definition,
 )
 from mia.connectors.ga4.reports import QuotaGuard, until_next_day, until_next_hour
+from mia.lake.suppression import pull_admission
 from mia.lake.writer import LakeWriter
 from mia.mcp.budget import Page
 from mia.mcp.read_tools import Budget, Project, ResultPage
@@ -460,16 +461,17 @@ class Ga4QueryService:
 
     async def _pull(self, connector: Ga4Connector, prop: str, report: AgentReport, today: date) -> AgentPull:
         try:
-            return await connector.pull_agent_report_to_lake(
-                connector.client(),
-                LakeWriter(self._lake),
-                prop,
-                report,
-                today,
-                quota=self.quota,
-                before=partial(self._check_budget, prop),
-                after=partial(self._record, prop),
-            )
+            async with pull_admission(self._lake.parent):  # never waits for an erasure on the loop
+                return await connector.pull_agent_report_to_lake(
+                    connector.client(),
+                    LakeWriter(self._lake),
+                    prop,
+                    report,
+                    today,
+                    quota=self.quota,
+                    before=partial(self._check_budget, prop),
+                    after=partial(self._record, prop),
+                )
         except DefinitionError as exc:
             raise ReadError(str(exc)) from exc
         except RateLimited as exc:

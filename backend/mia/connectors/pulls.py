@@ -112,6 +112,7 @@ from mia.connectors.base.spec import CONNECTOR_DISPATCH, AuthType, ConnectorSpec
 from mia.connectors.base.windows import pull_window
 from mia.lake.coverage import ConnectionLake, LakeCoverage
 from mia.lake.manifest import LakeIndex, PullRecord
+from mia.lake.suppression import pull_admission
 from mia.lake.writer import LakeWriter, PullMeta
 from mia.scheduler.buckets import BucketPolicy
 from mia.scheduler.model import (
@@ -779,8 +780,11 @@ class ConnectionPulls:
                 scope = replace(scope, bindings={**scope.bindings, selector: missing})
             extra = {"scope": scope}
         try:
-            writer = _RecordingWriter(self._lake, self._engine, job.source_id, marked=self._clock)
-            await pull(client, writer, job.stream, start, end, **extra)
+            # P17 root cause: the erasure lock is waited for here without blocking the loop and held for the
+            # whole pull; the connector's synchronous write_pull calls never wait on the loop
+            async with pull_admission(self._lake.parent):
+                writer = _RecordingWriter(self._lake, self._engine, job.source_id, marked=self._clock)
+                await pull(client, writer, job.stream, start, end, **extra)
         except NothingBound as exc:
             raise StopJob(str(exc), kind=CONFIG_UNBOUND) from None
         except Exception:
