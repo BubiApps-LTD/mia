@@ -117,6 +117,21 @@ class ManualSteps:
             return None
         return Outcome(action_id, APPLIED, closing[-1].detail)
 
+    def _open_or_verified(self, action_id: str) -> ActionRecord | Outcome:
+        """The open step ``action_id``, or the result of the verification that applied it. A verification
+        that was still finishing when the first lookup ran may have applied it before the step is checked
+        (an overlapping retry, P17 review round 1): the stored result is looked up again before a refusal."""
+        done = self.verified(action_id)
+        if done is not None:
+            return done
+        try:
+            return self.open_step(action_id)
+        except Exception:
+            done = self.verified(action_id)
+            if done is not None:
+                return done
+            raise
+
     async def link(self, action_id: str) -> str | None:
         """The direct link that opens a ``manual_required`` action's entity in the platform UI, if known."""
         action = await anyio.to_thread.run_sync(self._store().action, action_id)
@@ -133,10 +148,10 @@ class ManualSteps:
         Nothing is sent. A read-back that does not match yet (or fails) keeps the step open and is audited
         with ``actor``; a repeat on a step this verification already applied returns that result unchanged
         (nothing read, nothing recorded); any other step that is not open is refused."""
-        done = await anyio.to_thread.run_sync(self.verified, action_id)
-        if done is not None:
-            return done
-        action = await anyio.to_thread.run_sync(self.open_step, action_id)
+        step = await anyio.to_thread.run_sync(self._open_or_verified, action_id)
+        if isinstance(step, Outcome):
+            return step
+        action = step
         try:
             live = await read(action.connection_id, action.source, action.entity)
         except EntityNotFoundError:

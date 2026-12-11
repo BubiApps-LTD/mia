@@ -128,6 +128,34 @@ async def test_verification_reads_back_and_applies_only_when_every_field_holds(s
         site.approvals.dismiss_manual(action_id, session_id=SESSION)  # an applied step is not closed again
 
 
+async def test_a_retry_overlapping_the_verification_that_applied_returns_its_result(
+    site: Site,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # P17 review round 1 (P17F-r0-3): the retry's lookup of a stored result runs while the original
+    # verification is still finishing (the step is open), and the original commits "applied" before the
+    # retry checks the step. The retry returns the stored applied result instead of refusing the step.
+    from mia.actions.manual import ManualSteps
+
+    action_id = await manual(site, TWO_FIELDS_S1)
+    site.platform.entities["adset/s1"].update({"daily_budget": "41.00", "countries": "DE,FR"})
+    outcome = await site.approvals.verify_manual(action_id, session_id=SESSION)
+    assert outcome.status == "applied"
+    trail, reads = events(site, action_id), len(site.platform.reads)
+    real = ManualSteps.verified
+    calls: list[str] = []
+
+    def before_the_commit(self: ManualSteps, action: str) -> object:
+        calls.append(action)
+        return None if len(calls) == 1 else real(self, action)  # the first lookup ran before the commit
+
+    monkeypatch.setattr(ManualSteps, "verified", before_the_commit)
+    again = await site.approvals.verify_manual(action_id, session_id=OTHER_SESSION)
+    assert again == outcome
+    assert len(site.platform.reads) == reads
+    assert events(site, action_id) == trail
+
+
 async def test_a_failed_live_read_keeps_the_step_open(site: Site) -> None:  # noqa: F811
     action_id = await manual(site)
     del site.platform.entities["campaign/c1"]
