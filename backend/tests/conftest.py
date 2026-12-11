@@ -17,9 +17,10 @@ from mia.state import DATA_DIR_ENV
 
 # K2 runs pytest with one worker per core (pytest-xdist, P0.18); under that load a hypothesis example can
 # exceed the 200 ms default deadline without being slow on its own, so parallel runs drop the deadline.
-# Example counts and every assertion stay the same; serial runs keep the default deadline.
+# Example counts and every assertion stay the same; serial runs keep the default deadline. K1 runs its pytest
+# steps as processes side by side (verify.sh sets MIA_PYTEST_PARALLEL), which is the same load.
 settings.register_profile("parallel", deadline=None)
-if os.environ.get("PYTEST_XDIST_WORKER"):
+if os.environ.get("PYTEST_XDIST_WORKER") or os.environ.get("MIA_PYTEST_PARALLEL"):
     settings.load_profile("parallel")
 
 
