@@ -17,7 +17,10 @@ sign-in (``oauth``), admin setup (``admin_setup``), token reveal (``token_reveal
   once, on a used link; the reason is redacted (S-01). ``outcome`` reads it, ``expired`` for a link whose
   time ran out before the step finished, ``None`` for an unknown or swept link.
 - ``sweep`` deletes expired links together with any vault record sealed for them (``human_link.<hash>``,
-  S-01), in one transaction.
+  S-01), in one transaction. ``drop_sealed`` deletes only the sealed records of expired links.
+- ``sweep_expired`` is the writer's scheduled job (P16.23, on start and every ``SWEEP_EVERY``): the sealed
+  record of an expired link goes at once, the link row after ``OUTCOME_KEEP``, so an agent's retry still
+  reads the outcome of a confirmed job that ran past the link's time.
 """
 
 import hashlib
@@ -34,17 +37,24 @@ from mia.vault import REDACTOR
 __all__ = [
     "ADMIN_SETUP_TTL",
     "DEFAULT_TTL",
+    "OUTCOME_KEEP",
+    "SWEEP_EVERY",
     "WRITE_KEY_MARK",
     "CreatedLink",
     "HumanLink",
     "HumanLinkStore",
     "link_hash",
     "sealed_record_id",
+    "sweep_expired",
 ]
 
 DEFAULT_TTL: Final = timedelta(minutes=15)
 ADMIN_SETUP_TTL: Final = timedelta(minutes=60)
 MAX_REASON_CHARS: Final = 500
+SWEEP_EVERY: Final = timedelta(minutes=5)
+"""How often the writer sweeps expired links (P16.23); also once on start."""
+OUTCOME_KEEP: Final = timedelta(days=1)
+"""How long an expired link's row (its outcome, never a sealed record) stays readable for an agent's retry."""
 _SEALED_PREFIX: Final = "human_link."
 WRITE_KEY_MARK: Final = "write_key"
 """``payload_digest`` of a ``credential`` link for a connection's write key (P17.10, D-13): its page stores
@@ -248,3 +258,25 @@ class HumanLinkStore:
             records = [sealed_record_id(str(hashed)) for hashed in expired]
             conn.execute(delete(vault_records).where(vault_records.c.record_id.in_(records)))
             return conn.execute(delete(human_links).where(h.link_hash.in_(expired))).rowcount
+
+    def drop_sealed(self, *, now: datetime | None = None) -> int:
+        """Delete the vault records sealed for every expired link; the link rows (their outcome) stay."""
+        h = human_links.c
+        with self._engine.begin() as conn:
+            expired = conn.execute(select(h.link_hash).where(h.expires_at <= _iso(_now(now)))).scalars().all()
+            records = [sealed_record_id(str(hashed)) for hashed in expired]
+            if not records:
+                return 0
+            return conn.execute(delete(vault_records).where(vault_records.c.record_id.in_(records))).rowcount
+
+
+def sweep_expired(engine: Engine, *, now: datetime | None = None) -> tuple[int, int]:
+    """The writer's scheduled sweep (P16.23): ``(sealed records dropped, expired links removed)``.
+
+    A sealed record goes as soon as its link expires (S-01, U-08); the link row goes ``OUTCOME_KEEP`` later,
+    with any record sealed for it."""
+    moment = _now(now)
+    store = HumanLinkStore(engine)
+    dropped = store.drop_sealed(now=moment)
+    removed = store.sweep(now=moment - OUTCOME_KEEP)
+    return dropped, removed
