@@ -43,6 +43,7 @@ from mia.build import build_id
 from mia.demo.generator import write_demo
 from mia.mcp.action_tools import ACTIONS_TOOLS
 from mia.mcp.budget import DEFAULT_BUDGET, tokens
+from mia.mcp.memory_write_tools import MEMORY_WRITE_TOOLS
 from mia.mcp.read_tools import READ_TOOLS
 from mia.mcp.reader import Caller, ReadError, ReadService, bind_params, contained_score, match_score
 from mia.mcp.repo_tools import REPO_TOOLS
@@ -212,6 +213,7 @@ async def test_the_ten_read_tools_are_listed_with_schemas_and_read_only_hints(si
             "memory_read",
             "memory_search",
             "memory_history",
+            *MEMORY_WRITE_TOOLS,  # P18.13
         ]
     )
     assert forbidden_tool_names(names) == []
@@ -261,6 +263,7 @@ async def test_the_ten_read_tools_are_listed_with_schemas_and_read_only_hints(si
             "warehouse_rebuild",  # P17.29
             "lake_compact",  # P17.29
             "person_purge",  # P17.30
+            *MEMORY_WRITE_TOOLS,  # P18.13
         )
         assert t.annotations.read_only_hint is (not writes_state), t.name
         # P17.09: disconnect and "Disable writes" delete saved keys; P17.12: project_delete
@@ -275,6 +278,7 @@ async def test_the_ten_read_tools_are_listed_with_schemas_and_read_only_hints(si
             "oauth_client_revoke",  # P17.22
             "oauth_grant_revoke",  # P17.22
             "person_purge",  # P17.30: an erasure, only after the confirm page
+            "memory_delete",  # P18.13: held for the owner, then deletes the note
         )
         assert t.annotations.destructive_hint is destructive, t.name
         assert t.description, t.name
@@ -475,6 +479,78 @@ async def test_projects_list_and_overviews_follow_the_token(site: dict[str, str]
     assert sum(project["campaigns"].values()) > 0
     assert any(c["last_pull"] for c in project["connections"])
     assert "habit" not in json.dumps(project).lower()
+
+
+EMPTY_MEMORY = (
+    "No project memory yet; when the user states lasting facts about this app, read mia://memory/rules and "
+    "write them with memory_write."
+)
+
+
+async def test_project_overview_carries_memory_brief(site: dict[str, str]) -> None:
+    """P18.14: an agent that follows the instructions has the project's brief after ``project_overview``
+    without asking. The demo seeds Puzzle Pals with the overview and ads hubs, one topic and a runlog of
+    three entries (all system writes, so the three non-runlog notes are unconfirmed); Habit Harbor has no
+    memory and gets the empty-memory sentence instead of a brief. The brief is the generated one (ADR-0054,
+    at most 8,500 B), escaped onto one line and listed in ``untrusted`` (S-08)."""
+    from mia.mcp.untrusted import escape
+    from mia.memory.budget import MAX_ACTIVE_BODY_BYTES, MAX_BRIEF_BYTES, size
+    from mia.memory.index import brief_for
+    from mia.memory.store import MemoryStore, NoteContent, WriteMeta
+
+    project = ok(await call(site, "puzzle", "project_overview", project=PUZZLE))
+    memory = project["memory"]
+    engine = open_state(state_path(Path(site["folder"])))
+    try:
+        store = MemoryStore(engine)
+        notes = store.list(PUZZLE)
+        expected = brief_for(store, PUZZLE, "Puzzle Pals", today=datetime.now(UTC).date())
+    finally:
+        engine.dispose()
+    assert size(expected) <= MAX_BRIEF_BYTES
+    assert expected.startswith("project memory of Puzzle Pals: 4 notes, ")
+    assert memory["brief"] == escape(expected)
+    assert "\n" not in memory["brief"]
+    assert "[[campaign-naming]]" in memory["brief"]
+    assert memory["notes"] == 4
+    assert memory["bytes_used"] == sum(size(n.body) for n in notes) > 0
+    assert memory["limit"] == MAX_ACTIVE_BODY_BYTES
+    assert memory["unconfirmed"] == 3  # overview, ads, campaign-naming; the runlog carries no such flag
+    assert memory["stale"] == 0
+    assert memory["pending_review"] == 0
+    assert "memory.brief" in project["untrusted"]["fields"]
+    assert next(iter(project)) == "provenance"
+
+    # A held agent write shows as pending review in the counters and the brief.
+    engine = open_state(state_path(Path(site["folder"])))
+    try:
+        store = MemoryStore(engine)
+        ads = store.get(PUZZLE, "ads")
+        store.propose(
+            PUZZLE,
+            "ads",
+            NoteContent(kind="ads", title=ads.title, summary=ads.summary, body=ads.body + "\n- Held.\n"),
+            action="update",
+            meta=WriteMeta(author_kind="agent", actor="t", reason="learned", sources=("conversation",)),
+            base_revision=ads.current_revision,
+            now=datetime.now(UTC),
+        )
+    finally:
+        engine.dispose()
+    held = ok(await call(site, "puzzle", "project_overview", project=PUZZLE))["memory"]
+    assert held["pending_review"] == 1
+    assert "pending review" in held["brief"]
+
+    empty = ok(await call(site, "habit", "project_overview", project=HABIT))["memory"]
+    assert empty == {
+        "brief": EMPTY_MEMORY,
+        "notes": 0,
+        "bytes_used": 0,
+        "limit": MAX_ACTIVE_BODY_BYTES,
+        "unconfirmed": 0,
+        "stale": 0,
+        "pending_review": 0,
+    }
 
 
 # --- catalog -----------------------------------------------------------------------------------------------

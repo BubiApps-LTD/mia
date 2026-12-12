@@ -138,7 +138,7 @@ case "$mode" in
     echo "$changed" | grep -qE '^infra/(scripts|smoke)/' && run "gates:test" $G gates:test
     echo "$changed" | grep -qE '^(warehouse/|infra/scripts/(catalog_check|metrics_guard))' \
       && run "catalog:check" $G catalog:check
-    echo "$changed" | grep -qE '^(backend/mia/mcp/(instructions\.md|prompts/)|infra/scripts/instructions_lint)' \
+    echo "$changed" | grep -qE '^(backend/mia/(mcp/(instructions\.md|prompts/)|memory/rules\.md)|infra/scripts/instructions_lint)' \
       && run "instructions:lint" $G instructions:lint
     echo "$changed" | grep -qE '^(docs/deprecations\.yaml|backend/mia/connectors/|infra/scripts/deprecations_check)' \
       && run "deprecations:check" $G deprecations:check

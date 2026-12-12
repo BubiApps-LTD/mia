@@ -3,7 +3,8 @@
 """instructions:lint (ADR-0009, ADR-0011, blueprint §11.3/§11.6, §3.3): the MCP server instructions and
 prompts are method, never rules.
 
-Scans `backend/mia/mcp/instructions.md` and every text file (.md, .txt, .yaml, .yml, .j2, .jinja) under
+Scans `backend/mia/mcp/instructions.md`, the memory rules page `backend/mia/memory/rules.md` (P18.14,
+served as `mia://memory/rules`) and every text file (.md, .txt, .yaml, .yml, .j2, .jinja) under
 `backend/mia/mcp/prompts/`. A line fails on any of:
 
   rule table   a Markdown table row (`| ... |`)
@@ -23,6 +24,9 @@ also stay within its token budget (≤ 2,500 tokens, one token per three UTF-8 b
 Since P3.03 the instruction file is required: a missing file fails, and its `## ` headings must be exactly
 the ten headings of docs/mcp/instructions.md, in order (HEADINGS).
 
+Since P18.14 the memory rules page is scanned too, is required, and states no numbers (an `ADR-NNNN`
+reference excepted): the tools state every limit.
+
 Since P16.17 the file is the committed render of `instructions.md.j2` (`mia dev instructions --write`) and
 must fit every client's cap: fewer than CHAR_CAP characters, and its first paragraph (the first one under a
 heading) must end within the first FIRST_CAP characters and say what a capped client needs on its own:
@@ -36,6 +40,7 @@ import re
 import sys
 
 INSTRUCTIONS = 'backend/mia/mcp/instructions.md'
+MEMORY_RULES = 'backend/mia/memory/rules.md'
 PROMPTS_DIR = 'backend/mia/mcp/prompts'
 TEXT_EXTS = ('.md', '.txt', '.yaml', '.yml', '.j2', '.jinja')
 TOKEN_BUDGET = 2500
@@ -75,7 +80,7 @@ AD_OBJECT = re.compile(r'\b(?:campaigns?|ad\s*sets?|adsets?|ad\s*groups?|ads?|bu
 
 
 def targets(root):
-    out = [INSTRUCTIONS]
+    out = [INSTRUCTIONS, MEMORY_RULES]
     for d, _dirs, files in os.walk(os.path.join(root, PROMPTS_DIR)):
         for f in sorted(files):
             if f.endswith(TEXT_EXTS):
@@ -145,11 +150,18 @@ def check(root, files=None):
         if not os.path.isfile(path):
             if rel == INSTRUCTIONS:
                 problems.append(f'{rel}: missing (the MCP server instructions are required since P3.03)')
+            elif rel == MEMORY_RULES:
+                problems.append(f'{rel}: missing (served as mia://memory/rules since P18.14)')
             continue
         with open(path, encoding='utf-8') as f:
             text = f.read()
         for n, rule, excerpt in lint_text(text):
             problems.append(f'{rel}:{n}: {rule}: `{excerpt}`')
+        if rel == MEMORY_RULES:
+            for n, raw in enumerate(text.splitlines(), 1):
+                m = re.search(r'\d', re.sub(r'ADR-\d{4}', '', raw))
+                if m:
+                    problems.append(f'{rel}:{n}: number: the rules page states no numbers (the tools state limits)')
         if rel == INSTRUCTIONS:
             tokens = -(-len(text.encode('utf-8')) // BYTES_PER_TOKEN)
             if tokens > TOKEN_BUDGET:

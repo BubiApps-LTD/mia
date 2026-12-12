@@ -75,7 +75,7 @@ from mia.mcp.action_tools import READ_TOOLS as ACTION_READ_TOOLS
 from mia.mcp.guide import SETUP_GUIDE_URI, SETUP_PROMPTS, TOOLS_GUIDE_URI
 from mia.mcp.read_tools import READ_TOOLS
 from mia.mcp.reader import Caller, ReadError
-from mia.mcp.resources import CATALOG_URI, CAVEATS_URI, PROMPTS
+from mia.mcp.resources import CATALOG_URI, CAVEATS_URI, MEMORY_RULES_URI, PROMPTS
 from mia.mcp.server import MCP_PATH, apply_public_url
 from mia.mcp.tokens import SCOPES, TokenStore
 from mia.mcp.tools import TOOL_SCOPES, forbidden_tool_names
@@ -557,6 +557,7 @@ async def test_lists_are_deterministic_and_name_ordered(site: dict[str, str]) ->
         CAVEATS_URI,
         SETUP_GUIDE_URI,
         TOOLS_GUIDE_URI,
+        MEMORY_RULES_URI,  # P18.14
     }
     assert [p["name"] for p in first["prompts"]] == sorted([*PROMPTS, *SETUP_PROMPTS])
 
@@ -975,6 +976,7 @@ async def test_source_text_in_json_tools_is_marked(site: dict[str, str]) -> None
                 "bindings[].name",
                 "usable_connections[].display_name",
                 "warnings[]",
+                "memory.brief",  # P18.14: the project memory brief, written by people and agents
             ]
         )
         assert _ok(result)["untrusted"]["fields"] == expected

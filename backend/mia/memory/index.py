@@ -13,6 +13,9 @@ Flags: ``unconfirmed`` (no person confirmed the note) or ``changed since confirm
 confirmed revision), ``stale`` and ``superseded by [[x]]`` (``mia.memory.freshness``), ``pending review`` (a
 held write waits for the owner). The system-kept runlog carries no confirmation flag.
 
+``summary_for`` gives ``project_overview`` (P18.14) the brief with the note counts, or ``EMPTY_MEMORY`` for a
+project without notes.
+
 The brief is the header, the overview body, the index lines and the last three runlog entries. Same notes give
 the same bytes. Both are bounded by construction: an index line is at most ``MAX_INDEX_LINE_BYTES`` with its
 newline (flags are never dropped; when slug, date and flags leave too little room the summary gives way,
@@ -40,7 +43,9 @@ from mia.memory.kinds import KINDS
 from mia.memory.store import MemoryStore, Note
 
 __all__ = [
+    "EMPTY_MEMORY",
     "IndexEntry",
+    "MemorySummary",
     "brief_for",
     "entries",
     "header",
@@ -48,6 +53,7 @@ __all__ = [
     "note_flags",
     "render_brief",
     "render_index",
+    "summary_for",
 ]
 
 _ELLIPSIS: Final = "…"
@@ -58,6 +64,11 @@ _BRIEF_SEPARATOR_BYTES: Final = 8
 _HEADER_TEXT_BYTES: Final = min(INDEX_HEADER_BYTES - 1, BRIEF_HEADER_BYTES - 2 - _BRIEF_SEPARATOR_BYTES)
 _LINE_TEXT_BYTES: Final = MAX_INDEX_LINE_BYTES - 1
 _KIND_ORDER: Final = {kind: number for number, kind in enumerate(KINDS)}
+EMPTY_MEMORY: Final = (
+    "No project memory yet; when the user states lasting facts about this app, read mia://memory/rules and "
+    "write them with memory_write."
+)
+"""What ``project_overview`` and the project card say instead of a brief for a project without notes."""
 
 
 @dataclass(frozen=True)
@@ -200,3 +211,37 @@ def brief_for(store: MemoryStore, project_id: str, project: str, *, today: date)
     """The brief of one project's memory, read from the store (U-09: that project's notes only)."""
     notes, pending = _load(store, project_id)
     return render_brief(project, notes, pending=pending, today=today)
+
+
+@dataclass(frozen=True)
+class MemorySummary:
+    """The ``memory`` member of ``project_overview`` (P18.14): the brief (unescaped) and the counts."""
+
+    brief: str
+    notes: int
+    bytes_used: int
+    limit: int
+    unconfirmed: int
+    stale: int
+    pending_review: int
+
+
+def summary_for(store: MemoryStore, project_id: str, project: str, *, today: date) -> MemorySummary:
+    """One project's brief and counts (U-09: that project's notes only). ``unconfirmed`` counts the notes
+    whose current revision no person confirmed (``unconfirmed`` or ``changed since confirmed``); a project
+    with no active note and no held write gets ``EMPTY_MEMORY`` as its brief."""
+    notes, pending = _load(store, project_id)
+    active = [n for n in notes if n.status == "active"]
+    listed = entries(notes, pending=pending, today=today)
+    brief = render_brief(project, notes, pending=pending, today=today) if active or pending else EMPTY_MEMORY
+    return MemorySummary(
+        brief=brief,
+        notes=len(active),
+        bytes_used=sum(size(n.body) for n in active),
+        limit=MAX_ACTIVE_BODY_BYTES,
+        unconfirmed=sum(
+            1 for e in listed if "unconfirmed" in e.flags or "changed since confirmed" in e.flags
+        ),
+        stale=sum(1 for e in listed if "stale" in e.flags),
+        pending_review=len(pending),
+    )

@@ -15,6 +15,7 @@ Over a real socket with panel-issued tokens, on the demo generation of the P3.07
 - a rendered prompt names the project (or asks to resolve it) and carries the method text.
 """
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -25,11 +26,12 @@ from mcp.shared._httpx_utils import create_mcp_http_client
 from mcp.shared.exceptions import MCPError
 
 from mia.mcp.guide import SETUP_GUIDE_URI, SETUP_PROMPTS, SOURCE_GUIDE_URI, TOOLS_GUIDE_URI
-from mia.mcp.resources import CATALOG_URI, CAVEATS_URI, PROJECT_URI, PROMPTS, load_prompt
+from mia.mcp.resources import CATALOG_URI, CAVEATS_URI, MEMORY_RULES_URI, PROJECT_URI, PROMPTS, load_prompt
 from tests.unit import test_mcp_read_tools
 from tests.unit.test_mcp_instructions import REPO, _lint
 from tests.unit.test_mcp_read_tools import HABIT, PUZZLE
 
+RULES_PAGE = Path(__file__).resolve().parents[2] / "mia/memory/rules.md"
 site = test_mcp_read_tools.site
 """The demo generation behind a real server, shared with the P3.07 acceptance test (module fixture)."""
 
@@ -65,8 +67,14 @@ async def test_resources_are_listed_in_order(site: dict[str, str]) -> None:
     async with http, client:
         resources = (await client.list_resources()).resources
         templates = (await client.list_resource_templates()).resource_templates
-    # P16.16 adds the guide resources (tests/unit/test_mcp_guide.py)
-    assert [str(r.uri) for r in resources] == [CATALOG_URI, CAVEATS_URI, SETUP_GUIDE_URI, TOOLS_GUIDE_URI]
+    # P16.16 adds the guide resources (tests/unit/test_mcp_guide.py), P18.14 the memory rules page
+    assert [str(r.uri) for r in resources] == [
+        CATALOG_URI,
+        CAVEATS_URI,
+        SETUP_GUIDE_URI,
+        TOOLS_GUIDE_URI,
+        MEMORY_RULES_URI,
+    ]
     assert [t.uri_template for t in templates] == [SOURCE_GUIDE_URI, PROJECT_URI]
     for item in (*resources, *templates):
         assert item.mime_type == "text/markdown"
@@ -117,8 +125,45 @@ async def test_resources_follow_the_token(site: dict[str, str]) -> None:
     assert await refused(site, "puzzle", "mia://projects/portfolio")
     assert await refused(site, "all", "mia://projects/portfolio")
     assert "unknown project" in await refused(site, "all", "mia://projects/prj-nope")
-    for uri in (CATALOG_URI, CAVEATS_URI, f"mia://projects/{PUZZLE}"):
+    for uri in (CATALOG_URI, CAVEATS_URI, MEMORY_RULES_URI, f"mia://projects/{PUZZLE}"):
         assert "read scope" in await refused(site, "propose", uri)
+
+
+async def test_memory_rules_resource(site: dict[str, str], tmp_path: Path) -> None:
+    """P18.14: the packaged rules page is served as ``mia://memory/rules`` (Markdown, provenance line first),
+    states no numbers (limits are stated by the tools) and passes ``instructions:lint``, which scans it."""
+    text = await read(site, "puzzle", MEMORY_RULES_URI)
+    first, rest = text.split("\n", 1)
+    assert first.startswith("provenance: MIA ")
+    assert "mia/memory/rules.md" in first
+    packaged = RULES_PAGE.read_text(encoding="utf-8")
+    assert rest.lstrip("\n") == packaged
+    assert packaged.startswith("# Project memory rules\n")
+    for needle in ("memory_write", "memory_log", "runlog", "secret", "untrusted", "ADR-0053"):
+        assert needle in packaged, needle
+    assert not re.search(r"\d", packaged.replace("ADR-0053", "")), "the rules page states no numbers"
+    lint = _lint()
+    assert "backend/mia/memory/rules.md" in lint.targets(str(REPO))
+    assert lint.check(str(REPO), ["backend/mia/memory/rules.md"]) == []
+    planted = tmp_path / "backend/mia/memory/rules.md"
+    planted.parent.mkdir(parents=True)
+    planted.write_text("# Rules\n\nKeep at most 30 notes (ADR-0054).\n", encoding="utf-8")
+    assert any("number" in p for p in lint.check(str(tmp_path), ["backend/mia/memory/rules.md"]))
+    planted.unlink()
+    assert any("missing" in p for p in lint.check(str(tmp_path), ["backend/mia/memory/rules.md"]))
+
+
+async def test_project_card_renders_the_memory_brief(site: dict[str, str]) -> None:
+    """P18.14: the project card carries the brief of ``project_overview`` (escaped, one line), or the
+    empty-memory sentence for a project without notes."""
+    card = await read(site, "all", f"mia://projects/{PUZZLE}")
+    assert "## Project memory" in card
+    section = card.split("## Project memory\n", 1)[1]
+    assert "project memory of Puzzle Pals: " in section
+    assert "[[campaign-naming]]" in section
+    empty = await read(site, "all", f"mia://projects/{HABIT}")
+    assert "No project memory yet; when the user states lasting facts about this app, read" in empty
+    assert "mia://memory/rules and write them with memory_write." in empty
 
 
 # --- prompts ----------------------------------------------------------------------------------------------
