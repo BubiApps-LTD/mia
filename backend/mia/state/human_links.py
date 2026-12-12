@@ -17,7 +17,8 @@ sign-in (``oauth``), admin setup (``admin_setup``), token reveal (``token_reveal
   once, on a used link; the reason is redacted (S-01). ``outcome`` reads it, ``expired`` for a link whose
   time ran out before the step finished, ``None`` for an unknown or swept link.
 - ``sweep`` deletes expired links together with any vault record sealed for them (``human_link.<hash>``,
-  S-01), in one transaction. ``drop_sealed`` deletes only the sealed records of expired links.
+  S-01), in one transaction. ``drop_sealed`` deletes only the sealed records of expired links. A link used
+  in time counts as expired ``USED_GRACE`` later, so its step can still read its sealed record.
 - ``sweep_expired`` is the writer's scheduled job (P16.23, on start and every ``SWEEP_EVERY``): the sealed
   record of an expired link goes at once, the link row after ``OUTCOME_KEEP``, so an agent's retry still
   reads the outcome of a confirmed job that ran past the link's time.
@@ -29,7 +30,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Final
 
-from sqlalchemy import Engine, and_, delete, insert, select, update
+from sqlalchemy import ColumnElement, Engine, Select, and_, delete, insert, literal, or_, select, update
 
 from mia.state.schema import HUMAN_LINK_OUTCOMES, HUMAN_LINK_PURPOSES, human_links, vault_records
 from mia.vault import REDACTOR
@@ -39,6 +40,7 @@ __all__ = [
     "DEFAULT_TTL",
     "OUTCOME_KEEP",
     "SWEEP_EVERY",
+    "USED_GRACE",
     "WRITE_KEY_MARK",
     "CreatedLink",
     "HumanLink",
@@ -53,6 +55,8 @@ ADMIN_SETUP_TTL: Final = timedelta(minutes=60)
 MAX_REASON_CHARS: Final = 500
 SWEEP_EVERY: Final = timedelta(minutes=5)
 """How often the writer sweeps expired links (P16.23); also once on start."""
+USED_GRACE: Final = timedelta(minutes=15)
+"""How long past its expiry a link used in time keeps its sealed record, for the step that used it."""
 OUTCOME_KEEP: Final = timedelta(days=1)
 """How long an expired link's row (its outcome, never a sealed record) stays readable for an agent's retry."""
 _SEALED_PREFIX: Final = "human_link."
@@ -241,42 +245,61 @@ class HumanLinkStore:
             ).scalar_one_or_none()
         return None if reason is None else str(reason)
 
-    def sweep(self, *, now: datetime | None = None, principal_prefix: str | None = None) -> int:
+    def sweep(
+        self,
+        *,
+        now: datetime | None = None,
+        principal_prefix: str | None = None,
+        used_grace: timedelta = USED_GRACE,
+    ) -> int:
         """Delete every expired link and the vault records sealed for them; returns the links removed.
 
         ``principal_prefix`` limits the sweep to the links of one kind of principal (P17.08: the pending
-        OAuth sign-ins, ``sign_in:...``), so an agent's decided link keeps its outcome."""
+        OAuth sign-ins, ``sign_in:...``), so an agent's decided link keeps its outcome. A link used before
+        it expired is kept ``used_grace`` longer, so the step that just used it can still read its sealed
+        record (an OAuth callback's PKCE verifier)."""
         h = human_links.c
-        at = _iso(_now(now))
-        conditions = [h.expires_at <= at]
+        conditions = [_expired(_now(now), used_grace)]
         if principal_prefix is not None:
             conditions.append(h.principal.startswith(principal_prefix, autoescape=True))
         with self._engine.begin() as conn:
-            expired = conn.execute(select(h.link_hash).where(*conditions)).scalars().all()
-            if not expired:
-                return 0
-            records = [sealed_record_id(str(hashed)) for hashed in expired]
-            conn.execute(delete(vault_records).where(vault_records.c.record_id.in_(records)))
-            return conn.execute(delete(human_links).where(h.link_hash.in_(expired))).rowcount
+            # Subqueries, never an ``IN`` list of bound IDs: a backlog stays above SQLite's variable limit.
+            conn.execute(delete(vault_records).where(vault_records.c.record_id.in_(_sealed_of(*conditions))))
+            return conn.execute(delete(human_links).where(*conditions)).rowcount
 
     def drop_sealed(self, *, now: datetime | None = None) -> int:
-        """Delete the vault records sealed for every expired link; the link rows (their outcome) stay."""
-        h = human_links.c
+        """Delete the vault records sealed for every expired link; the link rows (their outcome) stay.
+
+        A link used before it expired keeps its record ``USED_GRACE`` longer (see ``sweep``)."""
         with self._engine.begin() as conn:
-            expired = conn.execute(select(h.link_hash).where(h.expires_at <= _iso(_now(now)))).scalars().all()
-            records = [sealed_record_id(str(hashed)) for hashed in expired]
-            if not records:
-                return 0
-            return conn.execute(delete(vault_records).where(vault_records.c.record_id.in_(records))).rowcount
+            return conn.execute(
+                delete(vault_records).where(
+                    vault_records.c.record_id.in_(_sealed_of(_expired(_now(now), USED_GRACE)))
+                )
+            ).rowcount
+
+
+def _expired(moment: datetime, used_grace: timedelta) -> ColumnElement[bool]:
+    """Links whose time ran out by ``moment``; a used one only ``used_grace`` after its expiry."""
+    h = human_links.c
+    return or_(
+        and_(h.used_at.is_(None), h.expires_at <= _iso(moment)),
+        and_(h.used_at.is_not(None), h.expires_at <= _iso(moment - used_grace)),
+    )
+
+
+def _sealed_of(*conditions: ColumnElement[bool]) -> Select[str]:
+    """The vault record IDs sealed for the links matching ``conditions``."""
+    return select(literal(_SEALED_PREFIX) + human_links.c.link_hash).where(*conditions)
 
 
 def sweep_expired(engine: Engine, *, now: datetime | None = None) -> tuple[int, int]:
     """The writer's scheduled sweep (P16.23): ``(sealed records dropped, expired links removed)``.
 
-    A sealed record goes as soon as its link expires (S-01, U-08); the link row goes ``OUTCOME_KEEP`` later,
-    with any record sealed for it."""
+    A sealed record goes as soon as its link expires (S-01, U-08; a used link's ``USED_GRACE`` later); the
+    link row goes ``OUTCOME_KEEP`` later, with any record sealed for it."""
     moment = _now(now)
     store = HumanLinkStore(engine)
     dropped = store.drop_sealed(now=moment)
-    removed = store.sweep(now=moment - OUTCOME_KEEP)
+    removed = store.sweep(now=moment - OUTCOME_KEEP, used_grace=timedelta(0))  # no step runs a day late
     return dropped, removed
