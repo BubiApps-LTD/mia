@@ -593,6 +593,11 @@ async function walkDemo(page: Page): Promise<void> {
     page.getByRole("heading", { name: "The note changed while you edited it" }),
   ).toBeVisible();
   await shoot(page, "demo-project-memory-conflict");
+  // P19.03: the ads hub's history drawer, its newest change from the other tab diffed side by side
+  await page.goto("/projects/prj-puzzle-pals/memory?note=ads&history=true");
+  await shoot(page, "demo-project-memory-history", "dialog", {
+    ready: page.getByRole("list", { name: "Revisions" }),
+  });
   await visit(page, "/connections", "demo-connections");
   await visit(page, "/data", "demo-data");
 }

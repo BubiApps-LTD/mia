@@ -22,6 +22,7 @@ import {
   type LogList,
   type McpCalls,
   type McpTab,
+  type MemoryHistory,
   type MemoryNotes,
   type MemoryOverview,
   type MemorySearch,
@@ -210,6 +211,23 @@ export function useMemoryNote(projectId: string, slug: string | undefined) {
         params: { path: { project_id: projectId, slug: slug ?? "" } },
       });
       if (data === undefined) throw new Error(errorMessage(error, "The note is not available."));
+      return data;
+    },
+  });
+}
+
+/** Every kept revision of a note, newest first, each with its diff (P19.03); `enabled` while open. */
+export function useMemoryHistory(projectId: string, slug: string, enabled: boolean) {
+  const client = useApi();
+  return useQuery({
+    queryKey: [...memoryQueryKey(projectId), "history", slug] as const,
+    enabled,
+    queryFn: async (): Promise<MemoryHistory> => {
+      const { data, error } = await client.GET(
+        "/api/projects/{project_id}/memory/notes/{slug}/revisions",
+        { params: { path: { project_id: projectId, slug } } },
+      );
+      if (data === undefined) throw new Error(errorMessage(error, "The history is not available."));
       return data;
     },
   });

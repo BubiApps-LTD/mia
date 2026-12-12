@@ -111,6 +111,8 @@ export type MemoryNotes = components["schemas"]["MemoryNotes"];
 export type MemorySearch = components["schemas"]["MemorySearch"];
 export type MemorySearchHit = components["schemas"]["MemorySearchHit"];
 export type MemoryWritten = components["schemas"]["MemoryWritten"];
+export type MemoryHistory = components["schemas"]["MemoryHistory"];
+export type MemoryRevisionView = components["schemas"]["MemoryRevisionView"];
 
 let currentCsrfToken: string | null = null;
 

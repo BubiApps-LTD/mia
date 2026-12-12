@@ -20,11 +20,12 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { renderMarkdown } from "@/projects/memory/markdown";
 import { NoteEditor } from "@/projects/memory/memory-editor";
+import { DeleteArchivedNote, HistoryDrawer } from "@/projects/memory/memory-history";
 
 // P19.01 (docs/panel/panel.md#memory-tab): the project's Memory tab. At a glance: what the memory holds
 // (the index grouped by kind), who wrote each note, what needs the owner's attention (badges) and how
 // full it is (the usage line); the reader shows one note, `?note=<slug>` in the URL. The editor
-// (P19.02, `?edit=true`), history (P19.03), confirm and the review queue (P19.04) add their actions here.
+// (P19.02, `?edit=true`), history (P19.03, `?history=true`), confirm and the review queue (P19.04) add their actions here.
 
 /** The eight hubs in their fixed order, with what each one holds (the backend's templates). */
 const HUBS = [
@@ -114,11 +115,13 @@ export function MemoryTab({
   note,
   edit = false,
   kind,
+  history = false,
 }: {
   projectId: string;
   note: string | undefined;
   edit?: boolean;
   kind?: string | undefined;
+  history?: boolean;
 }) {
   const memory = useProjectMemory(projectId);
   const [query, setQuery] = useState("");
@@ -169,7 +172,7 @@ export function MemoryTab({
                 lines at the start of every conversation; the rest they read when they need it.
               </p>
             ) : (
-              <Reader projectId={projectId} slug={note} key={note} />
+              <Reader projectId={projectId} slug={note} history={history} key={note} />
             ))}
         </div>
       )}
@@ -322,7 +325,15 @@ function provenance(note: MemoryNoteView): string {
   return parts.join(" · ");
 }
 
-function Reader({ projectId, slug }: { projectId: string; slug: string }) {
+function Reader({
+  projectId,
+  slug,
+  history,
+}: {
+  projectId: string;
+  slug: string;
+  history: boolean;
+}) {
   const read = useMemoryNote(projectId, slug);
   const titleId = useId();
   if (read.data === undefined)
@@ -344,6 +355,7 @@ function Reader({ projectId, slug }: { projectId: string; slug: string }) {
         <p className="text-xs text-muted-foreground">{provenance(note)}</p>
         <Badges flags={note.flags} />
         <NoteActions projectId={projectId} note={note} />
+        <HistoryDrawer projectId={projectId} note={note} open={history} />
       </header>
       <div className="memory-prose max-w-prose space-y-3 text-sm leading-6 [&_a]:text-primary [&_a]:underline [&_blockquote]:border-l-2 [&_blockquote]:pl-3 [&_blockquote]:text-muted-foreground [&_code]:rounded [&_code]:bg-muted [&_code]:px-1 [&_code]:font-mono [&_h3]:text-lg [&_h3]:font-semibold [&_h4]:font-semibold [&_h5]:font-medium [&_h6]:font-medium [&_ol]:list-decimal [&_ol]:pl-5 [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:bg-muted [&_pre]:p-3 [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_ul]:list-disc [&_ul]:pl-5">
         {renderMarkdown(note.body, { wikilink })}
@@ -362,13 +374,15 @@ function Reader({ projectId, slug }: { projectId: string; slug: string }) {
   );
 }
 
-/** Archive or restore (both reversible, so no confirm step); edit, history and confirm come in P19. */
+/**
+ * Edit, History (P19.03), archive or restore (both reversible, so no confirm step) and, for an archived
+ * note, Delete after its slug is typed; confirm comes in P19.04.
+ */
 function NoteActions({ projectId, note }: { projectId: string; note: MemoryNoteView }) {
   const client = useApi();
   const queryClient = useQueryClient();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  if (note.kind === "runlog") return null;
   const action = note.status === "active" ? "archive" : "restore";
 
   async function run() {
@@ -397,7 +411,7 @@ function NoteActions({ projectId, note }: { projectId: string; note: MemoryNoteV
   return (
     <div className="space-y-2">
       <div role="group" aria-label="Note actions" className="flex flex-wrap gap-2">
-        {note.status === "active" ? (
+        {note.status === "active" && note.kind !== "runlog" ? (
           <Link
             to="/projects/$projectId/memory"
             params={{ projectId }}
@@ -407,16 +421,29 @@ function NoteActions({ projectId, note }: { projectId: string; note: MemoryNoteV
             Edit
           </Link>
         ) : null}
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={busy}
-          onClick={() => {
-            void run();
-          }}
+        <Link
+          to="/projects/$projectId/memory"
+          params={{ projectId }}
+          search={{ note: note.slug, history: true }}
+          className={buttonVariants({ variant: "outline", size: "sm" })}
         >
-          {action === "archive" ? "Archive" : "Restore"}
-        </Button>
+          History
+        </Link>
+        {note.kind === "runlog" ? null : (
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={busy}
+            onClick={() => {
+              void run();
+            }}
+          >
+            {action === "archive" ? "Archive" : "Restore"}
+          </Button>
+        )}
+        {note.status === "archived" ? (
+          <DeleteArchivedNote projectId={projectId} note={note} />
+        ) : null}
       </div>
       {error === null ? null : <ErrorText>{error}</ErrorText>}
     </div>

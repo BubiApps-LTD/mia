@@ -210,3 +210,52 @@ export function linkQuery(text: string, caret: number): string | null {
   const m = /\[\[([a-z0-9-]*)$/.exec(text.slice(0, caret));
   return m === null ? null : (m[1] ?? "");
 }
+
+// P19.03: the history drawer's side-by-side diff.
+
+/** What a revision says, as compared line by line: title, summary, status and body. */
+export function revisionText(r: {
+  title: string;
+  summary: string;
+  status: string;
+  body: string;
+}): string {
+  return `${r.title}\n${r.summary}\nStatus: ${r.status}\n\n${r.body}`;
+}
+
+export interface SideRow {
+  left: string | null;
+  right: string | null;
+  change: "same" | "removed" | "added" | "changed";
+}
+
+/** A line diff as side-by-side rows: unchanged lines on both sides, a removed run next to its added run. */
+export function sideBySide(before: string, after: string): SideRow[] {
+  const rows: SideRow[] = [];
+  let removed: string[] = [];
+  let added: string[] = [];
+  const flush = () => {
+    const n = Math.max(removed.length, added.length);
+    for (let i = 0; i < n; i++) {
+      const left = removed[i] ?? null;
+      const right = added[i] ?? null;
+      rows.push({
+        left,
+        right,
+        change: left === null ? "added" : right === null ? "removed" : "changed",
+      });
+    }
+    removed = [];
+    added = [];
+  };
+  for (const line of lineDiff(before, after)) {
+    if (line.op === "-") removed.push(line.text);
+    else if (line.op === "+") added.push(line.text);
+    else {
+      flush();
+      rows.push({ left: line.text, right: line.text, change: "same" });
+    }
+  }
+  flush();
+  return rows;
+}

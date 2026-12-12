@@ -272,10 +272,12 @@ export function ProjectMemoryTab({
   note,
   edit = false,
   kind,
+  history = false,
 }: {
   note: string | undefined;
   edit?: boolean;
   kind?: string | undefined;
+  history?: boolean;
 }) {
   const { project } = useProjectDetail();
   return (
@@ -284,6 +286,7 @@ export function ProjectMemoryTab({
       note={note}
       edit={edit}
       kind={kind}
+      history={history}
       key={project.project_id}
     />
   );

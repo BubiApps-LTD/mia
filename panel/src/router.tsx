@@ -190,19 +190,23 @@ const projectMemoryRoute = createRoute({
   getParentRoute: () => projectRoute,
   path: "/memory",
   // P19.02: `edit=true` opens the editor (of `note`, or a new note of `kind`), so a reload keeps it.
+  // P19.03: `history=true` opens the note's history drawer.
   validateSearch: (
     search: Record<string, unknown>,
-  ): { note?: string; edit?: boolean; kind?: string } => {
-    const out: { note?: string; edit?: boolean; kind?: string } = {};
-    const { note, edit, kind } = search;
+  ): { note?: string; edit?: boolean; kind?: string; history?: boolean } => {
+    const out: { note?: string; edit?: boolean; kind?: string; history?: boolean } = {};
+    const { note, edit, kind, history } = search;
     if (typeof note === "string" && note !== "" && note.length <= 64) out.note = note;
     if (edit === true || edit === "true") out.edit = true;
     if (typeof kind === "string" && /^[a-z-]{1,20}$/.test(kind)) out.kind = kind;
+    if (out.note !== undefined && (history === true || history === "true")) out.history = true;
     return out;
   },
   component: function ProjectMemoryRoute() {
-    const { note, edit, kind } = projectMemoryRoute.useSearch();
-    return <ProjectMemoryTab note={note} edit={edit === true} kind={kind} />;
+    const { note, edit, kind, history } = projectMemoryRoute.useSearch();
+    return (
+      <ProjectMemoryTab note={note} edit={edit === true} kind={kind} history={history === true} />
+    );
   },
 });
 
@@ -247,7 +251,15 @@ const legacyUnassignedRoute = createRoute({
 const dataRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/data",
-  component: DataPage,
+  // P19.03: a memory note's `sql:` source opens the SQL console with it (`?sql=`).
+  validateSearch: (search: Record<string, unknown>): { sql?: string } => {
+    const { sql } = search;
+    return typeof sql === "string" && sql.trim() !== "" && sql.length <= 20_000 ? { sql } : {};
+  },
+  component: function DataRouteComponent() {
+    const { sql } = dataRoute.useSearch();
+    return <DataPage sql={sql} />;
+  },
 });
 
 // Settings sub-pages (P13.12): `/settings` itself opens General.
