@@ -401,3 +401,111 @@ def test_the_panel_imports_a_zip_after_a_dry_run(site: TestClient) -> None:
     )
     no_csrf = {"Content-Type": "application/zip"}
     assert site.post(url, content=data, headers=no_csrf).status_code == 403
+
+
+# --- P19 review r1 regressions ------------------------------------------------------------------------------
+
+
+_SUMMARIES = {
+    "Pricing": "Which plan leads and what each plan costs per market",
+    "Paywall": "How the purchase screen looks on the first launch",
+    "Rate": "A scratch note an agent keeps rewriting",
+}
+
+
+def _note(title: str, body: str) -> NoteContent:
+    return NoteContent(kind="topic", title=title, summary=_SUMMARIES[title], body=body)
+
+
+def test_mutually_linked_notes_round_trip_into_an_empty_project(tmp_path: Path) -> None:
+    # P19-R0-7: A links to B and B links to A; each import pass used to wait for the other and refuse both
+    engine = _engine(tmp_path)
+    service = MemoryService(engine)
+    service.create(PROJECT, "pricing", _note("Pricing", "# Pricing\n\nThe annual plan leads.\n"), OWNER, now=NOW)
+    service.create(
+        PROJECT, "paywall", _note("Paywall", "# Paywall\n\nIt shows the plans of [[pricing]].\n"), OWNER, now=NOW
+    )
+    service.update(
+        PROJECT,
+        "pricing",
+        _note("Pricing", "# Pricing\n\nThe annual plan leads; see [[paywall]].\n"),
+        base_revision=1,
+        meta=OWNER,
+        now=NOW,
+    )
+    files = [f for f in _exported(engine) if f.path in ("pricing.md", "paywall.md")]
+    assert len(files) == 2
+
+    dry = import_files(service, EMPTY, files, IMPORT, now=NOW, dry_run=True)
+    assert [(r.path, r.outcome) for r in dry.rows] == [("paywall.md", "create"), ("pricing.md", "create")], dry
+    assert _state(engine, EMPTY) == ((), 0, 0)
+    done = import_files(service, EMPTY, files, IMPORT, now=NOW, dry_run=False)
+    assert [(r.path, r.outcome) for r in done.rows] == [("paywall.md", "create"), ("pricing.md", "create")], done
+    store = MemoryStore(engine)
+    assert store.get(EMPTY, "pricing").links == ("paywall",)
+    assert store.get(EMPTY, "paywall").links == ("pricing",)
+
+    # a cycle partner that is refused for its own reason takes the link back: the other is refused too
+    broken = [
+        ImportFile("a.md", _topic("Alpha", "Alpha links the beta note", "# Alpha\n\nSee [[b]].\n")),
+        ImportFile("b.md", _topic("Beta", "Beta links the alpha note", "# Beta\n\nSee [[a]]. <b>x</b>\n")),
+        ImportFile("c.md", _topic("Gamma", "Gamma links no note at all", "# Gamma\n\nPlain.\n")),
+    ]
+    report = import_files(service, OTHER, broken, IMPORT, now=NOW, dry_run=False)
+    assert [(r.path, r.outcome, r.rule) for r in report.rows] == [
+        ("a.md", "refuse", "memory_link"),
+        ("b.md", "refuse", "memory_markdown"),
+        ("c.md", "create", None),
+    ], report
+    assert [n.slug for n in store.list(OTHER)] == ["c"]
+
+
+def test_a_malformed_frontmatter_date_refuses_only_its_file(tmp_path: Path) -> None:
+    # P19-R0-5: a quoted verified_at 'unknown' raised ValueError outside the per-file refusal and aborted it all
+    engine = _engine(tmp_path)
+    service = MemoryService(engine)
+    bad = '---\nkind: topic\nverified_at: "unknown"\n---\n# Pricing\n\nThe annual plan leads the paywall.\n'
+    files = [
+        ImportFile("pricing.md", bad),
+        ImportFile("store-listing.md", _topic("Store listing", "How the store listing leads", GOOD)),
+    ]
+    for dry_run in (True, False):
+        report = import_files(service, EMPTY, files, IMPORT, now=NOW, dry_run=dry_run)
+        rows = {r.path: r for r in report.rows}
+        assert (rows["pricing.md"].outcome, rows["pricing.md"].rule) == ("refuse", "memory_import")
+        assert "verified_at" in (rows["pricing.md"].message or "")
+        assert rows["store-listing.md"].outcome == "create"
+    assert [n.slug for n in MemoryStore(engine).list(EMPTY)] == ["store-listing"]
+    for key in ("review_by", "as_of"):
+        odd = f'---\nkind: topic\n{key}: "2026-02-30"\n---\n# Odd\n\nA note with an impossible date.\n'
+        report = import_files(service, OTHER, [ImportFile("odd.md", odd)], IMPORT, now=NOW, dry_run=True)
+        assert (report.rows[0].outcome, report.rows[0].rule) == ("refuse", "memory_import"), key
+
+
+def test_an_agents_import_counts_against_its_hourly_write_limit(tmp_path: Path) -> None:
+    # P19-R0-6: memory_import wrote as author_kind import and never checked or counted the token's agent writes
+    engine = _engine(tmp_path)
+    service = MemoryService(engine)
+    tools = MemoryWriteToolService(lambda: engine, clock=lambda: NOW)
+    agent = WriteMeta(author_kind="agent", actor=WRITER.token_id, reason="session", sources=("chat",))
+    start = NOW - timedelta(minutes=30)
+    service.create(EMPTY, "rate", _note("Rate", "# Rate\n\nVersion 0.\n"), agent, now=start)
+    for i in range(1, 59):
+        body = f"# Rate\n\nVersion {i}.\n"
+        service.update(EMPTY, "rate", _note("Rate", body), base_revision=i, meta=agent, now=start)
+    files = [
+        {"path": "store-listing.md", "content": _topic("Store listing", "How the store listing leads", GOOD)},
+        {"path": "pricing.md", "content": _topic("Pricing", "Which plan the paywall leads with", "# P\n\nAnnual.\n")},
+    ]
+    done = tools.import_(WRITER, None, EMPTY, files, False)  # writes 60 and 61 of the token
+    rows = {r.path: r for r in done.rows}
+    assert rows["pricing.md"].outcome == "create"
+    assert (rows["store-listing.md"].outcome, rows["store-listing.md"].rule) == ("refuse", "memory_budget")
+    # the import's write counts: the token's next ordinary write is the 61st
+    with pytest.raises(Exception, match="within an hour"):
+        service.update(EMPTY, "rate", _note("Rate", "# Rate\n\nLate.\n"), base_revision=59, meta=agent, now=NOW)
+    # a person's panel import is not an agent write and is never limited
+    person = import_files(
+        service, EMPTY, [ImportFile("store-listing.md", files[0]["content"])], IMPORT, now=NOW, dry_run=False
+    )
+    assert person.rows[0].outcome == "create"

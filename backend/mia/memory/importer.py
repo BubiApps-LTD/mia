@@ -207,6 +207,30 @@ def _scalar(value: object) -> str | None:
     return None
 
 
+_DATE: Final = re.compile(r"\d{4}-\d{2}-\d{2}")
+DATE_KEYS: Final = ("verified_at", "review_by", "as_of")
+
+
+def _date(front: dict[str, object], key: str) -> str | None:
+    """A frontmatter date as ``YYYY-MM-DD`` (a YAML date or a quoted string); anything else refuses the file
+    (P19 review r1: a bad date used to abort the whole import)."""
+    value = front.get(key)
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        value = value.date()
+    text = value.isoformat() if isinstance(value, date) else _scalar(value)
+    if text is not None and _DATE.fullmatch(text):
+        try:
+            date.fromisoformat(text)
+        except ValueError:
+            pass
+        else:
+            return text
+    shown = repr(text[:40]) if text is not None else "not a date"
+    raise MemoryImportError(f"memory_import: {key} is {shown}; write a date such as 2026-01-31 or leave it out")
+
+
 def _split(text: str) -> tuple[dict[str, object], str, int]:
     """The frontmatter (keys MIA reads), the body and how many lines come before the body."""
     if not text.startswith("---\n"):
@@ -301,6 +325,11 @@ def _plan(files: Sequence[ImportFile]) -> _Plan:
                 if _ENTRY.match(line)
             ]
             continue
+        try:
+            dates = {key: _date(front, key) for key in DATE_KEYS}
+        except MemoryImportError as exc:
+            plan.rows[path] = _refused(path, exc.code, str(exc), line=1)
+            continue
         kind = _scalar(front.get("kind"))
         if kind is None:
             kind = stem if stem in HUB_KINDS else "runlog" if _MONTH_PAGE.fullmatch(stem) else "topic"
@@ -332,9 +361,9 @@ def _plan(files: Sequence[ImportFile]) -> _Plan:
             title=title,
             summary=_summary(front, body, title, path),
             body=body,
-            verified_at=_scalar(front.get("verified_at")),
-            review_by=_scalar(front.get("review_by")),
-            as_of=_scalar(front.get("as_of")),
+            verified_at=dates["verified_at"],
+            review_by=dates["review_by"],
+            as_of=dates["as_of"],
             supersedes=_scalar(front.get("supersedes")),
         )
         plan.notes.append(ImportNote(path, slug, content, "archived" if archived else "active"))
