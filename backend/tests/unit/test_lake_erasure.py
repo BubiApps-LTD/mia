@@ -163,6 +163,30 @@ def test_saved_proposal_evidence_and_rationale_are_scrubbed_as_valid_json(tmp_pa
         engine.dispose()
 
 
+def test_a_hash_only_erasure_keeps_unrelated_mcp_audit_arguments_valid_json(tmp_path: Path) -> None:
+    """P17 review r1 (R4-3): after a restart an owed id ``alice"`` is known only by its hash. The whole-id
+    scan of the raw audit text matched it across the closing quote of an unrelated value ``"alice"`` and
+    left invalid JSON. The audit arguments are scrubbed inside the parsed JSON, as the proposals are."""
+    from sqlalchemy import select
+
+    from mia.lake.erasure import scrub_surfaces
+    from mia.mcp.audit import AuditLog
+    from mia.state import open_state, state_path
+    from mia.state.schema import mcp_calls
+
+    engine = open_state(state_path(tmp_path))
+    try:
+        audit = AuditLog(engine)
+        audit.record(tool="project_overview", arguments={"project": "alice"}, token_id=None, duration_ms=1)
+        audit.record(tool="person_lookup", arguments={"user": 'alice"'}, token_id=None, duration_ms=1)
+        scrub_surfaces(tmp_path, engine, (), (), whole={id_hash('alice"')})
+        with engine.connect() as conn:
+            rows = [r[0] for r in conn.execute(select(mcp_calls.c.arguments).order_by(mcp_calls.c.call_id))]
+        assert [json.loads(r) for r in rows] == [{"project": "alice"}, {"user": SCRUBBED}]
+    finally:
+        engine.dispose()
+
+
 def test_an_erased_numeric_id_in_saved_proposal_evidence_is_scrubbed(tmp_path: Path) -> None:
     """P9.15: ``_cell`` keeps int and float evidence cells as JSON numbers; an erased numeric id goes too."""
     from sqlalchemy import select, update

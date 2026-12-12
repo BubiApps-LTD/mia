@@ -421,7 +421,7 @@ def _scrub_audit(engine: Engine, scrub: Callable[[str], str]) -> int:
         conn.exec_driver_sql("PRAGMA secure_delete = ON")
         rows = conn.execute(select(mcp_calls.c.call_id, mcp_calls.c.arguments, mcp_calls.c.error)).fetchall()
         for call_id, arguments, error in rows:
-            clean_args = scrub(arguments)
+            clean_args = _scrub_json_text(arguments, scrub)
             clean_error = None if error is None else scrub(error)
             if clean_args != arguments or clean_error != error:
                 conn.execute(
@@ -453,6 +453,26 @@ def _scrub_json(value: Any, scrub: Callable[[str], str]) -> Any:
     if isinstance(value, dict):
         return {k: _scrub_json(v, scrub) for k, v in value.items()}
     return value
+
+
+def _scrub_json_text(text: str, scrub: Callable[[str], str]) -> str:
+    """A JSON document (the MCP audit's argument summary) scrubbed inside its parsed values and keys, so it
+    stays valid JSON and a whole-id match never spans a value's closing quote (P17 review r1); text that is
+    not JSON is scrubbed as text. Unchanged content is returned as it was."""
+    try:
+        parsed = json.loads(text)
+    except ValueError:
+        return scrub(text)
+
+    def walk(value: Any) -> Any:
+        if isinstance(value, dict):
+            return {scrub(k): walk(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [walk(v) for v in value]
+        return _scrub_json(value, scrub)
+
+    clean = walk(parsed)
+    return text if clean == parsed else json.dumps(clean, ensure_ascii=False, sort_keys=True)
 
 
 def _scrub_proposals(engine: Engine, scrub: Callable[[str], str]) -> int:
