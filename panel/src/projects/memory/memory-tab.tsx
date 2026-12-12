@@ -250,9 +250,9 @@ function StartCards({ projectId }: { projectId: string }) {
           No notes yet
         </h2>
         <p className="max-w-prose text-sm text-muted-foreground">
-          Agents with the memory scope write what they learn about this project here, so the next
-          conversation starts with it. A project's memory has these eight pages, plus topic notes
-          and a runlog of what each conversation did.
+          Agents with the memory permission write what they learn about this project here, so the
+          next conversation starts with it. A project's memory has these eight pages, plus topic
+          notes and a runlog of what each conversation did.
         </p>
       </div>
       <ul aria-label="Start with…" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">

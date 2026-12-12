@@ -50,8 +50,9 @@ ADMIN_ALL = Caller("tok-admin", ("read", "admin"), None)
 ADMIN_ONE = Caller("tok-admin-one", ("read", "admin"), ("prj-one",))
 READ_ALL = Caller("tok-read", ("read", "configure"), None)
 OPS = ("system_doctor", "backup_create", "backups_list")
-VOLATILE = {"disk", "memory"}
-"""Checks whose detail is a live measurement (free bytes) that moves between two runs."""
+VOLATILE = {"disk", "memory", "ports"}
+"""Checks whose detail is a live measurement that moves between two runs: free bytes, and the host's other
+listening ports (any process, or a test on another worker, opens and closes ports between the two calls)."""
 
 
 @pytest.fixture

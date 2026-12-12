@@ -6,7 +6,7 @@ every test gets its own key file and data folder."""
 import logging
 import os
 import secrets
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 
 import pytest
@@ -22,6 +22,34 @@ from mia.state import DATA_DIR_ENV
 settings.register_profile("parallel", deadline=None)
 if os.environ.get("PYTEST_XDIST_WORKER") or os.environ.get("MIA_PYTEST_PARALLEL"):
     settings.load_profile("parallel")
+
+# K2 distributes the suite test by test with `--dist loadgroup` (owner decision 2026-12-12): under
+# `--dist loadfile` the slowest file (~24 min of a ~25 min run) held the whole K2. A file whose tests share
+# a module-, class- or package-scoped fixture keeps them on one worker (one xdist group per file), so that
+# fixture is built once and its tests run in file order, as before. The module-scoped autouse fixtures
+# below only restore global state after a module and do not group a file.
+_SHARED_SCOPES = frozenset({"module", "class", "package"})
+_RESTORE_ONLY = frozenset({"restore_redactor_per_module", "restore_uvicorn_loggers_per_module"})
+
+
+def xdist_group_of(module: str, scopes: Mapping[str, str]) -> str | None:
+    """The xdist group of a test of ``module`` that uses fixtures with these scopes, or None (any worker)."""
+    shared = any(scope in _SHARED_SCOPES and name not in _RESTORE_ONLY for name, scope in scopes.items())
+    return module if shared else None
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    if not config.pluginmanager.hasplugin("xdist"):
+        return
+    for item in items:
+        info = getattr(item, "_fixtureinfo", None)
+        module = getattr(item, "module", None)
+        if info is None or module is None:
+            continue
+        scopes = {name: defs[-1].scope for name, defs in info.name2fixturedefs.items() if defs}
+        group = xdist_group_of(module.__name__, scopes)
+        if group is not None:
+            item.add_marker(pytest.mark.xdist_group(group))
 
 
 @pytest.fixture(autouse=True)
