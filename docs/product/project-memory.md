@@ -1,6 +1,6 @@
 # Project memory
 
-> Last updated: 2026-12-12 — P19.06 (export as an Obsidian vault); 2026-12-12 — P19.05 (memory settings per project); 2026-12-12 — P18.16 (owner writes born confirmed, owner delete); 2026-12-12 — P18.13 (write routing, sources); 2026-12-12 — P18.10 (index and brief); 2026-12-12 — P18.09 (staleness, near-duplicates); 2026-12-12 — P18.08 (runlog rotation); 2026-12-12 — P18.06 (screening); 2026-12-12 — P18.05 (budgets); 2026-12-12 — P18.04 · Plan: [P18–P19 task specs](project-memory-tasks.md) · ADR: [0050](../architecture/adr/0050-project-memory-store-and-note-model.md)
+> Last updated: 2026-12-12 — P19.07 (import Markdown or a vault); 2026-12-12 — P19.06 (export as an Obsidian vault); 2026-12-12 — P19.05 (memory settings per project); 2026-12-12 — P18.16 (owner writes born confirmed, owner delete); 2026-12-12 — P18.13 (write routing, sources); 2026-12-12 — P18.10 (index and brief); 2026-12-12 — P18.09 (staleness, near-duplicates); 2026-12-12 — P18.08 (runlog rotation); 2026-12-12 — P18.06 (screening); 2026-12-12 — P18.05 (budgets); 2026-12-12 — P18.04 · Plan: [P18–P19 task specs](project-memory-tasks.md) · ADR: [0050](../architecture/adr/0050-project-memory-store-and-note-model.md)
 
 Each project keeps curated Markdown notes that agents and the owner write and read: what the app is for, ads, revenue, decisions and a runlog. MIA computes nothing into them (U-01); they are untrusted text, served escaped with provenance (U-03, S-08). Storage and revisions: [storage](../data/storage.md) and ADR-0050.
 
@@ -161,7 +161,18 @@ Obsidian resolves `[[slug]]` by file name, so every link resolves inside the vau
 - **CLI:** `mia memory export --project <id> --out <file.zip>` writes the same zip.
 - **MCP:** `memory_export(project, cursor?)` (scope `read`) gives the same files as structured content: each file in parts (`path`, `part`, `parts`, `content` escaped like a note body), paged at 12,000 B ([tools](../mcp/tools.md#memory-export-as-built-p1906)).
 
-Pending held writes are not exported; only the stored notes are. Importing a vault comes with [P19.07](project-memory-tasks.md#p1907).
+Pending held writes are not exported; only the stored notes are. A vault comes back in with [import](#import).
+
+## Import
+
+Code: `backend/mia/memory/importer.py` (P19.07). An owner or agent with existing notes (an Obsidian vault, a `CLAUDE.md`, a folder of Markdown) brings them in; every file runs the whole `MemoryService` pipeline, so no import passes a limit or stores a vault value.
+
+- **Input:** the panel uploads a zip (`POST /api/projects/{id}/memory/import`, ≤ 2 MB packed and unpacked, ≤ 200 files); `memory_import(project, files[{path, content}], dry_run)` (scope `memory`) takes files directly, ≤ 200,000 B per call. Entries with `..`, absolute paths, backslashes, symlinks or another extension than `.md` are refused one by one before reading; too many files or bytes refuse the whole set.
+- **Mapping:** kind = frontmatter `kind`, else a hub's file name (`ads.md` is the `ads` hub), else `topic`; slug = the hub's kind, or the file name in kebab-case ASCII (`CLAUDE.md` becomes `claude`, reported as renamed; a second file with the same slug gets `-2`). Title and summary come from the frontmatter, else the first heading and the first prose line; `verified_at`, `review_by`, `as_of` and `supersedes` are kept when given. `index.md`, `README.md` and `rules.md` (an export's generated pages) are skipped; files under `archive/` come in archived; `runlog.md` brings its `- YYYY-MM-DD ...` entries, appended in date order, those already in the runlog or a month page skipped.
+- **Existing notes:** an existing slug becomes a new revision on top of the current one unless the content is equal (skipped), so a vault MIA exported re-imports into the same project with zero changes. Import never archives or restores a note.
+- **Order:** all files run in one transaction, each in its own savepoint; a note linking a note later in the set is retried after the others, so links between imported notes resolve. An archived note, or an imported runlog entry, may link an archived note.
+- **Dry run:** reports accepted, refused (the rule and the line in the file) and renamed files and writes nothing. The panel shows it as a table with **Apply**.
+- **Author:** `import` revisions, unconfirmed. A person's import is never held; an agent's follows `REVIEW_POLICY` like its own writes (a confirmed note, `decisions` or `conventions` wait for the owner). Import revisions do not count toward the agent write rate; the 200-file and 200,000 B caps bound one call.
 
 ## Templates
 

@@ -20,13 +20,17 @@ state-changing ones (``require_session``).
   ADR-0052). With memory off the memory tools answer ``memory_disabled``; the panel keeps working.
 - ``GET /api/projects/{id}/memory/export`` (P19.06): the memory as an Obsidian vault in a deterministic zip
   (``mia.memory.export``, the same files as ``memory_export`` and ``mia memory export``).
+- ``POST /api/projects/{id}/memory/import?dry_run=true|false`` (P19.07): a zip of Markdown files (body
+  ``application/zip``, at most 2 MB and 200 files) through ``mia.memory.importer`` (the same import as
+  ``memory_import``); the report lists accepted, refused (rule and line), skipped and renamed files. The
+  owner's import writes unconfirmed ``import`` revisions and is never held.
 
 A write is authored ``owner`` with the panel session ID as actor and is born confirmed (the store sets
 ``confirmed_revision``); it is never held for review. A refusal answers ``{"detail": {"code", "message"}}``
 with the pipeline's code (``memory_budget``, ``memory_screen``, ``memory_conflict``, ``memory_duplicate``,
 ...): 404 for ``memory_not_found``, 409 for a conflict, an existing slug or a wrong state, else 422. The
 panel gets the raw Markdown (its renderer sanitizes it); agents get it escaped from the memory tools. An
-unknown project is 404 (U-09). Confirm, review and import routes come with P19.
+unknown project is 404 (U-09). Confirm and review routes come with P19.
 """
 
 import re
@@ -44,6 +48,7 @@ from mia.memory import settings as memory_settings
 from mia.memory.budget import MAX_ACTIVE_BODY_BYTES, MAX_ACTIVE_NOTES, plain_limit_rows, size
 from mia.memory.export import vault, vault_file_name, vault_zip
 from mia.memory.freshness import is_stale, superseded_by
+from mia.memory.importer import MAX_ZIP_BYTES, MemoryImportError, files_from_zip, import_files
 from mia.memory.index import entries, note_flags, render_brief
 from mia.memory.kinds import GENERATED_PAGES, backlinks
 from mia.memory.service import MemoryService
@@ -774,3 +779,86 @@ async def export_project_memory(project_id: ProjectId, request: Request) -> Resp
             "X-Content-Type-Options": "nosniff",
         },
     )
+
+
+# --- import (P19.07) ---------------------------------------------------------------------------------------
+
+
+class MemoryImportRow(_Body):
+    path: str
+    slug: str | None
+    outcome: Literal["create", "update", "append", "skip", "refuse"]
+    renamed: bool
+    held: bool
+    revision: int | None
+    line: int | None
+    rule: str | None
+    message: str | None
+
+
+class MemoryImportReport(_Body):
+    provenance: str
+    dry_run: bool
+    accepted: int
+    refused: int
+    skipped: int
+    renamed: int
+    rows: list[MemoryImportRow]
+
+
+_IMPORT_BODY: Final[dict[str, object]] = {
+    "requestBody": {
+        "required": True,
+        "content": {"application/zip": {"schema": {"type": "string", "format": "binary"}}},
+        "description": "A zip of Markdown files (an Obsidian vault), at most 2 MB and 200 files.",
+    }
+}
+
+
+async def _upload(request: Request) -> bytes:
+    """The request body, refused as soon as it passes the import limit (never read whole first)."""
+    data = bytearray()
+    async for chunk in request.stream():
+        data += chunk
+        if len(data) > MAX_ZIP_BYTES:
+            raise HTTPException(
+                status.HTTP_413_CONTENT_TOO_LARGE,
+                {
+                    "code": MemoryImportError.code,
+                    "message": f"memory_import: an import is at most {MAX_ZIP_BYTES:,} B: import the vault"
+                    " in parts",
+                },
+            )
+    return bytes(data)
+
+
+@router.post(f"{_PREFIX}/import", operation_id="importProjectMemory", openapi_extra=_IMPORT_BODY)
+async def import_project_memory(
+    project_id: ProjectId,
+    request: Request,
+    session: Session,
+    dry_run: Annotated[bool, Query(description="true: report only, write nothing.")] = True,
+) -> MemoryImportReport:
+    """Import a zip of Markdown files (an Obsidian vault) into the project's memory; ``dry_run`` first."""
+    engine, _name = _project(request, project_id)
+    data = await _upload(request)
+    service = _service(request, engine)
+    meta = WriteMeta(author_kind="import", actor=session.session_id, reason="import", sources=("import",))
+    at_text, now = _at(request)
+
+    def run() -> MemoryImportReport:
+        files, refused = files_from_zip(data)
+        report = import_files(service, project_id, files, meta, now=now, dry_run=dry_run, refused=refused)
+        accepted = sum(1 for r in report.rows if r.outcome in ("create", "update", "append"))
+        what = "dry run of a memory import" if dry_run else "memory import"
+        return MemoryImportReport(
+            provenance=f"provenance: {what} into {project_id} by MIA at {at_text} from the uploaded zip",
+            dry_run=dry_run,
+            accepted=accepted,
+            refused=report.count("refuse"),
+            skipped=report.count("skip"),
+            renamed=len(report.renamed),
+            rows=[MemoryImportRow(**vars(r)) for r in report.rows],
+        )
+
+    return _run(run)

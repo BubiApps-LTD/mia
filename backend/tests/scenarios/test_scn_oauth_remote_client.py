@@ -133,6 +133,7 @@ NO_SCOPE: dict[str, str] = {
             "memory_restore",
             "memory_revert",
             "memory_delete",
+            "memory_import",  # P19.07
         ),
         "no memory scope",
     ),
@@ -248,6 +249,7 @@ WRITE_CALLS: dict[str, dict[str, Any]] = {
         "reason": "r",
     },
     "memory_delete": {"project": PUZZLE, "slug": "ads", "base_revision": 1, "reason": "r"},  # P18.13
+    "memory_import": {"project": PUZZLE, "files": [{"path": "a.md", "content": "# A\n"}]},  # P19.07
     "memory_settings_set": {"project": PUZZLE, "enabled": False},  # P19.05
 }
 

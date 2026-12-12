@@ -102,6 +102,7 @@ TOOLS: tuple[str, ...] = (
     "memory_restore",
     "memory_revert",
     "memory_delete",
+    "memory_import",
 )
 """Registered tool names: the read tools (P3.07, ``mia.mcp.read_tools.READ_TOOLS``),
 ``source_query_ga4`` (P5.02, ``mia.mcp.ga4_tool``), ``sync_request`` (P8.02, ``mia.mcp.sync_tool``) and the
@@ -133,7 +134,7 @@ page tools ``tokens_list``, ``token_revoke`` and ``mcp_bundle_get`` (P17.20,
 the memory read tools ``memory_index``, ``memory_read``, ``memory_search`` and ``memory_history`` (P18.11)
 with ``memory_export`` (P19.06, ``mia.mcp.memory_tools.MEMORY_READ_TOOLS``) and the memory write tools
 ``memory_write``, ``memory_edit``, ``memory_log``, ``memory_archive``, ``memory_restore``, ``memory_revert``
-and ``memory_delete`` (P18.13,
+and ``memory_delete`` (P18.13) with ``memory_import`` (P19.07,
 ``mia.mcp.memory_write_tools.MEMORY_WRITE_TOOLS``) and the memory settings tools ``memory_settings_get`` and
 ``memory_settings_set`` (P19.05, ``mia.mcp.memory_tools.MEMORY_SETTINGS_TOOLS``)."""
 
@@ -196,6 +197,7 @@ TOOL_SCOPES: dict[str, str] = {
             "memory_restore",
             "memory_revert",
             "memory_delete",
+            "memory_import",
         ),
         "memory",
     ),

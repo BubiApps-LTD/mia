@@ -21,6 +21,7 @@ import { cn } from "@/lib/utils";
 import { renderMarkdown } from "@/projects/memory/markdown";
 import { NoteEditor } from "@/projects/memory/memory-editor";
 import { DeleteArchivedNote, HistoryDrawer } from "@/projects/memory/memory-history";
+import { MemoryImport } from "@/projects/memory/memory-import";
 
 // P19.01 (docs/panel/panel.md#memory-tab): the project's Memory tab. At a glance: what the memory holds
 // (the index grouped by kind), who wrote each note, what needs the owner's attention (badges) and how
@@ -125,6 +126,7 @@ export function MemoryTab({
 }) {
   const memory = useProjectMemory(projectId);
   const [query, setQuery] = useState("");
+  const [importing, setImporting] = useState(false);
   const deferred = useDeferredValue(query);
   if (memory.data === undefined) return <QueryFallback query={memory} label="the memory" />;
   const overview = memory.data;
@@ -143,6 +145,18 @@ export function MemoryTab({
       <div className="flex flex-wrap items-end justify-between gap-4">
         <Usage usage={overview.usage} />
         <div className="flex flex-wrap gap-2">
+          {importing ? null : (
+            // P19.07: bring in Markdown or an Obsidian vault (the same import as memory_import)
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setImporting(true);
+              }}
+            >
+              Import Markdown
+            </Button>
+          )}
           {empty ? null : (
             // P19.06: the memory as an Obsidian vault (the same files as memory_export)
             <a
@@ -165,6 +179,14 @@ export function MemoryTab({
           )}
         </div>
       </div>
+      {importing ? (
+        <MemoryImport
+          projectId={projectId}
+          onClose={() => {
+            setImporting(false);
+          }}
+        />
+      ) : null}
       {empty && editor === null ? (
         <StartCards projectId={projectId} />
       ) : (

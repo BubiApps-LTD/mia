@@ -1,0 +1,403 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+"""P19.07: Markdown files or an Obsidian vault imported into project memory (``mia.memory.importer``).
+
+- The P19.06 golden export re-imports into an empty project (same notes, statuses and runlog entries), and
+  then into the same project, and into the project it came from, with zero changes.
+- A zip with ``../x.md``, a symlink, a 5 KB note and a vault secret gives four refusals (rule and line) and
+  imports the rest; more than 200 files or more than 2 MB is refused whole; a dry run writes nothing.
+- A ``CLAUDE.md`` comes in as the ``claude`` topic (renamed); a hub file name maps to the hub; an existing
+  slug with other content becomes a new ``import`` revision on top of the current one, unconfirmed.
+- ``memory_import`` (scope ``memory``, at most 200,000 B per call) takes files directly; an agent's import
+  follows ``REVIEW_POLICY`` (a ``decisions`` note is held for the owner).
+- ``POST /api/projects/{id}/memory/import`` takes a zip: dry run, then apply (the panel test is
+  ``panel/src/projects/memory/memory-import.test.tsx``).
+"""
+
+import io
+import json
+import secrets
+import sqlite3
+import stat
+import zipfile
+from collections.abc import Iterator
+from datetime import date, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import Engine, func, select
+
+from mia.app import create_app
+from mia.demo.generator import write_demo
+from mia.mcp.memory_write_tools import MemoryWriteToolService
+from mia.mcp.reader import Caller, ReadError
+from mia.memory.export import vault
+from mia.memory.importer import (
+    MAX_FILES,
+    MAX_ZIP_BYTES,
+    ImportFile,
+    MemoryImportError,
+    files_from_zip,
+    import_files,
+    slug_for,
+)
+from mia.memory.service import MemoryService
+from mia.memory.store import MemoryStore, NoteContent, WriteMeta
+from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
+from mia.state.projects import ProjectStore
+from mia.state.records import SqliteRecordStore, credential_record_id
+from mia.state.schema import memory_proposals, memory_revisions
+from mia.vault import REDACTOR, MasterKey, Vault
+from tests.unit.test_memory_export import NOW, OWNER, PROJECT, TODAY, _seed
+
+EMPTY = "prj-empty"
+OTHER = "prj-other"
+IMPORT = WriteMeta(author_kind="import", actor="panel-session-1", reason="import", sources=("import",))
+GOOD = "# Store listing\n\nThe store listing leads with the daily puzzle screenshot.\n"
+
+
+def _engine(tmp_path: Path) -> Engine:
+    from mia.state import open_state
+
+    path = tmp_path / "state.sqlite"
+    engine = open_state(path)
+    with sqlite3.connect(path) as conn:
+        for project, name in ((PROJECT, "Puzzle Pals"), (OTHER, "Other"), (EMPTY, "Empty")):
+            conn.execute(
+                "INSERT INTO projects (project_id, name, aliases, created_at) VALUES (?, ?, '[]', ?)",
+                (project, name, NOW.strftime("%Y-%m-%dT%H:%M:%SZ")),
+            )
+    return engine
+
+
+def _exported(engine: Engine) -> list[ImportFile]:
+    return [
+        ImportFile(f.path, f.content) for f in vault(MemoryStore(engine), PROJECT, "Puzzle Pals", today=TODAY)
+    ]
+
+
+def _state(engine: Engine, project: str) -> tuple[Any, ...]:
+    store = MemoryStore(engine)
+    notes = store.list(project, include_archived=True)
+    with engine.connect() as conn:
+        revisions = conn.execute(
+            select(func.count()).select_from(memory_revisions).where(memory_revisions.c.project_id == project)
+        ).scalar_one()
+        proposals = conn.execute(
+            select(func.count()).select_from(memory_proposals).where(memory_proposals.c.project_id == project)
+        ).scalar_one()
+    return tuple(notes), revisions, proposals
+
+
+def _zip(entries: list[tuple[str, str]], *, symlinks: tuple[str, ...] = ()) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for name, content in entries:
+            info = zipfile.ZipInfo(name, date_time=(2026, 1, 1, 0, 0, 0))
+            info.create_system = 3
+            info.compress_type = zipfile.ZIP_DEFLATED
+            mode = (stat.S_IFLNK | 0o777) if name in symlinks else (stat.S_IFREG | 0o644)
+            info.external_attr = mode << 16
+            archive.writestr(info, content.encode("utf-8"))
+    return buffer.getvalue()
+
+
+def _topic(title: str, summary: str, body: str) -> str:
+    return f'---\nkind: topic\ntitle: "{title}"\nsummary: "{summary}"\n---\n{body}'
+
+
+# --- the golden export round trip ---------------------------------------------------------------------------
+
+
+def test_the_golden_export_reimports_into_an_empty_project_and_again_with_zero_changes(
+    tmp_path: Path,
+) -> None:
+    engine = _engine(tmp_path)
+    _seed(engine)
+    files = _exported(engine)
+    service = MemoryService(engine)
+    other = _state(engine, OTHER)
+
+    dry = import_files(service, EMPTY, files, IMPORT, now=NOW, dry_run=True)
+    assert _state(engine, EMPTY) == ((), 0, 0)  # a dry run writes nothing
+    assert dry.count("refuse") == 0, [r for r in dry.rows if r.outcome == "refuse"]
+    by_path = {r.path: r for r in dry.rows if r.line is None}
+    assert {p: r.outcome for p, r in by_path.items()} == {
+        "README.md": "skip",
+        "ads.md": "create",
+        "archive/old-paywall.md": "create",
+        "campaign-naming.md": "create",
+        "index.md": "skip",
+        "overview.md": "create",
+        "rules.md": "skip",
+    }
+    assert [r.outcome for r in dry.rows if r.path == "runlog.md"] == ["append", "append"]
+    assert dry.renamed == ()
+
+    applied = import_files(service, EMPTY, files, IMPORT, now=NOW, dry_run=False)
+    assert [(r.path, r.outcome) for r in applied.rows] == [(r.path, r.outcome) for r in dry.rows]
+    store = MemoryStore(engine)
+    source = {n.slug: n for n in store.list(PROJECT, include_archived=True)}
+    copied = {n.slug: n for n in store.list(EMPTY, include_archived=True)}
+    assert set(copied) == set(source)
+    for slug, note in source.items():
+        mine = copied[slug]
+        assert (mine.kind, mine.title, mine.summary, mine.body, mine.status) == (
+            note.kind,
+            note.title,
+            note.summary,
+            note.body,
+            note.status,
+        ), slug
+        if slug != "runlog":
+            assert (mine.verified_at, mine.review_by) == (note.verified_at, note.review_by), slug
+        assert mine.confirmed_revision is None  # an import is unconfirmed
+        assert store.history(EMPTY, slug, limit=1)[0].author_kind == "import"
+
+    for project in (EMPTY, PROJECT):  # the same vault again: zero changes
+        before = _state(engine, project)
+        again = import_files(service, project, files, IMPORT, now=NOW + timedelta(hours=1), dry_run=False)
+        assert {r.outcome for r in again.rows} == {"skip"}, project
+        assert _state(engine, project) == before, project
+    assert _state(engine, OTHER) == other  # U-09: no other project changed
+
+
+def test_runlog_entries_append_in_date_order_and_skip_known_ones(tmp_path: Path) -> None:
+    engine = _engine(tmp_path)
+    service = MemoryService(engine)
+    service.log(EMPTY, "Already here", [], OWNER, now=NOW - timedelta(days=5))
+    known = MemoryStore(engine).get(EMPTY, "runlog").body.split("\n")[-2]
+    runlog = f"# Runlog\n\n- 2026-12-03 Claude: Third\n{known}\n- 2026-12-01 Claude: First\nnot an entry\n"
+    report = import_files(service, EMPTY, [ImportFile("runlog.md", runlog)], IMPORT, now=NOW, dry_run=False)
+    assert [(r.line, r.outcome) for r in report.rows] == [(3, "append"), (4, "skip"), (5, "append")]
+    body = MemoryStore(engine).get(EMPTY, "runlog").body
+    assert body.index(known) < body.index("First") < body.index("Third")
+
+
+# --- refusals -----------------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def secret_service(tmp_path: Path) -> Iterator[tuple[MemoryService, Engine, str]]:
+    engine = _engine(tmp_path)
+    key = MasterKey.generate()
+    value = "rcsk_" + secrets.token_urlsafe(24)
+    Vault(key, SqliteRecordStore(engine)).put(
+        credential_record_id("conn-rc-a"), json.dumps({"secret_key": value, "project_id": "projx"})
+    )
+    REDACTOR.clear()
+    yield MemoryService(engine, vault=Vault(key, SqliteRecordStore(engine))), engine, value
+    REDACTOR.clear()
+
+
+def test_a_bad_zip_gives_four_refusals_and_imports_the_rest(
+    secret_service: tuple[MemoryService, Engine, str],
+) -> None:
+    service, engine, value = secret_service
+    big = "# Big\n\n" + "\n".join(
+        f"- fact {n}: a line that fills the note past its limit." for n in range(110)
+    )
+    data = _zip(
+        [
+            ("../x.md", GOOD),
+            ("link.md", "store-listing.md"),
+            ("big-note.md", _topic("Big note", "A note far larger than one note may be", big)),
+            (
+                "leak.md",
+                _topic("Leaked key", "Where the RevenueCat key was pasted", f"# Leak\n\nkey {value}\n"),
+            ),
+            ("store-listing.md", _topic("Store listing", "How the store listing leads", GOOD)),
+            ("notes/Paywall Tests.md", "# Paywall tests\n\nThe annual plan won against the weekly one.\n"),
+        ],
+        symlinks=("link.md",),
+    )
+    files, refused = files_from_zip(data)
+    assert [f.path for f in files] == ["big-note.md", "leak.md", "store-listing.md", "notes/Paywall Tests.md"]
+    report = import_files(service, EMPTY, files, IMPORT, now=NOW, dry_run=False, refused=refused)
+    rows = {r.path: r for r in report.rows}
+    assert {p: (r.outcome, r.rule) for p, r in rows.items() if r.outcome == "refuse"} == {
+        "../x.md": ("refuse", "memory_import"),
+        "link.md": ("refuse", "memory_import"),
+        "big-note.md": ("refuse", "memory_budget"),
+        "leak.md": ("refuse", "secret"),
+    }
+    assert rows["leak.md"].line == 8  # the body's line 3 after five frontmatter lines
+    assert all(value not in (r.message or "") for r in report.rows)
+    assert rows["store-listing.md"].outcome == "create"
+    paywall = rows["notes/Paywall Tests.md"]
+    assert (paywall.outcome, paywall.slug, paywall.renamed) == ("create", "paywall-tests", True)
+    assert [n.slug for n in MemoryStore(engine).list(EMPTY)] == ["paywall-tests", "store-listing"]
+    note = MemoryStore(engine).get(EMPTY, "paywall-tests")
+    assert note.title == "Paywall tests"
+    assert note.summary == "The annual plan won against the weekly one."
+
+
+def test_too_many_files_or_bytes_are_refused_whole(tmp_path: Path) -> None:
+    engine = _engine(tmp_path)
+    service = MemoryService(engine)
+    many = [(f"n{n}.md", GOOD) for n in range(MAX_FILES + 1)]
+    with pytest.raises(MemoryImportError, match="at most 200 files"):
+        files_from_zip(_zip(many))
+    with pytest.raises(MemoryImportError, match="at most 200 files"):
+        import_files(service, EMPTY, [ImportFile(p, c) for p, c in many], IMPORT, now=NOW, dry_run=True)
+    with pytest.raises(MemoryImportError, match="2,000,000 B"):
+        files_from_zip(b"x" * (MAX_ZIP_BYTES + 1))
+    with pytest.raises(MemoryImportError, match="unpacks"):
+        files_from_zip(_zip([("big.md", "a" * (MAX_ZIP_BYTES + 1))]))
+    with pytest.raises(MemoryImportError, match="not a zip"):
+        files_from_zip(b"not a zip")
+    files, refused = files_from_zip(_zip([("image.png", "x"), ("a\\b.md", GOOD), ("/abs.md", GOOD)]))
+    assert files == []
+    assert [r.rule for r in refused] == ["memory_import"] * 3
+    assert _state(engine, EMPTY) == ((), 0, 0)
+
+
+# --- mapping ------------------------------------------------------------------------------------------------
+
+
+def test_claude_md_hub_names_and_an_existing_slug(tmp_path: Path) -> None:
+    engine = _engine(tmp_path)
+    service = MemoryService(engine)
+    service.create(
+        EMPTY,
+        "ads",
+        NoteContent(
+            kind="ads", title="Ads", summary="Which ad networks run and how they are named", body="# Ads\n"
+        ),
+        OWNER,
+        now=NOW - timedelta(days=1),
+    )
+    claude = (
+        "# Project notes\n\nPuzzle Pals is a daily puzzle app; see [[ads]].\n\n## Conventions\n\n- English.\n"
+    )
+    files = [
+        ImportFile("CLAUDE.md", claude),
+        ImportFile("ads.md", "# Ads\n\nMeta and Apple Ads run; names follow country_network_goal.\n"),
+    ]
+    report = import_files(service, EMPTY, files, IMPORT, now=NOW, dry_run=False)
+    rows = {r.path: r for r in report.rows}
+    assert (rows["CLAUDE.md"].slug, rows["CLAUDE.md"].outcome, rows["CLAUDE.md"].renamed) == (
+        "claude",
+        "create",
+        True,
+    )
+    assert (rows["ads.md"].slug, rows["ads.md"].outcome, rows["ads.md"].revision) == ("ads", "update", 2)
+    store = MemoryStore(engine)
+    claude_note = store.get(EMPTY, "claude")
+    assert (claude_note.kind, claude_note.title) == ("topic", "Project notes")
+    assert claude_note.summary == "Puzzle Pals is a daily puzzle app; see [[ads]]."
+    ads = store.get(EMPTY, "ads")
+    assert ads.confirmed_revision == 1  # the import's revision is unconfirmed, on top of the owner's
+    assert store.history(EMPTY, "ads", limit=1)[0].base_revision == 1
+    assert slug_for("Ünïcode Notes!") == "unicode-notes"
+    assert slug_for("index") == "index-note"
+    assert slug_for("???") == "note"
+
+
+# --- memory_import ------------------------------------------------------------------------------------------
+
+WRITER = Caller("tok-notes", ("read", "memory"), (EMPTY,))
+READER = Caller("tok-read", ("read",), None)
+
+
+def test_memory_import_tool_scope_size_and_review_policy(tmp_path: Path) -> None:
+    engine = _engine(tmp_path)
+    tools = MemoryWriteToolService(lambda: engine, clock=lambda: NOW)
+    files = [
+        {"path": "store-listing.md", "content": _topic("Store listing", "How the store listing leads", GOOD)},
+        {
+            "path": "decisions.md",
+            "content": "# Decisions\n\n## 2026-12-01: annual plan only\n\nThe weekly plan was dropped.\n",
+        },
+    ]
+    with pytest.raises(Exception, match="memory"):
+        tools.import_(READER, None, EMPTY, files, True)
+    with pytest.raises(ReadError, match="per project"):
+        tools.import_(WRITER, None, "portfolio", files, True)
+    with pytest.raises(ReadError, match="unknown project"):
+        tools.import_(WRITER, None, PROJECT, files, True)
+    with pytest.raises(MemoryImportError, match="200,000 B"):
+        tools.import_(WRITER, None, EMPTY, [{"path": "big.md", "content": "a" * 200_001}], True)
+
+    dry = tools.import_(WRITER, None, EMPTY, files, True)
+    assert dry.provenance.startswith(f"provenance: dry run of a memory import into {EMPTY}")
+    assert _state(engine, EMPTY) == ((), 0, 0)
+    assert (dry.accepted, dry.refused, dry.skipped) == (2, 0, 0)
+
+    done = tools.import_(WRITER, None, EMPTY, files, False)
+    rows = {r.path: r for r in done.rows}
+    assert rows["store-listing.md"].outcome == "create"
+    assert not rows["store-listing.md"].held
+    assert rows["decisions.md"].held  # REVIEW_POLICY holds an agent's decisions note for the owner
+    assert done.panel_page == f"/projects/{EMPTY}/memory"
+    store = MemoryStore(engine)
+    assert [n.slug for n in store.list(EMPTY)] == ["store-listing"]
+    assert [p.slug for p in store.pending_proposals(EMPTY)] == ["decisions"]
+    last = store.history(EMPTY, "store-listing", limit=1)[0]
+    assert (last.author_kind, last.actor) == ("import", "tok-notes")
+
+
+# --- the panel route ----------------------------------------------------------------------------------------
+
+PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
+PUZZLE = "prj-puzzle-pals"
+
+
+@pytest.fixture
+def site(data_dir: Path, tmp_path: Path) -> Iterator[TestClient]:
+    with TestClient(create_app(master_key_path=tmp_path / "secrets" / "mia_master_key")) as client:
+        assert client.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        write_demo(data_dir, ProjectStore(client.app.state.state_engine), start=date(2025, 10, 1), months=1)  # type: ignore[attr-defined]
+        yield client
+
+
+def _csrf(client: TestClient) -> dict[str, str]:
+    token = client.cookies.get(SESSION_COOKIE)
+    assert token is not None
+    return {CSRF_HEADER: csrf_token(token), "Content-Type": "application/zip"}
+
+
+def test_the_panel_imports_a_zip_after_a_dry_run(site: TestClient) -> None:
+    url = f"/api/projects/{PUZZLE}/memory/import"
+    exported = site.get(f"/api/projects/{PUZZLE}/memory/export").content
+    engine = site.app.state.state_engine  # type: ignore[attr-defined]
+    before = _state(engine, PUZZLE)
+    same = site.post(url, content=exported, params={"dry_run": "false"}, headers=_csrf(site))
+    assert same.status_code == 200, same.text
+    assert {r["outcome"] for r in same.json()["rows"]} == {"skip"}
+    assert _state(engine, PUZZLE) == before  # the project's own export: zero changes
+
+    data = _zip(
+        [
+            ("store-listing.md", _topic("Store listing", "How the store listing leads", GOOD)),
+            ("../x.md", GOOD),
+        ]
+    )
+    dry = site.post(url, content=data, params={"dry_run": "true"}, headers=_csrf(site))
+    assert dry.status_code == 200, dry.text
+    report = dry.json()
+    assert report["dry_run"] is True
+    assert (report["accepted"], report["refused"]) == (1, 1)
+    assert _state(engine, PUZZLE) == before
+    applied = site.post(url, content=data, params={"dry_run": "false"}, headers=_csrf(site)).json()
+    assert applied["accepted"] == 1
+    note = MemoryStore(engine).get(PUZZLE, "store-listing")
+    assert note.confirmed_revision is None
+    with engine.connect() as conn:
+        actor = conn.execute(
+            select(memory_revisions.c.author_kind).where(memory_revisions.c.slug == "store-listing")
+        ).scalar_one()
+    assert actor == "import"
+
+    refused = site.post(url, content=b"x" * (MAX_ZIP_BYTES + 1), headers=_csrf(site))
+    assert refused.status_code == 413
+    assert refused.json()["detail"]["code"] == "memory_import"
+    assert site.post(url, content=b"not a zip", headers=_csrf(site)).status_code == 422
+    assert (
+        site.post("/api/projects/prj-nope/memory/import", content=data, headers=_csrf(site)).status_code
+        == 404
+    )
+    no_csrf = {"Content-Type": "application/zip"}
+    assert site.post(url, content=data, headers=no_csrf).status_code == 403

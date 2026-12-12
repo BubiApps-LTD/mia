@@ -246,6 +246,7 @@ MEMORY_WRITE_TOOLS = (
     "memory_archive",
     "memory_restore",
     "memory_revert",
+    "memory_import",  # P19.07: an import is one revision (or held write) per accepted file
 )
 MEMORY_DELETE_TOOLS = ("memory_delete",)
 # P19.05: memory_settings_get reads the project's memory settings (READ_HINTS); memory_settings_set changes

@@ -952,6 +952,7 @@ async def test_project_memory_never_crosses_a_project(data_dir: Path, tmp_path: 
             ("memory_log", {"project": b, "text": "a line", "reason": "r", "sources": ["conversation"]}),
             ("memory_archive", {"project": b, "slug": "b-only", "base_revision": 1, "reason": "r"}),
             ("memory_delete", {"project": b, "slug": "b-only", "base_revision": 1, "reason": "r"}),
+            ("memory_import", {"project": b, "files": [{"path": "x.md", "content": "# X\n"}]}),  # P19.07
         ):
             answers.append(await refused(client, a_only, name, args))
         answers.append(

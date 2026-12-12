@@ -49,6 +49,7 @@ WRITE_TOOLS = (
     "memory_restore",
     "memory_revert",
     "memory_delete",
+    "memory_import",  # P19.07
 )
 WRITER = Caller("tok-notes", ("read", "memory"), (PUZZLE,))
 READER = Caller("tok-reader", ("read",), (PUZZLE,))
@@ -165,6 +166,11 @@ async def test_a_token_without_memory_gets_a_scope_error_for_every_write_tool(si
         "memory_restore": {"project": PUZZLE, "slug": "ads", "base_revision": 1, "reason": "r"},
         "memory_revert": {"project": PUZZLE, "slug": "ads", "revision": 1, "base_revision": 1, "reason": "r"},
         "memory_delete": {"project": PUZZLE, "slug": "ads", "base_revision": 1, "reason": "r"},
+        "memory_import": {
+            "project": PUZZLE,
+            "files": [{"path": "a.md", "content": "# A\n"}],
+            "dry_run": False,
+        },
     }
     assert set(args) == set(WRITE_TOOLS)
     for caller in (READER, EVERYTHING_BUT_MEMORY):

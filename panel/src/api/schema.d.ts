@@ -1456,6 +1456,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{project_id}/memory/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import Project Memory
+         * @description Import a zip of Markdown files (an Obsidian vault) into the project's memory; ``dry_run`` first.
+         */
+        post: operations["importProjectMemory"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/memory/notes/{slug}": {
         parameters: {
             query?: never;
@@ -3354,6 +3374,47 @@ export interface components {
             revisions: components["schemas"]["MemoryRevisionView"][];
             /** Slug */
             slug: string;
+        };
+        /** MemoryImportReport */
+        MemoryImportReport: {
+            /** Accepted */
+            accepted: number;
+            /** Dry Run */
+            dry_run: boolean;
+            /** Provenance */
+            provenance: string;
+            /** Refused */
+            refused: number;
+            /** Renamed */
+            renamed: number;
+            /** Rows */
+            rows: components["schemas"]["MemoryImportRow"][];
+            /** Skipped */
+            skipped: number;
+        };
+        /** MemoryImportRow */
+        MemoryImportRow: {
+            /** Held */
+            held: boolean;
+            /** Line */
+            line: number | null;
+            /** Message */
+            message: string | null;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "create" | "update" | "append" | "skip" | "refuse";
+            /** Path */
+            path: string;
+            /** Renamed */
+            renamed: boolean;
+            /** Revision */
+            revision: number | null;
+            /** Rule */
+            rule: string | null;
+            /** Slug */
+            slug: string | null;
         };
         /** MemoryIndexNote */
         MemoryIndexNote: {
@@ -7004,6 +7065,45 @@ export interface operations {
                 };
                 content: {
                     "application/zip": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    importProjectMemory: {
+        parameters: {
+            query?: {
+                /** @description true: report only, write nothing. */
+                dry_run?: boolean;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        /** @description A zip of Markdown files (an Obsidian vault), at most 2 MB and 200 files. */
+        requestBody: {
+            content: {
+                "application/zip": string;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryImportReport"];
                 };
             };
             /** @description Validation Error */
