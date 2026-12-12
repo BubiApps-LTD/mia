@@ -1203,3 +1203,42 @@ def test_sync_errors_carry_resolved_at_from_a_later_success_or_test(client: Test
     clock["now"] = NOW + timedelta(days=8)
     errors = client.get("/api/connections/conn-ex").json()["errors"]
     assert [(e["kind"], e["resolved_at"]) for e in errors] == [("gap_fill", None)]
+
+
+def test_a_credential_error_stays_open_while_the_connection_is_on_auth_error(client: TestClient) -> None:
+    """P15.25: a later good job does not resolve a 401 while the connection is still auth_error; only a passed
+    test or a status change does."""
+    app_state = client.app.state  # type: ignore[attr-defined]
+    engine = app_state.state_engine
+    clock = {"now": NOW}
+    app_state.clock = lambda: clock["now"]
+    app_state.source_connectors = {"example_ads": _PassingConnector(app_state.connector_specs["example_ads"])}
+    assert (
+        _put(client, "/api/connections/conn-ex/credential", {"values": {"token": "tok"}}).status_code == 200
+    )
+    store = ProjectStore(engine)
+    queue = JobQueue(engine)
+    _job(queue, JobKind.PULL, B, NOW, error="401 token rejected", error_kind="auth")
+    store.set_connection_status("conn-ex", "auth_error")
+    # an in-flight pull of another stream finishes after the 401: the key is still rejected
+    _job(queue, JobKind.PULL, A, NOW + timedelta(minutes=30))
+    clock["now"] = NOW + timedelta(hours=1)
+    detail = client.get("/api/connections/conn-ex").json()
+    assert detail["connection"]["status"] == "auth_error"
+    assert [(e["stream"], e["error_kind"], e["resolved_at"]) for e in detail["errors"]] == [(B, "auth", None)]
+
+    # a passed test resolves it at the test's time
+    clock["now"] = NOW + timedelta(hours=2)
+    assert client.post("/api/connections/conn-ex/test", headers=_headers(client)).json()["ok"] is True
+    errors = client.get("/api/connections/conn-ex").json()["errors"]
+    assert [(e["stream"], e["resolved_at"]) for e in errors] == [(B, "2026-10-31T14:00:00Z")]
+
+    # a stray 401 that did not stop the connection is resolved by the next good job, as before
+    _job(queue, JobKind.PULL, A, NOW + timedelta(hours=3), error="401 once", error_kind="auth")
+    _job(queue, JobKind.PULL, B, NOW + timedelta(hours=4))
+    clock["now"] = NOW + timedelta(hours=5)
+    errors = client.get("/api/connections/conn-ex").json()["errors"]
+    assert [(e["stream"], e["resolved_at"]) for e in errors] == [
+        (A, "2026-10-31T16:00:00Z"),
+        (B, "2026-10-31T14:00:00Z"),
+    ]

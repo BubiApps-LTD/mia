@@ -52,6 +52,7 @@ from typing import Final, Literal
 from sqlalchemy import Engine, case, exists, func, literal, or_, select
 from sqlalchemy.dialects.sqlite import insert
 
+from mia.connectors.base.jobs import AUTH_ERROR
 from mia.connectors.base.scope import NOTHING_BOUND_TEXT
 from mia.scheduler.model import (
     DAILY_FLOOR,
@@ -732,11 +733,12 @@ class ConnectionStreamStore:
                 if oldest is not None
                 else []
             )
-            checked = conn.execute(
-                select(connections.c.credential_checked_at).where(
+            held = conn.execute(
+                select(connections.c.credential_checked_at, connections.c.status).where(
                     connections.c.connection_id == connection_id
                 )
-            ).scalar_one_or_none()
+            ).one_or_none()
+        checked = held.credential_checked_at if held is not None else None
         backfill = {}
         for stream, total, done, failed in backfill_rows:
             total, done, failed = int(total), int(done or 0), int(failed or 0)
@@ -760,7 +762,10 @@ class ConnectionStreamStore:
             )
             for r in error_rows
         ]
-        resolved = [replace(f, resolved_at=_resolved_at(f, successes, checked_at)) for f in failures]
+        rejected = held is not None and held.status == AUTH_ERROR
+        resolved = [
+            replace(f, resolved_at=_resolved_at(f, successes, checked_at, rejected)) for f in failures
+        ]
         since = self._clock() - RESOLVED_ERRORS_FOR
         still_open = [f for f in resolved if f.resolved_at is None][:open_errors]
         recent = sorted(
@@ -788,22 +793,27 @@ _PULL_RESOLVERS: Final = frozenset({JobKind.PULL.value, JobKind.BACKFILL.value})
 """A failed scheduled or manual pull is resolved by a later good pull or backfill of its stream."""
 
 
-def _resolved_at(failure: JobFailure, successes: list[_Done], checked_at: datetime | None) -> datetime | None:
+def _resolved_at(
+    failure: JobFailure, successes: list[_Done], checked_at: datetime | None, rejected: bool = False
+) -> datetime | None:
     """When ``failure`` was resolved (P15.05), from job and connection state only (U-01); ``None`` = open.
 
-    A credential error (``auth``/``permission``) is resolved by the first later good job of any stream or a
-    later passed connection test; a pull error by the first later good pull or backfill of the same stream;
-    a backfill or gap-fill error by the first later good data job of the same stream whose window covers
-    its window; any other job by a later good job of the same kind and stream."""
+    A credential error (``auth``/``permission``) is resolved by a later passed connection test, at its time
+    (only a test moves a connection off ``auth_error`` and records when). Without one it stays open while the
+    connection is still ``auth_error`` (``rejected``; P15.25: a repo sync or an in-flight pull finishing
+    after the 401 proves nothing); a stray 401 that never stopped the connection, or one whose credential
+    was replaced, is resolved by the first later good job of any stream. A pull error is resolved by the
+    first later good pull or backfill of the same stream; a backfill or gap-fill error by the first later
+    good data job of the same stream whose window covers its window; any other job by a later good job of
+    the same kind and stream."""
     failed_at = failure.failed_at
     if failed_at is None:
         return None
     later = [d for d in successes if d.finished_at > failed_at]
     if failure.error_kind in _CREDENTIAL_ERRORS:
-        moments = [d.finished_at for d in later[:1]]
         if checked_at is not None and checked_at > failed_at:
-            moments.append(checked_at)
-        return min(moments, default=None)
+            return checked_at
+        return None if rejected or not later else later[0].finished_at
     same = [d for d in later if d.stream == failure.stream]
     if failure.kind == JobKind.PULL.value:
         match = next((d for d in same if d.kind in _PULL_RESOLVERS), None)
