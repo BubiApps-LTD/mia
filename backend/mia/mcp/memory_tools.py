@@ -61,7 +61,9 @@ __all__ = [
     "MemoryReadResult",
     "MemorySearchResult",
     "MemoryToolService",
+    "matching_line",
     "register_memory_tools",
+    "revision_diff",
 ]
 
 MEMORY_INDEX: Final = "memory_index"
@@ -296,7 +298,20 @@ def _snapshot(revision: Revision | None) -> list[str]:
     return head + revision.body.split("\n")
 
 
-def _matching_line(note: Note, words: list[str]) -> str:
+def revision_diff(before: Revision | None, revision: Revision) -> str:
+    """Unified diff (title, summary, status, body) from the revision before (also the panel's, P18.16)."""
+    return "\n".join(
+        difflib.unified_diff(
+            _snapshot(before),
+            _snapshot(revision),
+            fromfile=f"r{before.revision}" if before is not None else "empty",
+            tofile=f"r{revision.revision}",
+            lineterm="",
+        )
+    )
+
+
+def matching_line(note: Note, words: list[str]) -> str:
     lowered = [w.lower() for w in words]
     for line in (note.title, note.summary, *note.body.split("\n")):
         text = line.lower()
@@ -488,7 +503,7 @@ class MemoryToolService:
                 title=escape(n.title),
                 summary=escape(n.summary),
                 updated=n.updated_at[:10],
-                line=escape(_cut_line(_matching_line(n, words))),
+                line=escape(_cut_line(matching_line(n, words))),
             )
             for n in found
         ]
@@ -527,13 +542,6 @@ class MemoryToolService:
         listed = []
         for revision in revisions:
             before = by_number.get(revision.revision - 1)
-            diff = difflib.unified_diff(
-                _snapshot(before),
-                _snapshot(revision),
-                fromfile=f"r{before.revision}" if before is not None else "empty",
-                tofile=f"r{revision.revision}",
-                lineterm="",
-            )
             author_kind, client = _author(revision)
             listed.append(
                 RevisionEntry(
@@ -548,7 +556,7 @@ class MemoryToolService:
                     status=revision.status,
                     title=escape(revision.title),
                     summary=escape(revision.summary),
-                    diff=escape("\n".join(diff)),
+                    diff=escape(revision_diff(before, revision)),
                 )
             )
         current = revisions[0] if revisions else None

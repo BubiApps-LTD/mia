@@ -1,6 +1,6 @@
 # Panel
 
-> Last updated: 2026-12-11 — P17 review (repeated verify-manual; the confirm page never gets a user key); 2026-12-10 — P17.10 (write key on the credential page), P17.08 (OAuth sign-in on the credential page, durable pending sign-in), P17.04 (provider dialog over MCP: connection_create, GitHub on the credential page), P16.22 (single-use confirm page), P16.13 (wizard over MCP), P16.11 (single-use credential page), P16.06; 2026-12-09 — P15.06 · Source: blueprint §14.1, §14.2, §14.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-12-12 — P18.16 (Memory API routes); 2026-12-11 — P17 review (repeated verify-manual; the confirm page never gets a user key); 2026-12-10 — P17.10 (write key on the credential page), P17.08 (OAuth sign-in on the credential page, durable pending sign-in), P17.04 (provider dialog over MCP: connection_create, GitHub on the credential page), P16.22 (single-use confirm page), P16.13 (wizard over MCP), P16.11 (single-use credential page), P16.06; 2026-12-09 — P15.06 · Source: blueprint §14.1, §14.2, §14.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Principles
 
@@ -121,6 +121,24 @@ P8.01, [GitHub](../integrations/github.md); code in `backend/mia/panel_api/githu
 
 - **UI:** the repositories table (role, paths or "whole repository", default branch, token, Remove), the "Add a repository" form (token with its expiry, "List the token's repositories" fills the repository suggestions, role, comma-separated paths) and the GitHub tokens list (name, expiry, "Replace the token") with the "Connect a GitHub token" form linking GitHub's fine-grained token guide (Contents and Metadata read-only). The token field is emptied as soon as it is sent.
 - **Warehouse:** `state.sqlite` `project_repos` (revision `0012`); the next warehouse run copies it into `core.project_repos` ([core tables](../data/core-tables.md)). Syncing the clones is P8.02, the repo tools P8.03.
+
+### Memory
+
+P18.16, [project memory tasks](../product/project-memory-tasks.md#p1816); code in `backend/mia/panel_api/memory.py`; every route behind `require_session` (CSRF on the state-changing ones). The routes run on the same `MemoryService` as the memory tools ([tools](../mcp/tools.md), [panel parity](../mcp/panel-parity.md)), so every limit, screen, link, duplicate and conflict refusal is the one an agent gets. A write is authored `owner` with the panel session ID and is born confirmed; it is never held for review. A refusal answers `{"detail": {"code", "message"}}` with the pipeline's code (`memory_budget`, `memory_screen`, `memory_conflict`, `memory_duplicate`, `memory_link`, `memory_edit`, ...): 404 for `memory_not_found` or an unknown project (U-09), 409 for a conflict, an existing slug or a wrong state, else 422. The panel gets raw Markdown; its renderer sanitizes it (P19.01).
+
+| Endpoint | Behaviour |
+|---|---|
+| `GET /api/projects/{id}/memory` | The brief agents get, the active notes in index order with flags and sizes, the archived notes, usage (`notes`, `note_limit`, `bytes_used`, `bytes_limit`, `pending_review`) |
+| `GET /api/projects/{id}/memory/notes/{slug}` | One note with its provenance (revision, author, client, confirmed, stale, flags) and backlinks; `follow_links=1` adds the active notes it links |
+| `GET /api/projects/{id}/memory/search` | `q` (words matched as plain words, never FTS syntax), `include_archived`; best match first with the first matching line |
+| `GET /api/projects/{id}/memory/notes/{slug}/revisions` | Every kept revision, newest first, with actor, reason, sources and the unified diff from the revision before |
+| `PUT /api/projects/{id}/memory/notes/{slug}` | Create (no `base_revision`) or replace whole (`base_revision`); `distinct_from` with a `reason` lets a near-duplicate through |
+| `POST /api/projects/{id}/memory/notes/{slug}/edit` | `old_text` must occur exactly once in the body; `base_revision` |
+| `POST /api/projects/{id}/memory/runlog` | One entry (`text`, `refs`); the oldest entries rotate to the archived month pages |
+| `POST /api/projects/{id}/memory/notes/{slug}/archive`, `…/restore`, `…/revert` | `base_revision` (and `revision` for revert); revert writes a new revision |
+| `DELETE /api/projects/{id}/memory/notes/{slug}?base_revision=N` | Archived notes only (an active note is 409 `memory_state`): applied at once, the owner's delete is the approval ([ADR-0052](../architecture/adr/0052-agent-memory-writes-direct-revisioned-labelled.md)); the note, its revisions and its search row go, its pending held writes close as rejected. 204 |
+
+Confirm, review queue, settings, export and import routes come with P19.04 to P19.07; the Memory tab UI with P19.01.
 
 ## Connections
 

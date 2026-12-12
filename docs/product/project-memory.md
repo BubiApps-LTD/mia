@@ -1,6 +1,6 @@
 # Project memory
 
-> Last updated: 2026-12-12 — P18.13 (write routing, sources); 2026-12-12 — P18.10 (index and brief); 2026-12-12 — P18.09 (staleness, near-duplicates); 2026-12-12 — P18.08 (runlog rotation); 2026-12-12 — P18.06 (screening); 2026-12-12 — P18.05 (budgets); 2026-12-12 — P18.04 · Plan: [P18–P19 task specs](project-memory-tasks.md) · ADR: [0050](../architecture/adr/0050-project-memory-store-and-note-model.md)
+> Last updated: 2026-12-12 — P18.16 (owner writes born confirmed, owner delete); 2026-12-12 — P18.13 (write routing, sources); 2026-12-12 — P18.10 (index and brief); 2026-12-12 — P18.09 (staleness, near-duplicates); 2026-12-12 — P18.08 (runlog rotation); 2026-12-12 — P18.06 (screening); 2026-12-12 — P18.05 (budgets); 2026-12-12 — P18.04 · Plan: [P18–P19 task specs](project-memory-tasks.md) · ADR: [0050](../architecture/adr/0050-project-memory-store-and-note-model.md)
 
 Each project keeps curated Markdown notes that agents and the owner write and read: what the app is for, ads, revenue, decisions and a runlog. MIA computes nothing into them (U-01); they are untrusted text, served escaped with provenance (U-03, S-08). Storage and revisions: [storage](../data/storage.md) and ADR-0050.
 
@@ -129,6 +129,7 @@ Code: `backend/mia/memory/policy.py` and the `route_*` methods of `MemoryService
 - **Always held:** `memory_delete` (archived notes only), whatever the option. The per-project setting **Review every agent write** ([P19.05](project-memory-tasks.md#p1905), `MemoryService(review_every_write=...)`) switches its project to `every_write`. Owner, system and import writes are never routed.
 - **A held write runs the whole pipeline:** inside the write transaction the write itself runs in a savepoint (kinds and links, budgets, rate, screening, duplicates, sources, conflict), the savepoint is rolled back and the note as the write would leave it is stored in `memory_proposals` (`pending`). A refused write stores nothing; the note never changes. Agents never read a pending proposal; the index shows `pending review`.
 - **Sources:** an agent's create or update names at least one source that is not another note (`conversation`, `sql:<query_id>`, `repo:<owner/name>:<path>`, `<source> UI`); `[[slug]]`, `memory:`/`note:` references and the project's own slugs do not count (`memory_source`).
+- **The owner's writes (P18.16):** the panel's memory routes ([panel](../panel/panel.md#memory)) call the direct `MemoryService` methods as author `owner` with the panel session ID; they are never held, and the store sets `confirmed_revision` to the new revision, so a person's write is born confirmed (an agent's or the system's write leaves it where it was: `changed since confirmed`). `MemoryService.delete` is the owner's delete of an archived note, applied at once: the note is named in `memory_note_deletions` while its revisions, its `memory_fts` row and the note go in one transaction, and its pending held writes close as `rejected`.
 
 ## Templates
 

@@ -22,6 +22,7 @@ from mia.panel_api import (
     connections,
     data,
     github,
+    memory,
     oauth_clients,
     projects,
     settings,
@@ -87,6 +88,8 @@ router.include_router(write_credentials.router)
 router.include_router(connect_page.router)
 # P16.22: the single-use page where the human confirms an irreversible job an agent asked for.
 router.include_router(confirm_page.router)
+# P18.16: project memory (the note operations of the memory tools, on the same MemoryService).
+router.include_router(memory.router)
 
 
 async def validation_error(request: Request, exc: Exception) -> JSONResponse:

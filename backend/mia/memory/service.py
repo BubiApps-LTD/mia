@@ -60,6 +60,7 @@ from mia.memory.screen import screen, vault_matcher
 from mia.memory.store import (
     MAX_CLIENT_NAME_BYTES,
     Guard,
+    MemoryConflictError,
     MemoryStateError,
     MemoryStore,
     MemoryStoreError,
@@ -71,7 +72,7 @@ from mia.memory.store import (
 from mia.state.schema import memory_proposals, memory_revisions
 from mia.vault import REDACTOR, Redactor, Vault
 
-__all__ = ["RUNLOG_SLUG", "MemoryService", "MemorySourceError", "Outcome"]
+__all__ = ["RUNLOG_SLUG", "MemoryEditError", "MemoryService", "MemorySourceError", "Outcome"]
 
 RUNLOG_SLUG: Final = "runlog"
 _ENTRY_DATE: Final = re.compile(r"^- (\d{4}-(?:0[1-9]|1[0-2]))-\d{2} ")
@@ -88,6 +89,21 @@ class MemorySourceError(MemoryStoreError):
     """An agent write names no source outside the memory itself."""
 
     code = "memory_source"
+
+
+class MemoryEditError(MemoryStoreError):
+    """An edit's ``old_text`` does not occur exactly once in the note's body."""
+
+    code = "memory_edit"
+
+
+def _lines_of(body: str, old_text: str) -> list[int]:
+    lines: list[int] = []
+    start = body.find(old_text) if old_text else -1
+    while start != -1:
+        lines.append(body.count("\n", 0, start) + 1)
+        start = body.find(old_text, start + 1)
+    return lines
 
 
 @dataclass(frozen=True)
@@ -352,6 +368,56 @@ class MemoryService:
     ) -> Note:
         now = now.astimezone(UTC)
         return self._apply(self._revert_op(project_id, slug, to_revision, base_revision, meta, now))
+
+    def edited(
+        self, project_id: str, slug: str, old_text: str, new_text: str, *, base_revision: int
+    ) -> NoteContent:
+        """The note's content with ``old_text`` replaced by ``new_text`` (``memory_edit`` and the panel's
+        edit, P18.16): the note must be at ``base_revision`` (else ``memory_conflict``) and ``old_text``
+        must occur exactly once in its body (else ``memory_edit``, with the lines it was found on). Writes
+        nothing."""
+        note = self.store.get(project_id, slug)
+        if note.current_revision != base_revision:
+            last = self.store.history(project_id, slug, limit=1)[0]
+            author = f"{last.author_kind} ({last.client_name})" if last.client_name else last.author_kind
+            raise MemoryConflictError(slug, base_revision, note.current_revision, author)
+        found = _lines_of(note.body, old_text)
+        if not found:
+            raise MemoryEditError(
+                f"memory_edit: old_text does not occur in the body of note {slug!r}; no change was made; read"
+                " the note again and copy the text exactly"
+            )
+        if len(found) > 1:
+            raise MemoryEditError(
+                f"memory_edit: old_text occurs {len(found)} times in the body of note {slug!r} (lines"
+                f" {', '.join(map(str, found))}); no change was made; include more of the surrounding text to"
+                " make it unique"
+            )
+        return NoteContent(
+            kind=note.kind,
+            title=note.title,
+            summary=note.summary,
+            body=note.body.replace(old_text, new_text, 1),
+            verified_at=note.verified_at,
+            review_by=note.review_by,
+            as_of=note.as_of,
+            supersedes=note.supersedes,
+        )
+
+    def delete(
+        self, project_id: str, slug: str, *, base_revision: int, meta: WriteMeta, now: datetime
+    ) -> Note:
+        """The owner's delete of an archived note (P18.16): applied at once, it is the approval (ADR-0052).
+        Agents ask with ``request_delete``, which only stores a proposal."""
+        if meta.author_kind != "owner":
+            raise MemoryStateError(
+                "memory_state: only the owner deletes a note; agents ask with memory_delete"
+            )
+        now = now.astimezone(UTC)
+        with self.store.begin() as conn:
+            return self.store.delete_in(
+                conn, project_id, slug, base_revision=base_revision, decided_by=meta.actor, now=now
+            )
 
     # --- routed writes: the agent paths (P18.13, ADR-0052) -------------------------------------------------
 

@@ -13,6 +13,9 @@ index change together or not at all.
 - ``search`` runs FTS5 over title, summary and body of the project's current notes; the query text is split
   into words and each word is quoted, so it is data and never FTS syntax.
 - Every read and write names one project (U-09); a slug of another project is not found.
+- An owner's write (``author_kind`` ``owner``, the panel) is born confirmed: ``confirmed_revision`` becomes
+  the new revision; any other author leaves it where it was. ``delete_in`` removes an archived note for good
+  (the owner's delete, P18.16).
 
 This is the storage layer only. Kinds, slugs and links (P18.04), budgets (P18.05), screening (P18.06) and the
 write policy (P18.13, ``mia.memory.policy``) run in ``MemoryService``; its checks run as the write's
@@ -29,10 +32,16 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Final
 
-from sqlalchemy import Connection, Engine, RowMapping, insert, select, text, update
+from sqlalchemy import Connection, Engine, RowMapping, delete, insert, select, text, update
 
 from mia.state.db import immediate
-from mia.state.schema import MEMORY_AUTHOR_KINDS, memory_notes, memory_proposals, memory_revisions
+from mia.state.schema import (
+    MEMORY_AUTHOR_KINDS,
+    memory_note_deletions,
+    memory_notes,
+    memory_proposals,
+    memory_revisions,
+)
 
 __all__ = [
     "MAX_CLIENT_NAME_BYTES",
@@ -521,6 +530,7 @@ class MemoryStore:
                 project_id=project_id,
                 slug=slug,
                 current_revision=1,
+                confirmed_revision=1 if meta.author_kind == "owner" else None,
                 created_at=author["created_at"],
                 updated_at=author["created_at"],
                 **values,
@@ -616,6 +626,46 @@ class MemoryStore:
         values["status"] = status
         return self._write(conn, note, action, values, meta, now, guard=guard)
 
+    def delete_in(
+        self,
+        conn: Connection,
+        project_id: str,
+        slug: str,
+        *,
+        base_revision: int,
+        decided_by: str | None,
+        now: datetime,
+    ) -> Note:
+        """Remove an archived note for good on ``conn`` (the owner's delete, P18.16): the note, its revisions
+        and its full-text row; its pending held writes are closed as rejected. The note is named in
+        ``memory_note_deletions`` only while this runs, so the revision triggers let its revisions go."""
+        note = self._checked(conn, project_id, slug, base_revision)
+        if note.status != "archived":
+            raise MemoryStateError(
+                f"memory_state: note {slug!r} is active; only an archived note can be deleted:"
+                " archive it first"
+            )
+        conn.execute(insert(memory_note_deletions).values(note_id=note.note_id))
+        self._fts_delete(conn, note)
+        conn.execute(delete(memory_revisions).where(memory_revisions.c.note_id == note.note_id))
+        conn.execute(delete(memory_notes).where(memory_notes.c.note_id == note.note_id))
+        conn.execute(delete(memory_note_deletions).where(memory_note_deletions.c.note_id == note.note_id))
+        conn.execute(
+            update(memory_proposals)
+            .where(
+                memory_proposals.c.project_id == project_id,
+                memory_proposals.c.slug == slug,
+                memory_proposals.c.proposal_status == "pending",
+            )
+            .values(
+                proposal_status="rejected",
+                decided_at=now.isoformat(),
+                decided_by=decided_by,
+                decision_note="the owner deleted the note",
+            )
+        )
+        return note
+
     def checked_in(self, conn: Connection, project_id: str, slug: str, base_revision: int | None) -> Note:
         """The note as read on ``conn``; ``memory_conflict`` when it is not at ``base_revision``."""
         return self._checked(conn, project_id, slug, base_revision)
@@ -680,11 +730,17 @@ class MemoryStore:
         if guard is not None:
             guard(conn, values)
         revision = note.current_revision + 1
+        confirmed = revision if meta.author_kind == "owner" else note.confirmed_revision
         self._fts_delete(conn, note)
         conn.execute(
             update(memory_notes)
             .where(memory_notes.c.note_id == note.note_id)
-            .values(current_revision=revision, updated_at=author["created_at"], **values)
+            .values(
+                current_revision=revision,
+                confirmed_revision=confirmed,
+                updated_at=author["created_at"],
+                **values,
+            )
         )
         self._fts_insert(conn, note.note_id, values)
         self._append(

@@ -42,8 +42,6 @@ from mia.mcp.untrusted import escape
 from mia.memory.service import MemoryService, Outcome
 from mia.memory.store import (
     MAX_CLIENT_NAME_BYTES,
-    MemoryConflictError,
-    MemoryStore,
     MemoryStoreError,
     Note,
     NoteContent,
@@ -135,15 +133,6 @@ def _client_from(context: Context[Any, Any] | None) -> str | None:
 
 def _cut(value: str) -> str:
     return value.encode("utf-8")[:MAX_CLIENT_NAME_BYTES].decode("utf-8", errors="ignore")
-
-
-def _lines_of(body: str, old_text: str) -> list[int]:
-    lines: list[int] = []
-    start = body.find(old_text)
-    while start != -1:
-        lines.append(body.count("\n", 0, start) + 1)
-        start = body.find(old_text, start + 1)
-    return lines
 
 
 class MemoryWriteToolService:
@@ -292,34 +281,7 @@ class MemoryWriteToolService:
         engine, service = self._open(caller, project, MEMORY_EDIT)
         meta = self._meta(engine, caller, context, reason, sources)
         now = self._now()
-        store = MemoryStore(engine)
-        note = store.get(project, slug)
-        if note.current_revision != base_revision:
-            last = store.history(project, slug, limit=1)[0]
-            author = f"{last.author_kind} ({last.client_name})" if last.client_name else last.author_kind
-            raise MemoryConflictError(slug, base_revision, note.current_revision, author)
-        found = _lines_of(note.body, old_text)
-        if not found:
-            raise ReadError(
-                f"memory_edit: old_text does not occur in the body of note {slug!r}; no change was made; read"
-                " the note again with memory_read and copy the text exactly"
-            )
-        if len(found) > 1:
-            raise ReadError(
-                f"memory_edit: old_text occurs {len(found)} times in the body of note {slug!r} (lines"
-                f" {', '.join(map(str, found))}); no change was made; include more of the surrounding text to"
-                " make it unique"
-            )
-        content = NoteContent(
-            kind=note.kind,
-            title=note.title,
-            summary=note.summary,
-            body=note.body.replace(old_text, new_text, 1),
-            verified_at=note.verified_at,
-            review_by=note.review_by,
-            as_of=note.as_of,
-            supersedes=note.supersedes,
-        )
+        content = service.edited(project, slug, old_text, new_text, base_revision=base_revision)
         outcome = service.route_update(
             project, slug, content, base_revision=base_revision, meta=meta, now=now, verified=verified
         )
