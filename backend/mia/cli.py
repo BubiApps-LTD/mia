@@ -68,7 +68,7 @@ from mia.demo.generator import write_demo
 from mia.demo.identity import DEFAULT_SEED
 from mia.doctor import run_doctor
 from mia.lake import LakeWriteError
-from mia.lake.barrier import BarrierTimeoutError, ServiceRunningError, offline
+from mia.lake.barrier import BarrierTimeoutError, ServiceRunningError, building, offline
 from mia.lake.compaction import release_replaced
 from mia.lake.erasure import purge_user
 from mia.manage.ops import compact_lake
@@ -160,18 +160,20 @@ def _rebuild_warehouse(args: argparse.Namespace) -> int:
     try:
         engine = open_state(state_path(folder))
         try:
-            result = rebuild_warehouse(
-                folder / "lake",
-                folder / WAREHOUSE_FILE,
-                load_models(models_dir()),
-                load_catalog(catalog_dir()),
-                ProjectStore(engine).snapshot(),
-                actions=applied_changes(engine),
-                live_reads=live_reads(engine),
-            )
-            # The MCP server reads only published generations (T-01): publish the rebuilt warehouse so the
-            # next agent query answers from it (J-01: demo -> rebuild -> first MCP answer).
-            generation = publish_warehouse(result.path, folder, GenerationStore(engine))
+            # P17 review r1: a running service's publisher builds the same file; wait for its build (T-01)
+            with building(folder):
+                result = rebuild_warehouse(
+                    folder / "lake",
+                    folder / WAREHOUSE_FILE,
+                    load_models(models_dir()),
+                    load_catalog(catalog_dir()),
+                    ProjectStore(engine).snapshot(),
+                    actions=applied_changes(engine),
+                    live_reads=live_reads(engine),
+                )
+                # The MCP server reads only published generations (T-01): publish the rebuilt warehouse so
+                # the next agent query answers from it (J-01: demo -> rebuild -> first MCP answer).
+                generation = publish_warehouse(result.path, folder, GenerationStore(engine))
         finally:
             engine.dispose()
     except (WarehouseBusyError, GraphError, CatalogError, MigrationError) as exc:

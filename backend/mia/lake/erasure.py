@@ -70,7 +70,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 from sqlalchemy import Engine, select, update
 
-from mia.lake.barrier import offline, publishing
+from mia.lake.barrier import building, offline, publishing
 from mia.lake.manifest import RETENTION_DIR, ErasureRecord, LakeFile, LakeIndex, Rewrite
 from mia.lake.suppression import (
     IDENTITY_LINKS,
@@ -610,17 +610,19 @@ def _erase(
     # P17 review r2: no pull runs from the link scan until the ids are on the list, so the scan sees every
     # running pull's rows (an alias it is the first to report) and every later pull drops the ids
     with erasure_lock(data_dir):
-        _rebuild(data_dir, engine)  # fresh identity links; refuses while the writer holds mia.duckdb (T-01)
-        if recover:  # under the lock: no pull commits a row of a recovered id after this scan (P17.36)
-            seeds = set(seeds) | recover_ids(lake, recover)
-        ids = linked_ids(data_dir / WAREHOUSE_FILE, seeds)
+        with building(data_dir):  # P17 review r1: no other build replaces mia.duckdb before the link scan
+            _rebuild(data_dir, engine)  # fresh identity links (T-01)
+            if recover:  # under the lock: no pull commits a row of a recovered id after this scan (P17.36)
+                seeds = set(seeds) | recover_ids(lake, recover)
+            ids = linked_ids(data_dir / WAREHOUSE_FILE, seeds)
         if follow_lake and ids:  # an owed erasure (P17 review r2): the writer's links, in every account
             ids |= lake_links(lake, ids)
         wanted = {id_hash(i) for i in ids} | set(owed)
         hashes = add_suppression(data_dir, wanted, held=True) if wanted else load_suppression(data_dir)
     erased = erase_lake(lake, ids, setting=setting, always_record=always_record, clock=clock, new_id=new_id)
     LakeWriter(lake).sweep()  # waits for running pulls: their staged parts are no crash leftovers
-    _republish(data_dir, engine, _rebuild(data_dir, engine))
+    with building(data_dir):
+        _republish(data_dir, engine, _rebuild(data_dir, engine))
     # P17.35: an owed hash whose id no run of this process knows (killed after its lake step, restarted) is
     # scrubbed as a whole id by its hash, as its plain id would be; the per-word hashes miss it in a word
     unknown = set(owed) - {id_hash(i) for i in ids}
@@ -839,7 +841,8 @@ class DataFolderStore:
     def _build(self) -> None:
         engine = self._engine()
         try:
-            _republish(self.data_dir, engine, _rebuild(self.data_dir, engine))
+            with building(self.data_dir):
+                _republish(self.data_dir, engine, _rebuild(self.data_dir, engine))
         finally:
             engine.dispose()
 

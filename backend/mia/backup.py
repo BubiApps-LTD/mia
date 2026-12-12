@@ -64,7 +64,7 @@ from typing import Any, Final, Literal
 
 from mia import __version__
 from mia.datadir import LAYOUT, WAREHOUSE_FILE, ServiceRunningError, service_stopped
-from mia.lake.barrier import DEFAULT_TIMEOUT, exclusive
+from mia.lake.barrier import DEFAULT_TIMEOUT, building, exclusive
 from mia.lake.manifest import MANIFEST_DIR, RETENTION_DIR, LakeIndex
 from mia.lake.suppression import (
     ERASURE_DIR,
@@ -741,16 +741,17 @@ def _settle_generation(data_dir: Path, generation: int | None) -> bool:
                 store.mark_pruned(live.n)
         if usable:
             return False
-        result = rebuild_warehouse(
-            data_dir / "lake",
-            data_dir / WAREHOUSE_FILE,
-            load_models(models_dir()),
-            load_catalog(catalog_dir()),
-            ProjectStore(engine).snapshot(),
-            actions=applied_changes(engine),
-            live_reads=live_reads(engine),
-        )
-        publish_warehouse(result.path, data_dir, store)
+        with building(data_dir):  # P17 review r1: one build of mia.duckdb at a time
+            result = rebuild_warehouse(
+                data_dir / "lake",
+                data_dir / WAREHOUSE_FILE,
+                load_models(models_dir()),
+                load_catalog(catalog_dir()),
+                ProjectStore(engine).snapshot(),
+                actions=applied_changes(engine),
+                live_reads=live_reads(engine),
+            )
+            publish_warehouse(result.path, data_dir, store)
         if generation is not None:
             stale = data_dir / PUBLISHED_DIR / generation_file(generation)
             stale.unlink(missing_ok=True)

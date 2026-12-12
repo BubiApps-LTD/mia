@@ -646,6 +646,7 @@ def refresh_warehouse(folder: Path, engine: Engine, *, backoff: PublishBackoff |
     dirty and never wait on it; ``source_query_ga4``, a project deletion and the rebuild after an upgrade
     call ``Publisher.publish``)."""
     from mia.datadir import WAREHOUSE_FILE
+    from mia.lake.barrier import building
     from mia.lake.compaction import release_replaced
     from mia.state.generations import GenerationStore
     from mia.warehouse.catalog import catalog_dir, load_catalog
@@ -661,16 +662,17 @@ def refresh_warehouse(folder: Path, engine: Engine, *, backoff: PublishBackoff |
         started = gate.now()
         publish_state.record_attempt(engine, started)
         try:
-            result = rebuild_warehouse(
-                folder / "lake",
-                folder / WAREHOUSE_FILE,
-                load_models(models_dir()),
-                load_catalog(catalog_dir()),
-                ProjectStore(engine).snapshot(),
-                actions=applied_changes(engine),
-                live_reads=live_reads(engine),
-            )
-            generation = publish_warehouse(result.path, folder, GenerationStore(engine))
+            with building(folder):  # P17 review r1: one build of mia.duckdb at a time, across processes
+                result = rebuild_warehouse(
+                    folder / "lake",
+                    folder / WAREHOUSE_FILE,
+                    load_models(models_dir()),
+                    load_catalog(catalog_dir()),
+                    ProjectStore(engine).snapshot(),
+                    actions=applied_changes(engine),
+                    live_reads=live_reads(engine),
+                )
+                generation = publish_warehouse(result.path, folder, GenerationStore(engine))
         except Exception as exc:
             reason = publish_state.classify(exc)
             gate.failed(reason)
