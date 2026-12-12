@@ -11368,6 +11368,48 @@
         ]
       }
     },
+    "/api/projects/{project_id}/memory/export": {
+      "get": {
+        "description": "The project's memory (active and archived notes) as an Obsidian vault in a deterministic zip.",
+        "operationId": "exportProjectMemory",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/zip": {}
+            },
+            "description": "The memory as an Obsidian vault."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Export Project Memory",
+        "tags": [
+          "panel",
+          "memory"
+        ]
+      }
+    },
     "/api/projects/{project_id}/memory/notes/{slug}": {
       "delete": {
         "description": "Delete an archived note with its revisions, at once: the owner's delete is the approval (ADR-0052).\nIts pending held writes are closed as rejected.",

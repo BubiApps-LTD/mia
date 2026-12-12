@@ -18,13 +18,15 @@ state-changing ones (``require_session``).
   e-mail, with the limits read-only (``memory_settings_get`` / ``memory_settings_set``); ``PUT
   /api/projects/{id}/memory/settings/review``: **Review every agent write**, panel-only (``approval``,
   ADR-0052). With memory off the memory tools answer ``memory_disabled``; the panel keeps working.
+- ``GET /api/projects/{id}/memory/export`` (P19.06): the memory as an Obsidian vault in a deterministic zip
+  (``mia.memory.export``, the same files as ``memory_export`` and ``mia memory export``).
 
 A write is authored ``owner`` with the panel session ID as actor and is born confirmed (the store sets
 ``confirmed_revision``); it is never held for review. A refusal answers ``{"detail": {"code", "message"}}``
 with the pipeline's code (``memory_budget``, ``memory_screen``, ``memory_conflict``, ``memory_duplicate``,
 ...): 404 for ``memory_not_found``, 409 for a conflict, an existing slug or a wrong state, else 422. The
 panel gets the raw Markdown (its renderer sanitizes it); agents get it escaped from the memory tools. An
-unknown project is 404 (U-09). Confirm, review, export and import routes come with P19.
+unknown project is 404 (U-09). Confirm, review and import routes come with P19.
 """
 
 import re
@@ -40,6 +42,7 @@ from mia.mcp.memory_tools import RULES_URI, Kind, matching_line, revision_diff
 from mia.mcp.resources import load_memory_rules
 from mia.memory import settings as memory_settings
 from mia.memory.budget import MAX_ACTIVE_BODY_BYTES, MAX_ACTIVE_NOTES, plain_limit_rows, size
+from mia.memory.export import vault, vault_file_name, vault_zip
 from mia.memory.freshness import is_stale, superseded_by
 from mia.memory.index import entries, note_flags, render_brief
 from mia.memory.kinds import GENERATED_PAGES, backlinks
@@ -747,3 +750,27 @@ async def set_memory_review_setting(
     engine, _name = _project(request, project_id)
     shown = memory_settings.update(engine, project_id, review_every_write=body.review_every_write)
     return _settings_view(request, project_id, shown)
+
+
+# --- export (P19.06) ---------------------------------------------------------------------------------------
+
+
+@router.get(
+    f"{_PREFIX}/export",
+    operation_id="exportProjectMemory",
+    response_class=Response,
+    responses={200: {"content": {"application/zip": {}}, "description": "The memory as an Obsidian vault."}},
+)
+async def export_project_memory(project_id: ProjectId, request: Request) -> Response:
+    """The project's memory (active and archived notes) as an Obsidian vault in a deterministic zip."""
+    engine, name = _project(request, project_id)
+    _at_text, now = _at(request)
+    files = vault(MemoryStore(engine), project_id, name, today=now.date())
+    return Response(
+        content=vault_zip(files),
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": f'attachment; filename="{vault_file_name(project_id)}"',
+            "X-Content-Type-Options": "nosniff",
+        },
+    )

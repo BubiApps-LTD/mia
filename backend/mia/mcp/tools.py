@@ -92,6 +92,7 @@ TOOLS: tuple[str, ...] = (
     "memory_read",
     "memory_search",
     "memory_history",
+    "memory_export",
     "memory_settings_get",
     "memory_settings_set",
     "memory_write",
@@ -129,9 +130,10 @@ page tools ``tokens_list``, ``token_revoke`` and ``mcp_bundle_get`` (P17.20,
 ``action_verify_manual`` (P17.26, ``mia.mcp.action_tools.ACTIONS_TOOLS``) and the installation tools
 ``system_doctor``, ``backup_create`` and ``backups_list`` (P17.28) with ``warehouse_rebuild`` and
 ``lake_compact`` (P17.29) and the erasure ``person_purge`` (P17.30, ``mia.mcp.admin_tools.OPS_TOOLS``) and
-the memory read tools ``memory_index``, ``memory_read``, ``memory_search`` and ``memory_history`` (P18.11,
-``mia.mcp.memory_tools.MEMORY_READ_TOOLS``) and the memory write tools ``memory_write``, ``memory_edit``,
-``memory_log``, ``memory_archive``, ``memory_restore``, ``memory_revert`` and ``memory_delete`` (P18.13,
+the memory read tools ``memory_index``, ``memory_read``, ``memory_search`` and ``memory_history`` (P18.11)
+with ``memory_export`` (P19.06, ``mia.mcp.memory_tools.MEMORY_READ_TOOLS``) and the memory write tools
+``memory_write``, ``memory_edit``, ``memory_log``, ``memory_archive``, ``memory_restore``, ``memory_revert``
+and ``memory_delete`` (P18.13,
 ``mia.mcp.memory_write_tools.MEMORY_WRITE_TOOLS``) and the memory settings tools ``memory_settings_get`` and
 ``memory_settings_set`` (P19.05, ``mia.mcp.memory_tools.MEMORY_SETTINGS_TOOLS``)."""
 

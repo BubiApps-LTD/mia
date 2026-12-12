@@ -1,6 +1,6 @@
 # Project memory
 
-> Last updated: 2026-12-12 — P19.05 (memory settings per project); 2026-12-12 — P18.16 (owner writes born confirmed, owner delete); 2026-12-12 — P18.13 (write routing, sources); 2026-12-12 — P18.10 (index and brief); 2026-12-12 — P18.09 (staleness, near-duplicates); 2026-12-12 — P18.08 (runlog rotation); 2026-12-12 — P18.06 (screening); 2026-12-12 — P18.05 (budgets); 2026-12-12 — P18.04 · Plan: [P18–P19 task specs](project-memory-tasks.md) · ADR: [0050](../architecture/adr/0050-project-memory-store-and-note-model.md)
+> Last updated: 2026-12-12 — P19.06 (export as an Obsidian vault); 2026-12-12 — P19.05 (memory settings per project); 2026-12-12 — P18.16 (owner writes born confirmed, owner delete); 2026-12-12 — P18.13 (write routing, sources); 2026-12-12 — P18.10 (index and brief); 2026-12-12 — P18.09 (staleness, near-duplicates); 2026-12-12 — P18.08 (runlog rotation); 2026-12-12 — P18.06 (screening); 2026-12-12 — P18.05 (budgets); 2026-12-12 — P18.04 · Plan: [P18–P19 task specs](project-memory-tasks.md) · ADR: [0050](../architecture/adr/0050-project-memory-store-and-note-model.md)
 
 Each project keeps curated Markdown notes that agents and the owner write and read: what the app is for, ads, revenue, decisions and a runlog. MIA computes nothing into them (U-01); they are untrusted text, served escaped with provenance (U-03, S-08). Storage and revisions: [storage](../data/storage.md) and ADR-0050.
 
@@ -142,6 +142,26 @@ Code: `backend/mia/memory/settings.py` (P19.05). One JSON value per project unde
 | `review_every_write` | off | the owner in the panel only (reason `approval`, ADR-0052) | every agent write to the project is held for review ([write routing](#write-routing)) |
 
 The panel shows them on the project Settings tab's Memory card with the limits table read-only and the rules page ([panel](../panel/panel.md#projects)); agents read them with `memory_settings_get` ([tools](../mcp/tools.md#memory-settings-tools-as-built-p1905)).
+
+## Export
+
+Code: `backend/mia/memory/export.py` (P19.06). The owner or an agent takes the memory out as plain Markdown that opens as an Obsidian vault; the export reads the stored notes and writes nothing.
+
+| File | Holds |
+|---|---|
+| `<slug>.md` | one per active note (the runlog is `runlog.md`): flat YAML frontmatter `kind`, `title`, `summary`, `status`, `confirmed`, `verified_at`, `review_by`, `as_of`, `supersedes`, `revision`, `updated_at`, `author` (author kind, with the client name for an agent), then the body exactly as stored, `[[wikilinks]]` unchanged |
+| `archive/<slug>.md` | one per archived note and runlog month, in the same form |
+| `index.md` | the generated index (header and one line per active note, as agents get it) as the map of content, then the archived notes |
+| `rules.md` | the rules page, so a note's `[[rules]]` link resolves |
+| `README.md` | what the vault is, then the rules page |
+
+Obsidian resolves `[[slug]]` by file name, so every link resolves inside the vault, archived targets in `archive/`. Frontmatter strings are double-quoted with YAML escapes, so any title or summary parses back as written. Three ways out, one file set:
+
+- **Panel:** **Export as Obsidian vault** on the Memory tab, `GET /api/projects/{id}/memory/export`: a deterministic zip (`mia-memory-<project id>.zip`; sorted names, fixed timestamps and permissions; the same notes on the same day give the same bytes).
+- **CLI:** `mia memory export --project <id> --out <file.zip>` writes the same zip.
+- **MCP:** `memory_export(project, cursor?)` (scope `read`) gives the same files as structured content: each file in parts (`path`, `part`, `parts`, `content` escaped like a note body), paged at 12,000 B ([tools](../mcp/tools.md#memory-export-as-built-p1906)).
+
+Pending held writes are not exported; only the stored notes are. Importing a vault comes with [P19.07](project-memory-tasks.md#p1907).
 
 ## Templates
 

@@ -142,16 +142,28 @@ export function MemoryTab({
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <Usage usage={overview.usage} />
-        {edit ? null : (
-          <Link
-            to="/projects/$projectId/memory"
-            params={{ projectId }}
-            search={{ edit: true }}
-            className={buttonVariants({ variant: "outline", size: "sm" })}
-          >
-            New note
-          </Link>
-        )}
+        <div className="flex flex-wrap gap-2">
+          {empty ? null : (
+            // P19.06: the memory as an Obsidian vault (the same files as memory_export)
+            <a
+              href={`/api/projects/${encodeURIComponent(projectId)}/memory/export`}
+              download
+              className={buttonVariants({ variant: "outline", size: "sm" })}
+            >
+              Export as Obsidian vault
+            </a>
+          )}
+          {edit ? null : (
+            <Link
+              to="/projects/$projectId/memory"
+              params={{ projectId }}
+              search={{ edit: true }}
+              className={buttonVariants({ variant: "outline", size: "sm" })}
+            >
+              New note
+            </Link>
+          )}
+        </div>
       </div>
       {empty && editor === null ? (
         <StartCards projectId={projectId} />

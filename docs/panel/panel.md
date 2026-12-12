@@ -1,6 +1,6 @@
 # Panel
 
-> Last updated: 2026-12-12 — P19.05 (project Settings: Memory card), P19.03 (history, diff and revert), P19.02 (note editor), P19.01 (Memory tab), P18.16 (Memory API routes); 2026-12-11 — P17 review (repeated verify-manual; the confirm page never gets a user key); 2026-12-10 — P17.10 (write key on the credential page), P17.08 (OAuth sign-in on the credential page, durable pending sign-in), P17.04 (provider dialog over MCP: connection_create, GitHub on the credential page), P16.22 (single-use confirm page), P16.13 (wizard over MCP), P16.11 (single-use credential page), P16.06; 2026-12-09 — P15.06 · Source: blueprint §14.1, §14.2, §14.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-12-12 — P19.06 (Memory tab: export as an Obsidian vault), P19.05 (project Settings: Memory card), P19.03 (history, diff and revert), P19.02 (note editor), P19.01 (Memory tab), P18.16 (Memory API routes); 2026-12-11 — P17 review (repeated verify-manual; the confirm page never gets a user key); 2026-12-10 — P17.10 (write key on the credential page), P17.08 (OAuth sign-in on the credential page, durable pending sign-in), P17.04 (provider dialog over MCP: connection_create, GitHub on the credential page), P16.22 (single-use confirm page), P16.13 (wizard over MCP), P16.11 (single-use credential page), P16.06; 2026-12-09 — P15.06 · Source: blueprint §14.1, §14.2, §14.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Principles
 
@@ -137,9 +137,10 @@ P18.16, [project memory tasks](../product/project-memory-tasks.md#p1816); code i
 | `POST /api/projects/{id}/memory/notes/{slug}/edit` | `old_text` must occur exactly once in the body; `base_revision` |
 | `POST /api/projects/{id}/memory/runlog` | One entry (`text`, `refs`); the oldest entries rotate to the archived month pages |
 | `POST /api/projects/{id}/memory/notes/{slug}/archive`, `…/restore`, `…/revert` | `base_revision` (and `revision` for revert); revert writes a new revision |
+| `GET /api/projects/{id}/memory/export` | P19.06: the memory as an Obsidian vault in a deterministic zip (`mia-memory-<project id>.zip`), the same files as `memory_export` and `mia memory export` ([export](../product/project-memory.md#export)) |
 | `DELETE /api/projects/{id}/memory/notes/{slug}?base_revision=N` | Archived notes only (an active note is 409 `memory_state`): applied at once, the owner's delete is the approval ([ADR-0052](../architecture/adr/0052-agent-memory-writes-direct-revisioned-labelled.md)); the note, its revisions and its search row go, its pending held writes close as rejected. 204 |
 
-Confirm, review queue, settings, export and import routes come with P19.04 to P19.07. Each index row (`notes`, `archived`) also names who wrote its current revision (`author_kind`, `client_name`; P19.01).
+Confirm, review queue and import routes come with P19.04 and P19.07; settings came with P19.05 and export with P19.06. Each index row (`notes`, `archived`) also names who wrote its current revision (`author_kind`, `client_name`; P19.01).
 
 <a id="memory-tab"></a>
 #### Memory tab
@@ -148,6 +149,7 @@ P19.01, [spec](../product/project-memory-tasks.md#p1901); code in `panel/src/pro
 
 - **Usage line:** "38,400 of 80,000 bytes · 14 of 30 notes" over a quiet bar that turns amber past 80 % of either limit.
 - **Index:** grouped Hubs (the eight hubs in their fixed order), Topics, Runlog, Archived. Each row: title, summary, updated date, the author mark ("by you" for a person in the panel, the agent's self-reported client name, "an import", or "MIA" for a system write) and the badges `Unconfirmed`, `Changed since confirmed`, `Needs review` (the `stale` flag), `Pending review`, `Superseded by x`. The open note's row is the current page (`aria-current`).
+- **Export (P19.06):** **Export as Obsidian vault** next to **New note** (shown once the project has a note) downloads `GET …/memory/export`.
 - **Search:** the "Search notes" field runs the full-text search (archived notes included) and lists the hits with their matching line in place of the index; "No matches for …" when there are none.
 - **Reader:** title, summary, the provenance line (revision, updated, author, confirmed or not, facts as of, verified), the badges, the actions, the body and "Linked from" (backlinks). **Edit** (active notes, P19.02), **Archive** and **Restore** (reversible, no confirm step) are the actions today; History and Confirm join with P19.03 and P19.04; the runlog has none.
 - **Markdown renderer (S-08):** `markdown.tsx`, no library: a fixed subset (headings one level below the note title, paragraphs, lists, quotes, fenced and inline code, rules, emphasis, links) is built into React elements and nothing is parsed as HTML, so raw HTML such as `<script>` stays visible text. An image is never loaded (its alt text is shown), only an `http(s)` link becomes a link and opens in a new tab with `rel="noopener noreferrer"`, and `[[slug]]`, `[[slug|label]]`, `[[slug#heading]]` are in-app links.

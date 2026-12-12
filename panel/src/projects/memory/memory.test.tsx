@@ -303,7 +303,17 @@ describe("Memory tab: index", () => {
       "Start with Conventions",
     ]);
     expect(screen.queryByRole("navigation", { name: "Memory notes" })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: "Export as Obsidian vault" }),
+    ).not.toBeInTheDocument();
     await expectAccessible(document.body);
+  });
+
+  it("offers the memory as an Obsidian vault download (P19.06)", async () => {
+    renderAt(new FakeMemory(), "/projects/p-1/memory");
+    const link = await screen.findByRole("link", { name: "Export as Obsidian vault" });
+    expect(link).toHaveAttribute("href", "/api/projects/p-1/memory/export");
+    expect(link).toHaveAttribute("download");
   });
 });
 

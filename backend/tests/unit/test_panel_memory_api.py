@@ -14,6 +14,8 @@ On the demo site (Puzzle Pals holds ``overview``, ``ads``, ``campaign-naming`` a
   write, named by its code, and changes nothing.
 """
 
+import io
+import zipfile
 from collections.abc import Iterator
 from datetime import date
 from pathlib import Path
@@ -118,6 +120,7 @@ ROUTES: tuple[tuple[str, str], ...] = (
     ("POST", f"{BASE}/notes/ads/restore"),
     ("POST", f"{BASE}/notes/ads/revert"),
     ("DELETE", f"{BASE}/notes/ads?base_revision=1"),
+    ("GET", f"{BASE}/export"),  # P19.06
 )
 
 
@@ -509,6 +512,7 @@ async def test_memory_disabled_hides_brief_and_refuses_tools(site: TestClient) -
         "memory_read": {"slugs": ["ads"]},
         "memory_search": {"query": "naming"},
         "memory_history": {"slug": "ads"},
+        "memory_export": {},  # P19.06
         "memory_log": {"text": "Checked the ad notes."},
         "memory_archive": {"slug": "ads", "base_revision": 1, "reason": "old"},
     }
@@ -588,3 +592,33 @@ def test_project_deletion_removes_its_memory_settings(site: TestClient) -> None:
     with _engine(site).connect() as conn:
         left = conn.execute(text("SELECT count(*) FROM settings WHERE key LIKE 'memory.settings.%'")).scalar()
     assert left == 0
+
+
+async def test_the_export_is_the_vault_the_tool_and_cli_serve(site: TestClient) -> None:
+    """P19.06: ``GET .../memory/export`` is the deterministic zip of the vault ``memory_export`` serves."""
+    first = site.get(f"{BASE}/export")
+    assert first.status_code == 200, first.text
+    assert first.headers["content-type"] == "application/zip"
+    assert first.headers["content-disposition"] == 'attachment; filename="mia-memory-prj-puzzle-pals.zip"'
+    assert site.get(f"{BASE}/export").content == first.content  # byte-identical
+    with zipfile.ZipFile(io.BytesIO(first.content)) as archive:
+        names = archive.namelist()
+        files = {name: archive.read(name).decode("utf-8") for name in names}
+    assert names == sorted(names)
+    assert {"README.md", "index.md", "rules.md", "overview.md", "ads.md", "campaign-naming.md"} <= set(names)
+    assert site.get("/api/projects/prj-nope/memory/export").status_code == 404  # U-09
+
+    served: dict[str, str] = {}
+    cursor: str | None = None
+    while True:
+        args: dict[str, Any] = {"project": PUZZLE} | ({"cursor": cursor} if cursor else {})
+        result = await _tool(site, WRITER, "memory_export", args)
+        assert not result.is_error, result.content
+        page = result.structured_content
+        for item in page["files"]:
+            served[item["path"]] = served.get(item["path"], "") + item["content"]
+        cursor = page["next_cursor"]
+        if cursor is None:
+            break
+    assert set(served) == set(names)
+    assert served["ads.md"] == files["ads.md"].replace("\\", "\\\\").replace("\n", "\\n")

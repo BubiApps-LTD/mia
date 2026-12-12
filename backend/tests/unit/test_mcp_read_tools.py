@@ -213,6 +213,7 @@ async def test_the_ten_read_tools_are_listed_with_schemas_and_read_only_hints(si
             "memory_read",
             "memory_search",
             "memory_history",
+            "memory_export",  # P19.06
             *MEMORY_WRITE_TOOLS,  # P18.13
             "memory_settings_get",  # P19.05
             "memory_settings_set",

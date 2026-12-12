@@ -217,6 +217,7 @@ async def test_portfolio_a_token_without_read_and_another_project_are_refused(si
         "memory_read": {"slugs": ["ads"]},
         "memory_search": {"query": "naming"},
         "memory_history": {"slug": "ads"},
+        "memory_export": {},  # P19.06
     }
     for name, args in calls.items():
         assert "not 'portfolio'" in await _refusal(site, ALL, name, {"project": "portfolio", **args})

@@ -28,7 +28,9 @@ bridge to the MCP endpoint for stdio-only clients (token from ``MIA_MCP_TOKEN``,
 ``mcp-bundle`` writes the ``.mcpb`` package for Claude Desktop. ``purge --user-key`` (P7.09) erases one
 person's records from the lake, the warehouse, the generations, caches, logs and the MCP audit, following
 the identity links, and keeps the ids on the suppression list (``mia.lake.erasure``); ``--user-key -`` reads
-the key from stdin so it stays out of the shell history; the output holds counts only. Output names key ids
+the key from stdin so it stays out of the shell history; the output holds counts only. ``memory export
+--project <id> --out <file.zip>`` (P19.06) writes one project's memory as an Obsidian vault in a deterministic
+zip (``mia.memory.export``, the same files as the panel download and ``memory_export``). Output names key ids
 and paths only, never key material or a credential value.
 """
 
@@ -75,6 +77,8 @@ from mia.mcp.audit import RECENT_DEFAULT, RECENT_MAX, AuditLog
 from mia.mcp.mcpb import build_mcpb
 from mia.mcp.tokens import SCOPES as TOKEN_SCOPES
 from mia.mcp.tokens import TokenError, TokenStore, client_snippets, endpoint_url
+from mia.memory.export import vault, vault_zip
+from mia.memory.store import MemoryStore
 from mia.panel_api.security import AuthError, reset_admin_password
 from mia.state import MigrationError, SqliteRecordStore, data_dir, open_state, state_path
 from mia.state.action_log import applied_changes
@@ -441,6 +445,24 @@ def _mcp_calls(args: argparse.Namespace) -> int:
         engine.dispose()
 
 
+def _memory_export(args: argparse.Namespace) -> int:
+    engine = open_state(state_path(_folder(args)))
+    try:
+        found = ProjectStore(engine).snapshot().project(args.project)
+        if found is None:
+            print(f"mia memory export: unknown project {args.project!r}", file=sys.stderr)
+            return 1
+        files = vault(MemoryStore(engine), args.project, found.name, today=datetime.now(UTC).date())
+        data = vault_zip(files)
+        out = Path(args.out)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(data)
+        print(f"memory export: {len(files)} files, {len(data):,} B written to {out}")
+        return 0
+    finally:
+        engine.dispose()
+
+
 def _dev_record(
     args: argparse.Namespace, connectors: Sequence[ConnectorFactory], transport: Transport | None
 ) -> int:
@@ -664,6 +686,14 @@ def _parser() -> argparse.ArgumentParser:
         "mcp-bundle", help="write the .mcpb package of the stdio bridge for Claude Desktop"
     )
     bundle.add_argument("--out", default="mia.mcpb", help="bundle file (default: mia.mcpb)")
+    memory = commands.add_parser("memory", help="project memory tools")
+    memory_commands = memory.add_subparsers(dest="memory_command", required=True)
+    export = memory_commands.add_parser(
+        "export", help="write one project's memory as an Obsidian vault (a deterministic zip)"
+    )
+    export.add_argument("--project", required=True, help="project ID")
+    export.add_argument("--out", required=True, help="zip file to write")
+    export.add_argument("--data-dir", help=data_help)
     dev = commands.add_parser("dev", help="developer tools (not used in production)")
     dev_commands = dev.add_subparsers(dest="dev_command", required=True)
     rec = dev_commands.add_parser(
@@ -835,6 +865,8 @@ def main(
             return _mcp_token(args)
         if args.command == "mcp-calls":
             return _mcp_calls(args)
+        if args.command == "memory" and args.memory_command == "export":
+            return _memory_export(args)
         if args.command == "mcp-stdio":
             return bridge.main(["--url", args.url] if args.url else [])
         if args.command == "mcp-bundle":

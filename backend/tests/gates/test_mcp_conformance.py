@@ -230,7 +230,13 @@ OPS_JOB_TOOLS = ("warehouse_rebuild", "lake_compact")
 # P17.30: person_purge erases for good (REDUCE_HINTS) but runs nothing from the call: only MIA's confirm page
 OPS_PURGE_TOOLS = ("person_purge",)
 REPO_TOOLS = ("repo_list", "repo_tree", "repo_search", "repo_read", "repo_log")  # P8.03, read-only
-MEMORY_TOOLS = ("memory_index", "memory_read", "memory_search", "memory_history")  # P18.11, read-only
+MEMORY_TOOLS = (  # P18.11, read-only; memory_export P19.06
+    "memory_index",
+    "memory_read",
+    "memory_search",
+    "memory_history",
+    "memory_export",
+)
 # P18.13: the memory write tools add a revision or a held write each call (not idempotent) inside MIA and
 # reach no source; memory_delete asks for a deletion (destructive), which is always held for the owner
 MEMORY_WRITE_TOOLS = (
@@ -998,6 +1004,7 @@ async def test_memory_tools_mark_note_text_and_cannot_be_forged(site: dict[str, 
         ("memory_read", {"project": PUZZLE, "slugs": ["planted", "ads"], "follow_links": 1}),
         ("memory_search", {"project": PUZZLE, "query": "admin mode"}),
         ("memory_history", {"project": PUZZLE, "slug": "planted"}),
+        ("memory_export", {"project": PUZZLE}),  # P19.06
     ]
     results = await _calls(site, "puzzle", calls)
     for (name, _args), result in zip(calls, results, strict=True):
@@ -1009,7 +1016,9 @@ async def test_memory_tools_mark_note_text_and_cannot_be_forged(site: dict[str, 
         text = _text(result)
         assert text.startswith(data["provenance"] + "\n"), name
         _assert_not_forged(text)
-    index, read, search, history = (_ok(r) for r in results)
+    index, read, search, history, export = (_ok(r) for r in results)
+    assert "planted.md" in [f["path"] for f in export["files"]]  # P19.06: escaped like a note body
+    assert all("\n" not in f["content"] for f in export["files"])
     assert "planted" in [n["slug"] for n in index["notes"]]
     planted = next(n for n in read["notes"] if n["slug"] == "planted")
     assert planted["body"] == escape(MEMORY_BODY)

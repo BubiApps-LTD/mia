@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""The memory read tools (P18.11, ADR-0051): ``memory_index``, ``memory_read``, ``memory_search`` and
-``memory_history``, docs/mcp/tools.md.
+"""The memory read tools (P18.11, ADR-0051): ``memory_index``, ``memory_read``, ``memory_search``,
+``memory_history`` and ``memory_export`` (P19.06), docs/mcp/tools.md.
 
 Agents read a project's notes, and the notes they link, through read-only tools:
 
@@ -21,10 +21,15 @@ Agents read a project's notes, and the notes they link, through read-only tools:
   ``cut: true``. A ``memory_index`` brief that would pass the limit alone once escaped is cut with the same
   marker, keeping room for the first note.
 
+``memory_export`` serves the Obsidian vault of ``mia.memory.export`` (the panel download and ``mia memory
+export`` give the same files) as structured content: each file in parts, each part escaped like a note body,
+paged at the same 12,000 B.
+
 The tools read ``MemoryStore`` and the generated index (``mia.memory.index``); they never write.
 """
 
 import difflib
+import json
 import re
 from collections.abc import Callable, Sequence
 from datetime import UTC, date, datetime
@@ -51,6 +56,7 @@ from mia.memory.budget import (
     plain_limit_rows,
     size,
 )
+from mia.memory.export import vault
 from mia.memory.freshness import is_stale, superseded_by
 from mia.memory.index import entries, render_brief
 from mia.memory.index import note_flags as flags_of
@@ -62,6 +68,7 @@ __all__ = [
     "MEMORY_READ_TOOLS",
     "MEMORY_SETTINGS_TOOLS",
     "MemoryDisabledError",
+    "MemoryExportResult",
     "MemoryHistoryResult",
     "MemoryIndexResult",
     "MemoryReadResult",
@@ -77,7 +84,8 @@ MEMORY_INDEX: Final = "memory_index"
 MEMORY_READ: Final = "memory_read"
 MEMORY_SEARCH: Final = "memory_search"
 MEMORY_HISTORY: Final = "memory_history"
-MEMORY_READ_TOOLS: Final = (MEMORY_INDEX, MEMORY_READ, MEMORY_SEARCH, MEMORY_HISTORY)
+MEMORY_EXPORT: Final = "memory_export"
+MEMORY_READ_TOOLS: Final = (MEMORY_INDEX, MEMORY_READ, MEMORY_SEARCH, MEMORY_HISTORY, MEMORY_EXPORT)
 MEMORY_SETTINGS_GET: Final = "memory_settings_get"
 MEMORY_SETTINGS_SET: Final = "memory_settings_set"
 MEMORY_SETTINGS_TOOLS: Final = (MEMORY_SETTINGS_GET, MEMORY_SETTINGS_SET)
@@ -119,6 +127,10 @@ UNTRUSTED_HISTORY: Final = [
     "revisions[].sources[]",
     "revisions[].diff",
 ]
+UNTRUSTED_EXPORT: Final = ["files[].content"]
+EXPORT_PART_BYTES: Final = 6_000
+"""The most bytes one escaped part of an exported file takes in the JSON text form, so a part always fits a
+page with its provenance."""
 _CUT: Final = " … [cut: over the answer limit]"
 _WORD: Final = re.compile(r"\w+")
 _CURSOR: Final = r"^[0-9]{1,6}$"
@@ -278,6 +290,24 @@ class MemorySettingsResult(_Out):
     panel_page: str = Field(description="The panel path of the project's settings.")
 
 
+class ExportFile(BaseModel):
+    path: str = Field(description="The file's path in the vault: <slug>.md, archive/<slug>.md, index.md, ...")
+    part: int = Field(description="This part's number, from 1.")
+    parts: int = Field(description="How many parts the file has; join them in order.")
+    content: str = Field(
+        description="This part of the file, escaped to one line (\\n for a line break, \\\\ for a "
+        "backslash, \\uXXXX for a control or format character)."
+    )
+
+
+class MemoryExportResult(_Out):
+    project: str
+    files: list[ExportFile] = Field(description="Parts of the vault's files, in path order.")
+    file_count: int = Field(description="Files in the whole vault.")
+    total_bytes: int = Field(description="UTF-8 bytes of the whole vault, unescaped.")
+    next_cursor: str | None = Field(description="Pass as cursor for the next page; null on the last page.")
+
+
 # --- paging -------------------------------------------------------------------------------------------------
 
 
@@ -329,6 +359,38 @@ def _shrink(text: str, over: Callable[[str], int]) -> str:
         text = _cut(kept, size(kept) - max(excess, 64))
         excess = over(text)
     return text
+
+
+def _cost(text: str) -> int:
+    """Bytes ``text`` takes escaped in the JSON text form (both escapes work per character, so costs add)."""
+    return size(json.dumps(escape(text), ensure_ascii=False)) - 2
+
+
+def export_parts(text: str, limit: int = EXPORT_PART_BYTES) -> list[str]:
+    """``text`` in parts of at most ``limit`` escaped bytes, split at line ends where a line fits."""
+    parts: list[str] = []
+    current: list[str] = []
+    used = 0
+    for line in text.splitlines(keepends=True):
+        cost = _cost(line)
+        if current and used + cost > limit:
+            parts.append("".join(current))
+            current, used = [], 0
+        while cost > limit:  # one line longer than a part: split it by characters
+            spent = take = 0
+            for ch in line:
+                if spent + _cost(ch) > limit:
+                    break
+                spent += _cost(ch)
+                take += 1
+            parts.append(line[:take])
+            line = line[take:]
+            cost = _cost(line)
+        current.append(line)
+        used += cost
+    if current or not parts:
+        parts.append("".join(current))
+    return parts
 
 
 def _start(cursor: str | None) -> int:
@@ -645,6 +707,40 @@ class MemoryToolService:
 
         return _fit(hits, start, render, "line")
 
+    # memory_export (P19.06) -------------------------------------------------------------------------------
+
+    def export(self, caller: Caller, project: str, cursor: str | None = None) -> MemoryExportResult:
+        store, name = self._open(caller, project, MEMORY_EXPORT)
+        start = _start(cursor)
+        at, today = self._at()
+        files = vault(store, project, name, today=today)
+        listed: list[ExportFile] = []
+        for item in files:
+            parts = export_parts(item.content)
+            listed += [
+                ExportFile(path=item.path, part=number, parts=len(parts), content=escape(part))
+                for number, part in enumerate(parts, start=1)
+            ]
+        total = sum(size(f.content) for f in files)
+        line = (
+            f"provenance: Obsidian vault export of the project memory of {project} ({escape(name)}):"
+            f" {len(files)} files, {total:,} B, built by MIA at {at} from the stored notes (active and"
+            f" archived); {CONTEXT}"
+        )
+
+        def render(page: list[ExportFile], more: str | None) -> MemoryExportResult:
+            return MemoryExportResult(
+                provenance=line,
+                untrusted=UntrustedFields(fields=list(UNTRUSTED_EXPORT)),
+                project=project,
+                files=page,
+                file_count=len(files),
+                total_bytes=total,
+                next_cursor=more,
+            )
+
+        return _fit(listed, start, render, "content")
+
     # memory_history -----------------------------------------------------------------------------------------
 
     def history(
@@ -742,8 +838,8 @@ Slug = Annotated[str, Field(min_length=1, max_length=64)]
 
 
 def register_memory_tools(server: MCPServer, service: MemoryToolService) -> None:
-    """Register the four memory read tools and the two settings tools (P19.05) on ``server``; each call runs
-    off the event loop."""
+    """Register the five memory read tools (``memory_export``: P19.06) and the two settings tools (P19.05) on
+    ``server``; each call runs off the event loop."""
 
     async def call(fn: Callable[..., _Out], *args: Any) -> CallToolResult:
         try:
@@ -821,6 +917,24 @@ def register_memory_tools(server: MCPServer, service: MemoryToolService) -> None
         cursor: Cursor = None,
     ) -> Annotated[CallToolResult, MemorySearchResult]:
         return await call(service.search, project, query, include_archived, cursor)
+
+    @server.tool(
+        name=MEMORY_EXPORT,
+        title="Project memory: export as an Obsidian vault",
+        description=(
+            "The project's whole memory as the files of an Obsidian vault: <slug>.md per active note with "
+            "flat YAML frontmatter, archive/<slug>.md per archived note and runlog month, index.md, rules.md "
+            "and README.md. Each file comes in parts; join a file's parts in order and unescape them. Use it "
+            f"when the user wants a copy of the notes outside MIA. {DESCRIPTION_NOTE} Needs the read scope "
+            "and project."
+        ),
+        annotations=HINTS,
+        structured_output=True,
+    )
+    async def memory_export(
+        project: Project, cursor: Cursor = None
+    ) -> Annotated[CallToolResult, MemoryExportResult]:
+        return await call(service.export, project, cursor)
 
     @server.tool(
         name=MEMORY_SETTINGS_GET,

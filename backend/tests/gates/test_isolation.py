@@ -903,6 +903,13 @@ async def test_project_memory_never_crosses_a_project(data_dir: Path, tmp_path: 
         assert [n["body"] for n in read["notes"]] == ["# A\\n\\nNo result yet.\\n"]
         answers.append(str(read))
         answers.append(await refused(client, a_only, "memory_history", {"project": a, "slug": "b-only"}))
+        # export (P19.06): B's project is refused; A's vault holds none of B's notes or words
+        answers.append(await refused(client, a_only, "memory_export", {"project": b}))
+        exported = await call(client, a_only, "memory_export", {"project": a})
+        assert exported["next_cursor"] is None
+        assert "b-only.md" not in {f["path"] for f in exported["files"]}
+        assert b_word not in str(exported["files"])
+        answers.append(str(exported["files"]))
         # search: B's words find nothing in A, before or after ranking
         found = await call(client, a_only, "memory_search", {"project": a, "query": b_word})
         assert found["hits"] == []
