@@ -98,7 +98,10 @@ run_queue() {  # bash 3.2 (macOS): no associative arrays and no `wait -n`, so la
   wait
   for i in "${!q_name[@]}"; do
     if [ -z "${q_cmd[$i]}" ]; then summary+=("SKIP ${q_name[$i]}"); continue; fi
-    res=$(cat "$logdir/$i.res" 2>/dev/null) || res="FAIL ${q_name[$i]} (did not finish)"
+    # A missing, empty or cut result line (the lane was killed while it wrote it) is a step that did not finish.
+    res=$(cat "$logdir/$i.res" 2>/dev/null) || res=
+    [[ $res == "PASS ${q_name[$i]} ("*")" || $res == "FAIL ${q_name[$i]} ("*")" ]] \
+      || res="FAIL ${q_name[$i]} (did not finish)"
     summary+=("$res")
     if [[ $res == FAIL* ]]; then
       fail=1
