@@ -251,14 +251,20 @@ const legacyUnassignedRoute = createRoute({
 const dataRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/data",
-  // P19.03: a memory note's `sql:` source opens the SQL console with it (`?sql=`).
-  validateSearch: (search: Record<string, unknown>): { sql?: string } => {
-    const { sql } = search;
-    return typeof sql === "string" && sql.trim() !== "" && sql.length <= 20_000 ? { sql } : {};
+  // P19.03: a memory note's `sql:` source opens the SQL console with it (`?sql=`), on the note's project
+  // (`?project=`, P19 review r1) so the query reads the data the source cited.
+  validateSearch: (search: Record<string, unknown>): { sql?: string; project?: string } => {
+    const { sql, project } = search;
+    return {
+      ...(typeof sql === "string" && sql.trim() !== "" && sql.length <= 20_000 ? { sql } : {}),
+      ...(typeof project === "string" && project !== "" && project.length <= 200
+        ? { project }
+        : {}),
+    };
   },
   component: function DataRouteComponent() {
-    const { sql } = dataRoute.useSearch();
-    return <DataPage sql={sql} />;
+    const { sql, project } = dataRoute.useSearch();
+    return <DataPage sql={sql} project={project} />;
   },
 });
 

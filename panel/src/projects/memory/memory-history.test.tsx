@@ -305,6 +305,10 @@ describe("Memory tab: history drawer", () => {
       "-- sql:q_81f2: an agent's query ID; MIA keeps no copy of its SQL\n",
     );
     expect(sql.getAttribute("href")).toMatch(/^\/data\?/);
+    // P19 review r1 (P19-R0-10): the console opens on the note's project, not on all projects
+    expect(new URL(sql.getAttribute("href") ?? "", "http://x").searchParams.get("project")).toBe(
+      "p-1",
+    );
     expect(
       within(sources).getByRole("link", { name: "repo:acme/snap:docs/ads.md" }),
     ).toHaveAttribute("href", "/projects/p-1/repos");

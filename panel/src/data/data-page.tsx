@@ -539,10 +539,13 @@ function NoDataYet({ connections }: { connections: readonly ConnectionSummary[] 
  * and preview, the freshness of every stream with its gaps, and a read-only SQL console. It shows what the
  * warehouse holds and computes nothing (U-01).
  */
-export function DataPage({ sql }: { sql?: string | undefined } = {}) {
+export function DataPage({
+  sql,
+  project: initialProject,
+}: { sql?: string | undefined; project?: string | undefined } = {}) {
   const catalog = useDataCatalog();
   const connections = useConnections();
-  const [project, setProject] = useState(PORTFOLIO);
+  const [project, setProject] = useState(initialProject ?? PORTFOLIO);
   const [table, setTable] = useState<string | null>(null);
   const data = catalog.data;
   return (

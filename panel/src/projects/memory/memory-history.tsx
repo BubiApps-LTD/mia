@@ -61,7 +61,7 @@ function Source({ projectId, source }: { projectId: string; source: string }) {
       ? rest
       : `-- ${source}: an agent's query ID; MIA keeps no copy of its SQL\n`;
     return (
-      <Link to="/data" search={{ sql }} className={className}>
+      <Link to="/data" search={{ sql, project: projectId }} className={className}>
         {source}
       </Link>
     );
