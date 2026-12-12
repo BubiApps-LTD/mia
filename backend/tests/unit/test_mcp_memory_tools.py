@@ -11,6 +11,7 @@ answer of 12,000 B fits one page and one of 12,001 B pages (ADR-0054).
 """
 
 import json
+import threading
 from collections.abc import Iterator
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -26,10 +27,11 @@ from sqlalchemy import Engine
 
 from mia.app import create_app
 from mia.demo.generator import write_demo
+from mia.mcp.memory_tools import MemoryIndexResult, MemoryToolService, text_form
 from mia.mcp.reader import Caller
 from mia.mcp.tools import FORBIDDEN_WORDS, TOOL_SCOPES, forbidden_tool_names
 from mia.mcp.untrusted import NOTICE, escape
-from mia.memory.budget import MAX_ANSWER_BYTES
+from mia.memory.budget import MAX_ANSWER_BYTES, size
 from mia.memory.store import MemoryStore, NoteContent, WriteMeta
 from mia.state.projects import ProjectStore
 
@@ -267,3 +269,42 @@ async def test_an_answer_over_twelve_thousand_bytes_pages(site: TestClient) -> N
     assert [n["slug"] for n in second["notes"]] == ["big-c"]
     assert second["next_cursor"] is None
     assert second["notes"][0]["body"] == "c" * (exact + 1)
+
+
+def test_a_brief_over_the_answer_limit_once_escaped_is_cut_and_the_index_still_answers(
+    site: TestClient,
+) -> None:
+    # Review P18 r1: a backslash costs four bytes in the text form (escape() doubles it, the JSON dump doubles
+    # it again), so a brief within its raw bound can exceed 12,000 B alone; memory_index then looped forever.
+    store = _store(site)
+    slash = "\\"
+    overview = "\n".join(slash * 499 for _ in range(4))
+    store.create(PAGED, "overview", NoteContent("overview", "Overview", slash * 100, overview), META, now=NOW)
+    for number in range(29):
+        slug = f"note-{number:02d}"
+        store.create(PAGED, slug, NoteContent("topic", slash * 80, slash * 100, "fact"), META, now=NOW)
+    service = MemoryToolService(lambda: site.app.state.state_engine, clock=lambda: NOW)  # type: ignore[attr-defined]
+    answers: list[MemoryIndexResult] = []
+    worker = threading.Thread(target=lambda: answers.append(service.index(ALL, PAGED)), daemon=True)
+    worker.start()
+    worker.join(timeout=20)
+    assert answers, "memory_index did not answer within 20 s"
+    first = answers[0]
+    assert size(text_form(first)) <= MAX_ANSWER_BYTES
+    assert first.brief is not None
+    assert first.brief.endswith(" … [cut: over the answer limit]")  # cut visibly, never silently
+    assert first.notes, "page one still lists notes"
+    assert first.next_cursor is not None
+    seen = [n.slug for n in first.notes]
+    cursor: str | None = first.next_cursor
+    while cursor is not None:
+        page = service.index(ALL, PAGED, cursor=cursor)
+        assert size(text_form(page)) <= MAX_ANSWER_BYTES
+        assert page.brief is None
+        seen += [n.slug for n in page.notes]
+        cursor = page.next_cursor
+    assert len(seen) == 30
+    assert len(set(seen)) == 30
+    narrowed = service.index(ALL, PAGED, kind="overview")  # narrowed by kind: the brief is still on page one
+    assert [n.slug for n in narrowed.notes] == ["overview"]
+    assert size(text_form(narrowed)) <= MAX_ANSWER_BYTES

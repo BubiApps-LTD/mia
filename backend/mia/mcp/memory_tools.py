@@ -18,7 +18,8 @@ Agents read a project's notes, and the notes they link, through read-only tools:
   ``client_name``, ``confirmed``, ``stale``, ``flags``).
 - **Paging:** an answer is at most ``MAX_ANSWER_BYTES`` (12,000 B, ADR-0054) in its text form; the rest is
   paged by ``next_cursor``. A single item that does not fit on a page alone has its longest text cut, marked
-  ``cut: true``.
+  ``cut: true``. A ``memory_index`` brief that would pass the limit alone once escaped is cut with the same
+  marker, keeping room for the first note.
 
 The tools read ``MemoryStore`` and the generated index (``mia.memory.index``); they never write.
 """
@@ -262,11 +263,26 @@ def _fit[I: BaseModel, R: _Out](
         cut = item.model_copy(update={field: _cut(value, size(value) - over - 1), "cut": True})
         while size(text_form(render([cut], more))) > MAX_ANSWER_BYTES:  # JSON escapes of the cut text
             value = getattr(cut, field)
-            cut = cut.model_copy(update={field: _cut(value.removesuffix(_CUT), size(value) - 64)})
+            kept = value.removesuffix(_CUT)
+            if not kept:  # nothing left to cut: the rest of the page is over the limit (callers prevent it)
+                break
+            cut = cut.model_copy(update={field: _cut(kept, size(value) - 64)})
         chosen.append(cut)
         if number + 1 < len(items):
             return render(chosen, str(number + 1))
     return render(chosen, None)
+
+
+def _shrink(text: str, over: Callable[[str], int]) -> str:
+    """``text`` cut (marked ``_CUT``) until ``over(text)``, its bytes above the answer limit, is <= 0."""
+    excess = over(text)
+    while excess > 0:
+        kept = text.removesuffix(_CUT)
+        if not kept:
+            break
+        text = _cut(kept, size(kept) - max(excess, 64))
+        excess = over(text)
+    return text
 
 
 def _start(cursor: str | None) -> int:
@@ -390,6 +406,18 @@ class MemoryToolService:
                 next_cursor=more,
             )
 
+        if brief is not None:
+            # The brief is bounded before escaping only; escaped and JSON-dumped it can pass the answer limit
+            # alone (a backslash costs four bytes). Cut it so page one keeps room for its first note.
+            probe = [listed[0].model_copy(update={"summary": _CUT})] if listed else []
+            ahead = "1" if len(listed) > 1 else None
+
+            def over(text: str) -> int:
+                nonlocal brief
+                brief = text
+                return size(text_form(render(probe, ahead))) - MAX_ANSWER_BYTES
+
+            brief = _shrink(brief, over)
         return _fit(listed, start, render, "summary")
 
     # memory_read --------------------------------------------------------------------------------------------
