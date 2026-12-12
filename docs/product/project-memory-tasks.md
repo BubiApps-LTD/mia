@@ -302,3 +302,32 @@ Every memory tool has a panel route on the same service (`mia.memory.service.Mem
 - Every task's red-first test was red before its code and is green; `memory:budget`, `isolation:test`, `secrets:test`, `mcp:conformance`, `mcp:budget`, `oauth:test`, `instructions:lint` and the P16 `mcp:parity` gate are green.
 - No write path (MCP, panel, import, system) can exceed a limit or store a vault value (a property test drives random writes through `MemoryService` and checks every limit after each).
 - `scn_project_memory` passes; the pilot check (two real conversations about one pilot app) is an MV row added at phase end.
+
+## P19 review follow-ups
+
+Details of the tasks added by the P19 phase review.
+
+### P19.09 review
+
+A valid topic named `readme` is dropped on re-import. `backend/mia/memory/importer.py:285`: the case-insensitive generated-page check skips both `readme.md` (an active topic with the allowed slug `readme`) and the generated `README.md`, so an export imported into an empty project silently loses the topic.
+
+### P19.10 review
+
+Repository source links keep the repository and file path. `panel/src/projects/memory/memory-history.tsx:71`: a revision source such as `repo:owner/app:lib/paywall.dart` opens the generic Repositories tab with only the project id; the cited repository and file are never selected.
+
+### P19.11 review
+
+Unreadable ZIP members are refused per file, not by failing the preview. `backend/mia/memory/importer.py:165`: opening an encrypted Markdown member raises `RuntimeError`, which escapes the import error handler, so the panel gets a server error instead of a refusal for that file and a preview for the readable ones.
+
+### P19.12 review
+
+An invalid unquoted verification date no longer aborts the import. `backend/mia/memory/importer.py:248`: unquoted frontmatter `verified_at: 2026-02-30` makes PyYAML raise `ValueError` while constructing the date, before the per-file date validation; the exception escapes the YAML handler, so the preview returns no report and Apply imports neither file.
+
+### P19.13 review
+
+Cycle imports refuse an active note linking to an archived note. `backend/mia/memory/service.py:878`: with `a.md` active and `archive/z.md` archived linking to each other, the cycle pass provisionally accepts A's link and the final check only tests that Z exists, so both are committed although the normal write pipeline refuses that link.
+
+### P19.14 review
+
+A permanent size refusal must not discard a valid import cycle. `backend/mia/memory/service.py:898`: with two active-note slots free, import A, B, C, D where A and B link each other, C and D link each other and B's body is 4,001 B (over the 4,000 B limit); after rollback the classifier treats B and D as retriable and the fallback refuses all four, although C and D fit together.
+
