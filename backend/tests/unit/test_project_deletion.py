@@ -7,7 +7,9 @@ with their actions, audit events, approvals and dispatch intents, and the projec
 their saved keys, schedule and job records. Account-level connections and other projects stay untouched,
 the immutability triggers still refuse every other delete, a project with an ad change in flight is
 refused (S-05), a restricted MCP token left without a project is revoked, and the panel route needs a
-session and CSRF and then serves 404 for the deleted project.
+session and CSRF and then serves 404 for the deleted project. P18.15: the project's memory (notes, their
+append-only revisions, held proposals and full-text rows) goes in the same transaction; the other project's
+memory and the revision triggers stay.
 """
 
 import sqlite3
@@ -33,6 +35,7 @@ from mia.actions.guardrails import (
 from mia.actions.spec import Impact
 from mia.app import create_app
 from mia.mcp.tokens import TokenStore
+from mia.memory.store import MemoryStore, NoteContent, WriteMeta
 from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
 from mia.state import open_state, state_path
 from mia.state.project_deletion import delete_project
@@ -371,6 +374,86 @@ def test_the_migration_recreates_the_guarded_triggers(tmp_path: Path) -> None:
         "tr_action_dispatches_no_delete",
     ):
         assert "project_deletions" in sql[name], name
+
+
+# --- project memory (P18.15) --------------------------------------------------------------------------------
+
+
+MEMORY_TABLES = ("memory_notes", "memory_revisions", "memory_proposals")
+
+
+def _memory(engine: Engine) -> None:
+    """Both projects hold an ``ads`` note with the same words, an edit, an archive and a held proposal."""
+    store = MemoryStore(engine)
+    meta = WriteMeta(author_kind="import", reason="test", sources=("test",))
+    moment = datetime(2026, 12, 12, 9, 0, tzinfo=UTC)
+    for project in ("p-gone", "p-stay"):
+        content = NoteContent(
+            kind="topic", title="Ads", summary="Paid search setup", body="zebracorn keywords lead.\n"
+        )
+        note = store.create(project, "ads", content, meta, now=moment)
+        edited = NoteContent(
+            kind="topic", title="Ads", summary="Paid search setup", body="zebracorn keywords lead the list.\n"
+        )
+        store.update(project, "ads", edited, base_revision=note.current_revision, meta=meta, now=moment)
+        old = store.create(
+            project,
+            "old-plan",
+            NoteContent(kind="topic", title="Old plan", summary="Dropped", body="quokka.\n"),
+            meta,
+            now=moment,
+        )
+        store.archive(project, "old-plan", base_revision=old.current_revision, meta=meta, now=moment)
+        store.propose(project, "ads", edited, action="update", base_revision=2, meta=meta, now=moment)
+
+
+def _fts(engine: Engine, word: str) -> list[str]:
+    with engine.connect() as conn:
+        return sorted(
+            conn.execute(
+                text(
+                    "SELECT n.project_id FROM memory_fts JOIN memory_notes n ON n.note_id = memory_fts.rowid"
+                    " WHERE memory_fts MATCH :w"
+                ),
+                {"w": word},
+            ).scalars()
+        )
+
+
+def test_delete_removes_the_projects_memory_and_keeps_the_others(engine: Engine) -> None:
+    _memory(engine)
+    stay_before = {t: _count(engine, t, "project_id = 'p-stay'") for t in MEMORY_TABLES}
+    assert all(stay_before.values())
+
+    delete_project(engine, "p-gone")
+
+    for table in MEMORY_TABLES:
+        assert _count(engine, table, "project_id = 'p-gone'") == 0, table
+    assert {t: _count(engine, t, "project_id = 'p-stay'") for t in MEMORY_TABLES} == stay_before
+    assert _count(engine, "memory_note_deletions") == 0
+    assert _count(engine, "project_deletions") == 0
+    # the full-text index holds no row of the deleted notes and stays consistent with memory_notes
+    assert _fts(engine, "zebracorn") == ["p-stay"]
+    assert _count(engine, "memory_fts") == _count(engine, "memory_notes")
+    with engine.begin() as conn:
+        conn.execute(text("INSERT INTO memory_fts (memory_fts, rank) VALUES ('integrity-check', 1)"))
+    # the revision triggers still refuse every other delete or update
+    for sql in (
+        "DELETE FROM memory_revisions WHERE project_id = 'p-stay'",
+        "UPDATE memory_revisions SET body = 'x' WHERE project_id = 'p-stay'",
+    ):
+        with pytest.raises(Exception, match="append-only"):
+            _exec(engine, sql)
+
+
+def test_a_refused_delete_keeps_the_memory(engine: Engine) -> None:
+    _memory(engine)
+    _proposal(engine, "p-gone", "conn-meta", 3, status="unknown")
+    before = {t: _count(engine, t) for t in (*MEMORY_TABLES, "memory_fts")}
+    with pytest.raises(ProjectConflictError):
+        delete_project(engine, "p-gone")
+    assert {t: _count(engine, t) for t in (*MEMORY_TABLES, "memory_fts")} == before
+    assert _fts(engine, "zebracorn") == ["p-gone", "p-stay"]
 
 
 # --- the panel route ---------------------------------------------------------------------------------------
