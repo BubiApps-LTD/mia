@@ -444,3 +444,147 @@ async def test_refusals_are_the_ones_the_memory_tools_give(site: TestClient) -> 
         if code == "memory_screen":
             assert "owner@puzzlepals.example" not in response.text  # the match is never echoed
     assert _snapshot(site) == before
+
+
+# --- P19.05: memory settings per project ------------------------------------------------------------------
+
+SETTINGS = f"{BASE}/settings"
+OWNER = Caller("tok-owner", ("read", "memory", "configure"), None)
+
+
+async def _tool(client: TestClient, caller: Caller, name: str, args: dict[str, Any]) -> Any:
+    marker = auth_context_var.set(AuthenticatedUser(caller.access_token()))
+    try:
+        return await client.app.state.mcp_server.call_tool(name, args)  # type: ignore[attr-defined]
+    finally:
+        auth_context_var.reset(marker)
+
+
+async def _tool_error(client: TestClient, caller: Caller, name: str, args: dict[str, Any]) -> str:
+    with pytest.raises(ToolError) as refused:
+        await _tool(client, caller, name, args)
+    return str(refused.value)
+
+
+async def _overview_memory(client: TestClient) -> dict[str, Any]:
+    result = await _tool(client, OWNER, "project_overview", {"project": PUZZLE})
+    assert not result.is_error, result.content
+    return dict(result.structured_content["memory"])
+
+
+def test_memory_settings_routes_need_a_session_and_csrf(site: TestClient) -> None:
+    cookies = dict(site.cookies)
+    site.cookies.clear()
+    assert site.get(SETTINGS).status_code == 401
+    assert site.patch(SETTINGS, json={"enabled": False}).status_code == 401
+    assert site.put(f"{SETTINGS}/review", json={"review_every_write": True}).status_code == 401
+    site.cookies.update(cookies)
+    assert site.patch(SETTINGS, json={"enabled": False}).status_code == 403
+    assert site.put(f"{SETTINGS}/review", json={"review_every_write": True}).status_code == 403
+    assert _ok(site, "GET", SETTINGS)["enabled"] is True
+    assert _send(site, "GET", "/api/projects/prj-nope/memory/settings").status_code == 404
+
+
+async def test_memory_disabled_hides_brief_and_refuses_tools(site: TestClient) -> None:
+    shown = _ok(site, "GET", SETTINGS)
+    assert next(iter(shown)) == "provenance"
+    assert (shown["enabled"], shown["support_email"], shown["review_every_write"]) == (True, None, False)
+    assert shown["rules"] == "mia://memory/rules"
+    assert "## " in shown["rules_page"]  # the packaged rules page itself
+    limits = {row["limit"]: row["value"] for row in shown["limits"]}
+    assert limits["active notes per project (hubs, topics and the runlog)"] == "≤ 30"
+    assert limits["overview body"] == "≤ 2,000 B (~667 tokens)"
+    assert not any("`" in row["limit"] + row["value"] for row in shown["limits"])
+    assert (await _overview_memory(site))["brief"].startswith("project memory of Puzzle Pals")
+    before = _snapshot(site)
+
+    off = _ok(site, "PATCH", SETTINGS, {"enabled": False})
+    assert off["enabled"] is False
+    memory = await _overview_memory(site)
+    assert memory["brief"] is None  # the brief is omitted; the counts stay
+    assert memory["enabled"] is False
+    assert memory["notes"] == 4
+    reads: dict[str, dict[str, Any]] = {
+        "memory_index": {},
+        "memory_read": {"slugs": ["ads"]},
+        "memory_search": {"query": "naming"},
+        "memory_history": {"slug": "ads"},
+        "memory_log": {"text": "Checked the ad notes."},
+        "memory_archive": {"slug": "ads", "base_revision": 1, "reason": "old"},
+    }
+    for name, args in reads.items():
+        refused = await _tool_error(site, OWNER, name, {"project": PUZZLE, **args})
+        assert "memory_disabled: " in refused, (name, refused)
+    # another project's memory still answers (U-09: the setting is per project)
+    other = await _tool(site, OWNER, "memory_index", {"project": OTHER})
+    assert not other.is_error
+    assert _snapshot(site) == before  # nothing is deleted
+
+    on = _ok(site, "PATCH", SETTINGS, {"enabled": True})
+    assert on["enabled"] is True
+    assert (await _overview_memory(site))["brief"].startswith("project memory of Puzzle Pals")
+    index = await _tool(site, OWNER, "memory_index", {"project": PUZZLE})
+    assert [n["slug"] for n in index.structured_content["notes"]] == [
+        "overview",
+        "ads",
+        "campaign-naming",
+        "runlog",
+    ]
+
+
+def test_the_support_email_is_allowed_in_notes_and_only_it(site: TestClient) -> None:
+    note = {**TOPIC, "body": BODY + "- Support replies come from Help@PuzzlePals.example.\n"}
+    refused = _send(site, "PUT", f"{BASE}/notes/aso-keywords", note)
+    assert refused.json()["detail"]["code"] == "memory_screen"
+    bad = _send(site, "PATCH", SETTINGS, {"support_email": "not an address"})
+    assert bad.status_code == 422
+    assert bad.json()["detail"]["code"] == "memory_settings"
+    saved = _ok(site, "PATCH", SETTINGS, {"support_email": " Help@PuzzlePals.example "})
+    assert saved["support_email"] == "help@puzzlepals.example"
+    assert saved["enabled"] is True  # a PATCH changes only what it names
+    _ok(site, "PUT", f"{BASE}/notes/aso-keywords", note)
+    other = {**TOPIC, "body": BODY + "- Escalations go to owner@puzzlepals.example.\n", "base_revision": 1}
+    assert _send(site, "PUT", f"{BASE}/notes/aso-keywords", other).json()["detail"]["code"] == "memory_screen"
+    # the address is allowed in this project only (U-09)
+    unlinked = {**note, "body": "# ASO keywords\n\n- Support replies come from help@puzzlepals.example.\n"}
+    habit = _send(site, "PUT", f"/api/projects/{OTHER}/memory/notes/aso-keywords", unlinked)
+    assert habit.json()["detail"]["code"] == "memory_screen"
+    assert _ok(site, "PATCH", SETTINGS, {"support_email": None})["support_email"] is None
+
+
+async def test_review_every_agent_write_holds_each_agent_write(site: TestClient) -> None:
+    write = {
+        **TOPIC,
+        "project": PUZZLE,
+        "slug": "aso-keywords",
+        "reason": "the owner said so",
+        "sources": ["conversation"],
+    }
+    held = _ok(site, "PUT", f"{SETTINGS}/review", {"review_every_write": True})
+    assert held["review_every_write"] is True
+    result = await _tool(site, WRITER, "memory_write", write)
+    assert result.structured_content["outcome"] == "pending_review"
+    _ok(site, "PUT", f"{SETTINGS}/review", {"review_every_write": False})
+    shots = {
+        "slug": "store-shots",
+        "title": "Store screenshots",
+        "summary": "Which screenshots the store listing shows and in what order",
+        "body": "# Screenshots\n\n- The daily puzzle comes first.\n",
+    }
+    second = await _tool(site, WRITER, "memory_write", {**write, **shots})
+    assert second.structured_content["outcome"] == "written"
+    # the review switch is not in the PATCH body (panel-only, ADR-0052)
+    sneaky = _send(site, "PATCH", SETTINGS, {"review_every_write": True})
+    assert sneaky.status_code == 422
+    assert _ok(site, "GET", SETTINGS)["review_every_write"] is False
+
+
+def test_project_deletion_removes_its_memory_settings(site: TestClient) -> None:
+    _ok(site, "PATCH", f"/api/projects/{OTHER}/memory/settings", {"enabled": False})
+    with _engine(site).connect() as conn:
+        keys = conn.execute(text("SELECT key FROM settings WHERE key LIKE 'memory.settings.%'")).scalars()
+        assert list(keys) == [f"memory.settings.{OTHER}"]
+    assert _send(site, "DELETE", f"/api/projects/{OTHER}").status_code in (200, 204)
+    with _engine(site).connect() as conn:
+        left = conn.execute(text("SELECT count(*) FROM settings WHERE key LIKE 'memory.settings.%'")).scalar()
+    assert left == 0

@@ -242,6 +242,11 @@ MEMORY_WRITE_TOOLS = (
     "memory_revert",
 )
 MEMORY_DELETE_TOOLS = ("memory_delete",)
+# P19.05: memory_settings_get reads the project's memory settings (READ_HINTS); memory_settings_set changes
+# MIA's own per-project setting idempotently (SETTINGS_HINTS) with the configure scope (ADR-0045), never the
+# panel-only review switch
+MEMORY_SETTINGS_TOOLS = ("memory_settings_get",)
+MEMORY_SETTINGS_SET_TOOLS = ("memory_settings_set",)
 MEMORY_DELETE_HINTS = {
     "readOnlyHint": False,
     "destructiveHint": True,
@@ -550,6 +555,8 @@ async def test_lists_are_deterministic_and_name_ordered(site: dict[str, str]) ->
             *MEMORY_TOOLS,
             *MEMORY_WRITE_TOOLS,
             *MEMORY_DELETE_TOOLS,
+            *MEMORY_SETTINGS_TOOLS,
+            *MEMORY_SETTINGS_SET_TOOLS,
         ]
     )
     assert {r["uri"] for r in first["resources"]} == {
@@ -633,6 +640,7 @@ async def test_schemas_are_valid_and_annotations_correct(site: dict[str, str]) -
             or name in GUARDRAIL_SET_TOOLS
             or name in OPS_BACKUP_TOOLS
             or name in OPS_JOB_TOOLS
+            or name in MEMORY_SETTINGS_SET_TOOLS
             else REDUCE_HINTS
             if name in REDUCE_TOOLS
             or name in APP_REMOVE_TOOLS
@@ -1104,7 +1112,9 @@ def test_scope_matrix_with_a_stub_memory_write_tool(monkeypatch: pytest.MonkeyPa
         for tool in tools:
             read_only = bool(tool.annotations and tool.annotations.read_only_hint)
             needed = TOOL_SCOPES[tool.name]
-            if tool.name.startswith("memory_"):  # memory reads need read, memory writes need memory
+            if tool.name in MEMORY_SETTINGS_SET_TOOLS:  # P19.05: a project setting, not a note write
+                assert needed == "configure", tool.name
+            elif tool.name.startswith("memory_"):  # memory reads need read, memory writes need memory
                 assert needed == ("read" if read_only else "memory"), tool.name
             else:  # no other tool needs memory; a non-read tool needs its own scope, never read
                 assert needed != "memory", tool.name

@@ -108,6 +108,8 @@ export const CONFIRMATIONS: Readonly<Record<string, string | null>> = {
   "POST /api/projects/{project_id}/memory/notes/{slug}/revert": "Note reverted",
   "DELETE /api/projects/{project_id}/memory/notes/{slug}": "Note deleted",
   "POST /api/projects/{project_id}/memory/runlog": "Runlog entry added",
+  "PATCH /api/projects/{project_id}/memory/settings": "Memory settings saved",
+  "PUT /api/projects/{project_id}/memory/settings/review": "Memory review setting saved",
   "POST /api/projects/{project_id}/repos": "Repository added",
   "PATCH /api/projects/{project_id}/repos/{owner}/{name}": "Repository saved",
   "DELETE /api/projects/{project_id}/repos/{owner}/{name}": "Repository removed",

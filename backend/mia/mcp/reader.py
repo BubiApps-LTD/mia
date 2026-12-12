@@ -95,6 +95,7 @@ from mia.mcp.status import (
 )
 from mia.mcp.tokens import SCOPES, MiaAccessToken
 from mia.mcp.untrusted import escape, field_mark, scrub_foreign_parts
+from mia.memory import settings as memory_settings
 from mia.memory.index import summary_for
 from mia.memory.store import MemoryStore
 from mia.scheduler.model import RATE_LIMITED
@@ -1083,6 +1084,7 @@ class ReadService:
         publish = warehouse_publish(engine, published_of(self)).model_copy(update={"error": None})
         # P18.14: the project memory brief reaches the agent with the overview (ADR-0051), escaped (S-08)
         memory = summary_for(MemoryStore(engine), pid, p.name, today=now.astimezone(UTC).date())
+        memory_on = memory_settings.load(engine, pid).enabled  # P19.05: memory off omits the brief
         return {
             "provenance": self._state_provenance(generation),
             "project_id": pid,
@@ -1099,7 +1101,8 @@ class ReadService:
             "publish": publish.model_dump(),
             "pending_proposals": pending_counts(engine, [pid], now).get(pid, 0),
             "memory": {
-                "brief": escape(memory.brief),
+                "enabled": memory_on,
+                "brief": escape(memory.brief) if memory_on else None,
                 "notes": memory.notes,
                 "bytes_used": memory.bytes_used,
                 "limit": memory.limit,

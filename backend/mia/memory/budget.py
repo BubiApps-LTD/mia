@@ -52,8 +52,10 @@ __all__ = [
     "body_limit",
     "check_rate",
     "check_write",
+    "limit_rows",
     "limits_table",
     "paginate",
+    "plain_limit_rows",
     "revisions_to_drop",
     "runlog_entries",
     "size",
@@ -338,8 +340,8 @@ def revisions_to_drop(revisions: Sequence[tuple[int, datetime]], *, now: datetim
     return sorted(rev for rev, created in newest_first[REVISION_KEEP_NEWEST:] if created < cutoff)
 
 
-def limits_table() -> str:
-    """The limits table of ``docs/product/project-memory.md``, generated from the constants."""
+def limit_rows() -> list[tuple[str, str]]:
+    """The limits as ``(limit, value)`` rows in Markdown, generated from the constants."""
     index_lines = MAX_ACTIVE_NOTES * MAX_INDEX_LINE_BYTES
     runlog_part = BRIEF_RUNLOG_ENTRIES * MAX_RUNLOG_ENTRY_BYTES
     rows = [
@@ -389,5 +391,17 @@ def limits_table() -> str:
             f"≥ {DUPLICATE_JACCARD} refused unless `distinct_from` names the note, with a reason",
         ),
     ]
+    return rows
+
+
+def plain_limit_rows() -> list[tuple[str, str]]:
+    """``limit_rows`` without Markdown marks: what the panel's Memory settings card and
+    ``memory_settings_get`` show (P19.05)."""
+    return [(name.replace("`", ""), value.replace("`", "").replace("**", "")) for name, value in limit_rows()]
+
+
+def limits_table() -> str:
+    """The limits table of ``docs/product/project-memory.md``, generated from the constants."""
+    rows = limit_rows()
     lines = ["| Limit | Value |", "|---|---|", *(f"| {name} | {value} |" for name, value in rows)]
     return "\n".join(lines) + "\n"

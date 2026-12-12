@@ -30,7 +30,7 @@ NOT_STARTED · IN_PROGRESS (at least one task done) · BLOCKED (only manual task
 | P16 | IN_PROGRESS | MCP parity infrastructure and agent-first setup | — (P16.04–P16.09, P16.11–P16.13, P16.16–P16.22 done, P16.23–P16.24 open from phase review; P16.10 waits for P16.02, P16.14 for P16.03; P16.01 ⏸M31, P16.02 ⏸M32, P16.03 ⏸M33 wait for owner decisions) |
 | P17 | IN_PROGRESS | MCP tools for every panel screen | P17.34–P17.41 (known issues from review r3); P17.21 waits on P16.14 (⏸M33), P17.27 ⏸M31, P17.32 and P17.33 wait on P17.21 (P17.01–P17.20, P17.22–P17.26, P17.28–P17.31 done; review r0–r3 recorded) |
 | P18 | IN_PROGRESS | Project memory: store, budgets and agent access | P18.17 (P18.03–P18.06, P18.08–P18.16 done, phase review PASS; P18.17, P18.18 review follow-ups open; P18.01 ⏸M40, P18.02 ⏸M41 owner decisions; P18.07 waits on P18.02) |
-| P19 | IN_PROGRESS | Project memory: panel, curation and portability | P19.05 (P19.01–P19.03 done; P19.04 waits on P18.01 ⏸M40) |
+| P19 | IN_PROGRESS | Project memory: panel, curation and portability | P19.06 (P19.01–P19.03, P19.05 done; P19.04 waits on P18.01 ⏸M40) |
 
 ## Next task
 `infra/scripts/gate next` (one task) · `gate next --list` (everything an agent can do) · `gate next --summary` · workflow: `/isler` (chain plan), `/faz zincir`
@@ -426,7 +426,7 @@ infra/scripts/gate memory:budget
 - [x] ⛓P19.01 **P19.02 — Note editor with live budget and conflict handling.** Spec: [P19](docs/product/project-memory-tasks.md#p1902).
 - [x] ⛓P19.01 **P19.03 — History, diff and revert.** Spec: [P19](docs/product/project-memory-tasks.md#p1903).
 - [ ] ⛓P19.01,P18.01 **P19.04 — Review queue: confirm, held writes, stale facts.** Spec: [P19](docs/product/project-memory-tasks.md#p1904).
-- [ ] ⛓P19.01 **P19.05 — Memory settings per project.** Spec: [P19](docs/product/project-memory-tasks.md#p1905).
+- [x] ⛓P19.01 **P19.05 — Memory settings per project.** Spec: [P19](docs/product/project-memory-tasks.md#p1905).
 - [ ] ⛓P18.16 **P19.06 — Export as an Obsidian vault.** Spec: [P19](docs/product/project-memory-tasks.md#p1906).
 - [ ] ⛓P19.06 **P19.07 — Import Markdown or an Obsidian vault.** Spec: [P19](docs/product/project-memory-tasks.md#p1907).
 - [ ] ⛓P19.04,P18.14,P18.15 **P19.08 — End-to-end: an agent learns in one conversation and knows in the next.** Spec: [P19](docs/product/project-memory-tasks.md#p1908). Kritik yol.

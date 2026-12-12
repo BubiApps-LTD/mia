@@ -29,6 +29,7 @@ import re
 from collections.abc import Callable, Sequence
 from datetime import UTC, date, datetime
 from typing import Annotated, Any, Final, Literal, get_args
+from urllib.parse import quote
 
 import anyio
 from mcp.server.auth.middleware.auth_context import get_access_token
@@ -41,11 +42,13 @@ from sqlalchemy import Engine
 from mia.mcp.read_tools import UntrustedFields
 from mia.mcp.reader import PORTFOLIO, Caller, ReadError
 from mia.mcp.untrusted import escape
+from mia.memory import settings as memory_settings
 from mia.memory.budget import (
     MAX_ACTIVE_BODY_BYTES,
     MAX_ACTIVE_NOTES,
     MAX_ANSWER_BYTES,
     MAX_LINE_BYTES,
+    plain_limit_rows,
     size,
 )
 from mia.memory.freshness import is_stale, superseded_by
@@ -57,10 +60,13 @@ from mia.state.projects import ProjectStore
 
 __all__ = [
     "MEMORY_READ_TOOLS",
+    "MEMORY_SETTINGS_TOOLS",
+    "MemoryDisabledError",
     "MemoryHistoryResult",
     "MemoryIndexResult",
     "MemoryReadResult",
     "MemorySearchResult",
+    "MemorySettingsResult",
     "MemoryToolService",
     "matching_line",
     "register_memory_tools",
@@ -72,7 +78,19 @@ MEMORY_READ: Final = "memory_read"
 MEMORY_SEARCH: Final = "memory_search"
 MEMORY_HISTORY: Final = "memory_history"
 MEMORY_READ_TOOLS: Final = (MEMORY_INDEX, MEMORY_READ, MEMORY_SEARCH, MEMORY_HISTORY)
+MEMORY_SETTINGS_GET: Final = "memory_settings_get"
+MEMORY_SETTINGS_SET: Final = "memory_settings_set"
+MEMORY_SETTINGS_TOOLS: Final = (MEMORY_SETTINGS_GET, MEMORY_SETTINGS_SET)
 READ_SCOPE: Final = "read"
+CONFIGURE_SCOPE: Final = "configure"
+RULES_URI: Final = "mia://memory/rules"
+DISABLED: Final = (
+    "memory_disabled: project memory is off for this project; nothing was deleted. The owner turns it on in"
+    " the panel's project Settings, or a configure token with memory_settings_set"
+)
+SET_HINTS: Final = ToolAnnotations(
+    read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=False
+)
 MAX_SLUGS: Final = 5
 SEARCH_LIMIT: Final = 200
 CONTEXT: Final = (
@@ -104,6 +122,11 @@ UNTRUSTED_HISTORY: Final = [
 _CUT: Final = " … [cut: over the answer limit]"
 _WORD: Final = re.compile(r"\w+")
 _CURSOR: Final = r"^[0-9]{1,6}$"
+
+
+class MemoryDisabledError(ReadError):
+    """The project's memory is off (P19.05)."""
+
 
 Kind = Literal[
     "overview",
@@ -232,6 +255,29 @@ class MemoryHistoryResult(_Out):
     next_cursor: str | None = Field(description="Pass as cursor for the next page; null on the last page.")
 
 
+class MemoryLimit(BaseModel):
+    limit: str
+    value: str
+
+
+class MemorySettingsResult(_Out):
+    project: str
+    enabled: bool = Field(
+        description="Memory on for the project; off: the memory tools answer memory_disabled and "
+        "project_overview has no brief. Nothing is deleted."
+    )
+    support_email: str | None = Field(
+        description="The one support e-mail address notes may hold; every other address is refused."
+    )
+    review_every_write: bool = Field(
+        description="Every agent write to this project waits for the owner's review. Set by the owner in the "
+        "panel only."
+    )
+    limits: list[MemoryLimit] = Field(description="The memory limits MIA refuses writes at (read-only).")
+    rules: str = Field(description="The rules page: what belongs in memory.")
+    panel_page: str = Field(description="The panel path of the project's settings.")
+
+
 # --- paging -------------------------------------------------------------------------------------------------
 
 
@@ -344,8 +390,15 @@ class MemoryToolService:
         self._clock = clock or (lambda: datetime.now(UTC))
 
     def _open(self, caller: Caller, project: str, tool: str) -> tuple[MemoryStore, str]:
-        """The store and the project's name, after the scope and project checks (U-09)."""
-        caller.require(READ_SCOPE, tool=tool)
+        """The store and the project's name, after the scope and project checks (U-09); a project whose
+        memory is off answers ``memory_disabled`` (P19.05)."""
+        engine, name = self._project(caller, project, tool, READ_SCOPE)
+        if not memory_settings.load(engine, project).enabled:
+            raise MemoryDisabledError(DISABLED)
+        return MemoryStore(engine), name
+
+    def _project(self, caller: Caller, project: str, tool: str, scope: str) -> tuple[Engine, str]:
+        caller.require(scope, tool=tool)
         engine = self._engine()
         if engine is None:
             raise ReadError("MIA is starting; try again in a moment")
@@ -354,7 +407,45 @@ class MemoryToolService:
         found = ProjectStore(engine).snapshot().project(project) if caller.may_read(project) else None
         if found is None:
             raise ReadError("unknown project; use project_resolve or projects_list")  # never "not yours"
-        return MemoryStore(engine), found.name
+        return engine, found.name
+
+    # memory_settings_get / memory_settings_set (P19.05) ---------------------------------------------------
+
+    def _settings(
+        self, project: str, shown: memory_settings.MemorySettings, verb: str
+    ) -> MemorySettingsResult:
+        at, _today = self._at()
+        return MemorySettingsResult(
+            provenance=(
+                f"provenance: memory settings of project {project} {verb} MIA at {at} (state.sqlite); the"
+                " limits are MIA's constants"
+            ),
+            project=project,
+            enabled=shown.enabled,
+            support_email=shown.support_email,
+            review_every_write=shown.review_every_write,
+            limits=[MemoryLimit(limit=name, value=value) for name, value in plain_limit_rows()],
+            rules=RULES_URI,
+            panel_page=f"/projects/{quote(project, safe='')}/settings",
+        )
+
+    def settings_get(self, caller: Caller, project: str) -> MemorySettingsResult:
+        engine, _name = self._project(caller, project, MEMORY_SETTINGS_GET, READ_SCOPE)
+        return self._settings(project, memory_settings.load(engine, project), "read by")
+
+    def settings_set(
+        self, caller: Caller, project: str, enabled: bool | None, support_email: str | None
+    ) -> MemorySettingsResult:
+        """``enabled`` and the support address only (``None`` leaves a value as it is; an empty address
+        clears it); **Review every agent write** stays with the owner in the panel (``approval``,
+        ADR-0052)."""
+        engine, _name = self._project(caller, project, MEMORY_SETTINGS_SET, CONFIGURE_SCOPE)
+        email: str | object | None = memory_settings.UNSET if support_email is None else support_email
+        try:
+            shown = memory_settings.update(engine, project, enabled=enabled, support_email=email)
+        except memory_settings.MemorySettingsError as exc:
+            raise ReadError(str(exc)) from None
+        return self._settings(project, shown, "changed by an agent through")
 
     def _at(self) -> tuple[str, date]:
         now = self._clock().astimezone(UTC)
@@ -651,7 +742,8 @@ Slug = Annotated[str, Field(min_length=1, max_length=64)]
 
 
 def register_memory_tools(server: MCPServer, service: MemoryToolService) -> None:
-    """Register the four memory read tools on ``server``; each call runs off the event loop."""
+    """Register the four memory read tools and the two settings tools (P19.05) on ``server``; each call runs
+    off the event loop."""
 
     async def call(fn: Callable[..., _Out], *args: Any) -> CallToolResult:
         try:
@@ -729,6 +821,49 @@ def register_memory_tools(server: MCPServer, service: MemoryToolService) -> None
         cursor: Cursor = None,
     ) -> Annotated[CallToolResult, MemorySearchResult]:
         return await call(service.search, project, query, include_archived, cursor)
+
+    @server.tool(
+        name=MEMORY_SETTINGS_GET,
+        title="Project memory: settings",
+        description=(
+            "The project's memory settings: whether memory is on, the one support e-mail address notes may "
+            "hold, whether the owner reviews every agent write, the limits MIA refuses writes at and the "
+            "rules page. Works while memory is off. Needs the read scope and project."
+        ),
+        annotations=HINTS,
+        structured_output=True,
+    )
+    async def memory_settings_get(project: Project) -> Annotated[CallToolResult, MemorySettingsResult]:
+        return await call(service.settings_get, project)
+
+    @server.tool(
+        name=MEMORY_SETTINGS_SET,
+        title="Project memory: change settings",
+        description=(
+            "Turn the project's memory on or off (off: the memory tools answer memory_disabled and "
+            "project_overview has no brief; nothing is deleted) or set the one support e-mail address notes "
+            "may hold (an empty string clears it). Change only what the owner asked for. Whether every agent "
+            "write waits for review is the owner's setting in the panel; this tool cannot change it. Needs "
+            "the configure scope and project."
+        ),
+        annotations=SET_HINTS,
+        structured_output=True,
+    )
+    async def memory_settings_set(
+        project: Project,
+        enabled: Annotated[
+            bool | None, Field(default=None, description="true: memory on; false: off; omit to keep.")
+        ] = None,
+        support_email: Annotated[
+            str | None,
+            Field(
+                default=None,
+                max_length=memory_settings.MAX_EMAIL_BYTES,
+                description="The support address notes may hold; empty string clears it; omit to keep.",
+            ),
+        ] = None,
+    ) -> Annotated[CallToolResult, MemorySettingsResult]:
+        return await call(service.settings_set, project, enabled, support_email)
 
     @server.tool(
         name=MEMORY_HISTORY,

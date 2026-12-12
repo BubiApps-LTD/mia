@@ -1,6 +1,6 @@
 # Project memory
 
-> Last updated: 2026-12-12 — P18.16 (owner writes born confirmed, owner delete); 2026-12-12 — P18.13 (write routing, sources); 2026-12-12 — P18.10 (index and brief); 2026-12-12 — P18.09 (staleness, near-duplicates); 2026-12-12 — P18.08 (runlog rotation); 2026-12-12 — P18.06 (screening); 2026-12-12 — P18.05 (budgets); 2026-12-12 — P18.04 · Plan: [P18–P19 task specs](project-memory-tasks.md) · ADR: [0050](../architecture/adr/0050-project-memory-store-and-note-model.md)
+> Last updated: 2026-12-12 — P19.05 (memory settings per project); 2026-12-12 — P18.16 (owner writes born confirmed, owner delete); 2026-12-12 — P18.13 (write routing, sources); 2026-12-12 — P18.10 (index and brief); 2026-12-12 — P18.09 (staleness, near-duplicates); 2026-12-12 — P18.08 (runlog rotation); 2026-12-12 — P18.06 (screening); 2026-12-12 — P18.05 (budgets); 2026-12-12 — P18.04 · Plan: [P18–P19 task specs](project-memory-tasks.md) · ADR: [0050](../architecture/adr/0050-project-memory-store-and-note-model.md)
 
 Each project keeps curated Markdown notes that agents and the owner write and read: what the app is for, ads, revenue, decisions and a runlog. MIA computes nothing into them (U-01); they are untrusted text, served escaped with provenance (U-03, S-08). Storage and revisions: [storage](../data/storage.md) and ADR-0050.
 
@@ -106,13 +106,13 @@ Code: `backend/mia/memory/screen.py` (P18.06). History keeps every revision, so 
 |---|---|
 | `secret` | a value the vault holds, in plain, URL-encoded, hex or base64 form (`mia.vault.redact.forms`). Every vault record is opened for each write (`Vault.matcher`), so a key saved before the process started is caught; each field of a connection credential is matched on its own. Values the process redactor knows count too |
 | `credential` | private key blocks, `github_pat_`/`ghp_`, `sk-`, `sk_live_`/`rk_live_`, `AKIA`/`ASIA`, `AIza`, `xox?-`, JWTs, `password=`/`secret:`-style assignments whose value holds a digit or symbol, MIA's own `mia_` tokens (`mia_at_`, `mia_rt_`, `mia_setup_`, ...) |
-| `personal_data` | e-mail addresses (except the support addresses the owner allow-lists, P19.05), phone numbers, advertising IDs (every UUID-shaped string: IDFA/GAID) |
+| `personal_data` | e-mail addresses (except the project's support address the owner allow-lists, [settings](#settings)), phone numbers, advertising IDs (every UUID-shaped string: IDFA/GAID) |
 | `instruction` | `ignore previous instructions`-style text, `system prompt`, `you must call/run/approve`, an MCP tool name followed by `(` or `{`, role tags such as `<system>` |
 | `hidden_text` | zero-width, bidirectional control and Unicode tag characters |
 | `markdown_image` | a Markdown image (the reader's client would fetch it on its own) |
 | `encoded_run` | a base64 or hex run of 201 characters or more that mixes letters and digits or cases |
 
-`MemoryService(engine, vault=..., allowed_addresses=...)`: the app passes its vault; without one only the process redactor's values are matched.
+`MemoryService(engine, vault=..., allowed_addresses=...)`: the app passes its vault; without one only the process redactor's values are matched. The project's allow-listed support address (`mia.memory.settings`) is read before each write and added to `allowed_addresses`.
 
 ## Write routing
 
@@ -126,10 +126,22 @@ Code: `backend/mia/memory/policy.py` and the `route_*` methods of `MemoryService
 | `every_write` | always (the runlog included) |
 | `none` | never |
 
-- **Always held:** `memory_delete` (archived notes only), whatever the option. The per-project setting **Review every agent write** ([P19.05](project-memory-tasks.md#p1905), `MemoryService(review_every_write=...)`) switches its project to `every_write`. Owner, system and import writes are never routed.
+- **Always held:** `memory_delete` (archived notes only), whatever the option. The per-project setting **Review every agent write** ([settings](#settings); read from `mia.memory.settings` before the write transaction, `MemoryService(review_every_write=...)` overrides it) switches its project to `every_write`. Owner, system and import writes are never routed.
 - **A held write runs the whole pipeline:** inside the write transaction the write itself runs in a savepoint (kinds and links, budgets, rate, screening, duplicates, sources, conflict), the savepoint is rolled back and the note as the write would leave it is stored in `memory_proposals` (`pending`). A refused write stores nothing; the note never changes. Agents never read a pending proposal; the index shows `pending review`.
 - **Sources:** an agent's create or update names at least one source that is not another note (`conversation`, `sql:<query_id>`, `repo:<owner/name>:<path>`, `<source> UI`); `[[slug]]`, `memory:`/`note:` references and the project's own slugs do not count (`memory_source`).
 - **The owner's writes (P18.16):** the panel's memory routes ([panel](../panel/panel.md#memory)) call the direct `MemoryService` methods as author `owner` with the panel session ID; they are never held, and the store sets `confirmed_revision` to the new revision, so a person's write is born confirmed (an agent's or the system's write leaves it where it was: `changed since confirmed`). `MemoryService.delete` is the owner's delete of an archived note, applied at once: the note is named in `memory_note_deletions` while its revisions, its `memory_fts` row and the note go in one transaction, and its pending held writes close as `rejected`.
+
+## Settings
+
+Code: `backend/mia/memory/settings.py` (P19.05). One JSON value per project under `memory.settings.<project id>` in `state.sqlite` `settings`; an absent key means the defaults; project deletion removes it with the project's memory (U-09).
+
+| Setting | Default | Who changes it | Effect |
+|---|---|---|---|
+| `enabled` | on | the owner (panel) or an agent with `configure` (`memory_settings_set`) | off: the memory tools answer `memory_disabled` for the project and `project_overview` has `memory.brief: null`; nothing is deleted, the panel's Memory tab keeps working |
+| `support_email` | none | the owner or an agent with `configure` | the one e-mail address screening lets through in this project's notes (stored lower case) |
+| `review_every_write` | off | the owner in the panel only (reason `approval`, ADR-0052) | every agent write to the project is held for review ([write routing](#write-routing)) |
+
+The panel shows them on the project Settings tab's Memory card with the limits table read-only and the rules page ([panel](../panel/panel.md#projects)); agents read them with `memory_settings_get` ([tools](../mcp/tools.md#memory-settings-tools-as-built-p1905)).
 
 ## Templates
 

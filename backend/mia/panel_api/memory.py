@@ -14,13 +14,17 @@ state-changing ones (``require_session``).
 - ``POST /api/projects/{id}/memory/notes/{slug}/archive`` | ``/restore`` | ``/revert``.
 - ``DELETE /api/projects/{id}/memory/notes/{slug}?base_revision=N``: delete an archived note; the owner's
   delete is applied at once, it is the approval (an agent's ``memory_delete`` only asks, ADR-0052).
+- ``GET|PATCH /api/projects/{id}/memory/settings`` (P19.05): memory on or off and the allow-listed support
+  e-mail, with the limits read-only (``memory_settings_get`` / ``memory_settings_set``); ``PUT
+  /api/projects/{id}/memory/settings/review``: **Review every agent write**, panel-only (``approval``,
+  ADR-0052). With memory off the memory tools answer ``memory_disabled``; the panel keeps working.
 
 A write is authored ``owner`` with the panel session ID as actor and is born confirmed (the store sets
 ``confirmed_revision``); it is never held for review. A refusal answers ``{"detail": {"code", "message"}}``
 with the pipeline's code (``memory_budget``, ``memory_screen``, ``memory_conflict``, ``memory_duplicate``,
 ...): 404 for ``memory_not_found``, 409 for a conflict, an existing slug or a wrong state, else 422. The
 panel gets the raw Markdown (its renderer sanitizes it); agents get it escaped from the memory tools. An
-unknown project is 404 (U-09). Confirm, review, settings, export and import routes come with P19.
+unknown project is 404 (U-09). Confirm, review, export and import routes come with P19.
 """
 
 import re
@@ -32,8 +36,10 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Res
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import Engine
 
-from mia.mcp.memory_tools import Kind, matching_line, revision_diff
-from mia.memory.budget import MAX_ACTIVE_BODY_BYTES, MAX_ACTIVE_NOTES, size
+from mia.mcp.memory_tools import RULES_URI, Kind, matching_line, revision_diff
+from mia.mcp.resources import load_memory_rules
+from mia.memory import settings as memory_settings
+from mia.memory.budget import MAX_ACTIVE_BODY_BYTES, MAX_ACTIVE_NOTES, plain_limit_rows, size
 from mia.memory.freshness import is_stale, superseded_by
 from mia.memory.index import entries, note_flags, render_brief
 from mia.memory.kinds import GENERATED_PAGES, backlinks
@@ -229,6 +235,39 @@ class MemoryRevert(_Body):
     revision: int = Field(ge=1)
     base_revision: int = Field(ge=1)
     reason: str | None = Field(default=None, max_length=500)
+
+
+class MemoryLimitRow(_Body):
+    limit: str
+    value: str
+
+
+class MemorySettingsView(_Body):
+    provenance: str
+    project_id: str
+    enabled: bool
+    """Memory on; off: the memory tools answer ``memory_disabled`` and the brief leaves project_overview."""
+    support_email: str | None
+    """The one support address notes may hold (lower case)."""
+    review_every_write: bool
+    """Every agent write waits for the owner's review (panel-only)."""
+    limits: list[MemoryLimitRow]
+    """The limits MIA refuses writes at, read-only."""
+    rules: str
+    """The rules page agents read (its MCP resource URI)."""
+    rules_page: str
+    """That page's Markdown (packaged with MIA, the same for every project)."""
+
+
+class MemorySettingsPatch(_Body):
+    enabled: bool | None = None
+    """Absent: unchanged."""
+    support_email: str | None = Field(default=None, max_length=memory_settings.MAX_EMAIL_BYTES)
+    """Absent: unchanged; null or empty: cleared."""
+
+
+class MemoryReviewSetting(_Body):
+    review_every_write: bool
 
 
 # --- helpers ---------------------------------------------------------------------------------------------
@@ -651,3 +690,60 @@ async def delete_memory_note(
     _at_text, now = _at(request)
     _run(lambda: service.delete(project_id, slug, base_revision=base_revision, meta=meta, now=now))
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# --- settings (P19.05) -------------------------------------------------------------------------------------
+
+
+def _settings_view(
+    request: Request, project_id: str, shown: memory_settings.MemorySettings
+) -> MemorySettingsView:
+    at, _now = _at(request)
+    return MemorySettingsView(
+        provenance=f"provenance: memory settings of project {project_id}, read by MIA at {at} (state.sqlite)",
+        project_id=project_id,
+        enabled=shown.enabled,
+        support_email=shown.support_email,
+        review_every_write=shown.review_every_write,
+        limits=[MemoryLimitRow(limit=name, value=value) for name, value in plain_limit_rows()],
+        rules=RULES_URI,
+        rules_page=load_memory_rules(),
+    )
+
+
+@router.get(f"{_PREFIX}/settings", operation_id="getMemorySettings")
+async def get_memory_settings(project_id: ProjectId, request: Request) -> MemorySettingsView:
+    """Memory on or off, the allow-listed support e-mail, Review every agent write and the limits."""
+    engine, _name = _project(request, project_id)
+    return _settings_view(request, project_id, memory_settings.load(engine, project_id))
+
+
+@router.patch(f"{_PREFIX}/settings", operation_id="setMemorySettings")
+async def set_memory_settings(
+    project_id: ProjectId, body: MemorySettingsPatch, request: Request, _session: Session
+) -> MemorySettingsView:
+    """Turn memory on or off and set or clear the support e-mail; only the fields sent change."""
+    engine, _name = _project(request, project_id)
+    sent = body.model_fields_set
+    try:
+        shown = memory_settings.update(
+            engine,
+            project_id,
+            enabled=body.enabled if "enabled" in sent else None,
+            support_email=body.support_email if "support_email" in sent else memory_settings.UNSET,
+        )
+    except memory_settings.MemorySettingsError as exc:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, {"code": exc.code, "message": str(exc)}
+        ) from None
+    return _settings_view(request, project_id, shown)
+
+
+@router.put(f"{_PREFIX}/settings/review", operation_id="setMemoryReviewSetting")
+async def set_memory_review_setting(
+    project_id: ProjectId, body: MemoryReviewSetting, request: Request, _session: Session
+) -> MemorySettingsView:
+    """Review every agent write: on, each agent write to the project waits for the owner (panel-only)."""
+    engine, _name = _project(request, project_id)
+    shown = memory_settings.update(engine, project_id, review_every_write=body.review_every_write)
+    return _settings_view(request, project_id, shown)

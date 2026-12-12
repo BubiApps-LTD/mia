@@ -214,6 +214,8 @@ async def test_the_ten_read_tools_are_listed_with_schemas_and_read_only_hints(si
             "memory_search",
             "memory_history",
             *MEMORY_WRITE_TOOLS,  # P18.13
+            "memory_settings_get",  # P19.05
+            "memory_settings_set",
         ]
     )
     assert forbidden_tool_names(names) == []
@@ -264,6 +266,7 @@ async def test_the_ten_read_tools_are_listed_with_schemas_and_read_only_hints(si
             "lake_compact",  # P17.29
             "person_purge",  # P17.30
             *MEMORY_WRITE_TOOLS,  # P18.13
+            "memory_settings_set",  # P19.05
         )
         assert t.annotations.read_only_hint is (not writes_state), t.name
         # P17.09: disconnect and "Disable writes" delete saved keys; P17.12: project_delete
@@ -543,6 +546,7 @@ async def test_project_overview_carries_memory_brief(site: dict[str, str]) -> No
 
     empty = ok(await call(site, "habit", "project_overview", project=HABIT))["memory"]
     assert empty == {
+        "enabled": True,  # P19.05: memory on by default
         "brief": EMPTY_MEMORY,
         "notes": 0,
         "bytes_used": 0,

@@ -12,8 +12,8 @@ The owner's decision (KR9) is a full delete. One transaction removes:
   U-08), stream settings, part names, budget limits, schedule, gaps and job records (a running job finishes
   and then finds its connection gone);
 - its project memory (P18.15): the notes, their append-only revisions (the revision triggers let them go
-  only while the project is named in ``project_deletions``, revision 0036), the writes held for review and
-  the notes' rows in the ``memory_fts`` full-text index;
+  only while the project is named in ``project_deletions``, revision 0036), the writes held for review,
+  the notes' rows in the ``memory_fts`` full-text index and its memory settings (P19.05);
 - the project from every restricted MCP token and OAuth grant (P17.23); a restricted token or grant left
   without any project is revoked, so it never turns into a token of nothing that a later project could be
   added to by mistake.
@@ -52,6 +52,7 @@ from sqlalchemy import Engine, and_, case, delete, exists, func, insert, literal
 
 from mia.actions.guardrails import APPLIED, WINDOW
 from mia.lake.accounts import account_family
+from mia.memory.settings import delete_settings_in
 from mia.scheduler.model import JobStatus
 from mia.state.connections import write_credential_record_id
 from mia.state.projects import ProjectConflictError, ProjectNotFoundError
@@ -173,6 +174,7 @@ def _delete_memory(conn: SAConnection, project_id: str) -> None:
     conn.execute(delete(memory_revisions).where(memory_revisions.c.project_id == project_id))
     conn.execute(delete(memory_proposals).where(memory_proposals.c.project_id == project_id))
     conn.execute(delete(memory_notes).where(memory_notes.c.project_id == project_id))
+    delete_settings_in(conn, project_id)  # its memory settings (P19.05)
 
 
 NamedAccounts = Callable[[str], Iterable[tuple[str, str]]]

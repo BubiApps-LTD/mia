@@ -10,6 +10,7 @@ links, one level; ``portfolio``, a token without ``read`` and another project's 
 answer of 12,000 B fits one page and one of 12,001 B pages (ADR-0054).
 """
 
+import contextlib
 import json
 import threading
 from collections.abc import Iterator
@@ -308,3 +309,65 @@ def test_a_brief_over_the_answer_limit_once_escaped_is_cut_and_the_index_still_a
     narrowed = service.index(ALL, PAGED, kind="overview")  # narrowed by kind: the brief is still on page one
     assert [n.slug for n in narrowed.notes] == ["overview"]
     assert size(text_form(narrowed)) <= MAX_ANSWER_BYTES
+
+
+# --- P19.05: memory_settings_get and memory_settings_set ------------------------------------------------
+
+CONFIGURE = Caller("tok-configure", ("read", "configure"), (PUZZLE,))
+
+
+async def test_settings_set_cannot_change_review(site: TestClient) -> None:
+    from mia.memory.settings import load, update
+
+    engine: Engine = site.app.state.state_engine  # type: ignore[attr-defined]
+    server = site.app.state.mcp_server  # type: ignore[attr-defined]
+    listed = {t.name: t for t in await server.list_tools()}
+    assert TOOL_SCOPES["memory_settings_get"] == "read"
+    assert TOOL_SCOPES["memory_settings_set"] == "configure"
+    assert listed["memory_settings_get"].annotations.read_only_hint is True
+    assert listed["memory_settings_set"].annotations.read_only_hint is False
+    properties = listed["memory_settings_set"].input_schema["properties"]
+    assert set(properties) == {"project", "enabled", "support_email"}  # never the review switch
+    assert "review" not in json.dumps(properties)
+
+    shown = await _data(site, PUZZLE_ONLY, "memory_settings_get", {"project": PUZZLE})
+    assert (shown["enabled"], shown["support_email"], shown["review_every_write"]) == (True, None, False)
+    assert shown["rules"] == "mia://memory/rules"
+    assert any(row["limit"] == "line in a body" and row["value"] == "≤ 500 B" for row in shown["limits"])
+
+    # the owner turned review on in the panel; an agent cannot turn it off (or on)
+    update(engine, PUZZLE, review_every_write=True)
+    changed = await _data(
+        site,
+        CONFIGURE,
+        "memory_settings_set",
+        {"project": PUZZLE, "enabled": False, "support_email": "Help@PuzzlePals.example"},
+    )
+    assert (changed["enabled"], changed["support_email"]) == (False, "help@puzzlepals.example")
+    assert changed["review_every_write"] is True
+    for value in (False, True):  # an extra argument never reaches the store
+        update(engine, PUZZLE, review_every_write=not value)
+        with contextlib.suppress(ToolError):
+            await _call(
+                site, CONFIGURE, "memory_settings_set", {"project": PUZZLE, "review_every_write": value}
+            )
+        assert load(engine, PUZZLE).review_every_write is (not value)
+    update(engine, PUZZLE, review_every_write=False)
+
+    # settings stay readable while memory is off; the read tools answer memory_disabled
+    assert (await _data(site, PUZZLE_ONLY, "memory_settings_get", {"project": PUZZLE}))["enabled"] is False
+    assert "memory_disabled" in (await _refusal(site, PUZZLE_ONLY, "memory_index", {"project": PUZZLE}))
+    on = await _data(site, CONFIGURE, "memory_settings_set", {"project": PUZZLE, "enabled": True})
+    assert on["enabled"] is True
+
+    # scope, project and portfolio checks (U-09)
+    no_configure = await _refusal(
+        site, PUZZLE_ONLY, "memory_settings_set", {"project": PUZZLE, "enabled": False}
+    )
+    assert "no configure scope" in no_configure
+    assert "no read scope" in await _refusal(site, NO_READ, "memory_settings_get", {"project": PUZZLE})
+    assert "unknown project" in await _refusal(site, CONFIGURE, "memory_settings_set", {"project": HABIT})
+    assert "not 'portfolio'" in await _refusal(site, ALL, "memory_settings_get", {"project": "portfolio"})
+    bad = await _refusal(site, CONFIGURE, "memory_settings_set", {"project": PUZZLE, "support_email": "x@y"})
+    assert "memory_settings: support_email" in bad
+    assert load(engine, PUZZLE).enabled is True

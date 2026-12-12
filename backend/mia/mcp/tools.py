@@ -92,6 +92,8 @@ TOOLS: tuple[str, ...] = (
     "memory_read",
     "memory_search",
     "memory_history",
+    "memory_settings_get",
+    "memory_settings_set",
     "memory_write",
     "memory_edit",
     "memory_log",
@@ -130,7 +132,8 @@ page tools ``tokens_list``, ``token_revoke`` and ``mcp_bundle_get`` (P17.20,
 the memory read tools ``memory_index``, ``memory_read``, ``memory_search`` and ``memory_history`` (P18.11,
 ``mia.mcp.memory_tools.MEMORY_READ_TOOLS``) and the memory write tools ``memory_write``, ``memory_edit``,
 ``memory_log``, ``memory_archive``, ``memory_restore``, ``memory_revert`` and ``memory_delete`` (P18.13,
-``mia.mcp.memory_write_tools.MEMORY_WRITE_TOOLS``)."""
+``mia.mcp.memory_write_tools.MEMORY_WRITE_TOOLS``) and the memory settings tools ``memory_settings_get`` and
+``memory_settings_set`` (P19.05, ``mia.mcp.memory_tools.MEMORY_SETTINGS_TOOLS``)."""
 
 TOOL_SCOPES: dict[str, str] = {
     **dict.fromkeys(TOOLS, "read"),
@@ -148,6 +151,7 @@ TOOL_SCOPES: dict[str, str] = {
     "connection_writes_disable": "configure",
     "project_create": "configure",
     "project_update": "configure",
+    "memory_settings_set": "configure",
     "project_delete": "admin",
     "app_add": "configure",
     "app_update": "configure",

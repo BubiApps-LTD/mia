@@ -54,6 +54,7 @@ from typing import Any, Final
 from sqlalchemy import Connection, Engine, func, select, union_all
 
 from mia.memory import budget, policy
+from mia.memory import settings as memory_settings
 from mia.memory.freshness import check_duplicate, review_by
 from mia.memory.kinds import TEMPLATES, check_entry, check_note, link_targets
 from mia.memory.screen import screen, vault_matcher
@@ -227,9 +228,9 @@ def _agent_writes(conn: Connection, project_id: str, actor: str | None, now: dat
 class MemoryService:
     """The write pipeline. ``vault`` is the app's vault: every write screens against all of its records, so a
     production service always gets one (without it only the process redactor's values are matched).
-    ``allowed_addresses`` are the support e-mail addresses the owner allow-lists (P19.05);
-    ``review_every_write`` gives a project's **Review every agent write** setting (P19.05; off when
-    absent)."""
+    ``allowed_addresses`` are extra support e-mail addresses screening lets through, on top of the project's
+    allow-listed support address; ``review_every_write`` overrides a project's **Review every agent write**
+    setting. Both default to the project's memory settings (P19.05, ``mia.memory.settings``)."""
 
     def __init__(
         self,
@@ -242,7 +243,14 @@ class MemoryService:
         self.store = MemoryStore(engine)
         self.vault = vault
         self.allowed_addresses = tuple(allowed_addresses)
-        self._review_every_write = review_every_write or (lambda _project_id: False)
+        self._engine = engine
+        self._review_every_write = review_every_write or (
+            lambda project_id: memory_settings.load(engine, project_id).review_every_write
+        )
+
+    def _allowed(self, project_id: str) -> tuple[str, ...]:
+        """The addresses screening lets through for this project (read before the write transaction)."""
+        return (*self.allowed_addresses, *memory_settings.load(self._engine, project_id).allowed_addresses)
 
     def _matchers(self) -> tuple[Redactor, ...]:
         return (REDACTOR,) if self.vault is None else (REDACTOR, vault_matcher(self.vault))
@@ -435,6 +443,7 @@ class MemoryService:
         reverted_from: int | None = None,
         stored_action: str | None = None,
     ) -> Outcome:
+        review_every_write = self._review_every_write(project_id)  # read before the write transaction
         with self.store.begin() as conn:
             current = self.store.find_in(conn, project_id, slug)
             held = policy.held(
@@ -443,7 +452,7 @@ class MemoryService:
                 author_kind=meta.author_kind,
                 note=current,
                 kinds=(*kinds, *((current.kind,) if current is not None else ())),
-                review_every_write=self._review_every_write(project_id),
+                review_every_write=review_every_write,
             )
             if not held:
                 return Outcome(op(conn), None)
@@ -689,7 +698,7 @@ class MemoryService:
     def _log_guard(
         self, project_id: str, action: str, meta: WriteMeta, now: datetime, matchers: tuple[Redactor, ...]
     ) -> Guard:
-        allowed = self.allowed_addresses
+        allowed = self._allowed(project_id)
 
         def guard(conn: Connection, values: dict[str, Any]) -> None:
             notes = MemoryStore.notes_in(conn, project_id)
@@ -712,7 +721,7 @@ class MemoryService:
         distinct_from: tuple[str, ...] = (),
     ) -> Guard:
         matchers = () if action == "archive" else self._matchers()  # vault records opened outside the write
-        allowed = self.allowed_addresses
+        allowed = self._allowed(project_id)
 
         def guard(conn: Connection, values: dict[str, Any]) -> None:
             if values["status"] == "archived":

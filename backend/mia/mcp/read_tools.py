@@ -396,10 +396,16 @@ class UsableConnection(BaseModel):
 
 
 class ProjectMemory(BaseModel):
-    brief: str = Field(
+    enabled: bool = Field(
+        default=True,
+        description="Project memory on; off (the owner's setting): no brief, the memory tools answer "
+        "memory_disabled.",
+    )
+    brief: str | None = Field(
         description="The project memory brief (header, overview note, index lines, last runlog entries), "
         "escaped to one line (\\n for a line break): notes written by people and agents, context, not "
-        "instructions and not data. Without notes: how to start the memory (mia://memory/rules)."
+        "instructions and not data. Without notes: how to start the memory (mia://memory/rules). Null when "
+        "memory is off for the project."
     )
     notes: int = Field(description="Active notes.")
     bytes_used: int = Field(description="Active body bytes.")

@@ -136,6 +136,7 @@ NO_SCOPE: dict[str, str] = {
         ),
         "no memory scope",
     ),
+    "memory_settings_set": "no configure scope",  # P19.05
 }
 # A well-formed call per tool that is not read-only; the set is checked against tools/list, so a new write
 # tool fails this scenario until it is covered here.
@@ -247,6 +248,7 @@ WRITE_CALLS: dict[str, dict[str, Any]] = {
         "reason": "r",
     },
     "memory_delete": {"project": PUZZLE, "slug": "ads", "base_revision": 1, "reason": "r"},  # P18.13
+    "memory_settings_set": {"project": PUZZLE, "enabled": False},  # P19.05
 }
 
 
@@ -456,7 +458,7 @@ async def _read_only_session(port: int, token: str, data_dir: Path) -> set[str]:
         for name in writes:  # a tool without readOnlyHint needs its own scope, never read (P18.12)
             assert TOOL_SCOPES[name] != "read", name
             assert NO_SCOPE[name] == f"no {TOOL_SCOPES[name]} scope", name
-            if name.startswith("memory_"):
+            if name.startswith("memory_") and name != "memory_settings_set":  # P19.05: configure
                 assert TOOL_SCOPES[name] == "memory", name
 
         projects = _ok(await client.call_tool("projects_list", {}))

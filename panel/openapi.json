@@ -4008,6 +4008,25 @@
         "title": "MemoryIndexNote",
         "type": "object"
       },
+      "MemoryLimitRow": {
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "title": "Limit",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "limit",
+          "value"
+        ],
+        "title": "MemoryLimitRow",
+        "type": "object"
+      },
       "MemoryNoteEdit": {
         "additionalProperties": false,
         "properties": {
@@ -4443,6 +4462,20 @@
         "title": "MemoryRevert",
         "type": "object"
       },
+      "MemoryReviewSetting": {
+        "additionalProperties": false,
+        "properties": {
+          "review_every_write": {
+            "title": "Review Every Write",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "review_every_write"
+        ],
+        "title": "MemoryReviewSetting",
+        "type": "object"
+      },
       "MemoryRevisionView": {
         "additionalProperties": false,
         "properties": {
@@ -4655,6 +4688,95 @@
           "line"
         ],
         "title": "MemorySearchHit",
+        "type": "object"
+      },
+      "MemorySettingsPatch": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enabled"
+          },
+          "support_email": {
+            "anyOf": [
+              {
+                "maxLength": 254,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Support Email"
+          }
+        },
+        "title": "MemorySettingsPatch",
+        "type": "object"
+      },
+      "MemorySettingsView": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "limits": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryLimitRow"
+            },
+            "title": "Limits",
+            "type": "array"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "provenance": {
+            "title": "Provenance",
+            "type": "string"
+          },
+          "review_every_write": {
+            "title": "Review Every Write",
+            "type": "boolean"
+          },
+          "rules": {
+            "title": "Rules",
+            "type": "string"
+          },
+          "rules_page": {
+            "title": "Rules Page",
+            "type": "string"
+          },
+          "support_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Support Email"
+          }
+        },
+        "required": [
+          "provenance",
+          "project_id",
+          "enabled",
+          "support_email",
+          "review_every_write",
+          "limits",
+          "rules",
+          "rules_page"
+        ],
+        "title": "MemorySettingsView",
         "type": "object"
       },
       "MemoryStatusChange": {
@@ -11886,6 +12008,162 @@
           }
         },
         "summary": "Search Project Memory",
+        "tags": [
+          "panel",
+          "memory"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/memory/settings": {
+      "get": {
+        "description": "Memory on or off, the allow-listed support e-mail, Review every agent write and the limits.",
+        "operationId": "getMemorySettings",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemorySettingsView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Memory Settings",
+        "tags": [
+          "panel",
+          "memory"
+        ]
+      },
+      "patch": {
+        "description": "Turn memory on or off and set or clear the support e-mail; only the fields sent change.",
+        "operationId": "setMemorySettings",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemorySettingsPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemorySettingsView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Memory Settings",
+        "tags": [
+          "panel",
+          "memory"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/memory/settings/review": {
+      "put": {
+        "description": "Review every agent write: on, each agent write to the project waits for the owner (panel-only).",
+        "operationId": "setMemoryReviewSetting",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryReviewSetting"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemorySettingsView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Memory Review Setting",
         "tags": [
           "panel",
           "memory"

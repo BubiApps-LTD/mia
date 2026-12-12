@@ -35,10 +35,11 @@ from pydantic import BaseModel, Field
 from sqlalchemy import Engine, select
 
 from mia.mcp.human_tools import LOOPBACK_ORIGIN
-from mia.mcp.memory_tools import CONTEXT, Kind
+from mia.mcp.memory_tools import CONTEXT, DISABLED, Kind, MemoryDisabledError
 from mia.mcp.read_tools import UntrustedFields
 from mia.mcp.reader import PORTFOLIO, Caller, ReadError
 from mia.mcp.untrusted import escape
+from mia.memory import settings as memory_settings
 from mia.memory.service import MemoryService, Outcome
 from mia.memory.store import (
     MAX_CLIENT_NAME_BYTES,
@@ -159,6 +160,8 @@ class MemoryWriteToolService:
         found = ProjectStore(engine).snapshot().project(project) if caller.may_read(project) else None
         if found is None:
             raise ReadError("unknown project; use project_resolve or projects_list")  # never "not yours"
+        if not memory_settings.load(engine, project).enabled:  # P19.05: memory off for the project
+            raise MemoryDisabledError(DISABLED)
         return engine, MemoryService(engine, vault=self._vault())
 
     def _meta(

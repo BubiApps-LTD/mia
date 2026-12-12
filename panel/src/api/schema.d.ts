@@ -1605,6 +1605,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{project_id}/memory/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Memory Settings
+         * @description Memory on or off, the allow-listed support e-mail, Review every agent write and the limits.
+         */
+        get: operations["getMemorySettings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Set Memory Settings
+         * @description Turn memory on or off and set or clear the support e-mail; only the fields sent change.
+         */
+        patch: operations["setMemorySettings"];
+        trace?: never;
+    };
+    "/api/projects/{project_id}/memory/settings/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Memory Review Setting
+         * @description Review every agent write: on, each agent write to the project waits for the owner (panel-only).
+         */
+        put: operations["setMemoryReviewSetting"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/repos": {
         parameters: {
             query?: never;
@@ -3317,6 +3361,13 @@ export interface components {
             /** Updated */
             updated: string;
         };
+        /** MemoryLimitRow */
+        MemoryLimitRow: {
+            /** Limit */
+            limit: string;
+            /** Value */
+            value: string;
+        };
         /** MemoryNoteEdit */
         MemoryNoteEdit: {
             /** Base Revision */
@@ -3439,6 +3490,11 @@ export interface components {
             /** Revision */
             revision: number;
         };
+        /** MemoryReviewSetting */
+        MemoryReviewSetting: {
+            /** Review Every Write */
+            review_every_write: boolean;
+        };
         /** MemoryRevisionView */
         MemoryRevisionView: {
             /** Action */
@@ -3507,6 +3563,32 @@ export interface components {
             title: string;
             /** Updated */
             updated: string;
+        };
+        /** MemorySettingsPatch */
+        MemorySettingsPatch: {
+            /** Enabled */
+            enabled?: boolean | null;
+            /** Support Email */
+            support_email?: string | null;
+        };
+        /** MemorySettingsView */
+        MemorySettingsView: {
+            /** Enabled */
+            enabled: boolean;
+            /** Limits */
+            limits: components["schemas"]["MemoryLimitRow"][];
+            /** Project Id */
+            project_id: string;
+            /** Provenance */
+            provenance: string;
+            /** Review Every Write */
+            review_every_write: boolean;
+            /** Rules */
+            rules: string;
+            /** Rules Page */
+            rules_page: string;
+            /** Support Email */
+            support_email: string | null;
         };
         /** MemoryStatusChange */
         MemoryStatusChange: {
@@ -7221,6 +7303,107 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MemorySearch"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getMemorySettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemorySettingsView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    setMemorySettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemorySettingsPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemorySettingsView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    setMemoryReviewSetting: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemoryReviewSetting"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemorySettingsView"];
                 };
             };
             /** @description Validation Error */

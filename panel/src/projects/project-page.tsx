@@ -45,6 +45,7 @@ import {
   shownAliases,
   waitingSyncs,
 } from "@/projects/overview-state";
+import { MemorySettingsCard } from "@/projects/memory/memory-settings";
 import { MemoryTab } from "@/projects/memory/memory-tab";
 import { ReposEditor } from "@/projects/repos-editor";
 import { useProjectUpdate } from "@/projects/shared";
@@ -292,12 +293,17 @@ export function ProjectMemoryTab({
   );
 }
 
-/** Settings tab: the project's name, aliases and description (ux-audit N-09) and "Delete project". */
+/** Settings tab: the project's name, aliases and description (ux-audit N-09), its Memory settings (P19.05)
+ * and "Delete project". */
 export function ProjectSettingsTab() {
   const detail = useProjectDetail();
   return (
     <div className="space-y-8">
       <ProjectDetailsForm detail={detail} key={detail.project.project_id} />
+      <MemorySettingsCard
+        projectId={detail.project.project_id}
+        key={`memory-${detail.project.project_id}`}
+      />
       <DeleteProject detail={detail} key={`delete-${detail.project.project_id}`} />
     </div>
   );
