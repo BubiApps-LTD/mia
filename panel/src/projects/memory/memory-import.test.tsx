@@ -75,6 +75,8 @@ class FakeImport {
   };
   imports: { dryRun: string | null; type: string | null; csrf: string | null; size: number }[] = [];
   overviewReads = 0;
+  /** When set, the next import answer waits for it. */
+  hold: Promise<void> | null = null;
 
   client() {
     return createApiClient({
@@ -111,6 +113,9 @@ class FakeImport {
     if (path === "/api/projects/p-1/memory/import" && request.method === "POST") {
       const body = await request.arrayBuffer();
       const dryRun = url.searchParams.get("dry_run");
+      const hold = this.hold;
+      this.hold = null;
+      if (hold !== null) await hold;
       this.imports.push({
         dryRun,
         type: request.headers.get("Content-Type"),
@@ -195,6 +200,49 @@ describe("Memory tab: import", () => {
     expect(within(region).queryByRole("button", { name: "Apply" })).not.toBeInTheDocument();
     await waitFor(() => {
       expect(fake.overviewReads).toBeGreaterThan(reads); // the index reloads with the imported notes
+    });
+  });
+
+  it("never applies a zip other than the one it checked", async () => {
+    // P19 review r1 (P19-R0-4): picking zip B while A's check ran enabled Apply for B on A's report
+    const fake = new FakeImport();
+    let release = () => {};
+    fake.hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    renderAt(fake, "/projects/p-1/memory");
+    fireEvent.click(await screen.findByRole("button", { name: "Import Markdown" }));
+    const region = await screen.findByRole("region", { name: "Import Markdown" });
+    const picker = within(region).getByLabelText("Zip file");
+    const a = new File([new Uint8Array(7)], "a.zip", { type: "application/zip" });
+    const b = new File([new Uint8Array(9)], "b.zip", { type: "application/zip" });
+    fireEvent.change(picker, { target: { files: [a] } });
+    fireEvent.click(within(region).getByRole("button", { name: "Check" }));
+    await waitFor(() => {
+      expect(picker).toBeDisabled();
+    });
+    fireEvent.change(picker, { target: { files: [b] } });
+    release();
+    await waitFor(() => {
+      expect(picker).toBeEnabled();
+    });
+    expect(fake.imports.map((i) => i.size)).toEqual([7]);
+    const apply = within(region).queryByRole("button", { name: "Apply" });
+    if (apply !== null) {
+      expect(apply).toBeDisabled();
+      fireEvent.click(apply);
+    }
+    expect(fake.imports.map((i) => i.dryRun)).toEqual(["true"]);
+
+    // checking B and applying sends B
+    fireEvent.click(within(region).getByRole("button", { name: "Check" }));
+    fireEvent.click(await within(region).findByRole("button", { name: "Apply" }));
+    await waitFor(() => {
+      expect(fake.imports.map((i) => [i.dryRun, i.size])).toEqual([
+        ["true", 7],
+        ["true", 9],
+        ["false", 9],
+      ]);
     });
   });
 

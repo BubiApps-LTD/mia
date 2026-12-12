@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { useQueryClient } from "@tanstack/react-query";
-import { type SyntheticEvent, useId, useState } from "react";
+import { type SyntheticEvent, useId, useRef, useState } from "react";
 
 import type { MemoryImportReport, MemoryImportRow } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
@@ -55,12 +55,14 @@ export function MemoryImport({ projectId, onClose }: { projectId: string; onClos
   const client = useApi();
   const queryClient = useQueryClient();
   const [file, setFile] = useState<File | null>(null);
+  // The zip the shown report is about: Apply sends exactly that zip, never one picked meanwhile
+  const [checked, setChecked] = useState<File | null>(null);
+  const selected = useRef<File | null>(null);
   const [report, setReport] = useState<MemoryImportReport | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  async function send(dryRun: boolean): Promise<MemoryImportReport | null> {
-    if (file === null) return null;
+  async function send(file: File, dryRun: boolean): Promise<MemoryImportReport | null> {
     if (file.size > MAX_BYTES) {
       setError("The zip is larger than 2 MB: import the vault in parts.");
       return null;
@@ -81,16 +83,31 @@ export function MemoryImport({ projectId, onClose }: { projectId: string; onClos
     return data;
   }
 
+  function pick(next: File | null) {
+    selected.current = next;
+    setFile(next);
+    setChecked(null);
+    setReport(null);
+  }
+
   async function check(event: SyntheticEvent) {
     event.preventDefault();
-    setReport(await send(true));
+    if (file === null) return;
+    const target = file;
+    const result = await send(target, true);
+    if (selected.current !== target) return; // another zip was picked meanwhile: this report is not about it
+    setReport(result);
+    setChecked(result === null ? null : target);
   }
 
   async function apply() {
-    const done = await send(false);
+    if (checked === null || checked !== selected.current) return;
+    const done = await send(checked, false);
     if (done === null) return;
     setReport(done);
+    selected.current = null;
     setFile(null);
+    setChecked(null);
     void queryClient.invalidateQueries({ queryKey: memoryQueryKey(projectId) });
   }
 
@@ -121,9 +138,9 @@ export function MemoryImport({ projectId, onClose }: { projectId: string; onClos
               id={fieldId}
               type="file"
               accept=".zip,application/zip"
+              disabled={busy}
               onChange={(e) => {
-                setFile(e.target.files?.[0] ?? null);
-                setReport(null);
+                pick(e.target.files?.[0] ?? null);
               }}
             />
           )}
@@ -136,7 +153,9 @@ export function MemoryImport({ projectId, onClose }: { projectId: string; onClos
       {report === null ? null : (
         <ImportReport
           report={report}
-          canApply={report.dry_run && report.accepted > 0 && file !== null && !busy}
+          canApply={
+            report.dry_run && report.accepted > 0 && checked !== null && checked === file && !busy
+          }
           onApply={() => void apply()}
         />
       )}
