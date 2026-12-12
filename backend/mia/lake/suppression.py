@@ -352,11 +352,21 @@ def frozen_list(data_dir: Path) -> Iterator[frozenset[str]]:
 
     Without an ``erasure/`` folder there is no list and nothing to freeze: the block yields the empty list
     and creates no folder. The list can only appear through an erasure (which waits for admitted pulls,
-    ``erasure_lock``) or through a pull linking an id already on it, so it cannot appear inside the block."""
+    ``erasure_lock``) or through a pull linking an id already on it, so it cannot appear inside the block.
+
+    On an event loop thread it never waits (P17.40): a backup holds the lock around its writer barrier, which
+    can wait for a long commit, so the block takes the lock without blocking or raises ``PullLockBusyError``
+    (transient: the pull discards what it staged and the scheduler retries it). Off the loop it waits."""
     if not (data_dir / ERASURE_DIR).is_dir():
         yield frozenset()
         return
-    fd = _lock_wait(data_dir / ERASURE_DIR, fcntl.LOCK_EX)
+    if _on_event_loop():
+        maybe = _lock_now(data_dir / ERASURE_DIR, fcntl.LOCK_EX)
+        if maybe is None:
+            raise PullLockBusyError("the erasure list is locked (a backup or a list change); retry later")
+        fd = maybe
+    else:
+        fd = _lock_wait(data_dir / ERASURE_DIR, fcntl.LOCK_EX)
     try:
         yield load_suppression(data_dir)
     finally:
