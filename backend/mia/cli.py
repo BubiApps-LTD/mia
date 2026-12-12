@@ -10,8 +10,9 @@ connector from the real API with the maintainer's credential, stores nothing and
 ``connector-health`` report (JSON and Markdown) with the ``docs/deprecations.yaml`` dates
 (``mia.connectors.livecheck``). ``dev site-reference`` (P12.05) writes the generated pages of the getmia.dev
 site (data dictionary, MCP tool reference, source guides, client snippets; ``mia.sitegen``); ``--check``
-only compares and exits 1 on drift. ``dev instructions`` (P16.17) prints the MCP server instructions rendered
-from ``mia/mcp/instructions.md.j2``; ``--write`` refreshes the committed ``instructions.md`` snapshot and
+only compares and exits 1 on drift; both exit 1 when the MCP tool reference misses a registered tool
+(P16.24). ``dev instructions`` (P16.17) prints the MCP server instructions rendered from
+``mia/mcp/instructions.md.j2``; ``--write`` refreshes the committed ``instructions.md`` snapshot and
 ``--check`` exits 1 when it is out of date. ``demo`` (P1.13) writes the synthetic demo world into the lake
 and the project model, plus the seeded known-truths file. ``reset-password`` (P12.16, R-22) sets a new panel
 admin password from inside the container (``docker exec -it mia mia reset-password``): it prompts twice
@@ -812,16 +813,21 @@ def _dev_mcp_docs(args: argparse.Namespace) -> int:
 def _dev_site_reference(args: argparse.Namespace, connectors: Sequence[ConnectorFactory]) -> int:
     root = Path(args.out) if args.out else sitegen.SITE_DOCS
     pages = sitegen.generate(connectors=connectors)
+    unlisted = sitegen.tool_problems(pages)  # P16.24: compare with the live tool registry too
+    for problem in unlisted:
+        print(f"site-reference: {problem}", file=sys.stderr)
+    if unlisted:
+        print("site-reference: pass the tool's service to build_server in sitegen._lists", file=sys.stderr)
     if args.check:
         problems = sitegen.diff(pages, root)
         for problem in problems:
             print(f"site-reference: {problem}", file=sys.stderr)
         if problems:
             print("site-reference: run `uv run mia dev site-reference` in backend/", file=sys.stderr)
-        return 1 if problems else 0
+        return 1 if problems or unlisted else 0
     changed = sitegen.write(pages, root)
     print(f"site-reference: {len(pages)} pages, {len(changed)} changed in {root}")
-    return 0
+    return 1 if unlisted else 0
 
 
 def main(

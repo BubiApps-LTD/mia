@@ -27,7 +27,7 @@ NOT_STARTED · IN_PROGRESS (at least one task done) · BLOCKED (only manual task
 | P13 | DONE | Panel UX round | — (P13.01–P13.35 done; G-JUDGE waived by the owner, M25 done; phase recorded) |
 | P14 | DONE | Real-data chat readiness | — (P14.01–P14.29 done, phase recorded; P14.30 moved to P15.11) |
 | P15 | IN_PROGRESS | Chat readiness leftovers | — (P15.27–P15.29 open from review; P15.01–P15.26 done) |
-| P16 | IN_PROGRESS | MCP parity infrastructure and agent-first setup | — (P16.04–P16.09, P16.11–P16.13, P16.16–P16.22 done, P16.23–P16.24 open from phase review; P16.10 waits for P16.02, P16.14 for P16.03; P16.01 ⏸M31, P16.02 ⏸M32, P16.03 ⏸M33 wait for owner decisions) |
+| P16 | IN_PROGRESS | MCP parity infrastructure and agent-first setup | — (P16.04–P16.09, P16.11–P16.13, P16.16–P16.24 done (P16.23–P16.24 from phase review); P16.10 waits for P16.02, P16.14 for P16.03; P16.01 ⏸M31, P16.02 ⏸M32, P16.03 ⏸M33 wait for owner decisions) |
 | P17 | IN_PROGRESS | MCP tools for every panel screen | P17.34–P17.41 (known issues from review r3); P17.21 waits on P16.14 (⏸M33), P17.27 ⏸M31, P17.32 and P17.33 wait on P17.21 (P17.01–P17.20, P17.22–P17.26, P17.28–P17.31 done; review r0–r3 recorded) |
 | P18 | IN_PROGRESS | Project memory: store, budgets and agent access | P18.17 (P18.03–P18.06, P18.08–P18.16 done, phase review PASS; P18.17, P18.18 review follow-ups open; P18.01 ⏸M40, P18.02 ⏸M41 owner decisions; P18.07 waits on P18.02) |
 | P19 | IN_PROGRESS | Project memory: panel, curation and portability | P19.09–P19.14 (P19.01–P19.03, P19.05–P19.07 done, phase recorded; P19.04 waits on P18.01 ⏸M40; P19.08 needs P19.04) |
@@ -309,7 +309,7 @@ infra/scripts/gate verify:smoke
 - [x] ⛓P15.02,P16.04,P16.20 **P16.21 — Scenario: an agent recovers an auth_error connection without the panel.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1621).
 - [x] ⛓P16.08,P16.09 **P16.22 — Irreversible CLI jobs are confirmed on a single-use MIA page (`need_human_confirm`).** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1622). Kritik yol.
 - [x] ⛓P16.08,P16.22 **P16.23 — `HumanLinkStore.sweep` runs on a schedule.** `backend/mia/state/human_links.py:221` `sweep()` (expired links and their sealed `human_link.<hash>` vault records, U-08/S-01) has no caller and no scheduler job, so an unopened confirm link leaves its sealed payload in the vault and `human_links` rows grow without bound; add the in-process job and a test that an expired link and its vault record are gone. Kaynak: P16 faz review.
-- [ ] ⛓P16.13 **P16.24 — The generated site MCP tool reference lists `setup_status` and `setup_step`.** `backend/mia/sitegen.py:240` `_lists` passes `connections=unused` but not `setup=`, so `site/src/content/docs/reference/mcp-tools.md` omits the two live setup tools (R-MCP) while `site:check` stays green; pass `setup=` like `docgen._list` and make `site:check` compare against the live tool list. Kaynak: P16 faz review.
+- [x] ⛓P16.13 **P16.24 — The generated site MCP tool reference lists `setup_status` and `setup_step`.** `backend/mia/sitegen.py:240` `_lists` passes `connections=unused` but not `setup=`, so `site/src/content/docs/reference/mcp-tools.md` omits the two live setup tools (R-MCP) while `site:check` stays green; pass `setup=` like `docgen._list` and make `site:check` compare against the live tool list. Kaynak: P16 faz review.
 
 ### Kabul kriterleri
 - No secret passes through the LLM (U-08/S-01) and no agent approves its own proposal (U-02): proven by `secrets:test`, `writes:guard` and the scenario harness.
