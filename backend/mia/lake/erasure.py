@@ -40,11 +40,13 @@
 7. **Owed by a pull (P17 review r2).** A pull that links an id to an erased person puts it on the list and
    owes the erasure of the rows the lake already held of it (``mia.lake.suppression.owe_erasure``).
    ``erase_pending_in_service`` runs it in the service's publisher thread: the same steps as 6, seeded with
-   those ids, also following the source-reported links of every lake file of a linked stream
-   (``lake_links``), with the setting ``identity link reported after an erasure``. The owed hashes go on the
-   list with the ids, and every step runs even when no seed is left in the lake (a run killed after its lake
-   step is finished after a restart; an owed hash no seed resolves is scrubbed as a whole id by its hash,
-   ``scrub_text`` ``whole``, P17.35); the hashes leave ``pending.json`` only after all steps.
+   those ids (an id this process no longer knows is found by its hash in the lake under ``erasure_lock``, so
+   no pull commits a row of it after that scan, P17.36), also following the source-reported links of every
+   lake file of a linked stream (``lake_links``), with the setting ``identity link reported after an
+   erasure``. The owed hashes go on the list with the ids, and every step runs even when no seed is left in
+   the lake (a run killed after its lake step is finished after a restart; an owed hash no seed resolves is
+   scrubbed as a whole id by its hash, ``scrub_text`` ``whole``, P17.35); the hashes leave ``pending.json``
+   only after all steps.
 
 The same key in two sources is treated as the same person: the purge errs on erasing more. A request that
 finds nothing is still logged. ``make_store`` binds the ``erasure:test`` gate to this module.
@@ -594,9 +596,12 @@ def _erase(
     new_id: Callable[[], str],
     follow_lake: bool = False,
     owed: Collection[str] = (),
+    recover: Collection[str] = (),
 ) -> PurgeReport:
     """The erasure steps of the module docstring. ``owed``: hashes put on the list with the ids (an owed
-    erasure's, which a kill may have left owed but not yet suppressed, P17 review r2). Every step after the
+    erasure's, which a kill may have left owed but not yet suppressed, P17 review r2). ``recover``: hashes
+    whose ids are found again in the lake (``recover_ids``) and added to ``seeds`` under ``erasure_lock``, so
+    a pull cannot commit a row of one between the scan and the list (P17.36). Every step after the
     list is safe to run again: a run with no id still rebuilds, republishes without the older generations
     and scrubs every word whose hash is suppressed, which finishes one that stopped after its lake step."""
     from mia.datadir import WAREHOUSE_FILE
@@ -606,6 +611,8 @@ def _erase(
     # running pull's rows (an alias it is the first to report) and every later pull drops the ids
     with erasure_lock(data_dir):
         _rebuild(data_dir, engine)  # fresh identity links; refuses while the writer holds mia.duckdb (T-01)
+        if recover:  # under the lock: no pull commits a row of a recovered id after this scan (P17.36)
+            seeds = set(seeds) | recover_ids(lake, recover)
         ids = linked_ids(data_dir / WAREHOUSE_FILE, seeds)
         if follow_lake and ids:  # an owed erasure (P17 review r2): the writer's links, in every account
             ids |= lake_links(lake, ids)
@@ -712,14 +719,13 @@ def erase_pending_in_service(
             if not owed:  # another run settled them meanwhile
                 return None
             known = pending_ids(owed)
-            seeds = set(known.values())
+            # linked before a restart: the ids are found again by their hash in the lake, under the
+            # erasure lock (``_erase``), so a pull cannot commit one's first row after the scan (P17.36)
             missing = owed - known.keys()
-            if missing:  # linked before a restart: the ids are found again by their hash in the lake
-                seeds |= recover_ids(data_dir / "lake", missing)
             ran = True
             report = _erase(
-                data_dir, engine, seeds, setting=LINK_SETTING, always_record=False, clock=clock,
-                new_id=new_id, follow_lake=True, owed=owed,
+                data_dir, engine, set(known.values()), setting=LINK_SETTING, always_record=False,
+                clock=clock, new_id=new_id, follow_lake=True, owed=owed, recover=missing,
             )  # fmt: skip
             settle_pending(data_dir, owed)
             return report

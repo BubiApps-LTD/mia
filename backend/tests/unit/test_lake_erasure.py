@@ -11,6 +11,8 @@ scrubbed by whole ids, files a compaction replaced go too, and the command line 
 import io
 import json
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -1227,6 +1229,54 @@ def test_a_hash_scrub_of_whole_ids_matches_the_plain_scrub() -> None:
     for text in texts:
         for value in ("alias-b", "Jane Doe"):
             assert scrub_text(text, (), whole={id_hash(value)}) == scrub_text(text, {value}), (text, value)
+
+
+def test_an_owed_id_a_pull_commits_before_the_erasure_lock_is_recovered_and_erased(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # P17.36 (P17 review r3): after a restart alias-b is owed (pending) but not on the list yet (the service
+    # was killed between ``owe_erasure`` and ``extend_suppression``) and the lake holds no row of it. A
+    # scheduled pull commits alias-b's first standalone row after the restart recovery looked for it in the
+    # lake and before the erasure lock was taken. The recovery runs under the lock, so it finds that row
+    # and the owed erasure removes it; every later pull drops alias-b.
+    from mia.connectors.revenuecat.export import TRANSACTIONS_SCHEMA
+    from mia.lake import erasure, suppression
+    from mia.lake.erasure import erase_pending_in_service
+    from mia.lake.suppression import add_pending, load_pending
+    from mia.state import open_state, state_path
+
+    make_store(tmp_path)
+    lake = tmp_path / "lake"
+    clock = Clock(datetime(2026, 2, 1, tzinfo=UTC))
+    add_suppression(tmp_path, {id_hash("u-1")})
+    add_pending(tmp_path, {id_hash("alias-b")})
+    suppression._PENDING_IDS.clear()  # the restarted service knows alias-b by its hash only
+    real_lock = suppression.erasure_lock
+    pulled: list[bool] = []
+
+    @contextmanager
+    def lock_after_a_pull(data_dir: Path) -> Iterator[None]:
+        if not pulled:  # the scheduled pull lands just before the erasure takes its lock
+            pulled.append(True)
+            meta = PullMeta(source="revenuecat", stream="transactions", account_id="proj-erasure")
+            LakeWriter(lake, clock=clock).write_pull(
+                meta, TRANSACTIONS_SCHEMA, [_raw_batch(TRANSACTIONS_SCHEMA, {
+                    "store_transaction_id": "tx-b", "rc_original_app_user_id": "alias-b",
+                    "rc_last_seen_app_user_id_alias": "alias-b"})],
+            )  # fmt: skip
+        with real_lock(data_dir):
+            yield
+
+    monkeypatch.setattr(erasure, "erasure_lock", lock_after_a_pull)
+    engine = open_state(state_path(tmp_path))
+    try:
+        assert erase_pending_in_service(tmp_path, engine, lock=None, forget=lambda: None) is not None
+    finally:
+        engine.dispose()
+    assert pulled
+    assert "tx-b" not in _kept(lake, "store_transaction_id")
+    assert id_hash("alias-b") in load_suppression(tmp_path)
+    assert load_pending(tmp_path) == frozenset()
 
 
 def test_a_sweep_never_removes_the_files_of_a_running_pull(tmp_path: Path) -> None:
