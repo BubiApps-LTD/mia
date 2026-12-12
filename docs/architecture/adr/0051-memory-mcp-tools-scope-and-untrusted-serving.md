@@ -23,3 +23,5 @@ Agents must read the memory at the start of a conversation and write it when the
 
 ## Enforcement
 `backend/tests/unit/test_mcp_memory_tools.py`, `backend/tests/unit/test_mcp_memory_write.py`, `mcp:conformance` (output schemas, escaping, scope matrix), `oauth:test` (scope), `instructions:lint`, P16 `mcp:parity`.
+
+**As built (P18.12):** `memory` is in `SCOPES` of `mia/mcp/tokens.py` and `mia/oauth/store.py` after `propose`; `SCOPE_REQUIRES = {"memory": ("read",)}` refuses a token or grant (`invalid_scope`) that holds `memory` without `read`. The CLI, the panel token form ("Write project memory notes"), OAuth `scopes_supported` and the consent line carry it; the conformance scope matrix (`test_scope_matrix_with_a_stub_memory_write_tool`) proves a stub `memory_*` write tool needs `memory` and that `memory` reaches no tool of another scope. The write tools land in P18.13.

@@ -88,6 +88,8 @@ async def _list() -> list[Tool]:
         token_tools=unused,  # tokens_list, token_revoke, mcp_bundle_get (P17.20)
         oauth_tools=unused,  # oauth_clients_list, oauth_client_create, ... (P17.22)
         ops_tools=unused,  # system_doctor, ... (P17.28), lake_compact, ... (P17.29), person_purge (P17.30)
+        memory=unused,  # memory_index, memory_read, memory_search, memory_history (P18.11)
+        memory_writes=unused,  # memory_write, memory_edit, memory_log, ... (P18.13)
     )
     return list(await server.list_tools())
 

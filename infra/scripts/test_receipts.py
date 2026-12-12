@@ -399,6 +399,66 @@ def test_every_exempted_runlog_row_has_a_correction_row():
     assert not problems, problems
 
 
+# Commits after 96b40f17 (P18.13, 2026-12-12T00:14:12Z) may only append RUNLOG rows (rotation moves rows verbatim)
+RUNLOG_APPEND_RATCHET = 1797034452
+# Rows rewritten in place stay only by name and only while a correction row for them exists
+# P18.14: b4a099c7 shortened the row f4b0f52a added instead of appending a correction row
+# P19.05: fc6be528 shortened the row c31d2b0e added to the line budget (P19 review r1)
+REWRITTEN_RUNLOG_ROWS = {('P18.14', '2026-12-12T00:49Z'), ('P19.05', '2026-12-12T05:10Z')}
+
+
+def runlog_rows_rewritten(log_patch, since=RUNLOG_APPEND_RATCHET, rewritten=REWRITTEN_RUNLOG_ROWS):
+    """RUNLOG data rows a commit removed or changed (``git log -p -U0`` over RUNLOG.md and docs/run-log/) that
+    the same commit did not add back verbatim (rotation), except the named rewritten rows."""
+    problems, commits, current = [], [], None
+    for line in log_patch.splitlines():
+        m = re.match(r'^commit ([0-9a-f]{7,40}) (\d+)$', line)
+        if m:
+            current = {'sha': m.group(1), 'time': int(m.group(2)), 'removed': [], 'added': set()}
+            commits.append(current)
+        elif current is not None and line.startswith('-| ') and not line.startswith('-|---'):
+            current['removed'].append(line[1:])
+        elif current is not None and line.startswith('+| '):
+            current['added'].add(line[1:])
+    for c in commits:
+        if c['time'] <= since:
+            continue
+        for row in c['removed']:
+            cells = [x.strip() for x in row.strip().strip('|').split('|')]
+            if row in c['added'] or len(cells) < 3 or not re.match(r'\d{4}-\d{2}-\d{2}T', cells[0]):
+                continue
+            if (cells[2], cells[0]) not in rewritten:
+                problems.append(f'{c["sha"][:8]} rewrote the {cells[2]} row stamped {cells[0]}')
+    return problems
+
+
+def test_runlog_rows_are_never_rewritten_in_place():
+    # P18.14 review regression: b4a099c7 shortened the P18.14 row in place to fit the row budget
+    import subprocess
+    try:
+        out = subprocess.run(['git', '-C', ROOT, 'log', '-p', '-U0', '--format=commit %H %ct',
+                              f'--since=@{RUNLOG_APPEND_RATCHET}', '--', 'RUNLOG.md', 'docs/run-log'],
+                             capture_output=True, text=True, check=True).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return  # no git history (release tarball): nothing to compare against
+    problems = runlog_rows_rewritten(out)
+    assert not problems, problems
+    problems = uncorrected_exemptions(_runlog_history(ROOT), REWRITTEN_RUNLOG_ROWS)
+    assert not problems, problems
+
+
+def test_runlog_rewrite_check_catches_an_edited_row_and_skips_rotation():
+    patch = ('commit aaaaaaa 1797036604\n'
+             '-| 2026-12-12T00:49Z | s | P18.14 | DONE | long |\n+| 2026-12-12T00:49Z | s | P18.14 | DONE | short |\n'
+             'commit bbbbbbb 1797036700\n'
+             '-| 2026-12-01T10:00Z | s | P17.01 | DONE | x |\n+| 2026-12-01T10:00Z | s | P17.01 | DONE | x |\n'
+             'commit ccccccc 1797036800\n+| 2026-12-12T01:00Z | s | P18.15 | DONE | y |\n')
+    assert runlog_rows_rewritten(patch, rewritten=set()) == ['aaaaaaa rewrote the P18.14 row stamped 2026-12-12T00:49Z'], \
+        runlog_rows_rewritten(patch, rewritten=set())
+    assert runlog_rows_rewritten(patch, rewritten={('P18.14', '2026-12-12T00:49Z')}) == []
+    assert runlog_rows_rewritten(patch, since=1797036604, rewritten=set()) == []
+
+
 def test_exempted_row_check_survives_runlog_rotation():
     # P11 review r1 regression: `doc_budget.py --rotate-runlog` moved the P11.64 DONE row and its correction to
     # docs/run-log/2026-11.md and the check, reading RUNLOG.md only, reported the exempted row as missing

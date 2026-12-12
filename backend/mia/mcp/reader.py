@@ -95,6 +95,9 @@ from mia.mcp.status import (
 )
 from mia.mcp.tokens import SCOPES, MiaAccessToken
 from mia.mcp.untrusted import escape, field_mark, scrub_foreign_parts
+from mia.memory import settings as memory_settings
+from mia.memory.index import summary_for
+from mia.memory.store import MemoryStore
 from mia.scheduler.model import RATE_LIMITED
 from mia.state.builtin import is_builtin
 from mia.state.connections import ConnectionStreamStore, StreamSetting
@@ -118,8 +121,8 @@ from mia.warehouse.raw_current import (
 READ_SCOPE: Final = "read"
 SCOPE_IMPLIED_BY: Final = {"sync": ("propose",)}
 """The one scope implication (ADR-0039): ``propose`` also allows what ``sync`` allows. The scopes
-``configure``, ``secrets`` and ``admin`` (ADR-0045) imply nothing and are implied by nothing; there is never
-an ``approve`` scope (U-02)."""
+``memory`` (ADR-0051), ``configure``, ``secrets`` and ``admin`` (ADR-0045) imply nothing and are implied by
+nothing; there is never an ``approve`` scope (U-02)."""
 PORTFOLIO: Final = "portfolio"
 AUTH_ERROR: Final = "auth_error"  # a connection whose credential the source rejected (J-09)
 NOT_SCHEDULED: Final = "not_scheduled"
@@ -144,8 +147,10 @@ PROJECT_UNTRUSTED: Final = (
     "bindings[].name",
     "usable_connections[].display_name",
     "warnings[]",
+    "memory.brief",
 )
-"""``project_overview`` fields typed by people or reported by sources (S-08, P17.11)."""
+"""``project_overview`` fields typed by people or reported by sources (S-08, P17.11); the memory brief is
+text people and agents wrote (P18.14, ADR-0051)."""
 PUBLIC_SOURCES: Final = frozenset({"ecb_fx"})
 """Public reference sources (the ECB rates of ``core.fx_rates``, a ``GLOBAL_RELATIONS`` table): no account
 and no project data, so every scope sees their freshness (U-03; found by ``eval_agent_pack``, P11.02)."""
@@ -1077,6 +1082,9 @@ class ReadService:
         ]
         # the publish error text stays in the panel; an agent gets the classified reason only (U-09)
         publish = warehouse_publish(engine, published_of(self)).model_copy(update={"error": None})
+        # P18.14: the project memory brief reaches the agent with the overview (ADR-0051), escaped (S-08)
+        memory = summary_for(MemoryStore(engine), pid, p.name, today=now.astimezone(UTC).date())
+        memory_on = memory_settings.load(engine, pid).enabled  # P19.05: memory off omits the brief
         return {
             "provenance": self._state_provenance(generation),
             "project_id": pid,
@@ -1092,6 +1100,16 @@ class ReadService:
             "usable_connections": usable,
             "publish": publish.model_dump(),
             "pending_proposals": pending_counts(engine, [pid], now).get(pid, 0),
+            "memory": {
+                "enabled": memory_on,
+                "brief": escape(memory.brief) if memory_on else None,
+                "notes": memory.notes,
+                "bytes_used": memory.bytes_used,
+                "limit": memory.limit,
+                "unconfirmed": memory.unconfirmed,
+                "stale": memory.stale,
+                "pending_review": memory.pending_review,
+            },
             "untrusted": field_mark(PROJECT_UNTRUSTED),
             "warnings": self._warnings(
                 connections, state, self._binding_waits(snapshot, connection_ids, state)

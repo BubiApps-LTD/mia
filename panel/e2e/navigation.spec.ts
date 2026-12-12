@@ -150,6 +150,14 @@ const API: Record<string, unknown> = {
   "/api/projects/p-1": { project: PROJECT, bindings: [], connections: [] },
   "/api/projects/p-1/repos": [],
   "/api/projects/p-1/cv-schemas": [],
+  "/api/projects/p-1/memory": {
+    provenance: "provenance: test",
+    project_id: "p-1",
+    brief: "",
+    notes: [],
+    archived: [],
+    usage: { notes: 0, note_limit: 30, bytes_used: 0, bytes_limit: 80000, pending_review: 0 },
+  },
   "/api/actions": { pending_approval: 2, proposals: [] },
   // P13.12: the guardrails with one connected platform and one not connected
   "/api/actions/settings": {
@@ -273,6 +281,7 @@ const PAGES: { path: string; crumb: string; active: string | null }[] = [
   { path: "/projects/p-1/apps", crumb: "Apps", active: "Projects" },
   { path: "/projects/p-1/repos", crumb: "Repositories", active: "Projects" },
   { path: "/projects/p-1/skan", crumb: "SKAN", active: "Projects" },
+  { path: "/projects/p-1/memory", crumb: "Memory", active: "Projects" },
   { path: "/projects/p-1/settings", crumb: "Settings", active: "Projects" },
   { path: "/connections", crumb: "Connections", active: "Connections" },
   {
@@ -385,6 +394,7 @@ test("project tabs, the breadcrumb and the redirects move through the URL", asyn
     ["Apps", "apps"],
     ["Repositories", "repos"],
     ["SKAN", "skan"],
+    ["Memory", "memory"],
     ["Settings", "settings"],
     ["Overview", "overview"],
   ] as const) {

@@ -119,6 +119,16 @@ source_modules = ["mia.mcp"]
 forbidden_modules = ["mia.actions.approval", "mia.actions.executor"]
 allow_indirect_imports = false
 
+# U-02 (P18.13): project memory writes notes and nothing else; it never reaches the action engine or a
+# connector's write path, not even indirectly.
+[[tool.importlinter.contracts]]
+id = "writes-memory-no-actions"
+name = "U-02 project memory never imports the action engine or a connector write path"
+type = "forbidden"
+source_modules = ["mia.memory"]
+forbidden_modules = ["mia.actions", "mia.connectors.*.writes"]
+allow_indirect_imports = true
+
 # R-MCP (P16.04, ADR-0046): panel and MCP share logic through mia.manage; MCP never reaches the panel API.
 [[tool.importlinter.contracts]]
 id = "mcp-not-panel-api"

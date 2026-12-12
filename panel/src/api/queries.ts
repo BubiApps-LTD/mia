@@ -22,6 +22,10 @@ import {
   type LogList,
   type McpCalls,
   type McpTab,
+  type MemoryHistory,
+  type MemoryNotes,
+  type MemoryOverview,
+  type MemorySearch,
   type OAuthSection,
   type QueryRows,
   type SessionInfo,
@@ -171,6 +175,76 @@ export function useProjectRepos(projectId: string, enabled = true) {
       });
       if (data === undefined)
         throw new Error(errorMessage(error, "The project's repositories are not available."));
+      return data;
+    },
+  });
+}
+
+export function memoryQueryKey(projectId: string) {
+  return ["projects", projectId, "memory"] as const;
+}
+
+/** The project's memory (P19.01): the brief, the index of active notes, the archived notes and usage. */
+export function useProjectMemory(projectId: string) {
+  const client = useApi();
+  return useQuery({
+    queryKey: memoryQueryKey(projectId),
+    queryFn: async (): Promise<MemoryOverview> => {
+      const { data, error } = await client.GET("/api/projects/{project_id}/memory", {
+        params: { path: { project_id: projectId } },
+      });
+      if (data === undefined)
+        throw new Error(errorMessage(error, "The project's memory is not available."));
+      return data;
+    },
+  });
+}
+
+/** One memory note with its provenance; `enabled` is false while no note is selected. */
+export function useMemoryNote(projectId: string, slug: string | undefined) {
+  const client = useApi();
+  return useQuery({
+    queryKey: [...memoryQueryKey(projectId), "note", slug ?? ""] as const,
+    enabled: slug !== undefined,
+    queryFn: async (): Promise<MemoryNotes> => {
+      const { data, error } = await client.GET("/api/projects/{project_id}/memory/notes/{slug}", {
+        params: { path: { project_id: projectId, slug: slug ?? "" } },
+      });
+      if (data === undefined) throw new Error(errorMessage(error, "The note is not available."));
+      return data;
+    },
+  });
+}
+
+/** Every kept revision of a note, newest first, each with its diff (P19.03); `enabled` while open. */
+export function useMemoryHistory(projectId: string, slug: string, enabled: boolean) {
+  const client = useApi();
+  return useQuery({
+    queryKey: [...memoryQueryKey(projectId), "history", slug] as const,
+    enabled,
+    queryFn: async (): Promise<MemoryHistory> => {
+      const { data, error } = await client.GET(
+        "/api/projects/{project_id}/memory/notes/{slug}/revisions",
+        { params: { path: { project_id: projectId, slug } } },
+      );
+      if (data === undefined) throw new Error(errorMessage(error, "The history is not available."));
+      return data;
+    },
+  });
+}
+
+/** Full-text search over the project's notes, archived included; `enabled` needs a word in `query`. */
+export function useMemorySearch(projectId: string, query: string) {
+  const client = useApi();
+  const q = query.trim();
+  return useQuery({
+    queryKey: [...memoryQueryKey(projectId), "search", q] as const,
+    enabled: /[\p{L}\p{N}_]/u.test(q),
+    queryFn: async (): Promise<MemorySearch> => {
+      const { data, error } = await client.GET("/api/projects/{project_id}/memory/search", {
+        params: { path: { project_id: projectId }, query: { q, include_archived: true } },
+      });
+      if (data === undefined) throw new Error(errorMessage(error, "The search did not run."));
       return data;
     },
   });

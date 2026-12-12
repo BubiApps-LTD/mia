@@ -410,10 +410,10 @@ function FreshnessPanel({ project }: { project: string }) {
   );
 }
 
-function SqlConsole({ project }: { project: string }) {
+function SqlConsole({ project, initialSql }: { project: string; initialSql?: string | undefined }) {
   const client = useApi();
   const id = useId();
-  const [sql, setSql] = useState(DEFAULT_SQL);
+  const [sql, setSql] = useState(initialSql ?? DEFAULT_SQL);
   const [maxRows, setMaxRows] = useState("200");
   const [result, setResult] = useState<QueryRows | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -539,10 +539,13 @@ function NoDataYet({ connections }: { connections: readonly ConnectionSummary[] 
  * and preview, the freshness of every stream with its gaps, and a read-only SQL console. It shows what the
  * warehouse holds and computes nothing (U-01).
  */
-export function DataPage() {
+export function DataPage({
+  sql,
+  project: initialProject,
+}: { sql?: string | undefined; project?: string | undefined } = {}) {
   const catalog = useDataCatalog();
   const connections = useConnections();
-  const [project, setProject] = useState(PORTFOLIO);
+  const [project, setProject] = useState(initialProject ?? PORTFOLIO);
   const [table, setTable] = useState<string | null>(null);
   const data = catalog.data;
   return (
@@ -580,7 +583,7 @@ export function DataPage() {
             )}
           </div>
           <FreshnessPanel project={project} />
-          <SqlConsole project={project} />
+          <SqlConsole project={project} initialSql={sql} />
         </>
       )}
     </section>

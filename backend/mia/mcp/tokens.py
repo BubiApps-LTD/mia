@@ -6,9 +6,11 @@
   A token is ``mia_`` + 43 URL-safe characters (256 random bits). Only its SHA-256 is stored in
   ``state.sqlite`` (``mcp_tokens``); the token itself is returned once by ``create`` and never again (U-08).
 - Scopes (ADR-0039, ADR-0045): ``read`` (read tools), ``sync`` (``sync_request``, ``connection_test``),
-  ``propose`` (proposals; it also allows what ``sync`` allows), ``configure`` (MIA configuration: projects,
-  apps, bindings, streams), ``secrets`` (credential-entry links only) and ``admin`` (tokens, OAuth, auth
-  settings, backups, retention), any non-empty subset. There is never an ``approve`` scope (U-02).
+  ``propose`` (proposals; it also allows what ``sync`` allows), ``memory`` (project memory note writes,
+  ADR-0051; it needs ``read`` and implies nothing), ``configure`` (MIA configuration: projects, apps,
+  bindings, streams), ``secrets`` (credential-entry links only) and ``admin`` (tokens, OAuth, auth settings,
+  backups, retention), any non-empty subset that holds each scope's ``SCOPE_REQUIRES``. There is never an
+  ``approve`` scope (U-02).
 - Project restriction: all projects (the default; includes portfolio scope) or a non-empty list of existing
   projects (``mcp_token_projects``).
 - Table access (P3.09, S-10): every table (the default) or a non-empty allowlist of logical relations
@@ -44,7 +46,9 @@ from mia.state.schema import mcp_token_projects, mcp_tokens
 from mia.state.schema import projects as projects_table
 
 TOKEN_PREFIX: Final = "mia_"  # noqa: S105 - a format prefix, not a secret
-SCOPES: Final = ("read", "sync", "propose", "configure", "secrets", "admin")
+SCOPES: Final = ("read", "sync", "propose", "memory", "configure", "secrets", "admin")
+SCOPE_REQUIRES: Final = {"memory": ("read",)}
+"""Scopes a token may hold only together with others (ADR-0051, P18.12): ``memory`` needs ``read``."""
 DEFAULT_PORT: Final = 8790
 LOCAL_ENDPOINT: Final = f"http://127.0.0.1:{DEFAULT_PORT}/mcp"
 CODEX_TOKEN_ENV: Final = "MIA_MCP_TOKEN"  # noqa: S105 - an env variable name
@@ -110,6 +114,10 @@ def _scopes(values: Iterable[str]) -> tuple[str, ...]:
         raise TokenError(f"unknown scope(s): {', '.join(unknown)}; allowed: {', '.join(SCOPES)}")
     if not chosen:
         raise TokenError("a token needs at least one scope")
+    for scope, needs in SCOPE_REQUIRES.items():
+        missing = [n for n in needs if scope in chosen and n not in chosen]
+        if missing:
+            raise TokenError(f"the {scope} scope needs the {' and '.join(missing)} scope; add it")
     return tuple(s for s in SCOPES if s in chosen)
 
 

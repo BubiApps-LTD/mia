@@ -11,7 +11,9 @@ is here too. P1.01 vault cases: a stored canary round-trips but never appears in
 repr or an error; once the vault has seen a value, no log record (message, arguments, traceback, any
 encoding) carries it; a master key from the environment is redacted even when malformed. P1.02:
 ``mia rotate-key`` prints and logs neither a value nor key material. P3 adds MCP responses. P2.05: a
-credential saved on the Connections page never comes back in any panel response, a 422 or a log.
+credential saved on the Connections page never comes back in any panel response, a 422 or a log. P18.06: a
+memory write that holds a vault value (stored by an earlier process, written in any form) is refused, and
+neither the refusal nor a log carries the value.
 """
 
 import base64
@@ -905,3 +907,48 @@ def test_a_connector_secret_pattern_is_validated(pattern: str, problem: str) -> 
     with pytest.raises(SpecError) as caught:
         parse_spec(raw)
     assert any("secret_key.secret_pattern" in p and problem in p for p in caught.value.problems)
+
+
+def test_a_memory_write_of_a_vault_value_is_refused_and_never_echoed(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, capfd: pytest.CaptureFixture[str]
+) -> None:
+    from datetime import UTC, datetime
+
+    from mia.memory.screen import MemoryScreenError
+    from mia.memory.service import MemoryService
+    from mia.memory.store import NoteContent, WriteMeta
+    from mia.state import SqliteRecordStore, open_state
+    from mia.state.records import credential_record_id
+
+    now = datetime(2026, 12, 12, 9, 0, tzinfo=UTC)
+    engine = open_state(tmp_path / "state.sqlite")
+    with engine.begin() as conn:
+        conn.exec_driver_sql(
+            "INSERT INTO projects (project_id, name, aliases, created_at) VALUES ('prj-a', 'A', '[]', ?)",
+            (now.isoformat(),),
+        )
+    key = MasterKey.generate()
+    canary = new_canary()
+    Vault(key, SqliteRecordStore(engine)).put(
+        credential_record_id("conn-a"), json.dumps({"secret_key": canary})
+    )
+    REDACTOR.clear()  # an earlier process saved it; this one has never seen the value
+    caplog.set_level(logging.DEBUG)
+    service = MemoryService(engine, vault=Vault(key, SqliteRecordStore(engine)))
+    meta = WriteMeta(author_kind="agent", actor="token-a", reason="learned", sources=("conversation",))
+    texts: list[str] = []
+    try:
+        for form in sorted(encodings(canary)):
+            content = NoteContent(
+                kind="topic", title="Keys", summary="Where the keys live in this app", body=form
+            )
+            with pytest.raises(MemoryScreenError) as caught:
+                service.create("prj-a", "keys", content, meta, now=now)
+            texts += [str(caught.value), repr(caught.value)]
+            logging.getLogger("mia.test").warning("refused: %s", caught.value)
+        assert service.store.list("prj-a", include_archived=True) == []
+        texts += [r.getMessage() for r in caplog.records]
+        texts += list(capfd.readouterr())
+        assert leaks(texts, [canary]) == []
+    finally:
+        REDACTOR.clear()

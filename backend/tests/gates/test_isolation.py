@@ -794,3 +794,196 @@ def test_project_deletion_drops_the_project_from_restricted_oauth_grants(tmp_pat
     assert kept.projects == ["p-stay"]
     assert store.verify(everything, resource).projects is None  # type: ignore[union-attr]
     engine.dispose()
+
+
+async def test_project_memory_never_crosses_a_project(data_dir: Path, tmp_path: Path) -> None:
+    """P18.15 (U-09): project A's restricted token cannot read, search, follow a link to, get a duplicate or a
+    broken-link hint from, or write over project B's note with the same slug and words. A slug held only by
+    B answers exactly like a missing slug; no answer or error names B or its words."""
+    from typing import Any
+
+    from fastapi.testclient import TestClient
+    from mcp.server.auth.middleware.auth_context import auth_context_var
+    from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
+    from mcp.server.mcpserver.exceptions import ToolError
+
+    from mia.app import create_app
+    from mia.mcp.reader import Caller
+    from mia.memory.store import MemoryStore
+    from mia.state.projects import ProjectStore
+
+    a, b = "p-a", "p-b"
+    everyone = Caller("tok-all", ("read", "memory"), None)
+    a_only = Caller("tok-a", ("read", "memory"), (a,))
+    b_word = "zebracorn"
+
+    async def call(client: TestClient, caller: Caller, name: str, args: dict[str, Any]) -> dict[str, Any]:
+        marker = auth_context_var.set(AuthenticatedUser(caller.access_token()))
+        try:
+            result = await client.app.state.mcp_server.call_tool(name, args)  # type: ignore[attr-defined]
+        finally:
+            auth_context_var.reset(marker)
+        assert not result.is_error, result.content
+        data: dict[str, Any] = dict(result.structured_content)
+        return data
+
+    async def refused(client: TestClient, caller: Caller, name: str, args: dict[str, Any]) -> str:
+        marker = auth_context_var.set(AuthenticatedUser(caller.access_token()))
+        try:
+            with pytest.raises(ToolError) as error:
+                await client.app.state.mcp_server.call_tool(name, args)  # type: ignore[attr-defined]
+        finally:
+            auth_context_var.reset(marker)
+        return str(error.value)
+
+    def note(project: str, slug: str, title: str, summary: str, body: str) -> dict[str, Any]:
+        return {
+            "project": project,
+            "slug": slug,
+            "kind": "topic",
+            "title": title,
+            "summary": summary,
+            "body": body,
+            "reason": "the owner said so",
+            "sources": ["conversation"],
+        }
+
+    shared = ("Paywall price test", "The weekly paywall price test on the onboarding screen")
+    with TestClient(create_app(master_key_path=tmp_path / "secrets" / "mia_master_key")) as client:
+        assert (
+            client.post("/api/auth/setup", json={"password": "correct horse battery staple"}).status_code
+            == 201
+        )
+        engine = client.app.state.state_engine  # type: ignore[attr-defined]
+        projects = ProjectStore(engine)
+        projects.create_project("Alpha", project_id=a)
+        projects.create_project("Beta", project_id=b)
+        # B: the same slug and title as A's note, its own words, and a note only B has
+        await call(
+            client, everyone, "memory_write", note(b, "price-test", *shared, f"# B\n\n{b_word} won.\n")
+        )
+        await call(
+            client,
+            everyone,
+            "memory_write",
+            note(
+                b,
+                "b-only",
+                "Gnu onboarding flow",
+                "The gnu onboarding flow, step by step",
+                f"{b_word} gnu.\n",
+            ),
+        )
+        # A: the same slug and title, other words
+        await call(
+            client, everyone, "memory_write", note(a, "price-test", *shared, "# A\n\nNo result yet.\n")
+        )
+        await call(
+            client,
+            everyone,
+            "memory_write",
+            note(
+                a,
+                "launch",
+                "Launch plan",
+                "How Alpha launches its first build",
+                "See [[price-test]] first.\n",
+            ),
+        )
+
+        answers: list[str] = []
+        # read: B's project is refused; B's own slug reads like a missing one; the shared slug is A's note
+        answers.append(await refused(client, a_only, "memory_read", {"project": b, "slugs": ["price-test"]}))
+        answers.append(await refused(client, a_only, "memory_index", {"project": b}))
+        only_b = await refused(client, a_only, "memory_read", {"project": a, "slugs": ["b-only"]})
+        missing = await refused(client, a_only, "memory_read", {"project": a, "slugs": ["never-was"]})
+        assert only_b == missing.replace("never-was", "b-only")
+        answers.append(only_b)
+        read = await call(client, a_only, "memory_read", {"project": a, "slugs": ["price-test"]})
+        assert [n["body"] for n in read["notes"]] == ["# A\\n\\nNo result yet.\\n"]
+        answers.append(str(read))
+        answers.append(await refused(client, a_only, "memory_history", {"project": a, "slug": "b-only"}))
+        # export (P19.06): B's project is refused; A's vault holds none of B's notes or words
+        answers.append(await refused(client, a_only, "memory_export", {"project": b}))
+        exported = await call(client, a_only, "memory_export", {"project": a})
+        assert exported["next_cursor"] is None
+        assert "b-only.md" not in {f["path"] for f in exported["files"]}
+        assert b_word not in str(exported["files"])
+        answers.append(str(exported["files"]))
+        # search: B's words find nothing in A, before or after ranking
+        found = await call(client, a_only, "memory_search", {"project": a, "query": b_word})
+        assert found["hits"] == []
+        answers.append(str(found["hits"]))  # the answer echoes the caller's own query
+        answers.append(
+            str(await call(client, a_only, "memory_search", {"project": a, "query": "price test"}))
+        )
+        # links: following [[price-test]] gives A's note; a link to B's own slug is broken in A
+        followed = await call(
+            client, a_only, "memory_read", {"project": a, "slugs": ["launch"], "follow_links": 1}
+        )
+        assert sorted(n["slug"] for n in followed["notes"]) == ["launch", "price-test"]
+        answers.append(str(followed))
+        link_b = note(a, "next", "Next steps", "What Alpha does after the launch", "Then [[b-only]].\n")
+        link_none = note(a, "next", "Next steps", "What Alpha does after the launch", "Then [[never-was]].\n")
+        broken_b = await refused(client, a_only, "memory_write", link_b)
+        broken_none = await refused(client, a_only, "memory_write", link_none)
+        assert broken_b == broken_none.replace("never-was", "b-only")
+        answers.append(broken_b)
+        # duplicates: B's title and summary are no duplicate in A (B itself refuses them as one)
+        twin = ("Gnu onboarding flow", "The gnu onboarding flow, step by step", "Alpha's own gnu flow.\n")
+        assert "memory_duplicate" in await refused(client, everyone, "memory_write", note(b, "gnu-2", *twin))
+        written = await call(client, a_only, "memory_write", note(a, "gnu-flow", *twin))
+        answers.append(str(written))
+        # writes: B is refused; a write to A's same slug changes only A's note
+        for name, args in (
+            ("memory_write", note(b, "price-test", *shared, "overwritten\n") | {"base_revision": 1}),
+            (
+                "memory_edit",
+                {
+                    "project": b,
+                    "slug": "price-test",
+                    "old_text": b_word,
+                    "new_text": "x",
+                    "base_revision": 1,
+                    "reason": "r",
+                    "sources": ["conversation"],
+                },
+            ),
+            ("memory_log", {"project": b, "text": "a line", "reason": "r", "sources": ["conversation"]}),
+            ("memory_archive", {"project": b, "slug": "b-only", "base_revision": 1, "reason": "r"}),
+            ("memory_delete", {"project": b, "slug": "b-only", "base_revision": 1, "reason": "r"}),
+            ("memory_import", {"project": b, "files": [{"path": "x.md", "content": "# X\n"}]}),  # P19.07
+        ):
+            answers.append(await refused(client, a_only, name, args))
+        answers.append(
+            await refused(
+                client,
+                a_only,
+                "memory_archive",
+                {"project": a, "slug": "b-only", "base_revision": 1, "reason": "r"},
+            )
+        )
+        await call(
+            client,
+            a_only,
+            "memory_edit",
+            {
+                "project": a,
+                "slug": "price-test",
+                "old_text": "No result yet.",
+                "new_text": "Still running.",
+                "base_revision": 1,
+                "reason": "the owner said so",
+                "sources": ["conversation"],
+            },
+        )
+
+        store = MemoryStore(engine)
+        assert store.get(b, "price-test").body == f"# B\n\n{b_word} won.\n"
+        assert store.get(b, "price-test").current_revision == 1
+        assert store.get(a, "price-test").body == "# A\n\nStill running.\n"
+        assert [n.slug for n in store.list(b)] == ["b-only", "price-test"]
+        for answer in answers:
+            assert b_word not in answer, answer
+            assert b not in answer.replace("b-only", ""), answer
+            assert "Beta" not in answer, answer

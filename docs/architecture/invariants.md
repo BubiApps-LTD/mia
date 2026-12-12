@@ -33,7 +33,7 @@
 | U-06 | The installation runs with a single container and a single data folder. No additional service (database server, queue) is required. | `verify:smoke` (in a clean environment) |
 | U-07 | The panel and MCP language is English; all text in the repo is English. | `lang:check` (scan for Turkish characters in docs and UI strings) |
 | U-08 | Once the user's credentials are saved, they are never shown in plain text again, neither in the panel nor in MCP. | Scenario test + S-01 |
-| U-09 | Project isolation: every `core`/`hist`/`link` row carries a `project_id` derived in the model; MCP data tools, resources, metadata, sample rows, error messages and caches return no data outside the selected project; write proposals can only be made on entities assigned to the project; portfolio scope must be requested explicitly. | `isolation:test` + `scn_project_isolation` |
+| U-09 | Project isolation: every `core`/`hist`/`link` row carries a `project_id` derived in the model; MCP data tools, resources, metadata, sample rows, error messages and caches return no data outside the selected project; write proposals can only be made on entities assigned to the project; project memory (notes, revisions, held writes, full-text search, link, duplicate and broken-link hints) is read and written only inside the selected project, another project's slug answers like a missing one, and deleting a project deletes its memory (P18.15); portfolio scope must be requested explicitly. | `isolation:test` + `scn_project_isolation` |
 
 ## Technical invariants
 

@@ -11,6 +11,9 @@ The owner's decision (KR9) is a full delete. One transaction removes:
 - its project-level connections with their saved read and write credentials (vault records, never shown,
   U-08), stream settings, part names, budget limits, schedule, gaps and job records (a running job finishes
   and then finds its connection gone);
+- its project memory (P18.15): the notes, their append-only revisions (the revision triggers let them go
+  only while the project is named in ``project_deletions``, revision 0036), the writes held for review,
+  the notes' rows in the ``memory_fts`` full-text index and its memory settings (P19.05);
 - the project from every restricted MCP token and OAuth grant (P17.23); a restricted token or grant left
   without any project is revoked, so it never turns into a token of nothing that a later project could be
   added to by mistake.
@@ -45,10 +48,11 @@ from datetime import UTC, datetime
 from typing import Final
 
 from sqlalchemy import Connection as SAConnection
-from sqlalchemy import Engine, and_, case, delete, exists, func, insert, literal, or_, select, update
+from sqlalchemy import Engine, and_, case, delete, exists, func, insert, literal, or_, select, text, update
 
 from mia.actions.guardrails import APPLIED, WINDOW
 from mia.lake.accounts import account_family
+from mia.memory.settings import delete_settings_in
 from mia.scheduler.model import JobStatus
 from mia.state.connections import write_credential_record_id
 from mia.state.projects import ProjectConflictError, ProjectNotFoundError
@@ -68,6 +72,9 @@ from mia.state.schema import (
     live_entity_reads,
     mcp_token_projects,
     mcp_tokens,
+    memory_notes,
+    memory_proposals,
+    memory_revisions,
     oauth_grant_projects,
     oauth_grants,
     part_names,
@@ -150,6 +157,24 @@ def _keep_write_usage(conn: SAConnection, project_id: str, now: str, since: str)
             held,
         )
     )
+
+
+def _delete_memory(conn: SAConnection, project_id: str) -> None:
+    """The project's memory (P18.15); runs while the project is named in ``project_deletions``.
+
+    ``memory_fts`` is an external-content index: a row leaves only through its ``'delete'`` command with the
+    exact indexed values, so the notes' text is handed to it before the notes go."""
+    conn.execute(
+        text(
+            "INSERT INTO memory_fts (memory_fts, rowid, title, summary, body)"
+            " SELECT 'delete', note_id, title, summary, body FROM memory_notes WHERE project_id = :project"
+        ),
+        {"project": project_id},
+    )
+    conn.execute(delete(memory_revisions).where(memory_revisions.c.project_id == project_id))
+    conn.execute(delete(memory_proposals).where(memory_proposals.c.project_id == project_id))
+    conn.execute(delete(memory_notes).where(memory_notes.c.project_id == project_id))
+    delete_settings_in(conn, project_id)  # its memory settings (P19.05)
 
 
 NamedAccounts = Callable[[str], Iterable[tuple[str, str]]]
@@ -266,13 +291,15 @@ def delete_project(
         # the guardrail usage the history still holds outlives it (S-05); expired usage is pruned
         _keep_write_usage(conn, project_id, now, since)
 
-        # write proposals and their audit: allowed only while the project is named in project_deletions
+        # write proposals with their audit, and the project memory: allowed only while the project is named
+        # in project_deletions
         conn.execute(insert(project_deletions).values(project_id=project_id))
         conn.execute(delete(action_dispatches).where(action_dispatches.c.action_id.in_(action_ids)))
         conn.execute(delete(action_approvals).where(action_approvals.c.action_id.in_(action_ids)))
         conn.execute(delete(action_events).where(action_events.c.action_id.in_(action_ids)))
         conn.execute(delete(proposal_actions).where(a.project_id == project_id))
         conn.execute(delete(action_proposals).where(action_proposals.c.project_id == project_id))
+        _delete_memory(conn, project_id)
         conn.execute(delete(project_deletions).where(project_deletions.c.project_id == project_id))
 
         # the lake accounts only its own connections hold leave the warehouse (raw files stay, U-04); the

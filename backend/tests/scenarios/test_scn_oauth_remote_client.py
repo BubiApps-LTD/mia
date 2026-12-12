@@ -14,8 +14,9 @@ and keeps the ``Host`` header), and CIMD documents come from a fixture network b
 2. A client pre-registered in the panel asks for ``read`` only, by hand over HTTP (confidential client).
 3. The SDK grant is refreshed down to ``read``.
 
-A read-only token reads the demo data, but **every** tool that is not read-only (the propose and sync
-scopes' tools, checked against ``tools/list``) is refused with nothing changed: no proposal, no sync job.
+A read-only token reads the demo data, but **every** tool that is not read-only (checked against
+``tools/list``) needs its own scope (``propose``, ``sync``, ``memory``, ``configure``, ``secrets``, ``admin``;
+never ``read``, P18.12) and is refused with nothing changed: no proposal, no sync job.
 A 2026-07-28 call is refused with HTTP 403 ``insufficient_scope`` before dispatch (P16.07, ADR-0045).
 The token with the propose scope gets past that check. No approve or execute tool is ever listed (U-02).
 Revoking the grant in the panel ends the remote client's access.
@@ -55,7 +56,7 @@ from mia.connectors.base.fetch import RestrictedFetcher
 from mia.connectors.base.http import Request as FetchRequest
 from mia.connectors.base.http import Response as FetchResponse
 from mia.mcp.server import MCP_PATH, apply_public_url
-from mia.mcp.tools import forbidden_tool_names
+from mia.mcp.tools import TOOL_SCOPES, forbidden_tool_names
 from mia.oauth.cimd import CimdResolver
 from mia.oauth.registry import client_lookup
 from mia.oauth.server import AS_METADATA_PATH, AUTHORIZE_PATH, PRM_PATH, TOKEN_PATH
@@ -123,6 +124,20 @@ NO_SCOPE: dict[str, str] = {
     "warehouse_rebuild": "no admin scope",  # P17.29
     "lake_compact": "no admin scope",  # P17.29
     "person_purge": "no admin scope",  # P17.30
+    **dict.fromkeys(  # P18.13
+        (
+            "memory_write",
+            "memory_edit",
+            "memory_log",
+            "memory_archive",
+            "memory_restore",
+            "memory_revert",
+            "memory_delete",
+            "memory_import",  # P19.07
+        ),
+        "no memory scope",
+    ),
+    "memory_settings_set": "no configure scope",  # P19.05
 }
 # A well-formed call per tool that is not read-only; the set is checked against tools/list, so a new write
 # tool fails this scenario until it is covered here.
@@ -205,6 +220,37 @@ WRITE_CALLS: dict[str, dict[str, Any]] = {
     "warehouse_rebuild": {},  # P17.29
     "lake_compact": {},  # P17.29
     "person_purge": {"user_key": "user-does-not-exist"},  # P17.30
+    "memory_write": {  # P18.13
+        "project": PUZZLE,
+        "slug": "aso-keywords",
+        "kind": "topic",
+        "title": "ASO keywords",
+        "summary": "Which store search keywords the app targets",
+        "body": "# ASO keywords\n\n- Daily puzzle.\n",
+        "reason": "the owner listed them",
+        "sources": ["conversation"],
+    },
+    "memory_edit": {  # P18.13
+        "project": PUZZLE,
+        "slug": "ads",
+        "old_text": "Meta",
+        "new_text": "Meta Ads",
+        "base_revision": 1,
+        "reason": "r",
+    },
+    "memory_log": {"project": PUZZLE, "text": "noted the keywords"},  # P18.13
+    "memory_archive": {"project": PUZZLE, "slug": "ads", "base_revision": 1, "reason": "r"},  # P18.13
+    "memory_restore": {"project": PUZZLE, "slug": "ads", "base_revision": 1, "reason": "r"},  # P18.13
+    "memory_revert": {  # P18.13
+        "project": PUZZLE,
+        "slug": "ads",
+        "revision": 1,
+        "base_revision": 1,
+        "reason": "r",
+    },
+    "memory_delete": {"project": PUZZLE, "slug": "ads", "base_revision": 1, "reason": "r"},  # P18.13
+    "memory_import": {"project": PUZZLE, "files": [{"path": "a.md", "content": "# A\n"}]},  # P19.07
+    "memory_settings_set": {"project": PUZZLE, "enabled": False},  # P19.05
 }
 
 
@@ -350,11 +396,11 @@ def _bearer(port: int, token: str) -> httpx2.AsyncClient:
 
 
 def _counts(data_dir: Path) -> dict[str, int]:
-    """The rows a write tool would leave: proposals, actions, repository syncs and queued jobs."""
+    """The rows a write tool would leave: proposals, actions, repo syncs, queued jobs and memory rows."""
     db = sqlite3.connect(data_dir / "state.sqlite")
     try:
         tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-        watched = sorted(t for t in tables if t.startswith(("action", "repo_sync")) or t == "jobs")
+        watched = sorted(t for t in tables if t.startswith(("action", "repo_sync", "memory_")) or t == "jobs")
         assert any(t.startswith("action") for t in watched), tables
         assert "jobs" in watched, tables
         return {t: int(db.execute(f'SELECT count(*) FROM "{t}"').fetchone()[0]) for t in watched}  # noqa: S608
@@ -411,6 +457,11 @@ async def _read_only_session(port: int, token: str, data_dir: Path) -> set[str]:
         assert forbidden_tool_names(names) == []  # U-02: no approve/execute tool, whatever the scope
         writes = {t.name for t in tools if not (t.annotations and t.annotations.read_only_hint)}
         assert writes == set(WRITE_CALLS), "cover every write tool in WRITE_CALLS"
+        for name in writes:  # a tool without readOnlyHint needs its own scope, never read (P18.12)
+            assert TOOL_SCOPES[name] != "read", name
+            assert NO_SCOPE[name] == f"no {TOOL_SCOPES[name]} scope", name
+            if name.startswith("memory_") and name != "memory_settings_set":  # P19.05: configure
+                assert TOOL_SCOPES[name] == "memory", name
 
         projects = _ok(await client.call_tool("projects_list", {}))
         assert PUZZLE in {p["project_id"] for p in projects["projects"]}
@@ -476,8 +527,8 @@ async def test_remote_client_flow_and_read_only_tokens_never_reach_write_tools(
     assert storage.client.client_id == AGENT_ID
     assert storage.tokens is not None
     assert storage.tokens.access_token.startswith(ACCESS_PREFIX)
-    # the SDK asks for every scope the metadata lists (P16.06: six); consent grants what was asked
-    assert storage.tokens.scope == "read sync propose configure secrets admin"
+    # the SDK asks for every scope the metadata lists (P16.06, P18.12: seven); consent grants what was asked
+    assert storage.tokens.scope == "read sync propose memory configure secrets admin"
     assert storage.tokens.refresh_token
 
     async with owner.web() as web:

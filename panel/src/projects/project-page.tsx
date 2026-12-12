@@ -45,6 +45,8 @@ import {
   shownAliases,
   waitingSyncs,
 } from "@/projects/overview-state";
+import { MemorySettingsCard } from "@/projects/memory/memory-settings";
+import { MemoryTab } from "@/projects/memory/memory-tab";
 import { ReposEditor } from "@/projects/repos-editor";
 import { useProjectUpdate } from "@/projects/shared";
 import { PROJECT_TABS } from "@/shell/nav";
@@ -60,7 +62,7 @@ function useProjectDetail(): ProjectDetail {
 
 /**
  * A project's page (P13.04): its name and the URL-backed tabs
- * `/projects/$projectId/{overview,sources,apps,repos,skan,settings}`; the tab's route renders below.
+ * `/projects/$projectId/{overview,sources,apps,repos,skan,memory,settings}`; the tab's route renders below.
  */
 export function ProjectLayout({ projectId, children }: { projectId: string; children: ReactNode }) {
   const project = useProject(projectId);
@@ -266,12 +268,42 @@ export function ProjectSkanTab() {
   return <CvSchemasEditor detail={useProjectDetail()} />;
 }
 
-/** Settings tab: the project's name, aliases and description (ux-audit N-09) and "Delete project". */
+/** Memory tab (P19.01): the project's memory index and the reader of the note in `?note=`. */
+export function ProjectMemoryTab({
+  note,
+  edit = false,
+  kind,
+  history = false,
+}: {
+  note: string | undefined;
+  edit?: boolean;
+  kind?: string | undefined;
+  history?: boolean;
+}) {
+  const { project } = useProjectDetail();
+  return (
+    <MemoryTab
+      projectId={project.project_id}
+      note={note}
+      edit={edit}
+      kind={kind}
+      history={history}
+      key={project.project_id}
+    />
+  );
+}
+
+/** Settings tab: the project's name, aliases and description (ux-audit N-09), its Memory settings (P19.05)
+ * and "Delete project". */
 export function ProjectSettingsTab() {
   const detail = useProjectDetail();
   return (
     <div className="space-y-8">
       <ProjectDetailsForm detail={detail} key={detail.project.project_id} />
+      <MemorySettingsCard
+        projectId={detail.project.project_id}
+        key={`memory-${detail.project.project_id}`}
+      />
       <DeleteProject detail={detail} key={`delete-${detail.project.project_id}`} />
     </div>
   );

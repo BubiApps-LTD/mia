@@ -20,6 +20,7 @@ const PERMISSION_NAMES: Record<McpTokenInfo["scopes"][number], string> = {
   read: "Read data",
   sync: "Request syncs",
   propose: "Suggest ad changes",
+  memory: "Write project memory",
   configure: "Change setup",
   secrets: "Key entry pages",
   admin: "Administer",

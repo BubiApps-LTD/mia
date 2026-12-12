@@ -26,7 +26,10 @@ _MIN_ENCODED_LEN: Final = 8
 """Secrets shorter than this are matched only in plain form (short encoded fragments are too common)."""
 
 
-def _forms(value: str) -> set[str]:
+def forms(value: str) -> set[str]:
+    """Every form of ``value`` the redactor and the memory screen match (P18.06): plain, URL-encoded,
+    hex (lower and upper case) and base64 at any byte alignment (standard and URL-safe); plain only below
+    8 bytes."""
     raw = value.encode()
     forms = {value}
     if len(raw) < _MIN_ENCODED_LEN:
@@ -52,7 +55,7 @@ class Redactor:
         if not value:
             return
         with self._lock:
-            merged = set(self._forms) | _forms(value)
+            merged = set(self._forms) | forms(value)
             self._forms = tuple(sorted(merged, key=len, reverse=True))
 
     def clear(self) -> None:
@@ -61,6 +64,11 @@ class Redactor:
 
     def __bool__(self) -> bool:
         return bool(self._forms)
+
+    def find(self, text: str) -> int | None:
+        """The offset of the first registered form in ``text``, or None; never the form itself."""
+        hits = [at for form in self._forms if (at := text.find(form)) >= 0]
+        return min(hits) if hits else None
 
     def redact(self, text: str) -> str:
         for form in self._forms:

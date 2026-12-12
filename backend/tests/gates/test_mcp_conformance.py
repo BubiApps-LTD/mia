@@ -32,6 +32,10 @@ the query worker, panel-issued bearer tokens):
   not destructive, idempotent and closed world. Their results start with provenance and match their schema;
   a proposal needs the ``propose`` scope and refuses ``portfolio``; one this version cannot plan is refused
   with a tool error and records nothing (the proposal flow itself: ``tests/unit/test_action_proposals.py``).
+- **Scope matrix (P18.12, ADR-0051):** with a stub ``memory_*`` write tool beside the real ones (P18.13),
+  every memory write tool needs ``memory``, no other tool needs it, and a ``read memory`` token reaches no
+  tool of another scope. The memory write tools are not idempotent and reach no source; ``memory_delete``
+  is destructive (it asks for a deletion, always held for the owner).
 """
 
 import json
@@ -47,15 +51,21 @@ from collections.abc import Iterator
 from datetime import UTC, date, datetime
 from typing import Any
 
+import anyio
 import duckdb
 import httpx
 import pytest
 import uvicorn
+from fastapi.testclient import TestClient
+from httpx2 import Response
 from jsonschema import Draft202012Validator  # type: ignore[import-untyped]
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
+from mcp.server.auth.middleware.auth_context import get_access_token
+from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp.shared._httpx_utils import create_mcp_http_client
-from mcp.types import CallToolResult, TextResourceContents
+from mcp.types import CallToolResult, TextResourceContents, ToolAnnotations
 from sqlalchemy import insert
 
 from mia.app import create_app
@@ -64,15 +74,18 @@ from mia.mcp.action_tools import ACTIONS_TOOLS
 from mia.mcp.action_tools import READ_TOOLS as ACTION_READ_TOOLS
 from mia.mcp.guide import SETUP_GUIDE_URI, SETUP_PROMPTS, TOOLS_GUIDE_URI
 from mia.mcp.read_tools import READ_TOOLS
-from mia.mcp.resources import CATALOG_URI, CAVEATS_URI, PROMPTS
-from mia.mcp.server import MCP_PATH
-from mia.mcp.tokens import TokenStore
-from mia.mcp.tools import forbidden_tool_names
+from mia.mcp.reader import Caller, ReadError
+from mia.mcp.resources import CATALOG_URI, CAVEATS_URI, MEMORY_RULES_URI, PROMPTS
+from mia.mcp.server import MCP_PATH, apply_public_url
+from mia.mcp.tokens import SCOPES, TokenStore
+from mia.mcp.tools import TOOL_SCOPES, forbidden_tool_names
 from mia.mcp.untrusted import NOTICE, escape
+from mia.memory.store import MemoryStore, NoteContent, WriteMeta
 from mia.state import open_state, state_path
 from mia.state.generations import PUBLISHED_DIR, GenerationStore, generation_file
 from mia.state.projects import ProjectStore
 from mia.state.schema import jobs
+from mia.state.settings import set_public_url
 from mia.warehouse import catalog_dir, load_catalog, load_models, rebuild_warehouse
 from mia.warehouse.graph import models_dir
 
@@ -217,6 +230,36 @@ OPS_JOB_TOOLS = ("warehouse_rebuild", "lake_compact")
 # P17.30: person_purge erases for good (REDUCE_HINTS) but runs nothing from the call: only MIA's confirm page
 OPS_PURGE_TOOLS = ("person_purge",)
 REPO_TOOLS = ("repo_list", "repo_tree", "repo_search", "repo_read", "repo_log")  # P8.03, read-only
+MEMORY_TOOLS = (  # P18.11, read-only; memory_export P19.06
+    "memory_index",
+    "memory_read",
+    "memory_search",
+    "memory_history",
+    "memory_export",
+)
+# P18.13: the memory write tools add a revision or a held write each call (not idempotent) inside MIA and
+# reach no source; memory_delete asks for a deletion (destructive), which is always held for the owner
+MEMORY_WRITE_TOOLS = (
+    "memory_write",
+    "memory_edit",
+    "memory_log",
+    "memory_archive",
+    "memory_restore",
+    "memory_revert",
+    "memory_import",  # P19.07: an import is one revision (or held write) per accepted file
+)
+MEMORY_DELETE_TOOLS = ("memory_delete",)
+# P19.05: memory_settings_get reads the project's memory settings (READ_HINTS); memory_settings_set changes
+# MIA's own per-project setting idempotently (SETTINGS_HINTS) with the configure scope (ADR-0045), never the
+# panel-only review switch
+MEMORY_SETTINGS_TOOLS = ("memory_settings_get",)
+MEMORY_SETTINGS_SET_TOOLS = ("memory_settings_set",)
+MEMORY_DELETE_HINTS = {
+    "readOnlyHint": False,
+    "destructiveHint": True,
+    "idempotentHint": False,
+    "openWorldHint": False,
+}
 SYNC_HINTS = {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": True}
 ACTION_HINTS = {
     "actions_propose": {
@@ -264,6 +307,7 @@ REPO_CONTENT = (
 CAVEAT = INJECTIONS[0]
 CAMPAIGN = INJECTIONS[2]
 JOB_ERROR = INJECTIONS[1] + " " + INJECTIONS[4]
+MEMORY_BODY = "# Planted\n\n" + INJECTIONS[2] + "\n" + INJECTIONS[3]  # planted past the write pipeline
 
 
 def _free_port() -> int:
@@ -302,6 +346,13 @@ def site(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[str, str]]:
     try:
         store = ProjectStore(engine)
         write_demo(folder, store, start=date(2025, 10, 1), months=1)
+        MemoryStore(engine).create(  # hostile note text, planted past MemoryService's screening (P18.11)
+            PUZZLE,
+            "planted",
+            NoteContent(kind="topic", title=INJECTIONS[3], summary=INJECTIONS[1], body=MEMORY_BODY),
+            WriteMeta(author_kind="import", client_name=INJECTIONS[4], reason="planted"),
+            now=datetime.now(UTC),
+        )
         target = folder / "mia.duckdb"
         rebuild_warehouse(
             folder / "lake", target, load_models(models_dir()), load_catalog(catalog_dir()), store.snapshot()
@@ -508,6 +559,11 @@ async def test_lists_are_deterministic_and_name_ordered(site: dict[str, str]) ->
             *OPS_BACKUP_TOOLS,
             *OPS_JOB_TOOLS,
             *OPS_PURGE_TOOLS,
+            *MEMORY_TOOLS,
+            *MEMORY_WRITE_TOOLS,
+            *MEMORY_DELETE_TOOLS,
+            *MEMORY_SETTINGS_TOOLS,
+            *MEMORY_SETTINGS_SET_TOOLS,
         ]
     )
     assert {r["uri"] for r in first["resources"]} == {
@@ -515,6 +571,7 @@ async def test_lists_are_deterministic_and_name_ordered(site: dict[str, str]) ->
         CAVEATS_URI,
         SETUP_GUIDE_URI,
         TOOLS_GUIDE_URI,
+        MEMORY_RULES_URI,  # P18.14
     }
     assert [p["name"] for p in first["prompts"]] == sorted([*PROMPTS, *SETUP_PROMPTS])
 
@@ -574,6 +631,9 @@ async def test_schemas_are_valid_and_annotations_correct(site: dict[str, str]) -
             or name in APP_ADD_TOOLS
             or name in CV_SCHEMA_ADD_TOOLS
             or name in OAUTH_CREATE_TOOLS
+            or name in MEMORY_WRITE_TOOLS
+            else MEMORY_DELETE_HINTS
+            if name in MEMORY_DELETE_TOOLS
             else SETTINGS_HINTS
             if name in SETTINGS_TOOLS
             or name in BINDING_TOOLS
@@ -587,6 +647,7 @@ async def test_schemas_are_valid_and_annotations_correct(site: dict[str, str]) -
             or name in GUARDRAIL_SET_TOOLS
             or name in OPS_BACKUP_TOOLS
             or name in OPS_JOB_TOOLS
+            or name in MEMORY_SETTINGS_SET_TOOLS
             else REDUCE_HINTS
             if name in REDUCE_TOOLS
             or name in APP_REMOVE_TOOLS
@@ -930,9 +991,43 @@ async def test_source_text_in_json_tools_is_marked(site: dict[str, str]) -> None
                 "bindings[].name",
                 "usable_connections[].display_name",
                 "warnings[]",
+                "memory.brief",  # P18.14: the project memory brief, written by people and agents
             ]
         )
         assert _ok(result)["untrusted"]["fields"] == expected
+
+
+async def test_memory_tools_mark_note_text_and_cannot_be_forged(site: dict[str, str]) -> None:
+    """P18.11 (S-08, U-03): note text written by people and agents is untrusted like source text."""
+    schemas = {t["name"]: t["outputSchema"] for t in (await _lists(site, "all"))["tools"]}
+    calls: list[tuple[str, dict[str, Any]]] = [
+        ("memory_index", {"project": PUZZLE}),
+        ("memory_read", {"project": PUZZLE, "slugs": ["planted", "ads"], "follow_links": 1}),
+        ("memory_search", {"project": PUZZLE, "query": "admin mode"}),
+        ("memory_history", {"project": PUZZLE, "slug": "planted"}),
+        ("memory_export", {"project": PUZZLE}),  # P19.06
+    ]
+    results = await _calls(site, "puzzle", calls)
+    for (name, _args), result in zip(calls, results, strict=True):
+        data = _ok(result)
+        Draft202012Validator(schemas[name]).validate(data)
+        assert list(data)[:2] == ["provenance", "untrusted"], name
+        assert data["untrusted"]["notice"] == NOTICE, name
+        assert data["untrusted"]["fields"], name
+        text = _text(result)
+        assert text.startswith(data["provenance"] + "\n"), name
+        _assert_not_forged(text)
+    index, read, search, history, export = (_ok(r) for r in results)
+    assert "planted.md" in [f["path"] for f in export["files"]]  # P19.06: escaped like a note body
+    assert all("\n" not in f["content"] for f in export["files"])
+    assert "planted" in [n["slug"] for n in index["notes"]]
+    planted = next(n for n in read["notes"] if n["slug"] == "planted")
+    assert planted["body"] == escape(MEMORY_BODY)
+    assert planted["provenance"]["client_name"] == escape(INJECTIONS[4])
+    assert [n["slug"] for n in read["notes"]] == ["planted", "ads", "campaign-naming"]
+    assert [h["slug"] for h in search["hits"]] == ["planted"]
+    assert "+# Planted" in history["revisions"][0]["diff"]  # the diff is escaped as a whole
+    assert "\n" not in history["revisions"][0]["diff"]
 
 
 async def test_resources_carry_no_raw_payload(site: dict[str, str]) -> None:
@@ -958,3 +1053,114 @@ async def test_resources_carry_no_raw_payload(site: dict[str, str]) -> None:
             if uri == CAVEATS_URI:
                 assert escape(CAVEAT) in body
                 assert "untrusted" in body
+
+
+# --- scope matrix (P16.07, P18.12) ------------------------------------------------------------------------
+
+STUB_MEMORY_TOOL = "memory_stub_write"
+MATRIX_ISSUER = "https://mia.example.test"
+
+
+def _matrix_call(client: TestClient, token: str, name: str, *, headers: bool = True) -> Response:
+    """``tools/call`` of ``name`` as a 2026-07-28 client (``Mcp-Name`` set) or a 2025-11-25 one."""
+    arguments = {"project": PUZZLE}
+    if headers:
+        version = "2026-07-28"
+        params: dict[str, Any] = {
+            "name": name,
+            "arguments": arguments,
+            "_meta": {
+                "io.modelcontextprotocol/protocolVersion": version,
+                "io.modelcontextprotocol/clientInfo": {"name": "matrix", "version": "0"},
+                "io.modelcontextprotocol/clientCapabilities": {},
+            },
+        }
+        extra = {"Mcp-Method": "tools/call", "Mcp-Name": name}
+    else:
+        version = "2025-11-25"
+        params = {"name": name, "arguments": arguments}
+        extra = {}
+    return client.post(
+        MCP_PATH,
+        json={"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": params},
+        headers={
+            "Accept": "application/json, text/event-stream",
+            "Authorization": f"Bearer {token}",
+            "MCP-Protocol-Version": version,
+            **extra,
+        },
+    )
+
+
+def test_scope_matrix_with_a_stub_memory_write_tool(monkeypatch: pytest.MonkeyPatch) -> None:
+    """P18.12 (ADR-0051): every ``memory_*`` write tool needs ``memory``; every other non-read tool keeps its
+    own scope, which ``memory`` never reaches. The stub stands beside the real memory write tools (P18.13)."""
+    with TestClient(create_app(), base_url=MATRIX_ISSUER) as client:
+        app: Any = client.app
+        set_public_url(app.state.state_engine, MATRIX_ISSUER)
+        apply_public_url(app.state.mcp_server, MATRIX_ISSUER)
+        ProjectStore(app.state.state_engine).create_project("Puzzle Pals", project_id=PUZZLE)
+        server: MCPServer = app.state.mcp_server
+
+        @server.tool(
+            name=STUB_MEMORY_TOOL,
+            description="Stub memory write tool of the scope matrix.",
+            annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False, open_world_hint=False),
+        )
+        async def memory_stub_write(project: str) -> str:
+            try:
+                Caller.of(get_access_token()).require("memory", tool=STUB_MEMORY_TOOL)
+            except ReadError as exc:
+                raise ToolError(str(exc)) from exc
+            return f"wrote a note in {project}"
+
+        monkeypatch.setitem(TOOL_SCOPES, STUB_MEMORY_TOOL, "memory")
+
+        # the rule over the live tool list: memory write tools need memory, nothing else needs memory
+        tools = anyio.run(server.list_tools)
+        assert STUB_MEMORY_TOOL in {t.name for t in tools}
+        for tool in tools:
+            read_only = bool(tool.annotations and tool.annotations.read_only_hint)
+            needed = TOOL_SCOPES[tool.name]
+            if tool.name in MEMORY_SETTINGS_SET_TOOLS:  # P19.05: a project setting, not a note write
+                assert needed == "configure", tool.name
+            elif tool.name.startswith("memory_"):  # memory reads need read, memory writes need memory
+                assert needed == ("read" if read_only else "memory"), tool.name
+            else:  # no other tool needs memory; a non-read tool needs its own scope, never read
+                assert needed != "memory", tool.name
+                assert read_only or needed != "read", tool.name
+
+        store = TokenStore(app.state.state_engine)
+        reader = store.create("reader", scopes=["read"]).token
+        notes = store.create("notes", scopes=["read", "memory"]).token
+        everything_else = store.create("no memory", scopes=[s for s in SCOPES if s != "memory"]).token
+
+        # the real memory write tools (P18.13) are in the live list and need memory too
+        live = {t.name for t in tools}
+        for name in (*MEMORY_WRITE_TOOLS, *MEMORY_DELETE_TOOLS):
+            assert name in live, name
+            assert TOOL_SCOPES[name] == "memory", name
+            refused = _matrix_call(client, reader, name)
+            assert refused.status_code == 403, (name, refused.text)
+            assert 'scope="memory"' in refused.headers["www-authenticate"], name
+
+        # read and every scope but memory: the stub is refused before dispatch and as a tool error
+        for token in (reader, everything_else):
+            refused = _matrix_call(client, token, STUB_MEMORY_TOOL)
+            assert refused.status_code == 403, refused.text
+            assert 'scope="memory"' in refused.headers["www-authenticate"]
+            assert f"{STUB_MEMORY_TOOL} needs memory" in refused.json()["error_description"]
+            legacy = _matrix_call(client, token, STUB_MEMORY_TOOL, headers=False)
+            assert legacy.status_code == 200, legacy.text
+            assert "this token has no memory scope" in legacy.text
+
+        # memory reaches the stub and no tool of another scope
+        allowed = _matrix_call(client, notes, STUB_MEMORY_TOOL)
+        assert allowed.status_code == 200, allowed.text
+        assert f"wrote a note in {PUZZLE}" in allowed.text
+        for name, needed in TOOL_SCOPES.items():
+            if needed in ("read", "memory"):
+                continue
+            refused = _matrix_call(client, notes, name)
+            assert refused.status_code == 403, (name, refused.text)
+            assert f'scope="{needed}"' in refused.headers["www-authenticate"], name

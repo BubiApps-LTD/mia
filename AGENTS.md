@@ -48,6 +48,7 @@ A task touching these paths reads the rule file first and runs the area's extra 
 | MCP contract and panel parity | `backend/mia/mcp/**`, `backend/mia/panel_api/**`, `panel/openapi.json` | [.claude/rules/mcp.md](.claude/rules/mcp.md) |
 | Repo reading | `backend/mia/repos/**` | [.claude/rules/repos.md](.claude/rules/repos.md) |
 | OAuth | `backend/mia/oauth/**` | [.claude/rules/oauth.md](.claude/rules/oauth.md) |
+| Project memory | `backend/mia/memory/**` | [.claude/rules/memory.md](.claude/rules/memory.md) |
 
 ## Commands
 All through `infra/scripts/gate <command>` ([commands](docs/development/commands.md)): `next` · `next --list` · `verify:task [targets]` (K1) · `verify:batch` (K2) · `verify:smoke` (phase end) · `docs:check` · `blueprint:check` · `invariants:check`.

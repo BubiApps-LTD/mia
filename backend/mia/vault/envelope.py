@@ -15,6 +15,7 @@ enter (``put``) or leave (``get``) the vault. Errors name the record and the ``k
 
 import os
 import threading
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Final, Protocol
 
@@ -232,6 +233,29 @@ class Vault:
 
     def exists(self, record_id: str) -> bool:
         return self._store.load(record_id) is not None
+
+    def matcher(self, values: Callable[[str, Secret], Iterable[str]] | None = None) -> Redactor:
+        """A fresh ``Redactor`` that knows every stored value (P18.06, the memory screen).
+
+        Each record is opened once and ``values(record_id, secret)`` (default: the whole value) names the
+        strings to match; they are registered with the matcher and with the process redactor. The values
+        never leave as a list: the caller can only ask the matcher where a form occurs (``find``) or redact.
+        A record that does not open under this vault's key (a rotation in progress, tampering) is skipped,
+        as it is for every other reader of the vault.
+        """
+        matcher = Redactor()
+        for record_id in self._store.record_ids():
+            record = self._store.load(record_id)
+            if record is None:
+                continue
+            try:
+                secret = open_record(record, self._master)
+            except VaultError:
+                continue
+            for value in values(record_id, secret) if values is not None else (secret.reveal(),):
+                matcher.register(value)
+                self._redactor.register(value)
+        return matcher
 
     def delete(self, record_id: str) -> bool:
         return self._store.delete(record_id)

@@ -212,8 +212,8 @@ def test_protected_resource_metadata_rfc9728(client: TestClient) -> None:
     body = response.json()
     assert body["resource"] == RESOURCE
     assert body["authorization_servers"] == [ISSUER]
-    # ADR-0039 (sync), ADR-0045 (configure, secrets, admin; P16.06)
-    assert body["scopes_supported"] == ["read", "sync", "propose", "configure", "secrets", "admin"]
+    # ADR-0039 (sync), ADR-0045 (configure, secrets, admin; P16.06), ADR-0051 (memory; P18.12)
+    assert body["scopes_supported"] == ["read", "sync", "propose", "memory", "configure", "secrets", "admin"]
     assert body["bearer_methods_supported"] == ["header"]
     assert (
         client.get("/.well-known/oauth-protected-resource").status_code == 404
@@ -230,7 +230,8 @@ def test_authorization_server_metadata_rfc8414(client: TestClient) -> None:
     assert body["authorization_response_iss_parameter_supported"] is True
     assert set(body["grant_types_supported"]) == {"authorization_code", "refresh_token"}
     assert "none" in body["token_endpoint_auth_methods_supported"]
-    assert body["scopes_supported"] == ["read", "sync", "propose", "configure", "secrets", "admin"]  # P16.06
+    # P16.06, P18.12
+    assert body["scopes_supported"] == ["read", "sync", "propose", "memory", "configure", "secrets", "admin"]
 
 
 def test_mcp_401_names_the_resource_metadata(client: TestClient) -> None:
@@ -403,6 +404,8 @@ def test_untrusted_client_or_redirect_is_never_redirected(
         ({"code_challenge_method": "plain"}, "invalid_request"),
         ({"code_challenge_method": None}, "invalid_request"),
         ({"scope": "read approve"}, "invalid_scope"),  # admin is a scope since P16.06; approve never
+        ({"scope": "memory"}, "invalid_scope"),  # P18.12: memory needs read
+        ({"scope": "memory propose"}, "invalid_scope"),
         ({"resource": "https://other.example.test/mcp"}, "invalid_target"),
         ({"resource": f"{ISSUER}/api"}, "invalid_target"),
     ],
@@ -502,6 +505,40 @@ def test_a_call_without_its_scope_gets_insufficient_scope(client: TestClient) ->
     live = {t.name for t in anyio.run(client.app.state.mcp_server.list_tools)}  # type: ignore[attr-defined]
     assert set(TOOL_SCOPES) == live
     assert set(TOOL_SCOPES.values()) <= set(SCOPES)
+
+
+def test_the_memory_scope_is_offered_and_reaches_nothing_else(client: TestClient) -> None:
+    """P18.12 (ADR-0051): the consent page lists ``memory`` in plain words; a ``read memory`` grant is
+    refused every tool that needs another scope, ``actions_propose`` included, before dispatch."""
+    _, challenge = _pkce()
+    page = client.get(AUTHORIZE_PATH, params=_auth_params(challenge, scope="memory read"))
+    assert page.status_code == 200, page.text
+    assert (
+        "<li><strong>memory</strong>: Write project memory notes; changes to confirmed notes wait for your "
+        "approval</li>"
+    ) in page.text
+    granted = _tokens(client, scope="memory read")
+    assert granted["scope"] == "read memory"
+    token = granted["access_token"]
+    refused = _tool_call(client, token, "actions_propose", headers=True)
+    assert refused.status_code == 403, refused.text
+    assert 'scope="propose"' in refused.headers["www-authenticate"]
+    assert "actions_propose needs propose" in refused.json()["error_description"]
+    for name, needed in TOOL_SCOPES.items():
+        if needed in ("read", "memory"):
+            continue
+        answer = _tool_call(client, token, name, headers=True)
+        assert answer.status_code == 403, (name, answer.text)
+        assert f'scope="{needed}"' in answer.headers["www-authenticate"], name
+    assert _tool_call(client, token, "projects_list", headers=True).status_code == 200
+    # a refresh cannot drop read and keep memory
+    refresh = {
+        "grant_type": "refresh_token",
+        "client_id": PUBLIC.client_id,
+        "refresh_token": granted["refresh_token"],
+        "resource": RESOURCE,
+    }
+    assert client.post(TOKEN_PATH, data={**refresh, "scope": "memory"}).json()["error"] == "invalid_scope"
 
 
 def test_pkce_is_enforced(client: TestClient) -> None:

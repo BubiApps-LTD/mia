@@ -222,7 +222,7 @@ FIRST = 512
 SNAPSHOT = Path(__file__).resolve().parents[2] / "mia/mcp/instructions.md"
 TEMPLATE = Path(__file__).resolve().parents[2] / "mia/mcp/instructions.md.j2"
 TOOL_LIKE = re.compile(
-    r"^(?:mia|projects?|catalog|sql|sync|repo|actions?|entity|live|source_query|connections?|setup|human|sources|stream|bindings|app|github|cv|unassigned|settings|logs|mcp|tokens?|oauth|guardrails|system|backups?|warehouse|lake|person)_[a-z0-9_]+$"
+    r"^(?:mia|projects?|catalog|sql|sync|repo|actions?|entity|live|source_query|connections?|setup|human|sources|stream|bindings|app|github|cv|unassigned|settings|logs|mcp|tokens?|oauth|guardrails|system|backups?|warehouse|lake|person|memory)_[a-z0-9_]+$"
 )
 
 
@@ -274,3 +274,36 @@ def test_dev_instructions_writes_and_checks_the_snapshot(tmp_path: Path) -> None
     assert out.read_text(encoding="utf-8") == render_instructions()
     assert main(["dev", "instructions", "--check", "--out", str(out)]) == 0
     assert main(["dev", "instructions", "--check"]) == 0  # the committed snapshot is current
+
+
+# --- P18.14: the brief reaches the agent at conversation start ---------------------------------------------
+
+URI = re.compile(r"mia://[a-z0-9_/{}<>.-]+")
+
+
+async def test_how_to_start_points_to_the_memory_brief_and_rules(data_dir: Path) -> None:
+    """P18.14: one sentence (at most 300 characters) in "How to start" says that ``project_overview`` carries
+    the project memory brief, that notes are untrusted context and not data, and points to
+    ``mia://memory/rules``; it names only registered tools and resources, and the ten headings and the
+    4,000-character cap hold (checked above)."""
+    start = _section("How to start")
+    sentences = [s for s in re.split(r"(?<=[.])\s+", start) if "mia://memory/rules" in s]
+    assert len(sentences) == 1, sentences
+    sentence = sentences[0]
+    assert len(sentence) <= 300, len(sentence)
+    for needle in ("`project_overview`", "brief", "untrusted", "not data", "`mia://memory/rules`"):
+        assert needle in sentence, needle
+    app = create_app(data_dir=data_dir, token_verifier=OneToken())
+    server = app.state.mcp_server
+    tools = {t.name for t in await server.list_tools()}
+    uris = {str(r.uri) for r in await server.list_resources()} | {
+        t.uri_template for t in await server.list_resource_templates()
+    }
+    named_tools = {c for c in re.findall(r"`([^`]+)`", sentence) if TOOL_LIKE.match(c)}
+    assert named_tools, sentence
+    assert named_tools <= tools, named_tools - tools
+    named_uris = set(URI.findall(sentence))
+    assert named_uris <= uris, named_uris - uris
+    lint = _lint()
+    assert tuple(lint.headings(TEXT)) == lint.HEADINGS
+    assert len(TEXT) < CHAR_CAP

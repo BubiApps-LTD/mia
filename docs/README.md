@@ -1,6 +1,6 @@
 # Documentation map
 
-> Last updated: 2026-12-09 — P16 plan (ADR range 0001–0047); 2026-12-09 — P18 plan (project memory); 2026-11-05 — P13 registration
+> Last updated: 2026-12-12 — P18.04 (project memory doc); 2026-12-09 — P16 plan (ADR range 0001–0047); 2026-12-09 — P18 plan (project memory); 2026-11-05 — P13 registration
 
 If you are asking …, read … . Every file traces back to a section of the frozen blueprint ([blueprint map](reference/blueprint-map.md)).
 
@@ -18,6 +18,7 @@ If you are asking …, read … . Every file traces back to a section of the fro
 | What does P15 fix after the P14 re-run and the 2026-12-09 pilot findings? | [product/pilot-leftovers-tasks.md](product/pilot-leftovers-tasks.md) |
 | How do P16–P17 make every panel action doable over MCP? | [product/mcp-panel-parity-tasks.md](product/mcp-panel-parity-tasks.md), [mcp/panel-parity.md](mcp/panel-parity.md) |
 | How will each project keep a memory that agents write and read (P18–P19)? | [product/project-memory-tasks.md](product/project-memory-tasks.md) |
+| Which note kinds, slugs, links and templates does project memory have? | [product/project-memory.md](product/project-memory.md) |
 | What is in and out of v1? | [product/scope.md](product/scope.md) |
 | Market and competitors? | [product/market.md](product/market.md) |
 | Governance, versioning, release; site and launch? | [product/open-source.md](product/open-source.md), [product/launch.md](product/launch.md) |

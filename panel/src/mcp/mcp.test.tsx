@@ -615,7 +615,7 @@ describe("Agents page tokens and calls", () => {
     renderPanel(server);
     fireEvent.change(await screen.findByLabelText("Token name"), { target: { value: "agent" } });
     const permissions = screen.getByRole("group", { name: "Permissions" });
-    expect(within(permissions).getAllByRole("checkbox")).toHaveLength(6);
+    expect(within(permissions).getAllByRole("checkbox")).toHaveLength(7); // memory: P18.12
     fireEvent.click(within(permissions).getByLabelText(/^Read data/));
     fireEvent.click(within(permissions).getByLabelText(/^Request syncs/));
     fireEvent.click(screen.getByRole("button", { name: "Create token" }));
@@ -647,6 +647,34 @@ describe("Agents page tokens and calls", () => {
         body: {
           name: "setup",
           scopes: ["configure", "secrets", "admin"],
+          projects: null,
+          user_level_tables: true,
+        },
+      },
+    ]);
+  });
+
+  it("offers the memory permission after Suggest ad changes (ADR-0051, P18.12)", async () => {
+    const server = new FakeMcp();
+    renderPanel(server);
+    fireEvent.change(await screen.findByLabelText("Token name"), { target: { value: "notes" } });
+    const permissions = screen.getByRole("group", { name: "Permissions" });
+    const labels = within(permissions)
+      .getAllByRole("checkbox")
+      .map((box) => box.closest("label")?.textContent ?? "");
+    expect(labels.findIndex((l) => l.startsWith("Write project memory notes"))).toBe(
+      labels.findIndex((l) => l.startsWith("Suggest ad changes")) + 1,
+    );
+    fireEvent.click(within(permissions).getByLabelText(/^Write project memory notes/));
+    fireEvent.click(screen.getByRole("button", { name: "Create token" }));
+    await screen.findByText("Copy this token now. You can't view it again.");
+    expect(server.requests).toEqual([
+      {
+        method: "POST",
+        path: "/api/mcp/tokens",
+        body: {
+          name: "notes",
+          scopes: ["read", "memory"],
           projects: null,
           user_level_tables: true,
         },

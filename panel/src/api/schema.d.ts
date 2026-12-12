@@ -1416,6 +1416,279 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{project_id}/memory": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Project Memory
+         * @description The brief, the index of active notes, the archived notes and the usage against the limits.
+         */
+        get: operations["getProjectMemory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/memory/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export Project Memory
+         * @description The project's memory (active and archived notes) as an Obsidian vault in a deterministic zip.
+         */
+        get: operations["exportProjectMemory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/memory/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import Project Memory
+         * @description Import a zip of Markdown files (an Obsidian vault) into the project's memory; ``dry_run`` first.
+         */
+        post: operations["importProjectMemory"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/memory/notes/{slug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Memory Note
+         * @description One note with its provenance; ``follow_links=1`` adds the active notes it links, one level deep.
+         */
+        get: operations["getMemoryNote"];
+        /**
+         * Put Memory Note
+         * @description Create the note, or replace it whole when ``base_revision`` names its current revision.
+         */
+        put: operations["putMemoryNote"];
+        post?: never;
+        /**
+         * Delete Memory Note
+         * @description Delete an archived note with its revisions, at once: the owner's delete is the approval (ADR-0052).
+         *     Its pending held writes are closed as rejected.
+         */
+        delete: operations["deleteMemoryNote"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/memory/notes/{slug}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Archive Memory Note
+         * @description Archive the note: it leaves the index and the brief and stays searchable as archived.
+         */
+        post: operations["archiveMemoryNote"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/memory/notes/{slug}/edit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Edit Memory Note
+         * @description Replace ``old_text``, which must occur exactly once in the body, with ``new_text``.
+         */
+        post: operations["editMemoryNote"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/memory/notes/{slug}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restore Memory Note
+         * @description Restore an archived note to the active notes (the limits apply again).
+         */
+        post: operations["restoreMemoryNote"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/memory/notes/{slug}/revert": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revert Memory Note
+         * @description Write a new revision that copies the snapshot of ``revision``; history is never rewritten.
+         */
+        post: operations["revertMemoryNote"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/memory/notes/{slug}/revisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Memory Revisions
+         * @description Every kept revision of the note, newest first, each with its diff from the revision before.
+         */
+        get: operations["listMemoryRevisions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/memory/runlog": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Append Memory Runlog
+         * @description Append one dated entry to the project's runlog; its oldest entries move to the archived month pages.
+         */
+        post: operations["appendMemoryRunlog"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/memory/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search Project Memory
+         * @description Full-text search over title, summary and body; the query's words are matched as plain words.
+         */
+        get: operations["searchProjectMemory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/memory/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Memory Settings
+         * @description Memory on or off, the allow-listed support e-mail, Review every agent write and the limits.
+         */
+        get: operations["getMemorySettings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Set Memory Settings
+         * @description Turn memory on or off and set or clear the support e-mail; only the fields sent change.
+         */
+        patch: operations["setMemorySettings"];
+        trace?: never;
+    };
+    "/api/projects/{project_id}/memory/settings/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Memory Review Setting
+         * @description Review every agent write: on, each agent write to the project waits for the owner (panel-only).
+         */
+        put: operations["setMemoryReviewSetting"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/repos": {
         parameters: {
             query?: never;
@@ -3065,7 +3338,7 @@ export interface components {
             /** Revoked At */
             revoked_at: string | null;
             /** Scopes */
-            scopes: ("read" | "sync" | "propose" | "configure" | "secrets" | "admin")[];
+            scopes: ("read" | "sync" | "propose" | "memory" | "configure" | "secrets" | "admin")[];
             /** Tables */
             tables: string[] | null;
             /** Token Id */
@@ -3080,7 +3353,7 @@ export interface components {
             /** Projects */
             projects?: string[] | null;
             /** Scopes */
-            scopes?: ("read" | "sync" | "propose" | "configure" | "secrets" | "admin")[];
+            scopes?: ("read" | "sync" | "propose" | "memory" | "configure" | "secrets" | "admin")[];
             /** Tables */
             tables?: string[] | null;
             /**
@@ -3088,6 +3361,348 @@ export interface components {
              * @default true
              */
             user_level_tables: boolean;
+        };
+        /** MemoryHistory */
+        MemoryHistory: {
+            /** Current Revision */
+            current_revision: number;
+            /** Project Id */
+            project_id: string;
+            /** Provenance */
+            provenance: string;
+            /** Revisions */
+            revisions: components["schemas"]["MemoryRevisionView"][];
+            /** Slug */
+            slug: string;
+        };
+        /** MemoryImportReport */
+        MemoryImportReport: {
+            /** Accepted */
+            accepted: number;
+            /** Dry Run */
+            dry_run: boolean;
+            /** Provenance */
+            provenance: string;
+            /** Refused */
+            refused: number;
+            /** Renamed */
+            renamed: number;
+            /** Rows */
+            rows: components["schemas"]["MemoryImportRow"][];
+            /** Skipped */
+            skipped: number;
+        };
+        /** MemoryImportRow */
+        MemoryImportRow: {
+            /** Held */
+            held: boolean;
+            /** Line */
+            line: number | null;
+            /** Message */
+            message: string | null;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "create" | "update" | "append" | "skip" | "refuse";
+            /** Path */
+            path: string;
+            /** Renamed */
+            renamed: boolean;
+            /** Revision */
+            revision: number | null;
+            /** Rule */
+            rule: string | null;
+            /** Slug */
+            slug: string | null;
+        };
+        /** MemoryIndexNote */
+        MemoryIndexNote: {
+            /** Author Kind */
+            author_kind: string;
+            /** Body Bytes */
+            body_bytes: number;
+            /** Client Name */
+            client_name: string | null;
+            /** Flags */
+            flags: string[];
+            /** Kind */
+            kind: string;
+            /** Slug */
+            slug: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "active" | "archived";
+            /** Summary */
+            summary: string;
+            /** Title */
+            title: string;
+            /** Updated */
+            updated: string;
+        };
+        /** MemoryLimitRow */
+        MemoryLimitRow: {
+            /** Limit */
+            limit: string;
+            /** Value */
+            value: string;
+        };
+        /** MemoryNoteEdit */
+        MemoryNoteEdit: {
+            /** Base Revision */
+            base_revision: number;
+            /** New Text */
+            new_text: string;
+            /** Old Text */
+            old_text: string;
+            /** Reason */
+            reason?: string | null;
+            /**
+             * Verified
+             * @default false
+             */
+            verified: boolean;
+        };
+        /** MemoryNoteView */
+        MemoryNoteView: {
+            /** As Of */
+            as_of: string | null;
+            /** Author Kind */
+            author_kind: string;
+            /** Backlinks */
+            backlinks: string[];
+            /** Body */
+            body: string;
+            /** Client Name */
+            client_name: string | null;
+            /** Confirmed */
+            confirmed: boolean;
+            /** Confirmed Revision */
+            confirmed_revision: number | null;
+            /** Flags */
+            flags: string[];
+            /** Kind */
+            kind: string;
+            /** Linked From */
+            linked_from: string | null;
+            /** Links */
+            links: string[];
+            /** Review By */
+            review_by: string | null;
+            /** Revision */
+            revision: number;
+            /** Slug */
+            slug: string;
+            /** Stale */
+            stale: boolean;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "active" | "archived";
+            /** Summary */
+            summary: string;
+            /** Supersedes */
+            supersedes: string | null;
+            /** Title */
+            title: string;
+            /** Updated At */
+            updated_at: string;
+            /** Verified At */
+            verified_at: string | null;
+        };
+        /** MemoryNoteWrite */
+        MemoryNoteWrite: {
+            /** As Of */
+            as_of?: string | null;
+            /** Base Revision */
+            base_revision?: number | null;
+            /** Body */
+            body: string;
+            /** Distinct From */
+            distinct_from?: string[];
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "overview" | "product" | "ads" | "revenue" | "data-notes" | "decisions" | "glossary" | "conventions" | "topic" | "runlog";
+            /** Reason */
+            reason?: string | null;
+            /** Sources */
+            sources?: string[];
+            /** Summary */
+            summary: string;
+            /** Supersedes */
+            supersedes?: string | null;
+            /** Title */
+            title: string;
+        };
+        /** MemoryNotes */
+        MemoryNotes: {
+            /** Notes */
+            notes: components["schemas"]["MemoryNoteView"][];
+            /** Project Id */
+            project_id: string;
+            /** Provenance */
+            provenance: string;
+        };
+        /** MemoryOverview */
+        MemoryOverview: {
+            /** Archived */
+            archived: components["schemas"]["MemoryIndexNote"][];
+            /** Brief */
+            brief: string;
+            /** Notes */
+            notes: components["schemas"]["MemoryIndexNote"][];
+            /** Project Id */
+            project_id: string;
+            /** Provenance */
+            provenance: string;
+            usage: components["schemas"]["MemoryUsage"];
+        };
+        /** MemoryRevert */
+        MemoryRevert: {
+            /** Base Revision */
+            base_revision: number;
+            /** Reason */
+            reason?: string | null;
+            /** Revision */
+            revision: number;
+        };
+        /** MemoryReviewSetting */
+        MemoryReviewSetting: {
+            /** Review Every Write */
+            review_every_write: boolean;
+        };
+        /** MemoryRevisionView */
+        MemoryRevisionView: {
+            /** Action */
+            action: string;
+            /** Actor */
+            actor: string | null;
+            /** Author Kind */
+            author_kind: string;
+            /** Body */
+            body: string;
+            /** Client Name */
+            client_name: string | null;
+            /** Created At */
+            created_at: string;
+            /** Diff */
+            diff: string;
+            /** Reason */
+            reason: string | null;
+            /** Reverted From */
+            reverted_from: number | null;
+            /** Revision */
+            revision: number;
+            /** Sources */
+            sources: string[];
+            /** Status */
+            status: string;
+            /** Summary */
+            summary: string;
+            /** Title */
+            title: string;
+        };
+        /** MemoryRunlogEntry */
+        MemoryRunlogEntry: {
+            /** Refs */
+            refs?: string[];
+            /** Text */
+            text: string;
+        };
+        /** MemorySearch */
+        MemorySearch: {
+            /** Hits */
+            hits: components["schemas"]["MemorySearchHit"][];
+            /** Project Id */
+            project_id: string;
+            /** Provenance */
+            provenance: string;
+            /** Query */
+            query: string;
+        };
+        /** MemorySearchHit */
+        MemorySearchHit: {
+            /** Kind */
+            kind: string;
+            /** Line */
+            line: string;
+            /** Slug */
+            slug: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "active" | "archived";
+            /** Summary */
+            summary: string;
+            /** Title */
+            title: string;
+            /** Updated */
+            updated: string;
+        };
+        /** MemorySettingsPatch */
+        MemorySettingsPatch: {
+            /** Enabled */
+            enabled?: boolean | null;
+            /** Support Email */
+            support_email?: string | null;
+        };
+        /** MemorySettingsView */
+        MemorySettingsView: {
+            /** Enabled */
+            enabled: boolean;
+            /** Limits */
+            limits: components["schemas"]["MemoryLimitRow"][];
+            /** Project Id */
+            project_id: string;
+            /** Provenance */
+            provenance: string;
+            /** Review Every Write */
+            review_every_write: boolean;
+            /** Rules */
+            rules: string;
+            /** Rules Page */
+            rules_page: string;
+            /** Support Email */
+            support_email: string | null;
+        };
+        /** MemoryStatusChange */
+        MemoryStatusChange: {
+            /** Base Revision */
+            base_revision: number;
+            /** Reason */
+            reason?: string | null;
+        };
+        /** MemoryUsage */
+        MemoryUsage: {
+            /** Bytes Limit */
+            bytes_limit: number;
+            /** Bytes Used */
+            bytes_used: number;
+            /** Note Limit */
+            note_limit: number;
+            /** Notes */
+            notes: number;
+            /** Pending Review */
+            pending_review: number;
+        };
+        /** MemoryWritten */
+        MemoryWritten: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "create" | "update" | "archive" | "restore" | "revert";
+            note: components["schemas"]["MemoryNoteView"];
+            /** Project Id */
+            project_id: string;
+            /** Provenance */
+            provenance: string;
         };
         /** ModeChoice */
         ModeChoice: {
@@ -3163,7 +3778,7 @@ export interface components {
             /** Grant Id */
             grant_id: string;
             /** Scopes */
-            scopes: ("read" | "sync" | "propose")[];
+            scopes: ("read" | "sync" | "propose" | "memory" | "configure" | "secrets" | "admin")[];
         };
         /**
          * OAuthIssuedClient
@@ -6388,6 +7003,558 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CvSchemaInfo"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getProjectMemory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryOverview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    exportProjectMemory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The memory as an Obsidian vault. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/zip": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    importProjectMemory: {
+        parameters: {
+            query?: {
+                /** @description true: report only, write nothing. */
+                dry_run?: boolean;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        /** @description A zip of Markdown files (an Obsidian vault), at most 2 MB and 200 files. */
+        requestBody: {
+            content: {
+                "application/zip": string;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryImportReport"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getMemoryNote: {
+        parameters: {
+            query?: {
+                /** @description 1: also the active notes it links. */
+                follow_links?: number;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryNotes"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    putMemoryNote: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemoryNoteWrite"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryWritten"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    deleteMemoryNote: {
+        parameters: {
+            query: {
+                /** @description The note's current revision. */
+                base_revision: number;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    archiveMemoryNote: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemoryStatusChange"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryWritten"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    editMemoryNote: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemoryNoteEdit"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryWritten"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    restoreMemoryNote: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemoryStatusChange"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryWritten"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revertMemoryNote: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemoryRevert"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryWritten"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listMemoryRevisions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryHistory"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    appendMemoryRunlog: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemoryRunlogEntry"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryWritten"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    searchProjectMemory: {
+        parameters: {
+            query: {
+                /** @description Words to find (all of them). */
+                q: string;
+                include_archived?: boolean;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemorySearch"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getMemorySettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemorySettingsView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    setMemorySettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemorySettingsPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemorySettingsView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    setMemoryReviewSetting: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemoryReviewSetting"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemorySettingsView"];
                 };
             };
             /** @description Validation Error */

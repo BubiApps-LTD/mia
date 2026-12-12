@@ -67,8 +67,25 @@ def test_schema_module_matches_the_migrated_schema() -> None:
     upgrade(conn)
     engine = create_engine("sqlite://", creator=lambda: conn, poolclass=StaticPool)
     with engine.connect() as sa_conn:
-        diff = compare_metadata(MigrationContext.configure(sa_conn), metadata)
+        # memory_fts and its shadow tables are an SQLite FTS5 index, kept by raw SQL (revision 0036, P18.03)
+        context = MigrationContext.configure(
+            sa_conn,
+            opts={"include_name": lambda name, type_, _parent: not (type_ == "table" and _is_fts(name))},
+        )
+        diff = compare_metadata(context, metadata)
     assert diff == []
+    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    assert {t for t in tables if _is_fts(t)} == {
+        "memory_fts",
+        "memory_fts_config",
+        "memory_fts_data",
+        "memory_fts_docsize",
+        "memory_fts_idx",
+    }
+
+
+def _is_fts(name: str | None) -> bool:
+    return name is not None and (name == "memory_fts" or name.startswith("memory_fts_"))
 
 
 def test_upgrade_leaves_the_callers_connection_usable() -> None:

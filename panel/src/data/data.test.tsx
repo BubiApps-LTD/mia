@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { App } from "@/app";
@@ -274,6 +274,30 @@ describe("data page", () => {
       "DELETE is not an allowed statement",
     );
     expect(screen.queryByRole("table", { name: "Query result" })).toBeNull();
+  });
+
+  it("opens the SQL console with the query a memory note's source gave (P19.03)", async () => {
+    renderPanel(new FakeData(), "/data?sql=SELECT%201%20FROM%20core.projects");
+    await screen.findByRole("list", { name: "Tables" });
+    expect(screen.getByLabelText("SQL")).toHaveValue("SELECT 1 FROM core.projects");
+    cleanup();
+    renderPanel(new FakeData(), "/data");
+    await screen.findByRole("list", { name: "Tables" });
+    expect(screen.getByLabelText("SQL")).toHaveValue("SELECT * FROM core.projects");
+  });
+
+  it("opens the SQL console on the project a memory note's source names (P19 review r1)", async () => {
+    const server = new FakeData();
+    renderPanel(server, "/data?sql=SELECT%201%20FROM%20core.projects&project=p-snap");
+    await screen.findByRole("list", { name: "Tables" });
+    expect(screen.getByLabelText("Project")).toHaveValue("p-snap");
+    fireEvent.click(screen.getByRole("button", { name: "Run query" }));
+    await waitFor(() => {
+      expect(server.requests.at(-1)).toMatchObject({
+        path: "/api/data/sql",
+        body: { project: "p-snap", sql: "SELECT 1 FROM core.projects" },
+      });
+    });
   });
 
   it("says when nothing has reached the warehouse yet", async () => {

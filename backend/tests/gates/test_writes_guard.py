@@ -5,7 +5,8 @@
 Two checks, each proven to turn red on a planted violation:
 
 1. import-linter contracts in ``pyproject.toml``: only ``mia.actions.approval`` (``ApprovalService``) may
-   import ``mia.actions.executor``, and ``mia.mcp`` may not reach the approval service or the executor.
+   import ``mia.actions.executor``, ``mia.mcp`` may not reach the approval service or the executor, and
+   ``mia.memory`` (project memory, P18.13) reaches neither ``mia.actions`` nor a connector's ``writes``.
    The real tree is checked by ``lint-imports``; here the same contracts run against a throwaway package
    tree that contains a forbidden import, and must fail.
 2. The MCP tool list contains no approve/execute tool, and no MCP or OAuth scope is named with an
@@ -34,7 +35,11 @@ from mia.mcp.tools import forbidden_tool_names, tool_names
 from mia.oauth.store import SCOPES as OAUTH_SCOPES
 
 BACKEND = Path(__file__).resolve().parents[2]
-WRITES_CONTRACTS = ("writes-executor-only-from-approval", "writes-mcp-no-approval")
+WRITES_CONTRACTS = (
+    "writes-executor-only-from-approval",
+    "writes-mcp-no-approval",
+    "writes-memory-no-actions",
+)
 
 
 def _writes_contracts() -> list[dict[str, object]]:
@@ -78,6 +83,10 @@ def _lint_fake_tree(root: Path, modules: dict[str, str]) -> subprocess.Completed
 
 CLEAN_TREE = {
     "mia.actions.executor": "def execute(approval_id: str) -> None: ...\n",
+    "mia.actions.proposals": "PROPOSALS = ()\n",
+    "mia.connectors.meta.writes": "WRITES = ()\n",
+    "mia.memory.service": "from mia.memory import store\n",
+    "mia.memory.store": "STORE = ()\n",
     "mia.actions.approval": "from mia.actions import executor\n",
     "mia.mcp.tools": "TOOLS = ()\n",
 }
@@ -100,6 +109,8 @@ def test_contracts_keep_a_clean_tree(tmp_path: Path) -> None:
         ("mia.connectors.meta.writes", "import mia.actions.executor\n"),
         ("mia.mcp.tools", "from mia.actions.approval import executor\n"),
         ("mia.mcp.tools", "from mia.actions import approval\n"),
+        ("mia.memory.service", "from mia.actions import proposals\n"),  # P18.13
+        ("mia.memory.store", "import mia.connectors.meta.writes\n"),  # P18.13
     ],
 )
 def test_contracts_fail_on_a_planted_import(tmp_path: Path, module: str, source: str) -> None:
@@ -216,6 +227,7 @@ WRITE_RECORD_USERS = {
     "mia.app": "the dispatcher reads it to send an approved write",
     "mia.actions.recovery": "the writes:recovery harness enables writes for its fake connection",
     "mia.mcp.scope": "the isolation fixture site enables writes for its fake shared account",
+    "mia.memory.screen": "screening matches a saved write key so no note holds it (P18.06); reads only",
 }
 
 

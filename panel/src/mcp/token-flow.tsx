@@ -16,13 +16,23 @@ const PERMISSION_LABELS: Record<Permission, string> = {
   sync: "Request syncs: pull fresh data into MIA. Never changes anything at a source.",
   propose:
     "Suggest ad changes and request syncs. Each ad change waits for your approval in the panel.",
+  memory:
+    "Write project memory notes. Changes to confirmed notes wait for your approval. Needs Read data.",
   configure:
     "Change setup: projects, apps, assignments and data feeds. Never keys, tokens or ad-change approval.",
   secrets: "Send you a MIA page to type a source key. The agent never sees the key.",
   admin: "Manage agent tokens, OAuth clients, backups and retention.",
 };
 
-const PERMISSION_ORDER: Permission[] = ["read", "sync", "propose", "configure", "secrets", "admin"];
+const PERMISSION_ORDER: Permission[] = [
+  "read",
+  "sync",
+  "propose",
+  "memory",
+  "configure",
+  "secrets",
+  "admin",
+];
 const NAME_MAX = 80;
 
 /** A configuration block with a copy button; the region scrolls sideways and is reachable by keyboard. */

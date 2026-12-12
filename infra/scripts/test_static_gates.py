@@ -219,8 +219,10 @@ def test_instructions(root):
     write(root, instructions_lint.PROMPTS_DIR + '/growth_review.md',
           '# growth_review\n\nLook at `core.ad_spend` and `meta.caveats` before you draw a conclusion.\n')
     write(root, instructions_lint.PROMPTS_DIR + '/notes.py', 'x = 1\n')  # code is not prompt text
+    write(root, instructions_lint.MEMORY_RULES, '# Project memory rules\n\nOne topic per note.\n')
     assert instructions_lint.targets(root) == [instructions_lint.INSTRUCTIONS,
-                                               instructions_lint.PROMPTS_DIR + '/growth_review.md']
+                                               instructions_lint.PROMPTS_DIR + '/growth_review.md',
+                                               instructions_lint.MEMORY_RULES]
     assert instructions_lint.check(root) == [], instructions_lint.check(root)
     bad = {
         'rule table': '| metric | action |',
