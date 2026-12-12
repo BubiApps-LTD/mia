@@ -5,7 +5,9 @@
 ``uvicorn.Config(log_level=...)`` reconfigures the global ``uvicorn`` loggers (level, handlers,
 ``propagate``). The autouse fixture in ``tests/conftest.py`` restores them after every test, so a later
 test that expects ``uvicorn.error`` records (the redaction gate, S-02) does not depend on test order. The
-two tests below run in file order: the first changes the loggers, the second sees them restored.
+two tests below run in file order: the first changes the loggers, the second sees them restored. They share
+no fixture, so K2's ``--dist loadgroup`` would split them over workers; one xdist group keeps them on one
+worker in file order (P17 review r1).
 """
 
 import logging
@@ -14,6 +16,8 @@ import pytest
 import uvicorn
 
 from mia.app import create_app
+
+pytestmark = pytest.mark.xdist_group("tests.unit.test_logger_isolation")
 
 _LOGGERS = ("uvicorn", "uvicorn.error", "uvicorn.access", "uvicorn.asgi")
 

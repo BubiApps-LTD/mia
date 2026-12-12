@@ -34,7 +34,7 @@ dev = [
     "pytest-asyncio>=0.24",
     "ruff>=0.8",
     "pyarrow-stubs>=20.0.0.20260819",
-    "pytest-xdist>=3.6",
+    "pytest-xdist>=3.9",  # 3.8 ignores xdist_group under pytest 9.2 (P17 review r1)
 ]
 
 [build-system]
