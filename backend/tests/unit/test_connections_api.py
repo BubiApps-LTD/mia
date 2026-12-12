@@ -409,6 +409,8 @@ def test_a_refused_update_leaves_the_connection_unchanged(client: TestClient) ->
 
 def test_backfill_progress_last_success_and_recent_errors(client: TestClient) -> None:
     engine = client.app.state.state_engine  # type: ignore[attr-defined]
+    # the page reads errors of the last ERRORS_LOOKBACK (P15.26): read it at the jobs' own time
+    client.app.state.clock = lambda: NOW + timedelta(hours=1)  # type: ignore[attr-defined]
     queue = JobQueue(engine)
     ids = queue.enqueue_backfill(
         "conn-ex",
