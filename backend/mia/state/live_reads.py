@@ -34,6 +34,7 @@ MAX_READ_AGE: Final = timedelta(days=90)
 """A project's live reads older than this (before its newest read) are pruned."""
 MAX_READS_PER_PROJECT: Final = 5000
 """At most this many live reads are kept per project; the oldest go first."""
+_DELETE_CHUNK: Final = 500
 
 
 @dataclass(frozen=True)
@@ -53,7 +54,7 @@ class LiveReadField:
 
 
 def _iso(moment: datetime) -> str:
-    # Always with microseconds, so the stored texts sort as their times do (the retention compares them).
+    # Always with microseconds; reads kept before P9.19 may lack them, so order and retention parse the times.
     return moment.astimezone(UTC).isoformat(timespec="microseconds").replace("+00:00", "Z")
 
 
@@ -93,26 +94,24 @@ def record_live_read(
                 read_at=_iso(read_at),
             )
         )
-        conn.execute(
-            delete(live_entity_reads).where(r.project_id == project_id, r.read_at < _iso(read_at - max_age))
-        )
-        newest = (
-            select(r.read_id)
-            .where(r.project_id == project_id)
-            .order_by(r.read_at.desc(), r.read_id.desc())
-            .limit(max_rows)
-        )
-        conn.execute(delete(live_entity_reads).where(r.project_id == project_id, r.read_id.not_in(newest)))
+        # Decided on parsed times, not stored texts: reads kept before P9.19 lack zero microseconds,
+        # so their texts do not sort as their times do.
+        rows = conn.execute(select(r.read_id, r.read_at).where(r.project_id == project_id)).all()
+        cutoff = _when(_iso(read_at - max_age))
+        by_age = sorted(((_when(row.read_at), row.read_id) for row in rows), reverse=True)
+        doomed = [rid for i, (moment, rid) in enumerate(by_age) if i >= max_rows or moment < cutoff]
+        for start in range(0, len(doomed), _DELETE_CHUNK):
+            chunk = doomed[start : start + _DELETE_CHUNK]
+            conn.execute(delete(live_entity_reads).where(r.project_id == project_id, r.read_id.in_(chunk)))
     return read_id
 
 
 def live_reads(engine: Engine) -> tuple[LiveReadField, ...]:
     """Every field of every kept live read, ordered by read time, read and field (T-04)."""
-    r = live_entity_reads.c
     with engine.connect() as conn:
-        rows = conn.execute(select(live_entity_reads).order_by(r.read_at, r.read_id)).all()
+        stored = conn.execute(select(live_entity_reads)).all()
     out: list[LiveReadField] = []
-    for row in rows:
+    for row in sorted(stored, key=lambda row: (_when(row.read_at), row.read_id)):  # by time, not stored text
         fields: dict[str, Any] = json.loads(row.fields)
         out.extend(
             LiveReadField(

@@ -31,7 +31,7 @@ from pathlib import Path
 
 import duckdb
 import pytest
-from sqlalchemy import Engine
+from sqlalchemy import Engine, insert
 
 from mia.actions.proposals import ProposalError, ProposalService, Proposer
 from mia.connectors.base.live import LiveEntity
@@ -42,6 +42,7 @@ from mia.state import open_state, state_path
 from mia.state.live_reads import MAX_READ_AGE, MAX_READS_PER_PROJECT, live_reads, record_live_read
 from mia.state.project_deletion import delete_project
 from mia.state.projects import ProjectStore
+from mia.state.schema import live_entity_reads
 from mia.warehouse.live_reads import publish_live_reads
 from tests.gates.test_isolation import FIXTURE
 from tests.unit.test_action_proposals import (
@@ -239,6 +240,47 @@ def test_keeping_a_read_prunes_the_projects_old_reads_and_those_over_the_cap(sit
     later = [keep(site.engine, "p1", T0 + timedelta(minutes=n), max_age=age, max_rows=3) for n in (1, 2)]
     kept = {r.read_id for r in live_reads(site.engine)}
     assert kept == {other, now, *later}  # the cap keeps the newest three of p1; the oldest goes first
+
+
+def legacy(engine: Engine, project: str, read_id: str, read_at: str) -> str:
+    """A read stored before P9.19, whose time text has no microseconds when they are zero."""
+    with engine.begin() as conn:
+        conn.execute(
+            insert(live_entity_reads).values(
+                read_id=read_id,
+                project_id=project,
+                connection_id=CONN,
+                source="meta_ads",
+                entity_kind="campaign",
+                entity_id="c1",
+                campaign_id="c1",
+                fields='{"status": "ACTIVE"}',
+                read_at=read_at,
+            )
+        )
+    return read_id
+
+
+def test_retention_compares_times_not_texts_for_reads_stored_before_p9_19(site: Site) -> None:
+    # "...12:00:00Z" sorts after "...12:00:00.100000Z" as text, yet it is the older time.
+    base = datetime(2026, 12, 12, 12, 0, tzinfo=UTC)
+    ten_days = timedelta(days=10)
+    older = legacy(site.engine, "p1", "read_legacy_old", "2026-12-12T12:00:00Z")
+    newer = keep(site.engine, "p1", base + timedelta(milliseconds=100), max_age=ten_days, max_rows=5)
+    now = keep(site.engine, "p1", base + timedelta(seconds=1), max_age=ten_days, max_rows=2)
+    assert {r.read_id for r in live_reads(site.engine)} == {newer, now}  # the cap drops the older read
+    assert older not in {r.read_id for r in live_reads(site.engine)}
+
+    # A legacy read past the age cutoff goes, though "...T12:00:00Z" > "...T12:00:00.000001Z" as text.
+    stale = legacy(site.engine, "p2", "read_legacy_stale", "2026-12-02T12:00:00Z")
+    fresh = keep(site.engine, "p2", base + timedelta(microseconds=1), max_age=ten_days, max_rows=5)
+    assert stale not in {r.read_id for r in live_reads(site.engine)}
+    assert fresh in {r.read_id for r in live_reads(site.engine)}
+
+    # Kept reads are served in time order whatever their stored text looks like (T-04).
+    legacy(site.engine, "p2", "read_legacy_mid", "2026-12-12T12:00:00Z")
+    p2 = [r.read_at for r in live_reads(site.engine) if r.project_id == "p2"]
+    assert p2 == sorted(p2)
 
 
 async def test_each_token_has_a_live_read_rate_limit(site: Site) -> None:
