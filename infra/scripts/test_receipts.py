@@ -313,6 +313,7 @@ RUNLOG_ORDER_RATCHET = 1796884211
 # P17.01-P17.14 (P17.19 review): a placeholder 2026-12-09T23:59Z stamp under the FAZ P16 row of 2026-12-10T12:00Z
 # P15.25, P15.26 (P15 review r1): stamped at their work end, committed (15:52:56Z, 15:53:31Z) after the P15.24 row of 15:52Z
 # P16.24 (chain integration): stamped at its work end in a parallel slot, cherry-picked under the P16.23 row of 17:24Z
+# P17.36 (chain integration): stamped at its work end in a parallel slot, cherry-picked under the P17.35 row of 18:36Z
 OUT_OF_ORDER_RUNLOG_ROWS = {('P16.04', '2026-12-09T07:10Z'), ('P17.01', '2026-12-09T23:59Z'),
                             ('P17.02', '2026-12-09T23:59Z'), ('P17.03', '2026-12-09T23:59Z'),
                             ('P17.04', '2026-12-09T23:59Z'), ('P17.05', '2026-12-09T23:59Z'),
@@ -322,7 +323,7 @@ OUT_OF_ORDER_RUNLOG_ROWS = {('P16.04', '2026-12-09T07:10Z'), ('P17.01', '2026-12
                             ('P17.12', '2026-12-09T23:59Z'), ('P17.13', '2026-12-09T23:59Z'),
                             ('P17.14', '2026-12-09T23:59Z'),
                             ('P15.25', '2026-12-12T15:12Z'), ('P15.26', '2026-12-12T15:14Z'),
-                            ('P16.24', '2026-12-12T17:17Z')}
+                            ('P16.24', '2026-12-12T17:17Z'), ('P17.36', '2026-12-12T18:30Z')}
 
 
 def runlog_rows_stamped_before_previous(blame_porcelain, since=RUNLOG_ORDER_RATCHET,
