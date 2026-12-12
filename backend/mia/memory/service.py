@@ -56,7 +56,14 @@ from sqlalchemy import Connection, Engine, func, select, union_all
 from mia.memory import budget, policy
 from mia.memory import settings as memory_settings
 from mia.memory.freshness import check_duplicate, review_by
-from mia.memory.kinds import TEMPLATES, MemoryLinkError, check_entry, check_note, link_targets
+from mia.memory.kinds import (
+    GENERATED_PAGES,
+    TEMPLATES,
+    MemoryLinkError,
+    check_entry,
+    check_note,
+    link_targets,
+)
 from mia.memory.screen import screen, vault_matcher
 from mia.memory.store import (
     MAX_CLIENT_NAME_BYTES,
@@ -796,11 +803,24 @@ class MemoryService:
                         savepoint.commit()
                         results[number] = done
                         progress = True
-                    if not retry or not progress:
-                        for number, item, link_error in retry:
-                            results[number] = Imported(item.path, item.slug, None, "refuse", error=link_error)
+                    if not retry:
                         break
-                    pending = [(number, item) for number, item, _exc in retry]
+                    if progress:
+                        pending = [(number, item) for number, item, _exc in retry]
+                        continue
+                    # no note of the rest landed: they may link each other (a cycle); land them together
+                    pending = self._import_cycle(
+                        conn,
+                        project_id,
+                        retry,
+                        results,
+                        meta,
+                        now,
+                        matchers,
+                        allowed,
+                        agent,
+                        review_every_write,
+                    )
                 logged = self._import_entries(
                     conn, project_id, entries, meta, now, matchers, agent, review_every_write
                 )
@@ -812,6 +832,71 @@ class MemoryService:
             else:
                 work.commit()
         return [results[n] for n in sorted(results)] + logged
+
+    def _import_cycle(
+        self,
+        conn: Connection,
+        project_id: str,
+        retry: Sequence[tuple[int, ImportNote, MemoryStoreError]],
+        results: dict[int, Imported],
+        meta: WriteMeta,
+        now: datetime,
+        matchers: tuple[Redactor, ...],
+        allowed: tuple[str, ...],
+        agent: bool,
+        review_every_write: bool,
+    ) -> list[tuple[int, ImportNote]]:
+        """Land notes whose links wait on each other (P19 review r1): each may link the others, then every
+        landed note's links must name a note that now exists. When one does not (its partner was refused or
+        held), the whole pass is rolled back, those notes are refused and the rest go back to the import
+        loop; the set shrinks every time, so the loop ends. Returns the notes to try again."""
+        coming = frozenset(item.slug for _number, item, _exc in retry)
+        cycle = conn.begin_nested()
+        landed: dict[int, Imported] = {}
+        refused: dict[int, Imported] = {}
+        for number, item, _exc in retry:
+            savepoint = conn.begin_nested()
+            try:
+                done = self._import_note(
+                    conn,
+                    project_id,
+                    item,
+                    meta,
+                    now,
+                    matchers,
+                    allowed,
+                    agent,
+                    review_every_write,
+                    coming=coming,
+                )
+            except MemoryStoreError as exc:
+                savepoint.rollback()
+                refused[number] = Imported(item.path, item.slug, None, "refuse", error=exc)
+                continue
+            savepoint.commit()
+            landed[number] = done
+        present = {n.slug for n in MemoryStore.notes_in(conn, project_id)} | set(GENERATED_PAGES)
+        dangling: dict[int, str] = {}
+        for number, done in landed.items():
+            links = done.note.links if done.note is not None and done.proposal is None else ()
+            missing = [t for t in links if t not in present]
+            if missing:
+                dangling[number] = missing[0]
+        if not dangling:
+            cycle.commit()
+            results.update(landed)
+            results.update(refused)
+            return []
+        cycle.rollback()
+        by_number = {number: item for number, item, _exc in retry}
+        for number, target in dangling.items():
+            item = by_number[number]
+            error = MemoryLinkError(
+                f"memory_link: [[{target}]] names no note in this project; that note was not imported"
+            )
+            results[number] = Imported(item.path, item.slug, None, "refuse", error=error)
+        results.update(refused)
+        return [(n, item) for n, item in by_number.items() if n not in dangling and n not in refused]
 
     def _land(
         self,
@@ -858,6 +943,8 @@ class MemoryService:
         allowed: tuple[str, ...],
         agent: bool,
         review_every_write: bool,
+        *,
+        coming: Collection[str] = (),
     ) -> Imported:
         slug = item.slug
         existing = self.store.find_in(conn, project_id, slug)
@@ -873,7 +960,7 @@ class MemoryService:
             notes = MemoryStore.notes_in(c, project_id)
             written = _content(values)
             view = notes if values["status"] == "active" else _as_active(notes)
-            check_note(view, slug, written, creating=action == "create")
+            check_note(view, slug, written, creating=action == "create", coming=coming)
             budget.check_write(notes, slug, written, status=values["status"], action=action)
             if agent:  # an agent's import is limited like its other writes (P19 review r1)
                 budget.check_rate(_agent_writes(c, project_id, meta.actor, now))
@@ -884,7 +971,7 @@ class MemoryService:
         def op(c: Connection) -> Note:
             notes = MemoryStore.notes_in(c, project_id)
             view = notes if status == "active" else _as_active(notes)
-            checked = check_note(view, slug, content, creating=existing is None)
+            checked = check_note(view, slug, content, creating=existing is None, coming=coming)
             if existing is None:
                 return self.store.create_in(
                     c, project_id, slug, checked, meta, now=now, status=status, guard=guard

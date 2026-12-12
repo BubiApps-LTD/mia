@@ -228,7 +228,9 @@ def _date(front: dict[str, object], key: str) -> str | None:
         else:
             return text
     shown = repr(text[:40]) if text is not None else "not a date"
-    raise MemoryImportError(f"memory_import: {key} is {shown}; write a date such as 2026-01-31 or leave it out")
+    raise MemoryImportError(
+        f"memory_import: {key} is {shown}; write a date such as 2026-01-31 or leave it out"
+    )
 
 
 def _split(text: str) -> tuple[dict[str, object], str, int]:

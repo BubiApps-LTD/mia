@@ -421,9 +421,15 @@ def test_mutually_linked_notes_round_trip_into_an_empty_project(tmp_path: Path) 
     # P19-R0-7: A links to B and B links to A; each import pass used to wait for the other and refuse both
     engine = _engine(tmp_path)
     service = MemoryService(engine)
-    service.create(PROJECT, "pricing", _note("Pricing", "# Pricing\n\nThe annual plan leads.\n"), OWNER, now=NOW)
     service.create(
-        PROJECT, "paywall", _note("Paywall", "# Paywall\n\nIt shows the plans of [[pricing]].\n"), OWNER, now=NOW
+        PROJECT, "pricing", _note("Pricing", "# Pricing\n\nThe annual plan leads.\n"), OWNER, now=NOW
+    )
+    service.create(
+        PROJECT,
+        "paywall",
+        _note("Paywall", "# Paywall\n\nIt shows the plans of [[pricing]].\n"),
+        OWNER,
+        now=NOW,
     )
     service.update(
         PROJECT,
@@ -437,10 +443,14 @@ def test_mutually_linked_notes_round_trip_into_an_empty_project(tmp_path: Path) 
     assert len(files) == 2
 
     dry = import_files(service, EMPTY, files, IMPORT, now=NOW, dry_run=True)
-    assert [(r.path, r.outcome) for r in dry.rows] == [("paywall.md", "create"), ("pricing.md", "create")], dry
+    assert [(r.path, r.outcome) for r in dry.rows] == [("paywall.md", "create"), ("pricing.md", "create")], (
+        dry
+    )
     assert _state(engine, EMPTY) == ((), 0, 0)
     done = import_files(service, EMPTY, files, IMPORT, now=NOW, dry_run=False)
-    assert [(r.path, r.outcome) for r in done.rows] == [("paywall.md", "create"), ("pricing.md", "create")], done
+    assert [(r.path, r.outcome) for r in done.rows] == [("paywall.md", "create"), ("pricing.md", "create")], (
+        done
+    )
     store = MemoryStore(engine)
     assert store.get(EMPTY, "pricing").links == ("paywall",)
     assert store.get(EMPTY, "paywall").links == ("pricing",)
@@ -461,7 +471,7 @@ def test_mutually_linked_notes_round_trip_into_an_empty_project(tmp_path: Path) 
 
 
 def test_a_malformed_frontmatter_date_refuses_only_its_file(tmp_path: Path) -> None:
-    # P19-R0-5: a quoted verified_at 'unknown' raised ValueError outside the per-file refusal and aborted it all
+    # P19-R0-5: a quoted verified_at 'unknown' raised ValueError outside the per-file refusal, aborting all
     engine = _engine(tmp_path)
     service = MemoryService(engine)
     bad = '---\nkind: topic\nverified_at: "unknown"\n---\n# Pricing\n\nThe annual plan leads the paywall.\n'
@@ -483,7 +493,7 @@ def test_a_malformed_frontmatter_date_refuses_only_its_file(tmp_path: Path) -> N
 
 
 def test_an_agents_import_counts_against_its_hourly_write_limit(tmp_path: Path) -> None:
-    # P19-R0-6: memory_import wrote as author_kind import and never checked or counted the token's agent writes
+    # P19-R0-6: memory_import wrote as author_kind import and never checked or counted the token's writes
     engine = _engine(tmp_path)
     service = MemoryService(engine)
     tools = MemoryWriteToolService(lambda: engine, clock=lambda: NOW)
@@ -495,7 +505,10 @@ def test_an_agents_import_counts_against_its_hourly_write_limit(tmp_path: Path) 
         service.update(EMPTY, "rate", _note("Rate", body), base_revision=i, meta=agent, now=start)
     files = [
         {"path": "store-listing.md", "content": _topic("Store listing", "How the store listing leads", GOOD)},
-        {"path": "pricing.md", "content": _topic("Pricing", "Which plan the paywall leads with", "# P\n\nAnnual.\n")},
+        {
+            "path": "pricing.md",
+            "content": _topic("Pricing", "Which plan the paywall leads with", "# P\n\nAnnual.\n"),
+        },
     ]
     done = tools.import_(WRITER, None, EMPTY, files, False)  # writes 60 and 61 of the token
     rows = {r.path: r for r in done.rows}
@@ -503,7 +516,9 @@ def test_an_agents_import_counts_against_its_hourly_write_limit(tmp_path: Path) 
     assert (rows["store-listing.md"].outcome, rows["store-listing.md"].rule) == ("refuse", "memory_budget")
     # the import's write counts: the token's next ordinary write is the 61st
     with pytest.raises(Exception, match="within an hour"):
-        service.update(EMPTY, "rate", _note("Rate", "# Rate\n\nLate.\n"), base_revision=59, meta=agent, now=NOW)
+        service.update(
+            EMPTY, "rate", _note("Rate", "# Rate\n\nLate.\n"), base_revision=59, meta=agent, now=NOW
+        )
     # a person's panel import is not an agent write and is never limited
     person = import_files(
         service, EMPTY, [ImportFile("store-listing.md", files[0]["content"])], IMPORT, now=NOW, dry_run=False

@@ -16,7 +16,7 @@
 
 import difflib
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import replace
 from typing import Final
 
@@ -168,13 +168,20 @@ def _check_markdown(body: str) -> None:
             )
 
 
-def _check_links(notes: Sequence[Note], slug: str, body: str) -> tuple[str, ...]:
+def _check_links(
+    notes: Sequence[Note], slug: str, body: str, coming: Collection[str] = ()
+) -> tuple[str, ...]:
     by_slug = {n.slug: n for n in notes}
     active = sorted(n.slug for n in notes if n.status == "active" and n.slug != slug)
     targets: list[str] = []
     for target, _heading in parse_links(body):
         note = by_slug.get(target)
-        if target == slug or target in GENERATED_PAGES or (note is not None and note.status == "active"):
+        if (
+            target == slug
+            or target in GENERATED_PAGES
+            or (note is not None and note.status == "active")
+            or (note is None and target in coming)
+        ):
             if target not in targets:
                 targets.append(target)
             continue
@@ -189,11 +196,15 @@ def _check_links(notes: Sequence[Note], slug: str, body: str) -> tuple[str, ...]
     return tuple(targets)
 
 
-def check_note(notes: Sequence[Note], slug: str, content: NoteContent, *, creating: bool) -> NoteContent:
+def check_note(
+    notes: Sequence[Note], slug: str, content: NoteContent, *, creating: bool, coming: Collection[str] = ()
+) -> NoteContent:
     """Check kind, slug, hub uniqueness, Markdown and links of a write; return the content with its links.
 
     ``notes`` are every note of the project, archived ones included (``MemoryStore.list(project,
-    include_archived=True)``); hints and link targets come only from them (U-09).
+    include_archived=True)``); hints and link targets come only from them (U-09). ``coming`` are slugs an
+    import creates in the same transaction (notes that link each other, P19 review r1): a link to one of
+    them passes here and the import checks after the set that each one exists.
     """
     _check_slug(slug, content.kind)
     existing = next((n for n in notes if n.slug == slug), None)
@@ -213,7 +224,7 @@ def check_note(notes: Sequence[Note], slug: str, content: NoteContent, *, creati
             )
     _check_markdown(content.body)
     _check_supersedes(notes, slug, content.supersedes)
-    return replace(content, links=_check_links(notes, slug, content.body))
+    return replace(content, links=_check_links(notes, slug, content.body, coming))
 
 
 def _check_supersedes(notes: Sequence[Note], slug: str, supersedes: str | None) -> None:
