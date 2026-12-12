@@ -583,11 +583,67 @@ def test_verify_task_dead_lane(root):
     ], summary
 
 
+
+# The K2 steps of a repo with backend/ and panel/ (no Dockerfile), in verify.sh's step order; perf runs last.
+K2_ORDER = ['docs:check', 'blueprint:check', 'invariants:check', 'gates:test', 'catalog:check', 'instructions:lint',
+            'deprecations:check', 'ruff', 'mypy', 'import-linter', 'writes:guard', 'sandbox:test', 'secrets:test',
+            'egress:test', 'ssrf:test', 'oauth:test', 'replacement:test', 'erasure:test', 'writes:recovery',
+            'mcp:budget', 'mcp:conformance', 'mcp:parity', 'isolation:test', 'memory:budget', 'connector:contract',
+            'warehouse:rebuild', 'migrations:test', 'panel:security', 'repo:test', 'pytest', 'panel install',
+            'panel lint', 'panel typecheck', 'panel test', 'panel budget', 'site:check', 'deps:check', 'pytest perf']
+
+
+def _k2(root, jobs, fail='^$', slow='^uv run pytest -q -n'):
+    log = os.path.join(root, f'k2-calls-{jobs}-{len(fail)}.log')
+    env = dict(os.environ, PATH=os.path.join(root, 'bin') + os.pathsep + os.environ['PATH'], FAKE_LOG=log,
+               FAKE_FAIL=fail, FAKE_SLOW=slow, VERIFY_JOBS=str(jobs))
+    r = subprocess.run(['bash', os.path.join(root, 'infra/scripts/verify.sh'), 'batch'],
+                       capture_output=True, text=True, env=env, timeout=180)
+    spans = {}
+    for line in open(log, encoding='utf-8').read().splitlines():
+        kind, label, at = line.split('|')
+        spans.setdefault(label, {})[kind] = float(at)
+    summary = [ln for ln in r.stdout.splitlines() if ln.split(' ', 1)[0] in ('PASS', 'FAIL', 'SKIP')]
+    return r.returncode, r.stdout + r.stderr, summary, {k: (v['start'], v['end']) for k, v in spans.items()}
+
+
+def test_verify_batch_lanes(root):
+    # Owner decision 2026-12-12: K2 runs in the K1 lanes too (it took ~44-50 minutes one step at a time). perf:bench
+    # times need a quiet machine, so `pytest perf` runs alone after every lane; the backend suite leaves
+    # tests/gates to the named gate steps, so each gate test runs once, and hands tests to workers one by one.
+    _k1_repo(root)
+    write(root, 'bin/docker', '#!/usr/bin/env bash\nexit 1\n')  # no daemon: no image:size step either way
+    os.chmod(os.path.join(root, 'bin/docker'), 0o755)
+    code, out, summary, spans = _k2(root, 4)
+    assert code == 0, out
+    assert [ln.rsplit(' (', 1)[0] for ln in summary] == [f'PASS {n}' for n in K2_ORDER], summary
+    assert 1 < _max_overlap(spans) <= 4, spans
+    suite = [k for k in spans if k.startswith('uv run pytest -q -n')]
+    assert len(suite) == 1 and '--dist loadgroup' in suite[0], sorted(spans)
+    assert '--ignore=tests/perf' in suite[0] and '--ignore=tests/gates' in suite[0], sorted(spans)
+    perf = [v for k, v in spans.items() if k.startswith('uv run pytest -q tests/perf')]
+    assert len(perf) == 1, sorted(spans)
+    assert all(e <= perf[0][0] for k, (_, e) in spans.items() if not k.startswith('uv run pytest -q tests/perf')), spans
+    # The panel lane keeps K2's step order: install, the panel steps, then deps:check.
+    lane = ['pnpm install', 'pnpm -s lint', 'pnpm -s typecheck', 'pnpm -s test', 'pnpm -s budget', 'gate deps:check']
+    panel = [next(v for k, v in spans.items() if k.startswith(p)) for p in lane]
+    assert all(a[1] <= b[0] for a, b in zip(panel, panel[1:])), panel
+    # VERIFY_JOBS=1 is the serial run with the same summary.
+    _code, _out, serial, spans = _k2(root, 1)
+    assert [ln.rsplit(' (', 1)[0] for ln in serial] == [ln.rsplit(' (', 1)[0] for ln in summary], serial
+    assert _max_overlap(spans) == 1, spans
+    # A failing lane step fails the run; the other lanes and the perf run still run and report.
+    code, out, summary, spans = _k2(root, 4, fail='^gate mcp:parity')
+    assert code == 1, out
+    assert [ln.split(' ', 1)[0] for ln in summary] == ['FAIL' if n == 'mcp:parity' else 'PASS' for n in K2_ORDER], summary
+    assert 'boom gate mcp:parity' in out[out.index('── mcp:parity (last 40 lines) ──'):], out
+
+
 def main():
     for test in (test_lang, test_lang_panel_ui, test_spdx, test_metrics_guard, test_blueprint, test_links,
                  test_commands, test_triggers,
                  test_container, test_image_size, test_smoke, test_verify_task_lanes, test_verify_task_bash32,
-                 test_verify_task_dead_lane):
+                 test_verify_task_dead_lane, test_verify_batch_lanes):
         with tempfile.TemporaryDirectory() as root:
             test(root)
     print('gate tests passed')

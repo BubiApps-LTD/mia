@@ -3,9 +3,10 @@
 # K1 (task) and K2 (batch). Output: the tail of failed steps' logs, then one summary line per step in step order.
 # Components that do not exist yet are skipped with a SKIP line; later phases add their steps here
 # (backend: ruff/mypy/pytest, panel: eslint/tsc/vitest, product gates) — see docs/development/verification.md.
-# K2 runs its steps one by one. K1 queues them and runs them in parallel lanes (owner decision 2026-12-11):
+# K1 and K2 queue their steps and run them in parallel lanes (owner decisions 2026-12-11 K1, 2026-12-12 K2):
 # steps that share state (the docker daemon, panel/node_modules and builds) share a lane and run in step order,
 # every other step is a lane of its own; at most VERIFY_JOBS lanes run at once (default nproc/2, 2 to 6).
+# K2's `pytest perf` (perf:bench timings) needs a quiet machine: it runs alone after every lane has finished.
 # Bash 3.2 (macOS's system Bash) runs it: no associative arrays, no `wait -n` (gates:test checks both).
 set -uo pipefail
 cd "$(dirname "$0")/../.."
@@ -17,7 +18,7 @@ logdir=$(mktemp -d)
 trap 'rm -rf "$logdir"' EXIT
 G=infra/scripts/gate
 
-run() {
+run_now() {
   local name=$1; shift
   local t0=$SECONDS log="$logdir/${name//[^a-zA-Z0-9]/_}.log"
   if "$@" >"$log" 2>&1; then
@@ -29,6 +30,7 @@ run() {
     tail -40 "$log"
   fi
 }
+run() { run_now "$@"; }
 skip() { summary+=("SKIP $1"); }
 
 # K1 lanes. `run` and `skip` queue the step instead; run_queue runs the lanes and collects the results in step order.
@@ -42,10 +44,10 @@ lane_of() {
     *) echo "${1//[^a-zA-Z0-9]/_}" ;;
   esac
 }
-# Rough seconds per step (K1 runs, 2026-12): the longest lanes start first so they do not end the run alone.
+# Rough seconds per step (K1 and K2 runs, 2026-12): the longest lanes start first so they do not end the run alone.
 cost_of() {
   case $1 in
-    pytest*) echo 90 ;; warehouse:rebuild) echo 78 ;; mypy) echo 60 ;; "panel lint") echo 45 ;;
+    pytest) echo 900 ;; pytest*) echo 90 ;; warehouse:rebuild) echo 78 ;; mypy) echo 60 ;; "panel lint") echo 45 ;;
     eval_agent_pack|mcp:conformance) echo 40 ;; oauth:test) echo 35 ;; scn_*|writes:guard|site:check) echo 30 ;;
     isolation:test) echo 24 ;; panel:security|"panel "*) echo 19 ;; *) echo 5 ;;
   esac
@@ -210,6 +212,9 @@ case "$mode" in
     run_queue
     ;;
   batch)
+    run() { local name=$1; shift; queue "$(lane_of "$name")" "$name" "$@"; }
+    skip() { queue "$(lane_of "$1")" "$1"; }
+    export MIA_PYTEST_PARALLEL=1  # steps run side by side: no hypothesis deadline (backend/tests/conftest.py)
     run "docs:check" $G docs:check
     run "blueprint:check" $G blueprint:check
     run "invariants:check" $G invariants:check
@@ -233,14 +238,20 @@ case "$mode" in
       run "oauth:test" $G oauth:test
       for g in replacement:test erasure:test writes:recovery mcp:budget mcp:conformance mcp:parity isolation:test memory:budget connector:contract \
         warehouse:rebuild migrations:test panel:security repo:test; do run "$g" $G "$g"; done
-      # One worker per core (P0.18): the serial suite took ~17 min; perf:bench timings run alone afterwards.
-      run "pytest" bash -c "cd backend && uv run pytest -q -n \"${MIA_PYTEST_WORKERS:-auto}\" --dist loadfile --ignore=tests/perf"
-      run "pytest perf" bash -c "cd backend && uv run pytest -q tests/perf"
+      # One worker per core (P0.18): the serial suite took ~17 min. Tests go to workers one by one (loadgroup;
+      # a file sharing a module-scoped fixture stays together, backend/tests/conftest.py): under loadfile the
+      # slowest file held the run. tests/gates runs once, in the named gate steps above; perf:bench timings run
+      # alone after the lanes (below).
+      run "pytest" bash -c "cd backend && uv run pytest -q -n \"${MIA_PYTEST_WORKERS:-auto}\" --dist loadgroup --ignore=tests/perf --ignore=tests/gates"
     else skip "backend (not present yet)"; fi
     if [ -f panel/package.json ]; then panel_steps
     else skip "panel (not present yet)"; fi
     run "site:check" $G site:check
     run "deps:check" $G deps:check
+    run_queue
+    if [ -f backend/pyproject.toml ]; then
+      run_now "pytest perf" env -u MIA_PYTEST_PARALLEL bash -c "cd backend && uv run pytest -q tests/perf"
+    fi
     ;;
   *) echo "usage: verify.sh task|batch [pytest targets]" >&2; exit 2 ;;
 esac

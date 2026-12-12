@@ -22,6 +22,7 @@ import os
 import secrets
 import shutil
 import socket
+import sys
 import threading
 import time
 from collections.abc import Iterator
@@ -36,7 +37,7 @@ import uvicorn
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 from mcp.shared._httpx_utils import create_mcp_http_client
-from mcp.types import CallToolResult
+from mcp.types import CallToolResult, TextContent
 
 from mia.app import create_app
 from mia.build import build_id
@@ -1204,6 +1205,10 @@ async def _listing(
     cursor: str | None = None
     for _ in range(50):
         result = await call(site, who, "catalog_list", **args, **({"cursor": cursor} if cursor else {}))
+        if cursor and result.is_error and "stale cursor" in text(result):
+            # the site's scheduler published a new generation between two pages: start over, as an agent does
+            tables, texts, cursor = [], [], None
+            continue
         page = ok(result)
         if not texts:
             hidden = page["hidden"]
@@ -1213,6 +1218,41 @@ async def _listing(
         if cursor is None:
             return tables, texts, hidden
     raise AssertionError("catalog_list did not end its pages")
+
+
+async def test_listing_starts_over_when_a_new_generation_makes_the_cursor_stale(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A generation published between two catalog_list pages answers "stale cursor" (reader.py); the
+    helper then lists again from the first page instead of failing the paging test (seen under K2 load)."""
+
+    def page(tables: list[str], cursor: str | None) -> CallToolResult:
+        body = {"tables": [{"table": t} for t in tables], "next_cursor": cursor, "hidden": 0}
+        return CallToolResult(
+            content=[TextContent(type="text", text=",".join(tables))], structured_content=body
+        )
+
+    stale = CallToolResult(
+        content=[TextContent(type="text", text="unknown or stale cursor; call catalog_list again")],
+        is_error=True,
+    )
+    answers = [page(["a"], "c1"), stale, page(["a", "b"], "c2"), page(["c"], None)]
+    asked: list[dict[str, Any]] = []
+
+    async def fake_call(site: dict[str, str], who: str, name: str, **args: Any) -> CallToolResult:
+        asked.append(args)
+        return answers.pop(0)
+
+    monkeypatch.setattr(sys.modules[__name__], "call", fake_call)
+    tables, texts, _ = await _listing({}, "all", layer="core")
+    assert [t["table"] for t in tables] == ["a", "b", "c"]
+    assert texts == ["a,b", "c"]
+    assert asked == [
+        {"layer": "core"},
+        {"layer": "core", "cursor": "c1"},
+        {"layer": "core"},
+        {"layer": "core", "cursor": "c2"},
+    ]
 
 
 async def test_catalog_list_names_columns_within_budget(site: dict[str, str]) -> None:
