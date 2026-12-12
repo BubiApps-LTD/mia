@@ -348,14 +348,14 @@ def frozen_list(data_dir: Path) -> Iterator[frozenset[str]]:
     """The list, read under the erasure folder's exclusive ``flock`` that every change of the list takes:
     it cannot grow until the block ends. A pull checks its staged rows against it and commits its manifest
     inside the block (module docstring); nothing in the block may change the list or the pending file. A
-    backup snapshot holds it too, around its writer barrier, so it reads the two files as one pair (P17.37).
+    backup takes no erasure folder lock (P17 review r1): it links the list before ``pending.json``.
 
     Without an ``erasure/`` folder there is no list and nothing to freeze: the block yields the empty list
     and creates no folder. The list can only appear through an erasure (which waits for admitted pulls,
     ``erasure_lock``) or through a pull linking an id already on it, so it cannot appear inside the block.
 
-    On an event loop thread it never waits (P17.40): a backup holds the lock around its writer barrier, which
-    can wait for a long commit, so the block takes the lock without blocking or raises ``PullLockBusyError``
+    On an event loop thread it never waits (P17.40): another holder (a list change off the loop) may hold it,
+    so the block takes the lock without blocking or raises ``PullLockBusyError``
     (transient: the pull discards what it staged and the scheduler retries it). Off the loop it waits."""
     if not (data_dir / ERASURE_DIR).is_dir():
         yield frozenset()
