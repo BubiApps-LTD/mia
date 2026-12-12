@@ -1097,6 +1097,59 @@ def test_an_owed_erasure_interrupted_after_the_lake_step_finishes_after_a_restar
         assert not [line for line in surfaces[place] if "alias-b" in line], place
 
 
+def test_a_restore_erases_the_rows_of_an_owed_id_the_restored_list_lacks(tmp_path: Path) -> None:
+    # P17.34 (P17 review r3): the backup captured pending.json after a pull owed alias-b's erasure and before
+    # it put alias-b on the list (``owe_erasure`` runs first). Restored into a fresh folder, the list holds
+    # only u-1, whose rows are gone, and the plain alias-b is in no process's memory. The re-erasure must
+    # still find alias-b by its owed hash in the lake and erase its older rows before it settles the debt.
+    from mia.connectors.revenuecat.export import TRANSACTIONS_SCHEMA
+    from mia.lake import suppression
+    from mia.lake.erasure import reapply_suppression
+    from mia.lake.suppression import add_pending, load_pending
+
+    make_store(tmp_path)
+    lake = tmp_path / "lake"
+    clock = Clock(datetime(2026, 2, 1, tzinfo=UTC))
+    _raw_write(lake, clock, "revenuecat", "transactions", TRANSACTIONS_SCHEMA,
+               {"store_transaction_id": "tx-b", "rc_original_app_user_id": "alias-b",
+                "rc_last_seen_app_user_id_alias": "alias-b"})  # fmt: skip
+    _raw_write(lake, clock, "revenuecat", "transactions", TRANSACTIONS_SCHEMA,
+               {"store_transaction_id": "tx-c", "rc_original_app_user_id": "u-3"})  # fmt: skip
+    # the restored erasure folder: the backup's list and the backup's owed hashes, nothing in memory
+    add_suppression(tmp_path, {id_hash("u-1")})
+    add_pending(tmp_path, {id_hash("alias-b")})
+    suppression._PENDING_IDS.clear()
+
+    report = reapply_suppression(tmp_path)
+
+    assert report is not None
+    assert report.rows == 1
+    assert _kept(lake, "store_transaction_id") == ["tx-c"]
+    assert load_pending(tmp_path) == frozenset()
+    assert id_hash("alias-b") in load_suppression(tmp_path)
+
+
+def test_a_restore_with_only_an_owed_erasure_still_runs_it(tmp_path: Path) -> None:
+    # P17.34: an owed hash with no list at all (a list file lost or not yet written) is still erased: the
+    # re-erasure runs for the owed ids alone instead of returning before it looks at them.
+    from mia.connectors.revenuecat.export import TRANSACTIONS_SCHEMA
+    from mia.lake import suppression
+    from mia.lake.erasure import reapply_suppression
+    from mia.lake.suppression import add_pending, load_pending
+
+    make_store(tmp_path)
+    lake = tmp_path / "lake"
+    clock = Clock(datetime(2026, 2, 1, tzinfo=UTC))
+    _raw_write(lake, clock, "revenuecat", "transactions", TRANSACTIONS_SCHEMA,
+               {"store_transaction_id": "tx-b", "rc_original_app_user_id": "alias-b"})  # fmt: skip
+    add_pending(tmp_path, {id_hash("alias-b")})
+    suppression._PENDING_IDS.clear()
+
+    assert reapply_suppression(tmp_path) is not None
+    assert _kept(lake, "store_transaction_id") == []
+    assert load_pending(tmp_path) == frozenset()
+
+
 def test_a_sweep_never_removes_the_files_of_a_running_pull(tmp_path: Path) -> None:
     # P17F-r2-erasure-sweep: the owed erasure sweeps the lake for crash leftovers after it let go of the
     # erasure lock; a pull that started meanwhile has staged a temporary part. The sweep waits for every

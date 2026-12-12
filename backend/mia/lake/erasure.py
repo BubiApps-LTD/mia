@@ -686,18 +686,21 @@ def reapply_suppression(
 ) -> PurgeReport | None:
     """Erase the suppressed ids again after a restore ("suppress on restore"); None without a list.
 
-    The restore (P10.05) keeps the union of the current list and the backup's list, then calls this.
+    The restore (P10.05) keeps the union of the current list and the backup's list (and of the owed hashes),
+    then calls this. The owed hashes seed it as well as the list's (P17.34): a backup taken after a pull owed
+    an id's erasure and before it put the id on the list holds the hash only in ``pending.json``, so the
+    restored list lacks it and no process remembers the id; it is found again by its hash in the lake.
     """
     from mia.state import open_state, state_path
 
     with offline(data_dir):  # as for a purge: the service must be stopped
         hashes = load_suppression(data_dir)
-        if not hashes:
-            return None
         owed = load_pending(data_dir)  # on the list too: this erases them (P17 review r2)
+        if not hashes and not owed:
+            return None
         engine = open_state(state_path(data_dir))
         try:
-            seeds = recover_ids(data_dir / "lake", hashes)
+            seeds = recover_ids(data_dir / "lake", hashes | owed) | set(pending_ids(owed).values())
             report = _erase(
                 data_dir, engine, seeds, setting=RESTORE_SETTING, always_record=False, clock=clock,
                 new_id=new_id, follow_lake=bool(owed), owed=owed,

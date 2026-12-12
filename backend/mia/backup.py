@@ -636,7 +636,7 @@ def restore_backup(
 
 def _restore_stopped(data_dir: Path, archive: Path, lake_from: Path | None, timeout: float) -> RestoreResult:
     from mia.lake.erasure import reapply_suppression
-    from mia.lake.suppression import load_suppression
+    from mia.lake.suppression import load_pending, load_suppression
     from mia.warehouse.integrity import WarehouseState, inspect_warehouse
 
     for name in LAYOUT:  # a restore onto an empty volume gets the whole layout
@@ -685,7 +685,8 @@ def _restore_stopped(data_dir: Path, archive: Path, lake_from: Path | None, time
         rebuilt = _settle_generation(data_dir, generation if gen_ok else None)
         if not gen_ok:
             notes.append("the backup's generation is missing or damaged: the warehouse was rebuilt")
-        report = reapply_suppression(data_dir) if load_suppression(data_dir) else None
+        owes = load_suppression(data_dir) or load_pending(data_dir)  # an owed hash alone erases too (P17.34)
+        report = reapply_suppression(data_dir) if owes else None
     finally:
         shutil.rmtree(staging, ignore_errors=True)
     return RestoreResult(
