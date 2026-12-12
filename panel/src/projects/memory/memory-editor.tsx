@@ -89,6 +89,7 @@ export function NoteEditor({
         projectId={projectId}
         slug={undefined}
         original={original}
+        facts={NO_FACTS}
         kinds={kinds}
         overview={overview}
         heading="New note"
@@ -105,11 +106,24 @@ export function NoteEditor({
       projectId={projectId}
       slug={slug}
       original={fromNote(note)}
+      facts={factsOf(note)}
       kinds={[note.kind]}
       overview={overview}
       heading={`Edit ${note.title}`}
     />
   );
+}
+
+/** Fields the editor does not show; a save sends them back unchanged (a PUT replaces the whole note). */
+interface Facts {
+  as_of: string | null;
+  supersedes: string | null;
+}
+
+const NO_FACTS: Facts = { as_of: null, supersedes: null };
+
+function factsOf(note: MemoryNoteView): Facts {
+  return { as_of: note.as_of, supersedes: note.supersedes };
 }
 
 function fromNote(note: MemoryNoteView): Draft {
@@ -140,6 +154,7 @@ function Editor({
   projectId,
   slug,
   original,
+  facts,
   kinds,
   overview,
   heading,
@@ -147,6 +162,7 @@ function Editor({
   projectId: string;
   slug: string | undefined;
   original: Draft;
+  facts: Facts;
   kinds: string[];
   overview: MemoryOverview;
   heading: string;
@@ -160,6 +176,7 @@ function Editor({
   const [errors, setErrors] = useState<Errors>({});
   const [busy, setBusy] = useState(false);
   const [conflict, setConflict] = useState<MemoryNoteView | null>(null);
+  const [kept, setKept] = useState<Facts>(facts);
   const [tab, setTab] = useState("write");
   const headingId = useId();
 
@@ -184,6 +201,8 @@ function Editor({
       title: draft.title,
       summary: draft.summary,
       body: draft.body,
+      as_of: kept.as_of,
+      supersedes: kept.supersedes,
       base_revision: base,
     };
     const { data, error } = await client.PUT("/api/projects/{project_id}/memory/notes/{slug}", {
@@ -210,6 +229,7 @@ function Editor({
       setBusy(false);
       if (note !== undefined) {
         setConflict(note);
+        setKept(factsOf(note));
         return;
       }
       setErrors({ form: errorMessage(current.error, refusal.message) });

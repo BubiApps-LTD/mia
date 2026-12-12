@@ -267,6 +267,26 @@ describe("Memory editor: saving", () => {
     expect(window.sessionStorage.length).toBe(0); // the draft is gone once saved
   });
 
+  it("keeps the note's as_of date and supersedes link when only the title changes", async () => {
+    // P19 review r1 (P19-R0-3): the full replacement omitted both fields and the API stored them as null
+    const fake = new FakeMemory();
+    fake.notes["campaign-naming"] = view("campaign-naming", {
+      as_of: "2026-11-30",
+      supersedes: "old-naming",
+    });
+    const { form } = await openEditor(fake);
+    type(within(form).getByRole("textbox", { name: "Title" }), "Campaign naming rules");
+    fireEvent.click(within(form).getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(fake.puts).toHaveLength(1);
+    });
+    expect(fake.puts[0]?.body).toMatchObject({
+      title: "Campaign naming rules",
+      as_of: "2026-11-30",
+      supersedes: "old-naming",
+    });
+  });
+
   it("shows a server refusal next to the field it names", async () => {
     const fake = new FakeMemory();
     fake.answers.push({
