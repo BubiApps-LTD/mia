@@ -15,14 +15,18 @@ the ``settings`` table of ``state.sqlite``; an absent key means the defaults.
 Project deletion removes the key with the project's memory (``mia.state.project_deletion``, U-09).
 """
 
+import json
 import re
 from dataclasses import dataclass, replace
-from typing import Final
+from datetime import UTC, datetime
+from typing import Any, Final
 
-from sqlalchemy import Connection, Engine, delete
+from sqlalchemy import Connection, Engine, delete, select
+from sqlalchemy.dialects.sqlite import insert
 
+from mia.state.db import immediate
 from mia.state.schema import settings
-from mia.state.settings import get_setting, set_setting
+from mia.state.settings import get_setting
 
 __all__ = [
     "KEY_PREFIX",
@@ -79,7 +83,10 @@ def _email(value: str | None) -> str | None:
 
 def load(engine: Engine, project_id: str) -> MemorySettings:
     """The project's memory settings; an absent or unreadable value gives the defaults."""
-    stored = get_setting(engine, settings_key(project_id))
+    return _parse(get_setting(engine, settings_key(project_id)))
+
+
+def _parse(stored: Any) -> MemorySettings:
     if not isinstance(stored, dict):
         return MemorySettings()
     email = stored.get("support_email")
@@ -98,8 +105,39 @@ def update(
     support_email: str | object | None = UNSET,
     review_every_write: bool | None = None,
 ) -> MemorySettings:
-    """Change the given settings of one project and return them all; ``support_email=None`` clears it."""
-    current = load(engine, project_id)
+    """Change the given settings of one project and return them all; ``support_email=None`` clears it.
+
+    The stored record is read and written back in one ``BEGIN IMMEDIATE`` transaction (P19 review r1): a
+    change that read the record before another change committed would otherwise write its stale values of
+    the settings it did not name back (an agent's e-mail change turning **Review every agent write** off)."""
+    key = settings_key(project_id)
+    with immediate(engine).begin() as conn:
+        raw = conn.execute(select(settings.c.value).where(settings.c.key == key)).scalar_one_or_none()
+        current = _parse(None if raw is None else json.loads(raw))
+        changed = _changed(current, enabled, support_email, review_every_write)
+        if changed != current:
+            now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+            value = {
+                "enabled": changed.enabled,
+                "support_email": changed.support_email,
+                "review_every_write": changed.review_every_write,
+            }
+            stmt = insert(settings).values(key=key, value=json.dumps(value, sort_keys=True), updated_at=now)
+            conn.execute(
+                stmt.on_conflict_do_update(
+                    index_elements=[settings.c.key],
+                    set_={"value": stmt.excluded.value, "updated_at": stmt.excluded.updated_at},
+                )
+            )
+    return changed
+
+
+def _changed(
+    current: MemorySettings,
+    enabled: bool | None,
+    support_email: str | object | None,
+    review_every_write: bool | None,
+) -> MemorySettings:
     changed = current
     if enabled is not None:
         changed = replace(changed, enabled=enabled)
@@ -109,16 +147,6 @@ def update(
         changed = replace(changed, support_email=_email(support_email))
     if review_every_write is not None:
         changed = replace(changed, review_every_write=review_every_write)
-    if changed != current:
-        set_setting(
-            engine,
-            settings_key(project_id),
-            {
-                "enabled": changed.enabled,
-                "support_email": changed.support_email,
-                "review_every_write": changed.review_every_write,
-            },
-        )
     return changed
 
 
