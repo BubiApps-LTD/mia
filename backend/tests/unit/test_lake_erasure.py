@@ -326,6 +326,22 @@ def _lake_text(folder: Path) -> str:
     return json.dumps(_values(folder / "lake"), default=str)
 
 
+def test_an_escaped_suppressed_id_in_a_json_payload_is_dropped_and_the_pull_commits(tmp_path: Path) -> None:
+    """P17.39 (P17 review r3): JSON may spell a plain id with ``\\uXXXX`` escapes. The staged-id check
+    parses the payload and sees the suppressed id, so the drop must see it too, or every retry of the pull
+    raises ``SuppressedMeanwhileError`` and it never commits."""
+    escaped = '{"user_id": "ali\\u0063e"}'  # "alice" as JSON text without the plain word in it
+    assert json.loads(escaped) == {"user_id": "alice"}
+    batch = _rows((None, [], None, escaped), (None, [], None, '{"user_id": "bob"}'))
+    assert matching_rows(batch, {"alice"}) == {0}
+
+    lake = tmp_path / "lake"
+    add_suppression(tmp_path, {id_hash("alice")})
+    _write(lake, Clock(datetime(2026, 2, 1, tzinfo=UTC)), batch)
+    assert [r["payload"] for r in _values(lake)] == ['{"user_id": "bob"}']
+    assert LakeIndex.read(lake).pulls[-1].rows == 1
+
+
 def test_a_purge_keeps_other_peoples_rows_that_share_a_non_personal_value(tmp_path: Path) -> None:
     """P7-RX-1 end to end: Bob's install whose campaign equals Alice's user key survives her purge and
     a re-pull of it is not dropped by the suppression list."""

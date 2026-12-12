@@ -771,7 +771,8 @@ def _payload_ids(
     values: Any, personal: Any, needles: Collection[str] | None
 ) -> Iterator[tuple[int, frozenset[str]]]:
     """(index, personal id values) of every JSON payload among ``values`` that holds one; with ``needles``
-    only the payloads whose text contains one of them are parsed."""
+    only the payloads whose text contains one of them, or a ``\\u`` escape (JSON may spell any character of
+    a plain id that way, so the plain text need not contain it, P17.39), are parsed."""
     looks: Any = pc.fill_null(pc.match_substring_regex(values, _JSON_START), False)
     where = pc.indices_nonzero(looks)
     if len(where) == 0:
@@ -780,7 +781,7 @@ def _payload_ids(
     marks = [personal] * len(texts) if isinstance(personal, bool) else personal.take(where).to_pylist()
     parsed: dict[tuple[str, bool], frozenset[str]] = {}
     for i, text, mark in zip(where.to_pylist(), texts, marks, strict=True):
-        if needles is not None and not any(n in text for n in needles):
+        if needles is not None and "\\u" not in text and not any(n in text for n in needles):
             continue
         key = (text, bool(mark))
         found = parsed.get(key)
@@ -832,7 +833,8 @@ def matching_rows(table: pa.Table | pa.RecordBatch, ids: Collection[str]) -> set
         return hit
     value_set = pa.array(wanted, pa.string())
     targets = set(wanted)
-    # an id of these characters reads the same inside JSON text: payloads without it need no parsing
+    # an id of these characters reads the same inside JSON text unless escaped as \uXXXX: payloads without
+    # it or an escape need no parsing (P17.39: otherwise the writer stages a row its staged-id check rejects)
     needles = wanted if all(_PLAIN.fullmatch(i) for i in wanted) else None
     for values, rows, personal in personal_leaves(table):
         typed = values.cast(pa.string()) if pa.types.is_large_string(values.type) else values
