@@ -43,6 +43,7 @@ from mia.warehouse.publisher import (
     BUSY_KINDS,
     DEFAULT_CAP,
     PUBLISHED_PULLED_AT_KEY,
+    PUBLISHED_PULLS_KEY,
     Publisher,
     read_dirty,
 )
@@ -397,3 +398,38 @@ async def test_after_a_restart_a_pull_committed_with_an_older_answer_time_is_pub
     assert restarted.tick(engine) is not None
     assert older.pull_id in _published_pulls(data_dir, engine)
     assert not Publisher(refreshes, data_dir / "lake").recover(engine)
+
+
+async def test_after_an_upgrade_an_older_pull_before_the_first_counted_publish_is_published(
+    engine: Engine, data_dir: Path
+) -> None:
+    # P17.38: the newest publish ran before the pull count was recorded (an upgraded installation), so
+    # no count exists. An older GA4 answer commits after that publish and the service stops before the
+    # publish that marks the lake dirty: without a count the restart cannot tell the lake holds a pull
+    # the published warehouse does not, so it publishes once and records the count.
+    refreshes = Refreshes(data_dir)
+    writer = LakeWriter(data_dir / "lake")
+    answered = writer.now()
+    rows = [{"source_date": date(2026, 11, 1), "campaign_id": "c-1", "impressions": 3}]
+    day = date(2026, 11, 1)
+    writer.write_pull(
+        PullMeta(SPEC.id, STREAM, "act_1", window_start=day, window_end=day),
+        SCHEMA,
+        [pa.RecordBatch.from_pylist(rows, schema=SCHEMA)],
+    )
+    Publisher(refreshes, data_dir / "lake").publish(engine)
+    set_setting(engine, PUBLISHED_PULLS_KEY, None)  # the publish of the release before the count
+    older = writer.write_pull(
+        PullMeta(SPEC.id, STREAM, "act_2", window_start=day, window_end=day),
+        SCHEMA,
+        [pa.RecordBatch.from_pylist(rows, schema=SCHEMA)],
+        pulled_at=answered,
+    )
+    assert read_dirty(engine) is None
+
+    restarted = Publisher(refreshes, data_dir / "lake")
+    assert restarted.recover(engine)
+    assert restarted.tick(engine) is not None
+    assert older.pull_id in _published_pulls(data_dir, engine)
+    assert not Publisher(refreshes, data_dir / "lake").recover(engine)  # the count is now recorded
+    assert refreshes.calls == 2

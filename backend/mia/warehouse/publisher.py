@@ -520,7 +520,8 @@ class Publisher:
     def recover(self, engine: Engine) -> bool:
         """After a restart: mark the lake dirty when it holds a pull the published warehouse does not: one
         newer than the published one, or more pull records than the newest publish saw (a pull committed
-        with an older ``pulled_at``, P17 review r2).
+        with an older ``pulled_at``, P17 review r2). When no publish has recorded its pull count yet (an
+        upgraded installation, P17.38), it publishes once so such a pull is not missed.
 
         It first settles the deferred jobs the newest publish already holds (``settle_deferred_jobs``)."""
         settled = settle_deferred_jobs(engine)
@@ -536,7 +537,9 @@ class Publisher:
             current = GenerationStore(engine).current()
             published = current.published_at if current is not None else None
         seen = get_setting(engine, PUBLISHED_PULLS_KEY)
-        more = isinstance(seen, int) and not isinstance(seen, bool) and pulls > seen
+        # no count yet (the newest publish predates it, an upgraded installation, P17.38): a pull committed
+        # with an older pulled_at cannot be ruled out, so publish once; that publish records the count
+        more = isinstance(seen, bool) or not isinstance(seen, int) or pulls > seen
         if published is not None and newest <= published and not more:
             return False
         mark_dirty(engine, self._clock(), newest)
