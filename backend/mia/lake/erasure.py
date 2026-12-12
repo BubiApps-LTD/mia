@@ -43,12 +43,14 @@
    those ids, also following the source-reported links of every lake file of a linked stream
    (``lake_links``), with the setting ``identity link reported after an erasure``. The owed hashes go on the
    list with the ids, and every step runs even when no seed is left in the lake (a run killed after its lake
-   step is finished after a restart); the hashes leave ``pending.json`` only after all steps.
+   step is finished after a restart; an owed hash no seed resolves is scrubbed as a whole id by its hash,
+   ``scrub_text`` ``whole``, P17.35); the hashes leave ``pending.json`` only after all steps.
 
 The same key in two sources is treated as the same person: the purge errs on erasing more. A request that
 finds nothing is still logged. ``make_store`` binds the ``erasure:test`` gate to this module.
 """
 
+import bisect
 import json
 import os
 import re
@@ -100,6 +102,10 @@ TEXT_FOLDERS: Final = ("logs", "exports")
 CACHE_FOLDER: Final = "tmp"
 _STAMP: Final = "%Y%m%dT%H%M%S%fZ"
 _TOKEN: Final = re.compile(r"[^\s,;'\"()\[\]{}<>=|]+")
+_ID_CHARS: Final = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-")
+"""The characters a mark never borders on (``scrub_text``): an id is replaced only as a whole id."""
+MAX_WHOLE_ID: Final = 256
+"""The longest id ``scrub_text`` finds by its hash alone at any position (``whole``, P17.35)."""
 _ALIAS_ROUNDS: Final = 50
 
 
@@ -335,8 +341,37 @@ def recover_ids(lake: Path, hashes: Collection[str]) -> set[str]:
 # --- text surfaces -----------------------------------------------------------------------------------------
 
 
-def scrub_text(text: str, marks: Collection[str], hashes: Collection[str] = ()) -> str:
-    """``text`` with every mark (as a whole id) and every suppressed word replaced by ``[erased]``."""
+def _whole_spans(text: str, whole: Collection[str]) -> list[tuple[int, int]]:
+    """The non-overlapping spans of ``text`` whose hash is in ``whole`` and that a mark of the same id would
+    match (no id character on either side), longest first; at most ``MAX_WHOLE_ID`` characters each."""
+    starts = [i for i in range(len(text)) if i == 0 or text[i - 1] not in _ID_CHARS]
+    ends = [j for j in range(1, len(text) + 1) if j == len(text) or text[j] not in _ID_CHARS]
+    found = []
+    for i in starts:
+        for j in ends[bisect.bisect_right(ends, i) :]:
+            if j - i > MAX_WHOLE_ID:
+                break
+            if id_hash(text[i:j]) in whole:
+                found.append((i, j))
+    chosen: list[tuple[int, int]] = []
+    for i, j in sorted(found, key=lambda s: (s[0] - s[1], s[0])):
+        if all(j <= a or i >= b for a, b in chosen):
+            chosen.append((i, j))
+    return sorted(chosen)
+
+
+def scrub_text(
+    text: str, marks: Collection[str], hashes: Collection[str] = (), *, whole: Collection[str] = ()
+) -> str:
+    """``text`` with every mark (as a whole id) and every suppressed word replaced by ``[erased]``.
+
+    ``whole``: hashes of ids whose plain text is not known (an owed erasure after a restart, P17.35). Each
+    is replaced as its mark would be, whatever characters it holds or borders on, unlike the per-word
+    ``hashes`` that miss an id inside a longer word (``user:id``, ``id's``) or one with a separator."""
+    if whole and text:
+        spans = _whole_spans(text, set(whole))
+        for i, j in reversed(spans):
+            text = text[:i] + SCRUBBED + text[j:]
     wanted = sorted((m for m in marks if m), key=len, reverse=True)
     if wanted:
         pattern = re.compile(
@@ -356,7 +391,7 @@ def scrub_text(text: str, marks: Collection[str], hashes: Collection[str] = ()) 
     return text
 
 
-def _scrub_files(folder: Path, marks: Collection[str], hashes: Collection[str]) -> int:
+def _scrub_files(folder: Path, scrub: Callable[[str], str]) -> int:
     changed = 0
     if not folder.is_dir():
         return changed
@@ -365,7 +400,7 @@ def _scrub_files(folder: Path, marks: Collection[str], hashes: Collection[str]) 
             text = path.read_text(encoding="utf-8")
         except UnicodeDecodeError:
             continue  # not a text file: MIA writes text logs and exports only
-        clean = scrub_text(text, marks, hashes)
+        clean = scrub(text)
         if clean == text:
             continue
         tmp = path.with_name(f".{path.name}.erasure.tmp")
@@ -376,7 +411,7 @@ def _scrub_files(folder: Path, marks: Collection[str], hashes: Collection[str]) 
     return changed
 
 
-def _scrub_audit(engine: Engine, marks: Collection[str], hashes: Collection[str]) -> int:
+def _scrub_audit(engine: Engine, scrub: Callable[[str], str]) -> int:
     from mia.state.schema import mcp_calls
 
     changed = 0
@@ -384,8 +419,8 @@ def _scrub_audit(engine: Engine, marks: Collection[str], hashes: Collection[str]
         conn.exec_driver_sql("PRAGMA secure_delete = ON")
         rows = conn.execute(select(mcp_calls.c.call_id, mcp_calls.c.arguments, mcp_calls.c.error)).fetchall()
         for call_id, arguments, error in rows:
-            clean_args = scrub_text(arguments, marks, hashes)
-            clean_error = None if error is None else scrub_text(error, marks, hashes)
+            clean_args = scrub(arguments)
+            clean_error = None if error is None else scrub(error)
             if clean_args != arguments or clean_error != error:
                 conn.execute(
                     update(mcp_calls)
@@ -398,27 +433,27 @@ def _scrub_audit(engine: Engine, marks: Collection[str], hashes: Collection[str]
     return changed
 
 
-def _scrub_json(value: Any, marks: Collection[str], hashes: Collection[str]) -> Any:
+def _scrub_json(value: Any, scrub: Callable[[str], str]) -> Any:
     """``value`` (parsed JSON) with every string scrubbed; keys and structure stay. A number is an id cell
     too (``_cell`` keeps int and float evidence as JSON numbers, P9.15): it is matched by its JSON text and,
     when it is a whole float, by its integer text, and a match turns the cell into the ``[erased]`` string."""
     if isinstance(value, str):
-        return scrub_text(value, marks, hashes)
+        return scrub(value)
     if isinstance(value, int | float) and not isinstance(value, bool):
         texts = {json.dumps(value)}
         if isinstance(value, float) and value.is_integer():
             texts.add(str(int(value)))
-        if any(scrub_text(t, marks, hashes) != t for t in texts):
+        if any(scrub(t) != t for t in texts):
             return SCRUBBED
         return value
     if isinstance(value, list):
-        return [_scrub_json(v, marks, hashes) for v in value]
+        return [_scrub_json(v, scrub) for v in value]
     if isinstance(value, dict):
-        return {k: _scrub_json(v, marks, hashes) for k, v in value.items()}
+        return {k: _scrub_json(v, scrub) for k, v in value.items()}
     return value
 
 
-def _scrub_proposals(engine: Engine, marks: Collection[str], hashes: Collection[str]) -> int:
+def _scrub_proposals(engine: Engine, scrub: Callable[[str], str]) -> int:
     """Scrub the saved write proposals: the agent's rationale and the evidence snapshots (P9.01). Each
     evidence string is scrubbed inside the parsed JSON, so the record stays valid JSON; the payload of the
     proposed actions is the approval's signed record and holds platform entities, not personal data."""
@@ -432,13 +467,13 @@ def _scrub_proposals(engine: Engine, marks: Collection[str], hashes: Collection[
             action_proposals.c.proposal_id, action_proposals.c.rationale, action_proposals.c.evidence
         )
         for proposal_id, rationale, evidence in conn.execute(query).fetchall():
-            clean_rationale = scrub_text(rationale, marks, hashes)
+            clean_rationale = scrub(rationale)
             try:
                 parsed = json.loads(evidence)
             except ValueError:  # not JSON: scrub it as text
-                clean_evidence = scrub_text(evidence, marks, hashes)
+                clean_evidence = scrub(evidence)
             else:
-                scrubbed = _scrub_json(parsed, marks, hashes)
+                scrubbed = _scrub_json(parsed, scrub)
                 clean_evidence = evidence if scrubbed == parsed else dumps(scrubbed)
             if clean_rationale != rationale or clean_evidence != evidence:
                 conn.execute(
@@ -464,12 +499,24 @@ def clear_cache(data_dir: Path) -> None:
             child.unlink(missing_ok=True)
 
 
-def scrub_surfaces(data_dir: Path, engine: Engine, marks: Collection[str], hashes: Collection[str]) -> int:
+def scrub_surfaces(
+    data_dir: Path,
+    engine: Engine,
+    marks: Collection[str],
+    hashes: Collection[str],
+    *,
+    whole: Collection[str] = (),
+) -> int:
     """Clear the caches and scrub logs, exports, the MCP audit and the saved proposals' rationale and
-    evidence; returns the number of changed items."""
+    evidence (``scrub_text``); returns the number of changed items."""
+    wanted, suppressed, unknown = list(marks), frozenset(hashes), frozenset(whole)
+
+    def scrub(text: str) -> str:
+        return scrub_text(text, wanted, suppressed, whole=unknown)
+
     clear_cache(data_dir)
-    changed = sum(_scrub_files(data_dir / name, marks, hashes) for name in TEXT_FOLDERS)
-    return changed + _scrub_audit(engine, marks, hashes) + _scrub_proposals(engine, marks, hashes)
+    changed = sum(_scrub_files(data_dir / name, scrub) for name in TEXT_FOLDERS)
+    return changed + _scrub_audit(engine, scrub) + _scrub_proposals(engine, scrub)
 
 
 # --- warehouse ----------------------------------------------------------------------------------------------
@@ -567,7 +614,10 @@ def _erase(
     erased = erase_lake(lake, ids, setting=setting, always_record=always_record, clock=clock, new_id=new_id)
     LakeWriter(lake).sweep()  # waits for running pulls: their staged parts are no crash leftovers
     _republish(data_dir, engine, _rebuild(data_dir, engine))
-    scrubbed = scrub_surfaces(data_dir, engine, erased.texts, hashes)
+    # P17.35: an owed hash whose id no run of this process knows (killed after its lake step, restarted) is
+    # scrubbed as a whole id by its hash, as its plain id would be; the per-word hashes miss it in a word
+    unknown = set(owed) - {id_hash(i) for i in ids}
+    scrubbed = scrub_surfaces(data_dir, engine, erased.texts, hashes, whole=unknown)
     record = erased.record
     return PurgeReport(
         erasure_id=record.erasure_id if record else None,

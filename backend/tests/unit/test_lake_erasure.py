@@ -1150,6 +1150,85 @@ def test_a_restore_with_only_an_owed_erasure_still_runs_it(tmp_path: Path) -> No
     assert load_pending(tmp_path) == frozenset()
 
 
+@pytest.mark.parametrize(
+    "evidence",
+    [
+        "see https://x.test/u/alias-b/spend",
+        "customer=user:alias-b dropped",
+        "the owner (user:alias-b, alias b)",
+    ],
+)
+def test_a_restarted_owed_erasure_scrubs_an_id_the_word_hash_misses(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, evidence: str
+) -> None:
+    # P17.35: as above, the service is killed after the owed erasure's lake step, so after the restart the
+    # plain id is gone and only its hash is owed. The evidence holds the id inside a longer word
+    # (".../alias-b/...", "user:alias-b"), where the per-word hash scrub never sees it whole. The restarted
+    # job must still scrub every place the id would have been scrubbed by its plain text before it settles.
+    from mia.connectors.revenuecat.export import TRANSACTIONS_SCHEMA
+    from mia.lake import erasure, suppression
+    from mia.lake.erasure import erase_pending_in_service
+    from mia.lake.suppression import load_pending
+    from mia.state import open_state, state_path
+
+    store = make_store(tmp_path)
+    lake = tmp_path / "lake"
+    clock = Clock(datetime(2026, 2, 1, tzinfo=UTC))
+
+    def write(*rows: dict[str, Any]) -> None:
+        meta = PullMeta(source="revenuecat", stream="transactions", account_id="proj-erasure")
+        LakeWriter(lake, clock=clock).write_pull(
+            meta, TRANSACTIONS_SCHEMA, [_raw_batch(TRANSACTIONS_SCHEMA, *rows)]
+        )
+
+    add_suppression(tmp_path, {id_hash("u-1")})
+    write({"store_transaction_id": "tx-b", "rc_original_app_user_id": "alias-b",
+           "rc_last_seen_app_user_id_alias": "alias-b"})  # fmt: skip
+    store._build()
+    store.remember("evidence", evidence)
+    store.remember("logs", evidence)
+    write(_TX_LINK)
+    assert load_pending(tmp_path) == {id_hash("alias-b")}
+
+    def killed(*_args: Any) -> None:
+        raise _Killed
+
+    engine = open_state(state_path(tmp_path))
+    try:
+        monkeypatch.setattr(erasure, "_republish", killed)
+        with pytest.raises(_Killed):
+            erase_pending_in_service(tmp_path, engine, lock=None, forget=lambda: None)
+        monkeypatch.undo()
+        suppression._PENDING_IDS.clear()  # the restarted service
+        erase_pending_in_service(tmp_path, engine, lock=None, forget=lambda: None)
+    finally:
+        engine.dispose()
+    assert load_pending(tmp_path) == frozenset()
+    surfaces = store.surfaces()
+    for place in ("lake", "core", "evidence", "logs"):
+        assert not [line for line in surfaces[place] if "alias-b" in line], place
+    if "alias b" in evidence:  # another word, not the id: kept
+        assert any("alias b" in line for line in surfaces["logs"])
+
+
+def test_a_hash_scrub_of_whole_ids_matches_the_plain_scrub() -> None:
+    # P17.35: the scrub of an id known only by its hash replaces it exactly where the plain id would be
+    # replaced (not inside a longer id), whatever the separators around or inside it
+    texts = (
+        "alias-b's spend",
+        "x=user:alias-b;",
+        "(alias-b)",
+        "alias-bb alias-b2 xalias-b",
+        "Jane Doe paid",
+        "\u00e7 /alias-b.",
+        "alias-b",
+        "",
+    )
+    for text in texts:
+        for value in ("alias-b", "Jane Doe"):
+            assert scrub_text(text, (), whole={id_hash(value)}) == scrub_text(text, {value}), (text, value)
+
+
 def test_a_sweep_never_removes_the_files_of_a_running_pull(tmp_path: Path) -> None:
     # P17F-r2-erasure-sweep: the owed erasure sweeps the lake for crash leftovers after it let go of the
     # erasure lock; a pull that started meanwhile has staged a temporary part. The sweep waits for every
