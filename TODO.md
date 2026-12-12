@@ -20,7 +20,7 @@ NOT_STARTED · IN_PROGRESS (at least one task done) · BLOCKED (only manual task
 | P6 | DONE | Connector wave 3 | — (P6.09, P6.10 skipped, ADR-0033; P6.01–P6.08, P6.11, P6.12 done, phase recorded) |
 | P7 | DONE | Link layer and automatic assignment | — (P7.01–P7.17 done, phase recorded) |
 | P8 | DONE | GitHub integration | — (P8.01–P8.11 done, phase recorded) |
-| P9 | BLOCKED | Approved write engine | P9.12 (⏸M26) open; P9.01–P9.11, P9.13–P9.19 done, phase recorded |
+| P9 | BLOCKED | Approved write engine | P9.12 (⏸M26) open; P9.20–P9.21 open; P9.01–P9.11, P9.13–P9.19 done, phase recorded |
 | P10 | BLOCKED | Remote access, OAuth, backup | P10.07 (⏸M24 public HTTPS name; P10.01–P10.06, P10.08 done, phase recorded) |
 | P11 | IN_PROGRESS | Pilot | P11.04 ⏸M29; P11.05 ⏸M28 (reopened; Q-04, Q-06, Q-08 answered, Q-07 partly; MV-04…MV-11 open), P11.06 ⏸M26, P11.09 ⏸M11; P11.01–P11.03, P11.07, P11.08, P11.10–P11.66, P11.68–P11.73, P11.75–P11.77 done; P11.67, P11.74 skipped (folded); phase recorded (P11.75–P11.77 from review) |
 | P12 | BLOCKED | Open source launch preparation | P12.12 (⏸M21 waits on the first scheduled routine run; P12.09 ⏸M20 needs a person; P12.07 ⏸M12, P12.08 ⏸M02,M08, P12.10 ⏸M07,M08,M13,M14; P12.01–P12.06, P12.11, P12.13–P12.17 done, phase recorded after P12.14, after P12.15–P12.16 and after P12.17 (decision task), K2 PASS) |
@@ -59,7 +59,7 @@ NOT_STARTED · IN_PROGRESS (at least one task done) · BLOCKED (only manual task
 - [x] **P0.15 — SP-01 spike: writer, query worker, published generations.** DuckDB 2.0.0 load test (demo ×100): generation publish time and disk cost, READ_ONLY open, locked settings with Parquet reads, ingestion during worker OOM, `max_execution_time`. Result → ADR. Kritik yol.
 - [x] **P0.16 — SP-07 spike: as-of design.** Prototype table macros vs schema redirection vs DuckLake; correct results at < 2× query time. Result → ADR.
 - [x] **P0.17 — SP-08 spike: MCP SDK 2.x.** FastAPI mount, bearer hook, host validation, 2025-11-25 compatibility; connect Claude Code, Codex CLI and Gemini CLI locally (Cursor → MV row). Result → ADR.
-- [x] **P0.18 — Parallel K2 pytest.** `verify:batch` ran the backend suite on one core (~17 min of a 20–90 min K2), so every phase end hit the 10-minute agent shell limit. `pytest-xdist` dev dependency; K2 runs `pytest -n auto --dist loadfile` (workers via `MIA_PYTEST_WORKERS`) without `tests/perf`, then `tests/perf` alone so perf timings are not measured under load; hypothesis drops its per-example deadline only under xdist. Same tests, same assertions.
+- [x] **P0.18 — Parallel K2 pytest.** `verify:batch` ran the backend suite on one core (~17 min). `pytest-xdist` dev dependency; K2 runs `pytest -n auto --dist loadfile` (`MIA_PYTEST_WORKERS`) without `tests/perf`, then `tests/perf` alone; hypothesis drops its deadline only under xdist. Same tests.
 
 ### Kabul kriterleri
 - `verify:batch` PASS; every gate showed FAIL once on a deliberate violation (RUNLOG row per gate).
@@ -129,14 +129,16 @@ infra/scripts/gate verify:smoke
 
 - **Durum:** IN_PROGRESS
 - **Bağımlılık:** P5, P6, P7, P8
-- **Amaç:** Agents propose ad changes; MIA applies them only after per-action human approval in the panel, within guardrails, and proves the result ([approval engine](docs/writes/approval-engine.md)).
+- **Amaç:** Agents propose; MIA applies only after per-action approval, within guardrails ([approval engine](docs/writes/approval-engine.md)).
 
 ### Tasks
 - 16 closed tasks moved to [docs/todo/archive.md](docs/todo/archive.md#p9-closed-tasks-moved-2026-12-09) on 2026-12-09 for the TODO budget.
 - [ ] ⏸M26 ⛓P9.11 **P9.12 — Real-account write (K4).** One small reversible action on a real account through the full flow; MV row (may run with P11).
-- [x] ⛓P9.11 **P9.18 — `live_entity_get` read tool.** Listed in [tools](docs/mcp/tools.md) and J-05 but never built (found in P14.23): a read-only, open-world tool that returns the current state of one bound campaign, ad set, ad or keyword from the source API and records it in `hist`. Until it exists the instructions send agents to the live read of `actions_propose` and to `actions_get`. Kritik yol.
+- [x] ⛓P9.11 **P9.18 — `live_entity_get` read tool.** Listed in [tools](docs/mcp/tools.md) and J-05 but never built: a read-only tool that returns the current state of one bound campaign, ad set, ad or keyword from the source API and records it in `hist`. Kritik yol.
 
-- [x] ⛓P9.18 **P9.19 — Retention and rate limit for `live_entity_reads`.** `backend/mia/state/live_reads.py:57` inserts a row with the full fields JSON on every `live_entity_get` call and nothing prunes it and nothing prunes it, with no rate limit on the ad platform call. Add retention (age/row cap per project) and a per-token rate limit. Kritik yol. Kaynak: P9 faz review.
+- [x] ⛓P9.18 **P9.19 — Retention and rate limit for `live_entity_reads`.** Every `live_entity_get` call stored a full-fields row, never pruned, with no platform call rate limit. Added age/row cap per project and a per-token rate limit. Kritik yol. Kaynak: P9 faz review.
+- [ ] ⛓P9.19 **P9.20 — Prune over-cap live reads.** `live_reads.py:113`: retention runs only on insert, so an over-cap project stays over it. Prune in the publisher. Kritik yol. Kaynak: P9 faz review.
+- [ ] ⛓P9.19 **P9.21 — Rate limit across a backward clock correction.** `proposals.py:585`: after the clock moves back, old timestamps are in the future and block a token for minutes. Use a monotonic clock. Kritik yol. Kaynak: P9 faz review.
 
 ### Kabul kriterleri
 - `writes:guard` and `scn_propose_approve_execute` pass (all action types; stale, guardrail violation, partial success, undo).
