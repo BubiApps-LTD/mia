@@ -6,7 +6,8 @@
 (``mia.lake.barrier``) for a short step: an online SQLite backup of ``state.sqlite``, a hard link of the
 generation file the ``current_generation`` pointer of that copy names, a copy of every lake record
 (``lake/_manifest``, ``lake/_retention``) and a hard link of every lake file a record lists, plus the erasure
-suppression list and the erasures pulls owe (``erasure/pending.json``). No pull or generation is published
+suppression list and the erasures pulls owe (``erasure/pending.json``), read as one pair under the erasure
+folder's lock (``frozen_list``, P17.37). No pull or generation is published
 and no lake file is deleted meanwhile; afterwards the hard links pin the files, so hashing and archiving run
 while the writer goes on. The staging folder is
 ``<data dir>/backups/.staging-<id>`` (same file system, removed at the end).
@@ -65,7 +66,14 @@ from mia import __version__
 from mia.datadir import LAYOUT, WAREHOUSE_FILE, ServiceRunningError, service_stopped
 from mia.lake.barrier import DEFAULT_TIMEOUT, exclusive
 from mia.lake.manifest import MANIFEST_DIR, RETENTION_DIR, LakeIndex
-from mia.lake.suppression import ERASURE_DIR, PENDING_FILE, SUPPRESSION_FILE, add_pending, add_suppression
+from mia.lake.suppression import (
+    ERASURE_DIR,
+    PENDING_FILE,
+    SUPPRESSION_FILE,
+    add_pending,
+    add_suppression,
+    frozen_list,
+)
 from mia.lake.writer import FILE_MODE, FOLDER_MODE, fsync_dir, sha256_file
 from mia.state.db import STATE_FILE
 from mia.state.generations import PUBLISHED_DIR, generation_file
@@ -299,7 +307,11 @@ def create_backup(
     staging.mkdir(mode=FOLDER_MODE, parents=True)
     lake = data_dir / "lake"
     try:
-        with exclusive(data_dir, timeout=timeout):
+        # P17.37: the erasure folder's lock (every change of a hash file takes it, ``frozen_list``) is held
+        # around the barrier, so the list and the owed erasures are one pair: a pull owes an id before it
+        # lists it, so the archive never holds a newer list with an older debt. Taken before the barrier: a
+        # pull commits its manifest under this lock and then the barrier, so the reverse order could deadlock
+        with frozen_list(data_dir), exclusive(data_dir, timeout=timeout):
             _online_backup(state, staging / STATE_FILE)
             generation, _, _ = _state_facts(staging / STATE_FILE)
             if generation is not None:

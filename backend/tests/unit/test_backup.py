@@ -532,3 +532,48 @@ def test_a_restore_into_a_fresh_folder_keeps_the_erasure_a_pull_owed(
     monkeypatch.setattr(erasure, "reapply_suppression", reapply)
     restore_backup(tmp_path / "fresh", archive)
     assert seen == [{id_hash("alias-2")}]
+
+
+def test_a_backup_never_pairs_a_newer_list_with_an_older_erasure_debt(
+    folder: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # P17.37: a pull that links an id to an erased person owes its erasure first, then puts it on the list
+    # (``link_erased``). The backup links pending.json and then suppression.json; if that pull runs between
+    # the two links, the archive would hold the id on the list but not owed, and a restore would not follow
+    # the lake's links of its earlier rows. The snapshot reads both hash files as one consistent pair.
+    from mia import backup
+    from mia.lake.suppression import (
+        ERASURE_DIR,
+        PENDING_FILE,
+        SUPPRESSION_FILE,
+        add_suppression,
+        id_hash,
+        link_erased,
+        owe_erasure,
+    )
+
+    add_suppression(folder, {id_hash("erased-1")})
+    owe_erasure(folder, {"alias-1"})  # an earlier pull's debt: pending.json exists before the backup
+    real = backup._link_or_copy
+    pull = threading.Thread(target=link_erased, args=(folder, {"alias-2"}))
+
+    def link(src: Path, dst: Path) -> None:
+        real(src, dst)
+        if src.name == PENDING_FILE:  # the pull links its id while the backup is between the two hash files
+            pull.start()
+            pull.join(1.0)
+
+    monkeypatch.setattr(backup, "_link_or_copy", link)
+    archive = create_backup(folder, tmp_path / "full.tar").path
+    pull.join(5)
+    assert not pull.is_alive()
+
+    def hashes(name: str) -> set[str]:
+        with tarfile.open(archive) as tar:
+            member = tar.extractfile(f"{ERASURE_DIR}/{name}")
+            return set(json.load(member)["hashes"]) if member is not None else set()
+
+    listed, owed = hashes(SUPPRESSION_FILE), hashes(PENDING_FILE)
+    assert id_hash("erased-1") in listed
+    # whatever the list gained from the pull, the archive owes its erasure too
+    assert listed - {id_hash("erased-1")} <= owed
