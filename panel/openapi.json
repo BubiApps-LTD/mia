@@ -3938,9 +3938,24 @@
       "MemoryIndexNote": {
         "additionalProperties": false,
         "properties": {
+          "author_kind": {
+            "title": "Author Kind",
+            "type": "string"
+          },
           "body_bytes": {
             "title": "Body Bytes",
             "type": "integer"
+          },
+          "client_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Name"
           },
           "flags": {
             "items": {
@@ -3986,7 +4001,9 @@
           "summary",
           "updated",
           "flags",
-          "body_bytes"
+          "body_bytes",
+          "author_kind",
+          "client_name"
         ],
         "title": "MemoryIndexNote",
         "type": "object"

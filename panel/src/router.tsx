@@ -22,6 +22,7 @@ import { OAuthCallbackPage } from "@/oauth/oauth-callback";
 import {
   ProjectAppsTab,
   ProjectLayout,
+  ProjectMemoryTab,
   ProjectOverviewTab,
   ProjectReposTab,
   ProjectSettingsTab,
@@ -184,6 +185,20 @@ const projectSkanRoute = createRoute({
   component: ProjectSkanTab,
 });
 
+// P19.01: the open note lives in the URL (`?note=<slug>`), so a [[wikilink]], Back and a reload keep it.
+const projectMemoryRoute = createRoute({
+  getParentRoute: () => projectRoute,
+  path: "/memory",
+  validateSearch: (search: Record<string, unknown>): { note?: string } => {
+    const note = search.note;
+    return typeof note === "string" && note !== "" && note.length <= 64 ? { note } : {};
+  },
+  component: function ProjectMemoryRoute() {
+    const { note } = projectMemoryRoute.useSearch();
+    return <ProjectMemoryTab note={note} />;
+  },
+});
+
 const projectSettingsRoute = createRoute({
   getParentRoute: () => projectRoute,
   path: "/settings",
@@ -334,6 +349,7 @@ const routeTree = rootRoute.addChildren([
       projectAppsRoute,
       projectReposRoute,
       projectSkanRoute,
+      projectMemoryRoute,
       projectSettingsRoute,
     ]),
     connectionsRoute,

@@ -45,6 +45,7 @@ import {
   shownAliases,
   waitingSyncs,
 } from "@/projects/overview-state";
+import { MemoryTab } from "@/projects/memory/memory-tab";
 import { ReposEditor } from "@/projects/repos-editor";
 import { useProjectUpdate } from "@/projects/shared";
 import { PROJECT_TABS } from "@/shell/nav";
@@ -60,7 +61,7 @@ function useProjectDetail(): ProjectDetail {
 
 /**
  * A project's page (P13.04): its name and the URL-backed tabs
- * `/projects/$projectId/{overview,sources,apps,repos,skan,settings}`; the tab's route renders below.
+ * `/projects/$projectId/{overview,sources,apps,repos,skan,memory,settings}`; the tab's route renders below.
  */
 export function ProjectLayout({ projectId, children }: { projectId: string; children: ReactNode }) {
   const project = useProject(projectId);
@@ -264,6 +265,12 @@ export function ProjectReposTab() {
 
 export function ProjectSkanTab() {
   return <CvSchemasEditor detail={useProjectDetail()} />;
+}
+
+/** Memory tab (P19.01): the project's memory index and the reader of the note in `?note=`. */
+export function ProjectMemoryTab({ note }: { note: string | undefined }) {
+  const { project } = useProjectDetail();
+  return <MemoryTab projectId={project.project_id} note={note} key={project.project_id} />;
 }
 
 /** Settings tab: the project's name, aliases and description (ux-audit N-09) and "Delete project". */

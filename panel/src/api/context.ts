@@ -16,6 +16,10 @@ export function errorMessage(error: unknown, fallback: string): string {
   if (typeof error === "object" && error !== null && "detail" in error) {
     const detail = error.detail;
     if (typeof detail === "string") return detail;
+    // a memory refusal (P18.16): {"detail": {"code", "message"}}
+    if (typeof detail === "object" && detail !== null && "message" in detail) {
+      return String(detail.message);
+    }
     if (Array.isArray(detail) && detail.length > 0) {
       const first: unknown = detail[0];
       if (typeof first === "object" && first !== null && "msg" in first) {

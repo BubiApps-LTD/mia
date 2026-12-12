@@ -70,6 +70,22 @@ class FakePanel {
       return json({ project: PROJECT, bindings: [], connections: [] });
     if (path === "/api/projects/p-1/repos") return json([]);
     if (path === "/api/projects/p-1/cv-schemas") return json([]);
+    if (path === "/api/projects/p-1/memory") {
+      return json({
+        provenance: "provenance: test",
+        project_id: "p-1",
+        brief: "",
+        notes: [],
+        archived: [],
+        usage: {
+          notes: 0,
+          note_limit: 30,
+          bytes_used: 0,
+          bytes_limit: 80_000,
+          pending_review: 0,
+        },
+      });
+    }
     if (path === "/api/actions") return json({ pending_approval: this.pending, proposals: [] });
     if (path === "/api/unassigned") {
       const item = (value: string) => ({
@@ -140,6 +156,11 @@ const PAGES: { path: string; crumbs: string[]; active: string | null }[] = [
     active: "Projects",
   },
   { path: "/projects/p-1/skan", crumbs: ["Projects", "Snap Notes", "SKAN"], active: "Projects" },
+  {
+    path: "/projects/p-1/memory",
+    crumbs: ["Projects", "Snap Notes", "Memory"],
+    active: "Projects",
+  },
   {
     path: "/projects/p-1/settings",
     crumbs: ["Projects", "Snap Notes", "Settings"],
@@ -379,6 +400,7 @@ describe("project switcher and tabs (P13.04)", () => {
       ["Apps", "/projects/p-1/apps"],
       ["Repositories", "/projects/p-1/repos"],
       ["SKAN", "/projects/p-1/skan"],
+      ["Memory", "/projects/p-1/memory"],
       ["Settings", "/projects/p-1/settings"],
     ]);
     fireEvent.click(within(tabs).getByRole("link", { name: "Sources" }));

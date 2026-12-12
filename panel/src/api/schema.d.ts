@@ -3293,8 +3293,12 @@ export interface components {
         };
         /** MemoryIndexNote */
         MemoryIndexNote: {
+            /** Author Kind */
+            author_kind: string;
             /** Body Bytes */
             body_bytes: number;
+            /** Client Name */
+            client_name: string | null;
             /** Flags */
             flags: string[];
             /** Kind */

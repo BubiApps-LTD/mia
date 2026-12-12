@@ -104,6 +104,13 @@ export type WriteSettings = components["schemas"]["WriteSettings"];
 export type PlatformSettings = components["schemas"]["PlatformSettings"];
 export type LimitInfo = components["schemas"]["LimitInfo"];
 export type AccountInfo = components["schemas"]["AccountInfo"];
+export type MemoryOverview = components["schemas"]["MemoryOverview"];
+export type MemoryIndexNote = components["schemas"]["MemoryIndexNote"];
+export type MemoryNoteView = components["schemas"]["MemoryNoteView"];
+export type MemoryNotes = components["schemas"]["MemoryNotes"];
+export type MemorySearch = components["schemas"]["MemorySearch"];
+export type MemorySearchHit = components["schemas"]["MemorySearchHit"];
+export type MemoryWritten = components["schemas"]["MemoryWritten"];
 
 let currentCsrfToken: string | null = null;
 

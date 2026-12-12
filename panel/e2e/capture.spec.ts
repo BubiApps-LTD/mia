@@ -468,6 +468,8 @@ async function walkPages(page: Page, fake: Fake): Promise<void> {
   await closeDialog(page, page.getByRole("dialog"));
   await visit(page, `${p}/repos`, "project-repositories");
   await visit(page, `${p}/skan`, "project-skan");
+  // P19.01: a new project's memory is empty (the "Start with…" cards)
+  await visit(page, `${p}/memory`, "project-memory-empty");
   await visit(page, `${p}/settings`, "project-settings");
 
   await visit(page, "/connections", "connections");
@@ -567,6 +569,9 @@ async function walkDemo(page: Page): Promise<void> {
   const first = projects[0].project_id;
   await visit(page, `/projects/${first}/overview`, "demo-project-overview");
   await visit(page, `/projects/${first}/sources`, "demo-project-sources");
+  // P19.01: the demo seeds Puzzle Pals' memory; its index, then the ads hub in the reader
+  await visit(page, "/projects/prj-puzzle-pals/memory", "demo-project-memory");
+  await visit(page, "/projects/prj-puzzle-pals/memory?note=ads", "demo-project-memory-note");
   await visit(page, "/connections", "demo-connections");
   await visit(page, "/data", "demo-data");
 }

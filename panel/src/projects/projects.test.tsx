@@ -423,7 +423,7 @@ describe("projects", () => {
       within(tabs)
         .getAllByRole("link")
         .map((t) => t.textContent),
-    ).toEqual(["Overview", "Sources", "Apps", "Repositories", "SKAN", "Settings"]);
+    ).toEqual(["Overview", "Sources", "Apps", "Repositories", "SKAN", "Memory", "Settings"]);
     expect(within(tabs).getByRole("link", { name: "Overview" })).toHaveAttribute(
       "aria-current",
       "page",

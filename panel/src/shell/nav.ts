@@ -59,6 +59,7 @@ export const PROJECT_TABS = [
   { tab: "apps", label: "Apps" },
   { tab: "repos", label: "Repositories" },
   { tab: "skan", label: "SKAN" },
+  { tab: "memory", label: "Memory" },
   { tab: "settings", label: "Settings" },
 ] as const;
 

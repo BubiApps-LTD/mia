@@ -142,6 +142,8 @@ def test_the_reads_give_the_brief_index_notes_search_and_revisions(site: TestCli
     assert [n["slug"] for n in overview["notes"]] == ["overview", "ads", "campaign-naming", "runlog"]
     assert overview["archived"] == []
     assert "unconfirmed" in overview["notes"][0]["flags"]
+    # P19.01: each index row names who wrote its current revision (the Memory tab's author mark)
+    assert {(n["author_kind"], n["client_name"]) for n in overview["notes"]} == {("system", "MIA demo")}
     usage = overview["usage"]
     assert usage["notes"] == 4
     assert usage["note_limit"] == 30
@@ -240,7 +242,10 @@ def test_the_owner_writes_every_operation_born_confirmed(site: TestClient) -> No
 
     archived = _ok(site, "POST", f"{BASE}/notes/aso-keywords/archive", {"base_revision": 3})
     assert (archived["note"]["status"], archived["note"]["revision"]) == ("archived", 4)
-    assert [n["slug"] for n in _ok(site, "GET", BASE)["archived"]] == ["aso-keywords"]
+    archived_rows = _ok(site, "GET", BASE)["archived"]
+    assert [(n["slug"], n["author_kind"], n["client_name"]) for n in archived_rows] == [
+        ("aso-keywords", "owner", None)
+    ]
     restored = _ok(site, "POST", f"{BASE}/notes/aso-keywords/restore", {"base_revision": 4})
     assert (restored["note"]["status"], restored["note"]["revision"]) == ("active", 5)
     reverted = _ok(

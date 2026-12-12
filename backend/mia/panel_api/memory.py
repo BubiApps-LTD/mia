@@ -85,6 +85,10 @@ class MemoryIndexNote(_Body):
     flags: list[str]
     """unconfirmed, changed since confirmed, stale, superseded by [[x]], pending review."""
     body_bytes: int
+    author_kind: str
+    """agent, owner, import or system: who wrote the current revision (the Memory tab's author mark)."""
+    client_name: str | None
+    """The agent's self-reported client name, escaped by the panel; null for a person."""
 
 
 class MemoryOverview(_Body):
@@ -283,7 +287,7 @@ def _view(
 ) -> MemoryNoteView:
     today = now.date()
     pending = {p.slug for p in store.pending_proposals(note.project_id)}
-    last = next(iter(store.history(note.project_id, note.slug, limit=1)), None)
+    author_kind, client_name = _author(store, note.project_id, note.slug)
     return MemoryNoteView(
         slug=note.slug,
         kind=note.kind,
@@ -301,12 +305,18 @@ def _view(
         confirmed_revision=note.confirmed_revision,
         confirmed=note.confirmed_revision is not None and note.confirmed_revision == note.current_revision,
         updated_at=note.updated_at,
-        author_kind=last.author_kind if last is not None else "system",
-        client_name=last.client_name if last is not None else None,
+        author_kind=author_kind,
+        client_name=client_name,
         stale=is_stale(note, today=today),
         flags=list(note_flags(note, marks=superseded_by(notes), pending=pending, today=today)),
         linked_from=linked_from,
     )
+
+
+def _author(store: MemoryStore, project_id: str, slug: str) -> tuple[str, str | None]:
+    """Who wrote the note's current revision: ``(author_kind, client_name)``."""
+    last = next(iter(store.history(project_id, slug, limit=1)), None)
+    return (last.author_kind, last.client_name) if last is not None else ("system", None)
 
 
 def _written(request: Request, engine: Engine, project_id: str, action: str, note: Note) -> MemoryWritten:
@@ -344,6 +354,7 @@ async def get_project_memory(project_id: ProjectId, request: Request) -> MemoryO
     active = [n for n in every if n.status == "active"]
     pending = {p.slug for p in store.pending_proposals(project_id)}
     marks = superseded_by(every)
+    authors = {n.slug: _author(store, project_id, n.slug) for n in every}
     listed = [
         MemoryIndexNote(
             slug=e.slug,
@@ -354,6 +365,8 @@ async def get_project_memory(project_id: ProjectId, request: Request) -> MemoryO
             updated=e.updated,
             flags=list(e.flags),
             body_bytes=e.body_bytes,
+            author_kind=authors[e.slug][0],
+            client_name=authors[e.slug][1],
         )
         for e in entries(active, pending=pending, today=now.date())
     ]
@@ -367,6 +380,8 @@ async def get_project_memory(project_id: ProjectId, request: Request) -> MemoryO
             updated=n.updated_at[:10],
             flags=list(note_flags(n, marks=marks, pending=pending, today=now.date())),
             body_bytes=size(n.body),
+            author_kind=authors[n.slug][0],
+            client_name=authors[n.slug][1],
         )
         for n in every
         if n.status == "archived"
