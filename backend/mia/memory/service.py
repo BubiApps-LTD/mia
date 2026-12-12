@@ -847,9 +847,13 @@ class MemoryService:
         review_every_write: bool,
     ) -> list[tuple[int, ImportNote]]:
         """Land notes whose links wait on each other (P19 review r1): each may link the others, then every
-        landed note's links must name a note that now exists. When one does not (its partner was refused or
-        held), the whole pass is rolled back, those notes are refused and the rest go back to the import
-        loop; the set shrinks every time, so the loop ends. Returns the notes to try again."""
+        landed note's links must name a note that now exists. When one does not, the whole pass is rolled
+        back. A refusal that does not depend on the other notes of the pass is final: a link to a note that
+        is neither in the project nor in the set, and a link to such a note or to a held one. Those notes are
+        refused and every other one, budget refusals included, goes back to the import loop, because the
+        notes rolled back may have taken the room it needed (P19 review r2). Only when no refusal is final
+        are the dangling notes and the pass's refusals refused, as before. The set shrinks every time, so
+        the loop ends. Returns the notes to try again."""
         coming = frozenset(item.slug for _number, item, _exc in retry)
         cycle = conn.begin_nested()
         landed: dict[int, Imported] = {}
@@ -889,14 +893,22 @@ class MemoryService:
             return []
         cycle.rollback()
         by_number = {number: item for number, item, _exc in retry}
-        for number, target in dangling.items():
+        # a refusal whose cause the rollback may lift (a budget held by a rolled-back note) is not final
+        retriable = {
+            by_number[n].slug for n, done in refused.items() if not isinstance(done.error, MemoryLinkError)
+        }
+        final = {n: done for n, done in refused.items() if isinstance(done.error, MemoryLinkError)}
+        final_dangling = {n: t for n, t in dangling.items() if t not in retriable}
+        if not final and not final_dangling:  # nothing else to blame: refuse the pass's losers as before
+            final, final_dangling = refused, dangling
+        for number, target in final_dangling.items():
             item = by_number[number]
             error = MemoryLinkError(
                 f"memory_link: [[{target}]] names no note in this project; that note was not imported"
             )
             results[number] = Imported(item.path, item.slug, None, "refuse", error=error)
-        results.update(refused)
-        return [(n, item) for n, item in by_number.items() if n not in dangling and n not in refused]
+        results.update(final)
+        return [(n, item) for n, item in by_number.items() if n not in final_dangling and n not in final]
 
     def _land(
         self,

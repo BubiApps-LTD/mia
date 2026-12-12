@@ -33,6 +33,7 @@ from mia.app import create_app
 from mia.demo.generator import write_demo
 from mia.mcp.memory_write_tools import MemoryWriteToolService
 from mia.mcp.reader import Caller, ReadError
+from mia.memory.budget import MAX_ACTIVE_NOTES
 from mia.memory.export import vault
 from mia.memory.importer import (
     MAX_FILES,
@@ -468,6 +469,44 @@ def test_mutually_linked_notes_round_trip_into_an_empty_project(tmp_path: Path) 
         ("c.md", "create", None),
     ], report
     assert [n.slug for n in store.list(OTHER)] == ["c"]
+
+
+def test_a_rolled_back_cycle_note_frees_the_room_a_valid_cycle_needs(tmp_path: Path) -> None:
+    # P19-R1-2: A links B, B links a missing note, C and D link each other, with room for two notes. The
+    # cycle pass wrote A and C, D hit the note limit, and the rollback kept D's budget refusal and C's
+    # missing link: C and D were refused though they fit together once A is gone.
+    engine = _engine(tmp_path)
+    service = MemoryService(engine)
+    for i in range(MAX_ACTIVE_NOTES - 2):
+        filler = NoteContent(
+            kind="topic",
+            title=f"Filler{i}",
+            summary=f"Holder{i} keeps the slot{i} taken",
+            body=f"# F\n\nSlot{i}.\n",
+        )
+        service.create(EMPTY, f"filler-{i}", filler, OWNER, now=NOW)
+    files = [
+        ImportFile("a.md", _topic("Alpha", "Alpha points at beta", "# Alpha\n\nSee [[b]].\n")),
+        ImportFile("b.md", _topic("Beta", "Beta points at nothing", "# Beta\n\nSee [[zeta]].\n")),
+        ImportFile(
+            "c.md", _topic("Gamma", "How the onboarding screens explain trials", "# Gamma\n\nSee [[d]].\n")
+        ),
+        ImportFile(
+            "d.md", _topic("Delta", "Which store countries get localized copy", "# Delta\n\nSee [[c]].\n")
+        ),
+    ]
+    for dry_run in (True, False):
+        report = import_files(service, EMPTY, files, IMPORT, now=NOW, dry_run=dry_run)
+        assert [(r.path, r.outcome, r.rule) for r in report.rows] == [
+            ("a.md", "refuse", "memory_link"),
+            ("b.md", "refuse", "memory_link"),
+            ("c.md", "create", None),
+            ("d.md", "create", None),
+        ], report
+    store = MemoryStore(engine)
+    assert store.get(EMPTY, "c").links == ("d",)
+    assert store.get(EMPTY, "d").links == ("c",)
+    assert len(store.list(EMPTY)) == MAX_ACTIVE_NOTES
 
 
 def test_a_malformed_frontmatter_date_refuses_only_its_file(tmp_path: Path) -> None:
