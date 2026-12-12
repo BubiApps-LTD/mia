@@ -9,6 +9,11 @@ returns one ``LiveReadField`` per field of every read, the value as text (``valu
 anything else as canonical JSON), in a fixed order (read time, read, field; T-04). The writer copies them
 into ``hist.live_entity_reads`` (``mia.warehouse.live_reads``).
 
+Retention (P9.19): keeping a read prunes the same project's reads older than ``MAX_READ_AGE`` before the new
+read's time and, beyond the newest ``MAX_READS_PER_PROJECT``, the oldest ones, in the same transaction. These
+rows are observations kept in ``state.sqlite``, not raw pull files (V-01/U-04 do not apply); the next
+warehouse run republishes ``hist.live_entity_reads`` without them.
+
 Nothing secret is kept: no token, credential or agent text (U-08). This module holds no DuckDB code
 (``sandbox:test``).
 """
@@ -17,13 +22,18 @@ import json
 import secrets
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime
-from typing import Any
+from datetime import UTC, datetime, timedelta
+from typing import Any, Final
 
-from sqlalchemy import Engine, insert, select
+from sqlalchemy import Engine, delete, insert, select
 
 from mia.state.action_log import value_text
 from mia.state.schema import live_entity_reads
+
+MAX_READ_AGE: Final = timedelta(days=90)
+"""A project's live reads older than this (before its newest read) are pruned."""
+MAX_READS_PER_PROJECT: Final = 5000
+"""At most this many live reads are kept per project; the oldest go first."""
 
 
 @dataclass(frozen=True)
@@ -43,7 +53,8 @@ class LiveReadField:
 
 
 def _iso(moment: datetime) -> str:
-    return moment.astimezone(UTC).isoformat().replace("+00:00", "Z")
+    # Always with microseconds, so the stored texts sort as their times do (the retention compares them).
+    return moment.astimezone(UTC).isoformat(timespec="microseconds").replace("+00:00", "Z")
 
 
 def _when(text: str) -> datetime:
@@ -62,9 +73,12 @@ def record_live_read(
     campaign_id: str,
     fields: Mapping[str, Any],
     read_at: datetime,
+    max_age: timedelta = MAX_READ_AGE,
+    max_rows: int = MAX_READS_PER_PROJECT,
 ) -> str:
-    """Keep one live read; returns its ``read_id``."""
+    """Keep one live read and prune the project's reads past the retention limits; returns its ``read_id``."""
     read_id = f"read_{secrets.token_hex(8)}"
+    r = live_entity_reads.c
     with engine.begin() as conn:
         conn.execute(
             insert(live_entity_reads).values(
@@ -79,6 +93,16 @@ def record_live_read(
                 read_at=_iso(read_at),
             )
         )
+        conn.execute(
+            delete(live_entity_reads).where(r.project_id == project_id, r.read_at < _iso(read_at - max_age))
+        )
+        newest = (
+            select(r.read_id)
+            .where(r.project_id == project_id)
+            .order_by(r.read_at.desc(), r.read_id.desc())
+            .limit(max_rows)
+        )
+        conn.execute(delete(live_entity_reads).where(r.project_id == project_id, r.read_id.not_in(newest)))
     return read_id
 
 

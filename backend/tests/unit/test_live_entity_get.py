@@ -15,11 +15,18 @@ Against a real ``state.sqlite`` and a fake ad platform (no real account):
   one row per field, which the query sandbox keeps to its project; deleting the project deletes its reads;
 - through the tool layer the tool needs the read scope and one project, its result starts with its
   provenance, marks ``fields`` as source text and matches its output schema.
+
+P9.19 acceptance (retention and rate limit):
+
+- keeping a read prunes the project's reads older than the age limit and beyond the row cap (oldest first);
+  another project's reads stay;
+- each token may make a fixed number of live reads per window; one more is refused before any platform call
+  with a plain message, other tokens are not affected, and the window slides with the clock.
 """
 
 from collections.abc import Iterator
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import duckdb
@@ -32,12 +39,21 @@ from mia.mcp.action_tools import ActionToolService, LiveEntityResult
 from mia.mcp.reader import Caller, ReadError
 from mia.mcp.scope import make_service, publish
 from mia.state import open_state, state_path
-from mia.state.live_reads import live_reads
+from mia.state.live_reads import MAX_READ_AGE, MAX_READS_PER_PROJECT, live_reads, record_live_read
 from mia.state.project_deletion import delete_project
 from mia.state.projects import ProjectStore
 from mia.warehouse.live_reads import publish_live_reads
 from tests.gates.test_isolation import FIXTURE
-from tests.unit.test_action_proposals import ALL, CONN, FOREIGN_MARKS, LINK, P2_ONLY, T0, FakePlatform
+from tests.unit.test_action_proposals import (
+    ALL,
+    CONN,
+    FOREIGN_MARKS,
+    LINK,
+    P2_ONLY,
+    T0,
+    Clock,
+    FakePlatform,
+)
 
 READ_C1 = ("meta_ads", "campaign/c1")
 
@@ -190,3 +206,57 @@ async def test_the_tool_reads_in_project_scope_and_the_warehouse_keeps_it_to_the
         assert site._all_rows(site._caller("tok-all"), "p2", sql) == []  # another project sees none
     finally:
         site.close()
+
+
+def keep(engine: Engine, project: str, at: datetime, *, max_age: timedelta, max_rows: int) -> str:
+    return record_live_read(
+        engine,
+        project_id=project,
+        connection_id=CONN,
+        source="meta_ads",
+        entity_kind="campaign",
+        entity_id="c1",
+        campaign_id="c1",
+        fields={"status": "ACTIVE"},
+        read_at=at,
+        max_age=max_age,
+        max_rows=max_rows,
+    )
+
+
+def test_keeping_a_read_prunes_the_projects_old_reads_and_those_over_the_cap(site: Site) -> None:
+    assert timedelta(days=90) == MAX_READ_AGE
+    assert MAX_READS_PER_PROJECT == 5000
+    age = timedelta(days=10)
+    old = keep(site.engine, "p1", T0 - timedelta(days=11), max_age=age, max_rows=3)
+    other = keep(site.engine, "p2", T0 - timedelta(days=30), max_age=age, max_rows=3)
+    edge = keep(site.engine, "p1", T0 - timedelta(days=10), max_age=age, max_rows=3)
+    assert {r.read_id for r in live_reads(site.engine)} == {old, other, edge}  # nothing newer pruned them yet
+    now = keep(site.engine, "p1", T0, max_age=age, max_rows=3)
+    kept = {r.read_id for r in live_reads(site.engine)}
+    assert kept == {other, edge, now}  # older than 10 days goes; exactly 10 days stays; p2 untouched
+
+    later = [keep(site.engine, "p1", T0 + timedelta(minutes=n), max_age=age, max_rows=3) for n in (1, 2)]
+    kept = {r.read_id for r in live_reads(site.engine)}
+    assert kept == {other, now, *later}  # the cap keeps the newest three of p1; the oldest goes first
+
+
+async def test_each_token_has_a_live_read_rate_limit(site: Site) -> None:
+    clock = Clock()
+    service = ProposalService(
+        lambda: site.engine,
+        site.platform.live_read,
+        lambda s, c: LINK.get((s, c)),
+        clock=clock,
+        live_read_limit=(2, timedelta(minutes=1)),
+    )
+    await service.live_entity(ALL, "p1", *READ_C1)
+    clock.now = T0 + timedelta(seconds=30)
+    await service.live_entity(ALL, "p1", *READ_C1)
+    with pytest.raises(ProposalError, match=r"^live_entity_get allows 2 reads per 60 seconds per token; "):
+        await service.live_entity(ALL, "p1", *READ_C1)
+    assert site.platform.reads == ["campaign/c1", "campaign/c1"]  # refused before the platform call
+    await service.live_entity(Proposer("tok-other", None), "p1", *READ_C1)  # another token has its own
+    clock.now = T0 + timedelta(seconds=61)  # the first read left the window
+    await service.live_entity(ALL, "p1", *READ_C1)
+    assert len(live_reads(site.engine)) == 4 * 4
