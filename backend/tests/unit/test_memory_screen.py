@@ -115,8 +115,9 @@ MIA_TOKEN = "mia_" + secrets.token_urlsafe(32)
 @pytest.mark.parametrize(
     ("line", "rule", "value"),
     [
-        (f"Deploy uses {GITHUB_PAT} for the repo.", "credential", GITHUB_PAT),
-        (f"The panel token is {MIA_TOKEN}", "credential", MIA_TOKEN),
+        # Random values get fixed ids so every xdist worker collects the same test names.
+        pytest.param(f"Deploy uses {GITHUB_PAT} for the repo.", "credential", GITHUB_PAT, id="github_pat"),
+        pytest.param(f"The panel token is {MIA_TOKEN}", "credential", MIA_TOKEN, id="mia_token"),
         ("Ask maria.lopez@example.com about the store listing.", "personal_data", "maria.lopez@example.com"),
         ("Test device GAID 38400000-8cf0-11bd-b23e-10b96e40000d.", "personal_data", "38400000-8cf0-11bd"),
         ("See ![x](https://e.example/p?d=1) for the chart.", "markdown_image", "e.example/p?d=1"),
@@ -173,8 +174,11 @@ def test_ordinary_text_passes(line: str) -> None:
         "AKIAIOSFODNN7EXAMPLE",
         "password=hunter22",
         "api_key: 'Zx9-aa11bb22'",
-        ".".join(
-            ("eyJ" + "hbGciOiJIUzI1NiJ9", "eyJ" + "zdWIiOiIxMjM0NTY3ODkwIn0", secrets.token_urlsafe(16))
+        pytest.param(
+            ".".join(
+                ("eyJ" + "hbGciOiJIUzI1NiJ9", "eyJ" + "zdWIiOiIxMjM0NTY3ODkwIn0", secrets.token_urlsafe(16))
+            ),
+            id="jwt",
         ),
         "-----BEGIN PRIVATE KEY-----",
         "sk_live_" + "a1" * 12,
