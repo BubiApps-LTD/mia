@@ -271,15 +271,17 @@ def _make_archive_room(
 
 
 def _agent_writes(conn: Connection, project_id: str, actor: str | None, now: datetime) -> int:
-    """Agent writes (revisions and held writes) of ``actor`` to the project in the hour before ``now``."""
+    """Agent writes (revisions and held writes) of ``actor`` to the project in the hour before ``now``; an
+    agent's ``memory_import`` writes as ``import`` under its token and counts too (P19 review r1)."""
     since = (now - budget.RATE_WINDOW).isoformat()
     parts = []
     for table in (memory_revisions, memory_proposals):
         actor_match = table.c.actor.is_(None) if actor is None else table.c.actor == actor
+        kinds = ("agent",) if actor is None else ("agent", "import")
         parts.append(
             select(table.c.created_at).where(
                 table.c.project_id == project_id,
-                table.c.author_kind == "agent",
+                table.c.author_kind.in_(kinds),
                 actor_match,
                 table.c.created_at > since,
             )
@@ -682,8 +684,12 @@ class MemoryService:
         meta: WriteMeta,
         now: datetime,
         matchers: tuple[Redactor, ...],
+        *,
+        rated: bool = False,
     ) -> Note:
-        """Append one checked entry line to the runlog on ``conn``, rotating its oldest entries out."""
+        """Append one checked entry line to the runlog on ``conn``, rotating its oldest entries out. ``rated``
+        counts the write against the agent rate limit even when it is not an ``agent`` write (an agent's
+        import)."""
         runlog = self.store.find_in(conn, project_id, RUNLOG_SLUG)
         if runlog is not None and runlog.status != "active":
             raise MemoryStateError("memory_state: the runlog is archived; restore it before logging")
@@ -714,7 +720,7 @@ class MemoryService:
                 content,
                 meta,
                 now=now,
-                guard=self._log_guard(project_id, "create", meta, now, matchers),
+                guard=self._log_guard(project_id, "create", meta, now, matchers, rated=rated),
             )
         else:
             content = replace(_note_content(runlog), body=body, links=link_targets(body))
@@ -725,7 +731,7 @@ class MemoryService:
                 content,
                 meta,
                 now=now,
-                guard=self._log_guard(project_id, "update", meta, now, matchers),
+                guard=self._log_guard(project_id, "update", meta, now, matchers, rated=rated),
             )
         for month in sorted(moved):
             self._rotate(conn, project_id, month, moved[month], now)
@@ -869,6 +875,8 @@ class MemoryService:
             view = notes if values["status"] == "active" else _as_active(notes)
             check_note(view, slug, written, creating=action == "create")
             budget.check_write(notes, slug, written, status=values["status"], action=action)
+            if agent:  # an agent's import is limited like its other writes (P19 review r1)
+                budget.check_rate(_agent_writes(c, project_id, meta.actor, now))
             if action == "create" and values["status"] == "active":
                 check_duplicate(notes, slug, written, reason=meta.reason)
             screen(written, matchers=matchers, allowed_addresses=allowed)
@@ -946,7 +954,7 @@ class MemoryService:
 
                 def op(c: Connection, text: str = text) -> Note:
                     check_entry(_as_active(MemoryStore.notes_in(c, project_id)), text)
-                    return self._append_entry(c, project_id, text, meta, now, matchers)
+                    return self._append_entry(c, project_id, text, meta, now, matchers, rated=agent)
 
                 held = agent and policy.held(
                     policy.REVIEW_POLICY,
@@ -1013,7 +1021,14 @@ class MemoryService:
         return guard
 
     def _log_guard(
-        self, project_id: str, action: str, meta: WriteMeta, now: datetime, matchers: tuple[Redactor, ...]
+        self,
+        project_id: str,
+        action: str,
+        meta: WriteMeta,
+        now: datetime,
+        matchers: tuple[Redactor, ...],
+        *,
+        rated: bool = False,
     ) -> Guard:
         allowed = self._allowed(project_id)
 
@@ -1021,7 +1036,7 @@ class MemoryService:
             notes = MemoryStore.notes_in(conn, project_id)
             content = _content(values)
             budget.check_write(notes, RUNLOG_SLUG, content, status="active", action=action)
-            if meta.author_kind == "agent":
+            if meta.author_kind == "agent" or rated:
                 budget.check_rate(_agent_writes(conn, project_id, meta.actor, now))
             screen(content, matchers=matchers, allowed_addresses=allowed)
 
