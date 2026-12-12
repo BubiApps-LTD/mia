@@ -49,6 +49,8 @@
   ``mia.app.create_app`` always gives one. It serves the panel's source cards (``mia.manage.sources``).
 - the memory read tools (P18.11, ``mia.mcp.memory_tools``) are registered when a ``MemoryToolService`` is
   given; ``mia.app.create_app`` always gives one.
+- the memory write tools (P18.13, ``mia.mcp.memory_write_tools``) are registered when a
+  ``MemoryWriteToolService`` is given; ``mia.app.create_app`` always gives one.
 - Asking the human (P16.09, ``mia.mcp.elicit``): a tool may return an ``InputRequiredResult`` with one URL or
   form request when the call declares that elicitation mode; ``requestState`` carries only the link ID,
   sealed under a key derived from the master key (``state_key``). The audit row records ``input_required``
@@ -116,6 +118,7 @@ from mia.mcp.ga4_tool import Ga4QueryService, register_ga4_tool
 from mia.mcp.guide import register_guide
 from mia.mcp.human_tools import HumanStepService, register_human_tools
 from mia.mcp.memory_tools import MemoryToolService, register_memory_tools
+from mia.mcp.memory_write_tools import MemoryWriteToolService, register_memory_write_tools
 from mia.mcp.project_tools import ProjectToolService, register_project_tools
 from mia.mcp.read_tools import register_read_tools
 from mia.mcp.reader import Caller, ReadError, ReadService
@@ -299,6 +302,7 @@ def build_server(
     oauth_tools: OAuthToolService | None = None,
     ops_tools: OpsToolService | None = None,
     memory: MemoryToolService | None = None,
+    memory_writes: MemoryWriteToolService | None = None,
     state_key: Callable[[], bytes | None] | None = None,
 ) -> MiaMCPServer:
     """The MIA MCP server with its instructions and the bearer hook on (no verifier = no token admitted).
@@ -356,6 +360,8 @@ def build_server(
         register_ops_tools(server, ops_tools)
     if memory is not None:
         register_memory_tools(server, memory)
+    if memory_writes is not None:
+        register_memory_write_tools(server, memory_writes)
     return server
 
 

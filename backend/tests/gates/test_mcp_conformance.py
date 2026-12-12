@@ -32,8 +32,10 @@ the query worker, panel-issued bearer tokens):
   not destructive, idempotent and closed world. Their results start with provenance and match their schema;
   a proposal needs the ``propose`` scope and refuses ``portfolio``; one this version cannot plan is refused
   with a tool error and records nothing (the proposal flow itself: ``tests/unit/test_action_proposals.py``).
-- **Scope matrix (P18.12, ADR-0051):** with a stub ``memory_*`` write tool, every memory write tool needs
-  ``memory``, no other tool needs it, and a ``read memory`` token reaches no tool of another scope.
+- **Scope matrix (P18.12, ADR-0051):** with a stub ``memory_*`` write tool beside the real ones (P18.13),
+  every memory write tool needs ``memory``, no other tool needs it, and a ``read memory`` token reaches no
+  tool of another scope. The memory write tools are not idempotent and reach no source; ``memory_delete``
+  is destructive (it asks for a deletion, always held for the owner).
 """
 
 import json
@@ -229,6 +231,23 @@ OPS_JOB_TOOLS = ("warehouse_rebuild", "lake_compact")
 OPS_PURGE_TOOLS = ("person_purge",)
 REPO_TOOLS = ("repo_list", "repo_tree", "repo_search", "repo_read", "repo_log")  # P8.03, read-only
 MEMORY_TOOLS = ("memory_index", "memory_read", "memory_search", "memory_history")  # P18.11, read-only
+# P18.13: the memory write tools add a revision or a held write each call (not idempotent) inside MIA and
+# reach no source; memory_delete asks for a deletion (destructive), which is always held for the owner
+MEMORY_WRITE_TOOLS = (
+    "memory_write",
+    "memory_edit",
+    "memory_log",
+    "memory_archive",
+    "memory_restore",
+    "memory_revert",
+)
+MEMORY_DELETE_TOOLS = ("memory_delete",)
+MEMORY_DELETE_HINTS = {
+    "readOnlyHint": False,
+    "destructiveHint": True,
+    "idempotentHint": False,
+    "openWorldHint": False,
+}
 SYNC_HINTS = {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": True}
 ACTION_HINTS = {
     "actions_propose": {
@@ -529,6 +548,8 @@ async def test_lists_are_deterministic_and_name_ordered(site: dict[str, str]) ->
             *OPS_JOB_TOOLS,
             *OPS_PURGE_TOOLS,
             *MEMORY_TOOLS,
+            *MEMORY_WRITE_TOOLS,
+            *MEMORY_DELETE_TOOLS,
         ]
     )
     assert {r["uri"] for r in first["resources"]} == {
@@ -595,6 +616,9 @@ async def test_schemas_are_valid_and_annotations_correct(site: dict[str, str]) -
             or name in APP_ADD_TOOLS
             or name in CV_SCHEMA_ADD_TOOLS
             or name in OAUTH_CREATE_TOOLS
+            or name in MEMORY_WRITE_TOOLS
+            else MEMORY_DELETE_HINTS
+            if name in MEMORY_DELETE_TOOLS
             else SETTINGS_HINTS
             if name in SETTINGS_TOOLS
             or name in BINDING_TOOLS
@@ -1050,7 +1074,7 @@ def _matrix_call(client: TestClient, token: str, name: str, *, headers: bool = T
 
 def test_scope_matrix_with_a_stub_memory_write_tool(monkeypatch: pytest.MonkeyPatch) -> None:
     """P18.12 (ADR-0051): every ``memory_*`` write tool needs ``memory``; every other non-read tool keeps its
-    own scope, which ``memory`` never reaches. A stub memory write tool stands in until P18.13."""
+    own scope, which ``memory`` never reaches. The stub stands beside the real memory write tools (P18.13)."""
     with TestClient(create_app(), base_url=MATRIX_ISSUER) as client:
         app: Any = client.app
         set_public_url(app.state.state_engine, MATRIX_ISSUER)
@@ -1088,6 +1112,15 @@ def test_scope_matrix_with_a_stub_memory_write_tool(monkeypatch: pytest.MonkeyPa
         reader = store.create("reader", scopes=["read"]).token
         notes = store.create("notes", scopes=["read", "memory"]).token
         everything_else = store.create("no memory", scopes=[s for s in SCOPES if s != "memory"]).token
+
+        # the real memory write tools (P18.13) are in the live list and need memory too
+        live = {t.name for t in tools}
+        for name in (*MEMORY_WRITE_TOOLS, *MEMORY_DELETE_TOOLS):
+            assert name in live, name
+            assert TOOL_SCOPES[name] == "memory", name
+            refused = _matrix_call(client, reader, name)
+            assert refused.status_code == 403, (name, refused.text)
+            assert 'scope="memory"' in refused.headers["www-authenticate"], name
 
         # read and every scope but memory: the stub is refused before dispatch and as a tool error
         for token in (reader, everything_else):

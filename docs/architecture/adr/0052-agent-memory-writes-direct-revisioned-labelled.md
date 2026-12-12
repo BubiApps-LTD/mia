@@ -1,6 +1,6 @@
 # ADR-0052: Agent memory writes are direct and labelled; confirmed text changes only by review
 
-> Last updated: 2026-12-09 — P18 plan · Status: Proposed (owner decision [P18.01](../../product/project-memory-tasks.md#p1801), M40)
+> Last updated: 2026-12-12 — P18.13 (as built) · 2026-12-09 — P18 plan · Status: Proposed (owner decision [P18.01](../../product/project-memory-tasks.md#p1801), M40)
 
 ## Context
 An agent that learns something must put it where the next conversation finds it. Who decides that a fact is worth keeping, and when it takes effect, decides both usefulness and the risk of memory poisoning: OWASP's Agentic Top 10 (ASI06) and Anthropic's managed-agent memory guidance warn that an injection read in one session can be written to memory and replayed as trusted context later; Cisco reported such a chain against Claude Code auto memory in 2026. ChatGPT and Claude Code save memories directly and let the user review them; Mem0 and Basic Memory capture with no human step; the owner's own brain routes candidates through an inbox that a daily curator routine filters (about half are refused). MIA has no curator routine; the owner is the only reviewer, and the owner asked that agents learn without chores.
@@ -11,6 +11,8 @@ Recommended, pending the owner's answer:
 - A change of any kind (edit, archive, revert) to an **owner-confirmed** note, any change to `decisions` or `conventions`, and every deletion of an archived note, is stored as a **proposal** that agents do not see until the owner approves it in the panel; the tool answers `pending_review`.
 - A per-project setting **Review every agent write** (off by default) turns every agent write into a proposal. The routing is one constant (`REVIEW_POLICY`: `confirmed_only`, `every_write`, `none`), so the build does not wait for this decision.
 - Confirming, approving proposals and the setting are panel-only; an approval asked for inside a chat is never an approval (a delayed-tool-invocation attack can script that question).
+
+**As built (P18.13):** `mia/memory/policy.py` holds `REVIEW_POLICY` (`confirmed_only` until P19.04) and `held(...)` for all three options; `MemoryService.route_*` runs a held write through the whole pipeline inside a rolled-back savepoint and stores the would-be note as a pending proposal in the same transaction; `request_delete` is always a proposal; `review_every_write` is the per-project hook P19.05 wires. The MCP write tools (`mia/mcp/memory_write_tools.py`) answer `pending_review` with the project's memory page link.
 
 ## Alternatives
 - **Inbox for every write:** strongest against poisoning, but the memory only fills if the owner keeps emptying a queue; kept as the per-project setting.

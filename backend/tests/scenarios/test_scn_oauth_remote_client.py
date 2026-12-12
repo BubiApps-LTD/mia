@@ -124,6 +124,18 @@ NO_SCOPE: dict[str, str] = {
     "warehouse_rebuild": "no admin scope",  # P17.29
     "lake_compact": "no admin scope",  # P17.29
     "person_purge": "no admin scope",  # P17.30
+    **dict.fromkeys(  # P18.13
+        (
+            "memory_write",
+            "memory_edit",
+            "memory_log",
+            "memory_archive",
+            "memory_restore",
+            "memory_revert",
+            "memory_delete",
+        ),
+        "no memory scope",
+    ),
 }
 # A well-formed call per tool that is not read-only; the set is checked against tools/list, so a new write
 # tool fails this scenario until it is covered here.
@@ -206,6 +218,35 @@ WRITE_CALLS: dict[str, dict[str, Any]] = {
     "warehouse_rebuild": {},  # P17.29
     "lake_compact": {},  # P17.29
     "person_purge": {"user_key": "user-does-not-exist"},  # P17.30
+    "memory_write": {  # P18.13
+        "project": PUZZLE,
+        "slug": "aso-keywords",
+        "kind": "topic",
+        "title": "ASO keywords",
+        "summary": "Which store search keywords the app targets",
+        "body": "# ASO keywords\n\n- Daily puzzle.\n",
+        "reason": "the owner listed them",
+        "sources": ["conversation"],
+    },
+    "memory_edit": {  # P18.13
+        "project": PUZZLE,
+        "slug": "ads",
+        "old_text": "Meta",
+        "new_text": "Meta Ads",
+        "base_revision": 1,
+        "reason": "r",
+    },
+    "memory_log": {"project": PUZZLE, "text": "noted the keywords"},  # P18.13
+    "memory_archive": {"project": PUZZLE, "slug": "ads", "base_revision": 1, "reason": "r"},  # P18.13
+    "memory_restore": {"project": PUZZLE, "slug": "ads", "base_revision": 1, "reason": "r"},  # P18.13
+    "memory_revert": {  # P18.13
+        "project": PUZZLE,
+        "slug": "ads",
+        "revision": 1,
+        "base_revision": 1,
+        "reason": "r",
+    },
+    "memory_delete": {"project": PUZZLE, "slug": "ads", "base_revision": 1, "reason": "r"},  # P18.13
 }
 
 
@@ -351,11 +392,11 @@ def _bearer(port: int, token: str) -> httpx2.AsyncClient:
 
 
 def _counts(data_dir: Path) -> dict[str, int]:
-    """The rows a write tool would leave: proposals, actions, repository syncs and queued jobs."""
+    """The rows a write tool would leave: proposals, actions, repo syncs, queued jobs and memory rows."""
     db = sqlite3.connect(data_dir / "state.sqlite")
     try:
         tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-        watched = sorted(t for t in tables if t.startswith(("action", "repo_sync")) or t == "jobs")
+        watched = sorted(t for t in tables if t.startswith(("action", "repo_sync", "memory_")) or t == "jobs")
         assert any(t.startswith("action") for t in watched), tables
         assert "jobs" in watched, tables
         return {t: int(db.execute(f'SELECT count(*) FROM "{t}"').fetchone()[0]) for t in watched}  # noqa: S608

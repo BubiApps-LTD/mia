@@ -1,6 +1,6 @@
 # Project memory
 
-> Last updated: 2026-12-12 — P18.10 (index and brief); 2026-12-12 — P18.09 (staleness, near-duplicates); 2026-12-12 — P18.08 (runlog rotation); 2026-12-12 — P18.06 (screening); 2026-12-12 — P18.05 (budgets); 2026-12-12 — P18.04 · Plan: [P18–P19 task specs](project-memory-tasks.md) · ADR: [0050](../architecture/adr/0050-project-memory-store-and-note-model.md)
+> Last updated: 2026-12-12 — P18.13 (write routing, sources); 2026-12-12 — P18.10 (index and brief); 2026-12-12 — P18.09 (staleness, near-duplicates); 2026-12-12 — P18.08 (runlog rotation); 2026-12-12 — P18.06 (screening); 2026-12-12 — P18.05 (budgets); 2026-12-12 — P18.04 · Plan: [P18–P19 task specs](project-memory-tasks.md) · ADR: [0050](../architecture/adr/0050-project-memory-store-and-note-model.md)
 
 Each project keeps curated Markdown notes that agents and the owner write and read: what the app is for, ads, revenue, decisions and a runlog. MIA computes nothing into them (U-01); they are untrusted text, served escaped with provenance (U-03, S-08). Storage and revisions: [storage](../data/storage.md) and ADR-0050.
 
@@ -113,6 +113,22 @@ Code: `backend/mia/memory/screen.py` (P18.06). History keeps every revision, so 
 | `encoded_run` | a base64 or hex run of 201 characters or more that mixes letters and digits or cases |
 
 `MemoryService(engine, vault=..., allowed_addresses=...)`: the app passes its vault; without one only the process redactor's values are matched.
+
+## Write routing
+
+Code: `backend/mia/memory/policy.py` and the `route_*` methods of `MemoryService` (P18.13, [ADR-0052](../architecture/adr/0052-agent-memory-writes-direct-revisioned-labelled.md)); the agent path is the MCP write tools ([tools](../mcp/tools.md#memory-write-tools-as-built-p1813)).
+
+- **One constant:** `REVIEW_POLICY` picks one of the three P18.01 options; it is `confirmed_only` until [P19.04](project-memory-tasks.md#p1904) records the owner's answer.
+
+| `REVIEW_POLICY` | An agent write is held as a proposal when |
+|---|---|
+| `confirmed_only` | it touches a note a person confirmed, or a `decisions` or `conventions` note (create, edit, archive, restore, revert) |
+| `every_write` | always (the runlog included) |
+| `none` | never |
+
+- **Always held:** `memory_delete` (archived notes only), whatever the option. The per-project setting **Review every agent write** ([P19.05](project-memory-tasks.md#p1905), `MemoryService(review_every_write=...)`) switches its project to `every_write`. Owner, system and import writes are never routed.
+- **A held write runs the whole pipeline:** inside the write transaction the write itself runs in a savepoint (kinds and links, budgets, rate, screening, duplicates, sources, conflict), the savepoint is rolled back and the note as the write would leave it is stored in `memory_proposals` (`pending`). A refused write stores nothing; the note never changes. Agents never read a pending proposal; the index shows `pending review`.
+- **Sources:** an agent's create or update names at least one source that is not another note (`conversation`, `sql:<query_id>`, `repo:<owner/name>:<path>`, `<source> UI`); `[[slug]]`, `memory:`/`note:` references and the project's own slugs do not count (`memory_source`).
 
 ## Templates
 

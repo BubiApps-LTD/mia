@@ -24,6 +24,17 @@ silently.
 
 A refused write raises the check's error and changes nothing. Every write names one project (U-09).
 
+Sources (P18.13): an agent's create or update names at least one source that is not another note
+(``conversation``, ``sql:<query_id>``, ``repo:<owner/name>:<path>``, ``<source> UI``); ``[[slug]]``,
+``memory:``/``note:`` references and the project's own slugs do not count (``memory_source``).
+
+Routing (P18.13, ADR-0052): the ``route_*`` methods and ``request_delete`` are the agent paths (the MCP write
+tools). Each asks ``mia.memory.policy.held`` whether the write lands at once or waits for the owner. A held
+write runs the whole pipeline, including the write itself, inside a savepoint that is rolled back, and then
+stores the note as the write would have left it as a proposal in the same transaction: a write the pipeline
+refuses stores nothing, and the note itself never changes. ``request_delete`` (archived notes only) is
+always a proposal.
+
 Runlog (P18.08): ``log`` appends one ``- YYYY-MM-DD <client>: text [[refs]]`` entry to the ``runlog`` note as
 a revision by its author. When the runlog would pass 20 entries or 6,000 B, its oldest entries move to the
 archived ``runlog-YYYY-MM`` page of their month as system revisions, in the same transaction. Whenever a write
@@ -35,14 +46,14 @@ a system revision (action ``delete``) empties its body; when no month is left th
 import json
 import re
 from collections import defaultdict
-from collections.abc import Collection, Sequence
-from dataclasses import replace
+from collections.abc import Callable, Collection, Sequence
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 from typing import Any, Final
 
 from sqlalchemy import Connection, Engine, func, select, union_all
 
-from mia.memory import budget
+from mia.memory import budget, policy
 from mia.memory.freshness import check_duplicate, review_by
 from mia.memory.kinds import TEMPLATES, check_entry, check_note, link_targets
 from mia.memory.screen import screen, vault_matcher
@@ -51,14 +62,16 @@ from mia.memory.store import (
     Guard,
     MemoryStateError,
     MemoryStore,
+    MemoryStoreError,
     Note,
     NoteContent,
+    Proposal,
     WriteMeta,
 )
 from mia.state.schema import memory_proposals, memory_revisions
 from mia.vault import REDACTOR, Redactor, Vault
 
-__all__ = ["RUNLOG_SLUG", "MemoryService"]
+__all__ = ["RUNLOG_SLUG", "MemoryService", "MemorySourceError", "Outcome"]
 
 RUNLOG_SLUG: Final = "runlog"
 _ENTRY_DATE: Final = re.compile(r"^- (\d{4}-(?:0[1-9]|1[0-2]))-\d{2} ")
@@ -66,6 +79,45 @@ _ROTATION: Final = WriteMeta(author_kind="system", reason="runlog rotation", sou
 _ARCHIVE_CAP: Final = WriteMeta(
     author_kind="system", reason="archive cap: oldest runlog month dropped", sources=("runlog",)
 )
+
+
+_NOTE_SOURCE: Final = re.compile(r"^(?:\[\[.*\]\]|(?:memory|note|mia://memory)[:/].*)$", re.IGNORECASE)
+
+
+class MemorySourceError(MemoryStoreError):
+    """An agent write names no source outside the memory itself."""
+
+    code = "memory_source"
+
+
+@dataclass(frozen=True)
+class Outcome:
+    """What a routed write did: ``proposal`` is set when it is held for the owner's review; ``note`` is the
+    note after the write, or, when held, the note as it stays (``None`` when the held write creates it)."""
+
+    note: Note | None
+    proposal: Proposal | None
+
+    @property
+    def held(self) -> bool:
+        return self.proposal is not None
+
+
+def _check_sources(meta: WriteMeta, notes: Sequence[Note]) -> None:
+    if meta.author_kind != "agent":
+        return
+    slugs = {n.slug for n in notes}
+    outside = [
+        s for s in meta.sources if s.strip() and not _NOTE_SOURCE.match(s.strip()) and s.strip() not in slugs
+    ]
+    if not outside:
+        raise MemorySourceError(
+            "memory_source: an agent write needs at least one source that is not another note:"
+            " conversation, sql:<query_id>, repo:<owner/name>:<path> or '<source> UI'"
+        )
+
+
+type _Op = Callable[[Connection], Note]
 
 
 def _content(values: dict[str, Any]) -> NoteContent:
@@ -159,17 +211,92 @@ def _agent_writes(conn: Connection, project_id: str, actor: str | None, now: dat
 class MemoryService:
     """The write pipeline. ``vault`` is the app's vault: every write screens against all of its records, so a
     production service always gets one (without it only the process redactor's values are matched).
-    ``allowed_addresses`` are the support e-mail addresses the owner allow-lists (P19.05)."""
+    ``allowed_addresses`` are the support e-mail addresses the owner allow-lists (P19.05);
+    ``review_every_write`` gives a project's **Review every agent write** setting (P19.05; off when
+    absent)."""
 
     def __init__(
-        self, engine: Engine, *, vault: Vault | None = None, allowed_addresses: Collection[str] = ()
+        self,
+        engine: Engine,
+        *,
+        vault: Vault | None = None,
+        allowed_addresses: Collection[str] = (),
+        review_every_write: Callable[[str], bool] | None = None,
     ) -> None:
         self.store = MemoryStore(engine)
         self.vault = vault
         self.allowed_addresses = tuple(allowed_addresses)
+        self._review_every_write = review_every_write or (lambda _project_id: False)
 
     def _matchers(self) -> tuple[Redactor, ...]:
         return (REDACTOR,) if self.vault is None else (REDACTOR, vault_matcher(self.vault))
+
+    # --- operations: each runs inside one write transaction ------------------------------------------------
+
+    def _create_op(
+        self,
+        project_id: str,
+        slug: str,
+        content: NoteContent,
+        meta: WriteMeta,
+        now: datetime,
+        distinct_from: Collection[str],
+    ) -> _Op:
+        content = _dated(content, meta, None, now, verified=False)
+        notes = self.store.list(project_id, include_archived=True)
+        _check_sources(meta, notes)
+        checked = check_note(notes, slug, content, creating=True)
+        guard = self._guard(project_id, slug, "create", meta, now, distinct_from=tuple(distinct_from))
+        return lambda conn: self.store.create_in(conn, project_id, slug, checked, meta, now=now, guard=guard)
+
+    def _update_op(
+        self,
+        project_id: str,
+        slug: str,
+        content: NoteContent,
+        base_revision: int,
+        meta: WriteMeta,
+        now: datetime,
+        verified: bool,
+    ) -> _Op:
+        notes = self.store.list(project_id, include_archived=True)
+        _check_sources(meta, notes)
+        existing = next((n for n in notes if n.slug == slug), None)
+        content = _dated(content, meta, existing, now, verified=verified)
+        checked = check_note(notes, slug, content, creating=False)
+        guard = self._guard(project_id, slug, "update", meta, now)
+        return lambda conn: self.store.update_in(
+            conn, project_id, slug, checked, base_revision=base_revision, meta=meta, now=now, guard=guard
+        )
+
+    def _status_op(
+        self, project_id: str, slug: str, action: str, base_revision: int, meta: WriteMeta, now: datetime
+    ) -> _Op:
+        guard = self._guard(project_id, slug, action, meta, now)
+        return lambda conn: self.store.set_status_in(
+            conn, project_id, slug, action, base_revision=base_revision, meta=meta, now=now, guard=guard
+        )
+
+    def _revert_op(
+        self, project_id: str, slug: str, to_revision: int, base_revision: int, meta: WriteMeta, now: datetime
+    ) -> _Op:
+        guard = self._guard(project_id, slug, "revert", meta, now)
+        return lambda conn: self.store.revert_in(
+            conn,
+            project_id,
+            slug,
+            to_revision=to_revision,
+            base_revision=base_revision,
+            meta=meta,
+            now=now,
+            guard=guard,
+        )
+
+    def _apply(self, op: _Op) -> Note:
+        with self.store.begin() as conn:
+            return op(conn)
+
+    # --- direct writes (owner, import, system; agents through route_*) -------------------------------------
 
     def create(
         self,
@@ -183,10 +310,7 @@ class MemoryService:
     ) -> Note:
         """Create a note; ``distinct_from`` lets near-duplicates of the named notes through, with a reason."""
         now = now.astimezone(UTC)
-        content = _dated(content, meta, None, now, verified=False)
-        checked = check_note(self.store.list(project_id, include_archived=True), slug, content, creating=True)
-        guard = self._guard(project_id, slug, "create", meta, now, distinct_from=tuple(distinct_from))
-        return self.store.create(project_id, slug, checked, meta, now=now, guard=guard)
+        return self._apply(self._create_op(project_id, slug, content, meta, now, distinct_from))
 
     def update(
         self,
@@ -202,32 +326,19 @@ class MemoryService:
         """Replace a note's content. ``verified`` (``memory_edit``'s ``verified: true``) moves ``verified_at``
         to today."""
         now = now.astimezone(UTC)
-        notes = self.store.list(project_id, include_archived=True)
-        existing = next((n for n in notes if n.slug == slug), None)
-        content = _dated(content, meta, existing, now, verified=verified)
-        checked = check_note(notes, slug, content, creating=False)
-        guard = self._guard(project_id, slug, "update", meta, now)
-        return self.store.update(
-            project_id, slug, checked, base_revision=base_revision, meta=meta, now=now, guard=guard
-        )
+        return self._apply(self._update_op(project_id, slug, content, base_revision, meta, now, verified))
 
     def archive(
         self, project_id: str, slug: str, *, base_revision: int, meta: WriteMeta, now: datetime
     ) -> Note:
         now = now.astimezone(UTC)
-        guard = self._guard(project_id, slug, "archive", meta, now)
-        return self.store.archive(
-            project_id, slug, base_revision=base_revision, meta=meta, now=now, guard=guard
-        )
+        return self._apply(self._status_op(project_id, slug, "archive", base_revision, meta, now))
 
     def restore(
         self, project_id: str, slug: str, *, base_revision: int, meta: WriteMeta, now: datetime
     ) -> Note:
         now = now.astimezone(UTC)
-        guard = self._guard(project_id, slug, "restore", meta, now)
-        return self.store.restore(
-            project_id, slug, base_revision=base_revision, meta=meta, now=now, guard=guard
-        )
+        return self._apply(self._status_op(project_id, slug, "restore", base_revision, meta, now))
 
     def revert(
         self,
@@ -240,20 +351,163 @@ class MemoryService:
         now: datetime,
     ) -> Note:
         now = now.astimezone(UTC)
-        guard = self._guard(project_id, slug, "revert", meta, now)
-        return self.store.revert(
-            project_id,
-            slug,
-            to_revision=to_revision,
-            base_revision=base_revision,
-            meta=meta,
-            now=now,
-            guard=guard,
+        return self._apply(self._revert_op(project_id, slug, to_revision, base_revision, meta, now))
+
+    # --- routed writes: the agent paths (P18.13, ADR-0052) -------------------------------------------------
+
+    def _routed(
+        self,
+        project_id: str,
+        slug: str,
+        action: str,
+        op: _Op,
+        meta: WriteMeta,
+        now: datetime,
+        *,
+        kinds: Sequence[str] = (),
+        base_revision: int | None = None,
+        reverted_from: int | None = None,
+        stored_action: str | None = None,
+    ) -> Outcome:
+        with self.store.begin() as conn:
+            current = self.store.find_in(conn, project_id, slug)
+            held = policy.held(
+                policy.REVIEW_POLICY,
+                action=action,
+                author_kind=meta.author_kind,
+                note=current,
+                kinds=(*kinds, *((current.kind,) if current is not None else ())),
+                review_every_write=self._review_every_write(project_id),
+            )
+            if not held:
+                return Outcome(op(conn), None)
+            savepoint = conn.begin_nested()
+            try:
+                would_be = op(conn)  # the whole pipeline and the write, then undone
+            finally:
+                savepoint.rollback()
+            if stored_action is None:
+                stored_action = action
+            proposal = self.store.propose_in(
+                conn,
+                project_id,
+                slug,
+                _note_content(would_be),
+                action=stored_action,
+                base_revision=base_revision,
+                meta=meta,
+                now=now,
+                reverted_from=reverted_from,
+                status=would_be.status,
+            )
+            return Outcome(current, proposal)
+
+    def route_create(
+        self,
+        project_id: str,
+        slug: str,
+        content: NoteContent,
+        meta: WriteMeta,
+        *,
+        now: datetime,
+        distinct_from: Collection[str] = (),
+    ) -> Outcome:
+        now = now.astimezone(UTC)
+        op = self._create_op(project_id, slug, content, meta, now, distinct_from)
+        return self._routed(project_id, slug, "create", op, meta, now, kinds=(content.kind,))
+
+    def route_update(
+        self,
+        project_id: str,
+        slug: str,
+        content: NoteContent,
+        *,
+        base_revision: int,
+        meta: WriteMeta,
+        now: datetime,
+        verified: bool = False,
+    ) -> Outcome:
+        now = now.astimezone(UTC)
+        op = self._update_op(project_id, slug, content, base_revision, meta, now, verified)
+        return self._routed(
+            project_id, slug, "update", op, meta, now, kinds=(content.kind,), base_revision=base_revision
         )
+
+    def route_status(
+        self, project_id: str, slug: str, action: str, *, base_revision: int, meta: WriteMeta, now: datetime
+    ) -> Outcome:
+        """``action`` is ``archive`` or ``restore``."""
+        now = now.astimezone(UTC)
+        op = self._status_op(project_id, slug, action, base_revision, meta, now)
+        return self._routed(project_id, slug, action, op, meta, now, base_revision=base_revision)
+
+    def route_revert(
+        self,
+        project_id: str,
+        slug: str,
+        *,
+        to_revision: int,
+        base_revision: int,
+        meta: WriteMeta,
+        now: datetime,
+    ) -> Outcome:
+        now = now.astimezone(UTC)
+        op = self._revert_op(project_id, slug, to_revision, base_revision, meta, now)
+        return self._routed(
+            project_id, slug, "revert", op, meta, now, base_revision=base_revision, reverted_from=to_revision
+        )
+
+    def route_log(
+        self, project_id: str, text: str, refs: Sequence[str], meta: WriteMeta, *, now: datetime
+    ) -> Outcome:
+        now = now.astimezone(UTC)
+        op = self._log_op(project_id, text, refs, meta, now)
+        current = self.store.list(project_id, include_archived=True)
+        exists = any(n.slug == RUNLOG_SLUG for n in current)
+        return self._routed(
+            project_id,
+            RUNLOG_SLUG,
+            "log",
+            op,
+            meta,
+            now,
+            base_revision=next((n.current_revision for n in current if n.slug == RUNLOG_SLUG), None),
+            stored_action="update" if exists else "create",
+        )
+
+    def request_delete(
+        self, project_id: str, slug: str, *, base_revision: int, meta: WriteMeta, now: datetime
+    ) -> Outcome:
+        """Ask the owner to delete an archived note: always a proposal (ADR-0052); nothing is removed here."""
+        now = now.astimezone(UTC)
+        with self.store.begin() as conn:
+            note = self.store.checked_in(conn, project_id, slug, base_revision)
+            if note.status != "archived":
+                raise MemoryStateError(
+                    f"memory_state: note {slug!r} is active; only an archived note can be deleted: archive it"
+                    " first"
+                )
+            if meta.author_kind == "agent":
+                budget.check_rate(_agent_writes(conn, project_id, meta.actor, now))
+            proposal = self.store.propose_in(
+                conn,
+                project_id,
+                slug,
+                _note_content(note),
+                action="delete",
+                base_revision=base_revision,
+                meta=meta,
+                now=now,
+                status="archived",
+            )
+            return Outcome(note, proposal)
 
     def log(self, project_id: str, text: str, refs: Sequence[str], meta: WriteMeta, *, now: datetime) -> Note:
         """Append one entry to the project's runlog, rotating its oldest entries out (P18.08)."""
         now = now.astimezone(UTC)
+        return self._apply(self._log_op(project_id, text, refs, meta, now))
+
+    def _log_op(self, project_id: str, text: str, refs: Sequence[str], meta: WriteMeta, now: datetime) -> _Op:
         text = text.strip()
         if not text or "\n" in text or "\r" in text:
             raise budget.MemoryBudgetError(
@@ -275,7 +529,8 @@ class MemoryService:
                 size=entry_size,
             )
         matchers = self._matchers()  # vault records opened outside the write
-        with self.store.begin() as conn:
+
+        def op(conn: Connection) -> Note:
             check_entry(MemoryStore.notes_in(conn, project_id), entry)
             runlog = self.store.find_in(conn, project_id, RUNLOG_SLUG)
             if runlog is not None and runlog.status != "active":
@@ -325,6 +580,8 @@ class MemoryService:
             for month in sorted(moved):
                 self._rotate(conn, project_id, month, moved[month], now)
             return note
+
+        return op
 
     def _rotate(
         self, conn: Connection, project_id: str, month: str, entries: list[str], now: datetime

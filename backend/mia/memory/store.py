@@ -15,8 +15,8 @@ index change together or not at all.
 - Every read and write names one project (U-09); a slug of another project is not found.
 
 This is the storage layer only. Kinds, slugs and links (P18.04), budgets (P18.05), screening (P18.06) and the
-write policy (P18.13) run in ``MemoryService``; its checks run as the write's ``guard``, inside the write's
-transaction, so two writers cannot both pass a project limit.
+write policy (P18.13, ``mia.memory.policy``) run in ``MemoryService``; its checks run as the write's
+``guard``, inside the write's transaction, so two writers cannot both pass a project limit.
 """
 
 import builtins
@@ -357,9 +357,9 @@ class MemoryStore:
         guard: Guard | None = None,
     ) -> Note:
         with immediate(self._engine).begin() as conn:
-            note = self._checked(conn, project_id, slug, base_revision)
-            values = _content_values(content, note.status)
-            return self._write(conn, note, "update", values, meta, now, guard=guard)
+            return self.update_in(
+                conn, project_id, slug, content, base_revision=base_revision, meta=meta, now=now, guard=guard
+            )
 
     def archive(
         self,
@@ -371,7 +371,7 @@ class MemoryStore:
         now: datetime,
         guard: Guard | None = None,
     ) -> Note:
-        return self._set_status(project_id, slug, "archive", "archived", base_revision, meta, now, guard)
+        return self._set_status(project_id, slug, "archive", base_revision, meta, now, guard)
 
     def restore(
         self,
@@ -383,7 +383,7 @@ class MemoryStore:
         now: datetime,
         guard: Guard | None = None,
     ) -> Note:
-        return self._set_status(project_id, slug, "restore", "active", base_revision, meta, now, guard)
+        return self._set_status(project_id, slug, "restore", base_revision, meta, now, guard)
 
     def revert(
         self,
@@ -398,21 +398,15 @@ class MemoryStore:
     ) -> Note:
         """A new revision that copies the snapshot of ``to_revision``."""
         with immediate(self._engine).begin() as conn:
-            note = self._checked(conn, project_id, slug, base_revision)
-            old = (
-                conn.execute(
-                    select(memory_revisions).where(
-                        memory_revisions.c.note_id == note.note_id, memory_revisions.c.revision == to_revision
-                    )
-                )
-                .mappings()
-                .first()
-            )
-            if old is None:
-                raise MemoryNotFoundError(f"memory_not_found: note {slug!r} has no revision {to_revision}")
-            values = {k: old[k] for k in _SNAPSHOT}
-            return self._write(
-                conn, note, "revert", values, meta, now, reverted_from=to_revision, guard=guard
+            return self.revert_in(
+                conn,
+                project_id,
+                slug,
+                to_revision=to_revision,
+                base_revision=base_revision,
+                meta=meta,
+                now=now,
+                guard=guard,
             )
 
     def propose(
@@ -428,34 +422,62 @@ class MemoryStore:
         reverted_from: int | None = None,
     ) -> Proposal:
         """Hold a write for review (ADR-0052); the note itself is not changed."""
-        author = _meta_values(meta, now)
         with immediate(self._engine).begin() as conn:
-            note_id = conn.execute(
-                select(memory_notes.c.note_id).where(
-                    memory_notes.c.project_id == project_id, memory_notes.c.slug == slug
-                )
-            ).scalar()
-            proposal_id = f"mem-{uuid.uuid4().hex}"
-            conn.execute(
-                insert(memory_proposals).values(
-                    proposal_id=proposal_id,
-                    project_id=project_id,
-                    slug=slug,
-                    note_id=note_id,
-                    base_revision=base_revision,
-                    action=action,
-                    reverted_from=reverted_from,
-                    proposal_status="pending",
-                    **_content_values(content, "active"),
-                    **author,
-                )
+            return self.propose_in(
+                conn,
+                project_id,
+                slug,
+                content,
+                action=action,
+                base_revision=base_revision,
+                meta=meta,
+                now=now,
+                reverted_from=reverted_from,
             )
-            row = (
-                conn.execute(select(memory_proposals).where(memory_proposals.c.proposal_id == proposal_id))
-                .mappings()
-                .one()
+
+    def propose_in(
+        self,
+        conn: Connection,
+        project_id: str,
+        slug: str,
+        content: NoteContent,
+        *,
+        action: str,
+        base_revision: int | None,
+        meta: WriteMeta,
+        now: datetime,
+        reverted_from: int | None = None,
+        status: str = "active",
+    ) -> Proposal:
+        """Store a held write on ``conn`` (inside an open write transaction); ``status`` is the note's status
+        as the write would leave it."""
+        author = _meta_values(meta, now)
+        note_id = conn.execute(
+            select(memory_notes.c.note_id).where(
+                memory_notes.c.project_id == project_id, memory_notes.c.slug == slug
             )
-            return _proposal(row)
+        ).scalar()
+        proposal_id = f"mem-{uuid.uuid4().hex}"
+        conn.execute(
+            insert(memory_proposals).values(
+                proposal_id=proposal_id,
+                project_id=project_id,
+                slug=slug,
+                note_id=note_id,
+                base_revision=base_revision,
+                action=action,
+                reverted_from=reverted_from,
+                proposal_status="pending",
+                **_content_values(content, status),
+                **author,
+            )
+        )
+        row = (
+            conn.execute(select(memory_proposals).where(memory_proposals.c.proposal_id == proposal_id))
+            .mappings()
+            .one()
+        )
+        return _proposal(row)
 
     # --- several writes in one transaction (runlog rotation, P18.08) ----------------------------------------
 
@@ -527,6 +549,77 @@ class MemoryStore:
         values = _content_values(content, note.status if status is None else status)
         return self._write(conn, note, action, values, meta, now, guard=guard)
 
+    def update_in(
+        self,
+        conn: Connection,
+        project_id: str,
+        slug: str,
+        content: NoteContent,
+        *,
+        base_revision: int,
+        meta: WriteMeta,
+        now: datetime,
+        guard: Guard | None = None,
+    ) -> Note:
+        """``update`` on ``conn`` (inside an open write transaction)."""
+        note = self._checked(conn, project_id, slug, base_revision)
+        values = _content_values(content, note.status)
+        return self._write(conn, note, "update", values, meta, now, guard=guard)
+
+    def revert_in(
+        self,
+        conn: Connection,
+        project_id: str,
+        slug: str,
+        *,
+        to_revision: int,
+        base_revision: int,
+        meta: WriteMeta,
+        now: datetime,
+        guard: Guard | None = None,
+    ) -> Note:
+        """``revert`` on ``conn`` (inside an open write transaction)."""
+        note = self._checked(conn, project_id, slug, base_revision)
+        old = (
+            conn.execute(
+                select(memory_revisions).where(
+                    memory_revisions.c.note_id == note.note_id, memory_revisions.c.revision == to_revision
+                )
+            )
+            .mappings()
+            .first()
+        )
+        if old is None:
+            raise MemoryNotFoundError(f"memory_not_found: note {slug!r} has no revision {to_revision}")
+        values = {k: old[k] for k in _SNAPSHOT}
+        return self._write(conn, note, "revert", values, meta, now, reverted_from=to_revision, guard=guard)
+
+    def set_status_in(
+        self,
+        conn: Connection,
+        project_id: str,
+        slug: str,
+        action: str,
+        *,
+        base_revision: int,
+        meta: WriteMeta,
+        now: datetime,
+        guard: Guard | None = None,
+    ) -> Note:
+        """``archive`` or ``restore`` (``action``) on ``conn`` (inside an open write transaction)."""
+        status = {"archive": "archived", "restore": "active"}[action]
+        note = self._checked(conn, project_id, slug, base_revision)
+        if note.status == status:
+            raise MemoryStateError(f"memory_state: note {slug!r} is already {status}")
+        values = {k: getattr(note, k) for k in _SNAPSHOT}
+        values["links"] = json.dumps(list(note.links))
+        values["status"] = status
+        return self._write(conn, note, action, values, meta, now, guard=guard)
+
+    def checked_in(self, conn: Connection, project_id: str, slug: str, base_revision: int | None) -> Note:
+        """The note as read on ``conn``; ``memory_conflict`` when it is not at ``base_revision``."""
+        return self._checked(conn, project_id, slug, base_revision)
+
     # --- internals -----------------------------------------------------------------------------------------
 
     def _set_status(
@@ -534,20 +627,15 @@ class MemoryStore:
         project_id: str,
         slug: str,
         action: str,
-        status: str,
         base_revision: int,
         meta: WriteMeta,
         now: datetime,
         guard: Guard | None,
     ) -> Note:
         with immediate(self._engine).begin() as conn:
-            note = self._checked(conn, project_id, slug, base_revision)
-            if note.status == status:
-                raise MemoryStateError(f"memory_state: note {slug!r} is already {status}")
-            values = {k: getattr(note, k) for k in _SNAPSHOT}
-            values["links"] = json.dumps(list(note.links))
-            values["status"] = status
-            return self._write(conn, note, action, values, meta, now, guard=guard)
+            return self.set_status_in(
+                conn, project_id, slug, action, base_revision=base_revision, meta=meta, now=now, guard=guard
+            )
 
     def _current(self, conn: Connection, project_id: str, slug: str) -> Note:
         row = (

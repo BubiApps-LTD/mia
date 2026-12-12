@@ -63,6 +63,7 @@ from mia.mcp.connection_tools import ConnectionToolService
 from mia.mcp.ga4_tool import REFRESH_LOCK, Ga4QueryService, refresh_warehouse
 from mia.mcp.human_tools import HumanStepService
 from mia.mcp.memory_tools import MemoryToolService
+from mia.mcp.memory_write_tools import MemoryWriteToolService
 from mia.mcp.project_tools import ProjectToolService
 from mia.mcp.reader import ReadService, generation_path
 from mia.mcp.repo_tools import RepoToolService
@@ -561,6 +562,12 @@ def create_app(
         # P18.11: the memory read tools over the project memory store
         memory=MemoryToolService(
             lambda: app_state.get("engine"),
+            clock=lambda: clock() if callable(clock := _app_attr("clock")) else datetime.now(UTC),
+        ),
+        # P18.13: the memory write tools through MemoryService, screening against every vault record
+        memory_writes=MemoryWriteToolService(
+            lambda: app_state.get("engine"),
+            vault=sync_vault,
             clock=lambda: clock() if callable(clock := _app_attr("clock")) else datetime.now(UTC),
         ),
         # P16.09: requestState is sealed under a key derived from the master key, so it survives a restart

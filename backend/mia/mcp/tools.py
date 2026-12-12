@@ -92,6 +92,13 @@ TOOLS: tuple[str, ...] = (
     "memory_read",
     "memory_search",
     "memory_history",
+    "memory_write",
+    "memory_edit",
+    "memory_log",
+    "memory_archive",
+    "memory_restore",
+    "memory_revert",
+    "memory_delete",
 )
 """Registered tool names: the read tools (P3.07, ``mia.mcp.read_tools.READ_TOOLS``),
 ``source_query_ga4`` (P5.02, ``mia.mcp.ga4_tool``), ``sync_request`` (P8.02, ``mia.mcp.sync_tool``) and the
@@ -121,7 +128,9 @@ page tools ``tokens_list``, ``token_revoke`` and ``mcp_bundle_get`` (P17.20,
 ``system_doctor``, ``backup_create`` and ``backups_list`` (P17.28) with ``warehouse_rebuild`` and
 ``lake_compact`` (P17.29) and the erasure ``person_purge`` (P17.30, ``mia.mcp.admin_tools.OPS_TOOLS``) and
 the memory read tools ``memory_index``, ``memory_read``, ``memory_search`` and ``memory_history`` (P18.11,
-``mia.mcp.memory_tools.MEMORY_READ_TOOLS``)."""
+``mia.mcp.memory_tools.MEMORY_READ_TOOLS``) and the memory write tools ``memory_write``, ``memory_edit``,
+``memory_log``, ``memory_archive``, ``memory_restore``, ``memory_revert`` and ``memory_delete`` (P18.13,
+``mia.mcp.memory_write_tools.MEMORY_WRITE_TOOLS``)."""
 
 TOOL_SCOPES: dict[str, str] = {
     **dict.fromkeys(TOOLS, "read"),
@@ -172,6 +181,18 @@ TOOL_SCOPES: dict[str, str] = {
     "actions_cancel": "propose",
     "actions_undo_propose": "propose",
     "action_verify_manual": "propose",
+    **dict.fromkeys(
+        (
+            "memory_write",
+            "memory_edit",
+            "memory_log",
+            "memory_archive",
+            "memory_restore",
+            "memory_revert",
+            "memory_delete",
+        ),
+        "memory",
+    ),
 }
 """The scope each tool needs (P16.07): the one table the pre-dispatch step-up check (``mia.mcp.server``)
 and the guide (P16.16) read. The tools run the same check themselves (``Caller.require``), so a call that
