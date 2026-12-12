@@ -572,6 +572,27 @@ async function walkDemo(page: Page): Promise<void> {
   // P19.01: the demo seeds Puzzle Pals' memory; its index, then the ads hub in the reader
   await visit(page, "/projects/prj-puzzle-pals/memory", "demo-project-memory");
   await visit(page, "/projects/prj-puzzle-pals/memory?note=ads", "demo-project-memory-note");
+  // P19.02: the editor of the ads hub, then a real conflict: a second tab saves the hub first
+  const editing = "/projects/prj-puzzle-pals/memory?note=ads&edit=true";
+  await visit(page, editing, "demo-project-memory-editor");
+  const body = page.getByRole("textbox", { name: "Body" });
+  await body.fill(
+    `${await body.inputValue()}\n- Pause the TikTok test until new creatives land.\n`,
+  );
+  const other = await page.context().newPage();
+  await other.goto(editing);
+  const otherBody = other.getByRole("textbox", { name: "Body" });
+  await otherBody.fill(
+    `${await otherBody.inputValue()}\n- Meta budget moved to the weekend campaigns.\n`,
+  );
+  await other.getByRole("button", { name: "Save" }).click();
+  await expect(other.getByRole("article", { name: "Ads" })).toBeVisible();
+  await other.close();
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(
+    page.getByRole("heading", { name: "The note changed while you edited it" }),
+  ).toBeVisible();
+  await shoot(page, "demo-project-memory-conflict");
   await visit(page, "/connections", "demo-connections");
   await visit(page, "/data", "demo-data");
 }

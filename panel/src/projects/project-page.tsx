@@ -268,9 +268,25 @@ export function ProjectSkanTab() {
 }
 
 /** Memory tab (P19.01): the project's memory index and the reader of the note in `?note=`. */
-export function ProjectMemoryTab({ note }: { note: string | undefined }) {
+export function ProjectMemoryTab({
+  note,
+  edit = false,
+  kind,
+}: {
+  note: string | undefined;
+  edit?: boolean;
+  kind?: string | undefined;
+}) {
   const { project } = useProjectDetail();
-  return <MemoryTab projectId={project.project_id} note={note} key={project.project_id} />;
+  return (
+    <MemoryTab
+      projectId={project.project_id}
+      note={note}
+      edit={edit}
+      kind={kind}
+      key={project.project_id}
+    />
+  );
 }
 
 /** Settings tab: the project's name, aliases and description (ux-audit N-09) and "Delete project". */

@@ -189,13 +189,20 @@ const projectSkanRoute = createRoute({
 const projectMemoryRoute = createRoute({
   getParentRoute: () => projectRoute,
   path: "/memory",
-  validateSearch: (search: Record<string, unknown>): { note?: string } => {
-    const note = search.note;
-    return typeof note === "string" && note !== "" && note.length <= 64 ? { note } : {};
+  // P19.02: `edit=true` opens the editor (of `note`, or a new note of `kind`), so a reload keeps it.
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): { note?: string; edit?: boolean; kind?: string } => {
+    const out: { note?: string; edit?: boolean; kind?: string } = {};
+    const { note, edit, kind } = search;
+    if (typeof note === "string" && note !== "" && note.length <= 64) out.note = note;
+    if (edit === true || edit === "true") out.edit = true;
+    if (typeof kind === "string" && /^[a-z-]{1,20}$/.test(kind)) out.kind = kind;
+    return out;
   },
   component: function ProjectMemoryRoute() {
-    const { note } = projectMemoryRoute.useSearch();
-    return <ProjectMemoryTab note={note} />;
+    const { note, edit, kind } = projectMemoryRoute.useSearch();
+    return <ProjectMemoryTab note={note} edit={edit === true} kind={kind} />;
   },
 });
 

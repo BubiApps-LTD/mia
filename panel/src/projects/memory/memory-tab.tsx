@@ -16,14 +16,15 @@ import { ErrorText } from "@/components/form";
 import { ListSearch, NoMatches } from "@/components/list-search";
 import { QueryFallback } from "@/components/states";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { renderMarkdown } from "@/projects/memory/markdown";
+import { NoteEditor } from "@/projects/memory/memory-editor";
 
 // P19.01 (docs/panel/panel.md#memory-tab): the project's Memory tab. At a glance: what the memory holds
 // (the index grouped by kind), who wrote each note, what needs the owner's attention (badges) and how
 // full it is (the usage line); the reader shows one note, `?note=<slug>` in the URL. The editor
-// (P19.02), history (P19.03), confirm and the review queue (P19.04) add their actions here.
+// (P19.02, `?edit=true`), history (P19.03), confirm and the review queue (P19.04) add their actions here.
 
 /** The eight hubs in their fixed order, with what each one holds (the backend's templates). */
 const HUBS = [
@@ -108,18 +109,49 @@ function NoteLink({
   );
 }
 
-export function MemoryTab({ projectId, note }: { projectId: string; note: string | undefined }) {
+export function MemoryTab({
+  projectId,
+  note,
+  edit = false,
+  kind,
+}: {
+  projectId: string;
+  note: string | undefined;
+  edit?: boolean;
+  kind?: string | undefined;
+}) {
   const memory = useProjectMemory(projectId);
   const [query, setQuery] = useState("");
   const deferred = useDeferredValue(query);
   if (memory.data === undefined) return <QueryFallback query={memory} label="the memory" />;
   const overview = memory.data;
   const empty = overview.notes.length === 0 && overview.archived.length === 0;
+  const editor = edit ? (
+    <NoteEditor
+      projectId={projectId}
+      slug={note}
+      kind={kind}
+      overview={overview}
+      key={`${note ?? "+new"}:${kind ?? ""}`}
+    />
+  ) : null;
   return (
     <div className="space-y-6">
-      <Usage usage={overview.usage} />
-      {empty ? (
-        <StartCards />
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <Usage usage={overview.usage} />
+        {edit ? null : (
+          <Link
+            to="/projects/$projectId/memory"
+            params={{ projectId }}
+            search={{ edit: true }}
+            className={buttonVariants({ variant: "outline", size: "sm" })}
+          >
+            New note
+          </Link>
+        )}
+      </div>
+      {empty && editor === null ? (
+        <StartCards projectId={projectId} />
       ) : (
         <div className="grid gap-6 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
           <div className="space-y-4">
@@ -130,14 +162,15 @@ export function MemoryTab({ projectId, note }: { projectId: string; note: string
               <SearchResults projectId={projectId} query={deferred} />
             )}
           </div>
-          {note === undefined ? (
-            <p className="text-sm text-muted-foreground">
-              Choose a note to read it. Agents get the overview, this index and the latest runlog
-              lines at the start of every conversation; the rest they read when they need it.
-            </p>
-          ) : (
-            <Reader projectId={projectId} slug={note} key={note} />
-          )}
+          {editor ??
+            (note === undefined ? (
+              <p className="text-sm text-muted-foreground">
+                Choose a note to read it. Agents get the overview, this index and the latest runlog
+                lines at the start of every conversation; the rest they read when they need it.
+              </p>
+            ) : (
+              <Reader projectId={projectId} slug={note} key={note} />
+            ))}
         </div>
       )}
     </div>
@@ -171,7 +204,7 @@ function Usage({ usage }: { usage: MemoryOverview["usage"] }) {
   );
 }
 
-function StartCards() {
+function StartCards({ projectId }: { projectId: string }) {
   const id = useId();
   return (
     <section className="space-y-3" aria-labelledby={id}>
@@ -188,7 +221,16 @@ function StartCards() {
       <ul aria-label="Start with…" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {HUBS.map((hub) => (
           <li key={hub.kind} className="rounded-lg border bg-card p-4">
-            <h3 className="text-sm font-semibold">Start with {hub.label}</h3>
+            <h3 className="text-sm font-semibold">
+              <Link
+                to="/projects/$projectId/memory"
+                params={{ projectId }}
+                search={{ edit: true, kind: hub.kind }}
+                className="hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              >
+                Start with {hub.label}
+              </Link>
+            </h3>
             <p className="mt-1 text-sm text-muted-foreground">{hub.holds}</p>
           </li>
         ))}
@@ -355,6 +397,16 @@ function NoteActions({ projectId, note }: { projectId: string; note: MemoryNoteV
   return (
     <div className="space-y-2">
       <div role="group" aria-label="Note actions" className="flex flex-wrap gap-2">
+        {note.status === "active" ? (
+          <Link
+            to="/projects/$projectId/memory"
+            params={{ projectId }}
+            search={{ note: note.slug, edit: true }}
+            className={buttonVariants({ variant: "outline", size: "sm" })}
+          >
+            Edit
+          </Link>
+        ) : null}
         <Button
           variant="outline"
           size="sm"
