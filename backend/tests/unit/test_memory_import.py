@@ -759,3 +759,55 @@ def test_the_panel_previews_a_zip_with_an_encrypted_member(site: TestClient) -> 
         "odd.md": "refuse",
         "broken.md": "refuse",
     }
+
+
+# --- P19.15: a damaged bzip2 or LZMA member is one refused file ---------------------------------------------
+
+
+def _damaged_compressed_zip(compression: int) -> bytes:
+    """A zip with a readable stored note and one member compressed with ``compression`` whose packed
+    payload is overwritten with garbage after its first 9 bytes (the bzip2 stream header, or zipfile's LZMA
+    header and properties), so the decompressor itself fails: ``OSError`` (bzip2), ``LZMAError`` (LZMA)."""
+    good = _topic("Store listing", "How the store listing leads", GOOD).encode("utf-8")
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr(
+            zipfile.ZipInfo("store-listing.md", date_time=(2026, 1, 1, 0, 0, 0)),
+            good,
+            compress_type=zipfile.ZIP_STORED,
+        )
+        archive.writestr(
+            zipfile.ZipInfo("damaged.md", date_time=(2026, 1, 1, 0, 0, 0)),
+            b"# Damaged\n\n" + b"A compressed note whose packed bytes are damaged.\n" * 20,
+            compress_type=compression,
+        )
+    data = bytearray(buffer.getvalue())
+    info = zipfile.ZipFile(io.BytesIO(bytes(data))).getinfo("damaged.md")
+    start = info.header_offset + 30 + len(b"damaged.md") + 9
+    data[start : start + info.compress_size - 9] = b"\xa5" * (info.compress_size - 9)
+    return bytes(data)
+
+
+@pytest.mark.parametrize("compression", [zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA], ids=["bzip2", "lzma"])
+def test_a_damaged_bzip2_or_lzma_member_is_refused_by_itself(compression: int) -> None:
+    files, refused = files_from_zip(_damaged_compressed_zip(compression))
+    assert [f.path for f in files] == ["store-listing.md"]
+    assert [(r.path, r.outcome, r.rule) for r in refused] == [("damaged.md", "refuse", "memory_import")]
+    assert (refused[0].message or "").startswith("memory_import: the file cannot be read from the zip")
+
+
+@pytest.mark.parametrize("compression", [zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA], ids=["bzip2", "lzma"])
+def test_the_panel_previews_a_zip_with_a_damaged_bzip2_or_lzma_member(
+    site: TestClient, compression: int
+) -> None:
+    url = f"/api/projects/{PUZZLE}/memory/import"
+    dry = site.post(
+        url, content=_damaged_compressed_zip(compression), params={"dry_run": "true"}, headers=_csrf(site)
+    )
+    assert dry.status_code == 200, dry.text
+    report = dry.json()
+    assert (report["accepted"], report["refused"]) == (1, 1)
+    assert {r["path"]: r["outcome"] for r in report["rows"]} == {
+        "store-listing.md": "create",
+        "damaged.md": "refuse",
+    }

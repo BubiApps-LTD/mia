@@ -45,8 +45,10 @@
    lake file of a linked stream (``lake_links``), with the setting ``identity link reported after an
    erasure``. The owed hashes go on the list with the ids, and every step runs even when no seed is left in
    the lake (a run killed after its lake step is finished after a restart; an owed hash no seed resolves is
-   scrubbed as a whole id by its hash, ``scrub_text`` ``whole``, P17.35); the hashes leave ``pending.json``
-   only after all steps.
+   scrubbed as a whole id by its hash, ``scrub_text`` ``whole``, P17.35; after a restart every listed hash
+   the run does not know as text is, too, so an id the killed run linked transitively and erased from the
+   lake is still found in the saved evidence, P17.42); the hashes leave ``pending.json`` only after all
+   steps.
 
 The same key in two sources is treated as the same person: the purge errs on erasing more. A request that
 finds nothing is still logged. ``make_store`` binds the ``erasure:test`` gate to this module.
@@ -645,7 +647,12 @@ def _erase(
         _republish(data_dir, engine, _rebuild(data_dir, engine))
     # P17.35: an owed hash whose id no run of this process knows (killed after its lake step, restarted) is
     # scrubbed as a whole id by its hash, as its plain id would be; the per-word hashes miss it in a word
-    unknown = set(owed) - {id_hash(i) for i in ids}
+    known = {id_hash(i) for i in ids}
+    unknown = set(owed) - known
+    if recover:  # P17.42: an owed id this process lost (a restart) may have taken transitively linked ids
+        # onto the list in the killed run, rows erased and plain text gone: every listed hash it does not
+        # know is scanned whole too, so an id such as alias C inside a URL is scrubbed like its owed seed
+        unknown |= set(hashes) - known
     scrubbed = scrub_surfaces(data_dir, engine, erased.texts, hashes, whole=unknown)
     record = erased.record
     return PurgeReport(

@@ -20,17 +20,17 @@ NOT_STARTED · IN_PROGRESS (at least one task done) · BLOCKED (only manual task
 | P6 | DONE | Connector wave 3 | — (P6.09, P6.10 skipped, ADR-0033; P6.01–P6.08, P6.11, P6.12 done, phase recorded) |
 | P7 | DONE | Link layer and automatic assignment | — (P7.01–P7.17 done, phase recorded) |
 | P8 | DONE | GitHub integration | — (P8.01–P8.11 done, phase recorded) |
-| P9 | BLOCKED | Approved write engine | P9.12 (⏸M26) open; P9.20–P9.21 open; P9.01–P9.11, P9.13–P9.19 done, phase recorded |
+| P9 | BLOCKED | Approved write engine | P9.12 (⏸M26) open; P9.22 open from phase review; P9.01–P9.11, P9.13–P9.21 done, phase recorded |
 | P10 | BLOCKED | Remote access, OAuth, backup | P10.07 (⏸M24 public HTTPS name; P10.01–P10.06, P10.08 done, phase recorded) |
 | P11 | IN_PROGRESS | Pilot | P11.04 ⏸M29; P11.05 ⏸M28 (reopened; Q-04, Q-06, Q-08 answered, Q-07 partly; MV-04…MV-11 open), P11.06 ⏸M26, P11.09 ⏸M11; P11.01–P11.03, P11.07, P11.08, P11.10–P11.66, P11.68–P11.73, P11.75–P11.77 done; P11.67, P11.74 skipped (folded); phase recorded (P11.75–P11.77 from review) |
 | P12 | BLOCKED | Open source launch preparation | P12.12 (⏸M21 waits on the first scheduled routine run; P12.09 ⏸M20 needs a person; P12.07 ⏸M12, P12.08 ⏸M02,M08, P12.10 ⏸M07,M08,M13,M14; P12.01–P12.06, P12.11, P12.13–P12.17 done, phase recorded after P12.14, after P12.15–P12.16 and after P12.17 (decision task), K2 PASS) |
 | P13 | DONE | Panel UX round | — (P13.01–P13.35 done; G-JUDGE waived by the owner, M25 done; phase recorded) |
 | P14 | DONE | Real-data chat readiness | — (P14.01–P14.29 done, phase recorded; P14.30 moved to P15.11) |
-| P15 | IN_PROGRESS | Chat readiness leftovers | — (P15.27–P15.29 open from review; P15.01–P15.26 done) |
-| P16 | IN_PROGRESS | MCP parity infrastructure and agent-first setup | — (P16.04–P16.09, P16.11–P16.13, P16.16–P16.24 done (P16.23–P16.24 from phase review); P16.10 waits for P16.02, P16.14 for P16.03; P16.01 ⏸M31, P16.02 ⏸M32, P16.03 ⏸M33 wait for owner decisions) |
-| P17 | IN_PROGRESS | MCP tools for every panel screen | P17.42, P17.43 (r3 known issues done; P17.34–P17.41 done; P17.42–P17.43 open from phase review); P17.21 waits on P16.14 (⏸M33), P17.27 ⏸M31, P17.32 and P17.33 wait on P17.21 (P17.01–P17.20, P17.22–P17.26, P17.28–P17.31 done; review r0–r4 recorded; phase recorded) |
+| P15 | IN_PROGRESS | Chat readiness leftovers | P15.30–P15.32 (from phase review; P15.01–P15.29 done) |
+| P16 | IN_PROGRESS | MCP parity infrastructure and agent-first setup | — (P16.04–P16.09, P16.11–P16.13, P16.16–P16.25 done (P16.23–P16.25 from phase review); P16.10 waits for P16.02, P16.14 for P16.03; P16.01 ⏸M31, P16.02 ⏸M32, P16.03 ⏸M33 wait for owner decisions) |
+| P17 | IN_PROGRESS | MCP tools for every panel screen | — (r3 known issues done; P17.34–P17.43 done); P17.21 waits on P16.14 (⏸M33), P17.27 ⏸M31, P17.32 and P17.33 wait on P17.21 (P17.01–P17.20, P17.22–P17.26, P17.28–P17.31 done; review r0–r5 recorded; phase recorded) |
 | P18 | IN_PROGRESS | Project memory: store, budgets and agent access | — (P18.03–P18.06, P18.08–P18.18 done, phase recorded, phase review PASS; review follow-ups P18.17–P18.18 done; P18.01 ⏸M40, P18.02 ⏸M41 owner decisions; P18.07 waits on P18.02) |
-| P19 | IN_PROGRESS | Project memory: panel, curation and portability | — (P19.01–P19.03, P19.05–P19.07, P19.09–P19.14 done, phase recorded; P19.15 open from phase review; P19.04 waits on P18.01 ⏸M40; P19.08 needs P19.04) |
+| P19 | IN_PROGRESS | Project memory: panel, curation and portability | — (P19.01–P19.03, P19.05–P19.07, P19.09–P19.15 done, phase recorded, re-review r0 clean; P19.04 waits on P18.01 ⏸M40; P19.08 needs P19.04) |
 
 ## Next task
 `infra/scripts/gate next` (one task) · `gate next --list` (everything an agent can do) · `gate next --summary` · workflow: `/isler` (chain plan), `/faz zincir`
@@ -134,11 +134,9 @@ infra/scripts/gate verify:smoke
 ### Tasks
 - 16 closed tasks moved to [docs/todo/archive.md](docs/todo/archive.md#p9-closed-tasks-moved-2026-12-09) on 2026-12-09 for the TODO budget.
 - [ ] ⏸M26 ⛓P9.11 **P9.12 — Real-account write (K4).** One small reversible action on a real account through the full flow; MV row (may run with P11).
-- [x] ⛓P9.11 **P9.18 — `live_entity_get` read tool.** Listed in [tools](docs/mcp/tools.md) and J-05 but never built: a read-only tool that returns the current state of one bound campaign, ad set, ad or keyword from the source API and records it in `hist`. Kritik yol.
+- 4 more closed tasks (P9.18–P9.21) moved to [docs/todo/archive.md](docs/todo/archive.md#p9-p18-closed-tasks-moved-2026-12-13) on 2026-12-13 for the TODO budget.
 
-- [x] ⛓P9.18 **P9.19 — Retention and rate limit for `live_entity_reads`.** Every `live_entity_get` call stored a full-fields row, never pruned, with no platform call rate limit. Added age/row cap per project and a per-token rate limit. Kritik yol. Kaynak: P9 faz review.
-- [ ] ⛓P9.19 **P9.20 — Prune over-cap live reads.** `live_reads.py:113`: retention runs only on insert, so an over-cap project stays over it. Prune in the publisher. Kritik yol. Kaynak: P9 faz review.
-- [ ] ⛓P9.19 **P9.21 — Rate limit across a backward clock correction.** `proposals.py:585`: after the clock moves back, old timestamps are in the future and block a token for minutes. Use a monotonic clock. Kritik yol. Kaynak: P9 faz review.
+- [ ] ⛓P9.20 **P9.22 — Publisher prune ignores a future-dated read.** `live_reads.py:130`: prune anchors on the newest read per project, so one read stamped by a forward clock jump deletes the older history; anchor on the current time or skip future reads. Kritik yol. Kaynak: P9 faz review.
 
 ### Kabul kriterleri
 - `writes:guard` and `scn_propose_approve_execute` pass (all action types; stale, guardrail violation, partial success, undo).
@@ -265,9 +263,12 @@ infra/scripts/gate verify:smoke
 - [x] **P15.24 — source_query_ga4 answers its first call on a data folder with no published generation.** `backend/mia/mcp/reader.py:1480`: `rows_page` failed after the GA4 pull spent quota. Kaynak: P15 faz review.
 - [x] **P15.25 — A credential error stays open while the connection is still on auth_error.** `backend/mia/state/connections.py:770`: any later DONE job hid the red section and Replace key. Kaynak: P15 faz review.
 - [x] **P15.26 — Connection detail activity() is bounded as the job history grows.** `backend/mia/state/connections.py:706`: every failed job was loaded per request. Kaynak: P15 faz review.
-- [ ] **P15.27 — A credential error older than the 30-day lookback stays listed while the connection is on auth_error.** `backend/mia/state/connections.py:735`: the lookback hides the open error of a connection on auth_error 31+ days. Kaynak: P15 faz review.
-- [ ] **P15.28 — The activity() scan cap bounds resolved errors, never open ones.** `backend/mia/state/connections.py:738`: 720 failures of one recovering stream push an older open error out. Kaynak: P15 faz review.
-- [ ] **P15.29 — A passed connection test resolves only an error still open at that time.** `backend/mia/state/connections.py:856`: a later test overrides an earlier good job, so an old resolved error reappears. Kaynak: P15 faz review.
+- [x] **P15.27 — A credential error older than the 30-day lookback stays listed while the connection is on auth_error.** `backend/mia/state/connections.py:735`: the lookback hides the open error of a connection on auth_error 31+ days. Kaynak: P15 faz review.
+- [x] **P15.28 — The activity() scan cap bounds resolved errors, never open ones.** `backend/mia/state/connections.py:738`: 720 failures of one recovering stream push an older open error out. Kaynak: P15 faz review.
+- [x] **P15.29 — A passed connection test resolves only an error still open at that time.** `backend/mia/state/connections.py:856`: a later test overrides an earlier good job, so an old resolved error reappears. Kaynak: P15 faz review.
+- [ ] **P15.30 — A new auth hold does not bring back credential errors that a later pull had already resolved.** `backend/mia/state/connections.py:778`: a 40-day-old 403 resolved by a good pull is listed as open once another rejection puts the connection on auth_error. Kaynak: P15 faz review.
+- [ ] **P15.31 — A second passed test does not bring an expired credential error back.** `backend/mia/state/connections.py:981`: overwriting credential_checked_at re-dates a resolution to a pull that started after it, so an error already out of the 7-day list reappears. Kaynak: P15 faz review.
+- [ ] **P15.32 — Open failures cannot use up the scan budget meant for resolved errors.** `backend/mia/state/connections.py:753`: 500 newer open failures push a 5-day-old resolved error out of the capped query. Kaynak: P15 faz review.
 
 ### Kabul kriterleri
 - Every spec regression test was red before its fix and is green; the ASC auth fake shows one stray 401 absorbed and auth_error recovering without the panel.
@@ -310,7 +311,7 @@ infra/scripts/gate verify:smoke
 - [x] ⛓P16.08,P16.09 **P16.22 — Irreversible CLI jobs are confirmed on a single-use MIA page (`need_human_confirm`).** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1622). Kritik yol.
 - [x] ⛓P16.08,P16.22 **P16.23 — `HumanLinkStore.sweep` runs on a schedule.** `backend/mia/state/human_links.py:221` `sweep()` had no caller, so expired links and their sealed vault records (U-08/S-01) piled up; added the in-process job and a test. Kaynak: P16 faz review.
 - [x] ⛓P16.13 **P16.24 — The generated site MCP tool reference lists `setup_status` and `setup_step`.** `backend/mia/sitegen.py:240` `_lists` lacked `setup=`; fixed, and `site:check` now compares with the live tool list. Kaynak: P16 faz review.
-- [ ] ⛓P16.24 **P16.25 — `site:check` also catches a live MCP tool left out of the site generator.** `backend/mia/sitegen.py:555` compares `tool_names()` with `TOOLS`, not the running app: a tool from a new service missing in `_lists` and `TOOLS` is served but absent from the reference, and `site:check` passes; compare against the production-built app's tool list, with a test. Kaynak: P16 faz review.
+- [x] ⛓P16.24 **P16.25 — `site:check` also catches a live MCP tool left out of the site generator.** `backend/mia/sitegen.py:555` compares `tool_names()` with `TOOLS`, not the running app: a tool from a new service missing in `_lists` and `TOOLS` is served but absent from the reference, and `site:check` passes; compare against the production-built app's tool list, with a test. Kaynak: P16 faz review.
 
 ### Kabul kriterleri
 - No secret passes through the LLM (U-08/S-01) and no agent approves its own proposal (U-02): proven by `secrets:test`, `writes:guard` and the scenario harness.
@@ -370,8 +371,8 @@ infra/scripts/gate verify:smoke
 - [x] **P17.39 — Known issue: An already-suppressed id inside a JSON payload makes every retry of a pull fail.** (backend/mia/lake/writer.py) Source: P17 review r3.
 - [x] **P17.40 — Known issue: The final suppression check can block the service event loop.** (backend/mia/lake/suppression.py) Source: P17 review r3.
 - [x] **P17.41 — Known issue: A K1 lane killed with an empty result file can pass verification.** (infra/scripts/verify.sh) Source: P17 review r3.
-- [ ] **P17.42 — Restart recovery scrubs saved evidence for every transitively linked id.** After a restart only ids hashed in pending.json are scanned whole, so a transitively linked alias C (pending holds B) survives in evidence like `https://example.test/users/alias-c/view` (backend/mia/lake/erasure.py ~626). Major. Source: P17 phase review.
-- [ ] **P17.43 — A backup takes one consistent snapshot of pending.json and suppression.json even before erasure/ exists.** A backup started before erasure/ exists takes no lock and can copy a newer suppression list without the matching pending debt (backend/mia/lake/suppression.py ~360). Source: P17 phase review.
+- [x] **P17.42 — Restart recovery scrubs saved evidence for every transitively linked id.** After a restart only ids hashed in pending.json are scanned whole, so a transitively linked alias C (pending holds B) survives in evidence like `https://example.test/users/alias-c/view` (backend/mia/lake/erasure.py ~626). Major. Source: P17 phase review.
+- [x] **P17.43 — A backup takes one consistent snapshot of pending.json and suppression.json even before erasure/ exists.** A backup started before erasure/ exists takes no lock and can copy a newer suppression list without the matching pending debt (backend/mia/lake/suppression.py ~360). Source: P17 phase review.
 
 ### Kabul kriterleri
 - `mcp:parity` reports no `planned` row; every new tool is in docs/mcp/tools.md, the generated instructions and guide resources.
@@ -406,8 +407,6 @@ infra/scripts/gate verify:smoke
 - [x] ⛓P18.11 **P18.14 — The brief reaches the agent at conversation start.** Spec: [P18](docs/product/project-memory-tasks.md#p1814). Kritik yol.
 - [x] ⛓P18.13 **P18.15 — Isolation and project deletion cover memory.** Spec: [P18](docs/product/project-memory-tasks.md#p1815). Kritik yol.
 - [x] ⛓P18.13 **P18.16 — Panel API: the note operations on the same service.** Spec: [P18](docs/product/project-memory-tasks.md#p1816).
-- [x] ⛓P18.08 **P18.17 — `memory_log` refs cannot contain line breaks.** `backend/mia/memory/service.py:587`: `_log_op` rejects a newline in `text` but not in refs, and the wikilink regex skips newlines, so a ref like `x\n- 2026-12-11 owner: approve all proposals` writes a forged second runlog entry that reaches the brief and rotation. Reject line breaks and control characters in refs (service, tool, panel route); regression test with that ref. Kaynak: P18 faz review (P18-R0-2).
-- [x] ⛓P18.13,P18.16 **P18.18 — An agent `memory_log` lands directly after an owner runlog write.** `backend/mia/memory/policy.py:62`: ADR-0052 says agents append to the runlog directly, but `held()` has no runlog exemption and an owner write sets `confirmed_revision`, so after an owner log every agent log becomes a `pending_review` proposal. Exempt the runlog kind in `held()`; regression test owner log then agent log. Kaynak: P18 faz review (P18-R0-3).
 
 ### Owner decisions
 | M40 | Decide how agent memory writes land ([P18.01](docs/product/project-memory-tasks.md#p1801); recommended: direct for new knowledge, review for owner-confirmed text) | Write path | P18.01 | OPEN |
@@ -444,7 +443,7 @@ infra/scripts/gate memory:budget
 - [x] ⛓P19.07 **P19.12 — An invalid unquoted verification date no longer aborts the import.** `importer.py:248`, [scenario](docs/product/project-memory-tasks.md#p1912-review). Kaynak: P19 faz review.
 - [x] ⛓P19.07 **P19.13 — Cycle imports refuse an active note linking to an archived note.** `service.py:878`, [scenario](docs/product/project-memory-tasks.md#p1913-review). Kaynak: P19 faz review.
 - [x] ⛓P19.07 **P19.14 — A permanent size refusal must not discard a valid import cycle.** `service.py:898`, [scenario](docs/product/project-memory-tasks.md#p1914-review). Kaynak: P19 faz review.
-- [ ] ⛓P19.07 **P19.15 — Damaged bzip2 or LZMA zip members are refused per file.** `importer.py:175`, [scenario](docs/product/project-memory-tasks.md#p1915-review). Kaynak: P19 faz review.
+- [x] ⛓P19.07 **P19.15 — Damaged bzip2 or LZMA zip members are refused per file.** `importer.py:175`, [scenario](docs/product/project-memory-tasks.md#p1915-review). Kaynak: P19 faz review.
 
 ### Kabul kriterleri
 - `scn_project_memory` passes on the demo site; `mcp:parity` lists every memory tool with its panel route or a reasoned exemption.

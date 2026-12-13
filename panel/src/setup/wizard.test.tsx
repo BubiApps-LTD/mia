@@ -51,6 +51,8 @@ class FakePanel {
   /** The MCP call log: empty until the agent's first call arrives. */
   calls: { called_at: string; token_name: string }[] = [];
   signOuts = 0;
+  /** While set, GET /api/auth/status waits for this promise (a slow auth status refresh). */
+  authHold: Promise<void> | null = null;
   tokenRequests: unknown[] = [];
   apps: { platform: "ios" | "android"; name: string; bundle_id?: string; package_name?: string }[] =
     [];
@@ -153,6 +155,7 @@ class FakePanel {
     }
     switch (route) {
       case "GET /api/auth/status":
+        if (this.authHold !== null) await this.authHold;
         return json(this.auth());
       case "POST /api/auth/setup":
         expect(body).toEqual({ password: PASSWORD });
@@ -991,6 +994,29 @@ describe("setup wizard", () => {
     await step("Encryption key");
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(panel.totpEnabled).toBe(false);
+  });
+
+  // Regression (P17 K2 smoke): Skip clicked before the auth status refresh after the password save answered
+  // capped the wizard at step 2 and wrote ?step=2 into the URL, so it stayed on the password step for good.
+  it("goes on to the key when two-factor is skipped before the auth status refresh answers", async () => {
+    const panel = new FakePanel();
+    renderPanel(panel);
+    await step("Welcome");
+    click("Start setup");
+    await step("Admin password");
+    let release = () => {};
+    panel.authHold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    type("Password", PASSWORD);
+    type("Repeat the password", PASSWORD);
+    click("Save password");
+    await step("Secure your account");
+    click("Skip for now");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    panel.authHold = null;
+    release();
+    await step("Encryption key");
   });
 
   it("goes back from the agent step to the choice in demo mode", async () => {

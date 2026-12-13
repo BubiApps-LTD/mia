@@ -152,6 +152,38 @@ def test_check_fails_when_the_reference_omits_a_registered_tool(
     assert "missing registered tool setup_step" in capsys.readouterr().err
 
 
+def test_check_catches_a_served_tool_missing_from_the_generator_and_the_registry(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # P16.25: a tool from a new service that neither `_lists` nor `TOOLS` knows is still served by the
+    # production-built app; the check lists the app's own /mcp server, so it reports the tool.
+    import mia.app
+    from mia.mcp.server import build_server as real
+
+    def with_new_service(*args: Any, **kwargs: Any) -> Any:
+        server = real(*args, **kwargs)
+
+        @server.tool(name="brand_new_tool", description="A tool of a service sitegen does not pass.")
+        async def brand_new_tool() -> str:  # pragma: no cover - only listed, never called
+            return ""
+
+        return server
+
+    monkeypatch.setattr(mia.app, "build_server", with_new_service)  # what create_app calls
+    assert "brand_new_tool" not in tool_names()
+    assert "brand_new_tool" in sitegen.served_tool_names()
+    assert sitegen.tool_problems(sitegen.generate()) == [
+        "reference/mcp-tools.md: missing registered tool brand_new_tool"
+    ]
+    assert main(["dev", "site-reference", "--out", str(tmp_path)]) == 1
+    assert main(["dev", "site-reference", "--out", str(tmp_path), "--check"]) == 1
+    assert "missing registered tool brand_new_tool" in capsys.readouterr().err
+
+
+def test_served_tools_equal_the_registry() -> None:
+    assert sorted(sitegen.served_tool_names()) == sorted(tool_names())
+
+
 def test_reference_lists_the_setup_tools(pages: dict[str, str]) -> None:
     assert sitegen.tool_problems(pages) == []
     page = pages["reference/mcp-tools.md"]

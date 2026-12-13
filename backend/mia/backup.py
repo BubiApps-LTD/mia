@@ -328,7 +328,8 @@ def create_backup(
             # the erasures a pull owes too (P17 review r2), linked after the list (module docstring): a pull
             # owes an id (pending.json) before it lists it, so a pull between the two links leaves the
             # archive with the id owed but not listed, never listed but not owed (P17.37); no erasure folder
-            # lock is held, so a restore or a pull merging the files never waits for this backup (r1)
+            # lock is held, so a restore or a pull merging the files never waits for this backup (r1). The
+            # order alone keeps the pair consistent, so it holds also when erasure/ appears meanwhile (P17.43)
             for name in (SUPPRESSION_FILE, PENDING_FILE):
                 held = data_dir / ERASURE_DIR / name
                 if held.is_file():

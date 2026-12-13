@@ -134,80 +134,83 @@ case "$mode" in
     # deadline there too (backend/tests/conftest.py).
     export MIA_PYTEST_PARALLEL=1
     changed=$( { git diff --name-only HEAD; git ls-files --others --exclude-standard; } | sort -u)
+    # A here-string, not `echo | grep -q`: under pipefail grep's early exit on a match can kill the echo with
+    # SIGPIPE and fail the test, so the step would silently not be queued (P15 review r2).
+    changed_has() { grep -qE "$1" <<<"$changed"; }
     run "lang:check" $G lang:check $changed
     run "spdx:check" $G spdx:check $changed
-    echo "$changed" | grep -qE '\.md$' && run "docs:check" $G docs:check
-    echo "$changed" | grep -qE '^docs/blueprint/' && run "blueprint:check" $G blueprint:check
-    echo "$changed" | grep -qE '^\.github/' && run "invariants:check" $G invariants:check
-    echo "$changed" | grep -qE '^(warehouse/|infra/scripts/metrics_guard)' && run "metrics:guard" $G metrics:guard
-    echo "$changed" | grep -qE '^infra/(scripts|smoke)/' && run "gates:test" $G gates:test
-    echo "$changed" | grep -qE '^(warehouse/|infra/scripts/(catalog_check|metrics_guard))' \
+    changed_has '\.md$' && run "docs:check" $G docs:check
+    changed_has '^docs/blueprint/' && run "blueprint:check" $G blueprint:check
+    changed_has '^\.github/' && run "invariants:check" $G invariants:check
+    changed_has '^(warehouse/|infra/scripts/metrics_guard)' && run "metrics:guard" $G metrics:guard
+    changed_has '^infra/(scripts|smoke)/' && run "gates:test" $G gates:test
+    changed_has '^(warehouse/|infra/scripts/(catalog_check|metrics_guard))' \
       && run "catalog:check" $G catalog:check
-    echo "$changed" | grep -qE '^(backend/mia/(mcp/(instructions\.md|prompts/)|memory/rules\.md)|infra/scripts/instructions_lint)' \
+    changed_has '^(backend/mia/(mcp/(instructions\.md|prompts/)|memory/rules\.md)|infra/scripts/instructions_lint)' \
       && run "instructions:lint" $G instructions:lint
-    echo "$changed" | grep -qE '^(docs/deprecations\.yaml|backend/mia/connectors/|infra/scripts/deprecations_check)' \
+    changed_has '^(docs/deprecations\.yaml|backend/mia/connectors/|infra/scripts/deprecations_check)' \
       && run "deprecations:check" $G deprecations:check
-    echo "$changed" | grep -qE '^(backend/(pyproject\.toml|uv\.lock)|panel/(package\.json|pnpm-lock\.yaml)|Dockerfile|docs/architecture/adr/0003-|infra/scripts/deps_check)' \
+    changed_has '^(backend/(pyproject\.toml|uv\.lock)|panel/(package\.json|pnpm-lock\.yaml)|Dockerfile|docs/architecture/adr/0003-|infra/scripts/deps_check)' \
       && { panel_install; run "deps:check" $G deps:check; }
-    echo "$changed" | grep -qE '^backend/(mia/(actions|mcp)/|mia/connectors/[^/]+/writes\.py|tests/gates/test_writes_guard|pyproject\.toml)' \
+    changed_has '^backend/(mia/(actions|mcp)/|mia/connectors/[^/]+/writes\.py|tests/gates/test_writes_guard|pyproject\.toml)' \
       && run "writes:guard" $G writes:guard
     if [ -f backend/pyproject.toml ]; then
-      echo "$changed" | grep -qE '^backend/(mia/|tests/gates/(_imports|test_egress))' && run "egress:test" $G egress:test
-      echo "$changed" | grep -qE '^backend/(mia/(lake|warehouse|mcp/sandbox)/|tests/gates/(_imports|test_sandbox))' \
+      changed_has '^backend/(mia/|tests/gates/(_imports|test_egress))' && run "egress:test" $G egress:test
+      changed_has '^backend/(mia/(lake|warehouse|mcp/sandbox)/|tests/gates/(_imports|test_sandbox))' \
         && run "sandbox:test" $G sandbox:test
-      echo "$changed" | grep -qE '^(backend/(mia/(vault|app)|tests/gates/test_secrets)|infra/scripts/gitleaks_scan)' \
+      changed_has '^(backend/(mia/(vault|app)|tests/gates/test_secrets)|infra/scripts/gitleaks_scan)' \
         && run "secrets:test" $G secrets:test
-      echo "$changed" | grep -qE '^backend/(mia/(net|oauth|connectors/base)/|tests/gates/test_ssrf)' \
+      changed_has '^backend/(mia/(net|oauth|connectors/base)/|tests/gates/test_ssrf)' \
         && run "ssrf:test" $G ssrf:test
-      echo "$changed" | grep -qE '^backend/(mia/(oauth/|app|state/schema)|migrations/|tests/gates/test_oauth)' \
+      changed_has '^backend/(mia/(oauth/|app|state/schema)|migrations/|tests/gates/test_oauth)' \
         && run "oauth:test" $G oauth:test
       # P0.10 data and write suites: each on its own area, its suite or the shared _real.py hook.
       R='tests/gates/_real'
-      echo "$changed" | grep -qE "^backend/(mia/lake/|$R|tests/gates/test_replacement)" \
+      changed_has "^backend/(mia/lake/|$R|tests/gates/test_replacement)" \
         && run "replacement:test" $G replacement:test
-      echo "$changed" | grep -qE "^backend/(mia/lake/|$R|tests/gates/test_erasure)" && run "erasure:test" $G erasure:test
-      echo "$changed" | grep -qE "^backend/(mia/actions/|mia/connectors/[^/]+/writes\.py|$R|tests/gates/test_writes_recovery)" \
+      changed_has "^backend/(mia/lake/|$R|tests/gates/test_erasure)" && run "erasure:test" $G erasure:test
+      changed_has "^backend/(mia/actions/|mia/connectors/[^/]+/writes\.py|$R|tests/gates/test_writes_recovery)" \
         && run "writes:recovery" $G writes:recovery
-      echo "$changed" | grep -qE "^backend/(mia/actions/|mia/connectors/[^/]+/(writes|live|fake)\.py|tests/scenarios/test_scn_propose_approve_execute)" \
+      changed_has "^backend/(mia/actions/|mia/connectors/[^/]+/(writes|live|fake)\.py|tests/scenarios/test_scn_propose_approve_execute)" \
         && run "scn_propose_approve_execute" bash -c "cd backend && uv run pytest -q tests/scenarios/test_scn_propose_approve_execute.py"
-      echo "$changed" | grep -qE "^backend/(mia/(oauth/|mcp/|app)|tests/scenarios/test_scn_oauth_remote_client)" \
+      changed_has "^backend/(mia/(oauth/|mcp/|app)|tests/scenarios/test_scn_oauth_remote_client)" \
         && run "scn_oauth_remote_client" bash -c "cd backend && uv run pytest -q tests/scenarios/test_scn_oauth_remote_client.py"
-      echo "$changed" | grep -qE "^(warehouse/|backend/(mia/(mcp|demo|warehouse)/|tests/eval/|tests/scenarios/test_eval_agent_pack))" \
+      changed_has "^(warehouse/|backend/(mia/(mcp|demo|warehouse)/|tests/eval/|tests/scenarios/test_eval_agent_pack))" \
         && run "eval_agent_pack" bash -c "cd backend && uv run pytest -q tests/scenarios/test_eval_agent_pack.py"
-      echo "$changed" | grep -qE "^backend/(mia/mcp/|$R|tests/gates/test_mcp_budget)" && run "mcp:budget" $G mcp:budget
-      echo "$changed" | grep -qE "^backend/(mia/(mcp|app|state/projects)|tests/gates/test_mcp_conformance)" \
+      changed_has "^backend/(mia/mcp/|$R|tests/gates/test_mcp_budget)" && run "mcp:budget" $G mcp:budget
+      changed_has "^backend/(mia/(mcp|app|state/projects)|tests/gates/test_mcp_conformance)" \
         && run "mcp:conformance" $G mcp:conformance
-      echo "$changed" | grep -qE "^backend/(mia/(mcp|panel_api|app|cli|state/setup)|tests/gates/test_mcp_parity)|^docs/mcp/(panel-parity|tools|tool-schemas)\.md|^docs/panel/panel\.md|^panel/openapi\.json|^TODO\.md" \
+      changed_has "^backend/(mia/(mcp|panel_api|app|cli|state/setup)|tests/gates/test_mcp_parity)|^docs/mcp/(panel-parity|tools|tool-schemas)\.md|^docs/panel/panel\.md|^panel/openapi\.json|^TODO\.md" \
         && run "mcp:parity" $G mcp:parity
-      echo "$changed" | grep -qE "^backend/(mia/(mcp|actions|memory)/|$R|tests/gates/test_isolation)" \
+      changed_has "^backend/(mia/(mcp|actions|memory)/|$R|tests/gates/test_isolation)" \
         && run "isolation:test" $G isolation:test
-      echo "$changed" | grep -qE "^backend/(mia/memory/|tests/gates/test_memory_budget)|^docs/product/project-memory\.md" \
+      changed_has "^backend/(mia/memory/|tests/gates/test_memory_budget)|^docs/product/project-memory\.md" \
         && run "memory:budget" $G memory:budget
-      echo "$changed" | grep -qE "^backend/(mia/(repos|mcp/repo_tools)|tests/gates/test_repo\.py)" && run "repo:test" $G repo:test
-      echo "$changed" | grep -qE "^backend/(mia/(panel_api/|app|state/schema)|tests/gates/test_panel_security)" \
+      changed_has "^backend/(mia/(repos|mcp/repo_tools)|tests/gates/test_repo\.py)" && run "repo:test" $G repo:test
+      changed_has "^backend/(mia/(panel_api/|app|state/schema)|tests/gates/test_panel_security)" \
         && run "panel:security" $G panel:security
       # perf:bench runs in K2 only (owner decision 2026-12-11): its timings need a quiet machine and ~2 minutes.
-      echo "$changed" | grep -qE "^backend/(mia/connectors/|$R|tests/gates/test_connector_contract)" \
+      changed_has "^backend/(mia/connectors/|$R|tests/gates/test_connector_contract)" \
         && run "connector:contract" $G connector:contract
-      echo "$changed" | grep -qE "^(warehouse/|backend/(mia/warehouse/|$R|tests/gates/test_warehouse_rebuild))" \
+      changed_has "^(warehouse/|backend/(mia/warehouse/|$R|tests/gates/test_warehouse_rebuild))" \
         && run "warehouse:rebuild" $G warehouse:rebuild
-      echo "$changed" | grep -qE "^backend/(migrations/|mia/(state|memory)/|$R|tests/gates/test_migrations)" \
+      changed_has "^backend/(migrations/|mia/(state|memory)/|$R|tests/gates/test_migrations)" \
         && run "migrations:test" $G migrations:test
     fi
-    if echo "$changed" | grep -qE '^(Dockerfile|\.dockerignore|deploy/)'; then
+    if changed_has '^(Dockerfile|\.dockerignore|deploy/)'; then
       run "container:check" $G container:check
       if docker info >/dev/null 2>&1; then run "image:size" $G image:size
       else skip "image:size (docker daemon not reachable)"; fi
     fi
     # P12.05: the site's generated pages follow the catalog, the MCP tools and connector.yaml; P12.06: brand copies.
-    echo "$changed" | grep -qE '^(site/|docs/assets/brand/|warehouse/catalog/|deploy/install\.sh|backend/mia/(sitegen|cli|mcp/|connectors/[^/]+/connector\.yaml|connectors/registry|warehouse/catalog))' \
+    changed_has '^(site/|docs/assets/brand/|warehouse/catalog/|deploy/install\.sh|backend/mia/(sitegen|cli|mcp/|connectors/[^/]+/connector\.yaml|connectors/registry|warehouse/catalog))' \
       && run "site:check" $G site:check
-    if [ -f backend/pyproject.toml ] && echo "$changed" | grep -qE '^backend/'; then
+    if [ -f backend/pyproject.toml ] && changed_has '^backend/'; then
       run "ruff" bash -c "cd backend && uv run ruff check . && uv run ruff format --check ."
       run "mypy" bash -c "cd backend && uv run mypy"
       run "import-linter" bash -c "cd backend && uv run lint-imports"
     fi
-    if [ -f panel/package.json ] && echo "$changed" | grep -qE '^panel/'; then panel_steps; fi
+    if [ -f panel/package.json ] && changed_has '^panel/'; then panel_steps; fi
     if [ $# -gt 0 ]; then
       if [ -f backend/pyproject.toml ]; then run "pytest $*" bash -c "cd backend && uv run pytest -q ${*#backend/}"
       else skip "pytest $* (backend/ not present yet)"; fi
