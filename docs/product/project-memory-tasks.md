@@ -331,3 +331,6 @@ Cycle imports refuse an active note linking to an archived note. `backend/mia/me
 
 A permanent size refusal must not discard a valid import cycle. `backend/mia/memory/service.py:898`: with two active-note slots free, import A, B, C, D where A and B link each other, C and D link each other and B's body is 4,001 B (over the 4,000 B limit); after rollback the classifier treats B and D as retriable and the fallback refuses all four, although C and D fit together.
 
+### P19.15 review
+
+Damaged bzip2 or LZMA zip members escape the per-file refusal. `backend/mia/memory/importer.py:175`: with a zip holding one valid `.md` note and one `.md` member compressed with `ZIP_BZIP2` (method 12) or `ZIP_LZMA` (method 14) whose payload is corrupted, `files_from_zip` reads the member with `handle.read(MAX_ZIP_BYTES + 1)`, which raises `OSError` (bzip2) or `lzma.LZMAError` (LZMA); neither is in the except tuple, so `POST /api/projects/{id}/memory/import` fails with HTTP 500 instead of refusing that file and previewing the rest.
