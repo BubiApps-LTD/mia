@@ -48,8 +48,14 @@ def test_summary_check_catches_a_checked_task_in_the_leading_open_list():
     assert summary_problems(todo) == ['P11: P11.07 is listed as open but checked'], summary_problems(todo)
 
 
-def runlog_row_problems(runlog):
-    """Every RUNLOG row has as many cells as the header and a non-empty Handoff cell."""
+# Rows with a missing cell stay (append-only) only by name and only while a correction row for them exists
+# P15.28: b517f119 left out the Risk/blocker cell, so the Handoff `P15.29` sits under Risk/blocker
+SHORT_RUNLOG_ROWS = {('P15.28', '2026-12-13T02:16Z')}
+
+
+def runlog_row_problems(runlog, short=SHORT_RUNLOG_ROWS):
+    """Every RUNLOG row has as many cells as the header and a non-empty Handoff cell, except the named
+    short rows (``SHORT_RUNLOG_ROWS``)."""
     width, problems = None, []
     for n, line in enumerate(runlog.splitlines(), 1):
         if not line.startswith('|') or line.startswith('|---'):
@@ -58,7 +64,7 @@ def runlog_row_problems(runlog):
         if width is None:
             width = len(cells)
             continue
-        if len(cells) != width:
+        if len(cells) != width and (len(cells) < 3 or (cells[2], cells[0]) not in short):
             problems.append(f'line {n}: {len(cells)} cells, header has {width}')
         elif not cells[-1]:
             problems.append(f'line {n}: empty Handoff cell')
@@ -76,6 +82,15 @@ def test_runlog_row_check_catches_a_truncated_row():
               '| t | P1.01 | K1 PASS | a.py | Next: P1.02 |\n| t | P1.02 | K1 PASS |\n| t | P1.03 | K1 PASS | b.py |  |\n')
     assert runlog_row_problems(runlog) == ['line 4: 3 cells, header has 5', 'line 5: empty Handoff cell'], \
         runlog_row_problems(runlog)
+
+
+def test_runlog_row_check_exempts_only_a_named_short_row():
+    # P15.28 review regression: the DONE row left out its Risk/blocker cell, so Handoff sat under Risk/blocker
+    runlog = ('| UTC | Session | Task | Risk/blocker | Handoff |\n|---|---|---|---|---|\n'
+              '| t1 | s | P1.01 | P1.02 |\n| t2 | s | P1.02 | P1.03 |\n')
+    assert runlog_row_problems(runlog, short=set()) == ['line 3: 4 cells, header has 5', 'line 4: 4 cells, header has 5']
+    assert runlog_row_problems(runlog, short={('P1.01', 't1')}) == ['line 4: 4 cells, header has 5'], \
+        runlog_row_problems(runlog, short={('P1.01', 't1')})
 
 
 
@@ -409,7 +424,8 @@ def uncorrected_exemptions(runlog, corrected=None):
 def test_every_exempted_runlog_row_has_a_correction_row():
     # P11.64 review regression: the DONE row said 2026-11-28T22:24Z, its commit 7db6475 is 2026-11-27T22:27:38Z.
     # The rows are looked up in the whole history: rotation moves them to docs/run-log/ (P11 review r1)
-    problems = uncorrected_exemptions(_runlog_history(ROOT), CORRECTED_RUNLOG_ROWS | OUT_OF_ORDER_RUNLOG_ROWS)
+    problems = uncorrected_exemptions(_runlog_history(ROOT),
+                                      CORRECTED_RUNLOG_ROWS | OUT_OF_ORDER_RUNLOG_ROWS | SHORT_RUNLOG_ROWS)
     assert not problems, problems
 
 
