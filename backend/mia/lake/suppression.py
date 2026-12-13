@@ -348,7 +348,9 @@ def frozen_list(data_dir: Path) -> Iterator[frozenset[str]]:
     """The list, read under the erasure folder's exclusive ``flock`` that every change of the list takes:
     it cannot grow until the block ends. A pull checks its staged rows against it and commits its manifest
     inside the block (module docstring); nothing in the block may change the list or the pending file. A
-    backup takes no erasure folder lock (P17 review r1): it links the list before ``pending.json``.
+    backup takes no erasure folder lock (P17 review r1) and does not use this block: it links the list
+    before ``pending.json``, each file as it is at its link, so the pair stays consistent also when the
+    ``erasure/`` folder appears during the backup (P17.43; a pull owes an id before it lists it).
 
     Without an ``erasure/`` folder there is no list and nothing to freeze: the block yields the empty list
     and creates no folder. The list can only appear through an erasure (which waits for admitted pulls,

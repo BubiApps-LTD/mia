@@ -581,6 +581,85 @@ def test_a_backup_never_pairs_a_newer_list_with_an_older_erasure_debt(
     assert listed - {id_hash("erased-1")} <= owed
 
 
+@pytest.mark.parametrize("moment", ["before the list check", "between the list and the debt"])
+def test_a_backup_started_before_the_erasure_folder_exists_pairs_the_list_with_its_debt(
+    folder: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, moment: str
+) -> None:
+    # P17.43: the backup starts while nobody was ever erased (no erasure/ folder, so no lock or file to
+    # pair). An erasure inside the service then lists "erased-1" and pulls link its aliases (owe, then list)
+    # while the backup links the hash files. Whenever the folder appears, the archive never holds a listed
+    # alias without its debt, and it holds no debt the archive cannot seed (a listed id or a lake hash).
+    from mia.lake.suppression import (
+        ERASURE_DIR,
+        PENDING_FILE,
+        SUPPRESSION_FILE,
+        add_suppression,
+        id_hash,
+        link_erased,
+    )
+
+    assert not (folder / ERASURE_DIR).exists()
+    list_path = folder / ERASURE_DIR / SUPPRESSION_FILE
+    real_is_file = Path.is_file
+    fired: list[str] = []
+
+    def erase_and_link() -> None:
+        add_suppression(folder, {id_hash("erased-1")})  # the erasure creates the folder and the list
+        link_erased(folder, {"alias-1"})  # a pull owes, then lists, an alias of the erased person
+
+    def is_file(self: Path) -> bool:
+        if self == list_path and not fired:
+            fired.append(moment)
+            if moment == "before the list check":
+                erase_and_link()
+                result = real_is_file(self)
+                link_erased(folder, {"alias-2"})  # another pull between the list and the debt links
+                return result
+            result = real_is_file(self)  # absent: nothing to link
+            erase_and_link()
+            return result
+        return real_is_file(self)
+
+    monkeypatch.setattr(Path, "is_file", is_file)
+    archive = create_backup(folder, tmp_path / "full.tar").path
+    monkeypatch.setattr(Path, "is_file", real_is_file)
+    assert fired == [moment]
+
+    def hashes(name: str) -> set[str] | None:
+        with tarfile.open(archive) as tar:
+            try:
+                member = tar.extractfile(f"{ERASURE_DIR}/{name}")
+            except KeyError:
+                return None
+            assert member is not None
+            return set(json.load(member)["hashes"])
+
+    listed, owed = hashes(SUPPRESSION_FILE), hashes(PENDING_FILE)
+    if moment == "before the list check":
+        assert listed is not None
+        assert owed is not None
+        assert id_hash("erased-1") in listed
+        assert {id_hash("alias-1"), id_hash("alias-2")} <= owed
+        assert listed - {id_hash("erased-1")} <= owed  # no listed alias without its debt
+    else:
+        assert listed is None  # the list was linked as absent ...
+        assert owed == {id_hash("alias-1")}  # ... so the alias is in the archive owed, its erasure still due
+    from mia.lake import erasure
+    from mia.lake.suppression import load_pending, load_suppression
+
+    restored = tmp_path / "fresh"
+    seen: list[tuple[frozenset[str], frozenset[str]]] = []
+
+    monkeypatch.setattr(
+        erasure,
+        "reapply_suppression",
+        lambda data_dir, **_kw: seen.append((load_suppression(data_dir), load_pending(data_dir))),
+    )
+    restore_backup(restored, archive)
+    assert seen
+    assert id_hash("alias-1") in seen[0][1]  # the restore still owes the alias's erasure
+
+
 def test_a_backup_waiting_for_the_barrier_never_holds_the_erasure_folder_lock(
     folder: Path, tmp_path: Path
 ) -> None:
