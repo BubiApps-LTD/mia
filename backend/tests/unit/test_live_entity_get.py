@@ -20,6 +20,8 @@ P9.19 acceptance (retention and rate limit):
 
 - keeping a read prunes the project's reads older than the age limit and beyond the row cap (oldest first);
   another project's reads stay;
+- P9.20: a project already over the limits (reads kept before P9.19, or limits lowered) is pruned when the
+  writer reads the live reads to publish them, not only when a new read is kept;
 - each token may make a fixed number of live reads per window; one more is refused before any platform call
   with a plain message, other tokens are not affected, and the window slides with the clock.
 """
@@ -281,6 +283,28 @@ def test_retention_compares_times_not_texts_for_reads_stored_before_p9_19(site: 
     legacy(site.engine, "p2", "read_legacy_mid", "2026-12-12T12:00:00Z")
     p2 = [r.read_at for r in live_reads(site.engine) if r.project_id == "p2"]
     assert p2 == sorted(p2)
+
+
+def test_the_publisher_prunes_a_project_already_over_the_limits(site: Site) -> None:
+    # Reads stored before P9.19 were never pruned: p1 holds five, one of them 11 days before its newest.
+    stale = legacy(site.engine, "p1", "read_p1_stale", "2026-12-01T12:00:00Z")
+    p1 = [legacy(site.engine, "p1", f"read_p1_{n}", f"2026-12-12T12:0{n}:00Z") for n in range(4)]
+    p2 = [legacy(site.engine, "p2", f"read_p2_{n}", f"2026-12-0{n + 1}T12:00:00Z") for n in range(2)]
+    assert len({r.read_id for r in live_reads(site.engine)}) == 7  # under the default limits all stay
+
+    published = live_reads(site.engine, max_age=timedelta(days=10), max_rows=3)
+    assert {r.read_id for r in published} == {*p1[1:], *p2}  # p1: stale and over-cap oldest go; p2 stays
+    assert stale not in {r.read_id for r in live_reads(site.engine)}  # deleted from state.sqlite, not hidden
+    assert {r.read_id for r in live_reads(site.engine)} == {*p1[1:], *p2}
+
+    # Every publisher goes through live_reads: the warehouse gets only the kept reads.
+    conn = duckdb.connect()
+    try:
+        publish_live_reads(conn, live_reads(site.engine, max_age=timedelta(days=10), max_rows=1))
+        rows = conn.execute("SELECT DISTINCT read_id FROM hist.live_entity_reads ORDER BY 1").fetchall()
+    finally:
+        conn.close()
+    assert rows == [("read_p1_3",), ("read_p2_1",)]  # the newest read of each project
 
 
 async def test_each_token_has_a_live_read_rate_limit(site: Site) -> None:
