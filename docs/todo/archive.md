@@ -496,7 +496,7 @@ P9 stays open in `TODO.md` for its manual-gated tasks; its closed tasks live her
 
 ## P9, P18 closed tasks moved 2026-12-13
 
-- [x] ⛓P9.11 **P9.18 — `live_entity_get` read tool.** Listed in [tools](docs/mcp/tools.md) and J-05 but never built: a read-only tool that returns the current state of one bound campaign, ad set, ad or keyword from the source API and records it in `hist`. Kritik yol.
+- [x] ⛓P9.11 **P9.18 — `live_entity_get` read tool.** Listed in [tools](../mcp/tools.md) and J-05 but never built: a read-only tool that returns the current state of one bound campaign, ad set, ad or keyword from the source API and records it in `hist`. Kritik yol.
 - [x] ⛓P9.18 **P9.19 — Retention and rate limit for `live_entity_reads`.** Every `live_entity_get` call stored a full-fields row, never pruned, with no platform call rate limit. Added age/row cap per project and a per-token rate limit. Kritik yol. Kaynak: P9 faz review.
 - [x] ⛓P9.19 **P9.20 — Prune over-cap live reads.** `live_reads.py:113`: retention runs only on insert, so an over-cap project stays over it. Prune in the publisher. Kritik yol. Kaynak: P9 faz review.
 - [x] ⛓P9.19 **P9.21 — Rate limit across a backward clock correction.** `proposals.py:585`: after the clock moves back, old timestamps are in the future and block a token for minutes. Use a monotonic clock. Kritik yol. Kaynak: P9 faz review.

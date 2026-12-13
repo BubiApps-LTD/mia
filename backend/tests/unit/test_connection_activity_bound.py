@@ -18,6 +18,7 @@ from sqlalchemy import Engine
 from mia.scheduler import JobKind, JobQueue, Priority
 from mia.state import open_state
 from mia.state.connections import ERRORS_LOOKBACK, ConnectionStreamStore
+from mia.state.projects import ProjectStore
 
 NOW = datetime(2026, 12, 12, 9, 0, tzinfo=UTC)
 CONN = "conn-bound"
@@ -104,3 +105,34 @@ def test_resolution_inside_the_window_is_unchanged(engine: Engine) -> None:
         ("b", "gap_fill", t0 + timedelta(hours=4)),
         ("a", "pull", t0 + timedelta(hours=2)),
     ]
+
+
+def test_an_open_credential_error_older_than_the_lookback_stays_listed_on_auth_error(engine: Engine) -> None:
+    """P15.27: while the connection is still ``auth_error`` its credential errors stay open (P15.25), so the
+    lookback does not hide them; older errors of other kinds and resolved credential errors stay unread."""
+    store = ProjectStore(engine)
+    store.add_connection(CONN, source="example_ads", level="account", display_name="Example")
+    queue = JobQueue(engine)
+    old = NOW - ERRORS_LOOKBACK - timedelta(days=10)
+    # a 401 resolved by a passed test long ago, then the 401 that stopped the connection 31+ days ago
+    _job(queue, JobKind.PULL, "a", old - timedelta(days=5), error="401 first", error_kind="auth")
+    store.mark_credential_checked(CONN, old - timedelta(days=4))
+    _job(queue, JobKind.PULL, "a", old, error="401 rejected", error_kind="auth")
+    _job(queue, JobKind.PULL, "b", old + timedelta(hours=1), error="403 denied", error_kind="permission")
+    _job(queue, JobKind.PULL, "b", old + timedelta(hours=2), error="500 old")
+    store.set_connection_status(CONN, "auth_error")
+    # a good job and a pull error inside the window
+    _job(queue, JobKind.PULL, "c", NOW - timedelta(days=2))
+    _job(queue, JobKind.PULL, "c", NOW - timedelta(days=1), error="500 new")
+    activity = ConnectionStreamStore(engine, clock=lambda: NOW).activity
+
+    assert [(e.stream, e.error, e.resolved_at) for e in activity(CONN).errors] == [
+        ("c", "500 new", None),
+        ("b", "403 denied", None),
+        ("a", "401 rejected", None),
+    ]
+    assert [e.error for e in activity(CONN, open_errors=2).errors] == ["500 new", "403 denied"]
+
+    # once the connection is off auth_error the lookback applies again
+    store.set_connection_status(CONN, "active")
+    assert [e.error for e in activity(CONN).errors] == ["500 new"]
