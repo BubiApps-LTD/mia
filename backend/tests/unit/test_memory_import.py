@@ -509,6 +509,47 @@ def test_a_rolled_back_cycle_note_frees_the_room_a_valid_cycle_needs(tmp_path: P
     assert len(store.list(EMPTY)) == MAX_ACTIVE_NOTES
 
 
+def test_a_cycle_import_refuses_an_active_note_linking_an_archived_one(tmp_path: Path) -> None:
+    # P19.13: active A and archived Z link each other. The cycle pass let A's link to Z through as "coming"
+    # and its final check only asked that Z exist, so both landed although a write refuses an active note's
+    # link to an archived one. Two archived notes may still link each other.
+    engine = _engine(tmp_path)
+    service = MemoryService(engine)
+    files = [
+        ImportFile("a.md", _topic("Alpha", "Alpha points at the zeta note", "# Alpha\n\nSee [[z]].\n")),
+        ImportFile(
+            "archive/y.md", _topic("Ypsilon", "Ypsilon points at the zeta note", "# Ypsilon\n\nSee [[z]].\n")
+        ),
+        ImportFile(
+            "archive/z.md", _topic("Zeta", "Zeta points at alpha and ypsilon", "# Zeta\n\n[[a]] [[y]].\n")
+        ),
+    ]
+    for dry_run in (True, False):
+        report = import_files(service, EMPTY, files, IMPORT, now=NOW, dry_run=dry_run)
+        assert [(r.path, r.outcome, r.rule) for r in report.rows] == [
+            ("a.md", "refuse", "memory_link"),
+            ("archive/y.md", "refuse", "memory_link"),
+            ("archive/z.md", "refuse", "memory_link"),
+        ], report
+        assert "[[z]] is archived" in (report.rows[0].message or ""), report
+    assert MemoryStore(engine).list(EMPTY, include_archived=True) == []
+
+    archived = [f for f in files if f.path.startswith("archive/")]
+    archived[1] = ImportFile(
+        "archive/z.md", _topic("Zeta", "Zeta points back at ypsilon", "# Zeta\n\nSee [[y]].\n")
+    )
+    report = import_files(service, EMPTY, archived, IMPORT, now=NOW, dry_run=False)
+    assert [(r.path, r.outcome) for r in report.rows] == [
+        ("archive/y.md", "create"),
+        ("archive/z.md", "create"),
+    ]
+    store = MemoryStore(engine)
+    assert [(n.slug, n.status, n.links) for n in store.list(EMPTY, include_archived=True)] == [
+        ("y", "archived", ("z",)),
+        ("z", "archived", ("y",)),
+    ]
+
+
 def test_a_malformed_frontmatter_date_refuses_only_its_file(tmp_path: Path) -> None:
     # P19-R0-5: a quoted verified_at 'unknown' raised ValueError outside the per-file refusal, aborting all
     engine = _engine(tmp_path)

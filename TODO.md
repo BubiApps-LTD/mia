@@ -442,7 +442,7 @@ infra/scripts/gate memory:budget
 - [x] ⛓P19.03 **P19.10 — Repository source links keep the repository and file path.** `memory-history.tsx:71`, [scenario](docs/product/project-memory-tasks.md#p1910-review). Kaynak: P19 faz review.
 - [x] ⛓P19.07 **P19.11 — Unreadable ZIP members are refused per file, not by failing the preview.** `importer.py:165`, [scenario](docs/product/project-memory-tasks.md#p1911-review). Kaynak: P19 faz review.
 - [x] ⛓P19.07 **P19.12 — An invalid unquoted verification date no longer aborts the import.** `importer.py:248`, [scenario](docs/product/project-memory-tasks.md#p1912-review). Kaynak: P19 faz review.
-- [ ] ⛓P19.07 **P19.13 — Cycle imports refuse an active note linking to an archived note.** `service.py:878`, [scenario](docs/product/project-memory-tasks.md#p1913-review). Kaynak: P19 faz review.
+- [x] ⛓P19.07 **P19.13 — Cycle imports refuse an active note linking to an archived note.** `service.py:878`, [scenario](docs/product/project-memory-tasks.md#p1913-review). Kaynak: P19 faz review.
 - [ ] ⛓P19.07 **P19.14 — A permanent size refusal must not discard a valid import cycle.** `service.py:898`, [scenario](docs/product/project-memory-tasks.md#p1914-review). Kaynak: P19 faz review.
 
 ### Kabul kriterleri

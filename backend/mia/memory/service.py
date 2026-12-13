@@ -861,9 +861,10 @@ class MemoryService:
         review_every_write: bool,
     ) -> list[tuple[int, ImportNote]]:
         """Land notes whose links wait on each other (P19 review r1): each may link the others, then every
-        landed note's links must name a note that now exists. When one does not, the whole pass is rolled
-        back. A refusal that does not depend on the other notes of the pass is final: a link to a note that
-        is neither in the project nor in the set, and a link to such a note or to a held one. Those notes are
+        landed note's links must name a note that now exists, and an active note's links an active note (an
+        archived one is refused as in a write, P19.13). When one does not, the whole pass is rolled back. A
+        refusal that does not depend on the other notes of the pass is final: a link to a note that is
+        neither in the project nor in the set, and a link to such a note or to a held one. Those notes are
         refused and every other one, budget refusals included, goes back to the import loop, because the
         notes rolled back may have taken the room it needed (P19 review r2). Only when no refusal is final
         are the dangling notes and the pass's refusals refused, as before. The set shrinks every time, so
@@ -893,11 +894,19 @@ class MemoryService:
                 continue
             savepoint.commit()
             landed[number] = done
-        present = {n.slug for n in MemoryStore.notes_in(conn, project_id)} | set(GENERATED_PAGES)
+        status = {n.slug: n.status for n in MemoryStore.notes_in(conn, project_id)}
         dangling: dict[int, str] = {}
         for number, done in landed.items():
             links = done.note.links if done.note is not None and done.proposal is None else ()
-            missing = [t for t in links if t not in present]
+            active = done.note is not None and done.note.status == "active"
+            # as in a write: an active note links only active notes, an archived one any note (P19.13)
+            missing = [
+                t
+                for t in links
+                if t not in GENERATED_PAGES
+                and t != done.slug
+                and (t not in status or (active and status[t] != "active"))
+            ]
             if missing:
                 dangling[number] = missing[0]
         if not dangling:
@@ -918,7 +927,9 @@ class MemoryService:
         for number, target in final_dangling.items():
             item = by_number[number]
             error = MemoryLinkError(
-                f"memory_link: [[{target}]] names no note in this project; that note was not imported"
+                f"memory_link: [[{target}]] is archived in this project; restore it or link an active note"
+                if status.get(target) == "archived"
+                else f"memory_link: [[{target}]] names no note in this project; that note was not imported"
             )
             results[number] = Imported(item.path, item.slug, None, "refuse", error=error)
         results.update(final)
