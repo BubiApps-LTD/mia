@@ -586,3 +586,62 @@ def test_a_topic_named_readme_survives_an_export_round_trip(tmp_path: Path) -> N
     assert outcomes["README.md"] == "skip"
     assert outcomes["readme.md"] == "create", done
     assert MemoryStore(engine).get(EMPTY, "readme").body == body
+
+
+# --- P19.11: an unreadable member is one refused file -------------------------------------------------------
+
+
+def _unreadable_zip() -> bytes:
+    """A zip with a readable note and three members zipfile cannot read: an encrypted one (no password),
+    one with a compression method zipfile does not support, and one whose data fails its CRC."""
+    good = _topic("Store listing", "How the store listing leads", GOOD).encode("utf-8")
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_STORED) as archive:
+        archive.writestr(zipfile.ZipInfo("store-listing.md", date_time=(2026, 1, 1, 0, 0, 0)), good)
+        archive.writestr(
+            zipfile.ZipInfo("locked.md", date_time=(2026, 1, 1, 0, 0, 0)),
+            b"# Locked\n\nA note behind a password.\n",
+        )
+        archive.writestr(zipfile.ZipInfo("odd.md", date_time=(2026, 1, 1, 0, 0, 0)), b"# Odd\n\nbody\n")
+        archive.writestr(zipfile.ZipInfo("broken.md", date_time=(2026, 1, 1, 0, 0, 0)), b"# Broken\n\nAAAA\n")
+    data = bytearray(buffer.getvalue())
+    for info in zipfile.ZipFile(io.BytesIO(bytes(data))).infolist():
+        if (
+            info.filename == "locked.md"
+        ):  # the encrypted flag: opening it without a password raises RuntimeError
+            for offset in (info.header_offset + 6, data.rfind(b"locked.md") - 46 + 8):
+                data[offset] |= 0x1
+        if info.filename == "odd.md":  # compression method 99 (AES), unsupported by zipfile
+            for offset in (info.header_offset + 8, data.rfind(b"odd.md") - 46 + 10):
+                data[offset : offset + 2] = (99).to_bytes(2, "little")
+        if info.filename == "broken.md":  # flip a data byte: the CRC check fails on read
+            start = info.header_offset + 30 + len(b"broken.md")
+            data[start + 12] ^= 0xFF
+    return bytes(data)
+
+
+def test_unreadable_zip_members_are_refused_one_by_one() -> None:
+    files, refused = files_from_zip(_unreadable_zip())
+    assert [f.path for f in files] == ["store-listing.md"]
+    assert [(r.path, r.outcome, r.rule) for r in refused] == [
+        ("locked.md", "refuse", "memory_import"),
+        ("odd.md", "refuse", "memory_import"),
+        ("broken.md", "refuse", "memory_import"),
+    ]
+    assert all((r.message or "").startswith("memory_import: ") for r in refused)
+    assert "password" in (refused[0].message or "")
+
+
+def test_the_panel_previews_a_zip_with_an_encrypted_member(site: TestClient) -> None:
+    url = f"/api/projects/{PUZZLE}/memory/import"
+    dry = site.post(url, content=_unreadable_zip(), params={"dry_run": "true"}, headers=_csrf(site))
+    assert dry.status_code == 200, dry.text
+    report = dry.json()
+    assert (report["accepted"], report["refused"]) == (1, 3)
+    rows = {r["path"]: r["outcome"] for r in report["rows"]}
+    assert rows == {
+        "store-listing.md": "create",
+        "locked.md": "refuse",
+        "odd.md": "refuse",
+        "broken.md": "refuse",
+    }

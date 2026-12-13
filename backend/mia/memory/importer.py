@@ -8,6 +8,7 @@
 - **Paths** are checked here, before a file is read: ``..`` segments, absolute paths, backslashes, symlinks
   (zip) and non-``.md`` files are refused one by one; more than ``MAX_FILES`` files, or a zip over
   ``MAX_ZIP_BYTES`` (packed or unpacked), is refused whole (``MemoryImportError``).
+  A zip member that cannot be read (encrypted, damaged, unsupported compression) is one refused file (P19.11).
 - **Mapping:** the kind is the frontmatter ``kind``, else a hub's file name (``ads.md`` is the ``ads`` hub),
   else ``topic``; the slug is the hub's kind, or the file name in kebab-case ASCII (``CLAUDE.md`` becomes
   ``claude``: reported as renamed). Title and summary come from the frontmatter, else the first heading and
@@ -30,6 +31,7 @@ import re
 import stat
 import unicodedata
 import zipfile
+import zlib
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -165,8 +167,17 @@ def files_from_zip(data: bytes) -> tuple[list[ImportFile], list[ImportRow]]:
             if problem is not None:
                 refused.append(_refused(path, "memory_import", f"memory_import: {problem}"))
                 continue
-            with archive.open(info) as handle:
-                raw = handle.read(MAX_ZIP_BYTES + 1)
+            unreadable = _unreadable(info)
+            if unreadable is None:
+                try:
+                    with archive.open(info) as handle:
+                        raw = handle.read(MAX_ZIP_BYTES + 1)
+                except (RuntimeError, NotImplementedError, zipfile.BadZipFile, zlib.error, EOFError):
+                    # P19.11: a member zipfile cannot read is that file's refusal, not a failed preview
+                    unreadable = "the file cannot be read from the zip (damaged or an unsupported format)"
+            if unreadable is not None:
+                refused.append(_refused(path, "memory_import", f"memory_import: {unreadable}"))
+                continue
             try:
                 text = raw.decode("utf-8")
             except UnicodeDecodeError:
@@ -174,6 +185,13 @@ def files_from_zip(data: bytes) -> tuple[list[ImportFile], list[ImportRow]]:
                 continue
             files.append(ImportFile(path, text))
         return files, refused
+
+
+def _unreadable(info: zipfile.ZipInfo) -> str | None:
+    """Why a member is refused before opening it: an encrypted member has no password to read it with."""
+    if info.flag_bits & 0x1:
+        return "the file is encrypted; put it in the zip without a password"
+    return None
 
 
 # --- mapping ------------------------------------------------------------------------------------------------
