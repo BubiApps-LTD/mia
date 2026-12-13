@@ -531,6 +531,36 @@ def test_a_malformed_frontmatter_date_refuses_only_its_file(tmp_path: Path) -> N
         assert (report.rows[0].outcome, report.rows[0].rule) == ("refuse", "memory_import"), key
 
 
+def test_an_invalid_unquoted_frontmatter_date_refuses_only_its_file(tmp_path: Path) -> None:
+    # P19.12: an unquoted `verified_at: 2026-02-30` made PyYAML raise ValueError while building the date,
+    # outside the per-file refusal, so the preview returned no report and Apply imported neither file
+    engine = _engine(tmp_path)
+    service = MemoryService(engine)
+    bad = "---\nkind: topic\nverified_at: 2026-02-30\n---\n# Pricing\n\nThe annual plan leads the paywall.\n"
+    files = [
+        ImportFile("pricing.md", bad),
+        ImportFile("store-listing.md", _topic("Store listing", "How the store listing leads", GOOD)),
+    ]
+    for dry_run in (True, False):
+        report = import_files(service, EMPTY, files, IMPORT, now=NOW, dry_run=dry_run)
+        rows = {r.path: r for r in report.rows}
+        assert (rows["pricing.md"].outcome, rows["pricing.md"].rule) == ("refuse", "memory_import")
+        assert "verified_at" in (rows["pricing.md"].message or "")
+        assert "2026-02-30" in (rows["pricing.md"].message or "")
+        assert rows["store-listing.md"].outcome == "create"
+    assert [n.slug for n in MemoryStore(engine).list(EMPTY)] == ["store-listing"]
+    impossible = (("review_by", "2026-13-01"), ("as_of", "2025-02-29"), ("verified_at", "2026-04-31 10:00"))
+    for key, value in impossible:
+        odd = f"---\nkind: topic\n{key}: {value}\n---\n# Odd\n\nA note with an impossible date.\n"
+        report = import_files(service, OTHER, [ImportFile("odd.md", odd)], IMPORT, now=NOW, dry_run=True)
+        assert (report.rows[0].outcome, report.rows[0].rule) == ("refuse", "memory_import"), key
+        assert key in (report.rows[0].message or ""), key
+    # a valid unquoted date and date-time still import as before
+    fine = "---\nkind: topic\nverified_at: 2024-02-29\nreview_by: 2026-03-01 09:30:00\n---\n# Fine\n\nNote.\n"
+    report = import_files(service, OTHER, [ImportFile("fine.md", fine)], IMPORT, now=NOW, dry_run=True)
+    assert report.rows[0].outcome == "create", report.rows[0]
+
+
 def test_an_agents_import_counts_against_its_hourly_write_limit(tmp_path: Path) -> None:
     # P19-R0-6: memory_import wrote as author_kind import and never checked or counted the token's writes
     engine = _engine(tmp_path)

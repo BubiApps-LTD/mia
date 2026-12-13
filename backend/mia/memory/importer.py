@@ -254,6 +254,21 @@ def _date(front: dict[str, object], key: str) -> str | None:
     )
 
 
+class _FrontmatterLoader(yaml.SafeLoader):
+    """PyYAML's safe loader, except an impossible unquoted date (``2026-02-30``) stays its text, so the
+    per-file date check refuses that file instead of the import aborting (P19.12)."""
+
+
+def _timestamp_or_text(loader: yaml.SafeLoader, node: yaml.ScalarNode) -> date | str:
+    try:
+        return loader.construct_yaml_timestamp(node)
+    except (ValueError, OverflowError):
+        return str(loader.construct_scalar(node))
+
+
+_FrontmatterLoader.add_constructor("tag:yaml.org,2002:timestamp", _timestamp_or_text)
+
+
 def _split(text: str) -> tuple[dict[str, object], str, int]:
     """The frontmatter (keys MIA reads), the body and how many lines come before the body."""
     if not text.startswith("---\n"):
@@ -266,7 +281,7 @@ def _split(text: str) -> tuple[dict[str, object], str, int]:
             return {}, text, 0
     head = text[4:end]
     try:
-        loaded = yaml.safe_load(head) if head.strip() else {}
+        loaded = yaml.load(head, Loader=_FrontmatterLoader) if head.strip() else {}  # noqa: S506 safe loader
     except yaml.YAMLError as exc:
         raise MemoryImportError("memory_import: the frontmatter is not valid YAML") from exc
     if not isinstance(loaded, dict):
