@@ -317,6 +317,7 @@ RUNLOG_ORDER_RATCHET = 1796884211
 # P17.38 (chain integration): stamped at its work end in a parallel slot, cherry-picked under the P17.37 row of 19:49Z
 # P17.39 (chain integration): stamped at its work end in a parallel slot, cherry-picked under the P17.38 row of 20:21Z
 # P17.41 (chain integration): stamped at its work end in a parallel slot, cherry-picked under the P17.40 row of 21:24Z
+# P18.18 (chain integration): stamped at its work end in a parallel slot, cherry-picked under the P18.17 row of 00:13Z
 OUT_OF_ORDER_RUNLOG_ROWS = {('P16.04', '2026-12-09T07:10Z'), ('P17.01', '2026-12-09T23:59Z'),
                             ('P17.02', '2026-12-09T23:59Z'), ('P17.03', '2026-12-09T23:59Z'),
                             ('P17.04', '2026-12-09T23:59Z'), ('P17.05', '2026-12-09T23:59Z'),
@@ -328,7 +329,7 @@ OUT_OF_ORDER_RUNLOG_ROWS = {('P16.04', '2026-12-09T07:10Z'), ('P17.01', '2026-12
                             ('P15.25', '2026-12-12T15:12Z'), ('P15.26', '2026-12-12T15:14Z'),
                             ('P16.24', '2026-12-12T17:17Z'), ('P17.36', '2026-12-12T18:30Z'),
                             ('P17.38', '2026-12-12T19:47Z'), ('P17.39', '2026-12-12T20:14Z'),
-                            ('P17.41', '2026-12-12T20:45Z')}
+                            ('P17.41', '2026-12-12T20:45Z'), ('P18.18', '2026-12-13T00:11Z')}
 
 
 def runlog_rows_stamped_before_previous(blame_porcelain, since=RUNLOG_ORDER_RATCHET,
