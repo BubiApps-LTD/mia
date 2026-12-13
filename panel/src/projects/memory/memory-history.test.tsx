@@ -10,6 +10,7 @@ import {
   type MemoryNoteView,
   type MemoryOverview,
   type MemoryRevisionView,
+  type ProjectRepoInfo,
   setCsrfToken,
 } from "@/api/client";
 import { sideBySide } from "@/projects/memory/editing";
@@ -132,6 +133,26 @@ class FakeMemory {
     }),
     "old-tests": note("old-tests", { title: "Old tests", status: "archived", revision: 5 }),
   };
+  repos: ProjectRepoInfo[] = [
+    {
+      repo: "acme/web",
+      role: "backend",
+      paths: [],
+      default_branch: "main",
+      connection_id: "github-1",
+      connection_name: "Acme org",
+      created_at: "2026-11-01T00:00:00Z",
+    },
+    {
+      repo: "Acme/Snap",
+      role: "app",
+      paths: ["apps/ios"],
+      default_branch: "release/2.x",
+      connection_id: "github-1",
+      connection_name: "Acme org",
+      created_at: "2026-11-01T00:00:00Z",
+    },
+  ];
   revisions: MemoryRevisionView[] = [
     revision(3, R3, {
       author_kind: "agent",
@@ -176,6 +197,8 @@ class FakeMemory {
       return json({ project: PROJECT, bindings: [], connections: [] });
     if (path === "/api/actions") return json({ pending_approval: 0, proposals: [] });
     if (path === "/api/projects/p-1/memory") return json(this.overview);
+    if (path === "/api/projects/p-1/repos") return json(this.repos);
+    if (path === "/api/github/connections") return json([]);
     if (path === "/api/projects/p-1/memory/notes/ads/revisions") {
       return json({
         provenance: "provenance: test",
@@ -309,9 +332,12 @@ describe("Memory tab: history drawer", () => {
     expect(new URL(sql.getAttribute("href") ?? "", "http://x").searchParams.get("project")).toBe(
       "p-1",
     );
-    expect(
-      within(sources).getByRole("link", { name: "repo:acme/snap:docs/ads.md" }),
-    ).toHaveAttribute("href", "/projects/p-1/repos");
+    // P19.10: a `repo:` source keeps the cited repository and file path in the Repos tab's URL
+    const repo = within(sources).getByRole("link", { name: "repo:acme/snap:docs/ads.md" });
+    const repoHref = new URL(repo.getAttribute("href") ?? "", "http://x");
+    expect(repoHref.pathname).toBe("/projects/p-1/repos");
+    expect(repoHref.searchParams.get("repo")).toBe("acme/snap");
+    expect(repoHref.searchParams.get("path")).toBe("docs/ads.md");
     expect(within(sources).queryByRole("link", { name: "TikTok UI" })).toBeNull();
     expect(within(sources).getByText("TikTok UI")).toBeInTheDocument();
 
@@ -429,5 +455,77 @@ describe("Memory tab: archived notes", () => {
     const reader = await screen.findByRole("article", { name: "Ads" });
     expect(within(reader).queryByRole("button", { name: "Delete" })).toBeNull();
     expect(within(reader).getByRole("button", { name: "Archive" })).toBeInTheDocument();
+  });
+});
+
+// P19.10 (docs/product/project-memory-tasks.md#p1910-review): a `repo:<owner/name>:<path>` source opens the
+// Repos tab on the cited repository and file, not the generic tab with only the project.
+describe("Memory tab: repository sources (P19.10)", () => {
+  it("opens the Repos tab with the cited repository marked and the file linked on GitHub", async () => {
+    const router = renderAt(new FakeMemory(), "/projects/p-1/memory?note=ads&history=true");
+    const drawer = await screen.findByRole("dialog", { name: "History of Ads" });
+    const sources = await within(drawer).findByRole("list", { name: "Sources of r3" });
+    fireEvent.click(within(sources).getByRole("link", { name: "repo:acme/snap:docs/ads.md" }));
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe("/projects/p-1/repos");
+    });
+    expect(router.state.location.search).toEqual({ repo: "acme/snap", path: "docs/ads.md" });
+
+    const cited = await screen.findByRole("region", { name: "Cited file" });
+    expect(cited).toHaveTextContent("docs/ads.md in Acme/Snap");
+    // GitHub names are case-insensitive: the bound repository's canonical name and default branch are used
+    expect(within(cited).getByRole("link", { name: "Open docs/ads.md on GitHub" })).toHaveAttribute(
+      "href",
+      "https://github.com/Acme/Snap/blob/release/2.x/docs/ads.md",
+    );
+    const table = screen.getByRole("table", { name: "Repositories of this project" });
+    const rows = within(table).getAllByRole("row").slice(1);
+    expect(rows.map((r) => r.getAttribute("aria-current"))).toEqual([null, "true"]);
+    expect(rows[1]).toHaveTextContent("Acme/Snap");
+    await expectAccessible(document.body);
+  });
+
+  it("keeps a colon inside the file path and encodes each path segment for GitHub", async () => {
+    const fake = new FakeMemory();
+    const first = fake.revisions[0];
+    if (first !== undefined) first.sources = ["repo:acme/snap:lib/a b:c#1.dart"];
+    renderAt(fake, "/projects/p-1/memory?note=ads&history=true");
+    const drawer = await screen.findByRole("dialog", { name: "History of Ads" });
+    const link = await within(drawer).findByRole("link", {
+      name: "repo:acme/snap:lib/a b:c#1.dart",
+    });
+    const href = new URL(link.getAttribute("href") ?? "", "http://x");
+    expect(href.searchParams.get("repo")).toBe("acme/snap");
+    expect(href.searchParams.get("path")).toBe("lib/a b:c#1.dart");
+    fireEvent.click(link);
+    const cited = await screen.findByRole("region", { name: "Cited file" });
+    expect(within(cited).getByRole("link", { name: /on GitHub$/ })).toHaveAttribute(
+      "href",
+      "https://github.com/Acme/Snap/blob/release/2.x/lib/a%20b%3Ac%231.dart",
+    );
+  });
+
+  it("says so when the cited repository is not connected to the project", async () => {
+    renderAt(new FakeMemory(), "/projects/p-1/repos?repo=other%2Fapp&path=lib%2Fpaywall.dart");
+    const cited = await screen.findByRole("region", { name: "Cited file" });
+    expect(cited).toHaveTextContent(
+      "lib/paywall.dart in other/app, which is not connected to this project.",
+    );
+    expect(within(cited).queryByRole("link")).toBeNull();
+    const table = screen.getByRole("table", { name: "Repositories of this project" });
+    expect(table.querySelector("[aria-current]")).toBeNull();
+  });
+
+  it("ignores a malformed repository, and a path that leaves the repository", async () => {
+    renderAt(new FakeMemory(), "/projects/p-1/repos?repo=not-a-repo&path=lib%2Fx.dart");
+    await screen.findByRole("table", { name: "Repositories of this project" });
+    expect(screen.queryByRole("region", { name: "Cited file" })).toBeNull();
+    cleanup();
+
+    renderAt(new FakeMemory(), "/projects/p-1/repos?repo=acme%2Fsnap&path=..%2F.env");
+    const cited = await screen.findByRole("region", { name: "Cited file" });
+    expect(cited).toHaveTextContent("Acme/Snap");
+    expect(cited).not.toHaveTextContent(".env");
+    expect(within(cited).queryByRole("link")).toBeNull();
   });
 });

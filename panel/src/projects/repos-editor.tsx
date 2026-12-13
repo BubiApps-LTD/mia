@@ -23,7 +23,8 @@ import { ErrorText, Field } from "@/components/form";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { splitList } from "@/lib/utils";
+import { cn, splitList } from "@/lib/utils";
+import { type CitedRepoFile, githubFileUrl } from "@/projects/repo-source";
 import { SELECT_CLASS } from "@/projects/shared";
 
 type Role = ProjectRepoCreate["role"];
@@ -43,14 +44,29 @@ function expiry(connection: GitHubConnectionInfo): string {
  * paths, the GitHub tokens they are read through (with their expiry) and the forms to add both. The
  * project's Repos tab and setup wizard step 7 show this same editor.
  */
-export function ReposEditor({ projectId }: { projectId: string }) {
+export function ReposEditor({
+  projectId,
+  cited,
+}: {
+  projectId: string;
+  cited?: CitedRepoFile | undefined;
+}) {
   const repos = useProjectRepos(projectId);
   const connections = useGitHubConnections();
   return (
     <div className="space-y-8">
       <section className="space-y-3" aria-label="Repositories">
         <QueryFallback query={repos} label="repositories" />
-        {repos.data === undefined ? null : <RepoTable projectId={projectId} repos={repos.data} />}
+        {repos.data === undefined || cited === undefined ? null : (
+          <CitedFile cited={cited} repos={repos.data} />
+        )}
+        {repos.data === undefined ? null : (
+          <RepoTable
+            projectId={projectId}
+            repos={repos.data}
+            citedRepo={cited === undefined ? undefined : findRepo(repos.data, cited.repo)?.repo}
+          />
+        )}
       </section>
       <QueryFallback query={connections} label="GitHub connections" />
       {connections.data === undefined ? null : (
@@ -65,6 +81,53 @@ export function ReposEditor({ projectId }: { projectId: string }) {
   );
 }
 
+/** The bound repository a citation names; GitHub names are case-insensitive. */
+function findRepo(repos: ProjectRepoInfo[], name: string): ProjectRepoInfo | undefined {
+  const wanted = name.toLowerCase();
+  return repos.find((r) => r.repo.toLowerCase() === wanted);
+}
+
+/** P19.10: the repository and file a memory note cites, with the file on GitHub when the repo is bound. */
+function CitedFile({ cited, repos }: { cited: CitedRepoFile; repos: ProjectRepoInfo[] }) {
+  const bound = findRepo(repos, cited.repo);
+  const what =
+    cited.path === undefined
+      ? (bound?.repo ?? cited.repo)
+      : `${cited.path} in ${bound?.repo ?? cited.repo}`;
+  return (
+    <section
+      aria-labelledby="cited-file"
+      className="space-y-1 rounded-md border border-border bg-muted/40 p-3 text-sm"
+    >
+      <h3 id="cited-file" className="font-semibold">
+        Cited file
+      </h3>
+      {bound === undefined ? (
+        <p>
+          <span className="font-mono">{what}</span>, which is not connected to this project.
+        </p>
+      ) : (
+        <p>
+          <span className="font-mono">{what}</span>
+          {cited.path === undefined ? null : (
+            <>
+              {" · "}
+              <a
+                href={githubFileUrl(bound.repo, bound.default_branch, cited.path)}
+                target="_blank"
+                rel="noreferrer"
+                className="text-primary underline"
+              >
+                {`Open ${cited.path} on GitHub`}
+              </a>
+            </>
+          )}
+        </p>
+      )}
+    </section>
+  );
+}
+
 function useRepoUpdate(projectId: string) {
   const queryClient = useQueryClient();
   return (repos: ProjectRepoInfo[]) => {
@@ -75,7 +138,15 @@ function useRepoUpdate(projectId: string) {
   };
 }
 
-function RepoTable({ projectId, repos }: { projectId: string; repos: ProjectRepoInfo[] }) {
+function RepoTable({
+  projectId,
+  repos,
+  citedRepo,
+}: {
+  projectId: string;
+  repos: ProjectRepoInfo[];
+  citedRepo?: string | undefined;
+}) {
   const client = useApi();
   const update = useRepoUpdate(projectId);
   const [error, setError] = useState<string | null>(null);
@@ -122,7 +193,11 @@ function RepoTable({ projectId, repos }: { projectId: string; repos: ProjectRepo
         </thead>
         <tbody>
           {repos.map((r) => (
-            <tr key={r.repo} className="border-b border-border">
+            <tr
+              key={r.repo}
+              aria-current={r.repo === citedRepo ? "true" : undefined}
+              className={cn("border-b border-border", r.repo === citedRepo && "bg-primary/10")}
+            >
               <td className="py-2 font-mono">{r.repo}</td>
               <td>{ROLES[r.role]}</td>
               <td className="font-mono">

@@ -33,6 +33,7 @@ import { HomePage } from "@/routes/home";
 import { LoginPage } from "@/routes/login";
 import { NotFoundPage } from "@/routes/not-found";
 import { RootLayout } from "@/routes/root";
+import { repoCitation } from "@/projects/repo-source";
 import { SetupPage } from "@/routes/setup";
 import {
   SettingsAboutPage,
@@ -173,10 +174,16 @@ const projectAppsRoute = createRoute({
   component: ProjectAppsTab,
 });
 
+// P19.10: a memory note's `repo:<owner/name>:<path>` source opens the tab on that repository and file.
 const projectReposRoute = createRoute({
   getParentRoute: () => projectRoute,
   path: "/repos",
-  component: ProjectReposTab,
+  validateSearch: repoCitation,
+  component: function ProjectReposRoute() {
+    // the root keeps the raw query, so a malformed key would reach the merged search: check it again
+    const { repo, path } = repoCitation(projectReposRoute.useSearch());
+    return <ProjectReposTab cited={repo === undefined ? undefined : { repo, path }} />;
+  },
 });
 
 const projectSkanRoute = createRoute({

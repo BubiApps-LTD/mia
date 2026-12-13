@@ -32,6 +32,7 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { revisionText, sideBySide } from "@/projects/memory/editing";
+import { parseRepoSource } from "@/projects/repo-source";
 
 // P19.03 (docs/panel/panel.md#memory-tab): every change to a note can be inspected and undone in two
 // clicks. The history drawer (`?history=true`) lists the kept revisions newest first with who wrote them,
@@ -51,7 +52,8 @@ function when(iso: string): string {
   return `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
 }
 
-/** A source as the owner can follow it: `sql:` opens the Data page's console, `repo:` the Repos tab. */
+/** A source as the owner can follow it: `sql:` opens the Data page's console, `repo:` the cited file on
+ * the Repos tab. */
 function Source({ projectId, source }: { projectId: string; source: string }) {
   const className = "text-primary underline";
   if (source.startsWith("sql:")) {
@@ -66,9 +68,18 @@ function Source({ projectId, source }: { projectId: string; source: string }) {
       </Link>
     );
   }
-  if (source.startsWith("repo:")) {
+  const cited = parseRepoSource(source);
+  if (cited !== null) {
+    // P19.10: the Repos tab opens on the cited repository and file
     return (
-      <Link to="/projects/$projectId/repos" params={{ projectId }} className={className}>
+      <Link
+        to="/projects/$projectId/repos"
+        params={{ projectId }}
+        search={
+          cited.path === undefined ? { repo: cited.repo } : { repo: cited.repo, path: cited.path }
+        }
+        className={className}
+      >
         {source}
       </Link>
     );
