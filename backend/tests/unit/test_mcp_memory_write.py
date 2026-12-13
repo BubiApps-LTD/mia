@@ -36,6 +36,7 @@ from mia.mcp.tools import FORBIDDEN_WORDS, TOOL_SCOPES, TOOLS, forbidden_tool_na
 from mia.mcp.untrusted import NOTICE
 from mia.memory import policy
 from mia.memory.store import MemoryStore
+from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
 from mia.state.projects import ProjectStore
 from mia.state.schema import mcp_calls, memory_notes
 
@@ -435,6 +436,46 @@ async def test_every_write_holds_every_write_and_none_holds_only_deletes(
     assert archived["outcome"] == "written"
 
 
+async def test_an_agent_log_after_an_owner_log_is_written_at_once(site: TestClient) -> None:
+    """P18.18: an owner's runlog entry confirms the runlog; an agent's next ``memory_log`` still appends
+    directly (ADR-0052), while an agent edit of the confirmed runlog stays held."""
+    session = site.cookies.get(SESSION_COOKIE)
+    assert session is not None
+    owner = site.post(
+        f"/api/projects/{PUZZLE}/memory/runlog",
+        json={"text": "the owner checked the ASO keywords", "refs": []},
+        headers={CSRF_HEADER: csrf_token(session)},
+    )
+    assert owner.status_code in (200, 201), owner.text
+    runlog = _store(site).get(PUZZLE, "runlog")
+    assert runlog.confirmed_revision == runlog.current_revision  # the owner's write is born confirmed
+
+    logged = await _data(
+        site, WRITER, "memory_log", {"project": PUZZLE, "text": "listed the next keywords", "refs": []}
+    )
+    assert (logged["slug"], logged["outcome"]) == ("runlog", "written")
+    after = _store(site).get(PUZZLE, "runlog")
+    assert after.current_revision == runlog.current_revision + 1
+    assert after.body.rstrip("\n").endswith(": listed the next keywords")
+    assert _store(site).pending_proposals(PUZZLE) == []
+
+    edited = await _data(
+        site,
+        WRITER,
+        "memory_edit",
+        {
+            "project": PUZZLE,
+            "slug": "runlog",
+            "base_revision": after.current_revision,
+            "old_text": "listed the next keywords",
+            "new_text": "rewrote the owner's history",
+            "reason": "r",
+        },
+    )
+    assert edited["outcome"] == "pending_review"  # only the append is direct; rewriting it is held
+    assert [(p.slug, p.action) for p in _store(site).pending_proposals(PUZZLE)] == [("runlog", "update")]
+
+
 def test_the_policy_routes_each_option() -> None:
     def note(kind: str, confirmed: int | None) -> Any:
         return type("N", (), {"kind": kind, "confirmed_revision": confirmed})()
@@ -462,6 +503,12 @@ def test_the_policy_routes_each_option() -> None:
             )
     for review in policy.POLICIES:
         assert held(review, action="delete", author_kind="agent", note=topic, kinds=("topic",))
+    # P18.18: appending to a confirmed runlog is direct; any other change to it is held
+    runlog = note("runlog", 4)
+    assert held("confirmed_only", action="log", author_kind="agent", note=runlog, kinds=("runlog",)) is False
+    for action in ("update", "archive", "revert"):
+        assert held("confirmed_only", action=action, author_kind="agent", note=runlog, kinds=("runlog",))
+    assert held("every_write", action="log", author_kind="agent", note=runlog, kinds=("runlog",))
 
 
 async def test_every_call_is_audited_with_the_tool_and_token(site: TestClient) -> None:
