@@ -30,7 +30,7 @@ NOT_STARTED · IN_PROGRESS (at least one task done) · BLOCKED (only manual task
 | P16 | IN_PROGRESS | MCP parity infrastructure and agent-first setup | — (P16.04–P16.09, P16.11–P16.13, P16.16–P16.24 done (P16.23–P16.24 from phase review); P16.10 waits for P16.02, P16.14 for P16.03; P16.01 ⏸M31, P16.02 ⏸M32, P16.03 ⏸M33 wait for owner decisions) |
 | P17 | IN_PROGRESS | MCP tools for every panel screen | P17.42, P17.43 (r3 known issues done; P17.34–P17.41 done; P17.42–P17.43 open from phase review); P17.21 waits on P16.14 (⏸M33), P17.27 ⏸M31, P17.32 and P17.33 wait on P17.21 (P17.01–P17.20, P17.22–P17.26, P17.28–P17.31 done; review r0–r4 recorded; phase recorded) |
 | P18 | IN_PROGRESS | Project memory: store, budgets and agent access | — (P18.03–P18.06, P18.08–P18.18 done, phase recorded, phase review PASS; review follow-ups P18.17–P18.18 done; P18.01 ⏸M40, P18.02 ⏸M41 owner decisions; P18.07 waits on P18.02) |
-| P19 | IN_PROGRESS | Project memory: panel, curation and portability | P19.14 (P19.01–P19.03, P19.05–P19.07, P19.09–P19.13 done, phase recorded; P19.04 waits on P18.01 ⏸M40; P19.08 needs P19.04) |
+| P19 | IN_PROGRESS | Project memory: panel, curation and portability | — (P19.01–P19.03, P19.05–P19.07, P19.09–P19.14 done, phase recorded; P19.04 waits on P18.01 ⏸M40; P19.08 needs P19.04) |
 
 ## Next task
 `infra/scripts/gate next` (one task) · `gate next --list` (everything an agent can do) · `gate next --summary` · workflow: `/isler` (chain plan), `/faz zincir`
@@ -443,7 +443,7 @@ infra/scripts/gate memory:budget
 - [x] ⛓P19.07 **P19.11 — Unreadable ZIP members are refused per file, not by failing the preview.** `importer.py:165`, [scenario](docs/product/project-memory-tasks.md#p1911-review). Kaynak: P19 faz review.
 - [x] ⛓P19.07 **P19.12 — An invalid unquoted verification date no longer aborts the import.** `importer.py:248`, [scenario](docs/product/project-memory-tasks.md#p1912-review). Kaynak: P19 faz review.
 - [x] ⛓P19.07 **P19.13 — Cycle imports refuse an active note linking to an archived note.** `service.py:878`, [scenario](docs/product/project-memory-tasks.md#p1913-review). Kaynak: P19 faz review.
-- [ ] ⛓P19.07 **P19.14 — A permanent size refusal must not discard a valid import cycle.** `service.py:898`, [scenario](docs/product/project-memory-tasks.md#p1914-review). Kaynak: P19 faz review.
+- [x] ⛓P19.07 **P19.14 — A permanent size refusal must not discard a valid import cycle.** `service.py:898`, [scenario](docs/product/project-memory-tasks.md#p1914-review). Kaynak: P19 faz review.
 
 ### Kabul kriterleri
 - `scn_project_memory` passes on the demo site; `mcp:parity` lists every memory tool with its panel route or a reasoned exemption.

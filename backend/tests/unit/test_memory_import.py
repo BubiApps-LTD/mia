@@ -33,7 +33,7 @@ from mia.app import create_app
 from mia.demo.generator import write_demo
 from mia.mcp.memory_write_tools import MemoryWriteToolService
 from mia.mcp.reader import Caller, ReadError
-from mia.memory.budget import MAX_ACTIVE_NOTES
+from mia.memory.budget import MAX_ACTIVE_NOTES, MAX_NOTE_BODY_BYTES
 from mia.memory.export import vault
 from mia.memory.importer import (
     MAX_FILES,
@@ -548,6 +548,49 @@ def test_a_cycle_import_refuses_an_active_note_linking_an_archived_one(tmp_path:
         ("y", "archived", ("z",)),
         ("z", "archived", ("y",)),
     ]
+
+
+def test_a_permanent_size_refusal_does_not_discard_a_valid_cycle(tmp_path: Path) -> None:
+    # P19.14: with room for two notes, A and B link each other, C and D link each other and B's body is
+    # 4,001 B. The cycle pass wrote A and C, B broke the body limit and D the note limit; both refusals
+    # counted as retriable, so the fallback refused all four although C and D fit together.
+    engine = _engine(tmp_path)
+    service = MemoryService(engine)
+    for i in range(MAX_ACTIVE_NOTES - 2):
+        filler = NoteContent(
+            kind="topic",
+            title=f"Filler{i}",
+            summary=f"Holder{i} keeps the slot{i} taken",
+            body=f"# F\n\nSlot{i}.\n",
+        )
+        service.create(EMPTY, f"filler-{i}", filler, OWNER, now=NOW)
+    head = "# Beta\n\nSee [[a]].\n"
+    line = "x" * 99 + "\n"
+    rest = MAX_NOTE_BODY_BYTES + 1 - len(head)
+    big = head + line * (rest // len(line)) + "y" * (rest % len(line))
+    assert len(big.encode("utf-8")) == MAX_NOTE_BODY_BYTES + 1
+    files = [
+        ImportFile("a.md", _topic("Alpha", "Alpha points at beta", "# Alpha\n\nSee [[b]].\n")),
+        ImportFile("b.md", _topic("Beta", "Beta points back at alpha", big)),
+        ImportFile(
+            "c.md", _topic("Gamma", "How the onboarding screens explain trials", "# Gamma\n\nSee [[d]].\n")
+        ),
+        ImportFile(
+            "d.md", _topic("Delta", "Which store countries get localized copy", "# Delta\n\nSee [[c]].\n")
+        ),
+    ]
+    for dry_run in (True, False):
+        report = import_files(service, EMPTY, files, IMPORT, now=NOW, dry_run=dry_run)
+        assert [(r.path, r.outcome, r.rule) for r in report.rows] == [
+            ("a.md", "refuse", "memory_link"),
+            ("b.md", "refuse", "memory_budget"),
+            ("c.md", "create", None),
+            ("d.md", "create", None),
+        ], report
+    store = MemoryStore(engine)
+    assert store.get(EMPTY, "c").links == ("d",)
+    assert store.get(EMPTY, "d").links == ("c",)
+    assert len(store.list(EMPTY)) == MAX_ACTIVE_NOTES
 
 
 def test_a_malformed_frontmatter_date_refuses_only_its_file(tmp_path: Path) -> None:
