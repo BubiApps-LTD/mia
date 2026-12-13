@@ -167,3 +167,38 @@ def test_an_open_credential_error_older_than_the_lookback_stays_listed_on_auth_e
     # once the connection is off auth_error the lookback applies again
     store.set_connection_status(CONN, "active")
     assert [e.error for e in activity(CONN).errors] == ["500 new"]
+
+
+def test_a_passed_test_resolves_only_a_credential_error_still_open_at_that_time(engine: Engine) -> None:
+    """P15.29: a credential error already resolved by a good job is not re-dated by a later passed test, so an
+    old resolved error does not come back into the recently resolved list. A good job resolves it only when
+    it started after the failure (the connection was not held then); an in-flight job that started before a
+    401 and finished after it proves nothing (P15.25), so the test still resolves that one."""
+    store = ProjectStore(engine)
+    store.add_connection(CONN, source="example_ads", level="account", display_name="Example")
+    queue = JobQueue(engine)
+    t1 = NOW - timedelta(days=12)
+    # a 403 on an optional stream that never held the connection, fixed by the next good pull an hour later
+    _job(queue, JobKind.PULL, "charts", t1, error="403 optional", error_kind="permission")
+    _job(queue, JobKind.PULL, "revenue", t1 + timedelta(hours=1))
+    # a 401 that stopped the connection; a pull started before it finished after it (in flight)
+    t2 = NOW - timedelta(days=3)
+    in_flight = queue.enqueue(JobKind.PULL, CONN, "revenue", priority=Priority.PULL, now=t2)
+    assert in_flight is not None
+    assert queue.claim(in_flight, t2 - timedelta(minutes=5))
+    _job(queue, JobKind.PULL, "charts", t2, error="401 rejected", error_kind="auth")
+    queue.complete(in_flight, t2 + timedelta(minutes=10))
+    # a passed test, days after the optional 403 was resolved
+    store.mark_credential_checked(CONN, t2 + timedelta(hours=2))
+    store.set_connection_status(CONN, "active")
+    activity = ConnectionStreamStore(engine, clock=lambda: NOW).activity
+
+    # the 403 resolved twelve days ago stays out of the recent list; the 401 is resolved at the test's time
+    assert [(e.error, e.resolved_at) for e in activity(CONN).errors] == [
+        ("401 rejected", t2 + timedelta(hours=2)),
+    ]
+    # seen while its resolution is recent, the 403 keeps the good job's time, not the test's
+    soon = ConnectionStreamStore(engine, clock=lambda: t1 + timedelta(days=6)).activity
+    assert {e.error: e.resolved_at for e in soon(CONN).errors}["403 optional"] == t1 + timedelta(hours=1)
+    early = {e.error: e.resolved_at for e in activity(CONN, recent_errors=10).errors}
+    assert early.get("403 optional") is None  # older than RESOLVED_ERRORS_FOR: not listed at all

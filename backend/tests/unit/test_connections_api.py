@@ -1220,10 +1220,15 @@ def test_a_credential_error_stays_open_while_the_connection_is_on_auth_error(cli
     )
     store = ProjectStore(engine)
     queue = JobQueue(engine)
+    # an in-flight pull of another stream started before the 401 (a held connection starts no job, P15.29)
+    started = NOW - timedelta(minutes=5)
+    in_flight = queue.enqueue(JobKind.PULL, "conn-ex", A, priority=Priority.PULL, now=started)
+    assert in_flight is not None
+    assert queue.claim(in_flight, started)
     _job(queue, JobKind.PULL, B, NOW, error="401 token rejected", error_kind="auth")
     store.set_connection_status("conn-ex", "auth_error")
-    # an in-flight pull of another stream finishes after the 401: the key is still rejected
-    _job(queue, JobKind.PULL, A, NOW + timedelta(minutes=30))
+    # it finishes after the 401: the key is still rejected
+    queue.complete(in_flight, NOW + timedelta(minutes=30))
     clock["now"] = NOW + timedelta(hours=1)
     detail = client.get("/api/connections/conn-ex").json()
     assert detail["connection"]["status"] == "auth_error"

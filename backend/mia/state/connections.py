@@ -793,7 +793,7 @@ class ConnectionStreamStore:
             oldest = min((r.finished_at for r in error_rows if r.finished_at is not None), default=None)
             done_rows = (
                 conn.execute(
-                    select(j.stream, j.kind, j.window_start, j.window_end, j.finished_at)
+                    select(j.stream, j.kind, j.window_start, j.window_end, j.started_at, j.finished_at)
                     .where(
                         j.source_id == connection_id,
                         status == JobStatus.DONE.value,
@@ -815,7 +815,14 @@ class ConnectionStreamStore:
         checked_at = datetime.fromisoformat(checked) if checked else None
         successes = _DoneIndex(
             [
-                _Done(r.stream, r.kind, r.window_start, r.window_end, from_text(r.finished_at))
+                _Done(
+                    r.stream,
+                    r.kind,
+                    r.window_start,
+                    r.window_end,
+                    from_text(r.finished_at),
+                    from_text(r.started_at) if r.started_at is not None else None,
+                )
                 for r in done_rows
             ]
         )
@@ -911,6 +918,7 @@ class _Done:
     window_start: str | None
     window_end: str | None
     finished_at: datetime
+    started_at: datetime | None = None
 
 
 class _DoneIndex:
@@ -928,6 +936,15 @@ class _DoneIndex:
         i = bisect_right(self.times, at)
         return self.all[i] if i < len(self.all) else None
 
+    def first_started_after(self, at: datetime, *, before: datetime) -> _Done | None:
+        """The first good job (any stream) that started after ``at`` and finished before ``before``."""
+        for d in islice(self.all, bisect_right(self.times, at), None):
+            if d.finished_at >= before:
+                return None
+            if d.started_at is not None and d.started_at > at:
+                return d
+        return None
+
     def stream_after(self, stream: str, at: datetime) -> Iterator[_Done]:
         same = self.by_stream.get(stream, [])
         return islice(same, bisect_right(self.stream_times.get(stream, []), at), None)
@@ -943,7 +960,9 @@ def _resolved_at(
     """When ``failure`` was resolved (P15.05), from job and connection state only (U-01); ``None`` = open.
 
     A credential error (``auth``/``permission``) is resolved by a later passed connection test, at its time
-    (only a test moves a connection off ``auth_error`` and records when). Without one it stays open while the
+    (only a test moves a connection off ``auth_error`` and records when), unless it was no longer open then
+    (P15.29): a good job of any stream that started after it (a held connection starts no job) and finished
+    before the test resolved it first, at that job's finish. Without one it stays open while the
     connection is still ``auth_error`` (``rejected``; P15.25: a repo sync or an in-flight pull finishing
     after the 401 proves nothing); a stray 401 that never stopped the connection, or one whose credential
     was replaced, is resolved by the first later good job of any stream. A pull error is resolved by the
@@ -955,7 +974,11 @@ def _resolved_at(
         return None
     if failure.error_kind in _CREDENTIAL_ERRORS:
         if checked_at is not None and checked_at > failed_at:
-            return checked_at
+            # P15.29: the test resolves it only if it was still open then: a good job that started after
+            # the failure (so the connection was not held, ``credential_hold``) and finished before the test
+            # resolved it first; an in-flight job started before the failure proves nothing (P15.25)
+            earlier = successes.first_started_after(failed_at, before=checked_at)
+            return earlier.finished_at if earlier is not None else checked_at
         if rejected:
             return None
         first = successes.first_after(failed_at)
