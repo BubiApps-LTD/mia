@@ -8,7 +8,8 @@
 - **Paths** are checked here, before a file is read: ``..`` segments, absolute paths, backslashes, symlinks
   (zip) and non-``.md`` files are refused one by one; more than ``MAX_FILES`` files, or a zip over
   ``MAX_ZIP_BYTES`` (packed or unpacked), is refused whole (``MemoryImportError``).
-  A zip member that cannot be read (encrypted, damaged, unsupported compression) is one refused file (P19.11).
+  A zip member that cannot be read (encrypted, damaged, unsupported compression) is one refused file (P19.11),
+  a damaged bzip2 or LZMA stream included (P19.15).
 - **Mapping:** the kind is the frontmatter ``kind``, else a hub's file name (``ads.md`` is the ``ads`` hub),
   else ``topic``; the slug is the hub's kind, or the file name in kebab-case ASCII (``CLAUDE.md`` becomes
   ``claude``: reported as renamed). Title and summary come from the frontmatter, else the first heading and
@@ -27,6 +28,7 @@ directly) both call ``import_files``; a person's import is never held, an agent'
 """
 
 import io
+import lzma
 import re
 import stat
 import unicodedata
@@ -172,7 +174,15 @@ def files_from_zip(data: bytes) -> tuple[list[ImportFile], list[ImportRow]]:
                 try:
                     with archive.open(info) as handle:
                         raw = handle.read(MAX_ZIP_BYTES + 1)
-                except (RuntimeError, NotImplementedError, zipfile.BadZipFile, zlib.error, EOFError):
+                except (
+                    RuntimeError,
+                    NotImplementedError,
+                    zipfile.BadZipFile,
+                    zlib.error,
+                    EOFError,
+                    OSError,  # a damaged bzip2 stream (P19.15)
+                    lzma.LZMAError,  # a damaged LZMA stream (P19.15)
+                ):
                     # P19.11: a member zipfile cannot read is that file's refusal, not a failed preview
                     unreadable = "the file cannot be read from the zip (damaged or an unsupported format)"
             if unreadable is not None:
