@@ -8,17 +8,19 @@ newest ``ERROR_SCAN`` of them) and only the good jobs that finished after the ol
 inside that window.
 """
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping, Sequence
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from sqlalchemy import Engine
+from sqlalchemy import Engine, event, insert
 
 from mia.scheduler import JobKind, JobQueue, Priority
+from mia.scheduler.model import to_text
 from mia.state import open_state
 from mia.state.connections import ERRORS_LOOKBACK, ConnectionStreamStore
 from mia.state.projects import ProjectStore
+from mia.state.schema import jobs
 
 NOW = datetime(2026, 12, 12, 9, 0, tzinfo=UTC)
 CONN = "conn-bound"
@@ -202,3 +204,82 @@ def test_a_passed_test_resolves_only_a_credential_error_still_open_at_that_time(
     assert {e.error: e.resolved_at for e in soon(CONN).errors}["403 optional"] == t1 + timedelta(hours=1)
     early = {e.error: e.resolved_at for e in activity(CONN, recent_errors=10).errors}
     assert early.get("403 optional") is None  # older than RESOLVED_ERRORS_FOR: not listed at all
+
+
+def _bulk(engine: Engine, rows: Sequence[Mapping[str, object]]) -> None:
+    base = {
+        "priority": int(Priority.BACKFILL),
+        "attempts": 1,
+        "window_start": None,
+        "window_end": None,
+        "error": None,
+        "error_kind": None,
+    }
+    with engine.begin() as conn:
+        conn.execute(insert(jobs), [{**base, **row} for row in rows])
+
+
+def _vm_steps(engine: Engine, connection_id: str) -> int:
+    """SQLite VM instructions (in thousands) one ``activity`` call executes: a deterministic cost measure."""
+    steps = [0]
+
+    def count() -> int:
+        steps[0] += 1
+        return 0
+
+    def arm(conn: object, cursor: object, *_: object) -> None:
+        conn.connection.dbapi_connection.set_progress_handler(count, 1000)  # type: ignore[attr-defined]
+
+    event.listen(engine, "before_cursor_execute", arm)
+    try:
+        ConnectionStreamStore(engine, clock=lambda: NOW).activity(connection_id)
+    finally:
+        event.remove(engine, "before_cursor_execute", arm)
+    return steps[0]
+
+
+def test_open_error_lookup_does_not_rescan_good_jobs_per_failure(engine: Engine) -> None:
+    """P15 review r1: finding the open failures costs one read of the good jobs, not one per failure. A
+    connection with many failed, never-covered gap fills next to a large history of good jobs on other
+    connections costs about the same whether it has 40 or 400 such failures."""
+    t0 = NOW - timedelta(days=20)
+    other = [
+        {
+            "kind": JobKind.PULL.value,
+            "source_id": f"other-{i % 7}",
+            "stream": "s",
+            "status": "done",
+            "not_before": to_text(t0),
+            "dedupe_key": f"other-{i}",
+            "created_at": to_text(t0),
+            "started_at": to_text(t0 + timedelta(seconds=i)),
+            "finished_at": to_text(t0 + timedelta(seconds=i)),
+        }
+        for i in range(20000)
+    ]
+    _bulk(engine, other)
+
+    def failures(conn_id: str, n: int) -> list[dict[str, object]]:
+        return [
+            {
+                "kind": JobKind.GAP_FILL.value,
+                "source_id": conn_id,
+                "stream": "hist",
+                "status": "failed",
+                "not_before": to_text(t0),
+                "dedupe_key": f"{conn_id}-{i}",
+                "created_at": to_text(t0),
+                "started_at": to_text(t0 + timedelta(minutes=i)),
+                "finished_at": to_text(t0 + timedelta(minutes=i)),
+                "window_start": (date(2026, 1, 1) + timedelta(days=i)).isoformat(),
+                "window_end": (date(2026, 1, 1) + timedelta(days=i)).isoformat(),
+                "error": f"400 day {i}",
+            }
+            for i in range(n)
+        ]
+
+    _bulk(engine, failures("few", 40) + failures("many", 400))
+
+    few, many = _vm_steps(engine, "few"), _vm_steps(engine, "many")
+
+    assert many < 2 * few, (few, many)
