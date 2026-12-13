@@ -94,6 +94,8 @@ from mia.state import data_dir as configured_data_dir
 from mia.state import open_state, state_path
 from mia.state.builtin import ensure_builtin_connections
 from mia.state.connections import credential_record_id, write_credential_record_id
+from mia.state.human_links import SWEEP_EVERY as HUMAN_LINK_SWEEP_EVERY
+from mia.state.human_links import sweep_expired
 from mia.state.records import SqliteRecordStore
 from mia.state.settings import dispatch_limits, public_url, read_deny
 from mia.state.setup import mark_master_key_generated
@@ -430,6 +432,17 @@ def create_app(
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(stop.wait(), RECONCILE_EVERY.total_seconds())
 
+    async def human_link_sweep_loop(engine: Engine, stop: asyncio.Event) -> None:
+        # P16.23 (S-01, U-08): on start and then every few minutes, the sealed vault record of an expired
+        # single-use link is deleted and an expired link row goes once its outcome is a day old.
+        while not stop.is_set():
+            try:
+                await anyio.to_thread.run_sync(sweep_expired, engine)
+            except Exception:
+                log.exception("sweeping the expired human links failed; it is tried again shortly")
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(stop.wait(), HUMAN_LINK_SWEEP_EVERY.total_seconds())
+
     def _app_attr(name: str) -> Any:
         return getattr(getattr(app_ref.get("app"), "state", None), name, None)
 
@@ -698,6 +711,7 @@ def create_app(
             if models_changed(app.state.state_engine):
                 rebuild_task = asyncio.create_task(model_rebuild(app.state.state_engine))
         reconcile_task = asyncio.create_task(reconcile_loop(stop))
+        sweep_task = asyncio.create_task(human_link_sweep_loop(app.state.state_engine, stop))
         try:
             # Host/Origin validation admits the configured public URL next to the loopback hosts.
             apply_public_url(mcp_server, public_url(app.state.state_engine))
@@ -712,7 +726,7 @@ def create_app(
                 # Jobs still running after the wait go back to the queue on the next start (T-02).
                 with contextlib.suppress(TimeoutError, asyncio.CancelledError):
                     await asyncio.wait_for(loop_task, SCHEDULER_STOP_WAIT)
-            for task in (backup_task, update_task, rebuild_task, publish_task, recheck_task):
+            for task in (backup_task, update_task, rebuild_task, publish_task, recheck_task, sweep_task):
                 if task is not None:
                     with contextlib.suppress(TimeoutError, asyncio.CancelledError):
                         await asyncio.wait_for(task, SCHEDULER_STOP_WAIT)

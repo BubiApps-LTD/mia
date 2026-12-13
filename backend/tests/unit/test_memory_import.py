@@ -33,7 +33,7 @@ from mia.app import create_app
 from mia.demo.generator import write_demo
 from mia.mcp.memory_write_tools import MemoryWriteToolService
 from mia.mcp.reader import Caller, ReadError
-from mia.memory.budget import MAX_ACTIVE_NOTES
+from mia.memory.budget import MAX_ACTIVE_NOTES, MAX_NOTE_BODY_BYTES
 from mia.memory.export import vault
 from mia.memory.importer import (
     MAX_FILES,
@@ -509,6 +509,90 @@ def test_a_rolled_back_cycle_note_frees_the_room_a_valid_cycle_needs(tmp_path: P
     assert len(store.list(EMPTY)) == MAX_ACTIVE_NOTES
 
 
+def test_a_cycle_import_refuses_an_active_note_linking_an_archived_one(tmp_path: Path) -> None:
+    # P19.13: active A and archived Z link each other. The cycle pass let A's link to Z through as "coming"
+    # and its final check only asked that Z exist, so both landed although a write refuses an active note's
+    # link to an archived one. Two archived notes may still link each other.
+    engine = _engine(tmp_path)
+    service = MemoryService(engine)
+    files = [
+        ImportFile("a.md", _topic("Alpha", "Alpha points at the zeta note", "# Alpha\n\nSee [[z]].\n")),
+        ImportFile(
+            "archive/y.md", _topic("Ypsilon", "Ypsilon points at the zeta note", "# Ypsilon\n\nSee [[z]].\n")
+        ),
+        ImportFile(
+            "archive/z.md", _topic("Zeta", "Zeta points at alpha and ypsilon", "# Zeta\n\n[[a]] [[y]].\n")
+        ),
+    ]
+    for dry_run in (True, False):
+        report = import_files(service, EMPTY, files, IMPORT, now=NOW, dry_run=dry_run)
+        assert [(r.path, r.outcome, r.rule) for r in report.rows] == [
+            ("a.md", "refuse", "memory_link"),
+            ("archive/y.md", "refuse", "memory_link"),
+            ("archive/z.md", "refuse", "memory_link"),
+        ], report
+        assert "[[z]] is archived" in (report.rows[0].message or ""), report
+    assert MemoryStore(engine).list(EMPTY, include_archived=True) == []
+
+    archived = [f for f in files if f.path.startswith("archive/")]
+    archived[1] = ImportFile(
+        "archive/z.md", _topic("Zeta", "Zeta points back at ypsilon", "# Zeta\n\nSee [[y]].\n")
+    )
+    report = import_files(service, EMPTY, archived, IMPORT, now=NOW, dry_run=False)
+    assert [(r.path, r.outcome) for r in report.rows] == [
+        ("archive/y.md", "create"),
+        ("archive/z.md", "create"),
+    ]
+    store = MemoryStore(engine)
+    assert [(n.slug, n.status, n.links) for n in store.list(EMPTY, include_archived=True)] == [
+        ("y", "archived", ("z",)),
+        ("z", "archived", ("y",)),
+    ]
+
+
+def test_a_permanent_size_refusal_does_not_discard_a_valid_cycle(tmp_path: Path) -> None:
+    # P19.14: with room for two notes, A and B link each other, C and D link each other and B's body is
+    # 4,001 B. The cycle pass wrote A and C, B broke the body limit and D the note limit; both refusals
+    # counted as retriable, so the fallback refused all four although C and D fit together.
+    engine = _engine(tmp_path)
+    service = MemoryService(engine)
+    for i in range(MAX_ACTIVE_NOTES - 2):
+        filler = NoteContent(
+            kind="topic",
+            title=f"Filler{i}",
+            summary=f"Holder{i} keeps the slot{i} taken",
+            body=f"# F\n\nSlot{i}.\n",
+        )
+        service.create(EMPTY, f"filler-{i}", filler, OWNER, now=NOW)
+    head = "# Beta\n\nSee [[a]].\n"
+    line = "x" * 99 + "\n"
+    rest = MAX_NOTE_BODY_BYTES + 1 - len(head)
+    big = head + line * (rest // len(line)) + "y" * (rest % len(line))
+    assert len(big.encode("utf-8")) == MAX_NOTE_BODY_BYTES + 1
+    files = [
+        ImportFile("a.md", _topic("Alpha", "Alpha points at beta", "# Alpha\n\nSee [[b]].\n")),
+        ImportFile("b.md", _topic("Beta", "Beta points back at alpha", big)),
+        ImportFile(
+            "c.md", _topic("Gamma", "How the onboarding screens explain trials", "# Gamma\n\nSee [[d]].\n")
+        ),
+        ImportFile(
+            "d.md", _topic("Delta", "Which store countries get localized copy", "# Delta\n\nSee [[c]].\n")
+        ),
+    ]
+    for dry_run in (True, False):
+        report = import_files(service, EMPTY, files, IMPORT, now=NOW, dry_run=dry_run)
+        assert [(r.path, r.outcome, r.rule) for r in report.rows] == [
+            ("a.md", "refuse", "memory_link"),
+            ("b.md", "refuse", "memory_budget"),
+            ("c.md", "create", None),
+            ("d.md", "create", None),
+        ], report
+    store = MemoryStore(engine)
+    assert store.get(EMPTY, "c").links == ("d",)
+    assert store.get(EMPTY, "d").links == ("c",)
+    assert len(store.list(EMPTY)) == MAX_ACTIVE_NOTES
+
+
 def test_a_malformed_frontmatter_date_refuses_only_its_file(tmp_path: Path) -> None:
     # P19-R0-5: a quoted verified_at 'unknown' raised ValueError outside the per-file refusal, aborting all
     engine = _engine(tmp_path)
@@ -529,6 +613,36 @@ def test_a_malformed_frontmatter_date_refuses_only_its_file(tmp_path: Path) -> N
         odd = f'---\nkind: topic\n{key}: "2026-02-30"\n---\n# Odd\n\nA note with an impossible date.\n'
         report = import_files(service, OTHER, [ImportFile("odd.md", odd)], IMPORT, now=NOW, dry_run=True)
         assert (report.rows[0].outcome, report.rows[0].rule) == ("refuse", "memory_import"), key
+
+
+def test_an_invalid_unquoted_frontmatter_date_refuses_only_its_file(tmp_path: Path) -> None:
+    # P19.12: an unquoted `verified_at: 2026-02-30` made PyYAML raise ValueError while building the date,
+    # outside the per-file refusal, so the preview returned no report and Apply imported neither file
+    engine = _engine(tmp_path)
+    service = MemoryService(engine)
+    bad = "---\nkind: topic\nverified_at: 2026-02-30\n---\n# Pricing\n\nThe annual plan leads the paywall.\n"
+    files = [
+        ImportFile("pricing.md", bad),
+        ImportFile("store-listing.md", _topic("Store listing", "How the store listing leads", GOOD)),
+    ]
+    for dry_run in (True, False):
+        report = import_files(service, EMPTY, files, IMPORT, now=NOW, dry_run=dry_run)
+        rows = {r.path: r for r in report.rows}
+        assert (rows["pricing.md"].outcome, rows["pricing.md"].rule) == ("refuse", "memory_import")
+        assert "verified_at" in (rows["pricing.md"].message or "")
+        assert "2026-02-30" in (rows["pricing.md"].message or "")
+        assert rows["store-listing.md"].outcome == "create"
+    assert [n.slug for n in MemoryStore(engine).list(EMPTY)] == ["store-listing"]
+    impossible = (("review_by", "2026-13-01"), ("as_of", "2025-02-29"), ("verified_at", "2026-04-31 10:00"))
+    for key, value in impossible:
+        odd = f"---\nkind: topic\n{key}: {value}\n---\n# Odd\n\nA note with an impossible date.\n"
+        report = import_files(service, OTHER, [ImportFile("odd.md", odd)], IMPORT, now=NOW, dry_run=True)
+        assert (report.rows[0].outcome, report.rows[0].rule) == ("refuse", "memory_import"), key
+        assert key in (report.rows[0].message or ""), key
+    # a valid unquoted date and date-time still import as before
+    fine = "---\nkind: topic\nverified_at: 2024-02-29\nreview_by: 2026-03-01 09:30:00\n---\n# Fine\n\nNote.\n"
+    report = import_files(service, OTHER, [ImportFile("fine.md", fine)], IMPORT, now=NOW, dry_run=True)
+    assert report.rows[0].outcome == "create", report.rows[0]
 
 
 def test_an_agents_import_counts_against_its_hourly_write_limit(tmp_path: Path) -> None:
@@ -563,3 +677,85 @@ def test_an_agents_import_counts_against_its_hourly_write_limit(tmp_path: Path) 
         service, EMPTY, [ImportFile("store-listing.md", files[0]["content"])], IMPORT, now=NOW, dry_run=False
     )
     assert person.rows[0].outcome == "create"
+
+
+def test_a_topic_named_readme_survives_an_export_round_trip(tmp_path: Path) -> None:
+    # P19.09: the generated `README.md` is skipped, but the topic `readme` exports as `readme.md` and must
+    # come back; the check used to match the name case-insensitively and dropped the topic
+    engine = _engine(tmp_path)
+    service = MemoryService(engine)
+    body = "# Readme\n\nThe store readme leads with the daily puzzle.\n"
+    service.create(
+        PROJECT,
+        "readme",
+        NoteContent(kind="topic", title="Readme", summary="What the store readme of the app says", body=body),
+        OWNER,
+        now=NOW,
+    )
+    files = _exported(engine)
+    assert {"README.md", "readme.md"} <= {f.path for f in files}
+
+    done = import_files(service, EMPTY, files, IMPORT, now=NOW, dry_run=False)
+    outcomes = {r.path: r.outcome for r in done.rows}
+    assert outcomes["README.md"] == "skip"
+    assert outcomes["readme.md"] == "create", done
+    assert MemoryStore(engine).get(EMPTY, "readme").body == body
+
+
+# --- P19.11: an unreadable member is one refused file -------------------------------------------------------
+
+
+def _unreadable_zip() -> bytes:
+    """A zip with a readable note and three members zipfile cannot read: an encrypted one (no password),
+    one with a compression method zipfile does not support, and one whose data fails its CRC."""
+    good = _topic("Store listing", "How the store listing leads", GOOD).encode("utf-8")
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_STORED) as archive:
+        archive.writestr(zipfile.ZipInfo("store-listing.md", date_time=(2026, 1, 1, 0, 0, 0)), good)
+        archive.writestr(
+            zipfile.ZipInfo("locked.md", date_time=(2026, 1, 1, 0, 0, 0)),
+            b"# Locked\n\nA note behind a password.\n",
+        )
+        archive.writestr(zipfile.ZipInfo("odd.md", date_time=(2026, 1, 1, 0, 0, 0)), b"# Odd\n\nbody\n")
+        archive.writestr(zipfile.ZipInfo("broken.md", date_time=(2026, 1, 1, 0, 0, 0)), b"# Broken\n\nAAAA\n")
+    data = bytearray(buffer.getvalue())
+    for info in zipfile.ZipFile(io.BytesIO(bytes(data))).infolist():
+        if (
+            info.filename == "locked.md"
+        ):  # the encrypted flag: opening it without a password raises RuntimeError
+            for offset in (info.header_offset + 6, data.rfind(b"locked.md") - 46 + 8):
+                data[offset] |= 0x1
+        if info.filename == "odd.md":  # compression method 99 (AES), unsupported by zipfile
+            for offset in (info.header_offset + 8, data.rfind(b"odd.md") - 46 + 10):
+                data[offset : offset + 2] = (99).to_bytes(2, "little")
+        if info.filename == "broken.md":  # flip a data byte: the CRC check fails on read
+            start = info.header_offset + 30 + len(b"broken.md")
+            data[start + 12] ^= 0xFF
+    return bytes(data)
+
+
+def test_unreadable_zip_members_are_refused_one_by_one() -> None:
+    files, refused = files_from_zip(_unreadable_zip())
+    assert [f.path for f in files] == ["store-listing.md"]
+    assert [(r.path, r.outcome, r.rule) for r in refused] == [
+        ("locked.md", "refuse", "memory_import"),
+        ("odd.md", "refuse", "memory_import"),
+        ("broken.md", "refuse", "memory_import"),
+    ]
+    assert all((r.message or "").startswith("memory_import: ") for r in refused)
+    assert "password" in (refused[0].message or "")
+
+
+def test_the_panel_previews_a_zip_with_an_encrypted_member(site: TestClient) -> None:
+    url = f"/api/projects/{PUZZLE}/memory/import"
+    dry = site.post(url, content=_unreadable_zip(), params={"dry_run": "true"}, headers=_csrf(site))
+    assert dry.status_code == 200, dry.text
+    report = dry.json()
+    assert (report["accepted"], report["refused"]) == (1, 3)
+    rows = {r["path"]: r["outcome"] for r in report["rows"]}
+    assert rows == {
+        "store-listing.md": "create",
+        "locked.md": "refuse",
+        "odd.md": "refuse",
+        "broken.md": "refuse",
+    }

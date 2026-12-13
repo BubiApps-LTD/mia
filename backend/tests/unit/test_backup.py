@@ -532,3 +532,119 @@ def test_a_restore_into_a_fresh_folder_keeps_the_erasure_a_pull_owed(
     monkeypatch.setattr(erasure, "reapply_suppression", reapply)
     restore_backup(tmp_path / "fresh", archive)
     assert seen == [{id_hash("alias-2")}]
+
+
+def test_a_backup_never_pairs_a_newer_list_with_an_older_erasure_debt(
+    folder: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # P17.37: a pull that links an id to an erased person owes its erasure first, then puts it on the list
+    # (``link_erased``). If the backup linked pending.json before suppression.json and that pull ran between
+    # the two links, the archive would hold the id on the list but not owed, and a restore would not follow
+    # the lake's links of its earlier rows. The backup links the list first (P17 review r1: without the
+    # erasure folder's lock), so a pull between the two links leaves it owed, at worst not yet listed.
+    from mia import backup
+    from mia.lake.suppression import (
+        ERASURE_DIR,
+        PENDING_FILE,
+        SUPPRESSION_FILE,
+        add_suppression,
+        id_hash,
+        link_erased,
+        owe_erasure,
+    )
+
+    add_suppression(folder, {id_hash("erased-1")})
+    owe_erasure(folder, {"alias-1"})  # an earlier pull's debt: pending.json exists before the backup
+    real = backup._link_or_copy
+    pull = threading.Thread(target=link_erased, args=(folder, {"alias-2"}))
+
+    def link(src: Path, dst: Path) -> None:
+        real(src, dst)
+        if src.name in (PENDING_FILE, SUPPRESSION_FILE) and not pull.is_alive() and pull.ident is None:
+            # the pull links its id while the backup is between the two hash files
+            pull.start()
+            pull.join(1.0)
+
+    monkeypatch.setattr(backup, "_link_or_copy", link)
+    archive = create_backup(folder, tmp_path / "full.tar").path
+    pull.join(5)
+    assert not pull.is_alive()
+
+    def hashes(name: str) -> set[str]:
+        with tarfile.open(archive) as tar:
+            member = tar.extractfile(f"{ERASURE_DIR}/{name}")
+            return set(json.load(member)["hashes"]) if member is not None else set()
+
+    listed, owed = hashes(SUPPRESSION_FILE), hashes(PENDING_FILE)
+    assert id_hash("erased-1") in listed
+    # whatever the list gained from the pull, the archive owes its erasure too
+    assert listed - {id_hash("erased-1")} <= owed
+
+
+def test_a_backup_waiting_for_the_barrier_never_holds_the_erasure_folder_lock(
+    folder: Path, tmp_path: Path
+) -> None:
+    # P17 review r1 (R4-1): a restore holds the writer barrier and then merges pending.json and the list
+    # under the erasure folder's lock. A backup that took that lock first and then waited for the barrier
+    # deadlocked with it until the backup's timeout. A backup holds no erasure lock while it waits.
+    from mia.lake.suppression import add_pending, add_suppression, id_hash
+
+    add_suppression(folder, {id_hash("erased-1")})
+    in_barrier, merged = threading.Event(), threading.Event()
+    took: list[float] = []
+
+    def restore_like() -> None:
+        with exclusive(folder, timeout=5):
+            in_barrier.set()
+            time.sleep(0.5)  # the backup is waiting for the barrier now
+            started = time.monotonic()
+            add_pending(folder, {id_hash("alias-1")})
+            took.append(time.monotonic() - started)
+            merged.set()
+
+    holder = threading.Thread(target=restore_like, daemon=True)
+    holder.start()
+    assert in_barrier.wait(5)
+    result = create_backup(folder, tmp_path / "full.tar", timeout=4)
+    holder.join(10)
+    assert merged.is_set()
+    assert took
+    assert took[0] < 2.0, took
+    assert result.path.is_file()
+
+
+def test_a_pending_merge_never_waits_for_a_backup_waiting_for_the_barrier(
+    folder: Path, tmp_path: Path
+) -> None:
+    # P17 review r1 (R4-2): a pull on the event loop that links an alias of an erased person merges
+    # pending.json (owe_erasure). A backup waiting for a long generation commit must not hold the erasure
+    # folder's lock meanwhile, or the merge, and with it the service's event loop, waits for that commit.
+    from mia.lake.suppression import add_suppression, id_hash, load_pending, owe_erasure
+
+    add_suppression(folder, {id_hash("erased-1")})
+    committing, done = threading.Event(), threading.Event()
+
+    def long_commit() -> None:
+        with publishing(folder):
+            committing.set()
+            done.wait(10)
+
+    commit = threading.Thread(target=long_commit, daemon=True)
+    commit.start()
+    assert committing.wait(5)
+    outcome: list[object] = []
+    backup = threading.Thread(
+        target=lambda: outcome.append(create_backup(folder, tmp_path / "full.tar", timeout=10)), daemon=True
+    )
+    backup.start()
+    time.sleep(0.5)  # the backup is waiting for the barrier
+    started = time.monotonic()
+    owe_erasure(folder, {"alias-1"})
+    waited = time.monotonic() - started
+    done.set()
+    backup.join(20)
+    commit.join(5)
+    assert waited < 1.0, waited
+    assert id_hash("alias-1") in load_pending(folder)
+    assert outcome
+    assert not isinstance(outcome[0], BaseException)

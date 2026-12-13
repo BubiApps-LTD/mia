@@ -311,6 +311,15 @@ def test_runlog_stamp_check_exempts_only_a_named_corrected_row():
 RUNLOG_ORDER_RATCHET = 1796884211
 # Rows stamped before the row above them stay (append-only) only by name and with a correction row
 # P17.01-P17.14 (P17.19 review): a placeholder 2026-12-09T23:59Z stamp under the FAZ P16 row of 2026-12-10T12:00Z
+# P15.25, P15.26 (P15 review r1): stamped at their work end, committed (15:52:56Z, 15:53:31Z) after the P15.24 row of 15:52Z
+# P16.24 (chain integration): stamped at its work end in a parallel slot, cherry-picked under the P16.23 row of 17:24Z
+# P17.36 (chain integration): stamped at its work end in a parallel slot, cherry-picked under the P17.35 row of 18:36Z
+# P17.38 (chain integration): stamped at its work end in a parallel slot, cherry-picked under the P17.37 row of 19:49Z
+# P17.39 (chain integration): stamped at its work end in a parallel slot, cherry-picked under the P17.38 row of 20:21Z
+# P17.41 (chain integration): stamped at its work end in a parallel slot, cherry-picked under the P17.40 row of 21:24Z
+# P18.18 (chain integration): stamped at its work end in a parallel slot, cherry-picked under the P18.17 row of 00:13Z
+# P19.11 (chain integration): stamped at its work end in a parallel slot, cherry-picked under the P19.10 row of 00:29Z
+# P19.14 (chain integration): stamped at its work end in a parallel slot, cherry-picked under the P19.13 row of 00:37Z
 OUT_OF_ORDER_RUNLOG_ROWS = {('P16.04', '2026-12-09T07:10Z'), ('P17.01', '2026-12-09T23:59Z'),
                             ('P17.02', '2026-12-09T23:59Z'), ('P17.03', '2026-12-09T23:59Z'),
                             ('P17.04', '2026-12-09T23:59Z'), ('P17.05', '2026-12-09T23:59Z'),
@@ -318,7 +327,12 @@ OUT_OF_ORDER_RUNLOG_ROWS = {('P16.04', '2026-12-09T07:10Z'), ('P17.01', '2026-12
                             ('P17.08', '2026-12-09T23:59Z'), ('P17.09', '2026-12-09T23:59Z'),
                             ('P17.10', '2026-12-09T23:59Z'), ('P17.11', '2026-12-09T23:59Z'),
                             ('P17.12', '2026-12-09T23:59Z'), ('P17.13', '2026-12-09T23:59Z'),
-                            ('P17.14', '2026-12-09T23:59Z')}
+                            ('P17.14', '2026-12-09T23:59Z'),
+                            ('P15.25', '2026-12-12T15:12Z'), ('P15.26', '2026-12-12T15:14Z'),
+                            ('P16.24', '2026-12-12T17:17Z'), ('P17.36', '2026-12-12T18:30Z'),
+                            ('P17.38', '2026-12-12T19:47Z'), ('P17.39', '2026-12-12T20:14Z'),
+                            ('P17.41', '2026-12-12T20:45Z'), ('P18.18', '2026-12-13T00:11Z'),
+                            ('P19.11', '2026-12-13T00:24Z'), ('P19.14', '2026-12-13T00:36Z')}
 
 
 def runlog_rows_stamped_before_previous(blame_porcelain, since=RUNLOG_ORDER_RATCHET,
@@ -404,7 +418,9 @@ RUNLOG_APPEND_RATCHET = 1797034452
 # Rows rewritten in place stay only by name and only while a correction row for them exists
 # P18.14: b4a099c7 shortened the row f4b0f52a added instead of appending a correction row
 # P19.05: fc6be528 shortened the row c31d2b0e added to the line budget (P19 review r1)
-REWRITTEN_RUNLOG_ROWS = {('P18.14', '2026-12-12T00:49Z'), ('P19.05', '2026-12-12T05:10Z')}
+# P17.41: 68633ba8 reworded the row 2d23d360 added (its `PASS|FAIL` text split it into 10 cells)
+REWRITTEN_RUNLOG_ROWS = {('P18.14', '2026-12-12T00:49Z'), ('P19.05', '2026-12-12T05:10Z'),
+                         ('P17.41', '2026-12-12T20:45Z')}
 
 
 def runlog_rows_rewritten(log_patch, since=RUNLOG_APPEND_RATCHET, rewritten=REWRITTEN_RUNLOG_ROWS):

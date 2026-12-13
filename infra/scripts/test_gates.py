@@ -447,7 +447,8 @@ def test_smoke(root):
 VERIFY = os.path.join(REPO, 'infra', 'scripts', 'verify.sh')
 # A stand-in for the gate entry point, uv and pnpm: it logs the start and end of every call with a timestamp,
 # sleeps (longer for FAKE_SLOW) so steps overlap when they run side by side, fails the calls matching FAKE_FAIL
-# and kills the lane shell that runs the calls matching FAKE_KILL.
+# and kills the lane shell that runs the calls matching FAKE_KILL. A call matching FAKE_EMPTY_RES leaves its step's
+# result file empty, as a lane killed after it opened that file and before it wrote the line does, then kills the lane.
 FAKE_STEP = """#!/usr/bin/env bash
 label="$(basename "$0") $*"
 echo "start|$label|$(date +%s.%N)" >> "$FAKE_LOG"
@@ -455,6 +456,9 @@ if [[ $label =~ $FAKE_SLOW ]]; then sleep 1.2; else sleep 0.2; fi
 echo "end|$label|$(date +%s.%N)" >> "$FAKE_LOG"
 echo "output of $label"
 if [[ -n ${FAKE_KILL:-} && $label =~ $FAKE_KILL ]]; then kill -9 "$PPID"; fi
+if [[ -n ${FAKE_EMPTY_RES:-} && $label =~ $FAKE_EMPTY_RES ]]; then
+  out=$(readlink "/proc/$$/fd/1"); : >"${out%.log}.res"; kill -9 "$PPID"
+fi
 if [[ $label =~ $FAKE_FAIL ]]; then echo "boom $label"; exit 1; fi
 """
 # The K1 steps a change to backend/mia/mcp/ and panel/package.json queues, in verify.sh's step order.
@@ -583,6 +587,17 @@ def test_verify_task_dead_lane(root):
     ], summary
 
 
+def test_verify_task_empty_result(root):
+    # P17.41 (P17 review r3): a lane killed after it opened a step's result file and before it wrote the line
+    # leaves an empty file; that step must be reported as not finished and fail the run, not read as no failure.
+    _k1_repo(root)
+    code, out, summary, _spans = _k1(root, 1, FAKE_EMPTY_RES='^gate mcp:conformance')
+    assert code == 1, out
+    assert [ln.rsplit(' (', 1)[0] if not ln.endswith('(did not finish)') else ln for ln in summary] == [
+        'FAIL mcp:conformance (did not finish)' if n == 'mcp:conformance' else f'PASS {n}' for n in K1_ORDER
+    ], summary
+    assert '' not in out.splitlines()[-len(K1_ORDER):], out
+
 
 # The K2 steps of a repo with backend/ and panel/ (no Dockerfile), in verify.sh's step order; perf runs last.
 K2_ORDER = ['docs:check', 'blueprint:check', 'invariants:check', 'gates:test', 'catalog:check', 'instructions:lint',
@@ -643,7 +658,7 @@ def main():
     for test in (test_lang, test_lang_panel_ui, test_spdx, test_metrics_guard, test_blueprint, test_links,
                  test_commands, test_triggers,
                  test_container, test_image_size, test_smoke, test_verify_task_lanes, test_verify_task_bash32,
-                 test_verify_task_dead_lane, test_verify_batch_lanes):
+                 test_verify_task_dead_lane, test_verify_task_empty_result, test_verify_batch_lanes):
         with tempfile.TemporaryDirectory() as root:
             test(root)
     print('gate tests passed')

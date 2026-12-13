@@ -11,6 +11,8 @@ scrubbed by whole ids, files a compaction replaced go too, and the command line 
 import io
 import json
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -157,6 +159,30 @@ def test_saved_proposal_evidence_and_rationale_are_scrubbed_as_valid_json(tmp_pa
         assert rationale == f"why: device {SCRUBBED} and dev-bob"
         assert json.loads(evidence)[0]["rows"] == [[f"device {SCRUBBED} and dev-bob"]]
         assert scrub_surfaces(tmp_path, engine, {"dev-alice-phone"}, ()) == 0
+    finally:
+        engine.dispose()
+
+
+def test_a_hash_only_erasure_keeps_unrelated_mcp_audit_arguments_valid_json(tmp_path: Path) -> None:
+    """P17 review r1 (R4-3): after a restart an owed id ``alice"`` is known only by its hash. The whole-id
+    scan of the raw audit text matched it across the closing quote of an unrelated value ``"alice"`` and
+    left invalid JSON. The audit arguments are scrubbed inside the parsed JSON, as the proposals are."""
+    from sqlalchemy import select
+
+    from mia.lake.erasure import scrub_surfaces
+    from mia.mcp.audit import AuditLog
+    from mia.state import open_state, state_path
+    from mia.state.schema import mcp_calls
+
+    engine = open_state(state_path(tmp_path))
+    try:
+        audit = AuditLog(engine)
+        audit.record(tool="project_overview", arguments={"project": "alice"}, token_id=None, duration_ms=1)
+        audit.record(tool="person_lookup", arguments={"user": 'alice"'}, token_id=None, duration_ms=1)
+        scrub_surfaces(tmp_path, engine, (), (), whole={id_hash('alice"')})
+        with engine.connect() as conn:
+            rows = [r[0] for r in conn.execute(select(mcp_calls.c.arguments).order_by(mcp_calls.c.call_id))]
+        assert [json.loads(r) for r in rows] == [{"project": "alice"}, {"user": SCRUBBED}]
     finally:
         engine.dispose()
 
@@ -322,6 +348,22 @@ def _raw_pull(folder: Path, clock: Clock, source: str, stream: str, account: str
 
 def _lake_text(folder: Path) -> str:
     return json.dumps(_values(folder / "lake"), default=str)
+
+
+def test_an_escaped_suppressed_id_in_a_json_payload_is_dropped_and_the_pull_commits(tmp_path: Path) -> None:
+    """P17.39 (P17 review r3): JSON may spell a plain id with ``\\uXXXX`` escapes. The staged-id check
+    parses the payload and sees the suppressed id, so the drop must see it too, or every retry of the pull
+    raises ``SuppressedMeanwhileError`` and it never commits."""
+    escaped = '{"user_id": "ali\\u0063e"}'  # "alice" as JSON text without the plain word in it
+    assert json.loads(escaped) == {"user_id": "alice"}
+    batch = _rows((None, [], None, escaped), (None, [], None, '{"user_id": "bob"}'))
+    assert matching_rows(batch, {"alice"}) == {0}
+
+    lake = tmp_path / "lake"
+    add_suppression(tmp_path, {id_hash("alice")})
+    _write(lake, Clock(datetime(2026, 2, 1, tzinfo=UTC)), batch)
+    assert [r["payload"] for r in _values(lake)] == ['{"user_id": "bob"}']
+    assert LakeIndex.read(lake).pulls[-1].rows == 1
 
 
 def test_a_purge_keeps_other_peoples_rows_that_share_a_non_personal_value(tmp_path: Path) -> None:
@@ -1095,6 +1137,186 @@ def test_an_owed_erasure_interrupted_after_the_lake_step_finishes_after_a_restar
     surfaces = store.surfaces()
     for place in ("lake", "core", "evidence"):
         assert not [line for line in surfaces[place] if "alias-b" in line], place
+
+
+def test_a_restore_erases_the_rows_of_an_owed_id_the_restored_list_lacks(tmp_path: Path) -> None:
+    # P17.34 (P17 review r3): the backup captured pending.json after a pull owed alias-b's erasure and before
+    # it put alias-b on the list (``owe_erasure`` runs first). Restored into a fresh folder, the list holds
+    # only u-1, whose rows are gone, and the plain alias-b is in no process's memory. The re-erasure must
+    # still find alias-b by its owed hash in the lake and erase its older rows before it settles the debt.
+    from mia.connectors.revenuecat.export import TRANSACTIONS_SCHEMA
+    from mia.lake import suppression
+    from mia.lake.erasure import reapply_suppression
+    from mia.lake.suppression import add_pending, load_pending
+
+    make_store(tmp_path)
+    lake = tmp_path / "lake"
+    clock = Clock(datetime(2026, 2, 1, tzinfo=UTC))
+    _raw_write(lake, clock, "revenuecat", "transactions", TRANSACTIONS_SCHEMA,
+               {"store_transaction_id": "tx-b", "rc_original_app_user_id": "alias-b",
+                "rc_last_seen_app_user_id_alias": "alias-b"})  # fmt: skip
+    _raw_write(lake, clock, "revenuecat", "transactions", TRANSACTIONS_SCHEMA,
+               {"store_transaction_id": "tx-c", "rc_original_app_user_id": "u-3"})  # fmt: skip
+    # the restored erasure folder: the backup's list and the backup's owed hashes, nothing in memory
+    add_suppression(tmp_path, {id_hash("u-1")})
+    add_pending(tmp_path, {id_hash("alias-b")})
+    suppression._PENDING_IDS.clear()
+
+    report = reapply_suppression(tmp_path)
+
+    assert report is not None
+    assert report.rows == 1
+    assert _kept(lake, "store_transaction_id") == ["tx-c"]
+    assert load_pending(tmp_path) == frozenset()
+    assert id_hash("alias-b") in load_suppression(tmp_path)
+
+
+def test_a_restore_with_only_an_owed_erasure_still_runs_it(tmp_path: Path) -> None:
+    # P17.34: an owed hash with no list at all (a list file lost or not yet written) is still erased: the
+    # re-erasure runs for the owed ids alone instead of returning before it looks at them.
+    from mia.connectors.revenuecat.export import TRANSACTIONS_SCHEMA
+    from mia.lake import suppression
+    from mia.lake.erasure import reapply_suppression
+    from mia.lake.suppression import add_pending, load_pending
+
+    make_store(tmp_path)
+    lake = tmp_path / "lake"
+    clock = Clock(datetime(2026, 2, 1, tzinfo=UTC))
+    _raw_write(lake, clock, "revenuecat", "transactions", TRANSACTIONS_SCHEMA,
+               {"store_transaction_id": "tx-b", "rc_original_app_user_id": "alias-b"})  # fmt: skip
+    add_pending(tmp_path, {id_hash("alias-b")})
+    suppression._PENDING_IDS.clear()
+
+    assert reapply_suppression(tmp_path) is not None
+    assert _kept(lake, "store_transaction_id") == []
+    assert load_pending(tmp_path) == frozenset()
+
+
+@pytest.mark.parametrize(
+    "evidence",
+    [
+        "see https://x.test/u/alias-b/spend",
+        "customer=user:alias-b dropped",
+        "the owner (user:alias-b, alias b)",
+    ],
+)
+def test_a_restarted_owed_erasure_scrubs_an_id_the_word_hash_misses(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, evidence: str
+) -> None:
+    # P17.35: as above, the service is killed after the owed erasure's lake step, so after the restart the
+    # plain id is gone and only its hash is owed. The evidence holds the id inside a longer word
+    # (".../alias-b/...", "user:alias-b"), where the per-word hash scrub never sees it whole. The restarted
+    # job must still scrub every place the id would have been scrubbed by its plain text before it settles.
+    from mia.connectors.revenuecat.export import TRANSACTIONS_SCHEMA
+    from mia.lake import erasure, suppression
+    from mia.lake.erasure import erase_pending_in_service
+    from mia.lake.suppression import load_pending
+    from mia.state import open_state, state_path
+
+    store = make_store(tmp_path)
+    lake = tmp_path / "lake"
+    clock = Clock(datetime(2026, 2, 1, tzinfo=UTC))
+
+    def write(*rows: dict[str, Any]) -> None:
+        meta = PullMeta(source="revenuecat", stream="transactions", account_id="proj-erasure")
+        LakeWriter(lake, clock=clock).write_pull(
+            meta, TRANSACTIONS_SCHEMA, [_raw_batch(TRANSACTIONS_SCHEMA, *rows)]
+        )
+
+    add_suppression(tmp_path, {id_hash("u-1")})
+    write({"store_transaction_id": "tx-b", "rc_original_app_user_id": "alias-b",
+           "rc_last_seen_app_user_id_alias": "alias-b"})  # fmt: skip
+    store._build()
+    store.remember("evidence", evidence)
+    store.remember("logs", evidence)
+    write(_TX_LINK)
+    assert load_pending(tmp_path) == {id_hash("alias-b")}
+
+    def killed(*_args: Any) -> None:
+        raise _Killed
+
+    engine = open_state(state_path(tmp_path))
+    try:
+        monkeypatch.setattr(erasure, "_republish", killed)
+        with pytest.raises(_Killed):
+            erase_pending_in_service(tmp_path, engine, lock=None, forget=lambda: None)
+        monkeypatch.undo()
+        suppression._PENDING_IDS.clear()  # the restarted service
+        erase_pending_in_service(tmp_path, engine, lock=None, forget=lambda: None)
+    finally:
+        engine.dispose()
+    assert load_pending(tmp_path) == frozenset()
+    surfaces = store.surfaces()
+    for place in ("lake", "core", "evidence", "logs"):
+        assert not [line for line in surfaces[place] if "alias-b" in line], place
+    if "alias b" in evidence:  # another word, not the id: kept
+        assert any("alias b" in line for line in surfaces["logs"])
+
+
+def test_a_hash_scrub_of_whole_ids_matches_the_plain_scrub() -> None:
+    # P17.35: the scrub of an id known only by its hash replaces it exactly where the plain id would be
+    # replaced (not inside a longer id), whatever the separators around or inside it
+    texts = (
+        "alias-b's spend",
+        "x=user:alias-b;",
+        "(alias-b)",
+        "alias-bb alias-b2 xalias-b",
+        "Jane Doe paid",
+        "\u00e7 /alias-b.",
+        "alias-b",
+        "",
+    )
+    for text in texts:
+        for value in ("alias-b", "Jane Doe"):
+            assert scrub_text(text, (), whole={id_hash(value)}) == scrub_text(text, {value}), (text, value)
+
+
+def test_an_owed_id_a_pull_commits_before_the_erasure_lock_is_recovered_and_erased(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # P17.36 (P17 review r3): after a restart alias-b is owed (pending) but not on the list yet (the service
+    # was killed between ``owe_erasure`` and ``extend_suppression``) and the lake holds no row of it. A
+    # scheduled pull commits alias-b's first standalone row after the restart recovery looked for it in the
+    # lake and before the erasure lock was taken. The recovery runs under the lock, so it finds that row
+    # and the owed erasure removes it; every later pull drops alias-b.
+    from mia.connectors.revenuecat.export import TRANSACTIONS_SCHEMA
+    from mia.lake import erasure, suppression
+    from mia.lake.erasure import erase_pending_in_service
+    from mia.lake.suppression import add_pending, load_pending
+    from mia.state import open_state, state_path
+
+    make_store(tmp_path)
+    lake = tmp_path / "lake"
+    clock = Clock(datetime(2026, 2, 1, tzinfo=UTC))
+    add_suppression(tmp_path, {id_hash("u-1")})
+    add_pending(tmp_path, {id_hash("alias-b")})
+    suppression._PENDING_IDS.clear()  # the restarted service knows alias-b by its hash only
+    real_lock = suppression.erasure_lock
+    pulled: list[bool] = []
+
+    @contextmanager
+    def lock_after_a_pull(data_dir: Path) -> Iterator[None]:
+        if not pulled:  # the scheduled pull lands just before the erasure takes its lock
+            pulled.append(True)
+            meta = PullMeta(source="revenuecat", stream="transactions", account_id="proj-erasure")
+            LakeWriter(lake, clock=clock).write_pull(
+                meta, TRANSACTIONS_SCHEMA, [_raw_batch(TRANSACTIONS_SCHEMA, {
+                    "store_transaction_id": "tx-b", "rc_original_app_user_id": "alias-b",
+                    "rc_last_seen_app_user_id_alias": "alias-b"})],
+            )  # fmt: skip
+        with real_lock(data_dir):
+            yield
+
+    monkeypatch.setattr(erasure, "erasure_lock", lock_after_a_pull)
+    engine = open_state(state_path(tmp_path))
+    try:
+        assert erase_pending_in_service(tmp_path, engine, lock=None, forget=lambda: None) is not None
+    finally:
+        engine.dispose()
+    assert pulled
+    assert "tx-b" not in _kept(lake, "store_transaction_id")
+    assert id_hash("alias-b") in load_suppression(tmp_path)
+    assert load_pending(tmp_path) == frozenset()
 
 
 def test_a_sweep_never_removes_the_files_of_a_running_pull(tmp_path: Path) -> None:

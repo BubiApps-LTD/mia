@@ -48,6 +48,7 @@ import {
 import { MemorySettingsCard } from "@/projects/memory/memory-settings";
 import { MemoryTab } from "@/projects/memory/memory-tab";
 import { ReposEditor } from "@/projects/repos-editor";
+import type { CitedRepoFile } from "@/projects/repo-source";
 import { useProjectUpdate } from "@/projects/shared";
 import { PROJECT_TABS } from "@/shell/nav";
 import { SourceCatalog } from "@/sources/source-catalog";
@@ -260,8 +261,8 @@ export function ProjectAppsTab() {
   return <AppsEditor detail={useProjectDetail()} />;
 }
 
-export function ProjectReposTab() {
-  return <ReposEditor projectId={useProjectDetail().project.project_id} />;
+export function ProjectReposTab({ cited }: { cited?: CitedRepoFile | undefined } = {}) {
+  return <ReposEditor projectId={useProjectDetail().project.project_id} cited={cited} />;
 }
 
 export function ProjectSkanTab() {

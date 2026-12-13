@@ -5,6 +5,10 @@ file of slow tests no longer holds the whole run. A file whose tests share a mod
 stays on one worker, so that fixture is built once and its tests see it in file order, as under
 ``--dist loadfile``."""
 
+import subprocess
+import sys
+from pathlib import Path
+
 from tests.conftest import xdist_group_of
 
 
@@ -29,3 +33,26 @@ def test_the_shared_autouse_restore_fixtures_do_not_group_every_file() -> None:
     # tests/conftest.py's module-scoped autouse fixtures only restore global state; every file has them.
     scopes = {"restore_redactor_per_module": "module", "restore_uvicorn_loggers_per_module": "module"}
     assert xdist_group_of("tests.unit.test_x", scopes) is None
+
+
+def test_loadgroup_keeps_a_marked_group_on_one_worker(tmp_path: Path) -> None:
+    """P17 review r1: pytest-xdist 3.8 under pytest 9.2 ignored every ``xdist_group`` (it renamed node ids
+    pytest no longer reads), so K2 split files that share state over workers. The group must hold."""
+    (tmp_path / "test_pair.py").write_text(
+        "import os\n"
+        "import pytest\n\n"
+        'pytestmark = pytest.mark.xdist_group("pair")\n'
+        "SEEN = []\n\n"
+        "def test_first():\n"
+        '    SEEN.append(os.environ["PYTEST_XDIST_WORKER"])\n\n'
+        "def test_second():\n"
+        "    assert SEEN, 'ran on another worker than test_first'\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
+    run = subprocess.run(  # noqa: S603 - this interpreter, fixed arguments
+        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "no:randomly",
+         "-n", "2", "--dist", "loadgroup", str(tmp_path / "test_pair.py")],
+        cwd=tmp_path, capture_output=True, text=True, timeout=300, check=False,
+    )  # fmt: skip
+    assert run.returncode == 0, run.stdout + run.stderr

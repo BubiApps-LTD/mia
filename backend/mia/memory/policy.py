@@ -7,7 +7,8 @@ recommended ``confirmed_only`` until P19.04 records the owner's answer:
 
 - ``confirmed_only`` (recommended): an agent write takes effect at once as a new revision, unless it touches
   a note a person confirmed (``confirmed_revision`` set) or a ``decisions`` or ``conventions`` note; those
-  are held as proposals.
+  are held as proposals. Appending an entry to the runlog (``action == "log"``) is always direct, though an
+  owner's runlog entry confirms the runlog; editing, archiving or reverting a confirmed runlog is held.
 - ``every_write``: every agent write is held.
 - ``none``: no agent write is held.
 
@@ -59,5 +60,7 @@ def held(
         return True
     if review == "none":
         return False
+    if action == "log" and all(kind == "runlog" for kind in kinds):
+        return False  # appending to the runlog is direct even after an owner's entry confirmed it (P18.18)
     confirmed = note is not None and note.confirmed_revision is not None
     return confirmed or any(kind in HELD_KINDS for kind in kinds)

@@ -46,6 +46,7 @@ from sqlalchemy import ColumnElement, Engine, Table, and_, delete, func, insert,
 from sqlalchemy import Connection as SAConnection
 from sqlalchemy.exc import IntegrityError
 
+from mia.state.db import immediate
 from mia.state.records import credential_record_id, save_in
 from mia.state.schema import (
     apps,
@@ -289,6 +290,10 @@ def _label(value: str, what: str) -> str:
 class ProjectStore:
     def __init__(self, engine: Engine, *, clock: Callable[[], datetime] | None = None) -> None:
         self._engine = engine
+        # P17 review r1: a change reads (owner, conflicts) before it writes; a deferred transaction's write
+        # fails at once with SQLITE_BUSY_SNAPSHOT when another connection committed meanwhile (the
+        # service's loops), so every write transaction takes the write lock when it begins
+        self._writes = immediate(engine)
         self._clock = clock or (lambda: datetime.now(UTC))
 
     @property
@@ -348,7 +353,7 @@ class ProjectStore:
             values["reporting_currency_hint"] = _currency(reporting_currency_hint)
         for field in cleared:
             values[field] = None
-        with self._engine.begin() as conn:
+        with self._writes.begin() as conn:
             self._require_project(conn, project_id)
             if values:
                 conn.execute(update(projects).where(projects.c.project_id == project_id).values(values))
@@ -401,7 +406,7 @@ class ProjectStore:
             "connection_id": connection_id,
             "created_at": _iso(self._clock()),
         }
-        with self._engine.begin() as conn:
+        with self._writes.begin() as conn:
             if connection_id is None:
                 self._require_project(conn, project_id)
             else:
@@ -442,7 +447,7 @@ class ProjectStore:
         App Store ID (iOS) or package name (Android), and an iOS app keeps an App Store ID.
         """
         a = apps.c
-        with self._engine.begin() as conn:
+        with self._writes.begin() as conn:
             row = conn.execute(select(apps).where(a.app_id == app_id, a.project_id == project_id)).first()
             if row is None:
                 raise ProjectNotFoundError(f"app {app_id} does not exist in project {project_id}")
@@ -495,7 +500,7 @@ class ProjectStore:
     def remove_app(self, project_id: str, app_id: str) -> None:
         """Remove the app; the ``store_app`` binding it created through a connection goes with it."""
         a = apps.c
-        with self._engine.begin() as conn:
+        with self._writes.begin() as conn:
             row = conn.execute(select(apps).where(a.app_id == app_id, a.project_id == project_id)).first()
             if row is None:
                 raise ProjectNotFoundError(f"app {app_id} does not exist in project {project_id}")
@@ -530,7 +535,7 @@ class ProjectStore:
         text = note.strip() if isinstance(note, str) and note.strip() else None
         _check(text is None or len(text) <= MEANING_MAX, f"the note is at most {MEANING_MAX} characters")
         sid = uuid.uuid4().hex
-        with self._engine.begin() as conn:
+        with self._writes.begin() as conn:
             self._require_project(conn, project_id)
             app = conn.execute(
                 select(apps.c.platform).where(apps.c.app_id == app_id, apps.c.project_id == project_id)
@@ -567,7 +572,7 @@ class ProjectStore:
 
     def remove_cv_schema(self, project_id: str, schema_id: str) -> None:
         c = cv_schemas.c
-        with self._engine.begin() as conn:
+        with self._writes.begin() as conn:
             result = conn.execute(
                 delete(cv_schemas).where(c.schema_id == schema_id, c.project_id == project_id)
             )
@@ -612,7 +617,7 @@ class ProjectStore:
         }
         _check_credential(connection_id, credential)
         try:
-            with self._engine.begin() as conn:
+            with self._writes.begin() as conn:
                 conn.execute(insert(connections).values(values))
                 if credential is not None:
                     save_in(conn, credential)
@@ -640,7 +645,7 @@ class ProjectStore:
         """
         value = _label(status, "the connection status")
         _check_credential(connection_id, credential)
-        with self._engine.begin() as conn:
+        with self._writes.begin() as conn:
             result = conn.execute(
                 update(connections).where(connections.c.connection_id == connection_id).values(status=value)
             )
@@ -653,7 +658,7 @@ class ProjectStore:
         """Record that the connection's credential passed a connection test at ``at`` (default: now, P15.05).
 
         The connection page reads it to mark an earlier ``auth``/``permission`` sync error resolved."""
-        with self._engine.begin() as conn:
+        with self._writes.begin() as conn:
             result = conn.execute(
                 update(connections)
                 .where(connections.c.connection_id == connection_id)
@@ -668,7 +673,7 @@ class ProjectStore:
             "status": _label(status, "the connection status"),
             "expires_at": _iso(expires_at) if expires_at is not None else None,
         }
-        with self._engine.begin() as conn:
+        with self._writes.begin() as conn:
             result = conn.execute(
                 update(connections).where(connections.c.connection_id == connection_id).values(values)
             )
@@ -706,7 +711,7 @@ class ProjectStore:
             "created_at": _iso(self._clock()),
         }
         r = project_repos.c
-        with self._engine.begin() as conn:
+        with self._writes.begin() as conn:
             self._check_repo_connection(conn, project_id, connection_id)
             if within is not None:
                 foreign = conn.execute(
@@ -756,7 +761,7 @@ class ProjectStore:
         if paths is not None:
             values["paths"] = json.dumps(normalize_repo_paths(paths))
         r = project_repos.c
-        with self._engine.begin() as conn:
+        with self._writes.begin() as conn:
             name = self._bound_repo(conn, project_id, repo)
             if values:
                 conn.execute(
@@ -766,7 +771,7 @@ class ProjectStore:
     def unbind_repo(self, project_id: str, repo: str) -> None:
         """Remove the repository from the project, with the connection's ``repo`` part it bound."""
         r, b = project_repos.c, project_bindings.c
-        with self._engine.begin() as conn:
+        with self._writes.begin() as conn:
             name = self._bound_repo(conn, project_id, repo)
             row = conn.execute(
                 select(r.connection_id).where(r.project_id == project_id, r.repo == name)
@@ -798,7 +803,7 @@ class ProjectStore:
         belongs to that project, and a second binding would turn the part into a conflict.
         """
         values = self._binding(project_id, connection_id, selector_type, selector_value, method)
-        with self._engine.begin() as conn:
+        with self._writes.begin() as conn:
             self._check_owner(conn, project_id, connection_id)
             if selector_type == "store_app":
                 self._refuse_foreign_app(conn, project_id, values["selector_value"])
@@ -815,7 +820,7 @@ class ProjectStore:
     ) -> None:
         """Bind a campaign to ``project_id``, replacing its binding to any other project (re-binding)."""
         values = self._binding(project_id, connection_id, "campaign", campaign_id, method)
-        with self._engine.begin() as conn:
+        with self._writes.begin() as conn:
             self._check_owner(conn, project_id, connection_id)
             conn.execute(
                 delete(project_bindings).where(self._campaign(connection_id, values["selector_value"]))
@@ -835,7 +840,7 @@ class ProjectStore:
         values = self._binding(project_id, connection_id, selector_type, selector_value, "manual")
         value = values["selector_value"]
         b, c = project_bindings.c, connections.c
-        with self._engine.begin() as conn:
+        with self._writes.begin() as conn:
             self._check_owner(conn, project_id, connection_id)
             if selector_type == "store_app":
                 self._refuse_foreign_app(conn, project_id, value)
@@ -851,7 +856,7 @@ class ProjectStore:
             conn.execute(insert(project_bindings).values(values))
 
     def unassign_campaign(self, connection_id: str, campaign_id: str) -> bool:
-        with self._engine.begin() as conn:
+        with self._writes.begin() as conn:
             result = conn.execute(delete(project_bindings).where(self._campaign(connection_id, campaign_id)))
         return result.rowcount > 0
 
@@ -862,7 +867,7 @@ class ProjectStore:
         unbinding the mirrored ``repo`` part in the Sources tab revokes the repository like ``unbind_repo``.
         """
         c, r = project_bindings.c, project_repos.c
-        with self._engine.begin() as conn:
+        with self._writes.begin() as conn:
             result = conn.execute(
                 delete(project_bindings).where(
                     c.project_id == project_id,
@@ -1117,7 +1122,7 @@ class ProjectStore:
 
     def _insert(self, table: Table, values: Mapping[str, object], message: str) -> None:
         try:
-            with self._engine.begin() as conn:
+            with self._writes.begin() as conn:
                 conn.execute(insert(table).values(values))
         except IntegrityError as exc:
             raise ProjectConflictError(message) from exc

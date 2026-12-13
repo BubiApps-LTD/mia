@@ -45,6 +45,7 @@ a system revision (action ``delete``) empties its body; when no month is left th
 
 import json
 import re
+import unicodedata
 from collections import defaultdict
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, replace
@@ -112,6 +113,12 @@ class MemoryEditError(MemoryStoreError):
     """An edit's ``old_text`` does not occur exactly once in the note's body."""
 
     code = "memory_edit"
+
+
+def _one_line(value: str) -> bool:
+    """True when ``value`` holds no control character (``\n``, ``\r``, ``\x85`` among them) and no Unicode
+    line or paragraph separator (P18.17)."""
+    return not any(unicodedata.category(ch) in ("Cc", "Zl", "Zp") for ch in value)
 
 
 def _lines_of(body: str, old_text: str) -> list[int]:
@@ -656,13 +663,20 @@ class MemoryService:
 
     def _log_op(self, project_id: str, text: str, refs: Sequence[str], meta: WriteMeta, now: datetime) -> _Op:
         text = text.strip()
-        if not text or "\n" in text or "\r" in text:
+        if not text or not _one_line(text):
             raise budget.MemoryBudgetError(
                 "a runlog entry is one line and not empty: what this conversation learned or changed, with"
                 " [[links]] to the notes that hold the detail",
                 limit=budget.MAX_RUNLOG_ENTRY_BYTES,
                 size=budget.size(text),
             )
+        for ref in refs:
+            if not ref or not _one_line(ref):
+                # P18.17: the [[link]] pattern skips line breaks, so a ref holding one would forge an entry
+                raise MemoryLinkError(
+                    "memory_link: a ref is one note slug, without line breaks or control characters; name"
+                    " the notes this entry points to"
+                )
         client = " ".join((meta.client_name or meta.author_kind).split())
         client = client.encode("utf-8")[:MAX_CLIENT_NAME_BYTES].decode("utf-8", errors="ignore")
         entry = f"- {now.date().isoformat()} {client}: {text}" + "".join(f" [[{ref}]]" for ref in refs)
@@ -847,11 +861,13 @@ class MemoryService:
         review_every_write: bool,
     ) -> list[tuple[int, ImportNote]]:
         """Land notes whose links wait on each other (P19 review r1): each may link the others, then every
-        landed note's links must name a note that now exists. When one does not, the whole pass is rolled
-        back. A refusal that does not depend on the other notes of the pass is final: a link to a note that
-        is neither in the project nor in the set, and a link to such a note or to a held one. Those notes are
-        refused and every other one, budget refusals included, goes back to the import loop, because the
-        notes rolled back may have taken the room it needed (P19 review r2). Only when no refusal is final
+        landed note's links must name a note that now exists, and an active note's links an active note (an
+        archived one is refused as in a write, P19.13). When one does not, the whole pass is rolled back. A
+        refusal that does not depend on the other notes of the pass is final: a link to a note that is
+        neither in the project nor in the set, and a link to such a note or to a held one. Those notes are
+        refused and every other one goes back to the import loop, because the notes rolled back may have
+        taken the room it needed (P19 review r2). A refusal that still stands when the note is tried alone
+        after the rollback (a body over its limit) is final too (P19.14). Only when no refusal is final
         are the dangling notes and the pass's refusals refused, as before. The set shrinks every time, so
         the loop ends. Returns the notes to try again."""
         coming = frozenset(item.slug for _number, item, _exc in retry)
@@ -879,11 +895,19 @@ class MemoryService:
                 continue
             savepoint.commit()
             landed[number] = done
-        present = {n.slug for n in MemoryStore.notes_in(conn, project_id)} | set(GENERATED_PAGES)
+        status = {n.slug: n.status for n in MemoryStore.notes_in(conn, project_id)}
         dangling: dict[int, str] = {}
         for number, done in landed.items():
             links = done.note.links if done.note is not None and done.proposal is None else ()
-            missing = [t for t in links if t not in present]
+            active = done.note is not None and done.note.status == "active"
+            # as in a write: an active note links only active notes, an archived one any note (P19.13)
+            missing = [
+                t
+                for t in links
+                if t not in GENERATED_PAGES
+                and t != done.slug
+                and (t not in status or (active and status[t] != "active"))
+            ]
             if missing:
                 dangling[number] = missing[0]
         if not dangling:
@@ -893,18 +917,40 @@ class MemoryService:
             return []
         cycle.rollback()
         by_number = {number: item for number, item, _exc in retry}
-        # a refusal whose cause the rollback may lift (a budget held by a rolled-back note) is not final
-        retriable = {
-            by_number[n].slug for n, done in refused.items() if not isinstance(done.error, MemoryLinkError)
-        }
+        # a refusal whose cause the rollback may lift (a budget held by a rolled-back note) is not final;
+        # one that still stands with the pass rolled back (a body over its limit) is final (P19.14)
         final = {n: done for n, done in refused.items() if isinstance(done.error, MemoryLinkError)}
+        for number, done in refused.items():
+            if number in final:
+                continue
+            probe = conn.begin_nested()
+            try:
+                self._import_note(
+                    conn,
+                    project_id,
+                    by_number[number],
+                    meta,
+                    now,
+                    matchers,
+                    allowed,
+                    agent,
+                    review_every_write,
+                    coming=coming,
+                )
+            except MemoryStoreError as exc:
+                final[number] = Imported(done.path, done.slug, None, "refuse", error=exc)
+            finally:
+                probe.rollback()
+        retriable = {by_number[n].slug for n in refused if n not in final}
         final_dangling = {n: t for n, t in dangling.items() if t not in retriable}
         if not final and not final_dangling:  # nothing else to blame: refuse the pass's losers as before
             final, final_dangling = refused, dangling
         for number, target in final_dangling.items():
             item = by_number[number]
             error = MemoryLinkError(
-                f"memory_link: [[{target}]] names no note in this project; that note was not imported"
+                f"memory_link: [[{target}]] is archived in this project; restore it or link an active note"
+                if status.get(target) == "archived"
+                else f"memory_link: [[{target}]] names no note in this project; that note was not imported"
             )
             results[number] = Imported(item.path, item.slug, None, "refuse", error=error)
         results.update(final)

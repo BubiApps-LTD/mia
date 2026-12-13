@@ -6,7 +6,11 @@
 (``mia.lake.barrier``) for a short step: an online SQLite backup of ``state.sqlite``, a hard link of the
 generation file the ``current_generation`` pointer of that copy names, a copy of every lake record
 (``lake/_manifest``, ``lake/_retention``) and a hard link of every lake file a record lists, plus the erasure
-suppression list and the erasures pulls owe (``erasure/pending.json``). No pull or generation is published
+suppression list and the erasures pulls owe (``erasure/pending.json``), the list first (P17.37, P17 review
+r1): a pull owes an id before it lists it, so the archive never holds an id a pull listed without its debt.
+The backup takes no erasure folder lock:
+it would wait for the barrier holding it, against a restore that merges the files under the barrier and an
+event-loop pull that merges ``pending.json``. No pull or generation is published
 and no lake file is deleted meanwhile; afterwards the hard links pin the files, so hashing and archiving run
 while the writer goes on. The staging folder is
 ``<data dir>/backups/.staging-<id>`` (same file system, removed at the end).
@@ -63,9 +67,15 @@ from typing import Any, Final, Literal
 
 from mia import __version__
 from mia.datadir import LAYOUT, WAREHOUSE_FILE, ServiceRunningError, service_stopped
-from mia.lake.barrier import DEFAULT_TIMEOUT, exclusive
+from mia.lake.barrier import DEFAULT_TIMEOUT, building, exclusive
 from mia.lake.manifest import MANIFEST_DIR, RETENTION_DIR, LakeIndex
-from mia.lake.suppression import ERASURE_DIR, PENDING_FILE, SUPPRESSION_FILE, add_pending, add_suppression
+from mia.lake.suppression import (
+    ERASURE_DIR,
+    PENDING_FILE,
+    SUPPRESSION_FILE,
+    add_pending,
+    add_suppression,
+)
 from mia.lake.writer import FILE_MODE, FOLDER_MODE, fsync_dir, sha256_file
 from mia.state.db import STATE_FILE
 from mia.state.generations import PUBLISHED_DIR, generation_file
@@ -315,7 +325,11 @@ def create_backup(
                 path = lake / rel
                 if path.is_file():
                     _link_or_copy(path, staging / "lake" / rel)
-            for name in (PENDING_FILE, SUPPRESSION_FILE):  # the erasures a pull owes too (P17 review r2)
+            # the erasures a pull owes too (P17 review r2), linked after the list (module docstring): a pull
+            # owes an id (pending.json) before it lists it, so a pull between the two links leaves the
+            # archive with the id owed but not listed, never listed but not owed (P17.37); no erasure folder
+            # lock is held, so a restore or a pull merging the files never waits for this backup (r1)
+            for name in (SUPPRESSION_FILE, PENDING_FILE):
                 held = data_dir / ERASURE_DIR / name
                 if held.is_file():
                     _link_or_copy(held, staging / ERASURE_DIR / name)
@@ -636,7 +650,7 @@ def restore_backup(
 
 def _restore_stopped(data_dir: Path, archive: Path, lake_from: Path | None, timeout: float) -> RestoreResult:
     from mia.lake.erasure import reapply_suppression
-    from mia.lake.suppression import load_suppression
+    from mia.lake.suppression import load_pending, load_suppression
     from mia.warehouse.integrity import WarehouseState, inspect_warehouse
 
     for name in LAYOUT:  # a restore onto an empty volume gets the whole layout
@@ -685,7 +699,8 @@ def _restore_stopped(data_dir: Path, archive: Path, lake_from: Path | None, time
         rebuilt = _settle_generation(data_dir, generation if gen_ok else None)
         if not gen_ok:
             notes.append("the backup's generation is missing or damaged: the warehouse was rebuilt")
-        report = reapply_suppression(data_dir) if load_suppression(data_dir) else None
+        owes = load_suppression(data_dir) or load_pending(data_dir)  # an owed hash alone erases too (P17.34)
+        report = reapply_suppression(data_dir) if owes else None
     finally:
         shutil.rmtree(staging, ignore_errors=True)
     return RestoreResult(
@@ -728,16 +743,17 @@ def _settle_generation(data_dir: Path, generation: int | None) -> bool:
                 store.mark_pruned(live.n)
         if usable:
             return False
-        result = rebuild_warehouse(
-            data_dir / "lake",
-            data_dir / WAREHOUSE_FILE,
-            load_models(models_dir()),
-            load_catalog(catalog_dir()),
-            ProjectStore(engine).snapshot(),
-            actions=applied_changes(engine),
-            live_reads=live_reads(engine),
-        )
-        publish_warehouse(result.path, data_dir, store)
+        with building(data_dir):  # P17 review r1: one build of mia.duckdb at a time
+            result = rebuild_warehouse(
+                data_dir / "lake",
+                data_dir / WAREHOUSE_FILE,
+                load_models(models_dir()),
+                load_catalog(catalog_dir()),
+                ProjectStore(engine).snapshot(),
+                actions=applied_changes(engine),
+                live_reads=live_reads(engine),
+            )
+            publish_warehouse(result.path, data_dir, store)
         if generation is not None:
             stale = data_dir / PUBLISHED_DIR / generation_file(generation)
             stale.unlink(missing_ok=True)

@@ -21,6 +21,12 @@ the suppressed people again) holds it exclusive (``offline``) and refuses at onc
 The service's memory holds data no file operation reaches (MCP result pages behind ``sql_page``, the
 panel's log buffer), so an erasure must not run beside it. A service that starts while such a command runs
 waits for it. A separate lock file, not the barrier: a backup runs beside the service.
+
+**Warehouse build lock** (P17 review r1, T-01). Every rebuild of ``mia.duckdb`` and the publish that copies it
+(the service's publisher, its demo load and erasures, ``mia rebuild-warehouse`` by ``docker exec``, a
+restore) holds ``<data dir>/warehouse.lock`` exclusive (``building``), so only one process writes the file at
+a time; a second build waits for the first instead of failing on DuckDB's file lock. Re-entrant in one
+thread.
 """
 
 import errno
@@ -37,9 +43,11 @@ from typing import Final
 DEFAULT_TIMEOUT: Final = 600.0
 """Seconds a backup waits for running commits to finish before it gives up."""
 SERVICE_LOCK: Final = "service.lock"
+WAREHOUSE_LOCK: Final = "warehouse.lock"
 _POLL: Final = 0.05
 _offline_depth: dict[Path, int] = {}
 _offline_guard = threading.Lock()
+_building = threading.local()
 log = logging.getLogger(__name__)
 
 
@@ -88,6 +96,33 @@ def exclusive(data_dir: Path, *, timeout: float = DEFAULT_TIMEOUT) -> Iterator[N
         yield
     finally:
         os.close(fd)
+
+
+@contextmanager
+def building(data_dir: Path) -> Iterator[None]:
+    """Hold the warehouse build lock exclusive around a rebuild of ``mia.duckdb`` and its publish; waits
+    while another process or thread builds. Re-entrant in one thread."""
+    key = data_dir.resolve()
+    held: dict[Path, int] = getattr(_building, "held", None) or {}
+    _building.held = held
+    if held.get(key, 0) > 0:
+        held[key] += 1
+        try:
+            yield
+        finally:
+            held[key] -= 1
+        return
+    data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd = os.open(data_dir / WAREHOUSE_LOCK, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        held[key] = 1
+        try:
+            yield
+        finally:
+            held.pop(key, None)
+    finally:
+        os.close(fd)  # closing the descriptor releases the lock
 
 
 def _open_service_lock(data_dir: Path) -> int:
@@ -155,8 +190,10 @@ def offline(data_dir: Path) -> Iterator[None]:
 __all__ = [
     "DEFAULT_TIMEOUT",
     "SERVICE_LOCK",
+    "WAREHOUSE_LOCK",
     "BarrierTimeoutError",
     "ServiceRunningError",
+    "building",
     "exclusive",
     "offline",
     "publishing",

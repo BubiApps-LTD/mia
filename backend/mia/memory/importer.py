@@ -8,11 +8,13 @@
 - **Paths** are checked here, before a file is read: ``..`` segments, absolute paths, backslashes, symlinks
   (zip) and non-``.md`` files are refused one by one; more than ``MAX_FILES`` files, or a zip over
   ``MAX_ZIP_BYTES`` (packed or unpacked), is refused whole (``MemoryImportError``).
+  A zip member that cannot be read (encrypted, damaged, unsupported compression) is one refused file (P19.11).
 - **Mapping:** the kind is the frontmatter ``kind``, else a hub's file name (``ads.md`` is the ``ads`` hub),
   else ``topic``; the slug is the hub's kind, or the file name in kebab-case ASCII (``CLAUDE.md`` becomes
   ``claude``: reported as renamed). Title and summary come from the frontmatter, else the first heading and
   the first prose line. ``verified_at``, ``review_by``, ``as_of`` and ``supersedes`` are kept when given.
-- ``index.md``, ``README.md`` and ``rules.md`` (pages MIA generates in an export) are skipped; files under
+- ``index.md``, ``README.md`` and ``rules.md`` (pages MIA generates in an export) are skipped (``README.md``
+  by its exact name, so a topic ``readme`` exported as ``readme.md`` comes back); files under
   ``archive/`` come in archived; ``runlog.md`` brings its ``- YYYY-MM-DD ...`` entries, appended in date
   order, those already in the runlog or a month page skipped.
 - An existing slug becomes a new revision on top of the current one unless the content is equal (skipped),
@@ -29,6 +31,7 @@ import re
 import stat
 import unicodedata
 import zipfile
+import zlib
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -59,8 +62,10 @@ __all__ = [
 MAX_FILES: Final = 200
 MAX_ZIP_BYTES: Final = 2_000_000
 MAX_TOOL_BYTES: Final = 200_000
-SKIPPED_PAGES: Final = frozenset({"index.md", "readme.md", "rules.md"})
-"""Pages an export generates (the index, the README with the rules, the rules page): never notes."""
+SKIPPED_PAGES: Final = frozenset({"index.md", "rules.md"})
+"""Generated pages whose names no note may take (the index, the rules page): skipped in any case."""
+README_PAGE: Final = "README.md"
+"""The export's README, skipped by its exact name: a topic ``readme`` (``readme.md``) comes back."""
 
 _ENTRY: Final = re.compile(r"^- \d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01]) \S")
 _HEADING: Final = re.compile(r"^ {0,3}#{1,6}[ \t]+(.*?)[ \t#]*$")
@@ -162,8 +167,17 @@ def files_from_zip(data: bytes) -> tuple[list[ImportFile], list[ImportRow]]:
             if problem is not None:
                 refused.append(_refused(path, "memory_import", f"memory_import: {problem}"))
                 continue
-            with archive.open(info) as handle:
-                raw = handle.read(MAX_ZIP_BYTES + 1)
+            unreadable = _unreadable(info)
+            if unreadable is None:
+                try:
+                    with archive.open(info) as handle:
+                        raw = handle.read(MAX_ZIP_BYTES + 1)
+                except (RuntimeError, NotImplementedError, zipfile.BadZipFile, zlib.error, EOFError):
+                    # P19.11: a member zipfile cannot read is that file's refusal, not a failed preview
+                    unreadable = "the file cannot be read from the zip (damaged or an unsupported format)"
+            if unreadable is not None:
+                refused.append(_refused(path, "memory_import", f"memory_import: {unreadable}"))
+                continue
             try:
                 text = raw.decode("utf-8")
             except UnicodeDecodeError:
@@ -171,6 +185,13 @@ def files_from_zip(data: bytes) -> tuple[list[ImportFile], list[ImportRow]]:
                 continue
             files.append(ImportFile(path, text))
         return files, refused
+
+
+def _unreadable(info: zipfile.ZipInfo) -> str | None:
+    """Why a member is refused before opening it: an encrypted member has no password to read it with."""
+    if info.flag_bits & 0x1:
+        return "the file is encrypted; put it in the zip without a password"
+    return None
 
 
 # --- mapping ------------------------------------------------------------------------------------------------
@@ -233,6 +254,21 @@ def _date(front: dict[str, object], key: str) -> str | None:
     )
 
 
+class _FrontmatterLoader(yaml.SafeLoader):
+    """PyYAML's safe loader, except an impossible unquoted date (``2026-02-30``) stays its text, so the
+    per-file date check refuses that file instead of the import aborting (P19.12)."""
+
+
+def _timestamp_or_text(loader: yaml.SafeLoader, node: yaml.ScalarNode) -> date | str:
+    try:
+        return loader.construct_yaml_timestamp(node)
+    except (ValueError, OverflowError):
+        return str(loader.construct_scalar(node))
+
+
+_FrontmatterLoader.add_constructor("tag:yaml.org,2002:timestamp", _timestamp_or_text)
+
+
 def _split(text: str) -> tuple[dict[str, object], str, int]:
     """The frontmatter (keys MIA reads), the body and how many lines come before the body."""
     if not text.startswith("---\n"):
@@ -245,7 +281,7 @@ def _split(text: str) -> tuple[dict[str, object], str, int]:
             return {}, text, 0
     head = text[4:end]
     try:
-        loaded = yaml.safe_load(head) if head.strip() else {}
+        loaded = yaml.load(head, Loader=_FrontmatterLoader) if head.strip() else {}  # noqa: S506 safe loader
     except yaml.YAMLError as exc:
         raise MemoryImportError("memory_import: the frontmatter is not valid YAML") from exc
     if not isinstance(loaded, dict):
@@ -308,7 +344,7 @@ def _plan(files: Sequence[ImportFile]) -> _Plan:
             continue
         name = path.rsplit("/", 1)[-1]
         folder = path[: -len(name)].rstrip("/")
-        if folder == "" and name.lower() in SKIPPED_PAGES:
+        if folder == "" and (name == README_PAGE or name.lower() in SKIPPED_PAGES):
             plan.rows[path] = ImportRow(path, None, "skip", message="a page MIA generates; not a note")
             continue
         text = item.content.removeprefix("﻿").replace("\r\n", "\n").replace("\r", "\n")

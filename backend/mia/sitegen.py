@@ -29,6 +29,7 @@ from mia.connectors.base.spec import AuthType, ConnectorSpec, Verification
 from mia.connectors.registry import CONNECTORS, ConnectorFactory
 from mia.mcp.server import build_server
 from mia.mcp.tokens import LOCAL_ENDPOINT, client_snippets
+from mia.mcp.tools import tool_names
 from mia.warehouse.catalog import Catalog, CatalogColumn, Dataset, catalog_dir, load_catalog
 
 SITE_DOCS: Final = Path(__file__).resolve().parents[2] / "site" / "src" / "content" / "docs"
@@ -37,7 +38,8 @@ SITE_DOCS: Final = Path(__file__).resolve().parents[2] / "site" / "src" / "conte
 GENERATED_DIRS: Final = ("reference/data-dictionary", "sources")
 """Folders whose every file is generated: a file there that the generator does not write is stale."""
 
-GENERATED_FILES: Final = ("reference/mcp-tools.md", "connect-agents.md")
+MCP_REFERENCE: Final = "reference/mcp-tools.md"
+GENERATED_FILES: Final = (MCP_REFERENCE, "connect-agents.md")
 
 PLACEHOLDER_TOKEN: Final = "mia_<your token>"  # noqa: S105 - a placeholder shown in the docs
 
@@ -322,7 +324,7 @@ def mcp_reference() -> dict[str, str]:
         uri = r.get("uri") or r.get("uriTemplate", "")
         body.append(f"| {_code(str(uri))} | {_cell(r.get('description', ''))} |")
     front = _frontmatter("MCP tool reference", "Every MIA MCP tool with its arguments and result schema.", 10)
-    return {"reference/mcp-tools.md": _page(front, _banner("the MCP tool schemas"), body)}
+    return {MCP_REFERENCE: _page(front, _banner("the MCP tool schemas"), body)}
 
 
 # --- source credential guides ----------------------------------------------------------------------------
@@ -540,6 +542,17 @@ def diff(pages: Mapping[str, str], root: Path) -> list[str]:
     ]
     problems += [f"{rel}: stale (not generated)" for rel in sorted(_existing(root) - set(pages))]
     return problems
+
+
+def tool_problems(pages: Mapping[str, str]) -> list[str]:
+    """Registered MCP tools the generated tool reference does not list (P16.24, R-MCP).
+
+    ``diff`` only compares the committed pages with the generator's own output, so a tool whose service
+    ``_lists`` does not pass would be missing from both and stay green; this compares with the live registry.
+    """
+    page = pages.get(MCP_REFERENCE, "")
+    documented = set(re.findall(r"^## ([a-z0-9_]+)$", page, flags=re.M))
+    return [f"{MCP_REFERENCE}: missing registered tool {n}" for n in tool_names() if n not in documented]
 
 
 def write(pages: Mapping[str, str], root: Path) -> list[str]:

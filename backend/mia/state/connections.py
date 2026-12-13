@@ -44,14 +44,17 @@
   connections' accounts out of the warehouse (``mia.state.project_deletion``).
 """
 
-from collections.abc import Callable, Iterable, Mapping
+from bisect import bisect_right
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
+from itertools import islice
 from typing import Final, Literal
 
 from sqlalchemy import Engine, case, exists, func, literal, or_, select
 from sqlalchemy.dialects.sqlite import insert
 
+from mia.connectors.base.jobs import AUTH_ERROR
 from mia.connectors.base.scope import NOTHING_BOUND_TEXT
 from mia.scheduler.model import (
     DAILY_FLOOR,
@@ -106,6 +109,11 @@ OPEN_ERRORS: Final = 20
 """The most open sync errors a connection page lists; resolved ones never push an open one out (P15.05)."""
 RESOLVED_ERRORS_FOR: Final = timedelta(days=7)
 """How long a resolved sync error stays on the connection page (P15.05); the jobs table keeps it."""
+ERRORS_LOOKBACK: Final = timedelta(days=30)
+"""How far back a connection page reads failed jobs (P15.26): an older error is not listed, so the page never
+loads the whole never-pruned jobs table; the jobs table keeps it and the stream's health still reports it."""
+ERROR_SCAN: Final = 500
+"""The most failed jobs (newest first, inside ``ERRORS_LOOKBACK``) a connection page resolves (P15.26)."""
 _CREDENTIAL_ERRORS: Final = frozenset({"auth", "permission"})
 """``jobs.error_kind`` values a passed connection test or any later good job of the connection resolves."""
 _DATA_PULLS: Final = (JobKind.PULL, JobKind.BACKFILL, JobKind.GAP_FILL)
@@ -676,12 +684,18 @@ class ConnectionStreamStore:
         *,
         recent_errors: int = RECENT_ERRORS,
         open_errors: int = OPEN_ERRORS,
+        scan_errors: int = ERROR_SCAN,
     ) -> ConnectionActivity:
         """Backfill counts, last success per stream and the connection's sync errors (P15.05): every open
         error (at most ``open_errors``, newest first), then the newest ``recent_errors`` errors resolved in
-        the last ``RESOLVED_ERRORS_FOR`` (newest resolution first). Resolution is read from state only."""
+        the last ``RESOLVED_ERRORS_FOR`` (newest resolution first). Resolution is read from state only.
+
+        Bounded as the job history grows (P15.26): only the newest ``scan_errors`` failed jobs of the last
+        ``ERRORS_LOOKBACK`` are read, only the good jobs that finished after the oldest of them, and each
+        failure is resolved through a per-stream index instead of a scan of every later good job."""
         j = jobs.c
         status = j.status
+        lookback = to_text(self._clock() - ERRORS_LOOKBACK)
         with self._engine.connect() as conn:
             backfill_rows = conn.execute(
                 select(
@@ -714,8 +728,14 @@ class ConnectionStreamStore:
                     j.error,
                     j.error_kind,
                 )
-                .where(j.source_id == connection_id, status == JobStatus.FAILED.value, j.error.is_not(None))
+                .where(
+                    j.source_id == connection_id,
+                    status == JobStatus.FAILED.value,
+                    j.error.is_not(None),
+                    j.finished_at >= lookback,
+                )
                 .order_by(j.finished_at.desc(), j.job_id.desc())
+                .limit(scan_errors)
             ).all()
             oldest = min((r.finished_at for r in error_rows if r.finished_at is not None), default=None)
             done_rows = (
@@ -732,11 +752,12 @@ class ConnectionStreamStore:
                 if oldest is not None
                 else []
             )
-            checked = conn.execute(
-                select(connections.c.credential_checked_at).where(
+            held = conn.execute(
+                select(connections.c.credential_checked_at, connections.c.status).where(
                     connections.c.connection_id == connection_id
                 )
-            ).scalar_one_or_none()
+            ).one_or_none()
+        checked = held.credential_checked_at if held is not None else None
         backfill = {}
         for stream, total, done, failed in backfill_rows:
             total, done, failed = int(total), int(done or 0), int(failed or 0)
@@ -744,9 +765,12 @@ class ConnectionStreamStore:
                 total=total, done=done, failed=failed, pending=total - done - failed
             )
         checked_at = datetime.fromisoformat(checked) if checked else None
-        successes = [
-            _Done(r.stream, r.kind, r.window_start, r.window_end, from_text(r.finished_at)) for r in done_rows
-        ]
+        successes = _DoneIndex(
+            [
+                _Done(r.stream, r.kind, r.window_start, r.window_end, from_text(r.finished_at))
+                for r in done_rows
+            ]
+        )
         failures = [
             JobFailure(
                 stream=r.stream,
@@ -760,7 +784,10 @@ class ConnectionStreamStore:
             )
             for r in error_rows
         ]
-        resolved = [replace(f, resolved_at=_resolved_at(f, successes, checked_at)) for f in failures]
+        rejected = held is not None and held.status == AUTH_ERROR
+        resolved = [
+            replace(f, resolved_at=_resolved_at(f, successes, checked_at, rejected)) for f in failures
+        ]
         since = self._clock() - RESOLVED_ERRORS_FOR
         still_open = [f for f in resolved if f.resolved_at is None][:open_errors]
         recent = sorted(
@@ -784,27 +811,54 @@ class _Done:
     finished_at: datetime
 
 
+class _DoneIndex:
+    """Good jobs ordered by parsed finish time, overall and per stream, for the first one after a moment."""
+
+    def __init__(self, done: list[_Done]) -> None:
+        self.all = sorted(done, key=lambda d: d.finished_at)
+        self.times = [d.finished_at for d in self.all]
+        self.by_stream: dict[str, list[_Done]] = {}
+        for d in self.all:
+            self.by_stream.setdefault(d.stream, []).append(d)
+        self.stream_times = {s: [d.finished_at for d in ds] for s, ds in self.by_stream.items()}
+
+    def first_after(self, at: datetime) -> _Done | None:
+        i = bisect_right(self.times, at)
+        return self.all[i] if i < len(self.all) else None
+
+    def stream_after(self, stream: str, at: datetime) -> Iterator[_Done]:
+        same = self.by_stream.get(stream, [])
+        return islice(same, bisect_right(self.stream_times.get(stream, []), at), None)
+
+
 _PULL_RESOLVERS: Final = frozenset({JobKind.PULL.value, JobKind.BACKFILL.value})
 """A failed scheduled or manual pull is resolved by a later good pull or backfill of its stream."""
 
 
-def _resolved_at(failure: JobFailure, successes: list[_Done], checked_at: datetime | None) -> datetime | None:
+def _resolved_at(
+    failure: JobFailure, successes: _DoneIndex, checked_at: datetime | None, rejected: bool = False
+) -> datetime | None:
     """When ``failure`` was resolved (P15.05), from job and connection state only (U-01); ``None`` = open.
 
-    A credential error (``auth``/``permission``) is resolved by the first later good job of any stream or a
-    later passed connection test; a pull error by the first later good pull or backfill of the same stream;
-    a backfill or gap-fill error by the first later good data job of the same stream whose window covers
-    its window; any other job by a later good job of the same kind and stream."""
+    A credential error (``auth``/``permission``) is resolved by a later passed connection test, at its time
+    (only a test moves a connection off ``auth_error`` and records when). Without one it stays open while the
+    connection is still ``auth_error`` (``rejected``; P15.25: a repo sync or an in-flight pull finishing
+    after the 401 proves nothing); a stray 401 that never stopped the connection, or one whose credential
+    was replaced, is resolved by the first later good job of any stream. A pull error is resolved by the
+    first later good pull or backfill of the same stream; a backfill or gap-fill error by the first later
+    good data job of the same stream whose window covers its window; any other job by a later good job of
+    the same kind and stream."""
     failed_at = failure.failed_at
     if failed_at is None:
         return None
-    later = [d for d in successes if d.finished_at > failed_at]
     if failure.error_kind in _CREDENTIAL_ERRORS:
-        moments = [d.finished_at for d in later[:1]]
         if checked_at is not None and checked_at > failed_at:
-            moments.append(checked_at)
-        return min(moments, default=None)
-    same = [d for d in later if d.stream == failure.stream]
+            return checked_at
+        if rejected:
+            return None
+        first = successes.first_after(failed_at)
+        return first.finished_at if first is not None else None
+    same = successes.stream_after(failure.stream, failed_at)
     if failure.kind == JobKind.PULL.value:
         match = next((d for d in same if d.kind in _PULL_RESOLVERS), None)
     elif failure.kind in _HISTORY:

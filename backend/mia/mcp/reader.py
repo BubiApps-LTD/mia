@@ -25,6 +25,7 @@ SQL an agent sends is the only analysis.
 """
 
 import difflib
+import functools
 import hashlib
 import json
 import re
@@ -109,7 +110,7 @@ from mia.state.schema import connections as connections_table
 from mia.state.schema import gaps, jobs
 from mia.state.settings import mcp_hash_key
 from mia.supervisor import QueryError
-from mia.warehouse.catalog import ALWAYS, JSON_COLUMN, JsonField
+from mia.warehouse.catalog import ALWAYS, JSON_COLUMN, JsonField, catalog_dir, load_catalog, pitfall_tag
 from mia.warehouse.publish_state import read_publish_state
 from mia.warehouse.raw_current import (
     current_view,
@@ -611,6 +612,43 @@ def contained_score(query: str, value: str) -> float:
 
 
 # --- the service -----------------------------------------------------------------------------------------
+
+
+_Entries = dict[str, tuple[dict[str, Any], ...]]
+
+
+@functools.cache
+def _shipped_catalog(root: Path) -> tuple[dict[str, Dataset], _Entries, Exposure]:
+    """The shipped catalog's datasets, column entries and ``mcp_exposure`` (P15.24), read once per folder."""
+    catalog = load_catalog(root)
+    datasets = {
+        d.name: Dataset(
+            d.name, d.layer, d.description, d.grain, d.keys, d.sources, d.join_recipes, d.pitfalls,
+            d.restatement_window, None, tuple(pitfall_tag(d, p) for p in d.pitfalls),
+        )
+        for d in catalog.datasets.values()
+    }  # fmt: skip
+    entries: _Entries = {
+        d.name: tuple(
+            {"column_name": c.name, "pii_class": c.pii_class, "mcp_exposure": c.mcp_exposure}
+            for c in d.columns
+        )
+        for d in catalog.datasets.values()
+    }
+    exposure = Exposure.from_catalog(
+        (name, str(c["column_name"]), c["pii_class"], c["mcp_exposure"])
+        for name, columns in entries.items()
+        for c in columns
+    )
+    return datasets, entries, exposure
+
+
+def shipped_meta(published_at: datetime, root: Path | None = None) -> GenerationMeta:
+    """What ``rows_page`` needs when no generation was published yet (P15.24): the shipped catalog's
+    datasets (caveats), ``mcp_exposure`` (S-10) and no relation or pull. Only MIA-built rows are served
+    with it (``rows_page``); agent SQL still needs a published generation."""
+    datasets, entries, exposure = _shipped_catalog(root or catalog_dir())
+    return GenerationMeta(0, published_at, {}, Relations.from_columns({}, exposure), datasets, entries, ())
 
 
 @dataclass
@@ -1575,10 +1613,11 @@ class ReadService:
         may not read the relation is refused, ``hide`` columns are left out and ``hash`` columns hashed.
         ``pending`` names the lake pull the rows come from when no published generation holds it yet
         (P15.18): the provenance summary and its structured form say so, with the catalog caveats of
-        ``relation`` kept."""
+        ``relation`` kept. With no published generation at all (a fresh data folder, P15.24) the shipped
+        catalog gives the exposure and the caveats, so the call that already spent its pull still answers."""
         snapshot = self._snapshot()
         scope = self._scope(caller, project, snapshot)
-        meta = self._require_meta()
+        meta = self.generation_meta() or shipped_meta(self._clock())  # a fresh data folder (P15.24)
         policy = self._policy(caller)
         refusal = policy.refusal(relation, meta.relations.exposure)
         if refusal is not None:

@@ -197,6 +197,16 @@ class Site:
 
 @pytest.fixture
 def site(tmp_path: Path) -> Iterator[Site]:
+    yield from _site(tmp_path, published=True)
+
+
+@pytest.fixture
+def fresh_site(tmp_path: Path) -> Iterator[Site]:
+    """A data folder no warehouse generation was ever published for (P15.24)."""
+    yield from _site(tmp_path, published=False)
+
+
+def _site(tmp_path: Path, *, published: bool) -> Iterator[Site]:
     engine = open_state(state_path(tmp_path))
     store = ProjectStore(engine)
     store.create_project("VPN", project_id=PROJECT)
@@ -212,7 +222,8 @@ def site(tmp_path: Path) -> Iterator[Site]:
         for p, u in (("RESERVED_TOTAL", 40 - i), ("Android", 30 - i), ("iOS", 10))
     ]  # fmt: skip
     api = FakeGa4Api(properties=props, public_key=KEY.public_key())
-    refresh_warehouse(tmp_path, engine)
+    if published:
+        refresh_warehouse(tmp_path, engine)
     worker = QueryWorkerSupervisor(
         tmp_path / "lake", tmp_path / "tmp" / "query", generation_path(lambda: engine, tmp_path)
     )
@@ -299,6 +310,53 @@ async def test_a_held_publish_still_answers_with_the_pulls_own_rows(site: Site) 
     assert data["rows"] == [
         [_json_cell(v) for v in r] for r in landed.rows
     ]  # the lake page and the published hist rows are identical, in the same order
+
+
+async def test_the_first_call_on_a_folder_with_no_published_generation_answers(fresh_site: Site) -> None:
+    # P15.24 regression: rows_page required a published generation's catalog, so on a fresh data folder the
+    # first call pulled from GA4 (spending quota) and then failed with "no warehouse generation has been
+    # published yet"; a retry spent the quota again
+    site = fresh_site
+    assert site.reader.generation_meta() is None
+    release = threading.Event()
+    published = threading.Semaphore(0)
+
+    def held_publish(engine: Engine) -> int:
+        assert release.wait(120)
+        try:
+            return refresh_warehouse(site.folder, engine)
+        finally:
+            published.release()
+
+    service = site.service(held_publish, wait=PUBLISH_WAIT)
+    server = build_server(None, site.reader, None, service)
+    marker = auth_context_var.set(AuthenticatedUser(CALLER.access_token()))
+    try:
+        result = await server.call_tool(TOOL, {"project": PROJECT, "definition": LIVE_FUNNEL})
+    finally:
+        auth_context_var.reset(marker)
+    try:
+        assert not result.is_error, result.content  # type: ignore[union-attr]
+        data = result.structured_content  # type: ignore[union-attr]
+        assert data is not None
+        assert list(data)[:2] == ["provenance", "untrusted"]
+        [pull] = LakeWriter(site.folder / "lake").pulls("ga4", AGENT_STREAM)
+        provenance = data["provenance"]
+        assert pull.pull_id in provenance["answer"]
+        assert "not yet in a published warehouse generation" in provenance["answer"]
+        assert "hist.ga4_report_rows_versions" in [t["table"] for t in provenance["tables"]]
+        caveats = " ".join(str(c) for c in provenance.get("caveats") or [])
+        assert "never add versions of one key to each other" in caveats  # the shipped catalog's pitfall
+        rows = rows_of(data)
+        assert len(rows) == data["total_rows"] == 12 * 4
+        assert data["report"]["published"] is False
+        reports = [u for u in site.api.seen if u.endswith(":runFunnelReport")]
+        assert len(reports) == 1  # one GA4 report request: the call spent its quota once and answered
+    finally:
+        release.set()
+    assert await asyncio.to_thread(published.acquire, True, 300)
+    landed = site.reader.query(CALLER, PROJECT, data["report"]["read_sql"])
+    assert data["rows"] == [[_json_cell(v) for v in r] for r in landed.rows]
 
 
 async def test_a_property_bound_to_two_projects_is_refused_before_any_request(site: Site) -> None:

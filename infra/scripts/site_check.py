@@ -4,7 +4,7 @@
 
 1. `mia dev site-reference --check` (backend): the data dictionary, MCP tool reference, source guides and
    client snippets under site/src/content/docs equal what the catalog, the tool schemas and connector.yaml
-   give today.
+   give today, and the MCP tool reference lists every tool of the live registry (P16.24).
 2. `pnpm build` in site/ (installs from the lockfile first when node_modules is missing). The build fails on
    a broken internal link or anchor (starlight-links-validator).
 3. The brand assets (P12.06, P13.03): the site's and the panel's logo, favicon and token copies equal

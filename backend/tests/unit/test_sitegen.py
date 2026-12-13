@@ -10,6 +10,7 @@ place; no credential value or token can appear; drift and stale pages are report
 import json
 import re
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -129,3 +130,30 @@ def test_cli_check_fails_on_drift_and_write_fixes_it(
     assert "site-reference: connect-agents.md: missing" in capsys.readouterr().err
     assert main(["dev", "site-reference", "--out", str(tmp_path)]) == 0
     assert main(["dev", "site-reference", "--out", str(tmp_path), "--check"]) == 0
+
+
+def test_check_fails_when_the_reference_omits_a_registered_tool(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # P16.24: a tool whose service sitegen forgets to pass (as `setup=` once was) is missing from the
+    # generated page; the check compares against the live tool registry, not only against its own output.
+    real = sitegen._lists
+
+    async def without_setup() -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+        tools, prompts, resources = await real()
+        return [t for t in tools if not str(t["name"]).startswith("setup_")], prompts, resources
+
+    monkeypatch.setattr(sitegen, "_lists", without_setup)
+    assert main(["dev", "site-reference", "--out", str(tmp_path)]) == 1
+    err = capsys.readouterr().err
+    assert "site-reference: reference/mcp-tools.md: missing registered tool setup_status" in err
+    assert "site-reference: reference/mcp-tools.md: missing registered tool setup_step" in err
+    assert main(["dev", "site-reference", "--out", str(tmp_path), "--check"]) == 1
+    assert "missing registered tool setup_step" in capsys.readouterr().err
+
+
+def test_reference_lists_the_setup_tools(pages: dict[str, str]) -> None:
+    assert sitegen.tool_problems(pages) == []
+    page = pages["reference/mcp-tools.md"]
+    assert "\n## setup_status\n" in page
+    assert "\n## setup_step\n" in page

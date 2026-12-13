@@ -347,15 +347,26 @@ def link_erased(data_dir: Path, ids: Collection[str]) -> frozenset[str]:
 def frozen_list(data_dir: Path) -> Iterator[frozenset[str]]:
     """The list, read under the erasure folder's exclusive ``flock`` that every change of the list takes:
     it cannot grow until the block ends. A pull checks its staged rows against it and commits its manifest
-    inside the block (module docstring); nothing in the block may change the list or the pending file.
+    inside the block (module docstring); nothing in the block may change the list or the pending file. A
+    backup takes no erasure folder lock (P17 review r1): it links the list before ``pending.json``.
 
     Without an ``erasure/`` folder there is no list and nothing to freeze: the block yields the empty list
     and creates no folder. The list can only appear through an erasure (which waits for admitted pulls,
-    ``erasure_lock``) or through a pull linking an id already on it, so it cannot appear inside the block."""
+    ``erasure_lock``) or through a pull linking an id already on it, so it cannot appear inside the block.
+
+    On an event loop thread it never waits (P17.40): another holder (a list change off the loop) may hold it,
+    so the block takes the lock without blocking or raises ``PullLockBusyError``
+    (transient: the pull discards what it staged and the scheduler retries it). Off the loop it waits."""
     if not (data_dir / ERASURE_DIR).is_dir():
         yield frozenset()
         return
-    fd = _lock_wait(data_dir / ERASURE_DIR, fcntl.LOCK_EX)
+    if _on_event_loop():
+        maybe = _lock_now(data_dir / ERASURE_DIR, fcntl.LOCK_EX)
+        if maybe is None:
+            raise PullLockBusyError("the erasure list is locked (a backup or a list change); retry later")
+        fd = maybe
+    else:
+        fd = _lock_wait(data_dir / ERASURE_DIR, fcntl.LOCK_EX)
     try:
         yield load_suppression(data_dir)
     finally:
@@ -770,7 +781,8 @@ def _payload_ids(
     values: Any, personal: Any, needles: Collection[str] | None
 ) -> Iterator[tuple[int, frozenset[str]]]:
     """(index, personal id values) of every JSON payload among ``values`` that holds one; with ``needles``
-    only the payloads whose text contains one of them are parsed."""
+    only the payloads whose text contains one of them, or a ``\\u`` escape (JSON may spell any character of
+    a plain id that way, so the plain text need not contain it, P17.39), are parsed."""
     looks: Any = pc.fill_null(pc.match_substring_regex(values, _JSON_START), False)
     where = pc.indices_nonzero(looks)
     if len(where) == 0:
@@ -779,7 +791,7 @@ def _payload_ids(
     marks = [personal] * len(texts) if isinstance(personal, bool) else personal.take(where).to_pylist()
     parsed: dict[tuple[str, bool], frozenset[str]] = {}
     for i, text, mark in zip(where.to_pylist(), texts, marks, strict=True):
-        if needles is not None and not any(n in text for n in needles):
+        if needles is not None and "\\u" not in text and not any(n in text for n in needles):
             continue
         key = (text, bool(mark))
         found = parsed.get(key)
@@ -831,7 +843,8 @@ def matching_rows(table: pa.Table | pa.RecordBatch, ids: Collection[str]) -> set
         return hit
     value_set = pa.array(wanted, pa.string())
     targets = set(wanted)
-    # an id of these characters reads the same inside JSON text: payloads without it need no parsing
+    # an id of these characters reads the same inside JSON text unless escaped as \uXXXX: payloads without
+    # it or an escape need no parsing (P17.39: otherwise the writer stages a row its staged-id check rejects)
     needles = wanted if all(_PLAIN.fullmatch(i) for i in wanted) else None
     for values, rows, personal in personal_leaves(table):
         typed = values.cast(pa.string()) if pa.types.is_large_string(values.type) else values

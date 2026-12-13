@@ -27,6 +27,7 @@ from sqlalchemy import Engine, select
 
 from mia.datadir import WAREHOUSE_FILE
 from mia.demo.generator import write_demo
+from mia.lake.barrier import building
 from mia.lake.compaction import release_replaced
 from mia.mcp.tokens import TokenStore
 from mia.state.action_log import applied_changes
@@ -92,16 +93,17 @@ def load_demo(folder: Path, engine: Engine) -> int:
     """
     store = ProjectStore(engine)
     write_demo(folder, store)
-    result = rebuild_warehouse(
-        folder / "lake",
-        folder / WAREHOUSE_FILE,
-        load_models(models_dir()),
-        load_catalog(catalog_dir()),
-        store.snapshot(),
-        actions=applied_changes(engine),
-        live_reads=live_reads(engine),
-    )
-    generation = publish_warehouse(result.path, folder, GenerationStore(engine))
+    with building(folder):  # P17 review r1: one build of mia.duckdb at a time (the publisher's too)
+        result = rebuild_warehouse(
+            folder / "lake",
+            folder / WAREHOUSE_FILE,
+            load_models(models_dir()),
+            load_catalog(catalog_dir()),
+            store.snapshot(),
+            actions=applied_changes(engine),
+            live_reads=live_reads(engine),
+        )
+        generation = publish_warehouse(result.path, folder, GenerationStore(engine))
     in_use = lake_files_in_use(folder)
     if in_use is not None:
         release_replaced(folder / "lake", in_use)
