@@ -45,6 +45,7 @@ a system revision (action ``delete``) empties its body; when no month is left th
 
 import json
 import re
+import unicodedata
 from collections import defaultdict
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, replace
@@ -112,6 +113,12 @@ class MemoryEditError(MemoryStoreError):
     """An edit's ``old_text`` does not occur exactly once in the note's body."""
 
     code = "memory_edit"
+
+
+def _one_line(value: str) -> bool:
+    """True when ``value`` holds no control character (``\n``, ``\r``, ``\x85`` among them) and no Unicode
+    line or paragraph separator (P18.17)."""
+    return not any(unicodedata.category(ch) in ("Cc", "Zl", "Zp") for ch in value)
 
 
 def _lines_of(body: str, old_text: str) -> list[int]:
@@ -656,13 +663,20 @@ class MemoryService:
 
     def _log_op(self, project_id: str, text: str, refs: Sequence[str], meta: WriteMeta, now: datetime) -> _Op:
         text = text.strip()
-        if not text or "\n" in text or "\r" in text:
+        if not text or not _one_line(text):
             raise budget.MemoryBudgetError(
                 "a runlog entry is one line and not empty: what this conversation learned or changed, with"
                 " [[links]] to the notes that hold the detail",
                 limit=budget.MAX_RUNLOG_ENTRY_BYTES,
                 size=budget.size(text),
             )
+        for ref in refs:
+            if not ref or not _one_line(ref):
+                # P18.17: the [[link]] pattern skips line breaks, so a ref holding one would forge an entry
+                raise MemoryLinkError(
+                    "memory_link: a ref is one note slug, without line breaks or control characters; name"
+                    " the notes this entry points to"
+                )
         client = " ".join((meta.client_name or meta.author_kind).split())
         client = client.encode("utf-8")[:MAX_CLIENT_NAME_BYTES].decode("utf-8", errors="ignore")
         entry = f"- {now.date().isoformat()} {client}: {text}" + "".join(f" [[{ref}]]" for ref in refs)
