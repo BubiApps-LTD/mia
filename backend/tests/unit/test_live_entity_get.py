@@ -24,6 +24,9 @@ P9.19 acceptance (retention and rate limit):
   writer reads the live reads to publish them, not only when a new read is kept;
 - each token may make a fixed number of live reads per window; one more is refused before any platform call
   with a plain message, other tokens are not affected, and the window slides with the clock.
+
+P9.21 acceptance: the window is measured on a monotonic clock, so a backward wall-clock correction neither
+blocks a token for the size of the correction nor frees it early.
 """
 
 from collections.abc import Iterator
@@ -307,22 +310,62 @@ def test_the_publisher_prunes_a_project_already_over_the_limits(site: Site) -> N
     assert rows == [("read_p1_3",), ("read_p2_1",)]  # the newest read of each project
 
 
-async def test_each_token_has_a_live_read_rate_limit(site: Site) -> None:
-    clock = Clock()
-    service = ProposalService(
+@dataclass
+class Ticks:
+    """A fake monotonic clock in seconds."""
+
+    now: float = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def limited(site: Site, clock: Clock, ticks: Ticks) -> ProposalService:
+    return ProposalService(
         lambda: site.engine,
         site.platform.live_read,
         lambda s, c: LINK.get((s, c)),
         clock=clock,
+        monotonic=ticks,
         live_read_limit=(2, timedelta(minutes=1)),
     )
+
+
+async def test_each_token_has_a_live_read_rate_limit(site: Site) -> None:
+    clock, ticks = Clock(), Ticks()
+    service = limited(site, clock, ticks)
     await service.live_entity(ALL, "p1", *READ_C1)
-    clock.now = T0 + timedelta(seconds=30)
+    clock.now, ticks.now = T0 + timedelta(seconds=30), 1030.0
     await service.live_entity(ALL, "p1", *READ_C1)
     with pytest.raises(ProposalError, match=r"^live_entity_get allows 2 reads per 60 seconds per token; "):
         await service.live_entity(ALL, "p1", *READ_C1)
     assert site.platform.reads == ["campaign/c1", "campaign/c1"]  # refused before the platform call
     await service.live_entity(Proposer("tok-other", None), "p1", *READ_C1)  # another token has its own
-    clock.now = T0 + timedelta(seconds=61)  # the first read left the window
+    clock.now, ticks.now = T0 + timedelta(seconds=61), 1061.0  # the first read left the window
     await service.live_entity(ALL, "p1", *READ_C1)
     assert len(live_reads(site.engine)) == 4 * 4
+
+
+async def test_a_backward_clock_correction_does_not_block_the_rate_limit(site: Site) -> None:
+    clock, ticks = Clock(), Ticks()
+    service = limited(site, clock, ticks)
+    await service.live_entity(ALL, "p1", *READ_C1)
+    ticks.now = 1030.0
+    await service.live_entity(ALL, "p1", *READ_C1)
+    clock.now, ticks.now = T0 - timedelta(hours=1), 1040.0  # NTP moves the wall clock back one hour
+    with pytest.raises(ProposalError, match=r"try again in 20 seconds$"):  # the real wait, not an hour
+        await service.live_entity(ALL, "p1", *READ_C1)
+    ticks.now = 1061.0  # 61 real seconds after the first read: it left the window
+    await service.live_entity(ALL, "p1", *READ_C1)
+    assert len(site.platform.reads) == 3
+
+
+async def test_a_forward_clock_jump_does_not_free_the_rate_limit_early(site: Site) -> None:
+    clock, ticks = Clock(), Ticks()
+    service = limited(site, clock, ticks)
+    await service.live_entity(ALL, "p1", *READ_C1)
+    await service.live_entity(ALL, "p1", *READ_C1)
+    clock.now, ticks.now = T0 + timedelta(hours=1), 1005.0  # the wall clock jumps, real time barely moves
+    with pytest.raises(ProposalError, match=r"try again in 55 seconds$"):
+        await service.live_entity(ALL, "p1", *READ_C1)
+    assert len(site.platform.reads) == 2

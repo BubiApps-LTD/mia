@@ -43,6 +43,7 @@ replayed. ``verify_manual`` reads a ``manual_required`` step back through the li
 
 import math
 import secrets
+import time
 from collections import deque
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -222,10 +223,12 @@ class ProposalService:
         panel_base: Callable[[], str | None] | None = None,
         ui_link: ManualLink | None = None,
         live_read_limit: tuple[int, timedelta] = LIVE_READ_LIMIT,
+        monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
         self._state = state
         self._live_read_limit = live_read_limit
-        self._live_reads_by_token: dict[str, deque[datetime]] = {}
+        self._monotonic = monotonic
+        self._live_reads_by_token: dict[str, deque[float]] = {}
         self._ui_link = ui_link
         self._live_read = live_read
         self._assignment = assignment
@@ -580,16 +583,18 @@ class ProposalService:
 
     def _take_live_read_slot(self, token_id: str) -> None:
         """Count one live read of ``token_id`` in the sliding window, or refuse it before the platform call
-        (P9.19). In memory: one MIA process serves MCP (U-06); a restart starts the window anew."""
-        limit, window = self._live_read_limit
-        now = self._clock()
+        (P9.19). In memory: one MIA process serves MCP (U-06); a restart starts the window anew. The window
+        runs on the monotonic clock (P9.21): a wall-clock correction neither blocks a token nor frees it."""
+        limit, span = self._live_read_limit
+        window = span.total_seconds()
+        now = self._monotonic()
         recent = self._live_reads_by_token.setdefault(token_id, deque())
         while recent and recent[0] <= now - window:
             recent.popleft()
         if len(recent) >= limit:
-            wait = max(1, math.ceil((recent[0] + window - now).total_seconds()))
+            wait = max(1, math.ceil(recent[0] + window - now))
             raise ProposalError(
-                f"live_entity_get allows {limit} reads per {int(window.total_seconds())} seconds per token; "
+                f"live_entity_get allows {limit} reads per {int(window)} seconds per token; "
                 f"try again in {wait} seconds"
             )
         recent.append(now)
