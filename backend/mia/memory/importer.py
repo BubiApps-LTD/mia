@@ -12,7 +12,8 @@
   else ``topic``; the slug is the hub's kind, or the file name in kebab-case ASCII (``CLAUDE.md`` becomes
   ``claude``: reported as renamed). Title and summary come from the frontmatter, else the first heading and
   the first prose line. ``verified_at``, ``review_by``, ``as_of`` and ``supersedes`` are kept when given.
-- ``index.md``, ``README.md`` and ``rules.md`` (pages MIA generates in an export) are skipped; files under
+- ``index.md``, ``README.md`` and ``rules.md`` (pages MIA generates in an export) are skipped (``README.md``
+  by its exact name, so a topic ``readme`` exported as ``readme.md`` comes back); files under
   ``archive/`` come in archived; ``runlog.md`` brings its ``- YYYY-MM-DD ...`` entries, appended in date
   order, those already in the runlog or a month page skipped.
 - An existing slug becomes a new revision on top of the current one unless the content is equal (skipped),
@@ -59,8 +60,10 @@ __all__ = [
 MAX_FILES: Final = 200
 MAX_ZIP_BYTES: Final = 2_000_000
 MAX_TOOL_BYTES: Final = 200_000
-SKIPPED_PAGES: Final = frozenset({"index.md", "readme.md", "rules.md"})
-"""Pages an export generates (the index, the README with the rules, the rules page): never notes."""
+SKIPPED_PAGES: Final = frozenset({"index.md", "rules.md"})
+"""Generated pages whose names no note may take (the index, the rules page): skipped in any case."""
+README_PAGE: Final = "README.md"
+"""The export's README, skipped by its exact name: a topic ``readme`` (``readme.md``) comes back."""
 
 _ENTRY: Final = re.compile(r"^- \d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01]) \S")
 _HEADING: Final = re.compile(r"^ {0,3}#{1,6}[ \t]+(.*?)[ \t#]*$")
@@ -308,7 +311,7 @@ def _plan(files: Sequence[ImportFile]) -> _Plan:
             continue
         name = path.rsplit("/", 1)[-1]
         folder = path[: -len(name)].rstrip("/")
-        if folder == "" and name.lower() in SKIPPED_PAGES:
+        if folder == "" and (name == README_PAGE or name.lower() in SKIPPED_PAGES):
             plan.rows[path] = ImportRow(path, None, "skip", message="a page MIA generates; not a note")
             continue
         text = item.content.removeprefix("﻿").replace("\r\n", "\n").replace("\r", "\n")

@@ -563,3 +563,26 @@ def test_an_agents_import_counts_against_its_hourly_write_limit(tmp_path: Path) 
         service, EMPTY, [ImportFile("store-listing.md", files[0]["content"])], IMPORT, now=NOW, dry_run=False
     )
     assert person.rows[0].outcome == "create"
+
+
+def test_a_topic_named_readme_survives_an_export_round_trip(tmp_path: Path) -> None:
+    # P19.09: the generated `README.md` is skipped, but the topic `readme` exports as `readme.md` and must
+    # come back; the check used to match the name case-insensitively and dropped the topic
+    engine = _engine(tmp_path)
+    service = MemoryService(engine)
+    body = "# Readme\n\nThe store readme leads with the daily puzzle.\n"
+    service.create(
+        PROJECT,
+        "readme",
+        NoteContent(kind="topic", title="Readme", summary="What the store readme of the app says", body=body),
+        OWNER,
+        now=NOW,
+    )
+    files = _exported(engine)
+    assert {"README.md", "readme.md"} <= {f.path for f in files}
+
+    done = import_files(service, EMPTY, files, IMPORT, now=NOW, dry_run=False)
+    outcomes = {r.path: r.outcome for r in done.rows}
+    assert outcomes["README.md"] == "skip"
+    assert outcomes["readme.md"] == "create", done
+    assert MemoryStore(engine).get(EMPTY, "readme").body == body
