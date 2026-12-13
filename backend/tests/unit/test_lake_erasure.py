@@ -1253,6 +1253,62 @@ def test_a_restarted_owed_erasure_scrubs_an_id_the_word_hash_misses(
         assert any("alias b" in line for line in surfaces["logs"])
 
 
+def test_a_restarted_owed_erasure_scrubs_every_transitively_linked_id_in_the_evidence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # P17.42 (P17 phase review): pending.json holds only alias-b; the lake links alias-b to alias-c, so the
+    # killed run put alias-c on the list and erased its rows too. After the restart neither plain id is
+    # known and no lake row yields alias-c's hash, so only a whole-id scan by hash can find it inside a URL
+    # in the saved evidence. Every id the list holds that this run does not know is scanned whole.
+    from mia.connectors.revenuecat.export import TRANSACTIONS_SCHEMA
+    from mia.lake import erasure, suppression
+    from mia.lake.erasure import erase_pending_in_service
+    from mia.lake.suppression import load_pending
+    from mia.state import open_state, state_path
+
+    store = make_store(tmp_path)
+    lake = tmp_path / "lake"
+    clock = Clock(datetime(2026, 2, 1, tzinfo=UTC))
+
+    def write(*rows: dict[str, Any]) -> None:
+        meta = PullMeta(source="revenuecat", stream="transactions", account_id="proj-erasure")
+        LakeWriter(lake, clock=clock).write_pull(
+            meta, TRANSACTIONS_SCHEMA, [_raw_batch(TRANSACTIONS_SCHEMA, *rows)]
+        )
+
+    add_suppression(tmp_path, {id_hash("u-1")})
+    write({"store_transaction_id": "tx-b", "rc_original_app_user_id": "alias-b",
+           "rc_last_seen_app_user_id_alias": "alias-c"},
+          {"store_transaction_id": "tx-u", "rc_original_app_user_id": "u-3"})  # fmt: skip
+    store._build()
+    evidence = "see https://example.test/users/alias-c/view and user:alias-c; u-3 kept"
+    store.remember("evidence", evidence)
+    store.remember("logs", evidence)
+    write(_TX_LINK)
+    assert load_pending(tmp_path) == {id_hash("alias-b")}
+
+    def killed(*_args: Any) -> None:
+        raise _Killed
+
+    engine = open_state(state_path(tmp_path))
+    try:
+        monkeypatch.setattr(erasure, "_republish", killed)
+        with pytest.raises(_Killed):
+            erase_pending_in_service(tmp_path, engine, lock=None, forget=lambda: None)
+        monkeypatch.undo()
+        suppression._PENDING_IDS.clear()  # the restarted service
+        assert id_hash("alias-c") in load_suppression(tmp_path)
+        assert _kept(lake, "store_transaction_id") == ["tx-u"]  # the lake step ran
+        erase_pending_in_service(tmp_path, engine, lock=None, forget=lambda: None)
+    finally:
+        engine.dispose()
+    assert load_pending(tmp_path) == frozenset()
+    surfaces = store.surfaces()
+    for place in ("lake", "core", "evidence", "logs"):
+        assert not [line for line in surfaces[place] if "alias-c" in line], place
+    assert any("u-3 kept" in line for line in surfaces["logs"])  # another person's id: kept
+
+
 def test_a_hash_scrub_of_whole_ids_matches_the_plain_scrub() -> None:
     # P17.35: the scrub of an id known only by its hash replaces it exactly where the plain id would be
     # replaced (not inside a longer id), whatever the separators around or inside it
