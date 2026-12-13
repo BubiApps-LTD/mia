@@ -587,6 +587,25 @@ def test_verify_task_dead_lane(root):
     ], summary
 
 
+# An `echo` that writes multi-line text as two writes with a pause between them, as a loaded machine can: a reader
+# that stops at the first line (`grep -q`) has exited by the second write, which then dies of SIGPIPE.
+SPLIT_ECHO_SHIM = """echo() { local s="$*"
+  case $s in *$'\\n'*) builtin printf '%s\\n' "${s%%$'\\n'*}"; sleep 0.3; builtin printf '%s\\n' "${s#*$'\\n'}" ;;
+    *) builtin echo "$@" ;; esac; }
+"""
+
+
+def test_verify_task_changed_list_sigpipe(root):
+    # P15 review r2 (P15-K2): under `set -o pipefail`, `echo "$changed" | grep -q PATTERN` fails when grep matches
+    # the first changed path and exits before echo has written the rest; the step was then silently not queued
+    # (mcp:budget missing from the K1 summary on a loaded machine). Every step the changed paths queue still runs.
+    _k1_repo(root)
+    write(root, 'split-echo.sh', SPLIT_ECHO_SHIM)
+    code, out, summary, _spans = _k1(root, 4, BASH_ENV=os.path.join(root, 'split-echo.sh'))
+    assert code == 0, out
+    assert [ln.rsplit(' (', 1)[0] for ln in summary] == [f'PASS {n}' for n in K1_ORDER], summary
+
+
 def test_verify_task_empty_result(root):
     # P17.41 (P17 review r3): a lane killed after it opened a step's result file and before it wrote the line
     # leaves an empty file; that step must be reported as not finished and fail the run, not read as no failure.
@@ -658,7 +677,8 @@ def main():
     for test in (test_lang, test_lang_panel_ui, test_spdx, test_metrics_guard, test_blueprint, test_links,
                  test_commands, test_triggers,
                  test_container, test_image_size, test_smoke, test_verify_task_lanes, test_verify_task_bash32,
-                 test_verify_task_dead_lane, test_verify_task_empty_result, test_verify_batch_lanes):
+                 test_verify_task_dead_lane, test_verify_task_changed_list_sigpipe, test_verify_task_empty_result,
+                 test_verify_batch_lanes):
         with tempfile.TemporaryDirectory() as root:
             test(root)
     print('gate tests passed')
