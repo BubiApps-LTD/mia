@@ -49,10 +49,11 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from itertools import islice
-from typing import Final, Literal
+from typing import Any, Final, Literal
 
-from sqlalchemy import Engine, case, exists, func, literal, or_, select
+from sqlalchemy import Engine, and_, case, exists, func, literal, not_, or_, select, true
 from sqlalchemy.dialects.sqlite import insert
+from sqlalchemy.sql.elements import ColumnElement
 
 from mia.connectors.base.jobs import AUTH_ERROR
 from mia.connectors.base.scope import NOTHING_BOUND_TEXT
@@ -114,7 +115,8 @@ ERRORS_LOOKBACK: Final = timedelta(days=30)
 loads the whole never-pruned jobs table; the jobs table keeps it and the stream's health still reports it.
 Exception (P15.27): on ``auth_error`` the connection's open credential errors are read at any age."""
 ERROR_SCAN: Final = 500
-"""The most failed jobs (newest first, inside ``ERRORS_LOOKBACK``) a connection page resolves (P15.26)."""
+"""The most failed jobs (newest first, inside ``ERRORS_LOOKBACK``) a connection page resolves (P15.26); it
+bounds the resolved errors only, the open ones are selected apart (P15.28)."""
 _CREDENTIAL_ERRORS: Final = frozenset({"auth", "permission"})
 """``jobs.error_kind`` values a passed connection test or any later good job of the connection resolves."""
 _DATA_PULLS: Final = (JobKind.PULL, JobKind.BACKFILL, JobKind.GAP_FILL)
@@ -695,7 +697,11 @@ class ConnectionStreamStore:
         ``ERRORS_LOOKBACK`` are read, only the good jobs that finished after the oldest of them, and each
         failure is resolved through a per-stream index instead of a scan of every later good job. On
         ``auth_error`` the open credential errors older than the lookback (at most ``open_errors``) are read
-        too (P15.27): nothing but a passed test resolves them, so the page keeps the red section."""
+        too (P15.27): nothing but a passed test resolves them, so the page keeps the red section.
+
+        The scan cap bounds resolved errors, never open ones (P15.28): the open failures of the lookback
+        (at most ``open_errors``) are selected in SQL by the same rules as ``_resolved_at``, so many
+        failures of one recovering stream never push an older open error of another stream out."""
         j = jobs.c
         status = j.status
         lookback = to_text(self._clock() - ERRORS_LOOKBACK)
@@ -747,6 +753,19 @@ class ConnectionStreamStore:
                 .limit(scan_errors)
             ).all()
             rejected = held is not None and held.status == AUTH_ERROR
+            # P15.28: the open failures of the lookback, whatever the scan cap left out
+            open_rows = conn.execute(
+                select(*failed_columns)
+                .where(
+                    j.source_id == connection_id,
+                    status == JobStatus.FAILED.value,
+                    j.error.is_not(None),
+                    j.finished_at >= lookback,
+                    _still_open(held.credential_checked_at if held is not None else None, rejected=rejected),
+                )
+                .order_by(j.finished_at.desc(), j.job_id.desc())
+                .limit(open_errors)
+            ).all()
             # P15.27: on auth_error a credential error after the last passed test stays open (P15.25), so
             # the lookback must not hide it; at most ``open_errors`` of them, and no good job resolves them
             stale_credential = (
@@ -811,7 +830,7 @@ class ConnectionStreamStore:
                 job_id=int(r.job_id),
                 error_kind=r.error_kind,
             )
-            for r in [*error_rows, *stale_credential]
+            for r in _newest_first(error_rows, open_rows, stale_credential)
         ]
         resolved = [
             replace(f, resolved_at=_resolved_at(f, successes, checked_at, rejected)) for f in failures
@@ -828,6 +847,61 @@ class ConnectionStreamStore:
             last_success={stream: from_text(at) for stream, at in success_rows if at is not None},
             errors=(*still_open, *recent),
         )
+
+
+def _newest_first(*groups: Iterable[Any]) -> list[Any]:
+    """The failed job rows of ``groups`` once each, newest first (the order the page lists them in)."""
+    unique = {int(r.job_id): r for rows in groups for r in rows}
+    return sorted(unique.values(), key=lambda r: (r.finished_at, int(r.job_id)), reverse=True)
+
+
+def _still_open(credential_checked_at: str | None, *, rejected: bool) -> ColumnElement[bool]:
+    """SQL twin of ``_resolved_at(...) is None`` for a failed ``jobs`` row (P15.28): no later good job
+    resolves it and, for a credential error, no later passed test (off ``auth_error``: no later good job)."""
+    j = jobs.c
+    d = jobs.alias("resolver")
+    later = and_(
+        d.c.source_id == j.source_id,
+        d.c.status == JobStatus.DONE.value,
+        d.c.finished_at.is_not(None),
+        d.c.finished_at > j.finished_at,
+    )
+    covers = or_(
+        j.window_start.is_(None),
+        j.window_end.is_(None),
+        and_(
+            d.c.window_start.is_not(None),
+            d.c.window_end.is_not(None),
+            d.c.window_start <= j.window_start,
+            d.c.window_end >= j.window_end,
+        ),
+    )
+    history = [k.value for k in _HISTORY]
+    resolver = and_(
+        d.c.stream == j.stream,
+        or_(
+            and_(j.kind == JobKind.PULL.value, d.c.kind.in_(sorted(_PULL_RESOLVERS))),
+            and_(j.kind.in_(history), d.c.kind.in_([k.value for k in _DATA_PULLS]), covers),
+            and_(j.kind.not_in([JobKind.PULL.value, *history]), d.c.kind == j.kind),
+        ),
+    )
+    credential = j.error_kind.in_(sorted(_CREDENTIAL_ERRORS))
+    not_tested = (
+        j.finished_at >= to_text(datetime.fromisoformat(credential_checked_at))
+        if credential_checked_at
+        else true()
+    )
+    return or_(
+        and_(
+            or_(j.error_kind.is_(None), not_(credential)),
+            ~exists(select(literal(1)).select_from(d).where(later, resolver)),
+        ),
+        and_(
+            credential,
+            not_tested,
+            true() if rejected else ~exists(select(literal(1)).select_from(d).where(later)),
+        ),
+    )
 
 
 @dataclass(frozen=True)

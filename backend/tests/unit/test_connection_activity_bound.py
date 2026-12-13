@@ -74,13 +74,44 @@ def test_at_most_error_scan_failed_jobs_are_resolved(engine: Engine) -> None:
     queue = JobQueue(engine)
     for i in range(8):
         _job(queue, JobKind.PULL, f"s{i}", NOW - timedelta(hours=8 - i), error=f"500 #{i}")
+        _job(queue, JobKind.PULL, f"s{i}", NOW - timedelta(hours=8 - i, minutes=-30))
 
     store = ConnectionStreamStore(engine, clock=lambda: NOW)
     errors = store.activity(CONN, scan_errors=5).errors
 
-    # the five newest failed jobs, newest first; the three older ones are never read
+    # the five newest failed jobs, newest resolution first; the three older resolved ones are never read
     assert [e.error for e in errors] == ["500 #7", "500 #6", "500 #5", "500 #4", "500 #3"]
     assert len(store.activity(CONN).errors) == 8
+
+
+def test_the_scan_cap_never_pushes_an_open_error_out(engine: Engine) -> None:
+    """P15.28: the scan cap bounds the resolved errors read, never the open ones. 720 failures of one
+    recovering stream (each resolved by its next good pull) do not hide an older open error of another
+    stream, nor open errors beyond the cap; ``open_errors`` still bounds the open list."""
+    queue = JobQueue(engine)
+    start = NOW - timedelta(minutes=20 * 720 + 60)  # the newest resolutions are inside RESOLVED_ERRORS_FOR
+    _job(queue, JobKind.PULL, "broken", start - timedelta(hours=2), error="500 broken")
+    day = (date(2026, 6, 9), date(2026, 6, 9))
+    _job(queue, JobKind.GAP_FILL, "hist", start - timedelta(hours=1), error="400 day", window=day)
+    # a good pull of the history stream does not cover the gap-fill's day: the gap-fill stays open
+    _job(queue, JobKind.PULL, "hist", start - timedelta(minutes=30))
+    for i in range(720):
+        at = start + timedelta(minutes=20 * i)
+        _job(queue, JobKind.PULL, "flaky", at, error=f"500 flaky #{i}")
+        _job(queue, JobKind.PULL, "flaky", at + timedelta(minutes=10))
+    store = ConnectionStreamStore(engine, clock=lambda: NOW)
+
+    errors = store.activity(CONN).errors
+
+    assert [(e.stream, e.error, e.resolved_at) for e in errors[:2]] == [
+        ("hist", "400 day", None),
+        ("broken", "500 broken", None),
+    ]
+    # the newest resolved errors follow, bounded by ``recent_errors``
+    assert [e.error for e in errors[2:]] == [f"500 flaky #{i}" for i in range(719, 709, -1)]
+    # open errors are never cut by the scan, only by ``open_errors``
+    assert [e.error for e in store.activity(CONN, scan_errors=1).errors[:2]] == ["400 day", "500 broken"]
+    assert [e.error for e in store.activity(CONN, open_errors=1, recent_errors=0).errors] == ["400 day"]
 
 
 def test_resolution_inside_the_window_is_unchanged(engine: Engine) -> None:
