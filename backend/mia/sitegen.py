@@ -21,6 +21,7 @@ Pages are deterministic (no timestamps), so ``--check`` is exact.
 import asyncio
 import json
 import re
+import tempfile
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Final, cast
@@ -544,15 +545,33 @@ def diff(pages: Mapping[str, str], root: Path) -> list[str]:
     return problems
 
 
-def tool_problems(pages: Mapping[str, str]) -> list[str]:
-    """Registered MCP tools the generated tool reference does not list (P16.24, R-MCP).
+def served_tool_names() -> list[str]:
+    """Names of the tools the production-built app serves at ``/mcp`` (P16.25).
+
+    ``create_app`` wires every service the way ``mia serve`` does, so a tool of a new service is listed here
+    even when neither ``_lists`` nor ``TOOLS`` knows it. The app is only built in a throwaway data folder;
+    its lifespan never runs, so nothing is opened, synced or served.
+    """
+    from mia.app import create_app  # imported here: the whole service, needed only by the site check
+
+    with tempfile.TemporaryDirectory(prefix="mia-site-") as tmp:
+        server = create_app(data_dir=Path(tmp), scheduler=False).state.mcp_server
+        return [tool.name for tool in asyncio.run(server.list_tools())]
+
+
+def tool_problems(pages: Mapping[str, str], served: Iterable[str] | None = None) -> list[str]:
+    """MCP tools the generated tool reference does not list (P16.24, P16.25, R-MCP).
 
     ``diff`` only compares the committed pages with the generator's own output, so a tool whose service
-    ``_lists`` does not pass would be missing from both and stay green; this compares with the live registry.
+    ``_lists`` does not pass would be missing from both and stay green. This compares with the ``TOOLS``
+    registry and with the tools the production-built app serves (``served``, default
+    ``served_tool_names()``), so a tool of a new service missing from ``_lists`` and ``TOOLS`` is caught too.
     """
     page = pages.get(MCP_REFERENCE, "")
     documented = set(re.findall(r"^## ([a-z0-9_]+)$", page, flags=re.M))
-    return [f"{MCP_REFERENCE}: missing registered tool {n}" for n in tool_names() if n not in documented]
+    live = served_tool_names() if served is None else list(served)
+    names = dict.fromkeys([*tool_names(), *live])
+    return [f"{MCP_REFERENCE}: missing registered tool {n}" for n in names if n not in documented]
 
 
 def write(pages: Mapping[str, str], root: Path) -> list[str]:

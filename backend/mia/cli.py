@@ -815,11 +815,14 @@ def _dev_mcp_docs(args: argparse.Namespace) -> int:
 def _dev_site_reference(args: argparse.Namespace, connectors: Sequence[ConnectorFactory]) -> int:
     root = Path(args.out) if args.out else sitegen.SITE_DOCS
     pages = sitegen.generate(connectors=connectors)
-    unlisted = sitegen.tool_problems(pages)  # P16.24: compare with the live tool registry too
+    unlisted = sitegen.tool_problems(pages)  # P16.24/P16.25: compare with TOOLS and the served app too
     for problem in unlisted:
         print(f"site-reference: {problem}", file=sys.stderr)
     if unlisted:
-        print("site-reference: pass the tool's service to build_server in sitegen._lists", file=sys.stderr)
+        print(
+            "site-reference: pass the tool's service to build_server in sitegen._lists and add it to TOOLS",
+            file=sys.stderr,
+        )
     if args.check:
         problems = sitegen.diff(pages, root)
         for problem in problems:
