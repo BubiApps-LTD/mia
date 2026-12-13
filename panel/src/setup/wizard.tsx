@@ -1046,14 +1046,17 @@ export function SetupWizard({
   const [reached, setReached] = useState<StepNumber>(() => finishLaterStep() ?? 1);
   // the two-factor offer after the password is saved has its own heading (U-16)
   const [totpOffer, setTotpOffer] = useState(false);
+  // the password was saved here: the cached auth status may still say "setup required" until its refresh
+  // answers, and must not hold the wizard on step 2 (or write ?step=2 back into the URL) meanwhile
+  const [passwordSaved, setPasswordSaved] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const first = useRef(true);
 
   const signedIn = auth.authenticated && !auth.setup_required;
-  const waiting = signedIn && setup === null && requested !== 2;
+  const waiting = (signedIn || passwordSaved) && setup === null && requested !== 2;
   const demo = setup?.mode === "demo";
   let furthest: StepNumber;
-  if (auth.setup_required)
+  if (auth.setup_required && !passwordSaved)
     furthest = 2; // the welcome step is information only
   else if (setup === null) furthest = Math.max(reached, 2) as StepNumber;
   else furthest = Math.max(reached, resumeStep(auth, setup)) as StepNumber;
@@ -1115,6 +1118,7 @@ export function SetupWizard({
           goTo(3);
         }}
         onSaved={() => {
+          setPasswordSaved(true);
           setTotpOffer(true);
         }}
       />
