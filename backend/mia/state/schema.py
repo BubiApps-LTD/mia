@@ -71,6 +71,9 @@ jobs = Table(
     # the generation that published a done pull/backfill/gap-fill job's data (revision 0029, P11.47): set by
     # the warehouse publisher for every done job that finished before the publish's build started; else NULL
     Column("published_generation", Integer),
+    # the first passed connection test after a failed job's auth/permission error (revision 0037, P15.31;
+    # ISO 8601 UTC, seconds); a later test never moves it; NULL = none yet, or another kind of job
+    Column("credential_checked_at", Text),
     Index("ix_jobs_ready", "status", "priority", "not_before"),
     Index(
         "ux_jobs_active_dedupe",

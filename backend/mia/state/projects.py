@@ -46,6 +46,7 @@ from sqlalchemy import ColumnElement, Engine, Table, and_, delete, func, insert,
 from sqlalchemy import Connection as SAConnection
 from sqlalchemy.exc import IntegrityError
 
+from mia.scheduler.model import JobStatus, to_text
 from mia.state.db import immediate
 from mia.state.records import credential_record_id, save_in
 from mia.state.schema import (
@@ -54,6 +55,7 @@ from mia.state.schema import (
     cv_schemas,
     deleted_lake_accounts,
     ga4_saved_reports,
+    jobs,
     project_bindings,
     project_repos,
     projects,
@@ -63,6 +65,8 @@ from mia.vault import SealedRecord
 
 CREDENTIAL_FIELDS_KEY: Final = "connections.credential_fields."
 """``settings`` key prefix (``+ connection id``): a connection's filled credential field names (P11.52)."""
+CREDENTIAL_ERRORS: Final = frozenset({"auth", "permission"})
+"""``jobs.error_kind`` values a passed connection test or a later good job of the connection resolves."""
 LEVELS: Final = ("account", "project")
 SELECTOR_TYPES: Final = (
     "store_app",
@@ -250,6 +254,25 @@ class ProjectSnapshot:
 def checked_text(moment: datetime) -> str:
     """``connections.credential_checked_at`` text (ISO 8601 UTC, seconds; P15.05)."""
     return _iso(moment)
+
+
+def resolve_credential_errors(conn: SAConnection, connection_id: str, at: datetime) -> None:
+    """Keep the passed test at ``at`` on the connection's credential errors that had none yet (P15.31).
+
+    Called in the transaction that sets ``connections.credential_checked_at``: that column holds only the
+    newest test, and an error is resolved by the first one after it."""
+    checked = checked_text(at)
+    conn.execute(
+        update(jobs)
+        .where(
+            jobs.c.source_id == connection_id,
+            jobs.c.status == JobStatus.FAILED.value,
+            jobs.c.error_kind.in_(sorted(CREDENTIAL_ERRORS)),
+            jobs.c.credential_checked_at.is_(None),
+            jobs.c.finished_at < to_text(_when(checked)),
+        )
+        .values(credential_checked_at=checked)
+    )
 
 
 def _iso(moment: datetime) -> str:
@@ -657,15 +680,18 @@ class ProjectStore:
     def mark_credential_checked(self, connection_id: str, at: datetime | None = None) -> None:
         """Record that the connection's credential passed a connection test at ``at`` (default: now, P15.05).
 
-        The connection page reads it to mark an earlier ``auth``/``permission`` sync error resolved."""
+        The connection page reads it to mark an earlier ``auth``/``permission`` sync error resolved; each
+        such error keeps the first test after it (``resolve_credential_errors``, P15.31)."""
+        moment = at if at is not None else self._clock()
         with self._writes.begin() as conn:
             result = conn.execute(
                 update(connections)
                 .where(connections.c.connection_id == connection_id)
-                .values(credential_checked_at=checked_text(at if at is not None else self._clock()))
+                .values(credential_checked_at=checked_text(moment))
             )
-        if result.rowcount == 0:
-            raise ProjectNotFoundError(f"connection {connection_id} does not exist")
+            if result.rowcount == 0:
+                raise ProjectNotFoundError(f"connection {connection_id} does not exist")
+            resolve_credential_errors(conn, connection_id, moment)
 
     def renew_connection(self, connection_id: str, *, status: str, expires_at: datetime | None) -> None:
         """A replaced credential was tested: record its status and its expiry (``None`` = none reported)."""

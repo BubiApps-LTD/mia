@@ -22,6 +22,8 @@ P9.19 acceptance (retention and rate limit):
   another project's reads stay;
 - P9.20: a project already over the limits (reads kept before P9.19, or limits lowered) is pruned when the
   writer reads the live reads to publish them, not only when a new read is kept;
+- P9.22: a read stamped in the future (a forward clock jump) is never the point retention counts back from,
+  neither in the publisher nor when that read is kept, so it deletes no older history;
 - each token may make a fixed number of live reads per window; one more is refused before any platform call
   with a plain message, other tokens are not affected, and the window slides with the clock.
 
@@ -44,7 +46,13 @@ from mia.mcp.action_tools import ActionToolService, LiveEntityResult
 from mia.mcp.reader import Caller, ReadError
 from mia.mcp.scope import make_service, publish
 from mia.state import open_state, state_path
-from mia.state.live_reads import MAX_READ_AGE, MAX_READS_PER_PROJECT, live_reads, record_live_read
+from mia.state.live_reads import (
+    MAX_READ_AGE,
+    MAX_READS_PER_PROJECT,
+    SteadyClock,
+    live_reads,
+    record_live_read,
+)
 from mia.state.project_deletion import delete_project
 from mia.state.projects import ProjectStore
 from mia.state.schema import live_entity_reads
@@ -308,6 +316,60 @@ def test_the_publisher_prunes_a_project_already_over_the_limits(site: Site) -> N
     finally:
         conn.close()
     assert rows == [("read_p1_3",), ("read_p2_1",)]  # the newest read of each project
+
+
+def kept_ids(engine: Engine, now: datetime | None = None) -> set[str]:
+    return {r.read_id for r in live_reads(engine, now=now)}
+
+
+def test_a_future_dated_read_does_not_make_the_publisher_delete_older_history(site: Site) -> None:
+    now = datetime(2026, 12, 12, 12, 0, tzinfo=UTC)
+    expired = legacy(site.engine, "p1", "read_expired", "2026-09-12T11:59:59Z")  # 91 days before the newest
+    edge = legacy(site.engine, "p1", "read_edge", "2026-09-13T12:00:00Z")  # exactly 90 days before it
+    newest = legacy(site.engine, "p1", "read_newest", "2026-12-12T12:00:00Z")  # at the current time itself
+    future = legacy(site.engine, "p1", "read_future", "2027-12-12T12:00:00Z")  # the clock was a year ahead
+    only_future = legacy(site.engine, "p2", "read_p2_future", "2027-12-12T12:00:00Z")
+    p2_old = legacy(site.engine, "p2", "read_p2_old", "2026-01-01T00:00:00Z")
+    # p1 is pruned against its newest read that is not in the future; p2 against its only such read.
+    assert kept_ids(site.engine, now) == {edge, newest, future, only_future, p2_old}
+    assert expired not in kept_ids(site.engine, now)
+    # Once the clock really gets there the read counts like any other.
+    assert kept_ids(site.engine, datetime(2027, 12, 12, 12, 0, tzinfo=UTC)) == {future, only_future}
+
+
+def test_a_project_with_only_future_reads_is_not_pruned_by_age_but_keeps_its_cap(site: Site) -> None:
+    now = datetime(2026, 12, 12, tzinfo=UTC)
+    ids = [legacy(site.engine, "p1", f"read_f{n}", f"202{7 + n}-01-01T00:00:00Z") for n in range(3)]
+    assert kept_ids(site.engine, now) == set(ids)
+    assert {r.read_id for r in live_reads(site.engine, max_rows=2, now=now)} == set(ids[1:])
+
+
+def test_keeping_a_read_during_a_forward_clock_jump_deletes_no_history(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    wall, ticks = Clock(), Ticks()
+    monkeypatch.setattr("mia.state.live_reads._clock", SteadyClock(wall, ticks))
+    age, cap = MAX_READ_AGE, MAX_READS_PER_PROJECT
+    old = keep(site.engine, "p1", T0 - timedelta(days=80), max_age=age, max_rows=cap)
+    wall.now, ticks.now = T0 + timedelta(days=365), 1060.0  # a minute later the wall clock says a year
+    jumped = keep(site.engine, "p1", wall.now, max_age=age, max_rows=cap)
+    assert kept_ids(site.engine) == {old, jumped}
+    wall.now, ticks.now = T0 + timedelta(days=20), 1000.0 + timedelta(days=20).total_seconds()
+    # The clock is right again and the old read is 100 days old.
+    later = keep(site.engine, "p1", wall.now, max_age=age, max_rows=cap)
+    assert kept_ids(site.engine) == {jumped, later}
+
+
+def test_the_steady_clock_follows_a_backward_correction_but_not_a_forward_jump() -> None:
+    wall, ticks = Clock(), Ticks()
+    clock = SteadyClock(wall, ticks)
+    assert clock() == T0
+    wall.now, ticks.now = T0 + timedelta(seconds=30), 1030.0
+    assert clock() == T0 + timedelta(seconds=30)
+    wall.now = T0 + timedelta(days=365)
+    assert clock() == T0 + timedelta(seconds=30)
+    wall.now = T0 - timedelta(hours=1)
+    assert clock() == T0 - timedelta(hours=1)
 
 
 @dataclass
