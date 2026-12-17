@@ -697,7 +697,8 @@ class ConnectionStreamStore:
         finished after the oldest of them, once, and each failure is resolved through a per-stream index
         instead of a scan of every later good job (P15 review r1: never one scan per failure). On
         ``auth_error`` the open credential errors older than the lookback (at most ``open_errors``) are read
-        too (P15.27): nothing but a passed test resolves them, so the page keeps the red section.
+        too (P15.27), so the page keeps the red section; one that a good pull had resolved before the
+        connection was held stays resolved (P15.30).
 
         The scan cap bounds resolved errors, never open ones (P15.28): the open failures of the lookback
         (at most ``open_errors``) are selected by ``_resolved_at`` itself, so many
@@ -766,8 +767,22 @@ class ConnectionStreamStore:
                 )
                 .order_by(j.finished_at.desc(), j.job_id.desc())
             ).all()
-            # P15.27: on auth_error a credential error after the last passed test stays open (P15.25), so
-            # the lookback must not hide it; at most ``open_errors`` of them, and no good job resolves them
+            # P15.30: the start of the newest good pull; a credential error that finished before it had been
+            # resolved before this hold (``_resolved_at``: a held connection starts no pull)
+            newest_start = (
+                conn.execute(
+                    select(func.max(j.started_at)).where(
+                        j.source_id == connection_id,
+                        status == JobStatus.DONE.value,
+                        j.kind.in_([k.value for k in _DATA_PULLS]),
+                        j.finished_at.is_not(None),
+                    )
+                ).scalar_one_or_none()
+                if rejected
+                else None
+            )
+            # P15.27: on auth_error a credential error after the last passed test and the last good pull's
+            # start stays open (P15.25), so the lookback must not hide it; at most ``open_errors`` of them
             stale_credential = (
                 conn.execute(
                     select(*failed_columns)
@@ -783,6 +798,7 @@ class ConnectionStreamStore:
                             if held is not None and held.credential_checked_at
                             else ()
                         ),
+                        *((j.finished_at >= newest_start,) if newest_start is not None else ()),
                     )
                     .order_by(j.finished_at.desc(), j.job_id.desc())
                     .limit(open_errors)
@@ -899,12 +915,13 @@ class _DoneIndex:
         i = bisect_right(self.times, at)
         return self.all[i] if i < len(self.all) else None
 
-    def first_started_after(self, at: datetime, *, before: datetime) -> _Done | None:
-        """The first good job (any stream) that started after ``at`` and finished before ``before``."""
+    def first_pull_started_after(self, at: datetime, *, before: datetime | None = None) -> _Done | None:
+        """The first good data pull (any stream) that started after ``at`` and finished before ``before``.
+        A held connection starts none; it does start a repo sync asked for by hand, so that never counts."""
         for d in islice(self.all, bisect_right(self.times, at), None):
-            if d.finished_at >= before:
+            if before is not None and d.finished_at >= before:
                 return None
-            if d.started_at is not None and d.started_at > at:
+            if d.kind in _DATA_PULLS and d.started_at is not None and d.started_at > at:
                 return d
         return None
 
@@ -924,10 +941,11 @@ def _resolved_at(
 
     A credential error (``auth``/``permission``) is resolved by a later passed connection test, at its time
     (only a test moves a connection off ``auth_error`` and records when), unless it was no longer open then
-    (P15.29): a good job of any stream that started after it (a held connection starts no job) and finished
-    before the test resolved it first, at that job's finish. Without one it stays open while the
-    connection is still ``auth_error`` (``rejected``; P15.25: a repo sync or an in-flight pull finishing
-    after the 401 proves nothing); a stray 401 that never stopped the connection, or one whose credential
+    (P15.29): a good pull of any stream that started after it (a held connection starts no pull) and finished
+    before the test resolved it first, at that pull's finish. Without a test, while the connection is
+    ``auth_error`` (``rejected``), only such a pull resolves it: it ran before this hold, so a new hold does
+    not reopen the error (P15.30); a repo sync or an in-flight pull finishing after the 401 proves nothing
+    and it stays open (P15.25). A stray 401 that never stopped the connection, or one whose credential
     was replaced, is resolved by the first later good job of any stream. A pull error is resolved by the
     first later good pull or backfill of the same stream; a backfill or gap-fill error by the first later
     good data job of the same stream whose window covers its window; any other job by a later good job of
@@ -937,14 +955,14 @@ def _resolved_at(
         return None
     if failure.error_kind in _CREDENTIAL_ERRORS:
         if checked_at is not None and checked_at > failed_at:
-            # P15.29: the test resolves it only if it was still open then: a good job that started after
+            # P15.29: the test resolves it only if it was still open then: a good pull that started after
             # the failure (so the connection was not held, ``credential_hold``) and finished before the test
-            # resolved it first; an in-flight job started before the failure proves nothing (P15.25)
-            earlier = successes.first_started_after(failed_at, before=checked_at)
+            # resolved it first; an in-flight pull started before the failure proves nothing (P15.25)
+            earlier = successes.first_pull_started_after(failed_at, before=checked_at)
             return earlier.finished_at if earlier is not None else checked_at
-        if rejected:
-            return None
-        first = successes.first_after(failed_at)
+        first = (
+            successes.first_pull_started_after(failed_at) if rejected else successes.first_after(failed_at)
+        )
         return first.finished_at if first is not None else None
     same = successes.stream_after(failure.stream, failed_at)
     if failure.kind == JobKind.PULL.value:

@@ -26,7 +26,7 @@ NOT_STARTED · IN_PROGRESS (at least one task done) · BLOCKED (only manual task
 | P12 | BLOCKED | Open source launch preparation | P12.12 (⏸M21 waits on the first scheduled routine run; P12.09 ⏸M20 needs a person; P12.07 ⏸M12, P12.08 ⏸M02,M08, P12.10 ⏸M07,M08,M13,M14; P12.01–P12.06, P12.11, P12.13–P12.17 done, phase recorded after P12.14, after P12.15–P12.16 and after P12.17 (decision task), K2 PASS) |
 | P13 | DONE | Panel UX round | — (P13.01–P13.35 done; G-JUDGE waived by the owner, M25 done; phase recorded) |
 | P14 | DONE | Real-data chat readiness | — (P14.01–P14.29 done, phase recorded; P14.30 moved to P15.11) |
-| P15 | IN_PROGRESS | Chat readiness leftovers | P15.30–P15.32 (from phase review; P15.01–P15.29 done) |
+| P15 | IN_PROGRESS | Chat readiness leftovers | P15.31–P15.32 (from phase review; P15.01–P15.30 done) |
 | P16 | IN_PROGRESS | MCP parity infrastructure and agent-first setup | — (P16.04–P16.09, P16.11–P16.13, P16.16–P16.25 done (P16.23–P16.25 from phase review); P16.10 waits for P16.02, P16.14 for P16.03; P16.01 ⏸M31, P16.02 ⏸M32, P16.03 ⏸M33 wait for owner decisions) |
 | P17 | IN_PROGRESS | MCP tools for every panel screen | — (r3 known issues done; P17.34–P17.43 done); P17.21 waits on P16.14 (⏸M33), P17.27 ⏸M31, P17.32 and P17.33 wait on P17.21 (P17.01–P17.20, P17.22–P17.26, P17.28–P17.31 done; review r0–r5 recorded; phase recorded) |
 | P18 | IN_PROGRESS | Project memory: store, budgets and agent access | — (P18.03–P18.06, P18.08–P18.18 done, phase recorded, phase review PASS; review follow-ups P18.17–P18.18 done; P18.01 ⏸M40, P18.02 ⏸M41 owner decisions; P18.07 waits on P18.02) |
@@ -266,7 +266,7 @@ infra/scripts/gate verify:smoke
 - [x] **P15.27 — A credential error older than the 30-day lookback stays listed while the connection is on auth_error.** `backend/mia/state/connections.py:735`: the lookback hides the open error of a connection on auth_error 31+ days. Kaynak: P15 faz review.
 - [x] **P15.28 — The activity() scan cap bounds resolved errors, never open ones.** `backend/mia/state/connections.py:738`: 720 failures of one recovering stream push an older open error out. Kaynak: P15 faz review.
 - [x] **P15.29 — A passed connection test resolves only an error still open at that time.** `backend/mia/state/connections.py:856`: a later test overrides an earlier good job, so an old resolved error reappears. Kaynak: P15 faz review.
-- [ ] **P15.30 — A new auth hold does not bring back credential errors that a later pull had already resolved.** `backend/mia/state/connections.py:778`: a 40-day-old 403 resolved by a good pull is listed as open once another rejection puts the connection on auth_error. Kaynak: P15 faz review.
+- [x] **P15.30 — A new auth hold does not bring back credential errors that a later pull had already resolved.** `backend/mia/state/connections.py:778`: a 40-day-old 403 resolved by a good pull is listed as open once another rejection puts the connection on auth_error. Kaynak: P15 faz review.
 - [ ] **P15.31 — A second passed test does not bring an expired credential error back.** `backend/mia/state/connections.py:981`: overwriting credential_checked_at re-dates a resolution to a pull that started after it, so an error already out of the 7-day list reappears. Kaynak: P15 faz review.
 - [ ] **P15.32 — Open failures cannot use up the scan budget meant for resolved errors.** `backend/mia/state/connections.py:753`: 500 newer open failures push a 5-day-old resolved error out of the capped query. Kaynak: P15 faz review.
 

@@ -154,8 +154,9 @@ def test_an_open_credential_error_older_than_the_lookback_stays_listed_on_auth_e
     _job(queue, JobKind.PULL, "b", old + timedelta(hours=1), error="403 denied", error_kind="permission")
     _job(queue, JobKind.PULL, "b", old + timedelta(hours=2), error="500 old")
     store.set_connection_status(CONN, "auth_error")
-    # a good job and a pull error inside the window
-    _job(queue, JobKind.PULL, "c", NOW - timedelta(days=2))
+    # a good job and a pull error inside the window; a held connection starts no pull, only a repo sync asked
+    # for by hand, which proves nothing about the key (P15.30)
+    _job(queue, JobKind.REPO_SYNC, "repo:a/b", NOW - timedelta(days=2))
     _job(queue, JobKind.PULL, "c", NOW - timedelta(days=1), error="500 new")
     activity = ConnectionStreamStore(engine, clock=lambda: NOW).activity
 
@@ -204,6 +205,40 @@ def test_a_passed_test_resolves_only_a_credential_error_still_open_at_that_time(
     assert {e.error: e.resolved_at for e in soon(CONN).errors}["403 optional"] == t1 + timedelta(hours=1)
     early = {e.error: e.resolved_at for e in activity(CONN, recent_errors=10).errors}
     assert early.get("403 optional") is None  # older than RESOLVED_ERRORS_FOR: not listed at all
+
+
+def test_a_new_auth_hold_does_not_reopen_credential_errors_a_later_pull_had_resolved(engine: Engine) -> None:
+    """P15.30: a rejection that puts the connection on ``auth_error`` opens only the credential errors no good
+    pull had started after. Older ones a good pull had resolved keep that resolution, before and inside the
+    lookback. A repo sync asked for by hand runs on a held connection too, so it proves nothing (P15.25)."""
+    store = ProjectStore(engine)
+    store.add_connection(CONN, source="example_ads", level="account", display_name="Example")
+    queue = JobQueue(engine)
+    old, recent, hold = NOW - timedelta(days=40), NOW - timedelta(days=4), NOW - timedelta(days=1)
+    # a 40-day-old optional 403 and a stray 401 four days ago, each followed by a good pull an hour later
+    _job(queue, JobKind.PULL, "charts", old, error="403 old", error_kind="permission")
+    _job(queue, JobKind.PULL, "revenue", old + timedelta(hours=1))
+    _job(queue, JobKind.PULL, "charts", recent, error="401 stray", error_kind="auth")
+    _job(queue, JobKind.PULL, "revenue", recent + timedelta(hours=1))
+    # the rejection that holds the connection, then a repo sync started by hand during the hold
+    _job(queue, JobKind.PULL, "revenue", hold, error="401 rejected", error_kind="auth")
+    store.set_connection_status(CONN, "auth_error")
+    _job(queue, JobKind.REPO_SYNC, "repo:a/b", hold + timedelta(hours=1))
+
+    def listed(at: datetime) -> list[tuple[str, datetime | None]]:
+        errors = ConnectionStreamStore(engine, clock=lambda: at).activity(CONN).errors
+        return [(e.error, e.resolved_at) for e in errors]
+
+    assert listed(NOW) == [("401 rejected", None), ("401 stray", recent + timedelta(hours=1))]
+    # the hold outlives the lookback: its own error stays open (P15.27), the resolved ones stay away
+    assert listed(NOW + ERRORS_LOOKBACK + timedelta(days=5)) == [("401 rejected", None)]
+    # the passed test resolves the hold's error at its time and re-dates nothing
+    store.mark_credential_checked(CONN, hold + timedelta(hours=2))
+    store.set_connection_status(CONN, "active")
+    assert listed(NOW) == [
+        ("401 rejected", hold + timedelta(hours=2)),
+        ("401 stray", recent + timedelta(hours=1)),
+    ]
 
 
 def _bulk(engine: Engine, rows: Sequence[Mapping[str, object]]) -> None:
