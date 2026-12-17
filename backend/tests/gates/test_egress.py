@@ -77,6 +77,10 @@ NETWORK_PATHS: dict[str, str] = {
 }
 
 
+# Proxy settings of the host running the tests; urllib reads both spellings.
+PROXY_VARS = tuple(v for n in ("http_proxy", "https_proxy", "all_proxy") for v in (n, n.upper()))
+
+
 class EgressAttemptError(OSError):
     """Raised by the guard instead of opening a connection."""
 
@@ -109,6 +113,10 @@ class SocketGuard:
         def create_connection(address: Any, *args: Any, **kwargs: Any) -> Any:
             guard._block(f"create_connection {address!r}")
 
+        # Record the real target, not the host's proxy: no proxy variables, and no cached opener holding them.
+        for name in PROXY_VARS:
+            mp.delenv(name, raising=False)
+        mp.setattr(urllib.request, "_opener", None)
         mp.setattr(socket.socket, "connect", connect)
         mp.setattr(socket.socket, "connect_ex", connect_ex)
         mp.setattr(socket, "getaddrinfo", getaddrinfo)
@@ -194,6 +202,21 @@ def test_guard_fails_on_a_planted_outbound_call(guard: SocketGuard) -> None:
     assert any("203.0.113.10" in a for a in guard.attempts)
     assert any("updates.example.invalid" in a for a in guard.attempts)
     assert any("198.51.100.7" in a for a in guard.attempts)
+
+
+def test_guard_records_the_target_when_the_host_sets_a_proxy(monkeypatch: pytest.MonkeyPatch) -> None:
+    # P15 review r1: on a host with HTTPS_PROXY set, urllib dialled the proxy and the guard recorded the proxy
+    # address, so the planted call above was not recognized.
+    for name in PROXY_VARS:
+        monkeypatch.setenv(name, "http://192.0.2.1:8888")
+    # urlopen caches its first opener with the proxies of that moment: plant one that an earlier call left.
+    monkeypatch.setattr(urllib.request, "_opener", urllib.request.build_opener())
+    guard = SocketGuard()
+    guard.install(monkeypatch)
+    with pytest.raises(OSError, match="egress blocked"):
+        urllib.request.urlopen("https://updates.example.invalid/latest")
+    assert len(guard.attempts) == 1, guard.attempts
+    assert "updates.example.invalid" in guard.attempts[0]
 
 
 # --- 3. connector egress_domains allowlist ---------------------------------------------------------
