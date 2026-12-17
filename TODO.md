@@ -20,7 +20,7 @@ NOT_STARTED · IN_PROGRESS (at least one task done) · BLOCKED (only manual task
 | P6 | DONE | Connector wave 3 | — (P6.09, P6.10 skipped, ADR-0033; P6.01–P6.08, P6.11, P6.12 done, phase recorded) |
 | P7 | DONE | Link layer and automatic assignment | — (P7.01–P7.17 done, phase recorded) |
 | P8 | DONE | GitHub integration | — (P8.01–P8.11 done, phase recorded) |
-| P9 | BLOCKED | Approved write engine | P9.12 (⏸M26) open; P9.22 open from phase review; P9.01–P9.11, P9.13–P9.21 done, phase recorded |
+| P9 | BLOCKED | Approved write engine | P9.12 (⏸M26) open; P9.01–P9.11, P9.13–P9.22 done, phase recorded |
 | P10 | BLOCKED | Remote access, OAuth, backup | P10.07 (⏸M24 public HTTPS name; P10.01–P10.06, P10.08 done, phase recorded) |
 | P11 | IN_PROGRESS | Pilot | P11.04 ⏸M29; P11.05 ⏸M28 (reopened; Q-04, Q-06, Q-08 answered, Q-07 partly; MV-04…MV-11 open), P11.06 ⏸M26, P11.09 ⏸M11; P11.01–P11.03, P11.07, P11.08, P11.10–P11.66, P11.68–P11.73, P11.75–P11.77 done; P11.67, P11.74 skipped (folded); phase recorded (P11.75–P11.77 from review) |
 | P12 | BLOCKED | Open source launch preparation | P12.12 (⏸M21 waits on the first scheduled routine run; P12.09 ⏸M20 needs a person; P12.07 ⏸M12, P12.08 ⏸M02,M08, P12.10 ⏸M07,M08,M13,M14; P12.01–P12.06, P12.11, P12.13–P12.17 done, phase recorded after P12.14, after P12.15–P12.16 and after P12.17 (decision task), K2 PASS) |
@@ -136,7 +136,7 @@ infra/scripts/gate verify:smoke
 - [ ] ⏸M26 ⛓P9.11 **P9.12 — Real-account write (K4).** One small reversible action on a real account through the full flow; MV row (may run with P11).
 - 4 more closed tasks (P9.18–P9.21) moved to [docs/todo/archive.md](docs/todo/archive.md#p9-p18-closed-tasks-moved-2026-12-13) on 2026-12-13 for the TODO budget.
 
-- [ ] ⛓P9.20 **P9.22 — Publisher prune ignores a future-dated read.** `live_reads.py:130`: prune anchors on the newest read per project, so one read stamped by a forward clock jump deletes the older history; anchor on the current time or skip future reads. Kritik yol. Kaynak: P9 faz review.
+- [x] ⛓P9.20 **P9.22 — Publisher prune ignores a future-dated read.** `live_reads.py:130`: prune anchors on the newest read per project, so one read stamped by a forward clock jump deletes the older history; anchor on the current time or skip future reads. Kritik yol. Kaynak: P9 faz review.
 
 ### Kabul kriterleri
 - `writes:guard` and `scn_propose_approve_execute` pass (all action types; stale, guardrail violation, partial success, undo).
