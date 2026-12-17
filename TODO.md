@@ -22,7 +22,7 @@ NOT_STARTED · IN_PROGRESS (at least one task done) · BLOCKED (only manual task
 | P8 | DONE | GitHub integration | — (P8.01–P8.11 done, phase recorded) |
 | P9 | BLOCKED | Approved write engine | P9.12 (⏸M26) open; P9.01–P9.11, P9.13–P9.22 done, phase recorded |
 | P10 | BLOCKED | Remote access, OAuth, backup | P10.07 (⏸M24 public HTTPS name; P10.01–P10.06, P10.08 done, phase recorded) |
-| P11 | IN_PROGRESS | Pilot | P11.04 ⏸M29; P11.05 ⏸M28 (reopened; Q-04, Q-06, Q-08 answered, Q-07 partly; MV-04…MV-11 open), P11.06 ⏸M26, P11.09 ⏸M11; P11.01–P11.03, P11.07, P11.08, P11.10–P11.66, P11.68–P11.73, P11.75–P11.77 done; P11.67, P11.74 skipped (folded); phase recorded (P11.75–P11.77 from review) |
+| P11 | IN_PROGRESS | Pilot | P11.04 ⏸M29; P11.05 ⏸M28 (reopened; Q-04, Q-06, Q-08 answered, Q-07 partly; MV-04…MV-11 open), P11.06 ⏸M26, P11.09 ⏸M11; P11.01–P11.03, P11.07, P11.08, P11.10–P11.66, P11.68–P11.73, P11.75–P11.78 done; P11.67, P11.74 skipped (folded); phase recorded (P11.75–P11.77 from review, P11.78 from the 2026-12-17 redeploy) |
 | P12 | BLOCKED | Open source launch preparation | P12.12 (⏸M21 waits on the first scheduled routine run; P12.09 ⏸M20 needs a person; P12.07 ⏸M12, P12.08 ⏸M02,M08, P12.10 ⏸M07,M08,M13,M14; P12.01–P12.06, P12.11, P12.13–P12.17 done, phase recorded after P12.14, after P12.15–P12.16 and after P12.17 (decision task), K2 PASS) |
 | P13 | DONE | Panel UX round | — (P13.01–P13.35 done; G-JUDGE waived by the owner, M25 done; phase recorded) |
 | P14 | DONE | Real-data chat readiness | — (P14.01–P14.29 done, phase recorded; P14.30 moved to P15.11) |
@@ -186,6 +186,7 @@ infra/scripts/gate verify:smoke
 - [ ] ⏸M28 ⛓P11.03 **P11.05 — Q-01…Q-08 sessions (K4).** One Claude Code session per question with provenance, the agent connected to the pilot server over MCP; MV rows for the product owner's judgment. Q-05 uses Simple Kashbok's Apple Ads data (ADR-0033 note 2026-11-05); Meta and TikTok parts are stated as unsupported in the pilot ([ADR-0033](docs/architecture/adr/0033-internal-pilot-first-and-docs-verified-connectors.md)). Reopened 2026-12-03 (P11.05 review): results in [Q sessions](docs/product/pilot-apps.md#q-sessions); Q-01…Q-03 and Q-05 run again after M28 per the [ad-data spec](docs/product/pilot-tasks.md#p1174--q-01q-03-and-q-05-sessions-on-ad-data) (formerly P11.74); the task closes when the product owner has judged MV-04…MV-11.
 - [ ] ⏸M26 ⛓P11.03 **P11.06 — Pilot write.** One approved write applied and verified on a pilot app (closes P9.12 if still open).
 - [ ] ⏸M11 ⛓P11.03 **P11.09 — GitHub repos in the pilot.** Bind pilot repos with the M11 PAT and check J-06/J-08 paths on real code.
+- [x] **P11.78 — App Store engagement builds on a real account's report history.** The 2026-12-17 pilot redeploy could not publish: the P15.23 `IN` join over both code columns of `link.country_codes` hits a DuckDB 2.0.0 internal error; now one equality lookup. Kaynak: pilot redeploy.
 
 ### Kabul kriterleri
 - Reconciliation within tolerance; `eval_agent_pack` passes.

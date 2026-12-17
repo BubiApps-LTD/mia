@@ -14,12 +14,16 @@
   files) is looked up like the API territories, an unlisted code is NULL.
 - A scan of every ``country`` column of the built core and hist tables finds no value that is not two
   letters (GA4's country names in the firebase events tables are documented as names and left out).
+- The country lookup of the engagement table builds on a report history as large as a real account's
+  (hundreds of instances that replace each other's days): an ``IN`` join over both code columns made DuckDB
+  2.0.0 fail there with an internal error, and with it every publish of the pilot (2026-12-17).
 """
 
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import duckdb
+import pytest
 
 from mia.connectors.app_store_connect import AppStoreConnectConnector
 from mia.connectors.app_store_connect import fake as asc_fake
@@ -171,3 +175,57 @@ async def test_core_and_hist_country_columns_are_alpha2(tmp_path: Path) -> None:
                 f"SELECT count(*) FROM {relation} WHERE length(country) <> 2"  # noqa: S608 - catalog names
             ).fetchone()
             assert bad == (0,), relation
+
+
+def _engagement_history(conn: duckdb.DuckDBPyConnection, rows: int) -> None:
+    """The inputs of ``core.store_engagement_daily`` for 4 apps x 330 instances that overlap on 50 days."""
+    conn.execute("CREATE SCHEMA raw; CREATE SCHEMA core; CREATE SCHEMA link")
+    codes = load_models(models_dir()).models["link.country_codes"].sql
+    conn.execute(f"CREATE TABLE link.country_codes AS {codes}")
+    conn.execute(
+        "CREATE TABLE core.project_bindings AS SELECT 'app_store_connect' AS source, 'store_app' AS"
+        " selector_type, '100' AS selector_value, 'prj-a' AS project_id"
+    )
+    conn.execute(
+        """CREATE TABLE raw.published_pulls AS
+        SELECT 'app_store_connect' AS source, 'analytics_engagement_daily' AS stream, 'acc' AS account_id,
+            'pull-' || a || '-' || v AS pull_id, pull_id AS data_pull_id,
+            TIMESTAMPTZ '2026-01-01 00:00:00Z' + to_hours(v) AS pulled_at,
+            CAST(DATE '2026-01-01' + CAST(v AS INTEGER) AS VARCHAR) AS source_revision
+        FROM range(4) AS x(a), range(330) AS y(v)"""
+    )
+    conn.execute(
+        """CREATE TABLE raw.app_store_connect__analytics_engagement_daily AS
+        WITH dice AS (  -- fixed pseudo-random numbers in [0, 1): the same rows on every run
+            SELECT i, hash(i, 1) / 2.0 ** 64 AS d1, hash(i, 2) / 2.0 ** 64 AS d2,
+                hash(i, 3) / 2.0 ** 64 AS d3,
+                CAST(hash(i, 4) % 4 AS INTEGER) AS a, CAST(hash(i, 5) % 330 AS INTEGER) AS v
+            FROM range($1) AS t(i)
+        ),
+        codes AS (SELECT list(alpha2 ORDER BY alpha3) AS l FROM link.country_codes)
+        SELECT 'acc' AS account_id, 'pull-' || a || '-' || v AS pull_id, CAST(100 + a AS VARCHAR) AS app_id,
+            DATE '2025-01-01' + CAST(v + floor(d1 * 3) AS INTEGER) % 50 AS source_date,
+            'America/Los_Angeles' AS source_tz, i AS line_number, DATE '2026-01-01' + v AS processing_date,
+            'note' AS privacy_note,
+            CAST(json_object(
+                'Event', 'Impression', 'Device', 'iPhone', 'Platform Version', 'iOS ' || floor(d3 * 40),
+                'Territory', (SELECT l FROM codes)[1 + CAST(floor(d2 ** 3 * 170) AS INTEGER)],
+                'Counts', CAST(CAST(floor(d1 * 300) AS INTEGER) AS VARCHAR), 'Unique Counts', ''
+            ) AS VARCHAR) AS fields_json
+        FROM dice ORDER BY a, v, i""",
+        [rows],
+    )
+
+
+@pytest.mark.parametrize("threads", [1, 2])
+def test_engagement_country_lookup_builds_on_a_large_report_history(threads: int) -> None:
+    model = load_models(models_dir()).models["core.store_engagement_daily"]
+    with duckdb.connect(config={"threads": threads}) as conn:
+        _engagement_history(conn, 310_000)
+        conn.execute(f"CREATE TABLE built AS {model.sql}")
+        rows, uncoded, changed = conn.execute(
+            "SELECT count(*), count(*) FILTER (country IS NULL), count(*) FILTER (country <> territory)"
+            " FROM built"
+        ).fetchone() or (0, 0, 0)
+        assert rows > 0
+        assert (uncoded, changed) == (0, 0)  # every territory here is a listed two-letter code

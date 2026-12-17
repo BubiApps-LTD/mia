@@ -507,32 +507,32 @@ P9 stays open in `TODO.md` for its manual-gated tasks; its closed tasks live her
 
 - **Durum:** NOT_STARTED
 - **Bağımlılık:** P14
-- **Amaç:** Close what the P14 live E2E re-run and the 2026-12-09 pilot left open: a stray 401 never stops a source, status tools agree, resolved errors look resolved, agents never guess validity ends, column names, coverage or units ([specs](docs/product/pilot-leftovers-tasks.md)).
+- **Amaç:** Close what the P14 live E2E re-run and the 2026-12-09 pilot left open: a stray 401 never stops a source, status tools agree, resolved errors look resolved, agents never guess validity ends, column names, coverage or units ([specs](../../docs/product/pilot-leftovers-tasks.md)).
 
 ### Tasks
-- [x] **P15.01 — A stray App Store Connect 401 is re-signed and retried once.** Spec: [P15](docs/product/pilot-leftovers-tasks.md#p1501).
-- [x] **P15.02 — Only repeated credential rejections put a connection on auth_error.** Spec: [P15](docs/product/pilot-leftovers-tasks.md#p1502).
-- [x] **P15.03 — A connection on auth_error recovers by itself once its unchanged credential passes again.** Spec: [P15](docs/product/pilot-leftovers-tasks.md#p1503).
-- [x] **P15.04 — The App Store Connect ZIP-of-gzip report answer has a network-shaped guard test and the 2026-06-09 gap closes on the redeployed pilot.** Spec: [P15](docs/product/pilot-leftovers-tasks.md#p1504).
-- [x] ⛓P15.03 **P15.05 — The connection API marks each sync error resolved or open.** Spec: [P15](docs/product/pilot-leftovers-tasks.md#p1505). Kritik yol.
-- [x] ⛓P15.05 **P15.06 — The panel folds resolved sync errors below the open ones.** Spec: [P15](docs/product/pilot-leftovers-tasks.md#p1506).
-- [x] ⛓P14.16 **P15.07 — Stream status follows the connection's credential state.** Spec: [P15](docs/product/pilot-leftovers-tasks.md#p1507). Kritik yol.
-- [x] ⛓P15.07 **P15.08 — A sync_status source filter that matches no connection in scope says why.** Spec: [P15](docs/product/pilot-leftovers-tasks.md#p1508). Kritik yol.
-- [x] ⛓P15.07 **P15.09 — sync_status job and pull counters can be read together.** Spec: [P15](docs/product/pilot-leftovers-tasks.md#p1509). Kritik yol.
-- [x] ⛓P14.14 **P15.10 — meta.capabilities never says available for a table its feeding stream has not filled yet.** Spec: [P15](docs/product/pilot-leftovers-tasks.md#p1510).
-- [x] ⛓P14.10,P14.11 **P15.11 — RevenueCat scan coverage is one unambiguous answer in sync_status and provenance.** Spec: [P15](docs/product/pilot-leftovers-tasks.md#p1511). Kritik yol.
-- [x] ⛓P15.11 **P15.12 — RevenueCat subscription status is always served with its read time.** Spec: [P15](docs/product/pilot-leftovers-tasks.md#p1512).
-- [x] **P15.13 — Query results show an open validity end as 'infinity'.** Spec: [P15](docs/product/pilot-leftovers-tasks.md#p1513).
-- [x] **P15.14 — The catalog and the instructions state that an open validity end is 'infinity', never NULL.** Spec: [P15](docs/product/pilot-leftovers-tasks.md#p1514). Kritik yol.
-- [x] ⛓P15.11,P15.14 **P15.15 — The currency instruction names the exact core.fx_rates join columns.** Spec: [P15](docs/product/pilot-leftovers-tasks.md#p1515). Kritik yol.
-- [x] ⛓P15.11,P15.15 **P15.16 — The RevenueCat coverage caveats name the customer key of raw.revenuecat__customers.** Spec: [P15](docs/product/pilot-leftovers-tasks.md#p1516). Kritik yol.
-- [x] **P15.17 — An unknown column name points to the documented column of the same meaning.** Spec: [P15](docs/product/pilot-leftovers-tasks.md#p1517). Kritik yol.
-- [x] **P15.18 — source_query_ga4 answers from its own pull without waiting for a warehouse publish.** Spec: [P15](docs/product/pilot-leftovers-tasks.md#p1518). Kritik yol.
-- [x] **P15.19 — Vendor chart counts and rates carry no currency.** Spec: [P15](docs/product/pilot-leftovers-tasks.md#p1519). Kritik yol.
-- [x] **P15.20 — Google Play statistics show no value as NULL, never as 0.** Spec: [P15](docs/product/pilot-leftovers-tasks.md#p1520). Kritik yol.
-- [x] ⛓P14.01 **P15.21 — Play sales, earnings and subscription report lines pulled before P14.01 get their package.** Spec: [P15](docs/product/pilot-leftovers-tasks.md#p1521).
-- [x] ⛓P15.14 **P15.22 — Store prices state when each scheduled price ends and join RevenueCat products by key.** Spec: [P15](docs/product/pilot-leftovers-tasks.md#p1522). Kritik yol.
-- [x] ⛓P15.22 **P15.23 — Every core and hist country column is ISO 3166-1 alpha-2.** Spec: [P15](docs/product/pilot-leftovers-tasks.md#p1523). Kritik yol.
+- [x] **P15.01 — A stray App Store Connect 401 is re-signed and retried once.** Spec: [P15](../../docs/product/pilot-leftovers-tasks.md#p1501).
+- [x] **P15.02 — Only repeated credential rejections put a connection on auth_error.** Spec: [P15](../../docs/product/pilot-leftovers-tasks.md#p1502).
+- [x] **P15.03 — A connection on auth_error recovers by itself once its unchanged credential passes again.** Spec: [P15](../../docs/product/pilot-leftovers-tasks.md#p1503).
+- [x] **P15.04 — The App Store Connect ZIP-of-gzip report answer has a network-shaped guard test and the 2026-06-09 gap closes on the redeployed pilot.** Spec: [P15](../../docs/product/pilot-leftovers-tasks.md#p1504).
+- [x] ⛓P15.03 **P15.05 — The connection API marks each sync error resolved or open.** Spec: [P15](../../docs/product/pilot-leftovers-tasks.md#p1505). Kritik yol.
+- [x] ⛓P15.05 **P15.06 — The panel folds resolved sync errors below the open ones.** Spec: [P15](../../docs/product/pilot-leftovers-tasks.md#p1506).
+- [x] ⛓P14.16 **P15.07 — Stream status follows the connection's credential state.** Spec: [P15](../../docs/product/pilot-leftovers-tasks.md#p1507). Kritik yol.
+- [x] ⛓P15.07 **P15.08 — A sync_status source filter that matches no connection in scope says why.** Spec: [P15](../../docs/product/pilot-leftovers-tasks.md#p1508). Kritik yol.
+- [x] ⛓P15.07 **P15.09 — sync_status job and pull counters can be read together.** Spec: [P15](../../docs/product/pilot-leftovers-tasks.md#p1509). Kritik yol.
+- [x] ⛓P14.14 **P15.10 — meta.capabilities never says available for a table its feeding stream has not filled yet.** Spec: [P15](../../docs/product/pilot-leftovers-tasks.md#p1510).
+- [x] ⛓P14.10,P14.11 **P15.11 — RevenueCat scan coverage is one unambiguous answer in sync_status and provenance.** Spec: [P15](../../docs/product/pilot-leftovers-tasks.md#p1511). Kritik yol.
+- [x] ⛓P15.11 **P15.12 — RevenueCat subscription status is always served with its read time.** Spec: [P15](../../docs/product/pilot-leftovers-tasks.md#p1512).
+- [x] **P15.13 — Query results show an open validity end as 'infinity'.** Spec: [P15](../../docs/product/pilot-leftovers-tasks.md#p1513).
+- [x] **P15.14 — The catalog and the instructions state that an open validity end is 'infinity', never NULL.** Spec: [P15](../../docs/product/pilot-leftovers-tasks.md#p1514). Kritik yol.
+- [x] ⛓P15.11,P15.14 **P15.15 — The currency instruction names the exact core.fx_rates join columns.** Spec: [P15](../../docs/product/pilot-leftovers-tasks.md#p1515). Kritik yol.
+- [x] ⛓P15.11,P15.15 **P15.16 — The RevenueCat coverage caveats name the customer key of raw.revenuecat__customers.** Spec: [P15](../../docs/product/pilot-leftovers-tasks.md#p1516). Kritik yol.
+- [x] **P15.17 — An unknown column name points to the documented column of the same meaning.** Spec: [P15](../../docs/product/pilot-leftovers-tasks.md#p1517). Kritik yol.
+- [x] **P15.18 — source_query_ga4 answers from its own pull without waiting for a warehouse publish.** Spec: [P15](../../docs/product/pilot-leftovers-tasks.md#p1518). Kritik yol.
+- [x] **P15.19 — Vendor chart counts and rates carry no currency.** Spec: [P15](../../docs/product/pilot-leftovers-tasks.md#p1519). Kritik yol.
+- [x] **P15.20 — Google Play statistics show no value as NULL, never as 0.** Spec: [P15](../../docs/product/pilot-leftovers-tasks.md#p1520). Kritik yol.
+- [x] ⛓P14.01 **P15.21 — Play sales, earnings and subscription report lines pulled before P14.01 get their package.** Spec: [P15](../../docs/product/pilot-leftovers-tasks.md#p1521).
+- [x] ⛓P15.14 **P15.22 — Store prices state when each scheduled price ends and join RevenueCat products by key.** Spec: [P15](../../docs/product/pilot-leftovers-tasks.md#p1522). Kritik yol.
+- [x] ⛓P15.22 **P15.23 — Every core and hist country column is ISO 3166-1 alpha-2.** Spec: [P15](../../docs/product/pilot-leftovers-tasks.md#p1523). Kritik yol.
 - [x] **P15.24 — source_query_ga4 answers its first call on a data folder with no published generation.** `backend/mia/mcp/reader.py:1480`: `rows_page` failed after the GA4 pull spent quota. Kaynak: P15 faz review.
 - [x] **P15.25 — A credential error stays open while the connection is still on auth_error.** `backend/mia/state/connections.py:770`: any later DONE job hid the red section and Replace key. Kaynak: P15 faz review.
 - [x] **P15.26 — Connection detail activity() is bounded as the job history grows.** `backend/mia/state/connections.py:706`: every failed job was loaded per request. Kaynak: P15 faz review.

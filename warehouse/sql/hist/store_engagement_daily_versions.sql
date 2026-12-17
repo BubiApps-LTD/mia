@@ -104,6 +104,14 @@ app_projects AS (
     WHERE selector_type = 'store_app'
     GROUP BY source, selector_value
 ),
+countries AS (
+    -- every code of link.country_codes, two- and three-letter, with its alpha-2 (no code is in both columns):
+    -- one equality lookup. An IN over both columns makes DuckDB 2.0.0 fail the whole build with an internal
+    -- error ("dict-surviving cache") on a real report lake
+    SELECT alpha2 AS code, alpha2 FROM link.country_codes
+    UNION ALL
+    SELECT alpha3 AS code, alpha2 FROM link.country_codes
+),
 versioned AS (
     SELECT
         'app_store_connect' AS source,
@@ -133,7 +141,7 @@ versioned AS (
     LEFT JOIN app_projects AS p ON p.source = 'app_store_connect' AND p.app_ref = l.app_id
     -- P15.23: country is Apple's Territory as ISO 3166-1 alpha-2 by exact lookup (V-07): a listed two-letter
     -- code stays, a three-letter one (XKS for Kosovo included) maps to its alpha-2; an unlisted code gives NULL
-    LEFT JOIN link.country_codes AS cc ON l.territory IN (cc.alpha2, cc.alpha3)
+    LEFT JOIN countries AS cc ON cc.code = l.territory
 ),
 keyed AS (
     -- per key (the core keys): is it still in core, and when did the last version that held it there end
