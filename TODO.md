@@ -26,7 +26,7 @@ NOT_STARTED · IN_PROGRESS (at least one task done) · BLOCKED (only manual task
 | P12 | BLOCKED | Open source launch preparation | P12.12 (⏸M21 waits on the first scheduled routine run; P12.09 ⏸M20 needs a person; P12.07 ⏸M12, P12.08 ⏸M02,M08, P12.10 ⏸M07,M08,M13,M14; P12.01–P12.06, P12.11, P12.13–P12.17 done, phase recorded after P12.14, after P12.15–P12.16 and after P12.17 (decision task), K2 PASS) |
 | P13 | DONE | Panel UX round | — (P13.01–P13.35 done; G-JUDGE waived by the owner, M25 done; phase recorded) |
 | P14 | DONE | Real-data chat readiness | — (P14.01–P14.29 done, phase recorded; P14.30 moved to P15.11) |
-| P15 | IN_PROGRESS | Chat readiness leftovers | — (P15.01–P15.32 done) |
+| P15 | DONE | Chat readiness leftovers | — (P15.01–P15.32 done, phase recorded) |
 | P16 | IN_PROGRESS | MCP parity infrastructure and agent-first setup | — (P16.04–P16.09, P16.11–P16.13, P16.16–P16.25 done (P16.23–P16.25 from phase review); P16.10 waits for P16.02, P16.14 for P16.03; P16.01 ⏸M31, P16.02 ⏸M32, P16.03 ⏸M33 wait for owner decisions) |
 | P17 | IN_PROGRESS | MCP tools for every panel screen | — (r3 known issues done; P17.34–P17.43 done); P17.21 waits on P16.14 (⏸M33), P17.27 ⏸M31, P17.32 and P17.33 wait on P17.21 (P17.01–P17.20, P17.22–P17.26, P17.28–P17.31 done; review r0–r5 recorded; phase recorded) |
 | P18 | IN_PROGRESS | Project memory: store, budgets and agent access | — (P18.03–P18.06, P18.08–P18.18 done, phase recorded, phase review PASS; review follow-ups P18.17–P18.18 done; P18.01 ⏸M40, P18.02 ⏸M41 owner decisions; P18.07 waits on P18.02) |
