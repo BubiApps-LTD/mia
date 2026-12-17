@@ -8,17 +8,20 @@ newest ``ERROR_SCAN`` of them) and only the good jobs that finished after the ol
 inside that window.
 """
 
+import sqlite3
 from collections.abc import Iterator, Mapping, Sequence
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from sqlalchemy import Engine, event, insert
+from alembic import command
+from sqlalchemy import Engine, event, insert, select
 
 from mia.scheduler import JobKind, JobQueue, Priority
 from mia.scheduler.model import to_text
-from mia.state import open_state
+from mia.state import create_state_engine, open_state
 from mia.state.connections import ERRORS_LOOKBACK, ConnectionStreamStore
+from mia.state.migrations import _config
 from mia.state.projects import ProjectStore
 from mia.state.schema import jobs
 
@@ -239,6 +242,98 @@ def test_a_new_auth_hold_does_not_reopen_credential_errors_a_later_pull_had_reso
         ("401 rejected", hold + timedelta(hours=2)),
         ("401 stray", recent + timedelta(hours=1)),
     ]
+
+
+def test_a_second_passed_test_does_not_bring_an_expired_credential_error_back(engine: Engine) -> None:
+    """P15.31: a credential error is resolved by the first passed test after it, whatever later tests pass.
+    A later test re-dated it to a good pull that ran between the two tests, or to itself when none ran, so
+    an error already out of the recently resolved list came back. A later test still resolves newer errors."""
+    store = ProjectStore(engine)
+    for conn_id in (CONN, "conn-other"):
+        store.add_connection(conn_id, source="example_ads", level="account", display_name="Example")
+    queue = JobQueue(engine)
+    t1, t2 = NOW - timedelta(days=20), NOW - timedelta(days=10)
+    # two holds, each ended by a passed test an hour later; the next good pull runs only five days ago
+    _job(queue, JobKind.PULL, "revenue", t1, error="401 first", error_kind="auth")
+    store.mark_credential_checked(CONN, t1 + timedelta(hours=1))
+    _job(queue, JobKind.PULL, "revenue", t2, error="403 second", error_kind="permission")
+    store.mark_credential_checked(CONN, t2 + timedelta(hours=1))
+    _job(queue, JobKind.PULL, "revenue", NOW - timedelta(days=5))
+
+    def listed(at: datetime) -> list[tuple[str, datetime | None]]:
+        errors = ConnectionStreamStore(engine, clock=lambda: at).activity(CONN).errors
+        return [(e.error, e.resolved_at) for e in errors]
+
+    assert listed(NOW) == []  # both left the list three or more days ago
+    # a new 401, then the next passed tests; a test of another connection changes nothing here
+    _job(queue, JobKind.PULL, "revenue", NOW - timedelta(days=3), error="401 new", error_kind="auth")
+    store.mark_credential_checked("conn-other", NOW - timedelta(days=3, hours=-1))
+    assert listed(NOW)[0] == ("401 new", None)
+    store.mark_credential_checked(CONN, NOW - timedelta(days=2))
+    store.mark_credential_checked(CONN, NOW - timedelta(hours=1))
+
+    assert listed(NOW) == [("401 new", NOW - timedelta(days=2))]
+    # each old error keeps its own test's time (read while that was recent)
+    assert ("403 second", t2 + timedelta(hours=1)) in listed(t2 + timedelta(days=6))
+    assert ("401 first", t1 + timedelta(hours=1)) in listed(t1 + timedelta(days=6))
+
+
+def test_the_upgrade_keeps_the_resolution_of_the_last_recorded_test(tmp_path: Path) -> None:
+    """P15.31, revision 0037: an error the last test had resolved before the upgrade keeps that test's time
+    when the next one passes; open errors, pull errors and untested connections get no test time."""
+    path = tmp_path / "old.sqlite"
+    old = create_state_engine(path)
+    with old.connect() as at_0036:
+        command.upgrade(_config(at_0036), "0036")
+    old.dispose()
+    raw = sqlite3.connect(path)
+    tested = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
+    for conn_id, checked in ((CONN, "2026-12-01T09:00:00Z"), ("untested", None)):
+        raw.execute(
+            "INSERT INTO connections (connection_id, source, level, display_name, status, created_at,"
+            " credential_checked_at) VALUES (?, 'example_ads', 'account', 'Example', 'active',"
+            " '2026-11-01T00:00:00Z', ?)",
+            (conn_id, checked),
+        )
+    rows = (
+        (CONN, "401 before", "auth", tested - timedelta(microseconds=1)),
+        (CONN, "401 same moment", "auth", tested),
+        (CONN, "403 after", "permission", tested + timedelta(days=1)),
+        (CONN, "500 before", None, tested - timedelta(days=1)),
+        ("untested", "401 untested", "auth", tested - timedelta(days=1)),
+    )
+    for i, (conn_id, error, kind, at) in enumerate(rows):
+        raw.execute(
+            "INSERT INTO jobs (kind, source_id, stream, priority, status, attempts, not_before, dedupe_key,"
+            " created_at, finished_at, error, error_kind)"
+            " VALUES ('pull', ?, 's', 1, 'failed', 1, ?, ?, ?, ?, ?, ?)",
+            (conn_id, to_text(at), str(i), to_text(at), to_text(at), error, kind),
+        )
+    raw.commit()
+    raw.close()
+
+    upgraded = open_state(path)
+    try:
+        with upgraded.connect() as conn:
+            rows_now = conn.execute(select(jobs.c.error, jobs.c.credential_checked_at)).all()
+            stamps = {r.error: r.credential_checked_at for r in rows_now}
+        assert stamps == {
+            "401 before": "2026-12-01T09:00:00Z",
+            "401 same moment": None,
+            "403 after": None,
+            "500 before": None,
+            "401 untested": None,
+        }
+        ProjectStore(upgraded).mark_credential_checked(CONN, NOW - timedelta(hours=1))
+        errors = ConnectionStreamStore(upgraded, clock=lambda: NOW).activity(CONN).errors
+        resolved = {e.error: e.resolved_at for e in errors if e.error_kind is not None}
+        # "401 before" was resolved eleven days ago: not listed
+        assert resolved == {
+            "401 same moment": NOW - timedelta(hours=1),
+            "403 after": NOW - timedelta(hours=1),
+        }
+    finally:
+        upgraded.dispose()
 
 
 def _bulk(engine: Engine, rows: Sequence[Mapping[str, object]]) -> None:

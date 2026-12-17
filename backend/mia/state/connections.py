@@ -68,7 +68,12 @@ from mia.scheduler.model import (
     to_text,
 )
 from mia.state.holds import StreamHoldStore
-from mia.state.projects import CREDENTIAL_FIELDS_KEY, ProjectModelError, ProjectNotFoundError
+from mia.state.projects import (
+    CREDENTIAL_ERRORS,
+    CREDENTIAL_FIELDS_KEY,
+    ProjectModelError,
+    ProjectNotFoundError,
+)
 from mia.state.records import SqliteRecordStore, credential_record_id
 from mia.state.schema import (
     connection_lake_accounts,
@@ -116,8 +121,6 @@ Exception (P15.27): on ``auth_error`` the connection's open credential errors ar
 ERROR_SCAN: Final = 500
 """The most failed jobs (newest first, inside ``ERRORS_LOOKBACK``) a connection page resolves (P15.26); it
 bounds the resolved errors only, the open ones are selected apart (P15.28)."""
-_CREDENTIAL_ERRORS: Final = frozenset({"auth", "permission"})
-"""``jobs.error_kind`` values a passed connection test or any later good job of the connection resolves."""
 _DATA_PULLS: Final = (JobKind.PULL, JobKind.BACKFILL, JobKind.GAP_FILL)
 """Job kinds that write a source's data to the lake (not gap scans, maintenance or repo syncs)."""
 _HISTORY: Final = (JobKind.BACKFILL, JobKind.GAP_FILL)
@@ -266,6 +269,8 @@ class JobFailure:
     error: str
     job_id: int = 0
     error_kind: str | None = None
+    tested_at: datetime | None = None
+    """The first passed connection test after this credential error (P15.31); ``None`` = none recorded."""
     resolved_at: datetime | None = None
     """When a later successful job or passed connection test resolved this error (P15.05); ``None`` = open."""
 
@@ -741,6 +746,7 @@ class ConnectionStreamStore:
                 j.finished_at,
                 j.error,
                 j.error_kind,
+                j.credential_checked_at,
             )
             error_rows = conn.execute(
                 select(*failed_columns)
@@ -758,7 +764,7 @@ class ConnectionStreamStore:
             # against one read of the good jobs below, so the scan cap never hides an open error; the error
             # text is read only for the open ones kept (review r1: no per-failure scan of the good jobs)
             candidates = conn.execute(
-                select(j.job_id, j.stream, j.kind, j.window_start, j.window_end, j.finished_at, j.error_kind)
+                select(*(c for c in failed_columns if c is not j.error))
                 .where(
                     j.source_id == connection_id,
                     status == JobStatus.FAILED.value,
@@ -790,7 +796,7 @@ class ConnectionStreamStore:
                         j.source_id == connection_id,
                         status == JobStatus.FAILED.value,
                         j.error.is_not(None),
-                        j.error_kind.in_(sorted(_CREDENTIAL_ERRORS)),
+                        j.error_kind.in_(sorted(CREDENTIAL_ERRORS)),
                         j.finished_at < lookback,
                         *(
                             # not resolved by the last passed test (``_resolved_at``: test after failure)
@@ -887,6 +893,7 @@ def _failure(row: Any, *, error: str) -> JobFailure:
         error=error,
         job_id=int(row.job_id),
         error_kind=row.error_kind,
+        tested_at=datetime.fromisoformat(row.credential_checked_at) if row.credential_checked_at else None,
     )
 
 
@@ -942,18 +949,21 @@ def _resolved_at(
     A credential error (``auth``/``permission``) is resolved by a later passed connection test, at its time
     (only a test moves a connection off ``auth_error`` and records when), unless it was no longer open then
     (P15.29): a good pull of any stream that started after it (a held connection starts no pull) and finished
-    before the test resolved it first, at that pull's finish. Without a test, while the connection is
-    ``auth_error`` (``rejected``), only such a pull resolves it: it ran before this hold, so a new hold does
-    not reopen the error (P15.30); a repo sync or an in-flight pull finishing after the 401 proves nothing
-    and it stays open (P15.25). A stray 401 that never stopped the connection, or one whose credential
-    was replaced, is resolved by the first later good job of any stream. A pull error is resolved by the
-    first later good pull or backfill of the same stream; a backfill or gap-fill error by the first later
-    good data job of the same stream whose window covers its window; any other job by a later good job of
-    the same kind and stream."""
+    before the test resolved it first, at that pull's finish. That test is the first one after the error
+    (``tested_at``, P15.31), so a second passed test re-dates nothing; ``checked_at`` (the newest test) stands
+    in only for an error recorded after a test that had passed later than it. Without a test, while the
+    connection is ``auth_error`` (``rejected``), only such a pull resolves it: it ran before this hold, so a
+    new hold does not reopen the error (P15.30); a repo sync or an in-flight pull finishing after the 401
+    proves nothing and it stays open (P15.25). A stray 401 that never stopped the connection, or one whose
+    credential was replaced, is resolved by the first later good job of any stream. A pull error is resolved
+    by the first later good pull or backfill of the same stream; a backfill or gap-fill error by the first
+    later good data job of the same stream whose window covers its window; any other job by a later good job
+    of the same kind and stream."""
     failed_at = failure.failed_at
     if failed_at is None:
         return None
-    if failure.error_kind in _CREDENTIAL_ERRORS:
+    if failure.error_kind in CREDENTIAL_ERRORS:
+        checked_at = failure.tested_at or checked_at
         if checked_at is not None and checked_at > failed_at:
             # P15.29: the test resolves it only if it was still open then: a good pull that started after
             # the failure (so the connection was not held, ``credential_hold``) and finished before the test

@@ -179,7 +179,10 @@ async def test_a_401_stop_of_a_valid_key_is_tested_again(engine: Engine) -> None
     assert await _recheck(engine, api) == [CONNECTION]
     assert _status(engine) == "active"
     assert api.seen
-    assert _checked_at(engine) is not None  # P15.05: the passed re-test resolves the connection's 401
+    checked = _checked_at(engine)
+    assert checked is not None  # P15.05: the passed re-test resolves the connection's 401
+    with engine.connect() as conn:  # P15.31: the 401 keeps this test's time when a later test passes
+        assert conn.execute(select(jobs.c.credential_checked_at)).scalars().all() == [checked]
 
 
 @pytest.mark.parametrize(

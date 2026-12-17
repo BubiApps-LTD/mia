@@ -52,7 +52,7 @@ from mia.connectors.base.jobs import AUTH_ERROR, AuthStrikes
 from mia.connectors.pulls import PULL_KINDS
 from mia.scheduler.model import JobStatus, utc_now
 from mia.state.connections import credential_record_id
-from mia.state.projects import ProjectStore, checked_text
+from mia.state.projects import ProjectStore, checked_text, resolve_credential_errors
 from mia.state.records import SqliteRecordStore
 from mia.state.schema import connections, jobs, vault_records
 from mia.vault import REDACTOR, SealedRecord
@@ -304,6 +304,8 @@ def _activate_if_unchanged(engine: Engine, connection_id: str, tested: SealedRec
             .where(connections.c.connection_id == connection_id, connections.c.status == AUTH_ERROR, same_key)
             .values(status="active", credential_checked_at=checked_text(at))
         )
+        if result.rowcount > 0:
+            resolve_credential_errors(conn, connection_id, at)  # P15.31: the first test after each error
     return result.rowcount > 0
 
 
