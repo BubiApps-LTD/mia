@@ -2,10 +2,9 @@
 
 """P15.26: the connection page's sync errors stay bounded as the job history grows.
 
-``ConnectionStreamStore.activity`` reads only the failed jobs of the last ``ERRORS_LOOKBACK`` (at most the
-newest ``ERROR_SCAN`` of them) and only the good jobs that finished after the oldest of those, so a
-``GET /api/connections/{id}`` never loads the whole never-pruned jobs table. Resolution (P15.05) is unchanged
-inside that window.
+``ConnectionStreamStore.activity`` reads only the failed jobs of the last ``ERRORS_LOOKBACK`` and only the
+good jobs that finished after the oldest of those, so a ``GET /api/connections/{id}`` never loads the whole
+never-pruned jobs table. Resolution (P15.05) is unchanged inside that window.
 """
 
 import sqlite3
@@ -75,24 +74,24 @@ def test_failures_older_than_the_lookback_are_not_read(engine: Engine) -> None:
     ]
 
 
-def test_at_most_error_scan_failed_jobs_are_resolved(engine: Engine) -> None:
+def test_at_most_recent_errors_resolved_errors_are_listed(engine: Engine) -> None:
     queue = JobQueue(engine)
     for i in range(8):
         _job(queue, JobKind.PULL, f"s{i}", NOW - timedelta(hours=8 - i), error=f"500 #{i}")
         _job(queue, JobKind.PULL, f"s{i}", NOW - timedelta(hours=8 - i, minutes=-30))
 
     store = ConnectionStreamStore(engine, clock=lambda: NOW)
-    errors = store.activity(CONN, scan_errors=5).errors
+    errors = store.activity(CONN, recent_errors=5).errors
 
-    # the five newest failed jobs, newest resolution first; the three older resolved ones are never read
+    # the five newest resolutions, newest first
     assert [e.error for e in errors] == ["500 #7", "500 #6", "500 #5", "500 #4", "500 #3"]
     assert len(store.activity(CONN).errors) == 8
 
 
-def test_the_scan_cap_never_pushes_an_open_error_out(engine: Engine) -> None:
-    """P15.28: the scan cap bounds the resolved errors read, never the open ones. 720 failures of one
+def test_resolved_failures_never_push_an_open_error_out(engine: Engine) -> None:
+    """P15.28: resolved errors never take the place of open ones. 720 failures of one
     recovering stream (each resolved by its next good pull) do not hide an older open error of another
-    stream, nor open errors beyond the cap; ``open_errors`` still bounds the open list."""
+    stream; ``open_errors`` still bounds the open list."""
     queue = JobQueue(engine)
     start = NOW - timedelta(minutes=20 * 720 + 60)  # the newest resolutions are inside RESOLVED_ERRORS_FOR
     _job(queue, JobKind.PULL, "broken", start - timedelta(hours=2), error="500 broken")
@@ -114,9 +113,33 @@ def test_the_scan_cap_never_pushes_an_open_error_out(engine: Engine) -> None:
     ]
     # the newest resolved errors follow, bounded by ``recent_errors``
     assert [e.error for e in errors[2:]] == [f"500 flaky #{i}" for i in range(719, 709, -1)]
-    # open errors are never cut by the scan, only by ``open_errors``
-    assert [e.error for e in store.activity(CONN, scan_errors=1).errors[:2]] == ["400 day", "500 broken"]
+    # open errors are never cut by the resolved ones' limit, only by ``open_errors``
+    assert [e.error for e in store.activity(CONN, recent_errors=1).errors[:2]] == ["400 day", "500 broken"]
     assert [e.error for e in store.activity(CONN, open_errors=1, recent_errors=0).errors] == ["400 day"]
+
+
+def test_newer_failures_never_push_a_recently_resolved_error_out(engine: Engine) -> None:
+    """P15.32: 510 newer open failures do not use up what the resolved errors may take, so one resolved five
+    days ago stays listed; neither do newer failures that were resolved before it (newest resolution
+    first)."""
+    queue = JobQueue(engine)
+    resolved_at = NOW - timedelta(days=5)
+    _job(queue, JobKind.PULL, "fixed", resolved_at - timedelta(days=15), error="500 fixed")
+    # newer failures of another stream, resolved while "fixed" was still failing
+    for i in range(510):
+        _job(queue, JobKind.PULL, "flaky", NOW - timedelta(days=15, minutes=510 - i), error=f"500 flaky #{i}")
+    _job(queue, JobKind.PULL, "flaky", NOW - timedelta(days=14))
+    _job(queue, JobKind.PULL, "fixed", resolved_at)
+    # a stream that has failed ever since, with no good pull
+    for i in range(510):
+        _job(queue, JobKind.PULL, "broken", NOW - timedelta(minutes=510 - i), error=f"500 broken #{i}")
+
+    errors = ConnectionStreamStore(engine, clock=lambda: NOW).activity(CONN).errors
+
+    assert [(e.error, e.resolved_at) for e in errors] == [
+        *((f"500 broken #{i}", None) for i in range(509, 489, -1)),
+        ("500 fixed", resolved_at),
+    ]
 
 
 def test_resolution_inside_the_window_is_unchanged(engine: Engine) -> None:

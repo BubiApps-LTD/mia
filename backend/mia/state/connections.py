@@ -118,9 +118,6 @@ ERRORS_LOOKBACK: Final = timedelta(days=30)
 """How far back a connection page reads failed jobs (P15.26): an older error is not listed, so the page never
 loads the whole never-pruned jobs table; the jobs table keeps it and the stream's health still reports it.
 Exception (P15.27): on ``auth_error`` the connection's open credential errors are read at any age."""
-ERROR_SCAN: Final = 500
-"""The most failed jobs (newest first, inside ``ERRORS_LOOKBACK``) a connection page resolves (P15.26); it
-bounds the resolved errors only, the open ones are selected apart (P15.28)."""
 _DATA_PULLS: Final = (JobKind.PULL, JobKind.BACKFILL, JobKind.GAP_FILL)
 """Job kinds that write a source's data to the lake (not gap scans, maintenance or repo syncs)."""
 _HISTORY: Final = (JobKind.BACKFILL, JobKind.GAP_FILL)
@@ -691,23 +688,21 @@ class ConnectionStreamStore:
         *,
         recent_errors: int = RECENT_ERRORS,
         open_errors: int = OPEN_ERRORS,
-        scan_errors: int = ERROR_SCAN,
     ) -> ConnectionActivity:
         """Backfill counts, last success per stream and the connection's sync errors (P15.05): every open
         error (at most ``open_errors``, newest first), then the newest ``recent_errors`` errors resolved in
         the last ``RESOLVED_ERRORS_FOR`` (newest resolution first). Resolution is read from state only.
 
         Bounded as the job history grows (P15.26): only the failed jobs of the last ``ERRORS_LOOKBACK`` are
-        read (the error text of the newest ``scan_errors`` and of the open ones kept), only the good jobs that
+        read (light columns; the error text only of the errors returned), only the good jobs that
         finished after the oldest of them, once, and each failure is resolved through a per-stream index
         instead of a scan of every later good job (P15 review r1: never one scan per failure). On
         ``auth_error`` the open credential errors older than the lookback (at most ``open_errors``) are read
         too (P15.27), so the page keeps the red section; one that a good pull had resolved before the
         connection was held stays resolved (P15.30).
 
-        The scan cap bounds resolved errors, never open ones (P15.28): the open failures of the lookback
-        (at most ``open_errors``) are selected by ``_resolved_at`` itself, so many
-        failures of one recovering stream never push an older open error of another stream out."""
+        The limits apply after resolution, to open and resolved errors apart: many failures of one stream,
+        open or resolved, never push an open error (P15.28) or a newer resolution (P15.32) out."""
         j = jobs.c
         status = j.status
         lookback = to_text(self._clock() - ERRORS_LOOKBACK)
@@ -744,27 +739,15 @@ class ConnectionStreamStore:
                 j.window_start,
                 j.window_end,
                 j.finished_at,
-                j.error,
                 j.error_kind,
                 j.credential_checked_at,
             )
-            error_rows = conn.execute(
-                select(*failed_columns)
-                .where(
-                    j.source_id == connection_id,
-                    status == JobStatus.FAILED.value,
-                    j.error.is_not(None),
-                    j.finished_at >= lookback,
-                )
-                .order_by(j.finished_at.desc(), j.job_id.desc())
-                .limit(scan_errors)
-            ).all()
             rejected = held is not None and held.status == AUTH_ERROR
-            # P15.28: every failure of the lookback (light columns, no error text) is resolved in Python
-            # against one read of the good jobs below, so the scan cap never hides an open error; the error
-            # text is read only for the open ones kept (review r1: no per-failure scan of the good jobs)
+            # P15.28, P15.32: every failure of the lookback (light columns, no error text) is resolved in
+            # Python against one read of the good jobs below, so no row cap hides an open or a resolved error;
+            # the text is read only for the errors listed (review r1: no per-failure scan of the good jobs)
             candidates = conn.execute(
-                select(*(c for c in failed_columns if c is not j.error))
+                select(*failed_columns)
                 .where(
                     j.source_id == connection_id,
                     status == JobStatus.FAILED.value,
@@ -842,55 +825,46 @@ class ConnectionStreamStore:
                     for r in done_rows
                 ]
             )
-            open_ids = [
-                int(r.job_id)
-                for r in candidates
-                if _resolved_at(_failure(r, error=""), successes, checked_at, rejected) is None
-            ][:open_errors]
-            open_rows = (
-                conn.execute(select(*failed_columns).where(j.job_id.in_(open_ids))).all() if open_ids else []
-            )
+            resolved = [
+                replace(f, resolved_at=_resolved_at(f, successes, checked_at, rejected))
+                for f in map(_failure, (*candidates, *stale_credential))  # newest first
+            ]
+            since = self._clock() - RESOLVED_ERRORS_FOR
+            still_open = [f for f in resolved if f.resolved_at is None][:open_errors]
+            recent = sorted(
+                (f for f in resolved if f.resolved_at is not None and f.resolved_at >= since),
+                key=lambda f: (f.resolved_at, f.job_id),
+                reverse=True,
+            )[:recent_errors]
+            listed = (*still_open, *recent)
+            texts = {
+                int(job_id): error
+                for job_id, error in conn.execute(
+                    select(j.job_id, j.error).where(j.job_id.in_([f.job_id for f in listed]))
+                )
+            }
         backfill = {}
         for stream, total, done, failed in backfill_rows:
             total, done, failed = int(total), int(done or 0), int(failed or 0)
             backfill[stream] = BackfillProgress(
                 total=total, done=done, failed=failed, pending=total - done - failed
             )
-        failures = [
-            _failure(r, error=r.error) for r in _newest_first(error_rows, open_rows, stale_credential)
-        ]
-        resolved = [
-            replace(f, resolved_at=_resolved_at(f, successes, checked_at, rejected)) for f in failures
-        ]
-        since = self._clock() - RESOLVED_ERRORS_FOR
-        still_open = [f for f in resolved if f.resolved_at is None][:open_errors]
-        recent = sorted(
-            (f for f in resolved if f.resolved_at is not None and f.resolved_at >= since),
-            key=lambda f: (f.resolved_at, f.job_id),
-            reverse=True,
-        )[:recent_errors]
         return ConnectionActivity(
             backfill=backfill,
             last_success={stream: from_text(at) for stream, at in success_rows if at is not None},
-            errors=(*still_open, *recent),
+            errors=tuple(replace(f, error=texts[f.job_id]) for f in listed if f.job_id in texts),
         )
 
 
-def _newest_first(*groups: Iterable[Any]) -> list[Any]:
-    """The failed job rows of ``groups`` once each, newest first (the order the page lists them in)."""
-    unique = {int(r.job_id): r for rows in groups for r in rows}
-    return sorted(unique.values(), key=lambda r: (r.finished_at, int(r.job_id)), reverse=True)
-
-
-def _failure(row: Any, *, error: str) -> JobFailure:
-    """A failed ``jobs`` row as a ``JobFailure`` (``error`` passed in: the lookup rows skip its text)."""
+def _failure(row: Any) -> JobFailure:
+    """A failed ``jobs`` row as a ``JobFailure`` without its error text (read later, for the listed ones)."""
     return JobFailure(
         stream=row.stream,
         kind=row.kind,
         window_start=row.window_start,
         window_end=row.window_end,
         failed_at=from_text(row.finished_at) if row.finished_at is not None else None,
-        error=error,
+        error="",
         job_id=int(row.job_id),
         error_kind=row.error_kind,
         tested_at=datetime.fromisoformat(row.credential_checked_at) if row.credential_checked_at else None,
