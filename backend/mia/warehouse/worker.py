@@ -7,7 +7,8 @@ and the locked security settings, in the order SP-01 verified on DuckDB 2.0.0:
 
 1. connect ``READ_ONLY`` with ``memory_limit``, ``threads``, ``max_execution_time``, ``temp_directory``
    and the three extension flags off;
-2. ``SET max_temp_directory_size`` (the connect-config value is not enforced),
+2. ``SET enable_progress_bar = false`` (the bar is drawn on stdout, the protocol's channel, P11.79),
+   ``SET max_temp_directory_size`` (the connect-config value is not enforced),
    ``SET allowed_directories = [lake root]`` (refused before the database starts),
    ``SET enable_external_access = false``, ``SET lock_configuration = true``.
 
@@ -121,6 +122,7 @@ def open_generation(
         },
     )
     try:
+        con.execute("SET enable_progress_bar = false")  # it draws on stdout, the protocol's channel
         con.execute(f"SET max_temp_directory_size = {_sql_str(limits.max_temp_directory_size)}")
         con.execute(f"SET allowed_directories = [{_sql_str(str(lake).rstrip('/') + '/')}]")
         con.execute("SET enable_external_access = false")

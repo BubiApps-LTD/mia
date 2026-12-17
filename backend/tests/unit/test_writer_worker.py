@@ -11,12 +11,16 @@
   lake root.
 - A worker out-of-memory error and a worker killed by the OOM killer do not stop ingestion; the
   supervisor restarts the worker and the next query runs.
+- The worker's stdout holds JSON lines only: DuckDB's progress bar (drawn from 2 s on) never reaches it.
 """
 
 import contextlib
+import json
 import os
 import re
 import signal
+import subprocess
+import sys
 import threading
 import time
 from collections.abc import Iterator
@@ -348,6 +352,29 @@ def test_worker_writes_open_interval_ends_as_infinity(
     assert re.search(r"[+-]\d{2}:\d{2}$", finite), finite  # a finite value keeps its UTC offset
     assert row[4] == "-infinity"
     assert row[5] == "infinity"
+
+
+def test_a_slow_query_writes_json_lines_only(tmp_path: Path) -> None:
+    generation, lake, spill = tmp_path / "gen.duckdb", tmp_path / "lake", tmp_path / "spill"
+    lake.mkdir()
+    spill.mkdir()
+    with duckdb.connect(str(generation)) as conn:
+        conn.execute("CREATE TABLE t AS SELECT range AS i FROM range(90000)")
+    slow = "SELECT sum(CAST(hash(a.i * b.i) AS HUGEINT)) FROM t AS a, t AS b WHERE a.i * b.i % 7 <> 8"
+    requests = [
+        {"op": "open", "generation": str(generation)},
+        {"op": "query", "id": 1, "sql": slow, "timeout_ms": 4_000},  # minutes of work: stopped after 4 s
+    ]
+    proc = subprocess.run(  # noqa: S603 - our own interpreter and module
+        [sys.executable, "-m", "mia.warehouse.worker", "--lake", str(lake), "--tmp", str(spill)],
+        input="".join(json.dumps(r) + "\n" for r in requests).encode(),
+        stdout=subprocess.PIPE,
+        timeout=120,
+        check=False,
+    )
+    lines = proc.stdout.decode().splitlines()
+    assert [line[:80] for line in lines if not line.startswith("{")] == []
+    assert [json.loads(line)["event"] for line in lines] == ["ready", "opened", "error"]
 
 
 def test_no_generation_yet_is_an_error_not_a_crash(supervisor: QueryWorkerSupervisor) -> None:
