@@ -33,7 +33,7 @@ Longer per-phase history: [status notes](docs/todo/status-notes.md).
 | P17 | IN_PROGRESS | MCP tools for every panel screen | P17.21 (after P16.14), P17.27 (after P16.01), P17.32, P17.33 ([notes](docs/todo/status-notes.md#p17)) |
 | P18 | IN_PROGRESS | Project memory: store, budgets and agent access | P18.01, P18.02 ready (M40, M41 decided 2026-12-21); P18.07 after P18.02 ([notes](docs/todo/status-notes.md#p18)) |
 | P19 | IN_PROGRESS | Project memory: panel, curation and portability | P19.04 (after P18.01); P19.08 after P19.04 ([notes](docs/todo/status-notes.md#p19)) |
-| P20 | IN_PROGRESS | Public-readiness UX blockers | — (every task checked) |
+| P20 | IN_PROGRESS | Public-readiness UX blockers | P20.08, P20.09, P20.10, P20.11 (phase-review leftovers, minor) |
 | P21 | NOT_STARTED | Agent-first setup | P21.01 (after P20 and P16, soft) |
 | P22 | NOT_STARTED | Demo story | P22.01 (after P21, soft) |
 | P23 | NOT_STARTED | Brand system | P23.02 (after P22, soft) |
@@ -331,6 +331,10 @@ infra/scripts/gate verify:smoke
 - [x] ⛓P20.01 **P20.05 — The Data page becomes a three-pane explorer (J-19).** Spec: [P20](docs/product/public-readiness-setup-tasks.md#p2005).
 - [x] ⛓P20.01 **P20.06 — The demo window ends yesterday, `--end` pins it, and the range is shown.** Spec: [P20](docs/product/public-readiness-setup-tasks.md#p2006). Kritik yol.
 - [x] **P20.07 — `complete_setup` needs an admin password.** Spec: [P20](docs/product/public-readiness-setup-tasks.md#p2007). Kritik yol.
+- [ ] ⛓P20.05 **P20.08 — The Data preview shows the statement it ran.** `panel/src/data/data-page.tsx:416`: the preview shows and opens `LIMIT 50` but the endpoint runs `LIMIT 51` to detect truncation, so J-19(a) fails. Kaynak: P20 faz review.
+- [ ] ⛓P20.03 **P20.09 — The installer prints the port it published.** `deploy/install.sh:68`: with `MIA_PORT=8791` the success message and SSH tunnel command still say 8790. Kaynak: P20 faz review.
+- [ ] ⛓P20.05 **P20.10 — The schema tree says "first sync pending" for a connected source with no build yet.** `panel/src/data/data-page.tsx:243`: a connected RevenueCat with no table, no last pull and `in_generation` false shows "No source connected". Kaynak: P20 faz review.
+- [ ] ⛓P20.05,P20.06 **P20.11 — The demo date range shows only under the demo project's scope.** `panel/src/data/data-page.tsx:909`: after demo data plus a real project, selecting the real project still shows the demo range in the Data header. Kaynak: P20 faz review.
 
 ### Kabul kriterleri
 - No capture or test sends a request outside the machine; the capture tripwire was red once (RUNLOG) and both capture walks pass.
