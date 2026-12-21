@@ -24,12 +24,24 @@ docker compose version >/dev/null 2>&1 \
 command -v curl >/dev/null 2>&1 || die "curl is not installed"
 
 # The host port compose publishes: MIA_PORT from the environment, else from $MIA_DIR/.env (compose reads it
-# on every run; read here as compose does: `export`, blanks, CRLF, quotes, an inline ` #` comment), else 8790.
-# The panel URL and the SSH tunnel below name this port.
-PORT=${MIA_PORT:-}
+# on every run; read here as compose does: `export`, blanks, CRLF, quotes, an inline ` #` comment, and a
+# quoted value spanning lines is text, not assignments), else 8790. The panel URL and the SSH tunnel name it.
+# unq Q TEXT: TEXT holds a closing Q (a double-quoted value skips backslash escapes).
+unq() {
+  s=$2; r=
+  if [ "$1" = '"' ]; then while case $s in *\\*) true ;; *) false ;; esac; do
+    r=$r${s%%\\*}; s=${s#*\\}; s=${s#?}; done; fi
+  case $r$s in *"$1"*) return 0 ;; *) return 1 ;; esac
+}
+PORT=${MIA_PORT:-}; open=
 if [ -z "$PORT" ] && [ -f "$MIA_DIR/.env" ]; then
   while IFS= read -r line || [ -n "$line" ]; do
+    if [ -n "$open" ]; then unq "$open" "$line" && open=; continue; fi
     line=${line%"$(printf '\r')"}; line=${line#"${line%%[![:space:]]*}"}; line=${line#export }
+    case $line in \#*) continue ;; *=*) ;; *) continue ;; esac
+    v=${line#*=}; v=${v#"${v%%[![:space:]]*}"}
+    case $v in \"*|\'*) q=${v%"${v#?}"}
+      unq "$q" "${v#?}" || { open=$q; case $line in MIA_PORT=*) PORT=$v ;; esac; continue; } ;; esac
     case $line in MIA_PORT=*) v=${line#MIA_PORT=} ;; *) continue ;; esac
     case $v in
       \"*) v=${v#\"}; v=${v%%\"*} ;;

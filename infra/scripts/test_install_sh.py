@@ -142,6 +142,28 @@ def test_reads_the_port_from_env_lines_compose_accepts():
             assert any(' up ' in c + ' ' for c in docker_calls(home)), text
 
 
+def test_ignores_port_lines_inside_a_multiline_value():
+    """P20 review r2: compose keeps a quoted value open across lines, so a `MIA_PORT=` line inside it is text,
+    not an assignment; the installer must not read it as the port (or stop on it) and must still see a real
+    assignment after the value closes."""
+    cases = {
+        "DESCRIPTION='notes\nexport MIA_PORT=bogus\nend'\n": '8790',
+        'DESCRIPTION="notes\nMIA_PORT=bogus\nend"\n': '8790',
+        'DESCRIPTION="a \\" quote\nMIA_PORT=bogus\n"\nMIA_PORT=9111\n': '9111',
+        "MIA_PORT=9112\nNOTE='one\nMIA_PORT=9999\ntwo' # c\n": '9112',
+    }
+    for text, port in cases.items():
+        with tempfile.TemporaryDirectory() as home:
+            d = os.path.join(home, 'mia')
+            os.makedirs(d)
+            with open(os.path.join(d, '.env'), 'w', newline='') as f:
+                f.write(text)
+            r = run(home)
+            assert r.returncode == 0, (text, r.stdout + r.stderr)
+            assert f'http://127.0.0.1:{port}' in r.stdout, (text, r.stdout)
+            assert any(' up ' in c + ' ' for c in docker_calls(home)), text
+
+
 def test_rerun_keeps_the_existing_key_and_honours_mia_dir():
     with tempfile.TemporaryDirectory() as home:
         target = os.path.join(home, 'srv', 'mia')
