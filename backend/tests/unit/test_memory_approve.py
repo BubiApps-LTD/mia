@@ -186,3 +186,25 @@ def test_a_held_create_stores_no_distinct_from_entry_that_names_no_note(tmp_path
         stored = [row[0] for row in conn.execute("SELECT distinct_from FROM memory_proposals")]
     assert stored == [None]
     assert all(pasted not in (value or "") for value in stored)
+
+
+def test_edit_and_approve_that_puts_back_one_of_two_identical_rotated_lines_keeps_it(tmp_path: Path) -> None:
+    service = _service(tmp_path, review=False)
+    service.log("proj-a", "same text", [], OWNER, now=NOW)
+    service.log("proj-a", "same text", [], OWNER, now=NOW + timedelta(minutes=1))
+    for i in range(2, budget.MAX_RUNLOG_ENTRIES):
+        service.log("proj-a", f"entry {i}", [], OWNER, now=NOW + timedelta(minutes=i))
+    service.flag["on"] = True  # type: ignore[attr-defined]
+    later = NOW + timedelta(hours=2)
+    held = service.route_log("proj-a", "entry 20", [], AGENT, now=later)
+    assert held.proposal is not None
+    body = held.proposal.content.body
+    # the owner puts the rotated occurrence back in place of another entry (the runlog keeps 20 entries)
+    restored = body.replace("- 2026-12-12 owner: entry 2\n", "- 2026-12-12 owner: same text\n", 1)
+    edited = replace(held.proposal.content, body=restored)
+
+    service.approve("proj-a", held.proposal.proposal_id, OWNER, now=later, content=edited)
+    entries = budget.runlog_entries(service.store.get("proj-a", "runlog").body)
+    assert entries.count("- 2026-12-12 owner: same text") == 2
+    slugs = [n.slug for n in service.store.list("proj-a", include_archived=True)]
+    assert "runlog-2026-12" not in slugs  # nothing left to archive: the owner kept both occurrences

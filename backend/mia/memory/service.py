@@ -52,8 +52,10 @@ a system revision (action ``delete``) empties its body; when no month is left th
 import json
 import re
 import unicodedata
-from collections import defaultdict
-from collections.abc import Callable, Collection, Sequence
+from collections import Counter, defaultdict
+from collections.abc import Callable, Collection, Iterator, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 from typing import Any, Final
@@ -199,19 +201,6 @@ def _same(note: Note, content: NoteContent) -> bool:
     )
 
 
-def _rotated_out(before: str, after: str) -> list[str]:
-    """The oldest entries of the runlog body ``before`` that an append of one entry rotated out of
-    ``after``: ``after`` holds ``before``'s entries without its first k, then exactly one new entry. Empty
-    when ``after`` is no such append of ``before``."""
-    old = [line for line in before.split("\n") if line.startswith("- ")]
-    new = [line for line in after.split("\n") if line.startswith("- ")]
-    for k in range(len(old) + 1):
-        kept = old[k:]
-        if len(new) == len(kept) + 1 and new[: len(kept)] == kept:
-            return old[:k]
-    return []
-
-
 def _as_active(notes: Sequence[Note]) -> list[Note]:
     """Every note as if active: an archived import (or an old runlog entry) may link an archived note."""
     return [n if n.status == "active" else replace(n, status="active") for n in notes]
@@ -232,6 +221,21 @@ def _check_sources(meta: WriteMeta, notes: Sequence[Note]) -> None:
 
 
 type _Op = Callable[[Connection], Note]
+
+# The runlog entries ``_append_entry`` rotated out while a held write is previewed (``_land``): the append
+# itself is the only place that knows which entries it moved, so a held write records them from there,
+# whatever path (memory_log, import) held it (P19 review r3).
+_ROTATED: ContextVar[list[str] | None] = ContextVar("mia_memory_rotated", default=None)
+
+
+@contextmanager
+def _recording_rotation() -> Iterator[list[str]]:
+    rotated: list[str] = []
+    token = _ROTATED.set(rotated)
+    try:
+        yield rotated
+    finally:
+        _ROTATED.reset(token)
 
 
 def _owner_only(meta: WriteMeta, what: str) -> None:
@@ -649,11 +653,17 @@ class MemoryService:
                 if proposal.rotated:
                     # a held append stored the runlog after its rotation: move the entries it rotated out
                     # to their month pages, as the append would have, also when the owner edited the
-                    # held text (an entry the owner put back stays in the runlog) (P19 review r1, r2)
-                    kept = set(budget.runlog_entries(note.body))
+                    # held text. An entry the owner put back stays in the runlog: the approved runlog holds
+                    # it once more than the held text. Counted per occurrence, so an identical line that
+                    # is still in the runlog does not keep a rotated one from its month page (P19 review
+                    # r1, r2, r3).
+                    put_back = Counter(budget.runlog_entries(note.body)) - Counter(
+                        budget.runlog_entries(proposal.content.body)
+                    )
                     moved: dict[str, list[str]] = defaultdict(list)
                     for line in proposal.rotated:
-                        if line in kept:
+                        if put_back[line] > 0:
+                            put_back[line] -= 1
                             continue
                         dated = _ENTRY_DATE.match(line)
                         moved[dated.group(1) if dated else now.strftime("%Y-%m")].append(line)
@@ -721,34 +731,21 @@ class MemoryService:
                 kinds=(*kinds, *((current.kind,) if current is not None else ())),
                 review_every_write=review_every_write,
             )
-            if not held:
-                return Outcome(op(conn), None)
-            savepoint = conn.begin_nested()
-            try:
-                would_be = op(conn)  # the whole pipeline and the write, then undone
-            finally:
-                savepoint.rollback()
-            if stored_action is None:
-                stored_action = action
-            proposal = self.store.propose_in(
+            note, proposal = self._land(
                 conn,
                 project_id,
                 slug,
-                _note_content(would_be),
-                action=stored_action,
+                op,
+                held,
+                meta,
+                now,
+                current=current,
+                action=stored_action if stored_action is not None else action,
                 base_revision=base_revision,
-                meta=meta,
-                now=now,
                 reverted_from=reverted_from,
-                status=would_be.status,
                 distinct_from=distinct_from,
-                rotated=(
-                    _rotated_out(current.body, would_be.body)
-                    if action == "log" and current is not None
-                    else ()
-                ),
             )
-            return Outcome(current, proposal)
+            return Outcome(note, proposal)
 
     def route_create(
         self,
@@ -928,6 +925,9 @@ class MemoryService:
             line = lines.pop(oldest)
             dated = _ENTRY_DATE.match(line)
             moved[dated.group(1) if dated else now.strftime("%Y-%m")].append(line)
+            rotated = _ROTATED.get()
+            if rotated is not None:  # a held write is previewed: its proposal keeps what moved
+                rotated.append(line)
         body = _body(lines)
         if runlog is None:
             content = NoteContent(
@@ -1171,25 +1171,37 @@ class MemoryService:
         *,
         current: Note | None,
         action: str,
+        base_revision: int | None = None,
+        reverted_from: int | None = None,
+        distinct_from: Collection[str] = (),
     ) -> tuple[Note | None, Proposal | None]:
-        """Run ``op``; when ``held``, run it in a savepoint that is rolled back and store a proposal."""
+        """Run ``op``; when ``held``, run it in a savepoint that is rolled back and store a proposal. The one
+        place every held write (MCP, panel, import) becomes a proposal: it records the runlog entries the
+        previewed write rotated out, so approving it moves them to their month pages. ``base_revision``
+        defaults to the current note's revision."""
         if not held:
             return op(conn), None
         savepoint = conn.begin_nested()
         try:
-            would_be = op(conn)
+            with _recording_rotation() as rotated:
+                would_be = op(conn)  # the whole pipeline and the write, then undone
         finally:
             savepoint.rollback()
+        if base_revision is None and current is not None:
+            base_revision = current.current_revision
         proposal = self.store.propose_in(
             conn,
             project_id,
             slug,
             _note_content(would_be),
             action=action,
-            base_revision=current.current_revision if current is not None else None,
+            base_revision=base_revision,
             meta=meta,
             now=now,
+            reverted_from=reverted_from,
             status=would_be.status,
+            distinct_from=distinct_from,
+            rotated=rotated,
         )
         return current, proposal
 
