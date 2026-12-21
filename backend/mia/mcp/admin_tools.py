@@ -832,11 +832,6 @@ class _TokenCreate:
         wanted = None if projects is None else tuple(sorted(set(projects)))
         if wanted is not None and not wanted:
             raise ReadError("a project-restricted token needs at least one project; omit projects for all")
-        if wanted is not None:
-            known = {p.project_id for p in ProjectStore(engine).snapshot().projects}
-            unknown = [p for p in wanted if p not in known]
-            if unknown:
-                raise ReadError(f"unknown project(s): {', '.join(unknown)}")
         user_level = caller.user_level_tables
         if not caller.bootstrap:
             # S-03/U-09: a normal caller never makes a token wider than its own
@@ -860,6 +855,13 @@ class _TokenCreate:
                 outside = [t for t in clean_tables if t not in caller.tables]
                 if outside:
                     raise ReadError(f"this token may not read table(s): {', '.join(outside)}")
+        if wanted is not None:
+            # U-09: only after the caller's own boundary, so a project outside it answers the same whether
+            # it exists or not
+            known = {p.project_id for p in ProjectStore(engine).snapshot().projects}
+            unknown = [p for p in wanted if p not in known]
+            if unknown:
+                raise ReadError(f"unknown project(s): {', '.join(unknown)}")
         return TokenRequest(
             name=clean_name,
             scopes=clean_scopes,
