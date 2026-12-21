@@ -19,6 +19,8 @@ sign-in (``oauth``), admin setup (``admin_setup``), token reveal (``token_reveal
 - ``latest`` reads the newest link one principal made for one purpose and subject, with its outcome
   (P16.10: a client without URL elicitation has no ``requestState``, so its next call finds the printed link
   this way and reports its outcome; the clear ID is never stored, so the link itself is never repeated).
+  ``create(..., elicited=True)`` marks a link sent by URL elicitation (P16.26, revision 0040): a printed
+  client never received it, so it never takes such a link, while unused, for its own.
 - ``state`` reads one link by its clear ID with whether it was used (P16.15: the admin setup link is used
   when the password is set; its step goes on in the browser the page signed in).
 - ``sweep`` deletes expired links together with any vault record sealed for them (``human_link.<hash>``,
@@ -112,6 +114,8 @@ class LinkState:
     outcome: str
     """As ``HumanLinkStore.outcome``: ``expired`` once the time ran out before the step finished."""
     reason: str | None
+    elicited: bool = False
+    """Sent by URL elicitation (P16.26), not printed: a client without URL mode never received it."""
 
 
 def link_hash(link_id: str) -> str:
@@ -144,8 +148,10 @@ class HumanLinkStore:
         subject: str | None = None,
         payload_digest: str | None = None,
         project_id: str | None = None,
+        elicited: bool = False,
         now: datetime | None = None,
     ) -> CreatedLink:
+        """A new link; ``elicited`` when the client's URL elicitation sends it, not a printed result."""
         if purpose not in HUMAN_LINK_PURPOSES:
             raise ValueError(f"unknown human link purpose {purpose!r}")
         moment = _now(now)
@@ -164,6 +170,7 @@ class HumanLinkStore:
                     created_at=_iso(moment),
                     expires_at=_iso(expires),
                     outcome="pending",
+                    elicited=1 if elicited else 0,
                 )
             )
         return CreatedLink(link_id=link_id, link_hash=hashed, expires_at=expires)
@@ -293,6 +300,7 @@ class HumanLinkStore:
                     h.used_at,
                     h.outcome,
                     h.outcome_reason,
+                    h.elicited,
                 )
                 .where(
                     h.purpose.in_(purposes),
@@ -312,7 +320,9 @@ class HumanLinkStore:
         used_at, outcome, reason = row[8], str(row[9]), row[10]
         if outcome == "pending" and link.expires_at <= _iso(_now(now)):
             outcome = "expired"
-        return LinkState(link=link, used=used_at is not None, outcome=outcome, reason=reason)
+        return LinkState(
+            link=link, used=used_at is not None, outcome=outcome, reason=reason, elicited=bool(row[11])
+        )
 
     def state(self, link_id: str, *, now: datetime | None = None) -> LinkState | None:
         """One link by its clear ID, with whether it was used and its outcome (``expired`` once its time ran

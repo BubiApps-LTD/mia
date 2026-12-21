@@ -174,6 +174,7 @@ from mia.mcp.elicit import (
     ConfirmStatus,
     PrintedLink,
     asked_link,
+    declares_url,
     earlier_link,
     loopback_hint,
     need_human_confirm,
@@ -937,7 +938,9 @@ class _TokenCreate:
         )
         if earlier is not None:  # P16.10: the printed link's outcome, never the link again
             return self._result(request, earlier, at)
-        link = links.create(REVEAL_PURPOSE, principal=principal, payload_digest=digest, now=at)
+        link = links.create(
+            REVEAL_PURPOSE, principal=principal, payload_digest=digest, elicited=declares_url(context), now=at
+        )
         seal_token_request(vault, link.link_hash, request)
         base = page_origin(engine).rstrip("/")
         asked_human = need_url(

@@ -53,6 +53,7 @@ from mia.mcp.elicit import (
     PrintedLink,
     asked_link,
     confirmation,
+    declares_url,
     earlier_link,
     need_confirm,
     need_url,
@@ -98,7 +99,9 @@ def _register_probes(server: MiaMCPServer, engine: Engine, seen: list[str | None
         )
         if earlier is not None:  # a printed link was made before: its outcome, never the link again
             return Probe(provenance="test", link_id=None, outcome=earlier.outcome)
-        link = HumanLinkStore(engine).create("credential", principal="test", subject=connection)
+        link = HumanLinkStore(engine).create(
+            "credential", principal="test", subject=connection, elicited=declares_url(ctx)
+        )
         asked_human = need_url(
             ctx,
             f"{ORIGIN}/connect/{link.link_id}",
@@ -362,6 +365,70 @@ def test_a_client_without_url_mode_gets_a_printed_single_use_link(site: dict[str
         assert "/connect/" not in f"{row.arguments} {row.error}"
         assert link_id not in f"{row.arguments} {row.error}"
     assert sum(link_id in text for text in texts) == 1
+
+
+def test_a_link_sent_by_url_elicitation_is_never_reported_to_a_printed_link_client(
+    site: dict[str, Any],
+) -> None:
+    """P16.26: a URL-mode link a closed client never showed is not a printed client's link; it prints one."""
+    url = site["start"](site["master"])
+    token = site["token"]
+    links = HumanLinkStore(site["engine"])
+
+    def printed_call(connection: str) -> dict[str, Any]:
+        result: dict[str, Any] = _call(url, token, ASK, {"connection": connection}, capabilities={})["result"]
+        assert result.get("isError") is not True, result
+        return dict(result["structuredContent"])
+
+    # a URL-mode client asked, and the human never saw (or opened) that link
+    asked = _call(url, token, ASK, {"connection": "c1"}, capabilities=URL_MODE)["result"]
+    assert asked["resultType"] == "input_required", asked
+    elicited_id = asked["inputRequests"]["credential"]["params"]["url"].rsplit("/", 1)[1]
+
+    # a later client without URL mode gets a link of its own to show, never a bare "pending"
+    first = printed_call("c1")
+    assert first["outcome"] == "pending"
+    assert first["link"] is not None, first
+    assert first["link"].startswith(f"{ORIGIN}/connect/"), first
+    assert elicited_id not in first["link"]
+
+    # its own printed link is then what it reports: pending without repeating it
+    again = printed_call("c1")
+    assert (again["outcome"], again["link"]) == ("pending", None), again
+
+    # an elicited link the human did use is reported (its outcome is real), and no new link is made
+    asked = _call(url, token, ASK, {"connection": "c2"}, capabilities=URL_MODE)["result"]
+    used_id = asked["inputRequests"]["credential"]["params"]["url"].rsplit("/", 1)[1]
+    assert links.consume(used_id, purpose="credential") is not None
+    assert links.record_outcome(used_id, "saved_and_tested")
+    after = printed_call("c2")
+    assert (after["outcome"], after["link"]) == ("saved_and_tested", None), after
+
+
+def test_tools_that_print_links_record_how_the_link_was_sent() -> None:
+    """P16.26: every tool that may print its link marks at creation whether URL elicitation sent it."""
+    offenders: list[str] = []
+    for path in sorted(MCP_SOURCES.glob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for fn in ast.walk(tree):
+            if not isinstance(fn, ast.FunctionDef):
+                continue
+            calls = [n for n in ast.walk(fn) if isinstance(n, ast.Call)]
+            prints = any(
+                isinstance(c.func, ast.Name)
+                and c.func.id == "need_url"
+                and any(k.arg == "expires_at" for k in c.keywords)
+                for c in calls
+            )
+            marks = any(
+                isinstance(c.func, ast.Attribute)
+                and c.func.attr == "create"
+                and any(k.arg == "elicited" for k in c.keywords)
+                for c in calls
+            )
+            if prints and not marks:
+                offenders.append(f"{path.name}:{fn.name}")
+    assert offenders == [], "create the link with elicited=declares_url(context): " + ", ".join(offenders)
 
 
 def test_request_state_survives_a_restart_and_needs_the_same_master_key(site: dict[str, Any]) -> None:

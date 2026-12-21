@@ -64,7 +64,7 @@ from mia.manage.setup import (
     finish_checklist,
     setup_state,
 )
-from mia.mcp.elicit import PrintedLink, asked_link, earlier_link, loopback_hint, need_url
+from mia.mcp.elicit import PrintedLink, asked_link, declares_url, earlier_link, loopback_hint, need_url
 from mia.mcp.human_tools import page_origin
 from mia.mcp.read_tools import UntrustedFields
 from mia.mcp.reader import Caller, ReadError
@@ -376,7 +376,13 @@ class SetupToolService:
         if earlier is not None:  # P16.10: the printed link's outcome, never the link again
             return self._admin_result(engine, key, earlier, at)
         if not admin_auth(engine).password_set:
-            link = links.create(ADMIN_SETUP_PURPOSE, principal=SETUP_TOKEN_ID, payload_digest=bound, now=at)
+            link = links.create(
+                ADMIN_SETUP_PURPOSE,
+                principal=SETUP_TOKEN_ID,
+                payload_digest=bound,
+                elicited=declares_url(context),
+                now=at,
+            )
             REDACTOR.register(link.link_id)  # the link alone claims the admin account: never logged (S-01)
             base = page_origin(engine).rstrip("/")
             asked_human = need_url(

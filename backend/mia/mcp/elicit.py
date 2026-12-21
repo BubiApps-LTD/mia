@@ -23,7 +23,9 @@ agent. A tool asks for it with one helper and returns its result in place of the
   pre-authenticated: its page asks for the panel session. Such a client has no ``requestState``, so its next
   call finds the link by its binding (``earlier_link``) and reports the link's outcome; the link itself is
   never repeated (only its hash is stored). A fresh one is made when the last one ran out unused, or when
-  the call asks for it. A caller
+  the call asks for it, or when the last one is unused and was sent by URL elicitation (P16.26: a client
+  that closed may never have shown it; a tool creates its link with ``elicited=declares_url(context)``).
+  A caller
   that passes no ``expires_at`` keeps the tool error that names the panel page, and no link is shown.
 - claude.ai limits (ADR-0043): one request per result, a link under 8 KiB, and a tool error instead of
   asking again with the link the human was already sent.
@@ -165,7 +167,9 @@ def earlier_link(
 
     ``None`` (make a link) when the call declares URL mode (it learns outcomes through ``requestState``),
     carries a ``requestState``, asks for ``new_link``, finds no earlier link, or finds one that ran out unused
-    (nobody can open it any more, so the tool makes a new one)."""
+    (nobody can open it any more, so the tool makes a new one) or one still unused that URL elicitation sent
+    (P16.26: this client never received it, and the client that did may have closed before showing it). A used
+    elicited link is reported: its outcome is the step's."""
     if new_link or declares_url(context) or context.request_state is not None:
         return None
     earlier = HumanLinkStore(engine).latest(
@@ -176,7 +180,11 @@ def earlier_link(
         project_id=project_id,
         now=now,
     )
-    return None if earlier is None or earlier.outcome == "expired" else earlier
+    if earlier is None or earlier.outcome == "expired":
+        return None
+    if earlier.elicited and not earlier.used and earlier.outcome == "pending":
+        return None
+    return earlier
 
 
 def need_url(

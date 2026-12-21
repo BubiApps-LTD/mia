@@ -81,7 +81,7 @@ from mia.manage.guardrails import (
     write_settings,
 )
 from mia.mcp.budget import BYTES_PER_TOKEN, CELL_CHARS, DEFAULT_BUDGET
-from mia.mcp.elicit import PrintedLink, asked_link, earlier_link, loopback_hint, need_url
+from mia.mcp.elicit import PrintedLink, asked_link, declares_url, earlier_link, loopback_hint, need_url
 from mia.mcp.human_tools import STEP_PAGES, page_origin
 from mia.mcp.read_tools import READ_ONLY, Project, UntrustedFields
 from mia.mcp.reader import PORTFOLIO, Caller, ReadError, ReadService
@@ -989,6 +989,7 @@ class ActionToolService:
             subject=action.action_id,
             payload_digest=action.payload_digest,
             project_id=project,
+            elicited=declares_url(context),
             now=at,
         )
         base = page_origin(engine).rstrip("/")

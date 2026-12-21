@@ -1425,6 +1425,7 @@ class ConnectionToolService:
             subject=found.connection_id,
             payload_digest=WRITE_KEY_MARK if write else None,
             project_id=_link_project(snapshot, found, project),
+            elicited=declares_url(context),
             now=at,
         )
         name = self._source_name(found.source)

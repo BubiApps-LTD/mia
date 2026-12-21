@@ -46,6 +46,8 @@ PARITY = ROOT / "docs" / "mcp" / "panel-parity.md"
 TOOLS_DOC = ROOT / "docs" / "mcp" / "tools.md"
 PANEL_DOC = ROOT / "docs" / "panel" / "panel.md"
 TODO = ROOT / "TODO.md"
+TODO_ARCHIVE = ROOT / "docs" / "todo" / "archive.md"
+"""Closed tasks move here from TODO.md; a task found in both counts as TODO.md says."""
 COMMITTED_OPENAPI = ROOT / "panel" / "openapi.json"
 INSTRUCTIONS = ROOT / "backend" / "mia" / "mcp" / "instructions.md"
 
@@ -75,6 +77,7 @@ class Tree:
     tools_doc: str
     panel_doc: str
     todo: str
+    """The archive of closed tasks, then TODO.md (so a task still in TODO.md wins)."""
     tool_schemas: str
     instructions: str
 
@@ -348,7 +351,7 @@ def facts(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
             parity=PARITY.read_text(encoding="utf-8"),
             tools_doc=TOOLS_DOC.read_text(encoding="utf-8"),
             panel_doc=PANEL_DOC.read_text(encoding="utf-8"),
-            todo=TODO.read_text(encoding="utf-8"),
+            todo=TODO_ARCHIVE.read_text(encoding="utf-8") + "\n" + TODO.read_text(encoding="utf-8"),
             tool_schemas=(
                 docgen.TOOL_SCHEMAS_DOC.read_text(encoding="utf-8")
                 if docgen.TOOL_SCHEMAS_DOC.is_file()

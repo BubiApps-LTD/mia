@@ -760,14 +760,14 @@ def test_credential_link_keeps_the_secret_out_of_mcp(
         # page still needs the panel sign-in, the key goes browser to MIA, and the agent then hears the
         # outcome only, never the link again
         no_url: dict[str, Any] = {"elicitation": {"form": {}}}
-        # this token's last link (``late``, made in URL mode) is still open: without new_link the call
-        # reports it as pending and shows no link
-        assert call(mine, capabilities=no_url)["structuredContent"]["link"] is None
-        printed = call({**mine, "new_link": True}, capabilities=no_url)
+        # this token's last link (``late``) is still open, but URL elicitation sent it: this client never
+        # received it, so it gets a printed link of its own, never a bare "pending" (P16.26)
+        printed = call(mine, capabilities=no_url)
         assert printed.get("resultType") != "input_required", printed
         shown = printed["structuredContent"]
         assert shown["outcome"] == "pending"
         assert shown["link"].startswith(f"{origin}/connect/"), shown
+        assert late_link not in shown["link"]
         assert "sign in to MIA" in shown["message"]
         printed_link = shown["link"].rsplit("/", 1)[1]
         assert call(mine, capabilities=no_url)["structuredContent"]["link"] is None  # never repeated
