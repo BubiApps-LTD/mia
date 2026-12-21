@@ -48,6 +48,7 @@ from sqlalchemy import (
     literal_column,
     or_,
     select,
+    true,
     update,
 )
 
@@ -281,10 +282,12 @@ class HumanLinkStore:
         subject: str | None,
         payload_digest: str | None = None,
         project_id: str | None = None,
+        used_only: bool = False,
         now: datetime | None = None,
     ) -> LinkState | None:
         """The newest link ``principal`` made for one of ``purposes`` and ``subject`` (same ``payload_digest``
-        and ``project_id``), in any state; ``None`` when there is none (or it was swept)."""
+        and ``project_id``), in any state (only an opened one with ``used_only``); ``None`` when there is none
+        (or it was swept)."""
         h = human_links.c
         with self._engine.connect() as conn:
             row = conn.execute(
@@ -310,6 +313,7 @@ class HumanLinkStore:
                     if payload_digest is None
                     else h.payload_digest == payload_digest,
                     h.project_id.is_(None) if project_id is None else h.project_id == project_id,
+                    h.used_at.is_not(None) if used_only else true(),
                 )
                 .order_by(h.created_at.desc(), literal_column("rowid").desc())
                 .limit(1)

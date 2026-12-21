@@ -486,3 +486,65 @@ def test_a_replaced_setup_token_gets_no_admin_setup_link(
             assert conn.execute(select(func.count()).select_from(human_links)).scalar_one() == 0
         assert refused.get("isError") is True, refused
         assert "mia setup-token" in json.dumps(refused)
+
+
+def test_a_printed_link_client_reports_admin_setup_done_through_an_earlier_link(
+    data_dir: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    captured: pytest.LogCaptureFixture,
+) -> None:
+    """P16 review r1 (P16-R0-1): a URL-mode client gets link A, a printed-link client then gets link B; the
+    owner finishes setup through A. The printed-link client learns that setup is done, while B is still open
+    and after B ran out, instead of B's pending state or an already-configured error."""
+    from sqlalchemy import update
+
+    from mia.mcp.server import apply_public_url
+    from mia.state.human_links import link_hash
+    from mia.state.schema import human_links
+    from mia.state.settings import set_public_url
+    from mia.vault import MASTER_KEY_PATH_ENV
+
+    monkeypatch.setenv(MASTER_KEY_PATH_ENV, str(tmp_path / "secrets" / "mia_master_key"))
+    assert cli.main(["init"]) == 0
+    capsys.readouterr()
+    setup_token = _issue(capsys)
+    printed_mode: dict[str, Any] = {}
+    with TestClient(create_app(), base_url=ORIGIN) as client:
+        engine = client.app.state.state_engine  # type: ignore[attr-defined]
+        set_public_url(engine, ORIGIN)
+        apply_public_url(client.app.state.mcp_server, ORIGIN)  # type: ignore[attr-defined]
+
+        asked = _tools_call(client, setup_token, "setup_admin_link", {})
+        [request] = asked["inputRequests"].values()
+        first = request["params"]["url"].rsplit("/", 1)[1]
+        printed = _tools_call(client, setup_token, "setup_admin_link", {}, capabilities=printed_mode)
+        assert printed["structuredContent"]["outcome"] == "pending", printed
+        second = printed["structuredContent"]["link"].rsplit("/", 1)[1]
+        assert second != first
+
+        # the owner finishes setup through the first (elicited) link
+        saved = client.post(f"/api/admin-setup/{first}", json={"password": PASSWORD})
+        assert saved.status_code == 201, saved.text
+        session = client.cookies.get(SESSION_COOKIE)
+        assert session is not None
+        headers = {CSRF_HEADER: csrf_token(session)}
+        assert client.post("/api/setup/master-key", headers=headers).status_code == 200
+        assert client.post("/api/setup/master-key/confirm", headers=headers).status_code == 200
+
+        done = _tools_call(client, setup_token, "setup_admin_link", {}, capabilities=printed_mode)
+        assert done.get("isError") is not True, done
+        assert done["structuredContent"]["outcome"] == "done", done
+        assert "link" not in done["structuredContent"] or done["structuredContent"]["link"] is None
+
+        # the unused second link runs out: the completed setup is still what the call reports
+        with engine.begin() as conn:
+            conn.execute(
+                update(human_links)
+                .where(human_links.c.link_hash == link_hash(second))
+                .values(expires_at="2000-01-01T00:00:00Z")
+            )
+        later = _tools_call(client, setup_token, "setup_admin_link", {}, capabilities=printed_mode)
+        assert later.get("isError") is not True, later
+        assert later["structuredContent"]["outcome"] == "done", later

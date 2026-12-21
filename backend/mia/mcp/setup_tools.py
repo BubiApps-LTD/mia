@@ -363,6 +363,21 @@ class SetupToolService:
             ):
                 raise ReadError("that link was not made for the admin setup")
             return self._admin_result(engine, key, found, at)
+        printed_client = not new_link and not declares_url(context) and context.request_state is None
+        if printed_client and admin_auth(engine).password_set:
+            # P16 review r1: the password was set through a link bound to this token, maybe one sent to
+            # another client by URL elicitation after which this client got a newer link that now sits
+            # unused or ran out. The step's outcome is that opened link's, never the newer link's.
+            opened = links.latest(
+                purposes=(ADMIN_SETUP_PURPOSE,),
+                principal=SETUP_TOKEN_ID,
+                subject=None,
+                payload_digest=bound,
+                used_only=True,
+                now=at,
+            )
+            if opened is not None:
+                return self._admin_result(engine, key, opened, at)
         earlier = earlier_link(
             context,
             engine,
