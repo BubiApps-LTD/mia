@@ -33,7 +33,7 @@ Longer per-phase history: [status notes](docs/todo/status-notes.md).
 | P17 | IN_PROGRESS | MCP tools for every panel screen | P17.21 (after P16.14), P17.27 (after P16.01), P17.32, P17.33 ([notes](docs/todo/status-notes.md#p17)) |
 | P18 | IN_PROGRESS | Project memory: store, budgets and agent access | P18.01, P18.02 ready (M40, M41 decided 2026-12-21); P18.07 after P18.02 ([notes](docs/todo/status-notes.md#p18)) |
 | P19 | IN_PROGRESS | Project memory: panel, curation and portability | P19.04 (after P18.01); P19.08 after P19.04 ([notes](docs/todo/status-notes.md#p19)) |
-| P20 | IN_PROGRESS | Public-readiness UX blockers | P20.01–P20.07 done |
+| P20 | IN_PROGRESS | Public-readiness UX blockers | — (every task checked) |
 | P21 | NOT_STARTED | Agent-first setup | P21.01 (after P20 and P16, soft) |
 | P22 | NOT_STARTED | Demo story | P22.01 (after P21, soft) |
 | P23 | NOT_STARTED | Brand system | P23.02 (after P22, soft) |
