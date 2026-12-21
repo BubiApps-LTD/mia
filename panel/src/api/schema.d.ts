@@ -2908,6 +2908,10 @@ export interface components {
              * @enum {string}
              */
             status: "idle" | "running" | "done" | "failed";
+            /** Window End */
+            window_end?: string | null;
+            /** Window Start */
+            window_start?: string | null;
         };
         /** DiffRow */
         DiffRow: {

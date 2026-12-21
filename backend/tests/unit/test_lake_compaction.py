@@ -383,7 +383,7 @@ def demo(tmp_path_factory: pytest.TempPathFactory) -> Path:
     folder = tmp_path_factory.mktemp("demo-compact")
     engine = open_state(state_path(folder))
     try:
-        write_demo(folder, ProjectStore(engine), start=date(2025, 10, 1), months=4)
+        write_demo(folder, ProjectStore(engine), end=date(2026, 1, 31), months=4)
     finally:
         engine.dispose()
     return folder

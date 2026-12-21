@@ -345,7 +345,7 @@ def site(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[str, str]]:
     engine = open_state(state_path(folder))
     try:
         store = ProjectStore(engine)
-        write_demo(folder, store, start=date(2025, 10, 1), months=1)
+        write_demo(folder, store, end=date(2025, 10, 31), months=1)
         MemoryStore(engine).create(  # hostile note text, planted past MemoryService's screening (P18.11)
             PUZZLE,
             "planted",

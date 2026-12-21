@@ -17,6 +17,7 @@ import {
   useDataCatalog,
   useDataFreshness,
   useDataTable,
+  useSetupState,
   useTablePreview,
 } from "@/api/queries";
 import { PublishBanner } from "@/components/publish-banner";
@@ -36,6 +37,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { SELECT_CLASS } from "@/projects/shared";
 import { LocalTime } from "@/components/local-time";
 import { ProviderMark } from "@/sources/provider-mark";
+import { demoWindowLabel } from "@/setup/steps";
 import { isProviderId } from "@/sources/shared";
 import {
   type DataSearch,
@@ -875,6 +877,8 @@ export function DataPage({ search: given = {} }: { search?: DataSearch } = {}) {
   const search = parseDataSearch({ ...given });
   const catalog = useDataCatalog();
   const connections = useConnections();
+  // P20.06: the dates the demo covers, once a demo load fixed them
+  const demoWindow = demoWindowLabel(useSetupState(true).data?.demo);
   const navigate = useNavigate();
   const data = catalog.data;
   const project = search.project ?? PORTFOLIO;
@@ -902,6 +906,11 @@ export function DataPage({ search: given = {} }: { search?: DataSearch } = {}) {
             Browse tables, check how fresh each source is, and run read-only SQL: exactly what your
             agent sees.
           </p>
+          {demoWindow === null ? null : (
+            <p className="text-xs text-muted-foreground" data-demo-window="">
+              {demoWindow}
+            </p>
+          )}
           {data?.generation === null || data === undefined ? null : (
             <p className="text-xs text-muted-foreground">
               Published snapshot {data.generation}

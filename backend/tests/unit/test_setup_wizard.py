@@ -13,7 +13,7 @@ to the first project and its sources instead. Every wizard route needs a session
 import time
 from collections.abc import Iterator, MutableMapping
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +22,7 @@ from fastapi.testclient import TestClient
 
 from mia.app import create_app
 from mia.datadir import init_data_dir
+from mia.demo.window import window_start
 from mia.mcp.tokens import TokenStore
 from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token, totp_code
 from mia.panel_api.setup import DemoLoader
@@ -128,7 +129,12 @@ def test_wizard_end_to_end_in_demo_mode(fresh: TestClient, new_key_path: Path, d
     assert state["project_id"] is None
     assert state["demo"]["status"] in {"running", "done"}
     state = _wait_for_demo(fresh)
-    assert state["demo"] == {"status": "done", "error": None}
+    assert (state["demo"]["status"], state["demo"]["error"]) == ("done", None)
+    # P20.06: the panel reads the dates the demo covers; the window ends yesterday (UTC) and spans 12 months
+    start = date.fromisoformat(state["demo"]["window_start"])
+    end = date.fromisoformat(state["demo"]["window_end"])
+    assert end < datetime.now(UTC).date()
+    assert start == window_start(end, 12)
     # the other mode cannot be chosen once the demo data is in
     assert _post(fresh, "/api/setup/mode", {"mode": "connect"}).status_code == 409
     # 5-7 are the connect flow: in demo mode the demo world brings its projects and sources, and no empty
@@ -255,7 +261,7 @@ def test_a_failed_demo_load_is_reported_and_can_be_started_again(fresh: TestClie
     fresh.app.state.demo_loader = DemoLoader(Path("/nowhere"), load=broken)  # type: ignore[attr-defined]
     _post(fresh, "/api/setup/mode", {"mode": "demo"})
     state = _wait_for_demo(fresh)
-    assert state["demo"] == {"status": "failed", "error": "RuntimeError: disk full"}
+    assert (state["demo"]["status"], state["demo"]["error"]) == ("failed", "RuntimeError: disk full")
     assert _post(fresh, "/api/setup/complete").status_code == 409
     # choosing demo again retries; switching to connect is still possible after a failure
     _post(fresh, "/api/setup/mode", {"mode": "demo"})
@@ -276,7 +282,7 @@ def test_the_demo_load_warms_the_panel_reads_before_it_says_done(fresh: TestClie
         Path("/nowhere"), load=lambda folder, e: None, warm=warm
     )
     _post(fresh, "/api/setup/mode", {"mode": "demo"})
-    assert _wait_for_demo(fresh)["demo"] == {"status": "done", "error": None}
+    assert _wait_for_demo(fresh)["demo"]["status"] == "done"
     assert seen == ["running"]
 
 
@@ -291,7 +297,7 @@ def test_a_failed_warm_up_still_finishes_the_demo_load(fresh: TestClient) -> Non
         Path("/nowhere"), load=lambda folder, e: None, warm=warm
     )
     _post(fresh, "/api/setup/mode", {"mode": "demo"})
-    assert _wait_for_demo(fresh)["demo"] == {"status": "done", "error": None}
+    assert _wait_for_demo(fresh)["demo"]["status"] == "done"
 
 
 def test_the_choice_can_change_until_the_demo_data_starts_loading(fresh: TestClient) -> None:

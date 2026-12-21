@@ -16,6 +16,7 @@ import { KEY_LOSS_LINE } from "@/lib/key-loss";
 import { createAppRouter } from "@/router";
 import { forgetFinishLater } from "@/setup/finish-later";
 import {
+  demoWindowLabel,
   FOUNDER_QUESTION,
   HEALTH_QUESTION,
   previousStep,
@@ -134,7 +135,16 @@ class FakePanel {
         downloaded_at: this.keyConfirmed ? "2026-10-31T12:01:00Z" : null,
       },
       mode: this.mode,
-      demo: { status: this.demo, error: null },
+      // P20.06: the first demo load fixes the window the panel shows
+      demo:
+        this.demo === "idle"
+          ? { status: this.demo, error: null, window_start: null, window_end: null }
+          : {
+              status: this.demo,
+              error: null,
+              window_start: "2025-12-21",
+              window_end: "2026-12-20",
+            },
       project_id: this.projectId,
       completed: this.completed,
       completed_at: this.completed ? "2026-10-31T12:05:00Z" : null,
@@ -606,6 +616,8 @@ describe("setup wizard", () => {
     expect(loading.querySelector("svg.animate-spin")).not.toBeNull();
     expect(button("Back")).toBeDisabled();
     await screen.findByText(/The demo data is loaded/);
+    // P20.06: step 4's loaded state says which dates the demo covers
+    expect(screen.getByText("Demo data: 21 Dec 2025 – 20 Dec 2026 (UTC)")).toBeInTheDocument();
     expect(button("Back")).toBeEnabled();
     click("Continue");
 
@@ -656,6 +668,7 @@ describe("setup wizard", () => {
     // path created no empty project of the owner's (V-13)
     await step("Done");
     expect(screen.getByText("You're set up.")).toBeInTheDocument();
+    expect(screen.getByText("Demo data: 21 Dec 2025 – 20 Dec 2026 (UTC)")).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "What the setup created" })).toBeNull();
     const checklist = screen.getByRole("region", { name: "Setup checklist" });
     expect(checklist).toHaveTextContent("Encryption key saved");
@@ -1286,5 +1299,20 @@ describe("previousStep and shownStep", () => {
     expect(shownStep(6, 8, true)).toBe(8);
     expect(shownStep(5, 4, true)).toBe(4);
     expect(shownStep(2, 8, false)).toBe(2);
+  });
+});
+
+describe("demoWindowLabel", () => {
+  it("shows the UTC days the demo covers, and nothing before the window is fixed", () => {
+    expect(demoWindowLabel({ window_start: "2025-12-21", window_end: "2026-12-20" })).toBe(
+      "Demo data: 21 Dec 2025 – 20 Dec 2026 (UTC)",
+    );
+    expect(demoWindowLabel({ window_start: "2027-03-01", window_end: "2028-02-29" })).toBe(
+      "Demo data: 1 Mar 2027 – 29 Feb 2028 (UTC)",
+    );
+    expect(demoWindowLabel({ window_start: null, window_end: null })).toBeNull();
+    expect(demoWindowLabel({})).toBeNull();
+    expect(demoWindowLabel(undefined)).toBeNull();
+    expect(demoWindowLabel({ window_start: "2026-13-01", window_end: "2026-12-20" })).toBeNull();
   });
 });

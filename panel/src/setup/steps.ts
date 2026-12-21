@@ -81,3 +81,40 @@ export function shownStep(
     return furthest >= 8 ? 8 : (Math.min(furthest, 4) as StepNumber);
   return requested;
 }
+
+const MONTH_NAMES = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+] as const;
+
+/** `2026-12-20` as "20 Dec 2026"; the date is a UTC day, so no time zone shifts it. */
+function utcDay(iso: string): string | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  if (match === null) return null;
+  const [, year, month, day] = match;
+  const name = MONTH_NAMES[Number(month) - 1];
+  return name === undefined ? null : `${String(Number(day))} ${name} ${year ?? ""}`;
+}
+
+/**
+ * The dates the demo covers (P20.06), as the wizard's step 4, Done and the Data page show them:
+ * "Demo data: 21 Dec 2025 – 20 Dec 2026 (UTC)"; null before the first demo load fixed the window.
+ */
+export function demoWindowLabel(
+  demo: { window_start?: string | null; window_end?: string | null } | undefined,
+): string | null {
+  if (demo?.window_start == null || demo.window_end == null) return null;
+  const start = utcDay(demo.window_start);
+  const end = utcDay(demo.window_end);
+  return start === null || end === null ? null : `Demo data: ${start} – ${end} (UTC)`;
+}

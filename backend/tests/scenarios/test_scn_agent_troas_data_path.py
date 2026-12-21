@@ -171,7 +171,7 @@ def run(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Run]:
     folder, key = root / "data", root / "secrets" / "mia_master_key"
     key.parent.mkdir()
     _cli("init", "--data-dir", str(folder), "--key-file", str(key))
-    _cli("demo", "--data-dir", str(folder))
+    _cli("demo", "--data-dir", str(folder), "--end", "2026-09-30")
     assert "generation published" in _cli("rebuild-warehouse", "--data-dir", str(folder))
     agent, foreign = _token(folder, "troas-agent", PROJECT), _token(folder, "other-agent", OTHER)
     app = create_app(master_key_path=key, data_dir=folder)

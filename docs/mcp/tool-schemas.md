@@ -21745,6 +21745,30 @@ Each tool's `inputSchema` and `outputSchema` as the MIA MCP server lists them. T
               }
             ],
             "title": "Error"
+          },
+          "window_start": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Window Start"
+          },
+          "window_end": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Window End"
           }
         },
         "required": [
@@ -22058,6 +22082,20 @@ Each tool's `inputSchema` and `outputSchema` as the MIA MCP server lists them. T
         "default": null,
         "description": "For step first_project: other names of the project.",
         "title": "Aliases"
+      },
+      "end": {
+        "anyOf": [
+          {
+            "maxLength": 32,
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "For step mode demo: the demo window's last day, YYYY-MM-DD, before today (UTC); default yesterday. Fixed at the first load.",
+        "title": "End"
       }
     },
     "required": [
@@ -22169,6 +22207,30 @@ Each tool's `inputSchema` and `outputSchema` as the MIA MCP server lists them. T
               }
             ],
             "title": "Error"
+          },
+          "window_start": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Window Start"
+          },
+          "window_end": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Window End"
           }
         },
         "required": [

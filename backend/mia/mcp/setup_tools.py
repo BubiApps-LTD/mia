@@ -13,7 +13,10 @@ the panel's ``POST /api/setup/mode``, ``/project`` and ``/complete`` run, with t
 the same reasons when refused:
 
 - ``mode`` (``demo`` or ``connect``): "demo" starts the demo load on a thread of this process, the writer
-  (T-01); its progress shows in ``setup_status``.
+  (T-01); its progress and the dates it covers (``state.demo.window_start``/``window_end``) show in
+  ``setup_status``. An optional ``end`` (``YYYY-MM-DD``) pins the window's last day like ``mia demo --end``,
+  with the same validation and refusal texts (P20.06); without it the window ends yesterday (UTC), and once
+  the first load fixed the window a differing ``end`` is refused.
 - ``first_project`` (``name``, ``aliases``): the first project of the connect path; refused in demo mode.
 - ``complete``: needs the demo data loaded or the first project created.
 
@@ -36,6 +39,7 @@ from mcp.types import ToolAnnotations
 from pydantic import BaseModel, Field
 from sqlalchemy import Engine
 
+from mia.demo.window import DemoWindowError, parse_end
 from mia.manage.setup import (
     ALIASES_MAX,
     NAME_MAX,
@@ -246,13 +250,18 @@ class SetupToolService:
         mode: str | None = None,
         name: str | None = None,
         aliases: list[str] | None = None,
+        end: str | None = None,
     ) -> SetupStatusResult:
         engine, key, loader = self._open(caller, CONFIGURE_SCOPE, SETUP_STEP)
         try:
             if step == "mode":
                 if mode is None:
                     raise ReadError("step 'mode' needs mode: demo or connect")
-                state = choose_mode(engine, key, loader, mode)
+                try:
+                    last = None if end is None else parse_end(end, self._clock().astimezone(UTC).date())
+                except DemoWindowError as exc:
+                    raise ReadError(str(exc)) from None
+                state = choose_mode(engine, key, loader, mode, last)
             elif step == "first_project":
                 if name is None:
                     raise ReadError("step 'first_project' needs name (and optional aliases)")
@@ -293,7 +302,8 @@ def register_setup_tools(server: MCPServer, service: SetupToolService) -> None:
         title="Setup step",
         description=(
             "Do one setup wizard step that carries no secret, like the panel's wizard: mode (demo data or "
-            "your own apps; demo loads in the background, poll setup_status), first_project (name and "
+            "your own apps; demo loads in the background, poll setup_status, which shows the dates the demo "
+            "covers; end pins the demo's last day, default yesterday UTC), first_project (name and "
             "aliases, connect mode only) or complete (needs the demo data loaded or the first project). "
             "Refused with the panel's reason when a precondition is not met. Needs the configure scope and "
             "a token for all projects. The password, TOTP and the key backup stay on MIA's own pages."
@@ -317,9 +327,17 @@ def register_setup_tools(server: MCPServer, service: SetupToolService) -> None:
             list[Annotated[str, Field(max_length=NAME_MAX)]] | None,
             Field(max_length=ALIASES_MAX, description="For step first_project: other names of the project."),
         ] = None,
+        end: Annotated[
+            str | None,
+            Field(
+                max_length=32,
+                description="For step mode demo: the demo window's last day, YYYY-MM-DD, before today "
+                "(UTC); default yesterday. Fixed at the first load.",
+            ),
+        ] = None,
     ) -> SetupStatusResult:
         token = get_access_token()
         try:
-            return service.step(Caller.of(token), step, mode, name, aliases)
+            return service.step(Caller.of(token), step, mode, name, aliases, end)
         except ReadError as exc:
             raise ToolError(str(exc)) from exc

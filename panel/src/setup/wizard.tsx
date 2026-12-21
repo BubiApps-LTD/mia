@@ -44,6 +44,7 @@ import { KeyStep } from "@/setup/key-step";
 import { StepActions } from "@/setup/step-actions";
 import {
   DEMO_SKIPPED_STEPS,
+  demoWindowLabel,
   FOUNDER_QUESTION,
   HEALTH_QUESTION,
   parseStep,
@@ -503,6 +504,11 @@ function ModeStep({
           The demo data is loaded: three sample app projects with their apps, sources and twelve
           months of data.
         </p>
+        {demoWindowLabel(demo) === null ? null : (
+          <p className="text-sm text-muted-foreground" data-demo-window="">
+            {demoWindowLabel(demo)}
+          </p>
+        )}
         <StepActions>
           <Button
             onClick={() => {
@@ -912,6 +918,11 @@ function DoneStep({ setup }: { setup: SetupState }) {
   return (
     <>
       <p>You&apos;re set up.</p>
+      {demo && demoWindowLabel(setup.demo) !== null ? (
+        <p className="text-sm text-muted-foreground" data-demo-window="">
+          {demoWindowLabel(setup.demo)}
+        </p>
+      ) : null}
       {/* one checklist (V-06): what the setup did and what is still open, never twice */}
       <section aria-labelledby="setup-checklist" className="space-y-2">
         <h2 id="setup-checklist" className="text-lg font-semibold">
@@ -927,6 +938,7 @@ function DoneStep({ setup }: { setup: SetupState }) {
                 : "Encryption key: no backup confirmed; the key file stays only on this server"}
           </ChecklistItem>
           {demo ? <ChecklistItem done>Demo data: three sample projects</ChecklistItem> : null}
+
           {projectId === null || detail === undefined ? null : (
             <>
               <ChecklistItem

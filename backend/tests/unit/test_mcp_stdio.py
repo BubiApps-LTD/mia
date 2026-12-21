@@ -70,7 +70,7 @@ def site(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[str, Any]]:
     engine = open_state(state_path(folder))
     try:
         store = ProjectStore(engine)
-        write_demo(folder, store, start=date(2025, 10, 1), months=1)
+        write_demo(folder, store, end=date(2025, 10, 31), months=1)
         target = folder / "mia.duckdb"
         rebuild_warehouse(
             folder / "lake", target, load_models(models_dir()), load_catalog(catalog_dir()), store.snapshot()

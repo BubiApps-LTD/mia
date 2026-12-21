@@ -81,7 +81,10 @@ STEP_TEXT: Final = {
     "admin_password": "Set the admin password of MIA's panel.",
     "encryption_key": "Download the backup of MIA's encryption key and confirm it.",
     "mode": "Choose demo data or your own apps.",
-    "demo_load": "Load the demo data set (demo mode); it runs in the background.",
+    "demo_load": (
+        "Load the demo data set (demo mode); it runs in the background. setup_status then names the dates "
+        "it covers (state.demo.window_start to window_end); ask about days inside that window."
+    ),
     "first_project": "Create the first project (connect mode).",
     "complete": "Finish the wizard.",
 }

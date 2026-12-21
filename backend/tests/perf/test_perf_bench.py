@@ -68,7 +68,7 @@ LAKE_OPEN_LIMIT_S = BOOT_LIMIT_S  # the raw views are opened on every rebuild; h
 PROJECTS = 10  # two apps each: 20 apps
 APPS = 2 * PROJECTS
 MONTHS = 24
-START = date(2024, 10, 1)
+END = date(2026, 9, 30)
 COMPACT_AT = datetime(2026, 12, 1, tzinfo=UTC)  # every month of the data is closed by then
 ROUNDS = 5
 PROJECT = "prj-puzzle-pals"
@@ -140,7 +140,7 @@ def bench(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Bench]:
     _cli("init", "--data-dir", str(folder), "--key-file", str(key))
     engine = open_state(state_path(folder))
     try:
-        demo = write_demo(folder, ProjectStore(engine), start=START, months=MONTHS, projects_count=PROJECTS)
+        demo = write_demo(folder, ProjectStore(engine), end=END, months=MONTHS, projects_count=PROJECTS)
         snapshot = ProjectStore(engine).snapshot()
     finally:
         engine.dispose()

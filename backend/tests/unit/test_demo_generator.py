@@ -13,7 +13,7 @@ demo`` writes nothing, and an incremental run equals a rebuild over the same dem
 from collections import Counter, defaultdict
 from collections.abc import Iterator
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -26,12 +26,14 @@ from mia.demo.generator import (
     PHANTOM_COUNTRY,
     SUPPRESSED_COUNTRY,
     TRUTHS_FILE,
+    _months,
     build_world,
     register_projects,
     write_pulls,
 )
 from mia.demo.identity import AD_NETWORKS, DemoApp, DemoIdentity, build_identity
 from mia.demo.truths import KnownTruths, loads_known_truths
+from mia.demo.window import default_end, window_start
 from mia.lake import LakeWriter
 from mia.state import open_state, state_path
 from mia.state.projects import ProjectStore
@@ -71,7 +73,7 @@ class Demo:
 @pytest.fixture(scope="module")
 def demo(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Demo]:
     folder = tmp_path_factory.mktemp("demo-data")
-    assert cli.main(["demo", "--data-dir", str(folder)]) == 0
+    assert cli.main(["demo", "--data-dir", str(folder), "--end", "2026-09-30"]) == 0
     assert cli.main(["rebuild-warehouse", "--data-dir", str(folder)]) == 0
     identity = build_identity()
     truths = loads_known_truths((folder / TRUTHS_FILE).read_text(encoding="utf-8"), identity)
@@ -448,3 +450,59 @@ def test_incremental_run_over_demo_pulls_equals_a_rebuild(tmp_path: Path) -> Non
     full = rebuild_warehouse(lake, tmp_path / "full.duckdb", graph, None, snapshot)
     with duckdb.connect(str(tmp_path / "incremental.duckdb"), read_only=True) as conn:
         assert _differences(conn, full.path, graph.order) == dict.fromkeys(graph.order, 0)
+
+
+# --- P20.06: the window ends yesterday, `end` pins it -------------------------------------------------------
+
+
+def test_window_ends_on_end_and_no_pull_lies_after_the_next_midnight() -> None:
+    end = date(2026, 12, 20)
+    world = build_world(end=end)
+    assert (world.start, world.end) == (date(2025, 12, 21), end)
+    days = {d for p in world.pulls for r in p.rows if isinstance(d := r.get("source_date"), date)}
+    assert (min(days), max(days)) == (date(2025, 12, 21), end)
+    ceiling = datetime(2026, 12, 21, tzinfo=UTC)
+    assert max(p.pulled_at for p in world.pulls) == ceiling
+    assert all(p.pulled_at <= ceiling for p in world.pulls)
+    # the moved pulls keep the generator's order: a restatement and a re-pull still come after the first pull
+    order = [(p.pulled_at, p.pull_id) for p in world.pulls]
+    assert order == sorted(order)
+    assert len(set(order)) == len(order)
+    assert world.truths.window == (date(2025, 12, 21), end)
+    again = build_world(end=end)
+    assert [(p.pull_id, p.pulled_at, p.meta, p.rows) for p in world.pulls] == [
+        (p.pull_id, p.pulled_at, p.meta, p.rows) for p in again.pulls
+    ]
+
+
+@pytest.mark.parametrize(
+    ("end", "start", "last_month"),
+    [
+        (date(2026, 12, 20), date(2025, 12, 21), (date(2026, 12, 1), date(2026, 12, 20))),
+        (date(2026, 3, 1), date(2025, 3, 2), (date(2026, 3, 1), date(2026, 3, 1))),  # one-day last month
+        (date(2028, 2, 29), date(2027, 3, 1), (date(2028, 2, 1), date(2028, 2, 29))),  # leap day
+        (date(2027, 1, 1), date(2026, 1, 2), (date(2027, 1, 1), date(2027, 1, 1))),  # year turn
+        (date(2026, 3, 31), date(2025, 4, 1), (date(2026, 3, 1), date(2026, 3, 31))),  # clamped day of month
+    ],
+)
+def test_window_boundaries(end: date, start: date, last_month: tuple[date, date]) -> None:
+    assert window_start(end, 12) == start
+    months = _months(start, end)
+    assert months[0][0] == start
+    assert months[-1] == last_month
+    covered = sum((b - a).days + 1 for a, b in months)
+    assert covered == (end - start).days + 1  # no gap, no overlap
+
+
+@pytest.mark.parametrize(
+    ("now", "end"),
+    [
+        (datetime(2026, 12, 21, 0, 0, 30, tzinfo=UTC), date(2026, 12, 20)),
+        (datetime(2026, 12, 20, 23, 59, 59, tzinfo=UTC), date(2026, 12, 19)),
+        # a local clock past midnight is still the previous UTC day
+        (datetime(2026, 12, 21, 1, 30, tzinfo=timezone(timedelta(hours=3))), date(2026, 12, 19)),
+    ],
+)
+def test_default_end_is_yesterday_in_utc(now: datetime, end: date) -> None:
+    assert default_end(now) == end
+    assert build_world(months=1, clock=lambda: now).end == end

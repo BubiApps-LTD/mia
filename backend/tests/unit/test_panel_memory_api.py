@@ -54,7 +54,7 @@ TOPIC: dict[str, Any] = {
 def site(data_dir: Path, tmp_path: Path) -> Iterator[TestClient]:
     with TestClient(create_app(master_key_path=tmp_path / "secrets" / "mia_master_key")) as client:
         assert client.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
-        write_demo(data_dir, ProjectStore(_engine(client)), start=date(2025, 10, 1), months=1)
+        write_demo(data_dir, ProjectStore(_engine(client)), end=date(2025, 10, 31), months=1)
         yield client
 
 

@@ -6,6 +6,11 @@ On top of the identity seed (``mia.demo.identity``: 3 projects, 6 apps, 4 ad net
 campaigns, bindings) the generator writes 12 months of pulls through the real lake writer, so the demo
 data takes exactly the path of connector data: lake → ``raw`` views → ``core`` models → catalog.
 
+The window (P20.06, ``mia.demo.window``) ends on ``end``, by default yesterday (UTC), and covers the
+``months`` calendar months before it (end 2026-12-20 -> 2025-12-21 to 2026-12-20; the first and last months
+are partial). A pull time later than the day after the window (00:00 UTC) is moved to that ceiling, in pull
+order, so no pull lies in the future.
+
 Streams (one schema per stream, the same columns for every ad network in v1):
 
 - ``<ad network>/campaigns``: campaign entity snapshots (no ``source_date``), the source-reported
@@ -37,15 +42,15 @@ and an unchanged re-pull that writes no file (V-08). Campaigns without an app st
 The **known truths** (spend with the networks' final install claims, first-time installs, cohort revenue,
 paying users with and without attribution attributes) are the values the generator seeds the
 world with, written next to the data; MIA never computes them (U-01, ADR-0002). Everything is a pure
-function of ``(seed, start, months)``: pull ids, pull times and content are deterministic, so a second run
+function of ``(seed, end, months)``: pull ids, pull times and content are deterministic, so a second run
 into the same data folder writes nothing new.
 """
 
 import random
 import uuid
 from collections import defaultdict
-from collections.abc import Iterable
-from dataclasses import dataclass, field
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -75,12 +80,12 @@ from mia.demo.truths import (
     SpendTruth,
     dumps_known_truths,
 )
+from mia.demo.window import default_end, pull_ceiling, window_start
 from mia.lake import LakeWriter, PullMeta, PullRecord
 from mia.lake.compaction import VersionRule
 from mia.state.connections import record_lake_account
 from mia.state.projects import ProjectStore
 
-DEFAULT_START: Final = date(2025, 10, 1)
 DEFAULT_MONTHS: Final = 12
 TRUTHS_FILE: Final = "exports/demo-known-truths.json"
 API_VERSION: Final = "demo-v1"
@@ -256,14 +261,17 @@ class DemoResult:
     """Pulls already in the lake (a repeated ``mia demo``)."""
     truths_path: Path
     projects_created: int
+    window_start: date
+    window_end: date
 
 
-def _months(start: date, months: int) -> list[tuple[date, date]]:
+def _months(start: date, end: date) -> list[tuple[date, date]]:
+    """The calendar months from ``start`` to ``end``, cut to the window (first and last may be partial)."""
     out = []
-    first = start.replace(day=1)
-    for _ in range(months):
+    first = start
+    while first <= end:
         nxt = (first.replace(day=28) + timedelta(days=4)).replace(day=1)
-        out.append((first, nxt - timedelta(days=1)))
+        out.append((first, min(nxt - timedelta(days=1), end)))
         first = nxt
     return out
 
@@ -280,12 +288,10 @@ def _at(day: date, hour: int, minute: int = 0) -> datetime:
 
 
 class _World:
-    def __init__(self, identity: DemoIdentity, start: date, months: int) -> None:
-        if months < 1:
-            raise ValueError("months must be at least 1")
+    def __init__(self, identity: DemoIdentity, end: date, months: int) -> None:
         self.identity = identity
         self.rng = random.Random(f"mia-demo:{identity.seed}")  # noqa: S311 - synthetic data, not security
-        self.months = _months(start, months)
+        self.months = _months(window_start(end, months), end)
         self.start, self.end = self.months[0][0], self.months[-1][1]
         self.pulls: list[DemoPull] = []
         self.apps = {a.app_id: a for a in identity.apps}
@@ -369,6 +375,7 @@ class _World:
         self._fx_pulls()
         self._rc_scan_pulls()
         self.pulls.sort(key=lambda p: (p.pulled_at, p.pull_id))
+        self._cap_pull_times()
         return DemoWorld(
             identity=self.identity,
             start=self.start,
@@ -378,6 +385,18 @@ class _World:
             store_accounts=self.store_accounts,
             rc_projects=dict(self.rc_projects),
         )
+
+    def _cap_pull_times(self) -> None:
+        """Move every pull after the ceiling (the day after the window, 00:00 UTC) to the ceiling.
+
+        The moved pulls keep their order: the last sits on the ceiling, each earlier one a microsecond before
+        the next, so the lake's (pulled_at, pull_id) order is the generator's order and no pull is future.
+        """
+        ceiling = pull_ceiling(self.end)
+        late = [i for i, p in enumerate(self.pulls) if p.pulled_at >= ceiling]
+        for k, i in enumerate(late):
+            at = ceiling - timedelta(microseconds=len(late) - 1 - k)
+            self.pulls[i] = replace(self.pulls[i], pulled_at=at)
 
     def _promoting(self, app: DemoApp) -> list[DemoCampaign]:
         return [c for c in self.identity.campaigns if self.campaign_app[(c.source, c.campaign_id)] == app]
@@ -886,22 +905,36 @@ class _World:
             PayingUsersTruth(project, len(keys), self.attributed[project])
             for project, keys in sorted(users.items())
         ]
-        return KnownTruths(self.identity.seed, tuple(spend), tuple(installs), tuple(cohort), tuple(paying))
+        return KnownTruths(
+            self.identity.seed,
+            tuple(spend),
+            tuple(installs),
+            tuple(cohort),
+            tuple(paying),
+            (self.start, self.end),
+        )
+
+
+def _utcnow() -> datetime:
+    return datetime.now(UTC)
 
 
 def build_world(
     seed: int = DEFAULT_SEED,
     *,
-    start: date = DEFAULT_START,
+    end: date | None = None,
     months: int = DEFAULT_MONTHS,
     projects_count: int = DEFAULT_PROJECTS,
+    clock: Callable[[], datetime] = _utcnow,
 ) -> DemoWorld:
     """The whole demo world in memory: pulls in pull order and the known truths. Pure and deterministic.
 
-    ``projects_count`` scales the world (two apps per project) for ``perf:bench``; the default is the
-    demo set.
+    The window ends on ``end`` (inclusive), by default yesterday in UTC from ``clock``, and covers ``months``
+    calendar months (``mia.demo.window``). ``projects_count`` scales the world (two apps per project) for
+    ``perf:bench``; the default is the demo set.
     """
-    return _World(build_identity(seed, projects_count=projects_count), start, months).build()
+    last = default_end(clock()) if end is None else end
+    return _World(build_identity(seed, projects_count=projects_count), last, months).build()
 
 
 def _writer_for(lake: Path, pull: DemoPull) -> LakeWriter:
@@ -1046,19 +1079,23 @@ def write_demo(
     store: ProjectStore,
     *,
     seed: int = DEFAULT_SEED,
-    start: date = DEFAULT_START,
+    end: date | None = None,
     months: int = DEFAULT_MONTHS,
     projects_count: int = DEFAULT_PROJECTS,
+    clock: Callable[[], datetime] = _utcnow,
 ) -> DemoResult:
     """``mia demo``: the demo pulls into ``<data>/lake``, the project model into ``state.sqlite`` and the
-    known truths into ``<data>/exports/demo-known-truths.json``; Puzzle Pals gets its demo notes (P18.11)."""
-    world = build_world(seed, start=start, months=months, projects_count=projects_count)
+    known truths into ``<data>/exports/demo-known-truths.json``; Puzzle Pals gets its demo notes (P18.11).
+
+    The window ends on ``end`` (default: yesterday in UTC from ``clock``); the caller that keeps the window
+    fixed across loads (``mia.manage.setup.fix_demo_window``) passes the stored end."""
+    world = build_world(seed, end=end, months=months, projects_count=projects_count, clock=clock)
     created = register_projects(store, world)
-    seed_memory(store.engine, now=datetime.now(UTC))  # P18.11: the Puzzle Pals notes
+    seed_memory(store.engine, now=clock())  # P18.11: the Puzzle Pals notes
     written, skipped = write_pulls(data_dir / "lake", world.pulls)
     truths_path = data_dir / TRUTHS_FILE
     truths_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     tmp = truths_path.with_name(f".{truths_path.name}.tmp")
     tmp.write_text(dumps_known_truths(world.truths, world.identity), encoding="utf-8")
     tmp.replace(truths_path)
-    return DemoResult(seed, tuple(written), skipped, truths_path, created)
+    return DemoResult(seed, tuple(written), skipped, truths_path, created, world.start, world.end)

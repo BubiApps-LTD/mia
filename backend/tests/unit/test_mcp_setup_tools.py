@@ -8,6 +8,7 @@ refused and changes nothing; the master key never reaches a result (U-08/S-01).
 """
 
 from collections.abc import Iterator
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -19,11 +20,13 @@ from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
 from mcp.server.mcpserver.exceptions import ToolError
 
 from mia.app import create_app
+from mia.demo.generator import DemoResult, write_demo
 from mia.manage.setup import DemoLoader
 from mia.mcp.reader import Caller
 from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
 from mia.state import DATA_DIR_ENV
-from mia.state.setup import setup_progress
+from mia.state.projects import ProjectStore
+from mia.state.setup import demo_window, set_demo_status, setup_progress
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
 CONFIGURE = Caller("tok-configure", ("read", "configure"), None)
@@ -187,9 +190,104 @@ async def test_first_project_in_demo_mode_is_refused_and_the_demo_load_shows_in_
     with pytest.raises(ToolError, match="demo mode brings its own projects"):
         await _call(fresh, CONFIGURE, "setup_step", {"step": "first_project", "name": "X"})
     status = await _data(fresh, READ_ONLY, "setup_status")
-    assert status["state"]["demo"] == {"status": "done", "error": None}
+    demo = status["state"]["demo"]
+    assert (demo["status"], demo["error"]) == ("done", None)
+    assert demo["window_end"] is not None  # the window was fixed at the load (P20.06)
     steps = {s["step"]: s for s in status["steps"]}
     assert "first_project" not in steps
     assert steps["demo_load"]["done"] is True
     done = await _data(fresh, CONFIGURE, "setup_step", {"step": "complete"})
     assert done["state"]["completed"] is True
+
+
+# --- P20.06: the demo window --------------------------------------------------------------------------------
+
+DAY = datetime(2026, 12, 21, 0, 0, 30, tzinfo=UTC)
+
+
+class _Clock:
+    def __init__(self, now: datetime) -> None:
+        self.now = now
+
+    def __call__(self) -> datetime:
+        return self.now
+
+
+def _stub_loader(client: TestClient, data_dir: Path, clock: _Clock) -> list[Path]:
+    loads: list[Path] = []
+    client.app.state.clock = clock  # type: ignore[attr-defined]
+    client.app.state.demo_loader = DemoLoader(  # type: ignore[attr-defined]
+        data_dir, load=lambda folder, engine: loads.append(folder), clock=clock
+    )
+    return loads
+
+
+async def test_setup_status_reports_the_demo_window(fresh: TestClient, data_dir: Path) -> None:
+    loads = _stub_loader(fresh, data_dir, _Clock(DAY))
+    await _data(fresh, CONFIGURE, "setup_step", {"step": "mode", "mode": "demo"})
+    fresh.app.state.demo_loader.join(10)  # type: ignore[attr-defined]
+    assert loads == [data_dir]
+    demo = (await _data(fresh, READ_ONLY, "setup_status"))["state"]["demo"]
+    assert demo == {"status": "done", "error": None, "window_start": "2025-12-21", "window_end": "2026-12-20"}
+
+
+async def test_setup_step_end_pins_the_window(fresh: TestClient, data_dir: Path) -> None:
+    _stub_loader(fresh, data_dir, _Clock(DAY))
+    pin = {"step": "mode", "mode": "demo", "end": "2026-09-30"}
+    started = await _data(fresh, CONFIGURE, "setup_step", pin)
+    fresh.app.state.demo_loader.join(10)  # type: ignore[attr-defined]
+    assert (started["state"]["demo"]["window_start"], started["state"]["demo"]["window_end"]) == (
+        "2025-10-01",
+        "2026-09-30",
+    )
+    # the same end is accepted again; another one is refused: the window is fixed at the first load
+    await _data(fresh, CONFIGURE, "setup_step", {"step": "mode", "mode": "demo", "end": "2026-09-30"})
+    with pytest.raises(ToolError, match="the demo window is fixed at the first load"):
+        await _call(fresh, CONFIGURE, "setup_step", {"step": "mode", "mode": "demo", "end": "2026-10-31"})
+
+
+@pytest.mark.parametrize(
+    ("end", "message"),
+    [
+        ("2026-12-21", "--end must be before today \\(UTC\\)"),
+        ("2026-13-01", "--end must be a date written YYYY-MM-DD"),
+        ("\uff12\uff10\uff12\uff16-12-20", "--end must be a date written YYYY-MM-DD"),
+        ("1999-12-31", "--end must be on or after 2000-01-01"),
+    ],
+)
+async def test_setup_step_refuses_a_bad_end_and_starts_no_load(
+    fresh: TestClient, data_dir: Path, end: str, message: str
+) -> None:
+    loads = _stub_loader(fresh, data_dir, _Clock(DAY))
+    with pytest.raises(ToolError, match=message):
+        await _call(fresh, CONFIGURE, "setup_step", {"step": "mode", "mode": "demo", "end": end})
+    fresh.app.state.demo_loader.join(10)  # type: ignore[attr-defined]
+    assert loads == []
+    progress = setup_progress(fresh.app.state.state_engine)  # type: ignore[attr-defined]
+    assert (progress.mode, progress.demo_status, progress.demo_window) == (None, None, None)
+
+
+async def test_a_later_load_keeps_the_window_and_writes_no_pull(fresh: TestClient, data_dir: Path) -> None:
+    clock = _Clock(DAY)
+    results: list[DemoResult] = []
+
+    def load(folder: Path, engine: Any) -> None:
+        window = demo_window(engine)
+        assert window is not None
+        results.append(write_demo(folder, ProjectStore(engine), end=window[1], months=1, clock=clock))
+
+    fresh.app.state.clock = clock  # type: ignore[attr-defined]
+    fresh.app.state.demo_loader = DemoLoader(data_dir, load=load, clock=clock)  # type: ignore[attr-defined]
+    await _data(fresh, CONFIGURE, "setup_step", {"step": "mode", "mode": "demo"})
+    fresh.app.state.demo_loader.join(60)  # type: ignore[attr-defined]
+    engine = fresh.app.state.state_engine  # type: ignore[attr-defined]
+    # the load failed half way (say the service stopped); the retry runs nine days later
+    set_demo_status(engine, "failed", "interrupted")
+    clock.now = DAY + timedelta(days=9)
+    retried = await _data(fresh, CONFIGURE, "setup_step", {"step": "mode", "mode": "demo"})
+    fresh.app.state.demo_loader.join(60)  # type: ignore[attr-defined]
+    assert retried["state"]["demo"]["window_end"] == "2026-12-20"
+    assert [r.window_end for r in results] == [date(2026, 12, 20)] * 2
+    assert results[0].written
+    assert results[1].written == ()
+    assert results[1].skipped == len(results[0].written)

@@ -10,8 +10,9 @@
   ``served_at`` (read as null).
 - ``setup.mode`` (``"demo"`` or ``"connect"``): the wizard's mode choice.
 - ``setup.project_id``: the first project created in connect mode.
-- ``setup.demo`` (``{"status", "error"}``): the demo load started from the wizard (``running``/``done``/
-  ``failed``).
+- ``setup.demo`` (``{"status", "error", "window_start", "window_end"}``): the demo load started from the
+  wizard (``running``/``done``/``failed``) and the dates the demo covers, ``YYYY-MM-DD`` (P20.06): fixed at
+  the first load (``mia demo`` or the wizard) and reused by every later one, so a retry writes nothing new.
 - ``setup.completed_at``: the wizard is finished; the panel opens on the Projects page from then on.
 
 No value here is a secret: the key material never enters ``state.sqlite``.
@@ -19,7 +20,7 @@ No value here is a secret: the key material never enters ``state.sqlite``.
 
 import json
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any, Final
 
 from sqlalchemy import Engine, and_, select, update
@@ -149,6 +150,7 @@ class SetupProgress:
     demo_status: str | None
     demo_error: str | None
     completed_at: str | None
+    demo_window: tuple[date, date] | None = None
 
 
 def setup_progress(engine: Engine) -> SetupProgress:
@@ -163,7 +165,32 @@ def setup_progress(engine: Engine) -> SetupProgress:
         demo_status=demo_status if demo_status in DEMO_STATUSES else None,
         demo_error=demo.get("error") if isinstance(demo, dict) else None,
         completed_at=completed if isinstance(completed, str) else None,
+        demo_window=_window(demo),
     )
+
+
+def _window(demo: Any) -> tuple[date, date] | None:
+    if not isinstance(demo, dict):
+        return None
+    start, end = demo.get("window_start"), demo.get("window_end")
+    if not isinstance(start, str) or not isinstance(end, str):
+        return None
+    try:
+        return date.fromisoformat(start), date.fromisoformat(end)
+    except ValueError:
+        return None
+
+
+def demo_window(engine: Engine) -> tuple[date, date] | None:
+    """The stored demo window (first day, last day), or ``None`` before the first load fixed it."""
+    return _window(get_setting(engine, DEMO_KEY))
+
+
+def set_demo_window(engine: Engine, start: date, end: date) -> None:
+    """Record the demo window; the load status beside it is kept."""
+    demo = get_setting(engine, DEMO_KEY)
+    value = dict(demo) if isinstance(demo, dict) else {}
+    set_setting(engine, DEMO_KEY, {**value, "window_start": start.isoformat(), "window_end": end.isoformat()})
 
 
 def set_mode(engine: Engine, mode: str) -> None:
@@ -179,7 +206,9 @@ def set_project(engine: Engine, project_id: str) -> None:
 def set_demo_status(engine: Engine, status: str, error: str | None = None) -> None:
     if status not in DEMO_STATUSES:
         raise ValueError(f"demo status must be one of {', '.join(DEMO_STATUSES)}")
-    set_setting(engine, DEMO_KEY, {"status": status, "error": error})
+    demo = get_setting(engine, DEMO_KEY)
+    value = dict(demo) if isinstance(demo, dict) else {}
+    set_setting(engine, DEMO_KEY, {**value, "status": status, "error": error})
 
 
 def mark_completed(engine: Engine) -> str:

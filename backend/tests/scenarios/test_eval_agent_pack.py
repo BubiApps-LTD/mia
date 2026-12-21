@@ -72,7 +72,7 @@ def _cli(*argv: str) -> str:
 def _seeded_fx() -> FxTable:
     """The ECB rates the generator seeded (the evaluator's own copy, not the warehouse's)."""
     rates: dict[tuple[date, str], Decimal] = {}
-    for pull in build_world().pulls:
+    for pull in build_world(end=date(2026, 9, 30)).pulls:
         if pull.meta.source == "ecb_fx":
             for row in pull.rows:
                 rates[(row["source_date"], row["quote"])] = row["rate"]
@@ -93,7 +93,7 @@ def run(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Run]:
     key.parent.mkdir()
     # the owner's path first, then the service over the ready data folder
     _cli("init", "--data-dir", str(folder), "--key-file", str(key))
-    _cli("demo", "--data-dir", str(folder))
+    _cli("demo", "--data-dir", str(folder), "--end", "2026-09-30")
     assert "generation published" in _cli("rebuild-warehouse", "--data-dir", str(folder))
     issued = _cli("mcp-token", "create", "--name", "eval-agent", "--data-dir", str(folder)).splitlines()
     token = issued[issued.index(TOKEN_HEADER) + 1].strip()

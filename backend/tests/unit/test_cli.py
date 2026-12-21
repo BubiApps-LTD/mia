@@ -5,7 +5,7 @@ test_demo_generator.py (P1.13) and ``rebuild-warehouse`` by test_warehouse_build
 
 import json
 import stat
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import duckdb
@@ -15,6 +15,8 @@ from sqlalchemy import insert
 from mia import cli
 from mia.build import build_id
 from mia.datadir import LAYOUT, WAREHOUSE_FILE
+from mia.demo.generator import DemoResult
+from mia.demo.window import window_start
 from mia.doctor import Status, check_clock, check_ports, run_doctor
 from mia.state import SqliteRecordStore, open_state, state_path
 from mia.state.schema import jobs
@@ -236,12 +238,13 @@ def test_doctor_reports_the_builtin_ecb_rates(tmp_path: Path) -> None:
 # --- P20.04: token presets -------------------------------------------------------------------------------
 
 
-def _token_scopes(data_dir: Path) -> list[tuple[str, ...]]:
+def _token_scopes(data_dir: Path) -> dict[str, tuple[str, ...]]:
+    """Each token's scopes by its name (two tokens made in the same second have no fixed list order)."""
     from mia.mcp.tokens import TokenStore
 
     engine = open_state(state_path(data_dir))
     try:
-        return [t.scopes for t in TokenStore(engine).list()]
+        return {t.name: t.scopes for t in TokenStore(engine).list()}
     finally:
         engine.dispose()
 
@@ -255,10 +258,10 @@ def test_mcp_token_create_with_a_preset(
     assert "scopes: read, sync, memory, configure, secrets" in capsys.readouterr().out
     assert cli.main(["mcp-token", "create", "--name", "analyst", "--preset", "analyst", *folder]) == 0
     assert "scopes: read, sync, memory" in capsys.readouterr().out
-    assert _token_scopes(data_dir) == [
-        ("read", "sync", "memory", "configure", "secrets"),
-        ("read", "sync", "memory"),
-    ]
+    assert _token_scopes(data_dir) == {
+        "agent": ("read", "sync", "memory", "configure", "secrets"),
+        "analyst": ("read", "sync", "memory"),
+    }
 
 
 @pytest.mark.parametrize(
@@ -278,4 +281,77 @@ def test_mcp_token_create_refuses_a_bad_preset(
         cli.main(["mcp-token", "create", "--name", "x", *extra, "--data-dir", str(data_dir)])
     assert exited.value.code == 2
     assert "--preset" in capsys.readouterr().err
-    assert _token_scopes(data_dir) == []
+    assert _token_scopes(data_dir) == {}
+
+
+# --- P20.06: `mia demo --end` ------------------------------------------------------------------------------
+
+DEMO_DAY = datetime(2026, 12, 21, 0, 0, 30, tzinfo=UTC)
+
+
+@pytest.mark.parametrize(
+    ("end", "message"),
+    [
+        ("2026-12-21", "--end must be before today (UTC)"),
+        ("2027-01-05", "--end must be before today (UTC)"),
+        ("2026-13-01", "--end must be a date written YYYY-MM-DD"),
+        ("2026-12-20T00:00", "--end must be a date written YYYY-MM-DD"),
+        ("\uff12\uff10\uff12\uff16-12-20", "--end must be a date written YYYY-MM-DD"),  # full-width digits
+        ("20261220", "--end must be a date written YYYY-MM-DD"),
+        ("", "--end must be a date written YYYY-MM-DD"),
+        ("1999-12-31", "--end must be on or after 2000-01-01"),
+    ],
+)
+def test_demo_end_is_refused_and_writes_nothing(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    end: str,
+    message: str,
+) -> None:
+    monkeypatch.setattr(cli, "_utcnow", lambda: DEMO_DAY)
+    folder = tmp_path / "data"
+    assert cli.main(["demo", "--data-dir", str(folder), "--end", end]) == 2
+    assert message in capsys.readouterr().err
+    assert not folder.exists()
+
+
+class _Written:
+    def __init__(self) -> None:
+        self.ends: list[object] = []
+
+    def __call__(self, folder: Path, store: object, **kw: object) -> object:
+        self.ends.append(kw["end"])
+        end = kw["end"]
+        assert isinstance(end, date)
+        return DemoResult(0, (), 0, folder / "truths.json", 0, window_start(end, 12), end)
+
+
+def test_demo_end_pins_the_window_and_a_later_run_reuses_it(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    written = _Written()
+    monkeypatch.setattr(cli, "write_demo", written)
+    monkeypatch.setattr(cli, "_utcnow", lambda: DEMO_DAY)
+    folder = tmp_path / "data"
+    assert cli.main(["demo", "--data-dir", str(folder), "--end", "2026-09-30"]) == 0
+    assert "demo window: 2025-10-01 to 2026-09-30 (UTC)" in capsys.readouterr().out
+    # a later day without --end keeps the stored window; the same --end is accepted, another is refused
+    monkeypatch.setattr(cli, "_utcnow", lambda: DEMO_DAY + timedelta(days=40))
+    assert cli.main(["demo", "--data-dir", str(folder)]) == 0
+    assert cli.main(["demo", "--data-dir", str(folder), "--end", "2026-09-30"]) == 0
+    capsys.readouterr()
+    assert cli.main(["demo", "--data-dir", str(folder), "--end", "2026-10-31"]) == 2
+    assert "the demo window is fixed at the first load" in capsys.readouterr().err
+    assert written.ends == [date(2026, 9, 30)] * 3
+
+
+def test_demo_without_end_ends_yesterday(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    written = _Written()
+    monkeypatch.setattr(cli, "write_demo", written)
+    monkeypatch.setattr(cli, "_utcnow", lambda: DEMO_DAY)
+    assert cli.main(["demo", "--data-dir", str(tmp_path / "data")]) == 0
+    assert written.ends == [date(2026, 12, 20)]
+    assert "demo window: 2025-12-21 to 2026-12-20 (UTC)" in capsys.readouterr().out

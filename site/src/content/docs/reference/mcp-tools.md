@@ -24139,6 +24139,30 @@ None.
               }
             ],
             "title": "Error"
+          },
+          "window_start": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Window Start"
+          },
+          "window_end": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Window End"
           }
         },
         "required": [
@@ -24389,7 +24413,7 @@ None.
 
 ## setup_step
 
-**Setup step.** Do one setup wizard step that carries no secret, like the panel's wizard: mode (demo data or your own apps; demo loads in the background, poll setup_status), first_project (name and aliases, connect mode only) or complete (needs the demo data loaded or the first project). Refused with the panel's reason when a precondition is not met. Needs the configure scope and a token for all projects. The password, TOTP and the key backup stay on MIA's own pages.
+**Setup step.** Do one setup wizard step that carries no secret, like the panel's wizard: mode (demo data or your own apps; demo loads in the background, poll setup_status, which shows the dates the demo covers; end pins the demo's last day, default yesterday UTC), first_project (name and aliases, connect mode only) or complete (needs the demo data loaded or the first project). Refused with the panel's reason when a precondition is not met. Needs the configure scope and a token for all projects. The password, TOTP and the key backup stay on MIA's own pages.
 
 Annotations: read-only no, destructive no, idempotent yes, open world no.
 
@@ -24401,6 +24425,7 @@ Annotations: read-only no, destructive no, idempotent yes, open world no.
 | `mode` | "demo" \| "connect" | no | For step mode: demo (the demo data set) or connect (your own apps). |
 | `name` | string | no | For step first_project: the project name. |
 | `aliases` | array of string | no | For step first_project: other names of the project. |
+| `end` | string | no | For step mode demo: the demo window's last day, YYYY-MM-DD, before today (UTC); default yesterday. Fixed at the first load. |
 
 **Result**
 
@@ -24480,6 +24505,20 @@ Annotations: read-only no, destructive no, idempotent yes, open world no.
         "default": null,
         "description": "For step first_project: other names of the project.",
         "title": "Aliases"
+      },
+      "end": {
+        "anyOf": [
+          {
+            "maxLength": 32,
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "For step mode demo: the demo window's last day, YYYY-MM-DD, before today (UTC); default yesterday. Fixed at the first load.",
+        "title": "End"
       }
     },
     "required": [
@@ -24591,6 +24630,30 @@ Annotations: read-only no, destructive no, idempotent yes, open world no.
               }
             ],
             "title": "Error"
+          },
+          "window_start": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Window Start"
+          },
+          "window_end": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Window End"
           }
         },
         "required": [

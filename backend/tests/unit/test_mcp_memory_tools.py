@@ -96,7 +96,7 @@ def site(data_dir: Path, tmp_path: Path) -> Iterator[TestClient]:
         assert client.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
         engine: Engine = client.app.state.state_engine  # type: ignore[attr-defined]
         projects = ProjectStore(engine)
-        write_demo(data_dir, projects, start=date(2025, 10, 1), months=1)
+        write_demo(data_dir, projects, end=date(2025, 10, 31), months=1)
         projects.create_project("Paged", project_id=PAGED)
         yield client
 

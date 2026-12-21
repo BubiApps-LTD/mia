@@ -18,6 +18,8 @@ The file is JSON:
   suppressed a small count for privacy), and ``paying_users`` gives per project the users with revenue
   events and how many of them carry seeded attribution attributes (version 3, P11.11), so an evaluator can
   check the attribution-health figures (Q-08) against independent expectations.
+- ``window`` (``{"start", "end"}``, P20.06) records the dates the demo covers; a file without it (written
+  before P20.06) still reads.
 - Every ID must exist in the demo identity the file belongs to.
 """
 
@@ -92,6 +94,8 @@ class KnownTruths:
     installs: tuple[InstallsTruth, ...]
     cohort_revenue: tuple[CohortRevenueTruth, ...]
     paying_users: tuple[PayingUsersTruth, ...]
+    window: tuple[date, date] | None = None
+    """The first and last day the demo covers (P20.06)."""
 
 
 def _money(amount: Decimal) -> str:
@@ -148,6 +152,11 @@ def _to_doc(truths: KnownTruths) -> dict[str, Any]:
             }
             for u in truths.paying_users
         ],
+        **(
+            {"window": {"start": truths.window[0].isoformat(), "end": truths.window[1].isoformat()}}
+            if truths.window is not None
+            else {}
+        ),
     }
 
 
@@ -302,4 +311,10 @@ def loads_known_truths(text: str, identity: DemoIdentity) -> KnownTruths:
     if len({u.project_id for u in paying}) != len(paying):
         raise KnownTruthsError("paying_users: a project appears twice")
 
-    return KnownTruths(seed, tuple(spend), tuple(installs), tuple(cohort), tuple(paying))
+    window = None
+    if "window" in doc:
+        span = _get(doc, "window", dict, "doc")
+        window = (_date(span, "start", "window"), _date(span, "end", "window"))
+        if window[0] > window[1]:
+            raise KnownTruthsError("window: start is after end")
+    return KnownTruths(seed, tuple(spend), tuple(installs), tuple(cohort), tuple(paying), window)

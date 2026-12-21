@@ -265,7 +265,7 @@ async def test_rebuild_and_compact_over_mcp_run_as_writer_jobs(
     lake = data_dir / "lake"
     state = open_state(state_path(data_dir))
     try:
-        write_demo(data_dir, ProjectStore(state), start=date(2025, 10, 1), months=4)
+        write_demo(data_dir, ProjectStore(state), end=date(2026, 1, 31), months=4)
     finally:
         state.dispose()
     stale = _stale_pull(lake)

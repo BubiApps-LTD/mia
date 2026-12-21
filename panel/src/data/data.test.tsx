@@ -173,6 +173,12 @@ class FakeData {
     };
   }
 
+  demo: { status: string; window_start: string | null; window_end: string | null } = {
+    status: "idle",
+    window_start: null,
+    window_end: null,
+  };
+
   fetch = async (input: RequestInfo | URL): Promise<Response> => {
     const request = input instanceof Request ? input : new Request(input);
     const url = new URL(request.url);
@@ -211,7 +217,7 @@ class FakeData {
     }
     if (url.pathname === "/api/projects") return json([]);
     if (url.pathname === "/api/connections") return json(this.connections);
-    if (url.pathname === "/api/setup") return json({ completed: true });
+    if (url.pathname === "/api/setup") return json({ completed: true, demo: this.demo });
     return json({ detail: `unexpected ${request.method} ${url.pathname}` }, 500);
   };
 
@@ -289,6 +295,22 @@ describe("data page: tabs (P20.05)", () => {
     fireEvent.mouseDown(screen.getByRole("tab", { name: "Freshness" }), { button: 0 });
     await screen.findByRole("table", { name: /^Data feeds/ });
     expect(router.state.location.search).toMatchObject({ tab: "freshness" });
+  });
+});
+
+describe("data page: the demo window (P20.06)", () => {
+  it("says which dates the demo covers once a demo load fixed them", async () => {
+    const server = new FakeData();
+    server.demo = { status: "done", window_start: "2025-12-21", window_end: "2026-12-20" };
+    renderPanel(server);
+    expect(
+      await screen.findByText("Demo data: 21 Dec 2025 – 20 Dec 2026 (UTC)"),
+    ).toBeInTheDocument();
+    cleanup();
+
+    renderPanel(new FakeData());
+    await screen.findByRole("region", { name: "Tables" });
+    expect(screen.queryByText(/^Demo data:/)).toBeNull();
   });
 });
 
