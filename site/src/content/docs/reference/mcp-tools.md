@@ -5248,7 +5248,7 @@ Annotations: read-only no, destructive no, idempotent no, open world no.
 
 ## connection_credential_link
 
-**Connection credential link.** Send the human to MIA's own single-use page to enter a connection's key (for an OAuth source, to sign in with the provider there): the key is typed in the human's browser after signing in to MIA and never passes through the chat. Asks by URL elicitation; call again with the returned requestState to learn the outcome only (pending, saved_and_tested, saved_test_failed, expired). Needs the secrets scope; the connection must be bound to or owned by the project. purpose write asks for an ad network's separate write key (Meta Ads, Apple Ads); enabling writes stays the human's act on that page. Never ask for a key in chat.
+**Connection credential link.** Send the human to MIA's own single-use page to enter a connection's key (for an OAuth source, to sign in with the provider there): the key is typed in the human's browser after signing in to MIA and never passes through the chat. Asks by URL elicitation; call again with the returned requestState to learn the outcome only (pending, saved_and_tested, saved_test_failed, expired). A client without URL elicitation gets the link in the result to show the human as plain text; its next call reports the outcome, new_link makes a fresh link. Needs the secrets scope; the connection must be bound to or owned by the project. purpose write asks for an ad network's separate write key (Meta Ads, Apple Ads); enabling writes stays the human's act on that page. Never ask for a key in chat.
 
 Annotations: read-only no, destructive no, idempotent no, open world no.
 
@@ -5259,6 +5259,7 @@ Annotations: read-only no, destructive no, idempotent no, open world no.
 | `project` | string | yes | Project ID (see project_resolve / projects_list), or 'portfolio' for a token for all projects. |
 | `connection` | string | yes | A connection_id bound to or owned by the project (see sync_status). |
 | `purpose` | "read" \| "write" | no | Which key: read (the connection's credential) or write (an ad network's separate write key, typed by the human; the read key stays). Default: `"read"`. |
+| `new_link` | boolean | no | Only for a client without URL elicitation: true makes a fresh single-use link instead of reporting the outcome of the last one. Default: `false`. |
 
 **Result**
 
@@ -5271,6 +5272,9 @@ Annotations: read-only no, destructive no, idempotent no, open world no.
 | `outcome` | "pending" \| "saved_and_tested" \| "saved_test_failed" \| "expired" | pending: the human has not saved a key yet; saved_and_tested: saved and the test passed; saved_test_failed: saved but the test failed (see reason); expired: the link ran out unused (call the tool again without requestState for a new one). |
 | `status` | string | The connection's status now (active, untested, auth_error, ...). |
 | `reason` | string | Why the test failed, from the source (untrusted, redacted); null otherwise. |
+| `link` | string | Only for a client without URL elicitation, once: MIA's single-use page to show the human as plain text (they sign in to MIA there and type the key; never ask for it in chat). Never repeated: a later call reports its outcome; call with new_link for a fresh one. |
+| `expires_at` | string | When the printed link stops working, UTC. |
+| `message` | string | The sentence to show the human with the link. |
 
 <details>
 <summary>JSON schemas</summary>
@@ -5300,6 +5304,12 @@ Annotations: read-only no, destructive no, idempotent no, open world no.
         ],
         "title": "Purpose",
         "type": "string"
+      },
+      "new_link": {
+        "default": false,
+        "description": "Only for a client without URL elicitation: true makes a fresh single-use link instead of reporting the outcome of the last one.",
+        "title": "New Link",
+        "type": "boolean"
       }
     },
     "required": [
@@ -5379,6 +5389,45 @@ Annotations: read-only no, destructive no, idempotent no, open world no.
         ],
         "description": "Why the test failed, from the source (untrusted, redacted); null otherwise.",
         "title": "Reason"
+      },
+      "link": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Only for a client without URL elicitation, once: MIA's single-use page to show the human as plain text (they sign in to MIA there and type the key; never ask for it in chat). Never repeated: a later call reports its outcome; call with new_link for a fresh one.",
+        "title": "Link"
+      },
+      "expires_at": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "When the printed link stops working, UTC.",
+        "title": "Expires At"
+      },
+      "message": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "The sentence to show the human with the link.",
+        "title": "Message"
       }
     },
     "required": [

@@ -4673,6 +4673,12 @@ Each tool's `inputSchema` and `outputSchema` as the MIA MCP server lists them. T
         ],
         "title": "Purpose",
         "type": "string"
+      },
+      "new_link": {
+        "default": false,
+        "description": "Only for a client without URL elicitation: true makes a fresh single-use link instead of reporting the outcome of the last one.",
+        "title": "New Link",
+        "type": "boolean"
       }
     },
     "required": [
@@ -4752,6 +4758,45 @@ Each tool's `inputSchema` and `outputSchema` as the MIA MCP server lists them. T
         ],
         "description": "Why the test failed, from the source (untrusted, redacted); null otherwise.",
         "title": "Reason"
+      },
+      "link": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Only for a client without URL elicitation, once: MIA's single-use page to show the human as plain text (they sign in to MIA there and type the key; never ask for it in chat). Never repeated: a later call reports its outcome; call with new_link for a fresh one.",
+        "title": "Link"
+      },
+      "expires_at": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "When the printed link stops working, UTC.",
+        "title": "Expires At"
+      },
+      "message": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "The sentence to show the human with the link.",
+        "title": "Message"
       }
     },
     "required": [

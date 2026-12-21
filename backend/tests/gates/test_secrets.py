@@ -741,6 +741,43 @@ def test_credential_link_keeps_the_secret_out_of_mcp(
         assert call(mine, state=late["requestState"])["structuredContent"]["outcome"] == "expired"
         del app.state.clock
 
+        # P16.10 (M32 option 1): a client without URL mode gets the link printed in an ordinary result; the
+        # page still needs the panel sign-in, the key goes browser to MIA, and the agent then hears the
+        # outcome only, never the link again
+        no_url: dict[str, Any] = {"elicitation": {"form": {}}}
+        # this token's last link (``late``, made in URL mode) is still open: without new_link the call
+        # reports it as pending and shows no link
+        assert call(mine, capabilities=no_url)["structuredContent"]["link"] is None
+        printed = call({**mine, "new_link": True}, capabilities=no_url)
+        assert printed.get("resultType") != "input_required", printed
+        shown = printed["structuredContent"]
+        assert shown["outcome"] == "pending"
+        assert shown["link"].startswith(f"{origin}/connect/"), shown
+        assert "sign in to MIA" in shown["message"]
+        printed_link = shown["link"].rsplit("/", 1)[1]
+        assert call(mine, capabilities=no_url)["structuredContent"]["link"] is None  # never repeated
+        client.cookies.clear()
+        assert client.get(f"/api/connect/{printed_link}").status_code == 401  # the link alone signs no one in
+        assert client.post("/api/auth/login", json={"password": password}).status_code == 200
+        session = client.cookies.get(SESSION_COOKIE)
+        assert session is not None
+        headers = {CSRF_HEADER: csrf_token(session)}
+        typed = client.post(
+            f"/api/connect/{printed_link}", json={"values": {"secret_key": key}}, headers=headers
+        )
+        texts.append(typed.text)
+        assert typed.status_code == 200, typed.text
+        assert (
+            client.post(
+                f"/api/connect/{printed_link}", json={"values": {"secret_key": key}}, headers=headers
+            ).status_code
+            == 404
+        )  # single use
+        heard = call(mine, capabilities=no_url)["structuredContent"]
+        assert (heard["outcome"], heard["link"]) == ("saved_and_tested", None), heard
+        fresh = call({**mine, "new_link": True}, capabilities=no_url)["structuredContent"]
+        assert fresh["link"] not in (None, shown["link"])
+
         # a project-B link whose connection left project B is refused on the page (U-09)
         b_link = HumanLinkStore(engine).create(
             "credential", principal="tok-b", subject="conn-rc-b", project_id="prj-b"

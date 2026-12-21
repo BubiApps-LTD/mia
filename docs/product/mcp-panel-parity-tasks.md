@@ -249,6 +249,7 @@ The plan uses these defaults; the owner may override any of them (record a chang
   - **Red today:** a tool error, no link.
 - **Docs:** `docs/mcp/server.md`, ADR-0043 (built note).
 - **Paths:** `backend/mia/mcp/elicit.py`, `backend/tests/unit/test_mcp_elicit.py`, `docs/mcp/server.md`
+- **As built (2026-12-21, M32 option 1):** links come from `page_origin` (P20.02). "Only on request" is the `new_link` argument of `connection_credential_link`; a link that ran out unused is replaced on the next call. The earlier link is found by its binding (`HumanLinkStore.latest`), since such a client sends no `requestState`. `need_human_confirm` keeps its CLI fallback. See [server](../mcp/server.md#asking-the-human).
 
 <a id="p1611"></a>
 ## P16.11 — A source credential is entered on a single-use MIA page (`connection_credential_link`).

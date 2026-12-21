@@ -111,10 +111,13 @@ typed there, browser to MIA, and never passes through the agent or the LLM (U-08
   page; this module never names the write record (``writes:guard``).
 - **U-09:** the connection must be bound to or owned by the project, otherwise "not found".
 - The first call makes a ``credential`` link bound to the connection, the project and the token
-  (``mia.state.human_links``) and asks by URL elicitation (``mia.mcp.elicit.need_url``); a client without URL
-  mode gets a tool error naming the panel page. The retry with the returned ``requestState`` answers only the
-  outcome: ``pending``, ``saved_and_tested``, ``saved_test_failed`` (redacted, untrusted reason) or
-  ``expired``. The page itself is ``mia.panel_api.connect_page``.
+  (``mia.state.human_links``) and asks by URL elicitation (``mia.mcp.elicit.need_url``). The retry with the
+  returned ``requestState`` answers only the outcome: ``pending``, ``saved_and_tested``, ``saved_test_failed``
+  (redacted, untrusted reason) or ``expired``. The page itself is ``mia.panel_api.connect_page``.
+- A client without URL mode (P16.10, M32 option 1) gets the link printed in an ordinary result (``link``,
+  ``expires_at``, ``message`` for the human); its page still asks for the panel sign-in. Its next call reports
+  the newest such link's outcome (``mia.mcp.elicit.earlier_link``) and never repeats the link; ``new_link``
+  asks for a fresh one.
 """
 
 from collections.abc import Callable, Mapping
@@ -168,10 +171,12 @@ from mia.manage.sources import (
 )
 from mia.manage.write_credentials import write_key_refusal
 from mia.mcp.elicit import (
+    PrintedLink,
     asked_link,
     confirmation,
     declares_form,
     declares_url,
+    earlier_link,
     need_confirm,
     need_url,
 )
@@ -202,6 +207,7 @@ __all__ = [
 CONNECTION_TEST: Final = "connection_test"
 CREDENTIAL_LINK: Final = "connection_credential_link"
 KEY_LINK_PURPOSES: Final = ("credential", "oauth")
+_KEY_OUTCOMES: Final = ("pending", "saved_and_tested", "saved_test_failed", "expired")
 """A key link: a form for the key, or (an ``oauth2_user`` source, P17.08) the provider sign-in."""
 CONNECTIONS_LIST: Final = "connections_list"
 CONNECTION_GET: Final = "connection_get"
@@ -368,6 +374,14 @@ class CredentialLinkResult(BaseModel):
     reason: str | None = Field(
         description="Why the test failed, from the source (untrusted, redacted); null otherwise."
     )
+    link: str | None = Field(
+        default=None,
+        description="Only for a client without URL elicitation, once: MIA's single-use page to show the "
+        "human as plain text (they sign in to MIA there and type the key; never ask for it in chat). Never "
+        "repeated: a later call reports its outcome; call with new_link for a fresh one.",
+    )
+    expires_at: str | None = Field(default=None, description="When the printed link stops working, UTC.")
+    message: str | None = Field(default=None, description="The sentence to show the human with the link.")
 
 
 class ConnectionAuth(BaseModel):
@@ -1189,7 +1203,13 @@ class ConnectionToolService:
         )
 
     def credential_link(
-        self, caller: Caller, project: str, connection: str, purpose: str, context: Context[Any, Any]
+        self,
+        caller: Caller,
+        project: str,
+        connection: str,
+        purpose: str,
+        context: Context[Any, Any],
+        new_link: bool = False,
     ) -> CredentialLinkResult | InputRequiredResult:
         engine, found, snapshot = self._connection(
             caller, project, connection, scope=SECRETS_SCOPE, tool=CREDENTIAL_LINK
@@ -1212,9 +1232,34 @@ class ConnectionToolService:
         asked = asked_link(context)
         if asked is not None:
             return self._outcome(engine, links, asked, found, snapshot, project, principal, at, write=write)
-        return self._ask_key(
+        earlier = earlier_link(
+            context,
+            engine,
+            purposes=KEY_LINK_PURPOSES,
+            principal=principal,
+            subject=found.connection_id,
+            payload_digest=WRITE_KEY_MARK if write else None,
+            project_id=_link_project(snapshot, found, project),
+            new_link=new_link,
+            now=at,
+        )
+        if earlier is not None:  # P16.10: the printed link's outcome, never the link again
+            outcome = earlier.outcome if earlier.outcome in _KEY_OUTCOMES else "expired"
+            reason = earlier.reason if outcome == "saved_test_failed" else None
+            return self._key_result(engine, found, snapshot, project, outcome, reason, at)
+        asked_human = self._ask_key(
             context, engine, page_origin(engine), found, snapshot, project, principal, at, write=write
         )
+        if isinstance(asked_human, PrintedLink):
+            result = self._key_result(engine, found, snapshot, project, "pending", None, at)
+            return result.model_copy(
+                update={
+                    "link": asked_human.link,
+                    "expires_at": asked_human.expires_at,
+                    "message": asked_human.message,
+                }
+            )
+        return asked_human
 
     # --- connection_create (P17.04) ------------------------------------------------------------------------
 
@@ -1261,9 +1306,11 @@ class ConnectionToolService:
         snapshot = store.snapshot()
         found = next(c for c in snapshot.connections if c.connection_id == connection_id)
         if caller.has(SECRETS_SCOPE) and declares_url(context):
-            return self._ask_key(
+            asked_human = self._ask_key(
                 context, engine, page_origin(engine), found, snapshot, project, principal, at
             )
+            if isinstance(asked_human, InputRequiredResult):
+                return asked_human
         if not caller.has(SECRETS_SCOPE):
             step = (
                 f"call {CREDENTIAL_LINK} with this connection (it needs the secrets scope) so the human "
@@ -1273,9 +1320,9 @@ class ConnectionToolService:
             )
         else:
             step = (
-                "this client cannot open MIA's page (no URL elicitation): ask the "
-                f"human to enter the key in the MIA panel at /connections/{connection_id}; never ask for the "
-                "key in chat"
+                f"this client cannot open MIA's page by itself (no URL elicitation): call {CREDENTIAL_LINK} "
+                "with this connection for a single-use link to show the human, or ask the human to enter the "
+                f"key in the MIA panel at /connections/{connection_id}; never ask for the key in chat"
             )
         return self._create_result(engine, found, "not_entered", None, step, at)
 
@@ -1363,8 +1410,9 @@ class ConnectionToolService:
         at: datetime,
         *,
         write: bool = False,
-    ) -> InputRequiredResult:
-        """Make the connection's single-use credential link and ask the human to open it (URL elicitation).
+    ) -> InputRequiredResult | PrintedLink:
+        """Make the connection's single-use credential link and ask the human to open it (URL elicitation),
+        or print it for a client without URL mode (P16.10).
 
         An ``oauth2_user`` source gets an ``oauth`` link (P17.08): the page starts the provider sign-in. A
         write key (P17.10) gets a ``credential`` link marked ``WRITE_KEY_MARK``."""
@@ -1401,6 +1449,7 @@ class ConnectionToolService:
             link_id=link.link_id,
             purpose=purpose,
             panel_page=f"/connections/{found.connection_id}",
+            expires_at=link.expires_at,
         )
 
     def _source_name(self, source: str) -> str:
@@ -1432,9 +1481,21 @@ class ConnectionToolService:
         ):
             raise ReadError("that link was not made for this connection and token")
         outcome = links.outcome(link_id, now=at) if link is not None else "expired"
-        if outcome not in ("pending", "saved_and_tested", "saved_test_failed", "expired"):
+        if outcome not in _KEY_OUTCOMES:
             outcome = "expired"
         reason = links.outcome_reason(link_id) if outcome == "saved_test_failed" else None
+        return self._key_result(engine, found, snapshot, project, outcome, reason, at)
+
+    @staticmethod
+    def _key_result(
+        engine: Engine,
+        found: Connection,
+        snapshot: ProjectSnapshot,
+        project: str,
+        outcome: str,
+        reason: str | None,
+        at: datetime,
+    ) -> CredentialLinkResult:
         if reason is not None:
             reason = escape(scrub_foreign_parts(reason, snapshot, project, PartNameStore(engine).all()))
         current = next(
@@ -1501,7 +1562,9 @@ def register_connection_tools(server: MCPServer, service: ConnectionToolService)
             "to sign in with the provider there): the key is typed in the human's browser after signing in "
             "to MIA and never passes through the chat. Asks by URL "
             "elicitation; call again with the returned requestState to learn the outcome only (pending, "
-            "saved_and_tested, saved_test_failed, expired). Needs the secrets scope; the connection must be "
+            "saved_and_tested, saved_test_failed, expired). A client without URL elicitation gets the link "
+            "in the result to show the human as plain text; its next call reports the outcome, new_link "
+            "makes a fresh link. Needs the secrets scope; the connection must be "
             "bound to or owned by the project. purpose write asks for an ad network's separate write key "
             "(Meta Ads, Apple Ads); enabling writes stays the human's act on that page. Never ask for a key "
             "in chat."
@@ -1529,11 +1592,20 @@ def register_connection_tools(server: MCPServer, service: ConnectionToolService)
                 )
             ),
         ] = "read",
+        new_link: Annotated[
+            bool,
+            Field(
+                description=(
+                    "Only for a client without URL elicitation: true makes a fresh single-use link instead "
+                    "of reporting the outcome of the last one."
+                )
+            ),
+        ] = False,
     ) -> CredentialLinkResult | InputRequiredResult:
         token = get_access_token()
         try:
             caller = Caller.of(token)
-            return service.credential_link(caller, project, connection, purpose, ctx)
+            return service.credential_link(caller, project, connection, purpose, ctx, new_link)
         except ReadError as exc:
             raise ToolError(str(exc)) from exc
 

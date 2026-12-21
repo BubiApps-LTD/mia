@@ -17,9 +17,14 @@ agent. A tool asks for it with one helper and returns its result in place of the
   valid and a tampered or foreign state is refused with "Invalid or expired requestState".
 - On the retry ``asked_link(context)`` gives the tool its link ID back, and ``confirmation(context)`` the
   human's form answer.
-- A client that declares neither mode (or a 2025-era call) gets a tool error that names the panel page and
-  says the client cannot open MIA's secure page; no link is made or shown. P16.10 replaces this with the
-  printed link if M32 allows it.
+- A client without URL mode (or a 2025-era call) gets the printed single-use link (P16.10, M32 option 1,
+  ADR-0043 (B)): ``need_url`` given the link's ``expires_at`` returns a ``PrintedLink`` (the link, its
+  expiry and the sentence for the human) that the tool serves as an ordinary result. The link is not
+  pre-authenticated: its page asks for the panel session. Such a client has no ``requestState``, so its next
+  call finds the link by its binding (``earlier_link``) and reports the link's outcome; the link itself is
+  never repeated (only its hash is stored). A fresh one is made when the last one ran out unused, or when
+  the call asks for it. A caller
+  that passes no ``expires_at`` keeps the tool error that names the panel page, and no link is shown.
 - claude.ai limits (ADR-0043): one request per result, a link under 8 KiB, and a tool error instead of
   asking again with the link the human was already sent.
 - The audit row (``mia.mcp.server``) records ``input_required`` with the request key, which is the link's
@@ -35,6 +40,7 @@ agent. A tool asks for it with one helper and returns its result in place of the
 import hashlib
 import re
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Final
 from urllib.parse import urlsplit
@@ -57,7 +63,7 @@ from sqlalchemy import Engine
 
 from mia.manage.confirm import CONFIRMED_OPERATIONS, check_request, seal_request
 from mia.mcp.untrusted import escape, field_mark
-from mia.state.human_links import DEFAULT_TTL, HumanLinkStore
+from mia.state.human_links import DEFAULT_TTL, HumanLinkStore, LinkState
 from mia.state.schema import HUMAN_LINK_PURPOSES
 from mia.vault import Vault
 
@@ -67,10 +73,12 @@ __all__ = [
     "MAX_LINK_BYTES",
     "ConfirmStatus",
     "MasterKeyStateCodec",
+    "PrintedLink",
     "asked_link",
     "confirmation",
     "declares_form",
     "declares_url",
+    "earlier_link",
     "input_required_note",
     "loopback_hint",
     "need_confirm",
@@ -129,6 +137,48 @@ def asked_link(context: Context[Any, Any]) -> str | None:
     return None
 
 
+@dataclass(frozen=True)
+class PrintedLink:
+    """``need_url``'s answer for a client without URL elicitation (P16.10): the tool serves it as an ordinary
+    result, and the agent shows ``link`` to the human as plain text."""
+
+    link: str
+    expires_at: str
+    """ISO 8601 UTC."""
+    message: str
+    """The sentence for the human: what the page is for, that they sign in to MIA there, single use."""
+
+
+def earlier_link(
+    context: Context[Any, Any],
+    engine: Engine,
+    *,
+    purposes: tuple[str, ...],
+    principal: str,
+    subject: str | None,
+    payload_digest: str | None = None,
+    project_id: str | None = None,
+    new_link: bool = False,
+    now: datetime | None = None,
+) -> LinkState | None:
+    """The printed link an earlier call made for the same step, whose outcome this call reports.
+
+    ``None`` (make a link) when the call declares URL mode (it learns outcomes through ``requestState``),
+    carries a ``requestState``, asks for ``new_link``, finds no earlier link, or finds one that ran out unused
+    (nobody can open it any more, so the tool makes a new one)."""
+    if new_link or declares_url(context) or context.request_state is not None:
+        return None
+    earlier = HumanLinkStore(engine).latest(
+        purposes=purposes,
+        principal=principal,
+        subject=subject,
+        payload_digest=payload_digest,
+        project_id=project_id,
+        now=now,
+    )
+    return None if earlier is None or earlier.outcome == "expired" else earlier
+
+
 def need_url(
     context: Context[Any, Any],
     link_url: str,
@@ -137,21 +187,30 @@ def need_url(
     link_id: str,
     purpose: str,
     panel_page: str,
-) -> InputRequiredResult:
+    expires_at: datetime | None = None,
+) -> InputRequiredResult | PrintedLink:
     """Ask the human to open ``link_url`` (MIA's single-use page) through the client's URL elicitation.
 
-    Raises ``ToolError`` when the call declares no URL mode (naming ``panel_page``), when the link is not an
-    absolute MIA URL under 8 KiB, and when this round already carries the same link (the human was sent it:
-    the tool reports the outcome or makes a new link, it never repeats one).
+    Without URL mode, a call given the link's ``expires_at`` gets a ``PrintedLink`` (P16.10); without
+    ``expires_at`` it raises ``ToolError`` naming ``panel_page``. Raises ``ToolError`` too when the link is
+    not an absolute MIA URL under 8 KiB, and when this round already carries the same link (the human was
+    sent it: the tool reports the outcome or makes a new link, it never repeats one).
     """
     if purpose not in HUMAN_LINK_PURPOSES:
         raise ValueError(f"unknown link purpose {purpose!r}")
-    if not declares_url(context):
+    url_mode = declares_url(context)
+    if not url_mode and expires_at is None:
         raise _cannot_open(panel_page, "URL")
     if not _ORIGIN.match(link_url) or len(link_url.encode()) >= MAX_LINK_BYTES:
         raise ToolError("MIA could not build a valid link for this step; check the public URL in Settings")
     if not link_id or link_id not in link_url:
         raise ValueError("the link URL must carry its link ID")
+    if not url_mode and expires_at is not None:
+        return PrintedLink(
+            link=link_url,
+            expires_at=expires_at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            message=message,
+        )
     if asked_link(context) == link_id:
         raise ToolError(
             "The human was already sent this link and has not finished the step; "
@@ -268,7 +327,7 @@ def need_human_confirm(
         now=at,
     )
     seal_request(vault, link.link_hash, operation, summary, payload)
-    return need_url(
+    asked_human = need_url(
         context,
         f"{base_url.rstrip('/')}{CONFIRM_PATH}{link.link_id}",
         f"Open MIA's page to confirm: {job.title}. You sign in to MIA there and enter your password or "
@@ -278,6 +337,9 @@ def need_human_confirm(
         purpose="confirm",
         panel_page=CONFIRM_PATH,
     )
+    if not isinstance(asked_human, InputRequiredResult):  # URL mode was checked above, no expires_at given
+        raise ToolError("MIA could not ask for the confirm; try again")
+    return asked_human
 
 
 def loopback_hint(origin: str) -> str:

@@ -8,8 +8,8 @@ sign-in, the form from its script) and retries with the returned ``requestState`
 
 - the tool's final result reports the outcome the page recorded;
 - the browser posted exactly once, and only the browser called ``/api/*``: the agent called ``/mcp`` only;
-- with URL mode off, the tool answers with the panel page and no link, and the browser is never opened.
-  P16.10 (waiting for M32) turns that into a printed single-use link the harness follows.
+- with URL mode off (P16.10, M32 option 1), the tool prints a single-use link; the human opens it in the
+  browser (sign-in first), the agent's next call learns the outcome only and never sees the link again.
 """
 
 from collections.abc import Iterator
@@ -25,7 +25,7 @@ from pydantic import BaseModel
 from sqlalchemy import Engine
 
 from mia.app import create_app
-from mia.mcp.elicit import asked_link, need_url
+from mia.mcp.elicit import PrintedLink, asked_link, earlier_link, need_url
 from mia.mcp.server import MiaMCPServer, apply_public_url
 from mia.mcp.tokens import TokenStore
 from mia.panel_api.auth import require_session
@@ -50,6 +50,7 @@ PANEL_PAGE = "/probe"
 class ProbeResult(BaseModel):
     provenance: str
     outcome: str
+    link: str | None = None
 
 
 class ProbeForm(BaseModel):
@@ -96,15 +97,24 @@ def _probe_tool(app: Any) -> None:
         if asked is not None:
             outcome = str(links.outcome(asked))
             return ProbeResult(provenance="provenance: the probe page's link", outcome=outcome)
+        earlier = earlier_link(ctx, engine, purposes=("confirm",), principal="harness", subject=None)
+        if earlier is not None:
+            return ProbeResult(provenance="provenance: the probe page's link", outcome=earlier.outcome)
         link = links.create("confirm", principal="harness")
-        return need_url(
+        asked_human = need_url(
             ctx,
             f"{ORIGIN}/probe/{link.link_id}",
             "Open MIA's page to pick a colour.",
             link_id=link.link_id,
             purpose="confirm",
             panel_page=PANEL_PAGE,
+            expires_at=link.expires_at,
         )
+        if isinstance(asked_human, PrintedLink):
+            return ProbeResult(
+                provenance="provenance: the probe page's link", outcome="pending", link=asked_human.link
+            )
+        return asked_human
 
 
 @pytest.fixture
@@ -150,18 +160,30 @@ def test_harness_completes_a_url_page_and_retries(harness: dict[str, Any]) -> No
     assert not harness["client"].cookies
 
 
-def test_without_url_mode_the_tool_names_the_panel_page_and_no_link(harness: dict[str, Any]) -> None:
+def test_without_url_mode_the_human_follows_a_printed_link(harness: dict[str, Any]) -> None:
     recorder: Recorder = harness["recorder"]
     browser: HumanBrowser = harness["browser"]
     agent = McpAgent(harness["client"], harness["token"], browser=browser, url_mode=False)
 
-    result = agent.call(TOOL, {})
-
-    # P16.10 (M32) replaces this with a printed single-use link the harness follows
-    assert result["isError"] is True, result
-    text = " ".join(c["text"] for c in result["content"])
-    assert PANEL_PAGE in text
-    assert "/probe/" not in text
+    # P16.10 (M32 option 1): an ordinary result carrying the single-use link, no input request
+    printed = agent.call(TOOL, {})
+    assert printed.get("isError") is not True, printed
+    assert printed.get("resultType") != "input_required"
+    link = printed["structuredContent"]["link"]
+    assert link.startswith(f"{ORIGIN}/probe/"), printed
     assert browser.opened == []
-    assert harness["posted"] == []
+
+    # the agent shows it; the human opens it, signs in to MIA and submits once
+    browser.open_url("confirm", link)
+    assert harness["posted"] == ["blue"]
+    assert "/api/auth/login" in recorder.calls[BROWSER]
+
+    # the next call learns the outcome only, and the link is never repeated
+    heard = agent.call(TOOL, {})
+    assert heard["structuredContent"] == {
+        "provenance": "provenance: the probe page's link",
+        "outcome": "done",
+        "link": None,
+    }, heard
     assert recorder.api_calls(AGENT) == []
+    assert set(recorder.calls[AGENT]) == {"/mcp"}

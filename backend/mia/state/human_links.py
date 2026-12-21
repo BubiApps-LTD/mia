@@ -16,6 +16,9 @@ sign-in (``oauth``), admin setup (``admin_setup``), token reveal (``token_reveal
 - ``record_outcome`` sets what the agent may learn about the step (``saved_and_tested``, ``rejected`` ...),
   once, on a used link; the reason is redacted (S-01). ``outcome`` reads it, ``expired`` for a link whose
   time ran out before the step finished, ``None`` for an unknown or swept link.
+- ``latest`` reads the newest link one principal made for one purpose and subject, with its outcome
+  (P16.10: a client without URL elicitation has no ``requestState``, so its next call finds the printed link
+  this way and reports its outcome; the clear ID is never stored, so the link itself is never repeated).
 - ``sweep`` deletes expired links together with any vault record sealed for them (``human_link.<hash>``,
   S-01), in one transaction. ``drop_sealed`` deletes only the sealed records of expired links. A link used
   in time counts as expired ``USED_GRACE`` later, so its step can still read its sealed record.
@@ -30,7 +33,19 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Final
 
-from sqlalchemy import ColumnElement, Engine, Select, and_, delete, insert, literal, or_, select, update
+from sqlalchemy import (
+    ColumnElement,
+    Engine,
+    Select,
+    and_,
+    delete,
+    insert,
+    literal,
+    literal_column,
+    or_,
+    select,
+    update,
+)
 
 from mia.state.schema import HUMAN_LINK_OUTCOMES, HUMAN_LINK_PURPOSES, human_links, vault_records
 from mia.vault import REDACTOR
@@ -45,6 +60,7 @@ __all__ = [
     "CreatedLink",
     "HumanLink",
     "HumanLinkStore",
+    "LinkState",
     "link_hash",
     "sealed_record_id",
     "sweep_expired",
@@ -83,6 +99,17 @@ class HumanLink:
     project_id: str | None
     created_at: str
     expires_at: str
+
+
+@dataclass(frozen=True)
+class LinkState:
+    """A link read back by its binding (``HumanLinkStore.latest``): never its clear ID."""
+
+    link: HumanLink
+    used: bool
+    outcome: str
+    """As ``HumanLinkStore.outcome``: ``expired`` once the time ran out before the step finished."""
+    reason: str | None
 
 
 def link_hash(link_id: str) -> str:
@@ -236,6 +263,54 @@ class HumanLinkStore:
         if outcome == "pending" and expires_at <= _iso(_now(now)):
             return "expired"
         return str(outcome)
+
+    def latest(
+        self,
+        *,
+        purposes: tuple[str, ...],
+        principal: str,
+        subject: str | None,
+        payload_digest: str | None = None,
+        project_id: str | None = None,
+        now: datetime | None = None,
+    ) -> LinkState | None:
+        """The newest link ``principal`` made for one of ``purposes`` and ``subject`` (same ``payload_digest``
+        and ``project_id``), in any state; ``None`` when there is none (or it was swept)."""
+        h = human_links.c
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                select(
+                    h.link_hash,
+                    h.purpose,
+                    h.subject,
+                    h.payload_digest,
+                    h.principal,
+                    h.project_id,
+                    h.created_at,
+                    h.expires_at,
+                    h.used_at,
+                    h.outcome,
+                    h.outcome_reason,
+                )
+                .where(
+                    h.purpose.in_(purposes),
+                    h.principal == principal,
+                    h.subject.is_(None) if subject is None else h.subject == subject,
+                    h.payload_digest.is_(None)
+                    if payload_digest is None
+                    else h.payload_digest == payload_digest,
+                    h.project_id.is_(None) if project_id is None else h.project_id == project_id,
+                )
+                .order_by(h.created_at.desc(), literal_column("rowid").desc())
+                .limit(1)
+            ).one_or_none()
+        if row is None:
+            return None
+        link = HumanLink(*row[:8])
+        used_at, outcome, reason = row[8], str(row[9]), row[10]
+        if outcome == "pending" and link.expires_at <= _iso(_now(now)):
+            outcome = "expired"
+        return LinkState(link=link, used=used_at is not None, outcome=outcome, reason=reason)
 
     def outcome_reason(self, link_id: str) -> str | None:
         """The redacted reason of a failed step (untrusted source text, S-08)."""
