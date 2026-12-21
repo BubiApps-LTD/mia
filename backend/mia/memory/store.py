@@ -504,7 +504,8 @@ class MemoryStore:
         rotated: Collection[str] = (),
     ) -> Proposal:
         """Store a held write on ``conn`` (inside an open write transaction); ``status`` is the note's status
-        as the write would leave it, ``distinct_from`` a held create's near-duplicate exception, ``rotated``
+        as the write would leave it, ``distinct_from`` a held create's near-duplicate exception (only the
+        slugs of the project's notes are kept: anything else the agent passed is never stored), ``rotated``
         the runlog entries a held append rotated out."""
         author = _meta_values(meta, now)
         note_id = conn.execute(
@@ -512,6 +513,13 @@ class MemoryStore:
                 memory_notes.c.project_id == project_id, memory_notes.c.slug == slug
             )
         ).scalar()
+        if distinct_from:
+            slugs = set(
+                conn.execute(
+                    select(memory_notes.c.slug).where(memory_notes.c.project_id == project_id)
+                ).scalars()
+            )
+            distinct_from = [s for s in dict.fromkeys(distinct_from) if s in slugs]
         proposal_id = f"mem-{uuid.uuid4().hex}"
         conn.execute(
             insert(memory_proposals).values(

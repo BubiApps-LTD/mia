@@ -170,3 +170,19 @@ def test_approving_a_held_runlog_correction_archives_nothing(tmp_path: Path) -> 
     slugs = [n.slug for n in service.store.list("proj-a", include_archived=True)]
     assert slugs == ["runlog"]  # no month page: the correction rotated nothing out
 
+
+def test_a_held_create_stores_no_distinct_from_entry_that_names_no_note(tmp_path: Path) -> None:
+    service = _service(tmp_path, review=True)
+    pasted = "ghp_" + "Zx9" * 12  # a credential-shaped string pasted by mistake (not a real token)
+    content = NoteContent(
+        kind="topic", title="Store review notes", summary="What reviewers asked", body="Q&A."
+    )
+    held = service.route_create(
+        "proj-a", "store-review", content, AGENT, now=NOW, distinct_from=[pasted, "no-such-note"]
+    )
+    assert held.proposal is not None
+    assert held.proposal.distinct_from == ()
+    with sqlite3.connect(tmp_path / "state.sqlite") as conn:
+        stored = [row[0] for row in conn.execute("SELECT distinct_from FROM memory_proposals")]
+    assert stored == [None]
+    assert all(pasted not in (value or "") for value in stored)
