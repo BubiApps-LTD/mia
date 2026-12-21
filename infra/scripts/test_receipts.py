@@ -432,18 +432,20 @@ def test_every_exempted_runlog_row_has_a_correction_row():
 
 # Commits after 96b40f17 (P18.13, 2026-12-12T00:14:12Z) may only append RUNLOG rows (rotation moves rows verbatim)
 RUNLOG_APPEND_RATCHET = 1797034452
-# Rows rewritten in place stay only by name and only while a correction row for them exists
+# Rows rewritten in place stay only by name, only for the one commit that rewrote them (P16 review r1: a name
+# alone let any later commit rewrite the row again unseen) and only while a correction row for them exists
 # P18.14: b4a099c7 shortened the row f4b0f52a added instead of appending a correction row
 # P19.05: fc6be528 shortened the row c31d2b0e added to the line budget (P19 review r1)
 # P17.41: 68633ba8 reworded the row 2d23d360 added (its `PASS|FAIL` text split it into 10 cells)
 # P16.10: 4158a06f (P16.14) shortened the row 5b41e19f added to the line budget instead of appending
-REWRITTEN_RUNLOG_ROWS = {('P18.14', '2026-12-12T00:49Z'), ('P19.05', '2026-12-12T05:10Z'),
-                         ('P17.41', '2026-12-12T20:45Z'), ('P16.10', '2026-12-21T12:20Z')}
+REWRITTEN_RUNLOG_ROWS = {('P18.14', '2026-12-12T00:49Z'): 'b4a099c7', ('P19.05', '2026-12-12T05:10Z'): 'fc6be528',
+                         ('P17.41', '2026-12-12T20:45Z'): '68633ba8', ('P16.10', '2026-12-21T12:20Z'): '4158a06f'}
 
 
 def runlog_rows_rewritten(log_patch, since=RUNLOG_APPEND_RATCHET, rewritten=REWRITTEN_RUNLOG_ROWS):
     """RUNLOG data rows a commit removed or changed (``git log -p -U0`` over RUNLOG.md and docs/run-log/) that
-    the same commit did not add back verbatim (rotation), except the named rewritten rows."""
+    the same commit did not add back verbatim (rotation), except a named rewritten row in the commit named
+    for it."""
     problems, commits, current = [], [], None
     for line in log_patch.splitlines():
         m = re.match(r'^commit ([0-9a-f]{7,40}) (\d+)$', line)
@@ -461,7 +463,8 @@ def runlog_rows_rewritten(log_patch, since=RUNLOG_APPEND_RATCHET, rewritten=REWR
             cells = [x.strip() for x in row.strip().strip('|').split('|')]
             if row in c['added'] or len(cells) < 3 or not re.match(r'\d{4}-\d{2}-\d{2}T', cells[0]):
                 continue
-            if (cells[2], cells[0]) not in rewritten:
+            forgiven = rewritten.get((cells[2], cells[0]))
+            if forgiven is None or not c['sha'].startswith(forgiven):
                 problems.append(f'{c["sha"][:8]} rewrote the {cells[2]} row stamped {cells[0]}')
     return problems
 
@@ -487,10 +490,21 @@ def test_runlog_rewrite_check_catches_an_edited_row_and_skips_rotation():
              'commit bbbbbbb 1797036700\n'
              '-| 2026-12-01T10:00Z | s | P17.01 | DONE | x |\n+| 2026-12-01T10:00Z | s | P17.01 | DONE | x |\n'
              'commit ccccccc 1797036800\n+| 2026-12-12T01:00Z | s | P18.15 | DONE | y |\n')
-    assert runlog_rows_rewritten(patch, rewritten=set()) == ['aaaaaaa rewrote the P18.14 row stamped 2026-12-12T00:49Z'], \
-        runlog_rows_rewritten(patch, rewritten=set())
-    assert runlog_rows_rewritten(patch, rewritten={('P18.14', '2026-12-12T00:49Z')}) == []
-    assert runlog_rows_rewritten(patch, since=1797036604, rewritten=set()) == []
+    assert runlog_rows_rewritten(patch, rewritten={}) == ['aaaaaaa rewrote the P18.14 row stamped 2026-12-12T00:49Z'], \
+        runlog_rows_rewritten(patch, rewritten={})
+    assert runlog_rows_rewritten(patch, rewritten={('P18.14', '2026-12-12T00:49Z'): 'aaaaaaa'}) == []
+    assert runlog_rows_rewritten(patch, since=1797036604, rewritten={}) == []
+
+
+def test_a_rewrite_exemption_covers_only_the_named_commit():
+    # P16 review r1 (P16.14-C1): 4158a06f shortened the P16.10 row and was exempted by the row's name alone, so
+    # any later commit could rewrite that row again unseen; an exemption names the one commit it forgives
+    patch = ('commit 4158a06f6b7728494e08d733359d04914bc0f08d 1797859903\n'
+             '-| 2026-12-21T12:20Z | s | P16.10 | DONE | long |\n+| 2026-12-21T12:20Z | s | P16.10 | DONE | short |\n'
+             'commit dddddddd 1797860000\n'
+             '-| 2026-12-21T12:20Z | s | P16.10 | DONE | short |\n+| 2026-12-21T12:20Z | s | P16.10 | DONE | shorter |\n')
+    assert runlog_rows_rewritten(patch) == ['dddddddd rewrote the P16.10 row stamped 2026-12-21T12:20Z'], \
+        runlog_rows_rewritten(patch)
 
 
 def test_exempted_row_check_survives_runlog_rotation():
