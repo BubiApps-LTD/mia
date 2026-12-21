@@ -435,6 +435,51 @@ describe("Memory review queue", () => {
     });
   });
 
+  it("refuses Still true when the note changed since the owner read it (P19 review r1)", async () => {
+    const fake = new FakeReview();
+    // the queue shows r4; another session saved r5 before the owner clicked Still true
+    fake.notes.competitors = view("competitors", { title: "Competitors", revision: 5 });
+    renderAt(fake, "/projects/p-1/memory?review=true");
+    const stale = await card(/^Competitors/);
+    fireEvent.click(within(stale).getByRole("button", { name: "Still true" }));
+    expect(await within(stale).findByText(/changed since you read it/)).toBeInTheDocument();
+    expect(fake.sent.filter((s) => s.method === "PUT")).toEqual([]);
+  });
+
+  it("opens the queue for a first held write in an empty memory (P19 review r1)", async () => {
+    const fake = new FakeReview();
+    fake.overview = {
+      ...fake.overview,
+      notes: [],
+      archived: [],
+      usage: { ...fake.overview.usage, notes: 0, pending_review: 1, to_review: 1 },
+    };
+    fake.proposals = [
+      proposal("mem-9", {
+        slug: "decisions",
+        action: "create",
+        kind: "decisions",
+        title: "Decisions",
+        base_revision: null,
+        current_revision: null,
+      }),
+    ];
+    renderAt(fake, "/projects/p-1/memory");
+    expect(await screen.findByRole("link", { name: "Review (1)" })).toBeInTheDocument();
+    cleanup();
+    renderAt(fake, "/projects/p-1/memory?review=true");
+    const held = await card(/New note Decisions/);
+    expect(screen.queryByRole("heading", { name: "No notes yet" })).not.toBeInTheDocument();
+    fireEvent.click(within(held).getByRole("button", { name: "Approve" }));
+    await waitFor(() => {
+      expect(fake.sent).toContainEqual({
+        method: "POST",
+        path: "/api/projects/p-1/memory/proposals/mem-9/approve",
+        body: {},
+      });
+    });
+  });
+
   it("confirms an unconfirmed note from the reader", async () => {
     const fake = new FakeReview();
     fake.notes["aso-keywords"] = view("aso-keywords", {

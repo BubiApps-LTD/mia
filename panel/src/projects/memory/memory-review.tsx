@@ -518,6 +518,15 @@ function StaleNote({ projectId, note }: { projectId: string; note: MemoryIndexNo
       setError(errorMessage(read.error, "The note was not read."));
       return;
     }
+    // Still true verifies the revision the owner reviewed, never a newer one (P19 review r1)
+    if (current.revision !== note.revision) {
+      setBusy(false);
+      setError(
+        `The note changed since you read it (now r${String(current.revision)}); read it again before marking it as still true.`,
+      );
+      await refresh();
+      return;
+    }
     const { data, error: failure } = await client.PUT(
       "/api/projects/{project_id}/memory/notes/{slug}",
       {
@@ -527,7 +536,7 @@ function StaleNote({ projectId, note }: { projectId: string; note: MemoryIndexNo
           title: current.title,
           summary: current.summary,
           body: current.body,
-          base_revision: current.revision,
+          base_revision: note.revision,
           reason: "still true",
           as_of: current.as_of,
           supersedes: current.supersedes,
