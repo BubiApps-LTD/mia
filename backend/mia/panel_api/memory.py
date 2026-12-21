@@ -24,15 +24,22 @@ state-changing ones (``require_session``).
   ``application/zip``, at most 2 MB and 200 files) through ``mia.memory.importer`` (the same import as
   ``memory_import``); the report lists accepted, refused (rule and line), skipped and renamed files. The
   owner's import writes unconfirmed ``import`` revisions and is never held.
+- ``POST /api/projects/{id}/memory/notes/{slug}/confirm`` (P19.04): the owner confirms the current revision
+  (``base_revision``); no revision is written.
+- ``GET /api/projects/{id}/memory/proposals``: the pending held writes, each with its diff against the note as
+  it is now and ``conflict`` when the note moved since; ``POST .../proposals/{proposal_id}/approve`` (optional
+  ``note``: "Edit and approve" a held create or update) and ``.../reject`` (a reason). Confirm, the queue and
+  the decisions are panel-only (``approval``, ADR-0052): agents never read a pending proposal.
 
 A write is authored ``owner`` with the panel session ID as actor and is born confirmed (the store sets
 ``confirmed_revision``); it is never held for review. A refusal answers ``{"detail": {"code", "message"}}``
 with the pipeline's code (``memory_budget``, ``memory_screen``, ``memory_conflict``, ``memory_duplicate``,
 ...): 404 for ``memory_not_found``, 409 for a conflict, an existing slug or a wrong state, else 422. The
 panel gets the raw Markdown (its renderer sanitizes it); agents get it escaped from the memory tools. An
-unknown project is 404 (U-09). Confirm and review routes come with P19.
+unknown project is 404 (U-09).
 """
 
+import difflib
 import re
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -61,6 +68,7 @@ from mia.memory.store import (
     MemoryStoreError,
     Note,
     NoteContent,
+    Proposal,
     WriteMeta,
 )
 from mia.panel_api.auth import require_session
@@ -86,6 +94,9 @@ class MemoryUsage(_Body):
     bytes_limit: int
     pending_review: int
     """Notes with an agent write waiting for the owner."""
+    to_review: int
+    """The review queue (P19.04): held writes, plus active notes unconfirmed, changed since confirmed or
+    stale."""
 
 
 class MemoryIndexNote(_Body):
@@ -103,6 +114,10 @@ class MemoryIndexNote(_Body):
     """agent, owner, import or system: who wrote the current revision (the Memory tab's author mark)."""
     client_name: str | None
     """The agent's self-reported client name, escaped by the panel; null for a person."""
+    revision: int
+    """The note's current revision (the base of a confirm, P19.04)."""
+    confirmed_revision: int | None
+    """The revision a person confirmed, or null."""
 
 
 class MemoryOverview(_Body):
@@ -202,7 +217,7 @@ class MemoryHistory(_Body):
 class MemoryWritten(_Body):
     provenance: str
     project_id: str
-    action: Literal["create", "update", "archive", "restore", "revert"]
+    action: Literal["create", "update", "archive", "restore", "revert", "confirm"]
     note: MemoryNoteView
 
 
@@ -276,6 +291,73 @@ class MemorySettingsPatch(_Body):
 
 class MemoryReviewSetting(_Body):
     review_every_write: bool
+
+
+class MemoryConfirm(_Body):
+    base_revision: int = Field(ge=1)
+    """The revision the owner read and confirms."""
+
+
+class MemoryProposalView(_Body):
+    proposal_id: str
+    slug: str
+    action: Literal["create", "update", "archive", "restore", "revert", "delete"]
+    kind: str
+    title: str
+    summary: str
+    body: str
+    """The note as the held write would leave it (raw Markdown; the panel's renderer sanitizes it)."""
+    status: Literal["active", "archived"]
+    base_revision: int | None
+    """The revision the agent wrote against; null for a held create."""
+    reverted_from: int | None
+    current_revision: int | None
+    """The note's revision now; null when the note does not exist (yet, or any more)."""
+    conflict: bool
+    """The note moved since the write was held: approving it is refused as ``memory_conflict``."""
+    diff: str
+    """Unified diff from the note as it is now to the held write (title, summary, status, body)."""
+    author_kind: str
+    actor: str | None
+    client_name: str | None
+    reason: str | None
+    sources: list[str]
+    created_at: str
+    proposal_status: Literal["pending", "approved", "rejected"]
+    decided_at: str | None
+    decision_note: str | None
+
+
+class MemoryProposals(_Body):
+    provenance: str
+    project_id: str
+    proposals: list[MemoryProposalView]
+    """Oldest first."""
+
+
+class MemoryApprovalEdit(_Body):
+    title: str = Field(min_length=1, max_length=200)
+    summary: str = Field(min_length=1, max_length=300)
+    body: str = Field(max_length=20_000)
+    as_of: str | None = Field(default=None, max_length=10)
+    supersedes: str | None = Field(default=None, max_length=64)
+
+
+class MemoryApproval(_Body):
+    note: MemoryApprovalEdit | None = None
+    """Absent: approve the held write as it is; set: "Edit and approve" (a held create or update only)."""
+
+
+class MemoryRejection(_Body):
+    reason: str = Field(min_length=1, max_length=500)
+
+
+class MemoryDecision(_Body):
+    provenance: str
+    project_id: str
+    proposal: MemoryProposalView
+    note: MemoryNoteView | None
+    """The note after the decision; null when an approved delete removed it or a rejected create never was."""
 
 
 # --- helpers ---------------------------------------------------------------------------------------------
@@ -381,6 +463,52 @@ def _written(request: Request, engine: Engine, project_id: str, action: str, not
     )
 
 
+def _lines(title: str, summary: str, status_: str, body: str) -> list[str]:
+    return [f"title: {title}", f"summary: {summary}", f"status: {status_}", "", *body.split("\n")]
+
+
+def _proposal_view(proposal: Proposal, note: Note | None) -> MemoryProposalView:
+    before = [] if note is None else _lines(note.title, note.summary, note.status, note.body)
+    after = (
+        []
+        if proposal.action == "delete"
+        else _lines(proposal.title, proposal.summary, proposal.status, proposal.body)
+    )
+    current = None if note is None else note.current_revision
+    return MemoryProposalView(
+        proposal_id=proposal.proposal_id,
+        slug=proposal.slug,
+        action=proposal.action,  # type: ignore[arg-type]
+        kind=proposal.kind,
+        title=proposal.title,
+        summary=proposal.summary,
+        body=proposal.body,
+        status="archived" if proposal.status == "archived" else "active",
+        base_revision=proposal.base_revision,
+        reverted_from=proposal.reverted_from,
+        current_revision=current,
+        conflict=current != proposal.base_revision,
+        diff="\n".join(
+            difflib.unified_diff(
+                before,
+                after,
+                fromfile="empty" if current is None else f"r{current}",
+                tofile="held write",
+                lineterm="",
+            )
+        ),
+        author_kind=proposal.author_kind,
+        actor=proposal.actor,
+        client_name=proposal.client_name,
+        reason=proposal.reason,
+        sources=list(proposal.sources),
+        created_at=proposal.created_at,
+        proposal_status=proposal.proposal_status,  # type: ignore[arg-type]
+        decided_at=proposal.decided_at,
+        decision_note=proposal.decision_note,
+    )
+
+
 # --- routes ----------------------------------------------------------------------------------------------
 
 router = APIRouter(tags=["memory"], dependencies=[Depends(require_session)])
@@ -399,9 +527,11 @@ async def get_project_memory(project_id: ProjectId, request: Request) -> MemoryO
     store = MemoryStore(engine)
     every = store.list(project_id, include_archived=True)
     active = [n for n in every if n.status == "active"]
-    pending = {p.slug for p in store.pending_proposals(project_id)}
+    held = store.pending_proposals(project_id)
+    pending = {p.slug for p in held}
     marks = superseded_by(every)
     authors = {n.slug: _author(store, project_id, n.slug) for n in every}
+    by_slug = {n.slug: n for n in every}
     listed = [
         MemoryIndexNote(
             slug=e.slug,
@@ -414,6 +544,8 @@ async def get_project_memory(project_id: ProjectId, request: Request) -> MemoryO
             body_bytes=e.body_bytes,
             author_kind=authors[e.slug][0],
             client_name=authors[e.slug][1],
+            revision=by_slug[e.slug].current_revision,
+            confirmed_revision=by_slug[e.slug].confirmed_revision,
         )
         for e in entries(active, pending=pending, today=now.date())
     ]
@@ -429,10 +561,13 @@ async def get_project_memory(project_id: ProjectId, request: Request) -> MemoryO
             body_bytes=size(n.body),
             author_kind=authors[n.slug][0],
             client_name=authors[n.slug][1],
+            revision=n.current_revision,
+            confirmed_revision=n.confirmed_revision,
         )
         for n in every
         if n.status == "archived"
     ]
+    attention = {"unconfirmed", "changed since confirmed", "stale"}
     used = sum(size(n.body) for n in active)
     return MemoryOverview(
         provenance=(
@@ -449,6 +584,7 @@ async def get_project_memory(project_id: ProjectId, request: Request) -> MemoryO
             bytes_used=used,
             bytes_limit=MAX_ACTIVE_BODY_BYTES,
             pending_review=len(pending),
+            to_review=len(held) + sum(1 for n in listed if attention.intersection(n.flags)),
         ),
     )
 
@@ -698,6 +834,115 @@ async def delete_memory_note(
     _at_text, now = _at(request)
     _run(lambda: service.delete(project_id, slug, base_revision=base_revision, meta=meta, now=now))
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# --- review queue (P19.04): panel-only, approval (ADR-0052) ----------------------------------------------
+
+
+@router.post(f"{_PREFIX}/notes/{{slug}}/confirm", operation_id="confirmMemoryNote")
+async def confirm_memory_note(
+    project_id: ProjectId, slug: Slug, body: MemoryConfirm, request: Request, session: Session
+) -> MemoryWritten:
+    """Confirm the note's current revision: an agent's later change to it waits for your review."""
+    engine, _name = _project(request, project_id)
+    service = _service(request, engine)
+    meta = _owner(session, None)
+    at, now = _at(request)
+    note = _run(lambda: service.confirm(project_id, slug, base_revision=body.base_revision, meta=meta))
+    store = MemoryStore(engine)
+    return MemoryWritten(
+        provenance=(
+            f"provenance: project memory of {project_id}, revision r{note.current_revision} of note {slug}"
+            f" confirmed by the owner in the panel at {at}; no revision written"
+        ),
+        project_id=project_id,
+        action="confirm",
+        note=_view(store, store.list(project_id, include_archived=True), note, now),
+    )
+
+
+@router.get(f"{_PREFIX}/proposals", operation_id="listMemoryProposals")
+async def list_memory_proposals(project_id: ProjectId, request: Request) -> MemoryProposals:
+    """The agent writes held for your review, oldest first, each with its diff against the note now."""
+    engine, _name = _project(request, project_id)
+    at, _now = _at(request)
+    store = MemoryStore(engine)
+    notes = {n.slug: n for n in store.list(project_id, include_archived=True)}
+    pending = store.pending_proposals(project_id)
+    return MemoryProposals(
+        provenance=(
+            f"provenance: project memory of {project_id}, {len(pending)} agent writes held for the owner's"
+            f" review, read by MIA at {at}"
+        ),
+        project_id=project_id,
+        proposals=[_proposal_view(p, notes.get(p.slug)) for p in pending],
+    )
+
+
+def _decided(
+    request: Request, engine: Engine, project_id: str, proposal: Proposal, note: Note | None
+) -> MemoryDecision:
+    at, now = _at(request)
+    store = MemoryStore(engine)
+    notes = store.list(project_id, include_archived=True)
+    current = note if note is not None else next((n for n in notes if n.slug == proposal.slug), None)
+    what = "approved" if proposal.proposal_status == "approved" else "rejected"
+    return MemoryDecision(
+        provenance=(
+            f"provenance: project memory of {project_id}, held {proposal.action} of note {proposal.slug}"
+            f" {what} by the owner in the panel at {at}"
+        ),
+        project_id=project_id,
+        proposal=_proposal_view(proposal, current),
+        note=None if current is None else _view(store, notes, current, now),
+    )
+
+
+ProposalId = Annotated[str, Path(min_length=1, max_length=64)]
+
+
+@router.post(f"{_PREFIX}/proposals/{{proposal_id}}/approve", operation_id="approveMemoryProposal")
+async def approve_memory_proposal(
+    project_id: ProjectId, proposal_id: ProposalId, body: MemoryApproval, request: Request, session: Session
+) -> MemoryDecision:
+    """Apply the held write as a revision through the same checks, or your edited text (Edit and approve)."""
+    engine, _name = _project(request, project_id)
+    service = _service(request, engine)
+    meta = _owner(session, "approved a held agent write", ["panel"])
+    _at_text, now = _at(request)
+    edit = body.note
+    content = (
+        None
+        if edit is None
+        else NoteContent(
+            kind="topic",  # the held write's kind is kept
+            title=edit.title,
+            summary=edit.summary,
+            body=edit.body,
+            as_of=edit.as_of,
+            supersedes=edit.supersedes,
+        )
+    )
+    proposal, note = _run(lambda: service.approve(project_id, proposal_id, meta, now=now, content=content))
+    return _decided(request, engine, project_id, proposal, note)
+
+
+@router.post(f"{_PREFIX}/proposals/{{proposal_id}}/reject", operation_id="rejectMemoryProposal")
+async def reject_memory_proposal(
+    project_id: ProjectId, proposal_id: ProposalId, body: MemoryRejection, request: Request, session: Session
+) -> MemoryDecision:
+    """Reject the held write with a reason; the note does not change."""
+    engine, _name = _project(request, project_id)
+    if not body.reason.strip():
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            {"code": "memory_reason", "message": "memory_reason: a rejection needs a reason"},
+        )
+    service = _service(request, engine)
+    meta = _owner(session, None)
+    _at_text, now = _at(request)
+    proposal = _run(lambda: service.reject(project_id, proposal_id, meta, now=now, reason=body.reason))
+    return _decided(request, engine, project_id, proposal, None)
 
 
 # --- settings (P19.05) -------------------------------------------------------------------------------------

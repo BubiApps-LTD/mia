@@ -1552,6 +1552,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{project_id}/memory/notes/{slug}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm Memory Note
+         * @description Confirm the note's current revision: an agent's later change to it waits for your review.
+         */
+        post: operations["confirmMemoryNote"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/memory/notes/{slug}/edit": {
         parameters: {
             query?: never;
@@ -1626,6 +1646,66 @@ export interface paths {
         get: operations["listMemoryRevisions"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/memory/proposals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Memory Proposals
+         * @description The agent writes held for your review, oldest first, each with its diff against the note now.
+         */
+        get: operations["listMemoryProposals"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/memory/proposals/{proposal_id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve Memory Proposal
+         * @description Apply the held write as a revision through the same checks, or your edited text (Edit and approve).
+         */
+        post: operations["approveMemoryProposal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/memory/proposals/{proposal_id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reject Memory Proposal
+         * @description Reject the held write with a reason; the note does not change.
+         */
+        post: operations["rejectMemoryProposal"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3473,6 +3553,37 @@ export interface components {
              */
             user_level_tables: boolean;
         };
+        /** MemoryApproval */
+        MemoryApproval: {
+            note?: components["schemas"]["MemoryApprovalEdit"] | null;
+        };
+        /** MemoryApprovalEdit */
+        MemoryApprovalEdit: {
+            /** As Of */
+            as_of?: string | null;
+            /** Body */
+            body: string;
+            /** Summary */
+            summary: string;
+            /** Supersedes */
+            supersedes?: string | null;
+            /** Title */
+            title: string;
+        };
+        /** MemoryConfirm */
+        MemoryConfirm: {
+            /** Base Revision */
+            base_revision: number;
+        };
+        /** MemoryDecision */
+        MemoryDecision: {
+            note: components["schemas"]["MemoryNoteView"] | null;
+            /** Project Id */
+            project_id: string;
+            proposal: components["schemas"]["MemoryProposalView"];
+            /** Provenance */
+            provenance: string;
+        };
         /** MemoryHistory */
         MemoryHistory: {
             /** Current Revision */
@@ -3535,10 +3646,14 @@ export interface components {
             body_bytes: number;
             /** Client Name */
             client_name: string | null;
+            /** Confirmed Revision */
+            confirmed_revision: number | null;
             /** Flags */
             flags: string[];
             /** Kind */
             kind: string;
+            /** Revision */
+            revision: number;
             /** Slug */
             slug: string;
             /**
@@ -3673,6 +3788,76 @@ export interface components {
             provenance: string;
             usage: components["schemas"]["MemoryUsage"];
         };
+        /** MemoryProposalView */
+        MemoryProposalView: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "create" | "update" | "archive" | "restore" | "revert" | "delete";
+            /** Actor */
+            actor: string | null;
+            /** Author Kind */
+            author_kind: string;
+            /** Base Revision */
+            base_revision: number | null;
+            /** Body */
+            body: string;
+            /** Client Name */
+            client_name: string | null;
+            /** Conflict */
+            conflict: boolean;
+            /** Created At */
+            created_at: string;
+            /** Current Revision */
+            current_revision: number | null;
+            /** Decided At */
+            decided_at: string | null;
+            /** Decision Note */
+            decision_note: string | null;
+            /** Diff */
+            diff: string;
+            /** Kind */
+            kind: string;
+            /** Proposal Id */
+            proposal_id: string;
+            /**
+             * Proposal Status
+             * @enum {string}
+             */
+            proposal_status: "pending" | "approved" | "rejected";
+            /** Reason */
+            reason: string | null;
+            /** Reverted From */
+            reverted_from: number | null;
+            /** Slug */
+            slug: string;
+            /** Sources */
+            sources: string[];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "active" | "archived";
+            /** Summary */
+            summary: string;
+            /** Title */
+            title: string;
+        };
+        /** MemoryProposals */
+        MemoryProposals: {
+            /** Project Id */
+            project_id: string;
+            /** Proposals */
+            proposals: components["schemas"]["MemoryProposalView"][];
+            /** Provenance */
+            provenance: string;
+        };
+        /** MemoryRejection */
+        MemoryRejection: {
+            /** Reason */
+            reason: string;
+        };
         /** MemoryRevert */
         MemoryRevert: {
             /** Base Revision */
@@ -3801,6 +3986,8 @@ export interface components {
             notes: number;
             /** Pending Review */
             pending_review: number;
+            /** To Review */
+            to_review: number;
         };
         /** MemoryWritten */
         MemoryWritten: {
@@ -3808,7 +3995,7 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "create" | "update" | "archive" | "restore" | "revert";
+            action: "create" | "update" | "archive" | "restore" | "revert" | "confirm";
             note: components["schemas"]["MemoryNoteView"];
             /** Project Id */
             project_id: string;
@@ -7526,6 +7713,42 @@ export interface operations {
             };
         };
     };
+    confirmMemoryNote: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemoryConfirm"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryWritten"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     editMemoryNote: {
         parameters: {
             query?: never;
@@ -7653,6 +7876,109 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MemoryHistory"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listMemoryProposals: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryProposals"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    approveMemoryProposal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                proposal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemoryApproval"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryDecision"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rejectMemoryProposal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                proposal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemoryRejection"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryDecision"];
                 };
             };
             /** @description Validation Error */

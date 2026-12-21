@@ -8,7 +8,13 @@ import { PublishBanner } from "@/components/publish-banner";
 import { ErrorState, LoadingState, QueryFallback } from "@/components/states";
 import type { ProjectDetail } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
-import { projectQueryKey, useActions, useConnections, useProject } from "@/api/queries";
+import {
+  projectQueryKey,
+  useActions,
+  useConnections,
+  useProject,
+  useProjectMemory,
+} from "@/api/queries";
 import { ErrorText, Field } from "@/components/form";
 import {
   AlertDialog,
@@ -46,7 +52,9 @@ import {
   waitingSyncs,
 } from "@/projects/overview-state";
 import { MemorySettingsCard } from "@/projects/memory/memory-settings";
+import { toReview } from "@/projects/memory/editing";
 import { MemoryTab } from "@/projects/memory/memory-tab";
+import { Badge } from "@/components/ui/badge";
 import { ReposEditor } from "@/projects/repos-editor";
 import type { CitedRepoFile } from "@/projects/repo-source";
 import { useProjectUpdate } from "@/projects/shared";
@@ -107,6 +115,7 @@ export function ProjectLayout({ projectId, children }: { projectId: string; chil
                 className="inline-flex h-9 items-center border-b-2 border-transparent px-3 text-sm font-medium text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none aria-[current=page]:border-primary aria-[current=page]:text-foreground"
               >
                 {label}
+                {tab === "memory" ? <ReviewCount projectId={info.project_id} /> : null}
               </Link>
             </li>
           ))}
@@ -114,6 +123,36 @@ export function ProjectLayout({ projectId, children }: { projectId: string; chil
       </nav>
       <ProjectContext.Provider value={project.data}>{children}</ProjectContext.Provider>
     </section>
+  );
+}
+
+/** P19.04: the Memory tab's count of what waits for review (held writes, unconfirmed and stale notes). */
+function ReviewCount({ projectId }: { projectId: string }) {
+  const count = toReview(useProjectMemory(projectId).data);
+  if (count === 0) return null;
+  return (
+    <>
+      <Badge variant="info" className="ml-1.5" aria-hidden="true">
+        {count}
+      </Badge>
+      <span className="sr-only">{`, ${String(count)} to review`}</span>
+    </>
+  );
+}
+
+/** P19.04: one line on the project Overview when the memory has something to review. */
+function MemoryReviewLine({ projectId }: { projectId: string }) {
+  const count = toReview(useProjectMemory(projectId).data);
+  if (count === 0) return null;
+  return (
+    <Link
+      to="/projects/$projectId/memory"
+      params={{ projectId }}
+      search={{ review: true }}
+      className="text-sm font-medium text-primary underline-offset-4 hover:underline"
+    >
+      {`Memory: ${String(count)} to review`}
+    </Link>
   );
 }
 
@@ -159,6 +198,7 @@ export function ProjectOverviewTab() {
         </div>
       )}
       {connections.data === undefined ? null : <AttentionList items={items} waiting={waiting} />}
+      <MemoryReviewLine projectId={projectId} />
       <section className="space-y-3" aria-labelledby="overview-apps">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h2 id="overview-apps" className="text-lg font-semibold">
@@ -275,11 +315,13 @@ export function ProjectMemoryTab({
   edit = false,
   kind,
   history = false,
+  review = false,
 }: {
   note: string | undefined;
   edit?: boolean;
   kind?: string | undefined;
   history?: boolean;
+  review?: boolean;
 }) {
   const { project } = useProjectDetail();
   return (
@@ -289,6 +331,7 @@ export function ProjectMemoryTab({
       edit={edit}
       kind={kind}
       history={history}
+      review={review}
       key={project.project_id}
     />
   );

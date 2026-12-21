@@ -1,6 +1,6 @@
 # TODO status notes
 
-> Last updated: 2026-12-21 — P17.27; 2026-12-21 — P16.15; 2026-12-21 — public-readiness plan · Source: the "Next open task" cells of the [TODO.md](../../TODO.md#status-summary) status summary as they stood before the public-readiness registration of 2026-12-21
+> Last updated: 2026-12-21 — P19.04; 2026-12-21 — P17.27; 2026-12-21 — P16.15; 2026-12-21 — public-readiness plan · Source: the "Next open task" cells of the [TODO.md](../../TODO.md#status-summary) status summary as they stood before the public-readiness registration of 2026-12-21
 
 The status summary in `TODO.md` keeps one short cell per phase for the TODO budget; the longer history of a phase's cell lives here, word for word as it stood on 2026-12-21 before the cells were shortened. The task boxes in `TODO.md` and [archive.md](archive.md) stay the source of truth; these notes are a record and are not updated per task.
 
@@ -66,4 +66,4 @@ P18 — Project memory: store, budgets and agent access, IN_PROGRESS on 2026-12-
 
 ## P19
 
-P19 — Project memory: panel, curation and portability, IN_PROGRESS on 2026-12-21: — (P19.01–P19.03, P19.05–P19.07, P19.09–P19.15 done, phase recorded, re-review r0 clean; P19.04 waits on P18.01 ⏸M40; P19.08 needs P19.04)
+P19 — Project memory: panel, curation and portability, IN_PROGRESS on 2026-12-21: — (P19.01–P19.07, P19.09–P19.15 done, phase recorded, re-review r0 clean; P19.04 review queue done 2026-12-21 after M40; P19.08 next)

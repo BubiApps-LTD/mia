@@ -103,6 +103,8 @@ class FakeMemory {
         body_bytes: 60,
         author_kind: "agent",
         client_name: "Claude Code",
+        revision: 3,
+        confirmed_revision: null,
       },
     ],
     archived: [
@@ -117,9 +119,18 @@ class FakeMemory {
         body_bytes: 40,
         author_kind: "owner",
         client_name: null,
+        revision: 1,
+        confirmed_revision: null,
       },
     ],
-    usage: { notes: 1, note_limit: 30, bytes_used: 60, bytes_limit: 80_000, pending_review: 0 },
+    usage: {
+      notes: 1,
+      note_limit: 30,
+      bytes_used: 60,
+      bytes_limit: 80_000,
+      pending_review: 0,
+      to_review: 0,
+    },
   };
   notes: Record<string, MemoryNoteView> = {
     ads: note("ads", {

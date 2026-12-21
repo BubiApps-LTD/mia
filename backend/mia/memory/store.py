@@ -207,6 +207,28 @@ class Proposal:
     sources: tuple[str, ...]
     created_at: str
     proposal_status: str
+    verified_at: str | None = None
+    review_by: str | None = None
+    as_of: str | None = None
+    supersedes: str | None = None
+    decided_at: str | None = None
+    decided_by: str | None = None
+    decision_note: str | None = None
+
+    @property
+    def content(self) -> NoteContent:
+        """The note as the held write would leave it."""
+        return NoteContent(
+            kind=self.kind,
+            title=self.title,
+            summary=self.summary,
+            body=self.body,
+            verified_at=self.verified_at,
+            review_by=self.review_by,
+            as_of=self.as_of,
+            supersedes=self.supersedes,
+            links=self.links,
+        )
 
 
 def _cut_utf8(value: str, limit: int) -> str:
@@ -338,6 +360,23 @@ class MemoryStore:
         )
         with self._engine.connect() as conn:
             return [_proposal(r) for r in conn.execute(query).mappings()]
+
+    def proposal_in(self, conn: Connection, project_id: str, proposal_id: str) -> Proposal:
+        """One held write of the project, any status; another project's is not found (U-09)."""
+        row = (
+            conn.execute(
+                select(memory_proposals).where(
+                    memory_proposals.c.project_id == project_id, memory_proposals.c.proposal_id == proposal_id
+                )
+            )
+            .mappings()
+            .first()
+        )
+        if row is None:
+            raise MemoryNotFoundError(
+                f"memory_not_found: no held write {proposal_id!r} in project {project_id}"
+            )
+        return _proposal(row)
 
     # --- writes --------------------------------------------------------------------------------------------
 
@@ -665,6 +704,38 @@ class MemoryStore:
             )
         )
         return note
+
+    def confirm_in(self, conn: Connection, note: Note) -> Note:
+        """Record that a person confirmed ``note``'s current revision (P19.04). The text does not change, so
+        no revision is written; ``confirmed_revision`` is the note row's own field."""
+        conn.execute(
+            update(memory_notes)
+            .where(memory_notes.c.note_id == note.note_id)
+            .values(confirmed_revision=note.current_revision)
+        )
+        return self._current(conn, note.project_id, note.slug)
+
+    def decide_in(
+        self,
+        conn: Connection,
+        proposal: Proposal,
+        status: str,
+        *,
+        decided_by: str | None,
+        now: datetime,
+        note: str | None,
+    ) -> Proposal:
+        """Close a pending held write as ``approved`` or ``rejected`` (the owner's decision, P19.04)."""
+        if status not in ("approved", "rejected"):
+            raise MemoryStoreError(f"unknown decision {status!r}")
+        conn.execute(
+            update(memory_proposals)
+            .where(memory_proposals.c.proposal_id == proposal.proposal_id)
+            .values(
+                proposal_status=status, decided_at=now.isoformat(), decided_by=decided_by, decision_note=note
+            )
+        )
+        return self.proposal_in(conn, proposal.project_id, proposal.proposal_id)
 
     def checked_in(self, conn: Connection, project_id: str, slug: str, base_revision: int | None) -> Note:
         """The note as read on ``conn``; ``memory_conflict`` when it is not at ``base_revision``."""

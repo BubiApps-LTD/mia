@@ -259,3 +259,8 @@ export function sideBySide(before: string, after: string): SideRow[] {
   flush();
   return rows;
 }
+
+/** The Memory tab's review count (P19.04): held writes plus notes unconfirmed, changed or stale. */
+export function toReview(overview: { usage: { to_review: number } } | undefined): number {
+  return overview?.usage.to_review ?? 0;
+}

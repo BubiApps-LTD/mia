@@ -71,7 +71,14 @@ class FakeImport {
     brief: "# Memory of Snap Notes",
     notes: [],
     archived: [],
-    usage: { notes: 0, note_limit: 30, bytes_used: 0, bytes_limit: 80_000, pending_review: 0 },
+    usage: {
+      notes: 0,
+      note_limit: 30,
+      bytes_used: 0,
+      bytes_limit: 80_000,
+      pending_review: 0,
+      to_review: 0,
+    },
   };
   imports: { dryRun: string | null; type: string | null; csrf: string | null; size: number }[] = [];
   overviewReads = 0;

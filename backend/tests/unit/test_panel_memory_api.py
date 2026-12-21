@@ -11,7 +11,10 @@ On the demo site (Puzzle Pals holds ``overview``, ``ads``, ``campaign-naming`` a
 - the owner writes, edits, logs, archives, restores, reverts and deletes (archived notes only, applied at
   once); every write is authored ``owner`` with the panel session ID and is born confirmed;
 - each refusal (budget, screen, conflict, duplicate, link, edit) is the one the memory tools give for the same
-  write, named by its code, and changes nothing.
+  write, named by its code, and changes nothing;
+- P19.04: the owner confirms a note and decides held writes (approve, edit and approve, reject with a reason);
+  an approval applies the proposal as a revision through the pipeline, a proposal whose base moved is refused
+  as a conflict and stays pending.
 """
 
 import io
@@ -31,6 +34,7 @@ from sqlalchemy import Engine, func, select, text
 from mia.app import create_app
 from mia.demo.generator import write_demo
 from mia.mcp.reader import Caller
+from mia.mcp.tools import TOOLS
 from mia.memory.store import MemoryNotFoundError, MemoryStore
 from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
 from mia.state.projects import ProjectStore
@@ -127,6 +131,10 @@ ROUTES: tuple[tuple[str, str], ...] = (
     ("POST", f"{BASE}/notes/ads/revert"),
     ("DELETE", f"{BASE}/notes/ads?base_revision=1"),
     ("GET", f"{BASE}/export"),  # P19.06
+    ("POST", f"{BASE}/notes/ads/confirm"),  # P19.04
+    ("GET", f"{BASE}/proposals"),
+    ("POST", f"{BASE}/proposals/mem-x/approve"),
+    ("POST", f"{BASE}/proposals/mem-x/reject"),
 )
 
 
@@ -636,3 +644,211 @@ async def test_the_export_is_the_vault_the_tool_and_cli_serve(site: TestClient) 
             break
     assert set(served) == set(names)
     assert served["ads.md"] == files["ads.md"].replace("\\", "\\\\").replace("\n", "\\n")
+
+
+# --- review queue (P19.04) ---------------------------------------------------------------------------------
+
+
+async def test_confirm_and_proposal_decisions(site: TestClient) -> None:
+    session = _session_id(site)
+    ads = _store(site).get(PUZZLE, "ads")
+    assert ads.confirmed_revision is None
+    # confirm needs the current revision; a stale one is a conflict and changes nothing
+    stale = _send(site, "POST", f"{BASE}/notes/ads/confirm", {"base_revision": ads.current_revision + 1})
+    assert stale.status_code == 409
+    assert stale.json()["detail"]["code"] == "memory_conflict"
+    confirmed = _ok(site, "POST", f"{BASE}/notes/ads/confirm", {"base_revision": ads.current_revision})
+    assert confirmed["action"] == "confirm"
+    assert (confirmed["note"]["confirmed"], confirmed["note"]["revision"]) == (True, ads.current_revision)
+    assert len(_store(site).history(PUZZLE, "ads")) == 1  # confirming writes no revision
+    index = _ok(site, "GET", BASE)
+    row = next(n for n in index["notes"] if n["slug"] == "ads")
+    assert "unconfirmed" not in row["flags"]
+    assert (row["revision"], row["confirmed_revision"]) == (ads.current_revision, ads.current_revision)
+    to_review = index["usage"]["to_review"]
+    missing = _send(site, "POST", f"{BASE}/notes/nope/confirm", {"base_revision": 1})
+    assert missing.status_code == 404
+
+    # an agent's edit of the confirmed note is held; the queue lists it with its diff against the note
+    edit = {
+        "project": PUZZLE,
+        "slug": "ads",
+        "old_text": "Apple Ads for search on iOS",
+        "new_text": "Apple Ads for search on iOS and iPadOS",
+        "base_revision": 1,
+        "reason": "the owner added iPadOS",
+    }
+    held = (await _tool(site, WRITER, "memory_edit", edit)).structured_content
+    assert held["outcome"] == "pending_review"
+    queue = _ok(site, "GET", f"{BASE}/proposals")
+    assert queue["provenance"].startswith("provenance: ")
+    [shown] = queue["proposals"]
+    assert (shown["proposal_id"], shown["slug"], shown["action"]) == (held["proposal_id"], "ads", "update")
+    assert (shown["author_kind"], shown["actor"], shown["reason"]) == ("agent", "tok-notes", edit["reason"])
+    assert (shown["base_revision"], shown["current_revision"], shown["conflict"]) == (1, 1, False)
+    added = [
+        line for line in shown["diff"].split("\n") if line.startswith("+") and not line.startswith("+++")
+    ]
+    assert added == ["+- Meta and Google Ads for installs; Apple Ads for search on iOS and iPadOS."]
+    assert _ok(site, "GET", BASE)["usage"]["to_review"] == to_review + 1  # the held write joins the queue
+
+    # approve applies it as a revision by the agent, and the note is confirmed (the owner approved it)
+    approved = _ok(site, "POST", f"{BASE}/proposals/{held['proposal_id']}/approve", {})
+    assert approved["proposal"]["proposal_status"] == "approved"
+    assert (approved["note"]["revision"], approved["note"]["confirmed"]) == (2, True)
+    assert "iPadOS" in approved["note"]["body"]
+    revision = _store(site).history(PUZZLE, "ads")[0]
+    assert (revision.revision, revision.author_kind, revision.actor, revision.base_revision) == (
+        2,
+        "agent",
+        "tok-notes",
+        1,
+    )
+    with _engine(site).connect() as conn:
+        decided = conn.execute(
+            select(memory_proposals).where(memory_proposals.c.proposal_id == held["proposal_id"])
+        ).one()
+    assert (decided.proposal_status, decided.decided_by) == ("approved", session)
+    assert _ok(site, "GET", f"{BASE}/proposals")["proposals"] == []
+    # an approved proposal is decided once
+    again = _send(site, "POST", f"{BASE}/proposals/{held['proposal_id']}/approve", {})
+    assert again.status_code == 409
+    assert again.json()["detail"]["code"] == "memory_state"
+
+    # two held writes on the same base: the first approved moves the base, the second is a conflict
+    first = (
+        await _tool(
+            site,
+            WRITER,
+            "memory_edit",
+            {**edit, "old_text": "iPadOS", "new_text": "iPadOS and Mac", "base_revision": 2},
+        )
+    ).structured_content
+    second = (
+        await _tool(
+            site,
+            WRITER,
+            "memory_archive",
+            {"project": PUZZLE, "slug": "ads", "base_revision": 2, "reason": "old"},
+        )
+    ).structured_content
+    assert (first["outcome"], second["outcome"]) == ("pending_review", "pending_review")
+    _ok(site, "POST", f"{BASE}/proposals/{first['proposal_id']}/approve", {})
+    listed = {p["proposal_id"]: p for p in _ok(site, "GET", f"{BASE}/proposals")["proposals"]}
+    assert listed[second["proposal_id"]]["conflict"] is True
+    before = _snapshot(site)
+    moved = _send(site, "POST", f"{BASE}/proposals/{second['proposal_id']}/approve", {})
+    assert moved.status_code == 409
+    assert moved.json()["detail"]["code"] == "memory_conflict"
+    assert _snapshot(site) == before  # refused: nothing changed, the proposal stays pending
+
+    # reject needs a reason and records it
+    bare = _send(site, "POST", f"{BASE}/proposals/{second['proposal_id']}/reject", {"reason": " "})
+    assert bare.status_code == 422
+    rejected = _ok(
+        site, "POST", f"{BASE}/proposals/{second['proposal_id']}/reject", {"reason": "the ads note stays"}
+    )
+    assert rejected["proposal"]["proposal_status"] == "rejected"
+    assert rejected["proposal"]["decision_note"] == "the ads note stays"
+    assert (rejected["note"]["revision"], rejected["note"]["status"]) == (3, "active")  # unchanged
+    assert _store(site).pending_proposals(PUZZLE) == []
+
+    # edit and approve: the owner's text lands as the owner's revision, born confirmed
+    decision = (
+        await _tool(
+            site,
+            WRITER,
+            "memory_write",
+            {
+                **TOPIC,
+                "project": PUZZLE,
+                "slug": "decisions",
+                "kind": "decisions",
+                "title": "Decisions",
+                "summary": "Dated owner decisions about Puzzle Pals, newest first",
+                "body": "# Decisions\n\n- 2026-12-01: paused the worldwide campaign (owner said).\n",
+                "reason": "the owner decided",
+                "sources": ["conversation"],
+            },
+        )
+    ).structured_content
+    assert decision["outcome"] == "pending_review"
+    body = "# Decisions\n\n- 2026-12-01: paused the worldwide campaign to test a new icon.\n"
+    edited = _ok(
+        site,
+        "POST",
+        f"{BASE}/proposals/{decision['proposal_id']}/approve",
+        {
+            "note": {
+                "title": "Decisions",
+                "summary": "Dated owner decisions about Puzzle Pals, newest first",
+                "body": body,
+            }
+        },
+    )
+    assert edited["note"]["body"] == body
+    assert (edited["note"]["author_kind"], edited["note"]["confirmed"]) == ("owner", True)
+    assert edited["proposal"]["decision_note"] == "edited and approved"
+    # the pipeline still runs on an approval: a screened edit is refused and the proposal stays
+    held_again = (
+        await _tool(
+            site,
+            WRITER,
+            "memory_edit",
+            {
+                **edit,
+                "slug": "decisions",
+                "old_text": "new icon",
+                "new_text": "new icon look",
+                "base_revision": 1,
+            },
+        )
+    ).structured_content
+    screened = _send(
+        site,
+        "POST",
+        f"{BASE}/proposals/{held_again['proposal_id']}/approve",
+        {
+            "note": {
+                "title": "Decisions",
+                "summary": "Dated owner decisions about Puzzle Pals, newest first",
+                "body": body + "- mail owner@puzzlepals.example\n",
+            }
+        },
+    )
+    assert screened.json()["detail"]["code"] == "memory_screen"
+    assert len(_store(site).pending_proposals(PUZZLE)) == 1
+
+    # an approved delete removes the archived note
+    _ok(site, "POST", f"{BASE}/notes/campaign-naming/archive", {"base_revision": 1})
+    asked = (
+        await _tool(
+            site,
+            WRITER,
+            "memory_delete",
+            {"project": PUZZLE, "slug": "campaign-naming", "base_revision": 2, "reason": "outdated"},
+        )
+    ).structured_content
+    gone = _ok(site, "POST", f"{BASE}/proposals/{asked['proposal_id']}/approve", {})
+    assert (gone["proposal"]["action"], gone["note"]) == ("delete", None)
+    with pytest.raises(MemoryNotFoundError):
+        _store(site).get(PUZZLE, "campaign-naming")
+
+    # another project's proposal is not found (U-09)
+    other = _send(
+        site,
+        "POST",
+        f"/api/projects/{OTHER}/memory/proposals/{held_again['proposal_id']}/reject",
+        {"reason": "x"},
+    )
+    assert other.status_code == 404
+    assert len(_store(site).pending_proposals(PUZZLE)) == 1
+
+
+def test_no_memory_tool_confirms_or_decides() -> None:
+    """Confirm and the decisions on held writes are panel-only (ADR-0052): no memory tool does them."""
+    memory = [name for name in TOOLS if name.startswith("memory_")]
+    assert memory
+    assert not any(
+        w in name for name in memory for w in ("confirm", "approve", "reject", "proposal", "decide")
+    )

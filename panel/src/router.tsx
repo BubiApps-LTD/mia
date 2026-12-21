@@ -231,22 +231,35 @@ const projectMemoryRoute = createRoute({
   getParentRoute: () => projectRoute,
   path: "/memory",
   // P19.02: `edit=true` opens the editor (of `note`, or a new note of `kind`), so a reload keeps it.
-  // P19.03: `history=true` opens the note's history drawer.
+  // P19.03: `history=true` opens the note's history drawer. P19.04: `review=true` opens the review queue.
   validateSearch: (
     search: Record<string, unknown>,
-  ): { note?: string; edit?: boolean; kind?: string; history?: boolean } => {
-    const out: { note?: string; edit?: boolean; kind?: string; history?: boolean } = {};
-    const { note, edit, kind, history } = search;
+  ): { note?: string; edit?: boolean; kind?: string; history?: boolean; review?: boolean } => {
+    const out: {
+      note?: string;
+      edit?: boolean;
+      kind?: string;
+      history?: boolean;
+      review?: boolean;
+    } = {};
+    const { note, edit, kind, history, review } = search;
     if (typeof note === "string" && note !== "" && note.length <= 64) out.note = note;
     if (edit === true || edit === "true") out.edit = true;
     if (typeof kind === "string" && /^[a-z-]{1,20}$/.test(kind)) out.kind = kind;
     if (out.note !== undefined && (history === true || history === "true")) out.history = true;
+    if (out.note === undefined && (review === true || review === "true")) out.review = true;
     return out;
   },
   component: function ProjectMemoryRoute() {
-    const { note, edit, kind, history } = projectMemoryRoute.useSearch();
+    const { note, edit, kind, history, review } = projectMemoryRoute.useSearch();
     return (
-      <ProjectMemoryTab note={note} edit={edit === true} kind={kind} history={history === true} />
+      <ProjectMemoryTab
+        note={note}
+        edit={edit === true}
+        kind={kind}
+        history={history === true}
+        review={review === true}
+      />
     );
   },
 });

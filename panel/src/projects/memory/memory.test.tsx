@@ -41,6 +41,8 @@ function row(slug: string, kind: string, extra: Partial<MemoryIndexNote> = {}): 
     body_bytes: 400,
     author_kind: "owner",
     client_name: null,
+    revision: 1,
+    confirmed_revision: 1,
     ...extra,
   };
 }
@@ -111,7 +113,14 @@ class FakeMemory {
       row("runlog", "runlog", { title: "Runlog", author_kind: "system", client_name: null }),
     ],
     archived: [row("old-tests", "topic", { title: "Old tests", status: "archived" })],
-    usage: { notes: 4, note_limit: 30, bytes_used: 38_400, bytes_limit: 80_000, pending_review: 1 },
+    usage: {
+      notes: 4,
+      note_limit: 30,
+      bytes_used: 38_400,
+      bytes_limit: 80_000,
+      pending_review: 1,
+      to_review: 3,
+    },
   };
   notes: Record<string, MemoryNoteView> = {
     ads: view("ads", {

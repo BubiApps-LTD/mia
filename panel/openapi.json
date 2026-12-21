@@ -4005,6 +4005,125 @@
         "title": "McpTokenRequest",
         "type": "object"
       },
+      "MemoryApproval": {
+        "additionalProperties": false,
+        "properties": {
+          "note": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemoryApprovalEdit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "MemoryApproval",
+        "type": "object"
+      },
+      "MemoryApprovalEdit": {
+        "additionalProperties": false,
+        "properties": {
+          "as_of": {
+            "anyOf": [
+              {
+                "maxLength": 10,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "body": {
+            "maxLength": 20000,
+            "title": "Body",
+            "type": "string"
+          },
+          "summary": {
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Summary",
+            "type": "string"
+          },
+          "supersedes": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supersedes"
+          },
+          "title": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "summary",
+          "body"
+        ],
+        "title": "MemoryApprovalEdit",
+        "type": "object"
+      },
+      "MemoryConfirm": {
+        "additionalProperties": false,
+        "properties": {
+          "base_revision": {
+            "minimum": 1.0,
+            "title": "Base Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "base_revision"
+        ],
+        "title": "MemoryConfirm",
+        "type": "object"
+      },
+      "MemoryDecision": {
+        "additionalProperties": false,
+        "properties": {
+          "note": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemoryNoteView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "proposal": {
+            "$ref": "#/components/schemas/MemoryProposalView"
+          },
+          "provenance": {
+            "title": "Provenance",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provenance",
+          "project_id",
+          "proposal",
+          "note"
+        ],
+        "title": "MemoryDecision",
+        "type": "object"
+      },
       "MemoryHistory": {
         "additionalProperties": false,
         "properties": {
@@ -4207,6 +4326,17 @@
             ],
             "title": "Client Name"
           },
+          "confirmed_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmed Revision"
+          },
           "flags": {
             "items": {
               "type": "string"
@@ -4217,6 +4347,10 @@
           "kind": {
             "title": "Kind",
             "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
           },
           "slug": {
             "title": "Slug",
@@ -4253,7 +4387,9 @@
           "flags",
           "body_bytes",
           "author_kind",
-          "client_name"
+          "client_name",
+          "revision",
+          "confirmed_revision"
         ],
         "title": "MemoryIndexNote",
         "type": "object"
@@ -4679,6 +4815,244 @@
         "title": "MemoryOverview",
         "type": "object"
       },
+      "MemoryProposalView": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "create",
+              "update",
+              "archive",
+              "restore",
+              "revert",
+              "delete"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "actor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor"
+          },
+          "author_kind": {
+            "title": "Author Kind",
+            "type": "string"
+          },
+          "base_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Revision"
+          },
+          "body": {
+            "title": "Body",
+            "type": "string"
+          },
+          "client_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Name"
+          },
+          "conflict": {
+            "title": "Conflict",
+            "type": "boolean"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "current_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Revision"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "decision_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision Note"
+          },
+          "diff": {
+            "title": "Diff",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "proposal_id": {
+            "title": "Proposal Id",
+            "type": "string"
+          },
+          "proposal_status": {
+            "enum": [
+              "pending",
+              "approved",
+              "rejected"
+            ],
+            "title": "Proposal Status",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "reverted_from": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reverted From"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "sources": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "active",
+              "archived"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "proposal_id",
+          "slug",
+          "action",
+          "kind",
+          "title",
+          "summary",
+          "body",
+          "status",
+          "base_revision",
+          "reverted_from",
+          "current_revision",
+          "conflict",
+          "diff",
+          "author_kind",
+          "actor",
+          "client_name",
+          "reason",
+          "sources",
+          "created_at",
+          "proposal_status",
+          "decided_at",
+          "decision_note"
+        ],
+        "title": "MemoryProposalView",
+        "type": "object"
+      },
+      "MemoryProposals": {
+        "additionalProperties": false,
+        "properties": {
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "proposals": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryProposalView"
+            },
+            "title": "Proposals",
+            "type": "array"
+          },
+          "provenance": {
+            "title": "Provenance",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provenance",
+          "project_id",
+          "proposals"
+        ],
+        "title": "MemoryProposals",
+        "type": "object"
+      },
+      "MemoryRejection": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "MemoryRejection",
+        "type": "object"
+      },
       "MemoryRevert": {
         "additionalProperties": false,
         "properties": {
@@ -5078,6 +5452,10 @@
           "pending_review": {
             "title": "Pending Review",
             "type": "integer"
+          },
+          "to_review": {
+            "title": "To Review",
+            "type": "integer"
           }
         },
         "required": [
@@ -5085,7 +5463,8 @@
           "note_limit",
           "bytes_used",
           "bytes_limit",
-          "pending_review"
+          "pending_review",
+          "to_review"
         ],
         "title": "MemoryUsage",
         "type": "object"
@@ -5099,7 +5478,8 @@
               "update",
               "archive",
               "restore",
-              "revert"
+              "revert",
+              "confirm"
             ],
             "title": "Action",
             "type": "string"
@@ -12417,6 +12797,73 @@
         ]
       }
     },
+    "/api/projects/{project_id}/memory/notes/{slug}/confirm": {
+      "post": {
+        "description": "Confirm the note's current revision: an agent's later change to it waits for your review.",
+        "operationId": "confirmMemoryNote",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Slug",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryConfirm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryWritten"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Confirm Memory Note",
+        "tags": [
+          "panel",
+          "memory"
+        ]
+      }
+    },
     "/api/projects/{project_id}/memory/notes/{slug}/edit": {
       "post": {
         "description": "Replace ``old_text``, which must occur exactly once in the body, with ``new_text``.",
@@ -12669,6 +13116,186 @@
           }
         },
         "summary": "List Memory Revisions",
+        "tags": [
+          "panel",
+          "memory"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/memory/proposals": {
+      "get": {
+        "description": "The agent writes held for your review, oldest first, each with its diff against the note now.",
+        "operationId": "listMemoryProposals",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryProposals"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Memory Proposals",
+        "tags": [
+          "panel",
+          "memory"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/memory/proposals/{proposal_id}/approve": {
+      "post": {
+        "description": "Apply the held write as a revision through the same checks, or your edited text (Edit and approve).",
+        "operationId": "approveMemoryProposal",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Proposal Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryApproval"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryDecision"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Approve Memory Proposal",
+        "tags": [
+          "panel",
+          "memory"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/memory/proposals/{proposal_id}/reject": {
+      "post": {
+        "description": "Reject the held write with a reason; the note does not change.",
+        "operationId": "rejectMemoryProposal",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Proposal Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryRejection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryDecision"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reject Memory Proposal",
         "tags": [
           "panel",
           "memory"

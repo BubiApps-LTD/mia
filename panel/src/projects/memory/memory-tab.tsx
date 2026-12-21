@@ -22,11 +22,13 @@ import { renderMarkdown } from "@/projects/memory/markdown";
 import { NoteEditor } from "@/projects/memory/memory-editor";
 import { DeleteArchivedNote, HistoryDrawer } from "@/projects/memory/memory-history";
 import { MemoryImport } from "@/projects/memory/memory-import";
+import { MemoryReview } from "@/projects/memory/memory-review";
 
 // P19.01 (docs/panel/panel.md#memory-tab): the project's Memory tab. At a glance: what the memory holds
 // (the index grouped by kind), who wrote each note, what needs the owner's attention (badges) and how
 // full it is (the usage line); the reader shows one note, `?note=<slug>` in the URL. The editor
-// (P19.02, `?edit=true`), history (P19.03, `?history=true`), confirm and the review queue (P19.04) add their actions here.
+// (P19.02, `?edit=true`), history (P19.03, `?history=true`), confirm and the review queue (P19.04,
+// `?review=true`, memory-review.tsx) add their actions here.
 
 /** The eight hubs in their fixed order, with what each one holds (the backend's templates). */
 const HUBS = [
@@ -117,12 +119,14 @@ export function MemoryTab({
   edit = false,
   kind,
   history = false,
+  review = false,
 }: {
   projectId: string;
   note: string | undefined;
   edit?: boolean;
   kind?: string | undefined;
   history?: boolean;
+  review?: boolean;
 }) {
   const memory = useProjectMemory(projectId);
   const [query, setQuery] = useState("");
@@ -145,6 +149,21 @@ export function MemoryTab({
       <div className="flex flex-wrap items-end justify-between gap-4">
         <Usage usage={overview.usage} />
         <div className="flex flex-wrap gap-2">
+          {empty ? null : (
+            // P19.04: the review queue (held agent writes, unconfirmed and stale notes)
+            <Link
+              to="/projects/$projectId/memory"
+              params={{ projectId }}
+              search={{ review: true }}
+              activeOptions={{ exact: true, includeSearch: true }}
+              className={cn(
+                buttonVariants({ variant: "outline", size: "sm" }),
+                "aria-[current=page]:bg-accent",
+              )}
+            >
+              {`Review (${String(overview.usage.to_review)})`}
+            </Link>
+          )}
           {importing ? null : (
             // P19.07: bring in Markdown or an Obsidian vault (the same import as memory_import)
             <Button
@@ -200,7 +219,9 @@ export function MemoryTab({
             )}
           </div>
           {editor ??
-            (note === undefined ? (
+            (review ? (
+              <MemoryReview projectId={projectId} overview={overview} />
+            ) : note === undefined ? (
               <p className="text-sm text-muted-foreground">
                 Choose a note to read it. Agents get the overview, this index and the latest runlog
                 lines at the start of every conversation; the rest they read when they need it.
@@ -409,8 +430,8 @@ function Reader({
 }
 
 /**
- * Edit, History (P19.03), archive or restore (both reversible, so no confirm step) and, for an archived
- * note, Delete after its slug is typed; confirm comes in P19.04.
+ * Edit, History (P19.03), Confirm (P19.04: an active note no person confirmed at this revision), archive or
+ * restore (both reversible, so no confirm step) and, for an archived note, Delete after its slug is typed.
  */
 function NoteActions({ projectId, note }: { projectId: string; note: MemoryNoteView }) {
   const client = useApi();
@@ -418,6 +439,25 @@ function NoteActions({ projectId, note }: { projectId: string; note: MemoryNoteV
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const action = note.status === "active" ? "archive" : "restore";
+  const confirmable = note.status === "active" && note.kind !== "runlog" && !note.confirmed;
+
+  async function confirm() {
+    setBusy(true);
+    setError(null);
+    const { data, error: failure } = await client.POST(
+      "/api/projects/{project_id}/memory/notes/{slug}/confirm",
+      {
+        params: { path: { project_id: projectId, slug: note.slug } },
+        body: { base_revision: note.revision },
+      },
+    );
+    setBusy(false);
+    if (data === undefined) {
+      setError(errorMessage(failure, "The note was not confirmed."));
+      return;
+    }
+    void queryClient.invalidateQueries({ queryKey: memoryQueryKey(projectId) });
+  }
 
   async function run() {
     setBusy(true);
@@ -463,6 +503,17 @@ function NoteActions({ projectId, note }: { projectId: string; note: MemoryNoteV
         >
           History
         </Link>
+        {confirmable ? (
+          <Button
+            size="sm"
+            disabled={busy}
+            onClick={() => {
+              void confirm();
+            }}
+          >
+            Confirm
+          </Button>
+        ) : null}
         {note.kind === "runlog" ? null : (
           <Button
             variant="outline"

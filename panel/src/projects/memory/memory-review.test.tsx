@@ -1,0 +1,480 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import { App } from "@/app";
+import {
+  createApiClient,
+  getCsrfToken,
+  type MemoryIndexNote,
+  type MemoryNoteView,
+  type MemoryOverview,
+  type MemoryProposalView,
+  setCsrfToken,
+} from "@/api/client";
+import { createAppRouter } from "@/router";
+import { expectAccessible } from "@/test/axe";
+
+// P19.04 (docs/panel/panel.md#memory-tab): the review queue. The owner confirms what agents wrote, decides
+// held writes (Approve, Edit and approve, Reject with a reason) and keeps stale facts fresh, from one
+// Review filter of the Memory tab with a count on the tab and one line on the project Overview.
+
+const PROJECT = {
+  project_id: "p-1",
+  name: "Snap Notes",
+  aliases: [],
+  description: null,
+  reporting_currency_hint: null,
+  created_at: "2026-10-31T12:00:00Z",
+  apps: [],
+};
+
+function row(slug: string, extra: Partial<MemoryIndexNote> = {}): MemoryIndexNote {
+  return {
+    slug,
+    kind: "topic",
+    status: "active",
+    title: slug.charAt(0).toUpperCase() + slug.slice(1).replace(/-/g, " "),
+    summary: `What the ${slug} note holds for this project`,
+    updated: "2026-12-10",
+    flags: [],
+    body_bytes: 100,
+    author_kind: "agent",
+    client_name: "Claude Code",
+    revision: 1,
+    confirmed_revision: null,
+    ...extra,
+  };
+}
+
+function proposal(id: string, extra: Partial<MemoryProposalView> = {}): MemoryProposalView {
+  return {
+    proposal_id: id,
+    slug: "ads",
+    action: "update",
+    kind: "ads",
+    title: "Ads",
+    summary: "Ad networks and how campaigns are named",
+    body: "# Ads\n\n- Apple Ads for search on iOS and iPadOS.\n",
+    status: "active",
+    base_revision: 2,
+    reverted_from: null,
+    current_revision: 2,
+    conflict: false,
+    diff: "--- r2\n+++ held write\n@@ -3 +3 @@\n-- Apple Ads for search on iOS.\n+- Apple Ads for search on iOS and iPadOS.",
+    author_kind: "agent",
+    actor: "tok-notes",
+    client_name: "Claude Code",
+    reason: "the owner added iPadOS",
+    sources: ["conversation"],
+    created_at: "2026-12-20T10:00:00Z",
+    proposal_status: "pending",
+    decided_at: null,
+    decision_note: null,
+    ...extra,
+  };
+}
+
+function view(slug: string, extra: Partial<MemoryNoteView> = {}): MemoryNoteView {
+  return {
+    slug,
+    kind: "topic",
+    status: "active",
+    title: slug,
+    summary: `Summary of ${slug}`,
+    body: `# ${slug}\n\nPlain text.\n`,
+    links: [],
+    backlinks: [],
+    as_of: null,
+    supersedes: null,
+    verified_at: "2026-06-01T00:00:00Z",
+    review_by: "2026-09-01",
+    revision: 4,
+    confirmed_revision: 4,
+    confirmed: true,
+    updated_at: "2026-06-01T09:00:00Z",
+    author_kind: "owner",
+    client_name: null,
+    stale: true,
+    flags: ["stale"],
+    linked_from: null,
+    ...extra,
+  };
+}
+
+interface Sent {
+  method: string;
+  path: string;
+  body: unknown;
+}
+
+class FakeReview {
+  overview: MemoryOverview = {
+    provenance: "provenance: test",
+    project_id: "p-1",
+    brief: "# Memory of Snap Notes",
+    notes: [
+      row("ads", {
+        kind: "ads",
+        title: "Ads",
+        revision: 2,
+        confirmed_revision: 2,
+        author_kind: "owner",
+        client_name: null,
+        flags: ["pending review"],
+      }),
+      row("aso-keywords", { title: "ASO keywords", revision: 1, flags: ["unconfirmed"] }),
+      row("campaign-naming", {
+        title: "Campaign naming",
+        revision: 5,
+        confirmed_revision: 3,
+        client_name: "Cursor",
+        flags: ["changed since confirmed"],
+      }),
+      row("competitors", {
+        title: "Competitors",
+        revision: 4,
+        confirmed_revision: 4,
+        author_kind: "owner",
+        client_name: null,
+        flags: ["stale"],
+      }),
+    ],
+    archived: [],
+    usage: {
+      notes: 4,
+      note_limit: 30,
+      bytes_used: 400,
+      bytes_limit: 80_000,
+      pending_review: 1,
+      to_review: 5,
+    },
+  };
+  proposals: MemoryProposalView[] = [
+    proposal("mem-1"),
+    proposal("mem-2", {
+      action: "archive",
+      status: "archived",
+      base_revision: 1,
+      conflict: true,
+      reason: "the ads note looks old",
+      diff: "--- r2\n+++ held write\n@@ -1 +1 @@\n-status: active\n+status: archived",
+    }),
+  ];
+  notes: Record<string, MemoryNoteView> = {
+    competitors: view("competitors", { title: "Competitors", kind: "topic" }),
+  };
+  sent: Sent[] = [];
+
+  client() {
+    return createApiClient({
+      baseUrl: "http://panel.test",
+      fetch: async (input: RequestInfo | URL) => {
+        const request = input instanceof Request ? input : new Request(input);
+        return this.handle(request);
+      },
+      csrfToken: getCsrfToken,
+    });
+  }
+
+  private async handle(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    const path = url.pathname;
+    if (path === "/api/auth/status") {
+      return json({
+        setup_required: false,
+        authenticated: true,
+        totp_enabled: false,
+        csrf_token: "c",
+      });
+    }
+    if (path === "/api/system") return json({ name: "MIA", version: "1.0.0" });
+    if (path === "/api/setup") return json({ completed: true, master_key_downloadable: false });
+    if (path === "/api/projects") return json([PROJECT]);
+    if (path === "/api/projects/p-1")
+      return json({ project: PROJECT, bindings: [], connections: [] });
+    if (path === "/api/actions") return json({ pending_approval: 0, proposals: [] });
+    if (path === "/api/connections") return json([]);
+    if (path === "/api/projects/p-1/memory") return json(this.overview);
+    if (path === "/api/projects/p-1/memory/proposals")
+      return json({ provenance: "provenance: test", project_id: "p-1", proposals: this.proposals });
+    if (request.method !== "GET") {
+      const text = await request.text();
+      this.sent.push({
+        method: request.method,
+        path,
+        body: text === "" ? null : (JSON.parse(text) as unknown),
+      });
+    }
+    const decision = /^\/api\/projects\/p-1\/memory\/proposals\/([^/]+)\/(approve|reject)$/.exec(
+      path,
+    );
+    if (decision !== null) {
+      const id = decision[1] ?? "";
+      const found = this.proposals.find((p) => p.proposal_id === id);
+      if (found === undefined) return json({ detail: { code: "memory_not_found" } }, 404);
+      if (decision[2] === "approve" && found.conflict) {
+        return json(
+          {
+            detail: {
+              code: "memory_conflict",
+              message: "memory_conflict: note 'ads' is at r2, not r1",
+            },
+          },
+          409,
+        );
+      }
+      this.proposals = this.proposals.filter((p) => p.proposal_id !== id);
+      return json({
+        provenance: "provenance: test",
+        project_id: "p-1",
+        proposal: {
+          ...found,
+          proposal_status: decision[2] === "approve" ? "approved" : "rejected",
+        },
+        note: null,
+      });
+    }
+    const note = /^\/api\/projects\/p-1\/memory\/notes\/([^/]+)(\/[a-z]+)?$/.exec(path);
+    if (note !== null) {
+      const slug = note[1] ?? "";
+      const found = this.notes[slug] ?? view(slug);
+      if (request.method === "GET")
+        return json({ provenance: "provenance: test", project_id: "p-1", notes: [found] });
+      return json({
+        provenance: "provenance: test",
+        project_id: "p-1",
+        action: "update",
+        note: found,
+      });
+    }
+    return json({ detail: `not in this fake: ${path}` }, 404);
+  }
+}
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+function renderAt(fake: FakeReview, path: string) {
+  const router = createAppRouter({ initialPath: path });
+  render(<App router={router} client={fake.client()} />);
+  return router;
+}
+
+async function card(name: RegExp): Promise<HTMLElement> {
+  return screen.findByRole("article", { name });
+}
+
+beforeEach(() => {
+  setCsrfToken(null);
+  window.localStorage.clear();
+});
+
+afterEach(() => {
+  cleanup();
+});
+
+describe("Memory review queue", () => {
+  it("counts what needs review on the Memory tab and opens the Review filter", async () => {
+    const router = renderAt(new FakeReview(), "/projects/p-1/memory");
+    const sections = await screen.findByRole("navigation", { name: "Project sections" });
+    const tab = await within(sections).findByRole("link", { name: "Memory, 5 to review" });
+    expect(tab).toHaveTextContent("Memory5");
+    const filter = await screen.findByRole("link", { name: "Review (5)" });
+    fireEvent.click(filter);
+    await waitFor(() => {
+      expect(router.state.location.search).toEqual({ review: true });
+    });
+    expect(await screen.findByRole("heading", { name: "Held agent writes" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Not confirmed yet" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Facts to check" })).toBeInTheDocument();
+    await expectAccessible(document.body);
+  });
+
+  it("shows a held write with its diff, author and reason and approves it", async () => {
+    const fake = new FakeReview();
+    renderAt(fake, "/projects/p-1/memory?review=true");
+    const held = await card(/Change to Ads/);
+    expect(held).toHaveTextContent("by Claude Code");
+    expect(held).toHaveTextContent("the owner added iPadOS");
+    const diff = within(held).getByLabelText("Changes against the note now");
+    expect(diff).toHaveTextContent("+- Apple Ads for search on iOS and iPadOS.");
+    fireEvent.click(within(held).getByRole("button", { name: "Approve" }));
+    await waitFor(() => {
+      expect(fake.sent).toContainEqual({
+        method: "POST",
+        path: "/api/projects/p-1/memory/proposals/mem-1/approve",
+        body: {},
+      });
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole("article", { name: /Change to Ads/ })).not.toBeInTheDocument();
+    });
+  });
+
+  it("edits a held write before approving it", async () => {
+    const fake = new FakeReview();
+    renderAt(fake, "/projects/p-1/memory?review=true");
+    const held = await card(/Change to Ads/);
+    fireEvent.click(within(held).getByRole("button", { name: "Edit and approve" }));
+    const body = within(held).getByRole("textbox", { name: "Body" });
+    expect(body).toHaveValue("# Ads\n\n- Apple Ads for search on iOS and iPadOS.\n");
+    fireEvent.change(body, { target: { value: "# Ads\n\n- Apple Ads on iOS only.\n" } });
+    fireEvent.click(within(held).getByRole("button", { name: "Approve my version" }));
+    await waitFor(() => {
+      expect(fake.sent).toContainEqual({
+        method: "POST",
+        path: "/api/projects/p-1/memory/proposals/mem-1/approve",
+        body: {
+          note: {
+            title: "Ads",
+            summary: "Ad networks and how campaigns are named",
+            body: "# Ads\n\n- Apple Ads on iOS only.\n",
+          },
+        },
+      });
+    });
+  });
+
+  it("rejects a held write only with a reason", async () => {
+    const fake = new FakeReview();
+    renderAt(fake, "/projects/p-1/memory?review=true");
+    const held = await card(/Archive of Ads/);
+    // a held archive is approved or rejected as it is
+    expect(within(held).queryByRole("button", { name: "Edit and approve" })).toBeNull();
+    fireEvent.click(within(held).getByRole("button", { name: "Reject" }));
+    fireEvent.click(within(held).getByRole("button", { name: "Reject this write" }));
+    expect(await within(held).findByText("Say why you reject it.")).toBeInTheDocument();
+    expect(fake.sent).toEqual([]);
+    fireEvent.change(within(held).getByRole("textbox", { name: "Why reject it?" }), {
+      target: { value: "the ads note stays" },
+    });
+    fireEvent.click(within(held).getByRole("button", { name: "Reject this write" }));
+    await waitFor(() => {
+      expect(fake.sent).toContainEqual({
+        method: "POST",
+        path: "/api/projects/p-1/memory/proposals/mem-2/reject",
+        body: { reason: "the ads note stays" },
+      });
+    });
+  });
+
+  it("warns when the note moved and shows the refused approval", async () => {
+    const fake = new FakeReview();
+    renderAt(fake, "/projects/p-1/memory?review=true");
+    const held = await card(/Archive of Ads/);
+    expect(held).toHaveTextContent(
+      "The note changed since this was written (now r2). Approving it will be refused",
+    );
+    fireEvent.click(within(held).getByRole("button", { name: "Approve" }));
+    expect(await within(held).findByRole("alert")).toHaveTextContent("memory_conflict");
+  });
+
+  it("confirms an unconfirmed note and reverts a changed one to its confirmed revision", async () => {
+    const fake = new FakeReview();
+    renderAt(fake, "/projects/p-1/memory?review=true");
+    const aso = await card(/^ASO keywords/);
+    expect(aso).toHaveTextContent("Unconfirmed");
+    fireEvent.click(within(aso).getByRole("button", { name: "Confirm" }));
+    await waitFor(() => {
+      expect(fake.sent).toContainEqual({
+        method: "POST",
+        path: "/api/projects/p-1/memory/notes/aso-keywords/confirm",
+        body: { base_revision: 1 },
+      });
+    });
+    const naming = await card(/^Campaign naming/);
+    expect(within(naming).getByRole("link", { name: "Show changes" })).toHaveAttribute(
+      "href",
+      "/projects/p-1/memory?note=campaign-naming&history=true",
+    );
+    expect(within(naming).getByRole("link", { name: "Edit" })).toHaveAttribute(
+      "href",
+      "/projects/p-1/memory?note=campaign-naming&edit=true",
+    );
+    fireEvent.click(within(naming).getByRole("button", { name: "Revert to r3" }));
+    await waitFor(() => {
+      expect(fake.sent).toContainEqual({
+        method: "POST",
+        path: "/api/projects/p-1/memory/notes/campaign-naming/revert",
+        body: {
+          revision: 3,
+          base_revision: 5,
+          reason: "back to the confirmed version r3",
+        },
+      });
+    });
+  });
+
+  it("marks a stale note still true by saving it unchanged as verified today", async () => {
+    const fake = new FakeReview();
+    renderAt(fake, "/projects/p-1/memory?review=true");
+    const stale = await card(/^Competitors/);
+    expect(within(stale).getByRole("button", { name: "Archive" })).toBeInTheDocument();
+    fireEvent.click(within(stale).getByRole("button", { name: "Still true" }));
+    await waitFor(() => {
+      expect(fake.sent).toContainEqual({
+        method: "PUT",
+        path: "/api/projects/p-1/memory/notes/competitors",
+        body: {
+          kind: "topic",
+          title: "Competitors",
+          summary: "Summary of competitors",
+          body: "# competitors\n\nPlain text.\n",
+          base_revision: 4,
+          reason: "still true",
+          as_of: null,
+          supersedes: null,
+        },
+      });
+    });
+  });
+
+  it("confirms an unconfirmed note from the reader", async () => {
+    const fake = new FakeReview();
+    fake.notes["aso-keywords"] = view("aso-keywords", {
+      title: "ASO keywords",
+      revision: 1,
+      confirmed_revision: null,
+      confirmed: false,
+      stale: false,
+      flags: ["unconfirmed"],
+    });
+    renderAt(fake, "/projects/p-1/memory?note=aso-keywords");
+    const reader = await screen.findByRole("article", { name: "ASO keywords" });
+    const actions = within(reader).getByRole("group", { name: "Note actions" });
+    fireEvent.click(within(actions).getByRole("button", { name: "Confirm" }));
+    await waitFor(() => {
+      expect(fake.sent).toContainEqual({
+        method: "POST",
+        path: "/api/projects/p-1/memory/notes/aso-keywords/confirm",
+        body: { base_revision: 1 },
+      });
+    });
+  });
+
+  it("says when nothing waits for review", async () => {
+    const fake = new FakeReview();
+    fake.proposals = [];
+    fake.overview = {
+      ...fake.overview,
+      notes: fake.overview.notes.map((n) => ({ ...n, flags: [] })),
+      usage: { ...fake.overview.usage, pending_review: 0, to_review: 0 },
+    };
+    renderAt(fake, "/projects/p-1/memory?review=true");
+    expect(await screen.findByText("Nothing to review.")).toBeInTheDocument();
+    const sections = screen.getByRole("navigation", { name: "Project sections" });
+    expect(within(sections).getByRole("link", { name: "Memory" })).toBeInTheDocument();
+  });
+
+  it("puts one line on the project Overview when something waits", async () => {
+    renderAt(new FakeReview(), "/projects/p-1/overview");
+    const line = await screen.findByRole("link", { name: "Memory: 5 to review" });
+    expect(line).toHaveAttribute("href", "/projects/p-1/memory?review=true");
+  });
+});

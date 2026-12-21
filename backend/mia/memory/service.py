@@ -37,6 +37,10 @@ stores the note as the write would have left it as a proposal in the same transa
 refuses stores nothing, and the note itself never changes. ``request_delete`` (archived notes only) is
 always a proposal.
 
+Review (P19.04, ADR-0052): ``confirm``, ``approve`` and ``reject`` are the owner's, panel-only; no memory tool
+calls them. ``approve`` runs a held write again through the same pipeline against the note as it is now (a
+moved base is ``memory_conflict``) and confirms the note at the result.
+
 Runlog (P18.08): ``log`` appends one ``- YYYY-MM-DD <client>: text [[refs]]`` entry to the ``runlog`` note as
 a revision by its author. When the runlog would pass 20 entries or 6,000 B, its oldest entries move to the
 archived ``runlog-YYYY-MM`` page of their month as system revisions, in the same transaction. Whenever a write
@@ -217,6 +221,11 @@ def _check_sources(meta: WriteMeta, notes: Sequence[Note]) -> None:
 type _Op = Callable[[Connection], Note]
 
 
+def _owner_only(meta: WriteMeta, what: str) -> None:
+    if meta.author_kind != "owner":
+        raise MemoryStateError(f"memory_state: only the owner {what}, in the panel (ADR-0052)")
+
+
 def _content(values: dict[str, Any]) -> NoteContent:
     links = values["links"]
     return NoteContent(
@@ -347,12 +356,16 @@ class MemoryService:
         meta: WriteMeta,
         now: datetime,
         distinct_from: Collection[str],
+        *,
+        rated: bool = True,
     ) -> _Op:
         content = _dated(content, meta, None, now, verified=False)
         notes = self.store.list(project_id, include_archived=True)
         _check_sources(meta, notes)
         checked = check_note(notes, slug, content, creating=True)
-        guard = self._guard(project_id, slug, "create", meta, now, distinct_from=tuple(distinct_from))
+        guard = self._guard(
+            project_id, slug, "create", meta, now, distinct_from=tuple(distinct_from), rated=rated
+        )
         return lambda conn: self.store.create_in(conn, project_id, slug, checked, meta, now=now, guard=guard)
 
     def _update_op(
@@ -364,29 +377,47 @@ class MemoryService:
         meta: WriteMeta,
         now: datetime,
         verified: bool,
+        *,
+        rated: bool = True,
     ) -> _Op:
         notes = self.store.list(project_id, include_archived=True)
         _check_sources(meta, notes)
         existing = next((n for n in notes if n.slug == slug), None)
         content = _dated(content, meta, existing, now, verified=verified)
         checked = check_note(notes, slug, content, creating=False)
-        guard = self._guard(project_id, slug, "update", meta, now)
+        guard = self._guard(project_id, slug, "update", meta, now, rated=rated)
         return lambda conn: self.store.update_in(
             conn, project_id, slug, checked, base_revision=base_revision, meta=meta, now=now, guard=guard
         )
 
     def _status_op(
-        self, project_id: str, slug: str, action: str, base_revision: int, meta: WriteMeta, now: datetime
+        self,
+        project_id: str,
+        slug: str,
+        action: str,
+        base_revision: int,
+        meta: WriteMeta,
+        now: datetime,
+        *,
+        rated: bool = True,
     ) -> _Op:
-        guard = self._guard(project_id, slug, action, meta, now)
+        guard = self._guard(project_id, slug, action, meta, now, rated=rated)
         return lambda conn: self.store.set_status_in(
             conn, project_id, slug, action, base_revision=base_revision, meta=meta, now=now, guard=guard
         )
 
     def _revert_op(
-        self, project_id: str, slug: str, to_revision: int, base_revision: int, meta: WriteMeta, now: datetime
+        self,
+        project_id: str,
+        slug: str,
+        to_revision: int,
+        base_revision: int,
+        meta: WriteMeta,
+        now: datetime,
+        *,
+        rated: bool = True,
     ) -> _Op:
-        guard = self._guard(project_id, slug, "revert", meta, now)
+        guard = self._guard(project_id, slug, "revert", meta, now, rated=rated)
         return lambda conn: self.store.revert_in(
             conn,
             project_id,
@@ -508,6 +539,117 @@ class MemoryService:
             return self.store.delete_in(
                 conn, project_id, slug, base_revision=base_revision, decided_by=meta.actor, now=now
             )
+
+    # --- the owner's review (P19.04, ADR-0052): panel-only, no memory tool does these ---------------------
+
+    def confirm(self, project_id: str, slug: str, *, base_revision: int, meta: WriteMeta) -> Note:
+        """The owner confirms the note's current revision (``base_revision``, else ``memory_conflict``): from
+        now on an agent's change to it is held for review. Writes no revision: the text does not change."""
+        _owner_only(meta, "confirms a note")
+        with self.store.begin() as conn:
+            return self.store.confirm_in(conn, self.store.checked_in(conn, project_id, slug, base_revision))
+
+    def approve(
+        self,
+        project_id: str,
+        proposal_id: str,
+        meta: WriteMeta,
+        *,
+        now: datetime,
+        content: NoteContent | None = None,
+    ) -> tuple[Proposal, Note | None]:
+        """Apply a pending held write as a revision through the whole pipeline, then close it as approved.
+
+        Without ``content`` the revision is the agent's (its author, client, reason and sources, as held) and
+        the note is confirmed at it: the owner approved exactly that text. With ``content`` ("Edit and
+        approve", a held create or update only) the owner's text is written as the owner's revision, born
+        confirmed. The proposal's ``base_revision`` is the write's base: when the note moved since, the
+        approval is refused with ``memory_conflict`` (a held create of a slug that now exists with
+        ``memory_exists``) and the proposal stays pending. A refusal of any check changes nothing. An
+        approved ``delete`` removes the archived note as the owner's delete does; the note returned is then
+        ``None``."""
+        _owner_only(meta, "approves a held write")
+        now = now.astimezone(UTC)
+        with self.store.begin() as conn:
+            proposal = self._pending_in(conn, project_id, proposal_id)
+        agent = WriteMeta(
+            author_kind=proposal.author_kind,
+            actor=proposal.actor,
+            client_name=proposal.client_name,
+            reason=proposal.reason,
+            sources=proposal.sources,
+        )
+        slug, base, action = proposal.slug, proposal.base_revision, proposal.action
+        op: _Op | None
+        if content is not None:
+            if action not in ("create", "update"):
+                raise MemoryStateError(
+                    f"memory_state: a held {action} is approved or rejected as it is; only a held create or"
+                    " update can be edited before it is approved"
+                )
+            content = replace(content, kind=proposal.kind)
+            op = (
+                self._create_op(project_id, slug, content, meta, now, ())
+                if action == "create"
+                else self._update_op(project_id, slug, content, base or 0, meta, now, False)
+            )
+        elif action == "create":
+            op = self._create_op(project_id, slug, proposal.content, agent, now, (), rated=False)
+        elif action == "update":
+            op = self._update_op(
+                project_id, slug, proposal.content, base or 0, agent, now, False, rated=False
+            )
+        elif action in ("archive", "restore"):
+            op = self._status_op(project_id, slug, action, base or 0, agent, now, rated=False)
+        elif action == "revert":
+            op = self._revert_op(
+                project_id, slug, proposal.reverted_from or 0, base or 0, agent, now, rated=False
+            )
+        else:  # delete
+            op = None
+        with self.store.begin() as conn:
+            proposal = self._pending_in(conn, project_id, proposal_id)  # not decided in between
+            note: Note | None
+            if op is None:
+                self.store.delete_in(
+                    conn, project_id, slug, base_revision=base or 0, decided_by=meta.actor, now=now
+                )
+                note = None
+            else:
+                note = op(conn)
+                if note.confirmed_revision != note.current_revision:
+                    note = self.store.confirm_in(conn, note)
+            decided = self.store.decide_in(
+                conn,
+                proposal,
+                "approved",
+                decided_by=meta.actor,
+                now=now,
+                note="edited and approved" if content is not None else "approved",
+            )
+            return decided, note
+
+    def reject(
+        self, project_id: str, proposal_id: str, meta: WriteMeta, *, now: datetime, reason: str
+    ) -> Proposal:
+        """Close a pending held write as rejected with the owner's reason; the note does not change."""
+        _owner_only(meta, "rejects a held write")
+        if not reason.strip():
+            raise MemoryStoreError("memory_reason: a rejection needs a reason")
+        now = now.astimezone(UTC)
+        with self.store.begin() as conn:
+            proposal = self._pending_in(conn, project_id, proposal_id)
+            return self.store.decide_in(
+                conn, proposal, "rejected", decided_by=meta.actor, now=now, note=reason.strip()
+            )
+
+    def _pending_in(self, conn: Connection, project_id: str, proposal_id: str) -> Proposal:
+        proposal = self.store.proposal_in(conn, project_id, proposal_id)
+        if proposal.proposal_status != "pending":
+            raise MemoryStateError(
+                f"memory_state: held write {proposal_id!r} is already {proposal.proposal_status}"
+            )
+        return proposal
 
     # --- routed writes: the agent paths (P18.13, ADR-0052) -------------------------------------------------
 
@@ -1204,7 +1346,10 @@ class MemoryService:
         now: datetime,
         *,
         distinct_from: tuple[str, ...] = (),
+        rated: bool = True,
     ) -> Guard:
+        """``rated=False`` skips the agent write rate: the owner's approval of a held write, which was counted
+        when it was held (P19.04)."""
         matchers = () if action == "archive" else self._matchers()  # vault records opened outside the write
         allowed = self._allowed(project_id)
 
@@ -1216,7 +1361,7 @@ class MemoryService:
             if action != "archive":
                 check_note(notes, slug, content, creating=action == "create")
             budget.check_write(notes, slug, content, status=values["status"], action=action)
-            if meta.author_kind == "agent":
+            if meta.author_kind == "agent" and rated:
                 budget.check_rate(_agent_writes(conn, project_id, meta.actor, now))
             if action == "create":
                 check_duplicate(notes, slug, content, distinct_from=distinct_from, reason=meta.reason)

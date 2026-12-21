@@ -83,6 +83,7 @@ class FakePanel {
           bytes_used: 0,
           bytes_limit: 80_000,
           pending_review: 0,
+          to_review: 0,
         },
       });
     }

@@ -551,6 +551,8 @@ async function walkDemo(page: Page): Promise<void> {
   await shoot(page, "demo-project-memory-history", "dialog", {
     ready: page.getByRole("list", { name: "Revisions" }),
   });
+  // P19.04: the review queue (the demo's agent-written notes wait for a confirm)
+  await visit(page, "/projects/prj-puzzle-pals/memory?review=true", "demo-project-memory-review");
   await visit(page, "/connections", "demo-connections");
   // P20.05: the explorer's three tabs on the demo-loaded instance. Unlike the other captures, these
   // also assert the spec's acceptance on real demo data (data-explorer.spec.ts proves it on a fixture):

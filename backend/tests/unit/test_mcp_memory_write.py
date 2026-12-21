@@ -9,10 +9,10 @@ On the demo site (Puzzle Pals holds ``overview``, ``ads``, ``campaign-naming`` a
 - a ``memory`` token writes, edits (a stale base is a conflict, an ``old_text`` found twice asks to make it
   unique), logs, archives, restores and reverts, each as a new revision through the ``MemoryService``
   pipeline; a refused write changes nothing; an agent write needs a source that is not another note;
-- under ``REVIEW_POLICY = "confirmed_only"`` (the P18.01 recommendation) editing, archiving or reverting a
-  confirmed note or the ``decisions`` hub leaves it unchanged and stores a proposal (``pending_review`` with
-  the panel link); ``memory_delete`` always does; under ``every_write`` (or the per-project setting) every
-  write does; under ``none`` only ``memory_delete`` does;
+- under ``REVIEW_POLICY = "confirmed_only"`` (the owner's P18.01 answer, M40 option 1, set by P19.04)
+  editing, archiving or reverting a confirmed note or the ``decisions`` hub leaves it unchanged and stores a
+  proposal (``pending_review`` with the panel link); ``memory_delete`` always does; under ``every_write`` (or
+  the per-project setting) every write does; under ``none`` only ``memory_delete`` does;
 - every call is audited in ``mcp_calls`` with the tool and the token ID.
 """
 
@@ -487,7 +487,7 @@ def test_the_policy_routes_each_option() -> None:
         return type("N", (), {"kind": kind, "confirmed_revision": confirmed})()
 
     held = policy.held
-    assert policy.REVIEW_POLICY == "confirmed_only"  # P18.01 recommendation until P19.04
+    assert policy.REVIEW_POLICY == "confirmed_only"  # the owner's answer to P18.01 (M40 option 1, P19.04)
     assert set(policy.POLICIES) == {"confirmed_only", "every_write", "none"}
     topic, confirmed = note("topic", None), note("topic", 3)
     for action in ("create", "update", "archive", "restore", "revert", "log"):

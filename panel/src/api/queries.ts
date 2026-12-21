@@ -25,6 +25,7 @@ import {
   type MemoryHistory,
   type MemoryNotes,
   type MemoryOverview,
+  type MemoryProposals,
   type MemorySearch,
   type OAuthSection,
   type QueryRows,
@@ -228,6 +229,22 @@ export function useMemoryHistory(projectId: string, slug: string, enabled: boole
         { params: { path: { project_id: projectId, slug } } },
       );
       if (data === undefined) throw new Error(errorMessage(error, "The history is not available."));
+      return data;
+    },
+  });
+}
+
+/** The agent writes held for the owner's review (P19.04), oldest first, each with its diff. */
+export function useMemoryProposals(projectId: string) {
+  const client = useApi();
+  return useQuery({
+    queryKey: [...memoryQueryKey(projectId), "proposals"] as const,
+    queryFn: async (): Promise<MemoryProposals> => {
+      const { data, error } = await client.GET("/api/projects/{project_id}/memory/proposals", {
+        params: { path: { project_id: projectId } },
+      });
+      if (data === undefined)
+        throw new Error(errorMessage(error, "The held agent writes are not available."));
       return data;
     },
   });

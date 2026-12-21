@@ -116,6 +116,8 @@ export type MemoryRevisionView = components["schemas"]["MemoryRevisionView"];
 export type MemorySettingsView = components["schemas"]["MemorySettingsView"];
 export type MemoryImportReport = components["schemas"]["MemoryImportReport"];
 export type MemoryImportRow = components["schemas"]["MemoryImportRow"];
+export type MemoryProposalView = components["schemas"]["MemoryProposalView"];
+export type MemoryProposals = components["schemas"]["MemoryProposals"];
 
 let currentCsrfToken: string | null = null;
 

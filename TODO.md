@@ -32,7 +32,7 @@ Longer per-phase history: [status notes](docs/todo/status-notes.md).
 | P16 | IN_PROGRESS | MCP parity infrastructure and agent-first setup | P16.26, P16.27 (from phase review; P16.01–P16.03 decided; P16.10 printed link; P16.14 `mia setup-token`; P16.15 admin setup page) ([notes](docs/todo/status-notes.md#p16)) |
 | P17 | IN_PROGRESS | MCP tools for every panel screen | P17.44 (P17.33 strict `mcp:parity` done) ([notes](docs/todo/status-notes.md#p17)) |
 | P18 | IN_PROGRESS | Project memory: store, budgets and agent access | P18.19, P18.20, P18.21, P18.22 (phase review follow-ups; P18.07 figure check built, ADR-0053) ([notes](docs/todo/status-notes.md#p18)) |
-| P19 | IN_PROGRESS | Project memory: panel, curation and portability | P19.04 (P18.01 done); P19.08 after P19.04 ([notes](docs/todo/status-notes.md#p19)) |
+| P19 | IN_PROGRESS | Project memory: panel, curation and portability | P19.08 (P19.04 done) ([notes](docs/todo/status-notes.md#p19)) |
 | P20 | IN_PROGRESS | Public-readiness UX blockers | P20.08, P20.09, P20.10, P20.11 (phase-review leftovers, minor) |
 | P21 | NOT_STARTED | Agent-first setup | P21.01 (after P20 and P16, soft) |
 | P22 | NOT_STARTED | Demo story | P22.01 (after P21, soft) |
@@ -311,7 +311,7 @@ infra/scripts/gate memory:budget
 
 ### Tasks
 - 13 closed tasks moved to [docs/todo/archive.md](docs/todo/archive.md#p0-p10-p16-p17-p18-p19-closed-tasks-moved-2026-12-21) on 2026-12-21 for the TODO budget.
-- [ ] ⛓P19.01,P18.01 **P19.04 — Review queue: confirm, held writes, stale facts.** Spec: [P19](docs/product/project-memory-tasks.md#p1904).
+- [x] ⛓P19.01,P18.01 **P19.04 — Review queue: confirm, held writes, stale facts.** Spec: [P19](docs/product/project-memory-tasks.md#p1904).
 - [ ] ⛓P19.04,P18.14,P18.15 **P19.08 — End-to-end: an agent learns in one conversation and knows in the next.** Spec: [P19](docs/product/project-memory-tasks.md#p1908). Kritik yol.
 
 ### Kabul kriterleri

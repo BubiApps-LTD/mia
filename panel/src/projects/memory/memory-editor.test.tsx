@@ -41,6 +41,8 @@ function row(slug: string, kind: string): MemoryIndexNote {
     body_bytes: 100,
     author_kind: "owner",
     client_name: null,
+    revision: 1,
+    confirmed_revision: 1,
   };
 }
 
@@ -89,7 +91,14 @@ class FakeMemory {
       row("runlog", "runlog"),
     ],
     archived: [],
-    usage: { notes: 5, note_limit: 30, bytes_used: 500, bytes_limit: 80_000, pending_review: 0 },
+    usage: {
+      notes: 5,
+      note_limit: 30,
+      bytes_used: 500,
+      bytes_limit: 80_000,
+      pending_review: 0,
+      to_review: 0,
+    },
   };
   notes: Record<string, MemoryNoteView> = {
     "campaign-naming": view("campaign-naming"),
