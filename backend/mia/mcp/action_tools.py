@@ -148,6 +148,8 @@ REVIEW_HINTS: Final = ToolAnnotations(
 """A new single-use link per first call (not idempotent); the tool itself changes nothing on the ad account
 (not destructive): only the human's approval on the page does."""
 REVIEW_UNTRUSTED: Final = ("reason",)
+APPLIED_STATUSES: Final = frozenset({"applied", "reconciled_applied"})
+"""The action statuses after which the account holds the approved change (as the review page's ``APPLIED``)."""
 REVIEW_OUTCOMES: Final = ("pending", "approved_and_applied", "rejected", "failed", "expired")
 ReviewOutcome = Literal["pending", "approved_and_applied", "rejected", "failed", "expired"]
 _APPROVAL_ID: Final = re.compile(r"apr_[0-9A-Za-z]+")
@@ -909,11 +911,16 @@ class ActionToolService:
         at: datetime,
         *,
         outcome: str | None = None,
+        status: str | None = None,
     ) -> ReviewLinkResult:
         if outcome is None:
             outcome = "expired" if found is None else found.outcome
             if outcome not in REVIEW_OUTCOMES:  # a link outcome of another purpose never reaches an agent
                 outcome = "failed"
+            if found is not None and found.used and status in APPLIED_STATUSES:
+                # P17 review r1: a lost response left the action unknown when the page answered; once a live
+                # read reconciled it as applied, the account changed, so the link no longer reports failed
+                outcome = "approved_and_applied"
         reason = None
         if outcome == "failed" and found is not None and found.reason:
             reason = escape(_APPROVAL_ID.sub("apr_…", found.reason))
@@ -958,7 +965,7 @@ class ActionToolService:
                 or found.link.project_id != project
             ):
                 raise ReadError("that link was not made for this action and token")
-            return self._review_result(project, action.action_id, found, at)
+            return self._review_result(project, action.action_id, found, at, status=action.status)
         earlier = earlier_link(
             context,
             engine,
@@ -971,7 +978,7 @@ class ActionToolService:
             now=at,
         )
         if earlier is not None:  # P16.10: the printed link's outcome, never the link again
-            return self._review_result(project, action.action_id, earlier, at)
+            return self._review_result(project, action.action_id, earlier, at, status=action.status)
         if action.status != PENDING:
             raise ReadError(
                 f"the action is {action.status}; only an action waiting for approval can be reviewed"

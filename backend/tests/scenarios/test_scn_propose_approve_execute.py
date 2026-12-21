@@ -33,6 +33,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import anyio
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, select, update
@@ -844,3 +845,31 @@ def test_review_link_approves_once_after_reauthentication(review_site: ReviewSit
     assert not [a for a in approval_ids if a in dumped]
     assert "apr_" not in dumped
     assert "approval_id" not in dumped
+
+
+def test_review_link_reports_applied_once_a_lost_response_is_reconciled(review_site: ReviewSite) -> None:
+    """P17 review r1: the platform applies the approved write but its response is lost, so the action is
+    ``unknown`` when the page answers. Once a live read reconciles it as applied, the agent's retry reports
+    ``approved_and_applied``, not the ``failed`` the link recorded while the outcome was still unknown."""
+    site = review_site
+    agent = McpAgent(site.client, site.token)
+    browser = HumanBrowser(site.client, {}, password=REVIEW_PASSWORD)
+    pause = {"source": "meta_ads", "entity": "campaign/c1", "action_type": "set_status",
+             "params": {"status": "paused"}}  # fmt: skip
+    [action_id] = _propose(agent, pause)
+    first, key, url = _ask(agent, action_id)
+    browser.page(url)
+    site.platform.fault = "timeout"  # applied on the platform, the response never arrives
+    done = browser.submit(url, {"decision": "approve", "password": REVIEW_PASSWORD})
+    assert done.status_code == 200, done.text
+    assert done.json()["status"] == "unknown"
+    assert site.platform.entities["campaign/c1"]["status"] == "PAUSED"
+    assert _outcome(agent, action_id, first, key)["outcome"] != "approved_and_applied"
+
+    approvals: ApprovalService = site.client.app.state.approvals  # type: ignore[attr-defined]
+    [settled] = anyio.run(approvals.reconcile)
+    assert (settled.action_id, settled.status) == (action_id, "reconciled_applied")
+    told = _outcome(agent, action_id, first, key)
+    assert told["outcome"] == "approved_and_applied", told
+    assert told["reason"] is None
+    assert len(site.platform.sent) == 1
