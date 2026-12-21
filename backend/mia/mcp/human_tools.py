@@ -35,7 +35,7 @@ from mcp.types import ElicitRequest, ElicitRequestURLParams, InputRequiredResult
 from pydantic import BaseModel, Field
 from sqlalchemy import Engine
 
-from mia.mcp.elicit import declares_url
+from mia.mcp.elicit import declares_url, loopback_hint
 from mia.mcp.read_tools import UntrustedFields
 from mia.mcp.reader import PORTFOLIO, Caller, ReadError
 from mia.mcp.tokens import DEFAULT_PORT
@@ -43,13 +43,29 @@ from mia.mcp.untrusted import escape
 from mia.state.projects import ProjectStore
 from mia.state.settings import public_url
 
-__all__ = ["HUMAN_TOOLS", "LOOPBACK_ORIGIN", "STEP_PAGES", "HumanStepService", "register_human_tools"]
+__all__ = [
+    "HUMAN_TOOLS",
+    "LOOPBACK_ORIGIN",
+    "STEP_PAGES",
+    "HumanStepService",
+    "loopback_hint",
+    "page_origin",
+    "register_human_tools",
+]
 
 HUMAN_STEP_LINK: Final = "human_step_link"
 HUMAN_TOOLS: Final = (HUMAN_STEP_LINK,)
 READ_SCOPE: Final = "read"
 LOOPBACK_ORIGIN: Final = f"http://127.0.0.1:{DEFAULT_PORT}"
 """The panel's own address when no public URL is set (S-09: plain http only on loopback)."""
+
+
+def page_origin(engine: Engine) -> str:
+    """The origin every human-page link starts with: the public URL in Settings, else the loopback address
+    (ADR-0043: "public URL over HTTPS, or loopback"). Never a trailing slash (P20.02)."""
+    return (public_url(engine) or LOOPBACK_ORIGIN).rstrip("/")
+
+
 PANEL_PAGE_REQUEST: Final = "panel_page"
 """The request key of the URL elicitation, and what the audit row records (never the URL)."""
 _STATE: Final = "panel:"
@@ -167,8 +183,9 @@ class HumanStepService:
         parts = self._check(caller, engine, step, project, connection)
         template, page = STEP_PAGES[step]
         path = template.format(**{k: quote(v, safe="") for k, v in parts.items()})
-        base = public_url(engine)
-        url = f"{(base or LOOPBACK_ORIGIN).rstrip('/')}{path}"
+        origin = page_origin(engine)
+        base = origin != LOOPBACK_ORIGIN
+        url = f"{origin}{path}"
         at = self._clock().astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         result = HumanStepResult(
             provenance=(

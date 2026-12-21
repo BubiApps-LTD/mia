@@ -200,3 +200,118 @@ def test_connection_create_hands_the_key_to_the_page(mia: dict[str, Any]) -> Non
     for text in outputs:
         assert RC_KEY not in text
         assert PAT not in text
+
+
+# --- P20.02: credential and confirm links on a loopback install ------------------------------------------
+
+LOOPBACK = "http://127.0.0.1:8790"
+CONNECT_LINK = re.compile(r"http://127\.0\.0\.1:8790/connect/[A-Za-z0-9_-]+")
+NON_ASCII_NAME = "Café Ödeme RC"
+
+
+@pytest.fixture
+def loopback() -> Iterator[dict[str, Any]]:
+    """The default install: the panel on ``127.0.0.1:8790`` and no public URL in Settings."""
+    app = create_app()
+    app.state.source_connectors = {"revenuecat": RevenueCatConnector(transport=FakeRevenueCatApi())}
+    recorder = Recorder(app)
+    with TestClient(recorder, base_url=LOOPBACK) as client:
+        engine = app.state.state_engine
+        setup = client.post("/api/auth/setup", json={"password": PASSWORD}, headers={CLIENT_HEADER: "setup"})
+        assert setup.status_code == 201
+        client.cookies.clear()
+        store = ProjectStore(engine)
+        store.create_project("Alpha", project_id="prj-a")
+        tokens = TokenStore(engine)
+        yield {
+            "app": app,
+            "client": client,
+            "engine": engine,
+            "store": store,
+            "recorder": recorder,
+            "project_agent": tokens.create("a", scopes=["configure", "secrets"], projects=["prj-a"]).token,
+            "configure_only": tokens.create("c", scopes=["configure"], projects=["prj-a"]).token,
+        }
+
+
+def _url_request(result: dict[str, Any]) -> dict[str, Any]:
+    assert result["resultType"] == "input_required", result
+    [request] = result["inputRequests"].values()
+    params: dict[str, Any] = request["params"]
+    assert params["mode"] == "url"
+    return params
+
+
+def test_credential_link_works_on_a_loopback_install(loopback: dict[str, Any]) -> None:
+    client: TestClient = loopback["client"]
+    store: ProjectStore = loopback["store"]
+    vault = Vault(loopback["app"].state.master_key.key, SqliteRecordStore(loopback["engine"]))
+    outputs: list[str] = []
+
+    # a connection without a key (a token without secrets), then the key link from a secrets token
+    plain = McpAgent(client, loopback["configure_only"]).call(
+        TOOL, {"project": "prj-a", "source": "revenuecat", "display_name": "RC later"}
+    )
+    connection = plain["structuredContent"]["connection_id"]
+    browser = HumanBrowser(client, {"credential": PageScript({"secret_key": RC_KEY})}, password=PASSWORD)
+    agent = McpAgent(client, loopback["project_agent"], browser=browser)
+    result = agent.call(
+        "connection_credential_link", {"project": "prj-a", "connection": connection, "purpose": "read"}
+    )
+    outputs += [json.dumps(r) for r in agent.rounds]
+    asked = _url_request(agent.rounds[0])
+    assert CONNECT_LINK.fullmatch(asked["url"]), asked["url"]
+    assert "on the MIA host" in asked["message"]
+    assert "ssh -L 8790:127.0.0.1:8790" in asked["message"]
+    assert result.get("isError") is not True, result
+    assert result["structuredContent"]["outcome"] == "saved_and_tested", result
+    assert load_credential(vault, connection) == {"secret_key": RC_KEY}
+    assert browser.submitted == [(f"/api/connect/{asked['url'].rsplit('/', 1)[1]}", 200)]
+
+    # a browser without a panel session sees the sign-in, and the loopback sign-in cookie is not Secure
+    stranger = TestClient(client.app, base_url=LOOPBACK, headers={"Origin": LOOPBACK})
+    stranger.portal = client.portal
+    assert stranger.get(f"/api/connect/{asked['url'].rsplit('/', 1)[1]}").status_code == 401
+    login = stranger.post("/api/auth/login", json={"password": PASSWORD})
+    assert login.status_code == 200, login.text
+    cookie = login.headers["set-cookie"]
+    assert "httponly" in cookie.lower()
+    assert "secure" not in cookie.lower()
+
+    # connection_create in URL mode asks for the key in the same call; the name never enters the URL
+    browser = HumanBrowser(client, {"credential": PageScript({"secret_key": RC_KEY})}, password=PASSWORD)
+    agent = McpAgent(client, loopback["project_agent"], browser=browser)
+    made = agent.call(TOOL, {"project": "prj-a", "source": "revenuecat", "display_name": NON_ASCII_NAME})
+    outputs += [json.dumps(r) for r in agent.rounds]
+    asked = _url_request(agent.rounds[0])
+    assert CONNECT_LINK.fullmatch(asked["url"]), asked["url"]
+    assert asked["url"].isascii()
+    assert "Caf" not in asked["url"]
+    assert len(asked["url"].encode()) < 8 * 1024
+    assert "on the MIA host" in asked["message"]
+    done = made["structuredContent"]
+    assert done["outcome"] == "saved_and_tested", done
+    [saved] = [c for c in store.snapshot().connections if c.connection_id == done["connection_id"]]
+    assert (saved.display_name, saved.status) == (NON_ASCII_NAME, "active")
+
+    # without URL mode the result names the panel page and no longer blames a missing public URL
+    no_url = McpAgent(client, loopback["project_agent"], url_mode=False).call(
+        TOOL, {"project": "prj-a", "source": "revenuecat", "display_name": "RC no url"}
+    )
+    step = no_url["structuredContent"]["next_step"]
+    assert "/connections/" in step
+    assert "public URL" not in step
+
+    assert loopback["recorder"].api_calls(AGENT) == []
+    for text in outputs:
+        assert RC_KEY not in text
+
+
+def test_a_public_url_still_wins_and_drops_the_loopback_hint(mia: dict[str, Any]) -> None:
+    agent = McpAgent(mia["client"], mia["project_agent"], browser=_browser(mia, {"secret_key": RC_KEY}))
+    agent.call(TOOL, {"project": "prj-a", "source": "revenuecat", "display_name": "RC public"})
+    asked = _url_request(agent.rounds[0])
+    assert asked["url"].startswith(f"{ORIGIN}/connect/")
+    assert "//connect" not in asked["url"]
+    assert "on the MIA host" not in asked["message"]
+    assert "ssh -L" not in asked["message"]

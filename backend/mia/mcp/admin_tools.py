@@ -157,13 +157,13 @@ from mia.manage.tokens import (
 )
 from mia.mcp.budget import BYTES_PER_TOKEN, DEFAULT_BUDGET
 from mia.mcp.elicit import ConfirmStatus, need_human_confirm
-from mia.mcp.human_tools import LOOPBACK_ORIGIN, STEP_PAGES
+from mia.mcp.human_tools import STEP_PAGES, page_origin
 from mia.mcp.read_tools import READ_ONLY, UntrustedFields
 from mia.mcp.reader import Caller, ReadError
 from mia.mcp.tokens import TokenError, TokenStore
 from mia.mcp.untrusted import escape
 from mia.oauth.registry import MAX_REDIRECT_URIS, NAME_MAX, RegistrationError
-from mia.state.settings import MAX_BACKUP_KEEP, SettingError, oauth_dcr_enabled, public_url
+from mia.state.settings import MAX_BACKUP_KEEP, SettingError, oauth_dcr_enabled
 from mia.vault import Vault
 from mia.vault.master import LoadedMasterKey
 
@@ -397,7 +397,7 @@ class SettingsToolService:
             changes = apply_safe(engine, changes, backups_keep=backups_keep, deep_mode_months=months)
         except SettingError as exc:
             raise ReadError(escape(str(exc))) from None
-        origin = (public_url(engine) or LOOPBACK_ORIGIN).rstrip("/")
+        origin = page_origin(engine)
         steps = []
         for change in changes:
             if change.outcome != "human":
@@ -965,7 +965,7 @@ class OAuthToolService:
     @staticmethod
     def _human_step(engine: Engine, reason: str) -> OAuthHumanStep:
         page = STEP_PAGES[OAUTH_STEP][0]
-        origin = (public_url(engine) or LOOPBACK_ORIGIN).rstrip("/")
+        origin = page_origin(engine)
         return OAuthHumanStep(reason=reason, step=OAUTH_STEP, url=f"{origin}{page}", panel_page=page)
 
     def section(self, caller: Caller) -> OAuthClientsListResult:
@@ -1378,7 +1378,7 @@ class OpsToolService:
             engine=engine,
             vault=vault,
             principal=caller.token_id,
-            base_url=public_url(engine),
+            base_url=page_origin(engine),
         )
         if isinstance(asked_human, InputRequiredResult):
             return asked_human
@@ -1418,7 +1418,7 @@ class OpsToolService:
             engine=engine,
             vault=vault,
             principal=caller.token_id,
-            base_url=public_url(engine),
+            base_url=page_origin(engine),
         )
         if isinstance(asked_human, InputRequiredResult):
             return asked_human

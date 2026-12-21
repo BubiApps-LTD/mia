@@ -1,6 +1,6 @@
 # ADR-0043: An agent collects a source credential only by sending the user to a single-use MIA page; the secret never passes through the LLM
 
-> Last updated: 2026-12-09 — P16 plan (review r1) · Status: Proposed · Touches U-08 and S-01 ([invariants](../invariants.md), [secrets](../../security/secrets.md)); builds on the MCP auth of [ADR-0018](0018-mcp-auth-bearer-then-oauth.md) and the read/write split of [ADR-0013](0013-separate-read-write-credentials.md)
+> Last updated: 2026-12-21 — P20.02 (as built: loopback links); 2026-12-09 — P16 plan (review r1) · Status: Proposed · Touches U-08 and S-01 ([invariants](../invariants.md), [secrets](../../security/secrets.md)); builds on the MCP auth of [ADR-0018](0018-mcp-auth-bearer-then-oauth.md) and the read/write split of [ADR-0013](0013-separate-read-write-credentials.md)
 
 ## Context
 The owner wants an agent to be able to set MIA up end to end through MCP (the P16–P17 MCP/panel parity work, [task specs](../../product/mcp-panel-parity-tasks.md)). Today a source credential can only be entered in the panel: `PUT /api/connections/{id}/credential` (`backend/mia/panel_api/connections.py:805-830`) validates the values, seals them in the vault and sets the connection to `untested`; only field names are kept (`record_credential_fields`, U-08). OAuth sources start with `POST /api/connections/{id}/oauth/start` (`backend/mia/panel_api/user_oauth.py:163-188`), whose pending PKCE sign-in lives in process memory (:181-186) and whose redirect must be the panel's own `/oauth/callback`. MCP has no tool for either, and the MCP server uses no elicitation at all.
@@ -59,6 +59,9 @@ Constraints found in the spec, the clients and the SDK (research 2026-12-09, Sou
 
 ## Enforcement
 Planned: `secrets:test` gains (1) a scenario where an agent calls `connection_credential_link`, a browser session submits the form, and neither the MCP result, the `mcp_calls` row, the logs nor `requestState` contains the secret; (2) a link opened without a session shows the login and never the form; (3) a reused, expired, or other-project link is refused; (4) a tool argument carrying a declared secret value is refused and not audited. `mcp:conformance`: the tool returns `InputRequiredResult` only when the call declares `elicitation.url`, otherwise a plain result with the link; no tool input schema has a secret field. `panel:security`: CSRF and session checks on `/connect/*`. `writes:guard` unchanged (a `write` purpose link only exists when writes are enabled, D-13 AST check stays).
+
+## As built (P20.02)
+On an install without a public URL the credential, sign-in and confirm links use the loopback origin `http://127.0.0.1:8790` (`page_origin`), as the Page bullet allows; the message tells the human to open it on the MIA host or through `ssh -L`. The earlier "no public HTTPS URL yet" refusal is gone.
 
 ## Owner decision needed (KR)
 Question: "When your agent's app cannot open MIA's secure page by itself (no URL elicitation support), may MIA give the agent a single-use link to show you as plain text, so you open it in your browser, sign in to MIA and type the key there?"

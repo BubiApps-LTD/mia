@@ -175,7 +175,7 @@ from mia.mcp.elicit import (
     need_confirm,
     need_url,
 )
-from mia.mcp.human_tools import LOOPBACK_ORIGIN, STEP_PAGES
+from mia.mcp.human_tools import STEP_PAGES, loopback_hint, page_origin
 from mia.mcp.read_tools import Project, UntrustedFields
 from mia.mcp.reader import PORTFOLIO, Caller, ReadError
 from mia.mcp.sync_tool import SYNC_HINTS, SYNC_SCOPE
@@ -186,7 +186,6 @@ from mia.state.human_links import WRITE_KEY_MARK, HumanLinkStore
 from mia.state.part_names import PartNameStore
 from mia.state.projects import Connection, ProjectModelError, ProjectSnapshot, ProjectStore
 from mia.state.schema import connections as connections_table
-from mia.state.settings import public_url
 from mia.vault import Vault
 
 __all__ = [
@@ -906,7 +905,6 @@ class ConnectionToolService:
             removed: tuple[bool, bool] = (False, False),
             page: str | None = None,
         ) -> ConnectionDisconnectResult:
-            base = public_url(engine)
             return ConnectionDisconnectResult(
                 provenance=(
                     f"provenance: MIA's own connection record and vault, read by MIA at {at}"
@@ -923,7 +921,7 @@ class ConnectionToolService:
                 write_credential_removed=removed[1],
                 affected_projects=affected,
                 other_projects=len(served) - len(visible),
-                url=None if page is None else f"{(base or LOOPBACK_ORIGIN).rstrip('/')}{page}",
+                url=None if page is None else f"{page_origin(engine)}{page}",
                 panel_page=page,
             )
 
@@ -1214,13 +1212,9 @@ class ConnectionToolService:
         asked = asked_link(context)
         if asked is not None:
             return self._outcome(engine, links, asked, found, snapshot, project, principal, at, write=write)
-        base = public_url(engine)
-        if base is None:
-            raise ReadError(
-                "MIA has no public HTTPS URL yet, so it cannot build the page link; ask the human to set it "
-                f"in Settings, or to enter the key in the MIA panel at /connections/{found.connection_id}"
-            )
-        return self._ask_key(context, engine, base, found, snapshot, project, principal, at, write=write)
+        return self._ask_key(
+            context, engine, page_origin(engine), found, snapshot, project, principal, at, write=write
+        )
 
     # --- connection_create (P17.04) ------------------------------------------------------------------------
 
@@ -1266,9 +1260,10 @@ class ConnectionToolService:
             raise ReadError(escape(str(exc))) from None
         snapshot = store.snapshot()
         found = next(c for c in snapshot.connections if c.connection_id == connection_id)
-        base = public_url(engine)
-        if caller.has(SECRETS_SCOPE) and declares_url(context) and base is not None:
-            return self._ask_key(context, engine, base, found, snapshot, project, principal, at)
+        if caller.has(SECRETS_SCOPE) and declares_url(context):
+            return self._ask_key(
+                context, engine, page_origin(engine), found, snapshot, project, principal, at
+            )
         if not caller.has(SECRETS_SCOPE):
             step = (
                 f"call {CREDENTIAL_LINK} with this connection (it needs the secrets scope) so the human "
@@ -1278,8 +1273,7 @@ class ConnectionToolService:
             )
         else:
             step = (
-                "this client cannot open MIA's page (no URL elicitation) or MIA has no public URL yet: ask "
-                "the "
+                "this client cannot open MIA's page (no URL elicitation): ask the "
                 f"human to enter the key in the MIA panel at /connections/{connection_id}; never ask for the "
                 "key in chat"
             )
@@ -1399,10 +1393,10 @@ class ConnectionToolService:
             else f"Open MIA's page to enter the {name} key for the connection {found.display_name!r}. You "
             "sign in to MIA there; the key goes from your browser to MIA and never through this chat. The "
             "link works once, for 15 minutes."
-        )
+        ) + loopback_hint(base)
         return need_url(
             context,
-            f"{base.rstrip('/')}{CONNECT_PATH}{link.link_id}",
+            f"{base}{CONNECT_PATH}{link.link_id}",
             message,
             link_id=link.link_id,
             purpose=purpose,

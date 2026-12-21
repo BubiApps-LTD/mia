@@ -69,12 +69,11 @@ from mia.manage.guardrails import (
     write_settings,
 )
 from mia.mcp.budget import BYTES_PER_TOKEN, CELL_CHARS, DEFAULT_BUDGET
-from mia.mcp.human_tools import LOOPBACK_ORIGIN, STEP_PAGES
+from mia.mcp.human_tools import STEP_PAGES, page_origin
 from mia.mcp.read_tools import READ_ONLY, Project, UntrustedFields
 from mia.mcp.reader import PORTFOLIO, Caller, ReadError, ReadService
 from mia.mcp.untrusted import escape, field_mark
 from mia.state.projects import ProjectSnapshot, ProjectStore
-from mia.state.settings import public_url
 
 PROPOSE_SCOPE: Final = "propose"
 READ_SCOPE: Final = "read"
@@ -815,7 +814,7 @@ class ActionToolService:
             if len(events) == EVENTS_SHOWN:
                 break
         page = STEP_PAGES[GUARDRAILS_STEP][0]
-        origin = (public_url(store.engine) or LOOPBACK_ORIGIN).rstrip("/")
+        origin = page_origin(store.engine)
         result = GuardrailsGetResult(
             provenance=GUARDRAILS_PROVENANCE,
             untrusted=UntrustedFields(fields=list(GUARDRAILS_UNTRUSTED)),

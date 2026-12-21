@@ -37,6 +37,7 @@ import re
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from typing import Any, Final
+from urllib.parse import urlsplit
 
 from cryptography.hazmat.primitives.hashes import SHA256
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
@@ -71,6 +72,7 @@ __all__ = [
     "declares_form",
     "declares_url",
     "input_required_note",
+    "loopback_hint",
     "need_confirm",
     "need_human_confirm",
     "need_url",
@@ -235,7 +237,7 @@ def need_human_confirm(
     engine: Engine,
     vault: Vault,
     principal: str,
-    base_url: str | None,
+    base_url: str,
     project_id: str | None = None,
     now: datetime | None = None,
 ) -> InputRequiredResult | ConfirmStatus:
@@ -243,8 +245,8 @@ def need_human_confirm(
 
     ``operation`` must be in ``CONFIRMED_OPERATIONS``; ``summary`` and ``payload`` are what the page shows
     (marked as written by the agent, S-08) and what the job gets. On the retry this returns the link's
-    ``ConfirmStatus``. A client without URL mode, or MIA without a public URL, gets a tool error naming the
-    CLI command and no link is made."""
+    ``ConfirmStatus``. ``base_url`` is ``page_origin(engine)``: the public URL, else the loopback address
+    (P20.02). A client without URL mode gets a tool error naming the CLI command and no link is made."""
     at = datetime.now(UTC) if now is None else now
     links = HumanLinkStore(engine)
     asked = asked_link(context)
@@ -256,11 +258,6 @@ def need_human_confirm(
         raise ToolError(
             "This client cannot open MIA's secure page: it declares no URL elicitation. Ask the human to "
             f"run `{job.cli}` on the MIA server instead."
-        )
-    if base_url is None:
-        raise ToolError(
-            "MIA has no public HTTPS URL yet, so it cannot build the confirm page link; ask the human to set "
-            f"it in Settings, or to run `{job.cli}` on the MIA server."
         )
     link = links.create(
         "confirm",
@@ -275,10 +272,23 @@ def need_human_confirm(
         context,
         f"{base_url.rstrip('/')}{CONFIRM_PATH}{link.link_id}",
         f"Open MIA's page to confirm: {job.title}. You sign in to MIA there and enter your password or "
-        "code again; nothing runs until you confirm. The link works once, for 15 minutes.",
+        "code again; nothing runs until you confirm. The link works once, for 15 minutes."
+        + loopback_hint(base_url.rstrip("/")),
         link_id=link.link_id,
         purpose="confirm",
         panel_page=CONFIRM_PATH,
+    )
+
+
+def loopback_hint(origin: str) -> str:
+    """The step text of a link on the loopback address (no public URL, P20.02), so a human on another machine
+    never opens their own localhost; empty for a public HTTPS link. Plain ``http`` is loopback only (S-09)."""
+    parts = urlsplit(origin)
+    if parts.scheme != "http":
+        return ""
+    port = parts.port or 80
+    return (
+        f" Open it on the MIA host, or through `ssh -L {port}:127.0.0.1:{port} <server>` from your computer."
     )
 
 

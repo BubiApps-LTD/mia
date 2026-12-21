@@ -65,7 +65,7 @@ from mia.manage.repos import (
     update_repo,
 )
 from mia.mcp.budget import BYTES_PER_TOKEN, resolve_budget
-from mia.mcp.human_tools import LOOPBACK_ORIGIN, STEP_PAGES
+from mia.mcp.human_tools import STEP_PAGES, page_origin
 from mia.mcp.read_tools import READ_ONLY, Budget, Project, UntrustedFields
 from mia.mcp.reader import PORTFOLIO, Caller, ReadError
 from mia.mcp.untrusted import escape, field_mark
@@ -83,7 +83,7 @@ from mia.repos.read import (
 )
 from mia.repos.sync import RepoSyncError
 from mia.state.projects import ProjectModelError, ProjectStore
-from mia.state.settings import SettingError, public_url
+from mia.state.settings import SettingError
 from mia.vault import Vault
 
 REPO_TOOLS: Final = ("repo_list", "repo_tree", "repo_search", "repo_read", "repo_log")
@@ -665,7 +665,7 @@ class RepoToolService:
             raise ReadError(escape(str(exc))) from None
         asked = list(dict.fromkeys(remove or []))
         page = STEP_PAGES["repos"][0] if asked else None
-        url = None if page is None else f"{(public_url(engine) or LOOPBACK_ORIGIN).rstrip('/')}{page}"
+        url = None if page is None else f"{page_origin(engine)}{page}"
         data = self._deny(view)
         data["untrusted"] = field_mark(["extra", "added", "not_removed"])
         return {

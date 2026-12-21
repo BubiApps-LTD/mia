@@ -12,39 +12,50 @@ Against ``build_server`` over a real socket with a panel-issued token and a test
 - The sealing key derives from the master key: a server built again with the same key (a restart) accepts
   the state, one with another key refuses it.
 - A form confirm never carries a secret field and needs form mode.
+
+P20.02: on the default loopback install (no public URL) the confirm link is ``http://127.0.0.1:8790/confirm/<id>``;
+every human-page link is built by ``page_origin`` (static scan).
 """
 
+import ast
 import os
+import re
 import secrets
 import socket
 import threading
 import time
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
 import uvicorn
+from fastapi.testclient import TestClient
 from mcp.server.mcpserver import Context
 from mcp.server.request_state import InvalidRequestState
 from mcp.types import InputRequiredResult
 from pydantic import BaseModel
 from sqlalchemy import Engine, select
 
+from mia.app import create_app
 from mia.mcp.audit import AuditLog
 from mia.mcp.elicit import (
     CONFIRM,
+    MAX_LINK_BYTES,
     MasterKeyStateCodec,
     asked_link,
     confirmation,
     need_confirm,
     need_url,
 )
+from mia.mcp.human_tools import LOOPBACK_ORIGIN, page_origin
 from mia.mcp.server import MCP_PATH, MiaMCPServer, build_server, mount_app
 from mia.mcp.tokens import StateTokenVerifier, TokenStore
 from mia.state import open_state, state_path
 from mia.state.human_links import HumanLinkStore
 from mia.state.schema import mcp_calls
+from mia.state.settings import PUBLIC_URL_KEY, set_public_url, set_setting
 
 ORIGIN = "https://mia.example.test"
 PANEL_PAGE = "/sources"
@@ -284,3 +295,94 @@ def test_the_state_codec_follows_the_master_key() -> None:
         MasterKeyStateCodec(lambda: os.urandom(32)).unseal(sealed)
     with pytest.raises(InvalidRequestState):
         MasterKeyStateCodec(lambda: None).unseal(sealed)
+
+
+# --- P20.02: human-page links on a loopback install ---------------------------------------------------------
+
+LOOPBACK = "http://127.0.0.1:8790"
+MCP_SOURCES = Path(__file__).resolve().parents[2] / "mia" / "mcp"
+
+
+def _compact_call(client: TestClient, token: str) -> dict[str, Any]:
+    params = {
+        "name": "lake_compact",
+        "arguments": {"drop_invisible_versions": True},
+        "_meta": {
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientInfo": {"name": "test", "version": "0"},
+            "io.modelcontextprotocol/clientCapabilities": {"elicitation": {"url": {}}},
+        },
+    }
+    reply = client.post(
+        "/mcp",
+        json={"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params},
+        headers={
+            "Accept": "application/json, text/event-stream",
+            "Authorization": f"Bearer {token}",
+            "MCP-Protocol-Version": "2026-07-28",
+            "Mcp-Method": "tools/call",
+            "Mcp-Name": "lake_compact",
+        },
+    )
+    assert reply.status_code == 200, reply.text
+    result: dict[str, Any] = reply.json()["result"]
+    return result
+
+
+def test_confirm_link_on_a_loopback_install() -> None:
+    app = create_app()
+    with TestClient(app, base_url=LOOPBACK) as client:
+        engine = app.state.state_engine
+        assert (
+            client.post("/api/auth/setup", json={"password": "a loopback test password"}).status_code == 201
+        )
+        client.cookies.clear()
+        token = TokenStore(engine).create("ops agent", scopes=["admin"]).token
+        assert page_origin(engine) == LOOPBACK_ORIGIN == LOOPBACK
+
+        asked = _compact_call(client, token)
+        assert asked.get("resultType") == "input_required", asked
+        [request] = asked["inputRequests"].values()
+        url = request["params"]["url"]
+        assert re.fullmatch(r"http://127\.0\.0\.1:8790/confirm/[A-Za-z0-9_-]+", url), url
+        assert len(url.encode()) < MAX_LINK_BYTES
+        assert "on the MIA host" in request["params"]["message"]
+        assert "ssh -L 8790:127.0.0.1:8790" in request["params"]["message"]
+
+        # a public URL set later wins; one stored with a trailing slash gives no double slash
+        set_setting(engine, PUBLIC_URL_KEY, ORIGIN + "/")
+        assert page_origin(engine) == ORIGIN
+        set_public_url(engine, ORIGIN)  # the link follows the setting, whatever host the agent called
+        asked = _compact_call(client, token)
+        [request] = asked["inputRequests"].values()
+        assert request["params"]["url"].startswith(f"{ORIGIN}/confirm/")
+        assert "//confirm" not in request["params"]["url"]
+        assert "on the MIA host" not in request["params"]["message"]
+
+
+def test_page_links_use_page_origin() -> None:
+    """No human-page link is built from ``public_url(`` outside ``page_origin`` (P20.02)."""
+    offenders: list[str] = []
+    for path in sorted(MCP_SOURCES.glob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        allowed: set[int] = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.FunctionDef) and node.name == "page_origin":
+                allowed |= {id(n) for n in ast.walk(node)}
+        for node in ast.walk(tree):
+            if id(node) in allowed:
+                continue
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id == "public_url"
+            ):
+                offenders.append(f"{path.name}:{node.lineno}")
+            if (
+                isinstance(node, ast.Name)
+                and node.id == "LOOPBACK_ORIGIN"
+                and isinstance(node.ctx, ast.Load)
+                and path.name != "human_tools.py"
+            ):
+                offenders.append(f"{path.name}:{node.lineno} (LOOPBACK_ORIGIN outside page_origin)")
+    assert offenders == [], "build human-page links with page_origin(engine): " + ", ".join(offenders)
