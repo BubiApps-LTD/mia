@@ -199,6 +199,19 @@ def _same(note: Note, content: NoteContent) -> bool:
     )
 
 
+def _rotated_out(before: str, after: str) -> list[str]:
+    """The oldest entries of the runlog body ``before`` that a held append rotated out of ``after``: ``after``
+    holds ``before``'s entries without its first k, then the new ones. Empty when ``after`` is no such
+    append of ``before``."""
+    old = [line for line in before.split("\n") if line.startswith("- ")]
+    new = [line for line in after.split("\n") if line.startswith("- ")]
+    for k in range(len(old) + 1):
+        kept = old[k:]
+        if new[: len(kept)] == kept and len(new) > len(kept):
+            return old[:k]
+    return []
+
+
 def _as_active(notes: Sequence[Note]) -> list[Note]:
     """Every note as if active: an archived import (or an old runlog entry) may link an archived note."""
     return [n if n.status == "active" else replace(n, status="active") for n in notes]
@@ -616,7 +629,17 @@ class MemoryService:
                 )
                 note = None
             else:
+                before = self.store.find_in(conn, project_id, slug)
                 note = op(conn)
+                if content is None and action == "update" and slug == RUNLOG_SLUG and before is not None:
+                    # a held append stored the runlog after its rotation: move the entries it rotated out
+                    # to their month pages, as the append would have (P19 review r1)
+                    moved: dict[str, list[str]] = defaultdict(list)
+                    for line in _rotated_out(before.body, proposal.body):
+                        dated = _ENTRY_DATE.match(line)
+                        moved[dated.group(1) if dated else now.strftime("%Y-%m")].append(line)
+                    for month in sorted(moved):
+                        self._rotate(conn, project_id, month, moved[month], now)
                 if note.confirmed_revision != note.current_revision:
                     note = self.store.confirm_in(conn, note)
             decided = self.store.decide_in(
