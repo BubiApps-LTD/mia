@@ -131,7 +131,7 @@ def _operations(document: dict[str, Any]) -> dict[tuple[str, str], str]:
     return {
         (method.upper(), path): operation.get("operationId", "")
         for path, item in document["paths"].items()
-        if path.startswith(("/api/", "/connect/", "/confirm/", "/admin-setup/"))
+        if path.startswith(("/api/", "/connect/", "/confirm/", "/admin-setup/", "/reveal/"))
         for method, operation in item.items()
         if method in METHODS
     }
@@ -182,8 +182,8 @@ def check_operations(
     problems += [
         f"panel/openapi.json differs from the app at: {m} {p}"
         for m, p in sorted({k for k in live if k[1].startswith("/api/")} ^ set(committed))
-    ]  # the committed document is the panel router only; the /connect/, /confirm/ and /admin-setup/
-    # page shells are not
+    ]  # the committed document is the panel router only; the /connect/, /confirm/, /admin-setup/ and
+    # /reveal/ page shells are not
     for row in rows:
         key = (row["Method"], row["Route"].strip("`"))
         if key in live and not row["Note"].startswith(f"`{live[key]}`:"):
@@ -359,10 +359,15 @@ def test_an_undocumented_tool_fails(facts: dict[str, Any]) -> None:
 
 
 def test_a_planned_row_whose_task_is_checked_fails(facts: dict[str, Any]) -> None:
+    # P17.21 built the last planned row's tool, so the probe plants one: its row back on `planned` while
+    # its task is checked
     tree: Tree = facts["tree"]
+    covered = "| `mia mcp-token create` | CLI command | `mcp_token_create` | admin | covered |"
+    assert covered in tree.parity
+    parity = tree.parity.replace(covered, covered.replace("| covered |", "| planned |"), 1)
     todo = re.sub(r"^- \[ \] (.*?\*\*P17\.21 —)", r"- [x] \1", tree.todo, count=1, flags=re.MULTILINE)
-    assert todo != tree.todo
-    problems = _problems(facts, replace(tree, todo=todo))
+    assert re.search(r"^- \[x\] .*?\*\*P17\.21 —", todo, flags=re.MULTILINE)
+    problems = _problems(facts, replace(tree, parity=parity, todo=todo))
     assert any("stale planned row: P17.21" in p for p in problems), problems
 
 

@@ -6303,6 +6303,142 @@
         "title": "RetentionUpdate",
         "type": "object"
       },
+      "RevealChoice": {
+        "additionalProperties": false,
+        "properties": {
+          "projects": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 500,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Projects"
+          },
+          "scopes": {
+            "items": {
+              "enum": [
+                "read",
+                "sync",
+                "propose",
+                "memory",
+                "configure",
+                "secrets",
+                "admin"
+              ],
+              "type": "string"
+            },
+            "maxItems": 7,
+            "minItems": 1,
+            "title": "Scopes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "scopes"
+        ],
+        "title": "RevealChoice",
+        "type": "object"
+      },
+      "RevealForm": {
+        "additionalProperties": false,
+        "description": "What the agent asked for; ``name`` is written by the agent (S-08).",
+        "properties": {
+          "expires_at": {
+            "title": "Expires At",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "project_choices": {
+            "items": {
+              "$ref": "#/components/schemas/McpProjectChoice"
+            },
+            "title": "Project Choices",
+            "type": "array"
+          },
+          "projects": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Projects"
+          },
+          "scopes": {
+            "items": {
+              "enum": [
+                "read",
+                "sync",
+                "propose",
+                "memory",
+                "configure",
+                "secrets",
+                "admin"
+              ],
+              "type": "string"
+            },
+            "title": "Scopes",
+            "type": "array"
+          },
+          "setup_token": {
+            "title": "Setup Token",
+            "type": "boolean"
+          },
+          "tables": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tables"
+          },
+          "untrusted": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Untrusted",
+            "type": "array"
+          },
+          "user_level_tables": {
+            "title": "User Level Tables",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "scopes",
+          "projects",
+          "project_choices",
+          "tables",
+          "user_level_tables",
+          "setup_token",
+          "untrusted",
+          "expires_at"
+        ],
+        "title": "RevealForm",
+        "type": "object"
+      },
       "SecuritySettings": {
         "additionalProperties": false,
         "properties": {
@@ -12908,6 +13044,108 @@
         "tags": [
           "panel",
           "github"
+        ]
+      }
+    },
+    "/api/reveal/{link_id}": {
+      "get": {
+        "description": "What the agent asked for; the link is checked, not used up.",
+        "operationId": "getRevealForm",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "link_id",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 16,
+              "pattern": "^[A-Za-z0-9_-]+$",
+              "title": "Link Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevealForm"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reveal Form",
+        "tags": [
+          "panel",
+          "reveal"
+        ]
+      },
+      "post": {
+        "description": "Create the token with the human's choice and show it once; the agent learns only ``done``.",
+        "operationId": "submitRevealForm",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "link_id",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 16,
+              "pattern": "^[A-Za-z0-9_-]+$",
+              "title": "Link Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevealChoice"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpIssuedToken"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reveal Submit",
+        "tags": [
+          "panel",
+          "reveal"
         ]
       }
     },

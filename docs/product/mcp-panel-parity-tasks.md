@@ -1,6 +1,6 @@
 # P16–P17 task specs: MCP and panel parity, agent-first setup
 
-> Last updated: 2026-12-21 — P16.15 (built note); 2026-12-21 — P16.03 (M33 option 2 recorded; P16.14, P16.15 and P17.32 sections corrected); 2026-12-21 — public-readiness plan (amendment note); 2026-12-09 — P16.00 (adversarial review r1) · Source: owner instruction 2026-12-09; parity inventory [docs/mcp/panel-parity.md](../mcp/panel-parity.md); ADR-0043…0047
+> Last updated: 2026-12-21 — P17.21 (built note, ⛓P20.02); 2026-12-21 — P16.15 (built note); 2026-12-21 — P16.03 (M33 option 2 recorded; P16.14, P16.15 and P17.32 sections corrected); 2026-12-21 — public-readiness plan (amendment note); 2026-12-09 — P16.00 (adversarial review r1) · Source: owner instruction 2026-12-09; parity inventory [docs/mcp/panel-parity.md](../mcp/panel-parity.md); ADR-0043…0047
 > Kept here so TODO stays within its budget. Each task names one acceptance test (red before the change), the docs it updates and its paths, and fits one K1 session.
 > **Amended 2026-12-21:** the owner decided M31 (option 1), M32 (option 1) and M33 (option 2 plus the token-less header helper). Where a section below still describes another option, or builds a page link without `page_origin`, [the amendments](public-readiness-setup-tasks.md#released-amendments) win (P16.02, P16.03, P16.10, P16.14, P16.15, P17.21, P17.27, P17.32); the executor of each task corrects its own section here.
 
@@ -808,7 +808,9 @@ The plan uses these defaults; the owner may override any of them (record a chang
 <a id="p1721"></a>
 ## P17.21 — A new agent token is shown once on a MIA page (`mcp_token_create`).
 
-**Goal:** The agent can create a token whose value the human sees once on a MIA page, never in chat. **Depends on:** ⛓P16.08, ⛓P16.09, ⛓P16.14. **Critical path.**
+**Goal:** The agent can create a token whose value the human sees once on a MIA page, never in chat. **Depends on:** ⛓P16.08, ⛓P16.09, ⛓P16.14, ⛓P20.02. **Critical path.**
+
+**Built (2026-12-21):** the reveal link comes from `page_origin` ([P20.02](public-readiness-setup-tasks.md#p2002), [amendments](public-readiness-setup-tasks.md#released-amendments)); a client without URL elicitation gets the printed link of P16.10 (`new_link`). The vault seals the checked *request*, not a token: the token is created on the page with the scopes and projects the human kept, so a link nobody opens never leaves a live token behind ([as built](../mcp/tools.md#mcp_token_create-as-built-p1721)).
 
 ### Design
 - `mcp_token_create(name, scopes, projects?, tables?)`, scope `admin` (or bootstrap):

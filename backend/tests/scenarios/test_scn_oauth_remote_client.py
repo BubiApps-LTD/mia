@@ -115,6 +115,7 @@ NO_SCOPE: dict[str, str] = {
     "unassigned_assign": "no configure scope",  # P17.17
     "settings_set": "no admin scope",  # P17.18
     "token_revoke": "no admin scope",  # P17.20
+    "mcp_token_create": "no admin scope",  # P17.21
     "oauth_client_create": "no admin scope",  # P17.22
     "oauth_client_revoke": "no admin scope",  # P17.22
     "oauth_grant_revoke": "no admin scope",  # P17.22
@@ -212,6 +213,7 @@ WRITE_CALLS: dict[str, dict[str, Any]] = {
     },  # P17.17
     "settings_set": {"backups_keep": 90},  # P17.18
     "token_revoke": {"token_id": "tok_does_not_exist"},  # P17.20
+    "mcp_token_create": {"name": "never made", "scopes": ["read"]},  # P17.21
     "oauth_client_create": {"name": "agent client", "redirect_uris": [AGENT_REDIRECT]},  # P17.22
     "oauth_client_revoke": {"client_id": "mia_client_does_not_exist"},  # P17.22
     "oauth_grant_revoke": {"grant_id": "grant_does_not_exist"},  # P17.22

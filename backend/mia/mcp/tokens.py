@@ -237,6 +237,14 @@ def _name(value: str) -> str:
     return name
 
 
+def checked_request(
+    name: str, scopes: Iterable[str], tables: Iterable[str] | None
+) -> tuple[str, tuple[str, ...], tuple[str, ...] | None]:
+    """The name, scopes and table allowlist as ``TokenStore.create`` would store them; ``TokenError`` for a
+    value it would refuse (P17.21: ``mcp_token_create`` checks a request before it makes a reveal link)."""
+    return _name(name), _scopes(scopes), _tables(tables)
+
+
 class TokenStore:
     """Create, list and revoke MCP bearer tokens in ``state.sqlite``."""
 

@@ -1,6 +1,6 @@
 # Secrets and keys
 
-> Last updated: 2026-12-21 — P16.15, P16.14; 2026-12-12 — P16.23, P18.06; 2026-12-10 — P17.30, P17.08, P16.22, P16.12, P16.11; 2026-11-05 — P11.17 · Source: blueprint §15.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-12-21 — P17.21, P16.15, P16.14; 2026-12-12 — P16.23, P18.06; 2026-12-10 — P17.30, P17.08, P16.22, P16.12, P16.11; 2026-11-05 — P11.17 · Source: blueprint §15.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 - **Master key:** A 32-byte random value, `/run/secrets/mia_master_key` (Docker secret or bind mount, `0400`). An environment variable is accepted only if the user insists, and with a warning.
 - **Rotation:** `mia rotate-key` rewraps all data keys with the new key. The old key is kept, if the user chooses, so that old backups can be opened.
@@ -8,6 +8,7 @@
 
 - **Setup token (P16.14):** `mia setup-token` prints a `mia_setup_` bearer token on its own stdout, nowhere else; `state.sqlite` keeps only its SHA-256 (`settings` → `setup.token`). It lives 60 minutes at most, one at a time, and dies when setup completes; it reaches only the setup tools ([server](../mcp/server.md#authentication)). No log line holds it, and a tool argument holding its shape is refused (P16.12).
 - **Admin setup page (P16.15, ADR-0045 M33 option 2):** the admin password, the TOTP secret and the encryption key backup are handled on MIA's single-use page `/admin-setup/<link>` that `setup_admin_link` (setup token only) sends the human to; none of them ever reaches MCP, the agent or the audit (U-08/S-01). The link (60 minutes, stored as its SHA-256) opens the page only while the setup token that made it is still the live one and no password exists; setting the password uses it up and signs the browser in, and the key backup then follows ADR-0034 contract B under that session. `POST /api/auth/setup` is no longer first-come: it needs the code `mia setup-token` printed (or a live admin setup link's ID), so nobody can claim a fresh install first; a wrong code is a 403 counted by the login rate limit.
+- **Token reveal page (P17.21, ADR-0045):** `mcp_token_create` never returns an agent token. The request is sealed in the vault under its `token_reveal` link (only the request's digest is in `human_links`); the token is created only on MIA's page `/reveal/<link>`, behind the panel session, and shown there once (`Cache-Control: no-store`); `state.sqlite` keeps only its SHA-256. The sealed request is deleted when the token is shown and swept with the link otherwise, so an unopened link leaves no live token. No MCP result, `requestState` or `mcp_calls` row holds a `mia_` token (`test_secrets.py::test_token_create_over_mcp_returns_a_reveal_link_not_a_token`).
 
 ## Vault implementation (P1.01, `backend/mia/vault/`)
 

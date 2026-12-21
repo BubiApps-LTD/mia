@@ -1764,6 +1764,30 @@ export interface paths {
         patch: operations["updateProjectRepo"];
         trace?: never;
     };
+    "/api/reveal/{link_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Reveal Form
+         * @description What the agent asked for; the link is checked, not used up.
+         */
+        get: operations["getRevealForm"];
+        put?: never;
+        /**
+         * Reveal Submit
+         * @description Create the token with the human's choice and show it once; the agent learns only ``done``.
+         */
+        post: operations["submitRevealForm"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/settings": {
         parameters: {
             query?: never;
@@ -4135,6 +4159,37 @@ export interface components {
             compaction: boolean;
             /** Deep Mode Months */
             deep_mode_months: number;
+        };
+        /** RevealChoice */
+        RevealChoice: {
+            /** Projects */
+            projects?: string[] | null;
+            /** Scopes */
+            scopes: ("read" | "sync" | "propose" | "memory" | "configure" | "secrets" | "admin")[];
+        };
+        /**
+         * RevealForm
+         * @description What the agent asked for; ``name`` is written by the agent (S-08).
+         */
+        RevealForm: {
+            /** Expires At */
+            expires_at: string;
+            /** Name */
+            name: string;
+            /** Project Choices */
+            project_choices: components["schemas"]["McpProjectChoice"][];
+            /** Projects */
+            projects: string[] | null;
+            /** Scopes */
+            scopes: ("read" | "sync" | "propose" | "memory" | "configure" | "secrets" | "admin")[];
+            /** Setup Token */
+            setup_token: boolean;
+            /** Tables */
+            tables: string[] | null;
+            /** Untrusted */
+            untrusted: string[];
+            /** User Level Tables */
+            user_level_tables: boolean;
         };
         /** SecuritySettings */
         SecuritySettings: {
@@ -7823,6 +7878,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectRepoInfo"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getRevealForm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                link_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevealForm"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    submitRevealForm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                link_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevealChoice"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpIssuedToken"];
                 };
             };
             /** @description Validation Error */

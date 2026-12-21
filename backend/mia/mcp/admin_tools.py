@@ -38,6 +38,14 @@ bundle: ``tokens_list``, ``token_revoke`` and ``mcp_bundle_get`` (P17.20), and i
 - **mcp_bundle_get()** (scope ``read``): ``mia.manage.tokens.bundle_bytes``, the body of ``GET
   /api/mcp/bundle`` (``downloadMcpBundle``), as an embedded blob resource next to the JSON. It holds no token
   and no user data, so any token with ``read`` gets it.
+- **mcp_token_create(name, scopes, projects?, tables?)** (P17.21, ADR-0045; scope ``admin``, or the setup
+  token): never returns a token. It checks the request (a normal caller: scopes, projects and tables never
+  wider than its own, S-03/U-09), seals it under a ``token_reveal`` link (``mia.manage.tokens``) and asks the
+  human to open ``/reveal/<link>`` (``need_url``; a client without URL mode gets the printed link once,
+  P16.10). The page (``mia.panel_api.reveal_page``) needs the panel session, lets the human narrow the scopes
+  and projects, creates the token and shows it once. The retry learns ``pending``, ``done`` or ``expired``.
+  Under the setup token the human's confirmation on the page replaces the "not wider" rule. The token name is
+  written by the agent: untrusted (S-08), served escaped.
 - **oauth_clients_list()**, **oauth_client_create(name, redirect_uris, confidential?)**,
   **oauth_client_revoke(client_id)**, **oauth_grant_revoke(grant_id)** and **oauth_dcr_set(enabled)** (P17.22;
   scope ``admin``, all-projects token): ``mia.manage.oauth_clients``, the bodies of the Agents > OAuth routes
@@ -71,6 +79,7 @@ import base64
 import hashlib
 from collections.abc import Callable
 from contextlib import AbstractContextManager
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any, Final, Literal
 
@@ -152,19 +161,32 @@ from mia.manage.tokens import (
     McpProjectChoice,
     McpTab,
     McpTokenInfo,
+    Scope,
+    TokenRequest,
     bundle_bytes,
     mcp_tab,
     revoke_token,
+    seal_token_request,
     token_info,
 )
 from mia.mcp.budget import BYTES_PER_TOKEN, DEFAULT_BUDGET
-from mia.mcp.elicit import ConfirmStatus, need_human_confirm
+from mia.mcp.elicit import (
+    ConfirmStatus,
+    PrintedLink,
+    asked_link,
+    earlier_link,
+    loopback_hint,
+    need_human_confirm,
+    need_url,
+)
 from mia.mcp.human_tools import STEP_PAGES, page_origin
 from mia.mcp.read_tools import READ_ONLY, UntrustedFields
 from mia.mcp.reader import Caller, ReadError
-from mia.mcp.tokens import TokenError, TokenStore
+from mia.mcp.tokens import SETUP_TOKEN_ID, TokenError, TokenStore, checked_request
 from mia.mcp.untrusted import escape
 from mia.oauth.registry import MAX_REDIRECT_URIS, NAME_MAX, RegistrationError
+from mia.state.human_links import HumanLinkStore, LinkState
+from mia.state.projects import ProjectStore
 from mia.state.settings import MAX_BACKUP_KEEP, SettingError, oauth_dcr_enabled
 from mia.vault import Vault
 from mia.vault.master import LoadedMasterKey
@@ -194,6 +216,7 @@ __all__ = [
     "SettingsSetResult",
     "SettingsToolService",
     "SystemDoctorResult",
+    "TokenCreateResult",
     "TokenRevokeResult",
     "TokenToolService",
     "TokensListResult",
@@ -214,7 +237,8 @@ AUDIT_TOOLS: Final = (LOGS_GET, MCP_CALLS_LIST)
 TOKENS_LIST: Final = "tokens_list"
 TOKEN_REVOKE: Final = "token_revoke"  # noqa: S105 - a tool name
 MCP_BUNDLE_GET: Final = "mcp_bundle_get"
-TOKEN_TOOLS: Final = (TOKENS_LIST, TOKEN_REVOKE, MCP_BUNDLE_GET)
+MCP_TOKEN_CREATE: Final = "mcp_token_create"  # noqa: S105 - a tool name
+TOKEN_TOOLS: Final = (TOKENS_LIST, TOKEN_REVOKE, MCP_BUNDLE_GET, MCP_TOKEN_CREATE)
 SYSTEM_DOCTOR: Final = "system_doctor"
 BACKUP_CREATE: Final = "backup_create"
 BACKUPS_LIST: Final = "backups_list"
@@ -751,11 +775,205 @@ def _json_text(data: BaseModel) -> list[TextContent]:
     return [TextContent(type="text", text=data.model_dump_json(by_alias=True, indent=2))]
 
 
-class TokenToolService:
-    """Scope and project checks around the panel's Agents page: token list, revoke and the bundle."""
+REVEAL_PATH: Final = "/reveal/"
+"""The single-use token reveal page (``mia.panel_api.reveal_page``)."""
+REVEAL_PURPOSE: Final = "token_reveal"
+TOKEN_CREATE_HINTS: Final = ToolAnnotations(
+    read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=False
+)
+"""A new single-use link per first call (not idempotent); the token exists only after the human's page."""
+CREATE_UNTRUSTED: Final = ("name",)
+TokenCreateOutcome = Literal["pending", "done", "expired"]
 
-    def __init__(self, engine: Callable[[], Engine | None]) -> None:
+
+class TokenCreateResult(_Out):
+    outcome: TokenCreateOutcome = Field(
+        description="pending (the human has not finished the page), done (the human created the token and "
+        "saw it once) or expired (the link ran out unused; call again for a new one)."
+    )
+    name: str | None = Field(
+        description="The token name asked for (untrusted); null on a requestState retry."
+    )
+    scopes: list[str] | None = Field(
+        description="The scopes asked for; the human may narrow them on the page."
+    )
+    projects: list[str] | None = Field(
+        description="The projects asked for; null means all projects (or a requestState retry)."
+    )
+    link: str | None = Field(
+        default=None,
+        description="Only for a client without URL elicitation, once: MIA's single-use page to show the "
+        "human as plain text. It reveals nothing without the panel sign-in.",
+    )
+    expires_at: str | None = Field(default=None, description="When the printed link stops working, UTC.")
+    message: str | None = Field(default=None, description="The sentence for the human with the printed link.")
+
+
+class _TokenCreate:
+    """``mcp_token_create``: checks the request, seals it under a ``token_reveal`` link and asks the human."""
+
+    _engine: Callable[[], Engine | None]
+    _vault: Callable[[], Vault | None] | None
+    _clock: Callable[[], datetime]
+
+    def _request(
+        self,
+        caller: Caller,
+        engine: Engine,
+        name: str,
+        scopes: list[str],
+        projects: list[str] | None,
+        tables: list[str] | None,
+    ) -> TokenRequest:
+        try:
+            clean_name, clean_scopes, clean_tables = checked_request(name, scopes, tables)
+        except TokenError as exc:
+            raise ReadError(str(exc)) from None
+        wanted = None if projects is None else tuple(sorted(set(projects)))
+        if wanted is not None and not wanted:
+            raise ReadError("a project-restricted token needs at least one project; omit projects for all")
+        if wanted is not None:
+            known = {p.project_id for p in ProjectStore(engine).snapshot().projects}
+            unknown = [p for p in wanted if p not in known]
+            if unknown:
+                raise ReadError(f"unknown project(s): {', '.join(unknown)}")
+        user_level = caller.user_level_tables
+        if not caller.bootstrap:
+            # S-03/U-09: a normal caller never makes a token wider than its own
+            wider = [s for s in clean_scopes if not caller.has(s)]
+            if wider:
+                raise ReadError(
+                    f"a new token cannot be wider than this token: it has no {', '.join(wider)} scope"
+                )
+            if caller.projects is not None:
+                if wanted is None:
+                    raise ReadError(
+                        "this token is limited to some projects, so it cannot make a token for all projects; "
+                        "pass projects"
+                    )
+                outside = [p for p in wanted if p not in caller.projects]
+                if outside:
+                    raise ReadError(f"this token may not use project(s): {', '.join(outside)}")
+            if caller.tables is not None:
+                if clean_tables is None:
+                    raise ReadError("this token reads a table allowlist only; pass tables within it")
+                outside = [t for t in clean_tables if t not in caller.tables]
+                if outside:
+                    raise ReadError(f"this token may not read table(s): {', '.join(outside)}")
+        return TokenRequest(
+            name=clean_name,
+            scopes=clean_scopes,
+            projects=wanted,
+            tables=clean_tables,
+            user_level_tables=user_level,
+            setup_token=caller.bootstrap,
+        )
+
+    def _result(
+        self,
+        request: TokenRequest | None,
+        found: LinkState | None,
+        at: datetime,
+        *,
+        outcome: str | None = None,
+    ) -> TokenCreateResult:
+        if outcome is None:
+            if found is None or found.outcome == "expired":
+                outcome = "expired"
+            else:
+                outcome = "done" if found.outcome == "done" else "pending"
+        stamp = at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return TokenCreateResult(
+            provenance=(
+                "provenance: the state of MIA's single-use token reveal link, read by MIA at "
+                f"{stamp}; the token is shown only on that page, never here"
+            ),
+            untrusted=UntrustedFields(fields=list(CREATE_UNTRUSTED)),
+            outcome=outcome,  # type: ignore[arg-type]
+            name=None if request is None else escape(request.name),
+            scopes=None if request is None else list(request.scopes),
+            projects=None if request is None or request.projects is None else list(request.projects),
+        )
+
+    def create(
+        self,
+        caller: Caller,
+        context: Context[Any, Any],
+        name: str,
+        scopes: list[str],
+        projects: list[str] | None,
+        tables: list[str] | None,
+        new_link: bool,
+    ) -> TokenCreateResult | InputRequiredResult:
+        caller.require(ADMIN_SCOPE, tool=MCP_TOKEN_CREATE)
+        engine = self._engine()
+        vault = self._vault() if self._vault is not None else None
+        if engine is None or vault is None:
+            raise ReadError("MIA is starting; try again in a moment")
+        principal = SETUP_TOKEN_ID if caller.bootstrap else caller.token_id
+        links = HumanLinkStore(engine)
+        at = self._clock()
+        asked = asked_link(context)
+        if asked is not None:
+            found = links.state(asked, now=at)
+            if found is not None and (
+                found.link.purpose != REVEAL_PURPOSE or found.link.principal != principal
+            ):
+                raise ReadError("that link was not made for this token request and token")
+            return self._result(None, found, at)
+        request = self._request(caller, engine, name, scopes, projects, tables)
+        digest = request.digest()
+        earlier = earlier_link(
+            context,
+            engine,
+            purposes=(REVEAL_PURPOSE,),
+            principal=principal,
+            subject=None,
+            payload_digest=digest,
+            new_link=new_link,
+            now=at,
+        )
+        if earlier is not None:  # P16.10: the printed link's outcome, never the link again
+            return self._result(request, earlier, at)
+        link = links.create(REVEAL_PURPOSE, principal=principal, payload_digest=digest, now=at)
+        seal_token_request(vault, link.link_hash, request)
+        base = page_origin(engine).rstrip("/")
+        asked_human = need_url(
+            context,
+            f"{base}{REVEAL_PATH}{link.link_id}",
+            "Open MIA's page to create the agent token your agent asked for. You sign in to MIA there, may "
+            "narrow what it may do, and see the token once to put into your agent's configuration; never "
+            "paste it into this chat. The link works once, for 15 minutes." + loopback_hint(base),
+            link_id=link.link_id,
+            purpose=REVEAL_PURPOSE,
+            panel_page="/agents",
+            expires_at=link.expires_at,
+        )
+        if isinstance(asked_human, PrintedLink):
+            return self._result(request, None, at, outcome="pending").model_copy(
+                update={
+                    "link": asked_human.link,
+                    "expires_at": asked_human.expires_at,
+                    "message": asked_human.message,
+                }
+            )
+        return asked_human
+
+
+class TokenToolService(_TokenCreate):
+    """Scope and project checks around the panel's Agents page: token list, revoke, the bundle and the
+    reveal link of ``mcp_token_create`` (which needs the vault to seal the request)."""
+
+    def __init__(
+        self,
+        engine: Callable[[], Engine | None],
+        *,
+        vault: Callable[[], Vault | None] | None = None,
+        clock: Callable[[], datetime] | None = None,
+    ) -> None:
         self._engine = engine
+        self._vault = vault
+        self._clock = clock or (lambda: datetime.now(UTC))
 
     def _admin_engine(self, caller: Caller, tool: str) -> Engine:
         caller.require(ADMIN_SCOPE, tool=tool)
@@ -875,6 +1093,59 @@ def register_token_tools(server: MCPServer, service: TokenToolService) -> None:
     )
     async def mcp_bundle_get() -> Annotated[CallToolResult, McpBundleGetResult]:
         result: CallToolResult = await run(service.bundle)
+        return result
+
+    @server.tool(
+        name=MCP_TOKEN_CREATE,
+        title="Create an agent token",
+        description=(
+            "Ask the human to create an agent token on MIA's own single-use page, like the panel's Create "
+            "token. The token is never in this result: the human signs in to MIA there, may narrow the "
+            "scopes and projects, and sees the token once to put into the agent's configuration, never into "
+            "chat. Scopes, projects and tables are never wider than this token's own (the setup token: the "
+            "human confirms them on the page). Asks by URL elicitation; call again with the returned "
+            "requestState to learn the outcome only (pending, done, expired). A client without URL "
+            "elicitation gets the link in the result to show the human as plain text; its next call with "
+            "the same arguments reports the outcome, new_link makes a fresh link. Needs the admin scope."
+        ),
+        annotations=TOKEN_CREATE_HINTS,
+        structured_output=True,
+    )
+    async def mcp_token_create(
+        ctx: Context[Any, Any],
+        name: Annotated[
+            str, Field(min_length=1, max_length=80, description="Where the token is used, e.g. laptop.")
+        ],
+        scopes: Annotated[
+            list[Scope],
+            Field(min_length=1, max_length=7, description="The scopes the token gets (read, sync, ...)."),
+        ],
+        projects: Annotated[
+            list[Annotated[str, Field(max_length=128)]] | None,
+            Field(max_length=500, description="Project IDs the token is limited to; omit for all projects."),
+        ] = None,
+        tables: Annotated[
+            list[Annotated[str, Field(max_length=128)]] | None,
+            Field(max_length=500, description="A <schema>.<table> allowlist; omit for every table."),
+        ] = None,
+        new_link: Annotated[
+            bool,
+            Field(
+                description=(
+                    "Only for a client without URL elicitation: true makes a fresh single-use link instead "
+                    "of reporting the outcome of the last one."
+                )
+            ),
+        ] = False,
+    ) -> TokenCreateResult | InputRequiredResult:
+        token = get_access_token()
+        try:
+            caller = Caller.of(token)
+            result: TokenCreateResult | InputRequiredResult = await anyio.to_thread.run_sync(
+                lambda: service.create(caller, ctx, name, list(scopes), projects, tables, new_link)
+            )
+        except ReadError as exc:
+            raise ToolError(str(exc)) from exc
         return result
 
 

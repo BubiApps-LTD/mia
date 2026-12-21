@@ -84,6 +84,7 @@ from mia.panel_api.connect_page import shell_router as connect_shell_router
 from mia.panel_api.logs import LogBuffer, configure_logging
 from mia.panel_api.proxy import parse_trusted_proxies, trust_proxies
 from mia.panel_api.proxy import trusted_proxies as configured_trusted_proxies
+from mia.panel_api.reveal_page import shell_router as reveal_shell_router
 from mia.panel_api.security import LoginRateLimiter, PanelAuth
 from mia.panel_api.spa import mount_spa
 from mia.panel_api.spa import panel_dir as configured_panel_dir
@@ -561,7 +562,12 @@ def create_app(
         # P17.19: the Settings > Logs view and the MCP tab's recent calls, through mia.manage.audit
         audit_tools=AuditToolService(lambda: app_state.get("engine"), logs=lambda: log_buffer),
         # P17.20: the Agents page's token list, revoke and bundle, through mia.manage.tokens
-        token_tools=TokenToolService(lambda: app_state.get("engine")),
+        # P17.21: mcp_token_create seals its request under a token reveal link (the vault)
+        token_tools=TokenToolService(
+            lambda: app_state.get("engine"),
+            vault=sync_vault,
+            clock=lambda: clock() if callable(clock := _app_attr("clock")) else datetime.now(UTC),
+        ),
         # P17.22: the Agents page's OAuth section, through mia.manage.oauth_clients
         oauth_tools=OAuthToolService(lambda: app_state.get("engine")),
         # P17.28: mia doctor --json and mia backup (local) as a job of this, the writer, process;
@@ -786,6 +792,8 @@ def create_app(
     app.include_router(connect_shell_router)
     # P16.22: the single-use confirm page's public shell (the SPA's index.html, never the request)
     app.include_router(confirm_shell_router)
+    # P17.21: the single-use token reveal page's public shell (the SPA's index.html, never the request)
+    app.include_router(reveal_shell_router)
     # P16.15: the single-use admin setup page's public shell (the SPA's index.html, never the link's state)
     app.include_router(admin_setup_shell_router)
     if spa is not None:

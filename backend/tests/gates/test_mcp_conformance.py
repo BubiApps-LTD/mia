@@ -211,6 +211,8 @@ AUDIT_TOOLS = ("logs_get", "mcp_calls_list")
 # (READ_HINTS), token_revoke only reduces access, irreversibly and idempotently (REDUCE_HINTS)
 TOKEN_READ_TOOLS = ("tokens_list", "mcp_bundle_get")
 TOKEN_REVOKE_TOOLS = ("token_revoke",)
+# P17.21: a reveal link per first call (not idempotent, like a credential link); installation-wide
+TOKEN_CREATE_TOOLS = ("mcp_token_create",)
 # P17.22: the Agents > OAuth section, installation-wide (no project): oauth_clients_list is read-only
 # (READ_HINTS), oauth_client_create adds a public client each call (LINK_HINTS), the revokes only reduce
 # access, irreversibly and idempotently (REDUCE_HINTS), oauth_dcr_set only turns DCR off (SETTINGS_HINTS)
@@ -556,6 +558,7 @@ async def test_lists_are_deterministic_and_name_ordered(site: dict[str, str]) ->
             *AUDIT_TOOLS,
             *TOKEN_READ_TOOLS,
             *TOKEN_REVOKE_TOOLS,
+            *TOKEN_CREATE_TOOLS,
             *OAUTH_TOOLS,
             *OPS_READ_TOOLS,
             *OPS_BACKUP_TOOLS,
@@ -606,6 +609,7 @@ async def test_schemas_are_valid_and_annotations_correct(site: dict[str, str]) -
             *AUDIT_TOOLS,
             *TOKEN_READ_TOOLS,
             *TOKEN_REVOKE_TOOLS,
+            *TOKEN_CREATE_TOOLS,
             *OAUTH_TOOLS,
             *OPS_READ_TOOLS,
             *OPS_BACKUP_TOOLS,
@@ -628,6 +632,7 @@ async def test_schemas_are_valid_and_annotations_correct(site: dict[str, str]) -
             if name in REPO_ADD_TOOLS
             else LINK_HINTS
             if name in LINK_TOOLS
+            or name in TOKEN_CREATE_TOOLS
             or name in CREATE_TOOLS
             or name in PROJECT_CREATE_TOOLS
             or name in APP_ADD_TOOLS

@@ -813,6 +813,191 @@ def test_credential_link_keeps_the_secret_out_of_mcp(
     assert leaks(texts, secrets_found) == []
 
 
+def test_token_create_over_mcp_returns_a_reveal_link_not_a_token(
+    canaries: list[str], caplog: pytest.LogCaptureFixture, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """``mcp_token_create`` (P17.21, ADR-0045) answers with a single-use reveal link, never a token.
+
+    The reveal page needs the panel session; it shows the requested scopes and projects, the human may only
+    narrow them, and the token is shown once. A caller never creates a token wider than its own (S-03, U-09);
+    under the setup token the human's confirmation on the page replaces that rule. No ``mia_`` token shape is
+    in any MCP output or ``mcp_calls`` row (U-08)."""
+    import re
+
+    from sqlalchemy import select
+
+    from mia.mcp.server import apply_public_url
+    from mia.mcp.tokens import TokenStore
+    from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
+    from mia.state.projects import ProjectStore
+    from mia.state.schema import mcp_calls
+    from mia.state.settings import set_public_url
+
+    origin = "https://mia.example.test"
+    password = "a panel password for the gate"  # noqa: S105 - a test password
+    tool = "mcp_token_create"
+    url_mode: dict[str, Any] = {"elicitation": {"url": {}}}
+    token_shape = re.compile(r"mia_[A-Za-z0-9_-]{20,}")
+    app = create_app()
+    caplog.set_level(logging.DEBUG)
+    texts: list[str] = []
+    with TestClient(app, base_url=origin) as client:
+        engine = app.state.state_engine
+        boot = setup_code(client)  # the setup token of `mia setup-token`; it stays live until setup completes
+        assert client.post("/api/auth/setup", json={"password": password, "code": boot}).status_code == 201
+        client.cookies.clear()  # the human's browser starts signed out
+        set_public_url(engine, origin)
+        apply_public_url(app.state.mcp_server, origin)
+        store = ProjectStore(engine)
+        store.create_project("Alpha", project_id="prj-a")
+        store.create_project("Bravo", project_id="prj-b")
+        tokens = TokenStore(engine)
+        admin = tokens.create("admin agent", scopes=["read", "configure", "admin"]).token
+        configure_admin = tokens.create("configure admin", scopes=["configure", "admin"]).token
+        restricted = tokens.create("restricted", scopes=["read", "admin"], projects=["prj-a"]).token
+        reader = tokens.create("reader", scopes=["read"]).token
+
+        def call(
+            arguments: dict[str, Any],
+            *,
+            token: str,
+            capabilities: dict[str, Any] | None = None,
+            state: str | None = None,
+        ) -> dict[str, Any]:
+            meta = {
+                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                "io.modelcontextprotocol/clientInfo": {"name": "gate", "version": "0"},
+                "io.modelcontextprotocol/clientCapabilities": capabilities or url_mode,
+            }
+            params: dict[str, Any] = {"name": tool, "arguments": arguments, "_meta": meta}
+            if state is not None:
+                params["requestState"] = state
+                params["inputResponses"] = {"token_reveal": {"action": "accept"}}
+            reply = client.post(
+                "/mcp",
+                json={"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params},
+                headers={
+                    "Accept": "application/json, text/event-stream",
+                    "Authorization": f"Bearer {token}",
+                    "MCP-Protocol-Version": "2026-07-28",
+                    "Mcp-Method": "tools/call",
+                    "Mcp-Name": tool,
+                },
+            )
+            texts.append(reply.text)
+            assert reply.status_code in (200, 403), reply.text
+            body: dict[str, Any] = reply.json()
+            result: dict[str, Any] = body.get("result", body)
+            return result
+
+        def error_text(result: dict[str, Any]) -> str:
+            assert result.get("isError") is True, result
+            return " ".join(c["text"] for c in result["content"])
+
+        def link_of(asked: dict[str, Any]) -> str:
+            assert asked["resultType"] == "input_required", asked
+            [request] = asked["inputRequests"].values()
+            assert request["params"]["mode"] == "url"
+            url: str = request["params"]["url"]
+            assert url.startswith(f"{origin}/reveal/"), url
+            link = url.rsplit("/", 1)[1]
+            assert link not in asked["requestState"]
+            return link
+
+        # never wider than the caller: a configure+admin token cannot make a propose token, a restricted
+        # caller neither an all-projects token nor one for another project, a read token nothing at all
+        assert "propose" in error_text(
+            call({"name": "proposer", "scopes": ["propose"]}, token=configure_admin)
+        )
+        assert "all projects" in error_text(call({"name": "wide", "scopes": ["read"]}, token=restricted))
+        assert "prj-b" in error_text(
+            call({"name": "other", "scopes": ["read"], "projects": ["prj-b"]}, token=restricted)
+        )
+        assert "admin" in json.dumps(call({"name": "x", "scopes": ["read"]}, token=reader))
+        assert link_of(call({"name": "mine", "scopes": ["read"], "projects": ["prj-a"]}, token=restricted))
+
+        # an admin asks; the agent gets one URL request and its retry learns the outcome only
+        asked = call({"name": "laptop", "scopes": ["read", "configure"]}, token=admin)
+        link = link_of(asked)
+        state = asked["requestState"]
+        pending = call({"name": "laptop", "scopes": ["read", "configure"]}, token=admin, state=state)
+        assert pending["structuredContent"]["outcome"] == "pending", pending
+
+        # the link alone reveals nothing: the shell is public, the request and the reveal need a session
+        shell = client.get(f"/reveal/{link}")
+        assert shell.status_code == 200
+        assert shell.headers["cache-control"] == "no-store"
+        assert shell.headers["referrer-policy"] == "no-referrer"
+        assert client.get(f"/api/reveal/{link}").status_code == 401
+        assert client.post(f"/api/reveal/{link}", json={"scopes": ["read"]}).status_code == 401
+
+        assert client.post("/api/auth/login", json={"password": password}).status_code == 200
+        session = client.cookies.get(SESSION_COOKIE)
+        assert session is not None
+        headers = {CSRF_HEADER: csrf_token(session)}
+        form = client.get(f"/api/reveal/{link}")
+        assert form.status_code == 200, form.text
+        assert form.headers["cache-control"] == "no-store"
+        shown = form.json()
+        assert (shown["name"], shown["scopes"], shown["projects"]) == ("laptop", ["read", "configure"], None)
+        assert shown["setup_token"] is False
+        assert token_shape.search(form.text) is None
+        assert client.post(f"/api/reveal/{link}", json={"scopes": ["read"]}).status_code == 403  # no CSRF
+        wider = client.post(f"/api/reveal/{link}", json={"scopes": ["read", "admin"]}, headers=headers)
+        assert wider.status_code == 422, wider.text  # the page only narrows, and keeps the link
+        revealed = client.post(
+            f"/api/reveal/{link}", json={"scopes": ["read"], "projects": ["prj-a"]}, headers=headers
+        )
+        assert revealed.status_code == 200, revealed.text
+        assert revealed.headers["cache-control"] == "no-store"
+        issued = revealed.json()
+        assert issued["token"].startswith("mia_")
+        assert issued["token"] in issued["snippets"]["claude_code"]
+        verified = tokens.verify(issued["token"])
+        assert verified is not None
+        assert (verified.scopes, verified.projects) == (["read"], ["prj-a"])
+        assert verified.token_id == issued["info"]["token_id"]
+        # shown once: a second open is refused
+        assert client.get(f"/api/reveal/{link}").status_code == 404
+        again_post = client.post(f"/api/reveal/{link}", json={"scopes": ["read"]}, headers=headers)
+        assert again_post.status_code == 404
+        done = call({"name": "laptop", "scopes": ["read", "configure"]}, token=admin, state=state)
+        assert done["structuredContent"]["outcome"] == "done", done
+
+        # under the setup token the human's confirmation on the page replaces "not wider than the caller"
+        boot_asked = call({"name": "first agent", "scopes": ["read", "admin"]}, token=boot)
+        boot_link = link_of(boot_asked)
+        boot_form = client.get(f"/api/reveal/{boot_link}").json()
+        assert (boot_form["scopes"], boot_form["setup_token"]) == (["read", "admin"], True)
+        confirmed = client.post(
+            f"/api/reveal/{boot_link}", json={"scopes": ["read", "admin"], "projects": None}, headers=headers
+        )
+        assert confirmed.status_code == 200, confirmed.text
+        first = tokens.verify(confirmed.json()["token"])
+        assert first is not None
+        assert (first.scopes, first.projects) == (["read", "admin"], None)
+
+        # a client without URL mode gets the link printed once; the page still needs the session
+        no_url: dict[str, Any] = {"elicitation": {"form": {}}}
+        printed = call({"name": "printed", "scopes": ["read"]}, token=admin, capabilities=no_url)
+        assert printed.get("resultType") != "input_required", printed
+        assert printed["structuredContent"]["outcome"] == "pending"
+        assert printed["structuredContent"]["link"].startswith(f"{origin}/reveal/")
+        again = call({"name": "printed", "scopes": ["read"]}, token=admin, capabilities=no_url)
+        assert again["structuredContent"]["link"] is None  # never repeated
+
+        with engine.connect() as conn:
+            rows = conn.execute(select(mcp_calls)).fetchall()
+        assert {r.tool for r in rows} == {tool}
+        audited = [json.dumps([str(v) for v in r]) for r in rows]
+    mcp_out = texts + audited
+    assert [t for t in mcp_out if token_shape.search(t)] == []
+    texts += audited
+    texts += [r.getMessage() for r in caplog.records]
+    texts += list(capfd.readouterr())
+    assert leaks(texts, canaries) == []
+
+
 # --- a secret pasted into a tool argument (P16.12, ADR-0043) -------------------------------------------
 
 

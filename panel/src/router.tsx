@@ -31,6 +31,7 @@ import {
   ProjectSkanTab,
   ProjectSourcesTab,
 } from "@/projects/project-page";
+import { RevealPage } from "@/reveal/reveal-page";
 import { HomePage } from "@/routes/home";
 import { LoginPage } from "@/routes/login";
 import { NotFoundPage } from "@/routes/not-found";
@@ -110,6 +111,16 @@ const confirmRoute = createRoute({
   component: function ConfirmRouteComponent() {
     const { linkId } = confirmRoute.useParams();
     return <ConfirmPage linkId={linkId} />;
+  },
+});
+
+// P17.21: the single-use page where the human creates the agent token an agent asked for (shown once).
+const revealRoute = createRoute({
+  getParentRoute: () => outsideRoute,
+  path: "/reveal/$linkId",
+  component: function RevealRouteComponent() {
+    const { linkId } = revealRoute.useParams();
+    return <RevealPage linkId={linkId} />;
   },
 });
 
@@ -375,7 +386,14 @@ const oauthCallbackRoute = createRoute({
 });
 
 const routeTree = rootRoute.addChildren([
-  outsideRoute.addChildren([setupRoute, loginRoute, connectRoute, confirmRoute, adminSetupRoute]),
+  outsideRoute.addChildren([
+    setupRoute,
+    loginRoute,
+    connectRoute,
+    confirmRoute,
+    revealRoute,
+    adminSetupRoute,
+  ]),
   shellRoute.addChildren([
     homeRoute,
     projectRoute.addChildren([

@@ -15,19 +15,32 @@
   ``mia mcp-bundle`` writes. It holds no token and no user data.
 
 The models keep their names; P20.04 added ``McpPreset`` and the two preset fields of ``McpTab``.
+
+Token reveal (P17.21, ADR-0045): ``mcp_token_create`` never returns a token. It seals the request (name,
+scopes, projects, tables, the user-level tables switch and whether the setup token asked) in the vault under
+its ``token_reveal`` link (``seal_token_request``); the link stores only the request's digest. The reveal page
+(``mia.panel_api.reveal_page``) reads it back (``open_token_request``), lets the human narrow the scopes and
+projects (``narrowed``, never wider) and only then creates the token through ``TokenStore.create`` and shows
+it once. A request nobody confirms therefore never leaves a live token behind.
 """
 
+import hashlib
+import json
 import tempfile
+from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Final, Literal
+from typing import Any, Final, Literal
 
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import Engine
 
 from mia.mcp.mcpb import build_mcpb
 from mia.mcp.tokens import DEFAULT_PRESET, TOKEN_PRESETS, TokenInfo, TokenStore, endpoint_url
+from mia.state.human_links import sealed_record_id
 from mia.state.projects import ProjectStore
 from mia.state.settings import public_url
+from mia.vault import Vault, VaultError
 
 __all__ = [
     "BUNDLE_FILE_NAME",
@@ -37,9 +50,13 @@ __all__ = [
     "McpTab",
     "McpTokenInfo",
     "Scope",
+    "TokenRequest",
     "bundle_bytes",
     "mcp_tab",
+    "narrowed",
+    "open_token_request",
     "revoke_token",
+    "seal_token_request",
     "token_info",
     "token_presets",
 ]
@@ -142,3 +159,101 @@ def bundle_bytes() -> bytes:
     """The ``mia.mcpb`` bytes: deterministic, the same as ``mia mcp-bundle`` writes (no token inside)."""
     with tempfile.TemporaryDirectory(prefix="mia-mcpb-") as folder:
         return build_mcpb(Path(folder) / BUNDLE_FILE_NAME).read_bytes()
+
+
+# --- token reveal (P17.21) -------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class TokenRequest:
+    """What an agent asked ``mcp_token_create`` for; sealed under the reveal link until the human confirms."""
+
+    name: str
+    """Written by the agent: untrusted on the page (S-08)."""
+    scopes: tuple[str, ...]
+    projects: tuple[str, ...] | None
+    """``None``: all projects."""
+    tables: tuple[str, ...] | None
+    user_level_tables: bool
+    setup_token: bool
+    """Asked with the setup token: the human's confirmation replaces "not wider than the caller"."""
+
+    def canonical(self) -> str:
+        return json.dumps(
+            {
+                "name": self.name,
+                "scopes": list(self.scopes),
+                "projects": None if self.projects is None else list(self.projects),
+                "tables": None if self.tables is None else list(self.tables),
+                "user_level_tables": self.user_level_tables,
+                "setup_token": self.setup_token,
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+        )
+
+    def digest(self) -> str:
+        """The hex SHA-256 of the canonical request: the page reveals only what was asked."""
+        return hashlib.sha256(self.canonical().encode()).hexdigest()
+
+
+def seal_token_request(vault: Vault, link_hash: str, request: TokenRequest) -> None:
+    """Seal the request under the link's vault record (swept with the link)."""
+    vault.put(sealed_record_id(link_hash), request.canonical())
+
+
+def _strings(value: Any) -> tuple[str, ...] | None:
+    if value is None:
+        return None
+    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+        raise ValueError("not a list of strings")
+    return tuple(value)
+
+
+def open_token_request(vault: Vault, link_hash: str, digest: str | None) -> TokenRequest | None:
+    """The sealed request while it still matches ``digest``; ``None`` when missing, unreadable or changed."""
+    record = sealed_record_id(link_hash)
+    if digest is None or not vault.exists(record):
+        return None
+    try:
+        data = json.loads(vault.get(record).reveal())
+        scopes = _strings(data["scopes"])
+        request = TokenRequest(
+            name=str(data["name"]),
+            scopes=() if scopes is None else scopes,
+            projects=_strings(data["projects"]),
+            tables=_strings(data["tables"]),
+            user_level_tables=bool(data["user_level_tables"]),
+            setup_token=bool(data["setup_token"]),
+        )
+    except (VaultError, ValueError, KeyError, TypeError):
+        return None
+    return request if request.digest() == digest else None
+
+
+def narrowed(
+    request: TokenRequest, scopes: Sequence[str], projects: Sequence[str] | None
+) -> tuple[tuple[str, ...], tuple[str, ...] | None]:
+    """The scopes and projects the human chose, checked to be no wider than the request.
+
+    Raises ``ValueError`` (the page's 422) for no scope, a scope or project the agent did not ask for, or all
+    projects when the agent asked for some."""
+    chosen = tuple(s for s in request.scopes if s in set(scopes))
+    extra = sorted(set(scopes) - set(request.scopes))
+    if extra:
+        raise ValueError(f"the agent did not ask for {', '.join(extra)}; the page only narrows the request")
+    if not chosen:
+        raise ValueError("choose at least one permission")
+    if projects is None:
+        if request.projects is not None:
+            raise ValueError("the agent asked for some projects only; choose among them")
+        return chosen, None
+    picked = tuple(sorted(set(projects)))
+    if not picked:
+        raise ValueError("choose at least one project, or keep all projects")
+    if request.projects is not None:
+        outside = [p for p in picked if p not in request.projects]
+        if outside:
+            raise ValueError(f"the agent did not ask for {', '.join(outside)}; the page can only narrow")
+    return chosen, picked

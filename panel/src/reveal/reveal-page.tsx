@@ -1,0 +1,250 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { type SyntheticEvent, useState } from "react";
+
+import type { components } from "@/api/schema";
+import { errorMessage, useApi } from "@/api/context";
+import { AUTH_QUERY_KEY, useAuthStatus } from "@/api/queries";
+import { BrandLogo } from "@/components/brand-logo";
+import { ErrorText } from "@/components/form";
+import { LoginForm } from "@/components/login-form";
+import { QueryFallback } from "@/components/states";
+import { Button } from "@/components/ui/button";
+import { PERMISSION_NAMES } from "@/mcp/clients";
+import { CopyBlock } from "@/mcp/token-flow";
+import { useResolvedTheme } from "@/theme/theme";
+
+type RevealForm = components["schemas"]["RevealForm"];
+type Issued = components["schemas"]["McpIssuedToken"];
+type Permission = RevealForm["scopes"][number];
+
+/** Shown when the link is unknown, used or expired: the agent makes a new one. */
+const GONE = "This link is unknown, used or expired. Ask your agent for a new one.";
+
+const SNIPPET_LABELS: Record<string, string> = {
+  claude_code: "Claude Code",
+  cursor: "Cursor",
+  codex: "Codex CLI",
+  gemini_cli: "Gemini CLI",
+};
+
+/**
+ * The single-use page where the human creates the agent token an agent asked for (P17.21). The link alone
+ * never shows the request: without a session the panel sign-in comes first. The human may only narrow the
+ * permissions and projects; the token is then shown here once and never reaches the agent's chat.
+ */
+export function RevealPage({ linkId }: { linkId: string }) {
+  const queryClient = useQueryClient();
+  const auth = useAuthStatus();
+  const theme = useResolvedTheme();
+
+  if (auth.data === undefined) return <QueryFallback query={auth} label="the sign-in state" />;
+  if (auth.data.setup_required) {
+    return (
+      <section className="mx-auto mt-8 max-w-[480px] space-y-2">
+        <h1 className="text-xl font-semibold">MIA is not set up yet</h1>
+        <p>Set the admin password first, then ask your agent for a new link.</p>
+      </section>
+    );
+  }
+  if (!auth.data.authenticated) {
+    return (
+      <section
+        aria-labelledby="reveal-sign-in"
+        className="mx-auto mt-8 w-full max-w-[400px] space-y-6 rounded-xl border border-border bg-card p-8 text-card-foreground shadow-sm"
+      >
+        <div className="flex flex-col items-center gap-4">
+          <BrandLogo variant="lockup" ground={theme} decorative className="h-10" />
+          <h1 id="reveal-sign-in" className="text-xl font-semibold">
+            Sign in to create the token
+          </h1>
+        </div>
+        <LoginForm
+          totp={auth.data.totp_enabled}
+          onSignedIn={() => {
+            void queryClient.invalidateQueries({ queryKey: AUTH_QUERY_KEY });
+          }}
+        />
+      </section>
+    );
+  }
+  return <RevealRequest linkId={linkId} />;
+}
+
+function RevealRequest({ linkId }: { linkId: string }) {
+  const client = useApi();
+  const form = useQuery({
+    queryKey: ["reveal", linkId],
+    retry: false,
+    queryFn: async (): Promise<RevealForm> => {
+      const { data, error } = await client.GET("/api/reveal/{link_id}", {
+        params: { path: { link_id: linkId } },
+      });
+      if (data === undefined) throw new Error(errorMessage(error, GONE));
+      return data;
+    },
+  });
+  const [issued, setIssued] = useState<Issued | null>(null);
+
+  if (issued !== null) return <ShownOnce issued={issued} />;
+  if (form.data === undefined) return <QueryFallback query={form} label="the request" />;
+  return <RevealChoice linkId={linkId} detail={form.data} onIssued={setIssued} />;
+}
+
+function RevealChoice({
+  linkId,
+  detail,
+  onIssued,
+}: {
+  linkId: string;
+  detail: RevealForm;
+  onIssued: (issued: Issued) => void;
+}) {
+  const client = useApi();
+  const [scopes, setScopes] = useState<Permission[]>(detail.scopes);
+  const asked = detail.projects;
+  const [selected, setSelected] = useState<string[]>(
+    asked ?? detail.project_choices.map((p) => p.project_id),
+  );
+  const [allProjects, setAllProjects] = useState(asked === null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function submit(event: SyntheticEvent) {
+    event.preventDefault();
+    setError(null);
+    if (scopes.length === 0) {
+      setError("Keep at least one permission.");
+      return;
+    }
+    if (!allProjects && selected.length === 0) {
+      setError("Keep at least one project.");
+      return;
+    }
+    setBusy(true);
+    const { data, error: failure } = await client.POST("/api/reveal/{link_id}", {
+      params: { path: { link_id: linkId } },
+      body: {
+        scopes: detail.scopes.filter((s) => scopes.includes(s)),
+        projects: allProjects ? null : selected,
+      },
+    });
+    setBusy(false);
+    if (data === undefined) {
+      setError(errorMessage(failure, "The token could not be created."));
+      return;
+    }
+    onIssued(data);
+  }
+
+  return (
+    <section
+      className="mx-auto mt-8 w-full max-w-[560px] space-y-4"
+      aria-labelledby="reveal-heading"
+    >
+      <h1 id="reveal-heading" className="text-xl font-semibold">
+        Create an agent token
+      </h1>
+      <p>
+        Your agent asked for a token. You may remove permissions or projects; you cannot add any.
+        The token is shown once on this page, never in your agent&apos;s chat.
+      </p>
+      {detail.setup_token ? (
+        <p>
+          Your agent asked with the setup token, so what you keep here is what the new token may do.
+        </p>
+      ) : null}
+      <div
+        className="space-y-1 rounded-md border border-border p-4"
+        aria-label="Written by your agent"
+      >
+        <p className="text-sm font-medium">Token name (written by your agent)</p>
+        <p className="break-words whitespace-pre-wrap">{detail.name}</p>
+      </div>
+      <form className="space-y-4" onSubmit={(event) => void submit(event)} noValidate>
+        <fieldset className="space-y-1">
+          <legend className="text-sm font-medium">What the agent may do</legend>
+          {detail.scopes.map((scope) => (
+            <label key={scope} className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={scopes.includes(scope)}
+                onChange={(event) => {
+                  const on = event.target.checked;
+                  setScopes((current) =>
+                    on ? [...current, scope] : current.filter((s) => s !== scope),
+                  );
+                }}
+              />
+              {PERMISSION_NAMES[scope]}
+            </label>
+          ))}
+        </fieldset>
+        <fieldset className="space-y-1">
+          <legend className="text-sm font-medium">Projects</legend>
+          {asked === null ? (
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={allProjects}
+                onChange={(event) => {
+                  setAllProjects(event.target.checked);
+                }}
+              />
+              All projects
+            </label>
+          ) : null}
+          {allProjects ? null : (
+            <ul className="space-y-1" aria-label="Projects this token may read">
+              {detail.project_choices.map((project) => (
+                <li key={project.project_id}>
+                  <label className="flex items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      checked={selected.includes(project.project_id)}
+                      onChange={(event) => {
+                        const on = event.target.checked;
+                        setSelected((current) =>
+                          on
+                            ? [...current, project.project_id]
+                            : current.filter((p) => p !== project.project_id),
+                        );
+                      }}
+                    />
+                    {project.name}
+                  </label>
+                </li>
+              ))}
+            </ul>
+          )}
+        </fieldset>
+        {error === null ? null : <ErrorText>{error}</ErrorText>}
+        <Button type="submit" disabled={busy}>
+          Create and show the token
+        </Button>
+      </form>
+    </section>
+  );
+}
+
+function ShownOnce({ issued }: { issued: Issued }) {
+  return (
+    <section
+      className="mx-auto mt-8 w-full max-w-[640px] space-y-4"
+      aria-labelledby="shown-heading"
+    >
+      <h1 id="shown-heading" className="text-xl font-semibold">
+        Copy this token now
+      </h1>
+      <p>
+        It is shown only this once; MIA keeps only a fingerprint of it. Put it into your
+        agent&apos;s configuration, never into the chat. Then go back to your agent.
+      </p>
+      <CopyBlock label="Your new token" text={issued.token} />
+      {Object.entries(issued.snippets).map(([client, text]) => (
+        <CopyBlock key={client} label={SNIPPET_LABELS[client] ?? client} text={text} />
+      ))}
+    </section>
+  );
+}
