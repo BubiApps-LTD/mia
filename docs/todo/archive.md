@@ -682,3 +682,44 @@ P0 and P10 stay open in `TODO.md` for their manual-gated tasks and P16–P19 for
 - [x] ⛓P19.07 **P19.13 — Cycle imports refuse an active note linking to an archived note.** `service.py:878`, [scenario](../product/project-memory-tasks.md#p1913-review). Kaynak: P19 faz review.
 - [x] ⛓P19.07 **P19.14 — A permanent size refusal must not discard a valid import cycle.** `service.py:898`, [scenario](../product/project-memory-tasks.md#p1914-review). Kaynak: P19 faz review.
 - [x] ⛓P19.07 **P19.15 — Damaged bzip2 or LZMA zip members are refused per file.** `importer.py:175`, [scenario](../product/project-memory-tasks.md#p1915-review). Kaynak: P19 faz review.
+
+## P16, P17, P18, P19, P20 chain tasks closed (moved 2026-12-21)
+
+Closed by the public-readiness chain of 2026-12-21 and moved here for the TODO budget.
+
+### P16 chain
+
+- [x] ⏸M31 **P16.01 — Decision: human approval channel over MCP (U-02).** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1601).
+- [x] ⏸M32 **P16.02 — Decision: printed-link fallback for clients without URL elicitation.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1602). [Amended](../product/public-readiness-setup-tasks.md#released-amendments).
+- [x] ⏸M33 **P16.03 — Decision: bootstrap setup token and the single-use admin setup page.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1603). [Amended](../product/public-readiness-setup-tasks.md#released-amendments).
+- [x] ⛓P16.02,P16.09,P20.02 **P16.10 — Clients without URL elicitation get a printed single-use link.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1610). [Amended](../product/public-readiness-setup-tasks.md#released-amendments). Kritik yol.
+- [x] ⛓P16.03,P16.06,P16.13 **P16.14 — `mia setup-token` issues a short-lived setup token that reaches only the setup tools (never logged).** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1614). [Amended](../product/public-readiness-setup-tasks.md#released-amendments). Kritik yol.
+- [x] ⛓P16.08,P16.09,P16.14,P20.02 **P16.15 — The human sets the admin password, TOTP and key backup on a single-use setup page (`setup_admin_link`).** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1615). [Amended](../product/public-readiness-setup-tasks.md#released-amendments). Kritik yol.
+
+### P17 chain
+
+- [x] ⛓P16.08,P16.09,P16.14,P20.02 **P17.21 — A new agent token is shown once on a MIA page (`mcp_token_create`).** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1721). [Amended](../product/public-readiness-setup-tasks.md#released-amendments). Kritik yol.
+- [x] ⛓P16.01,P16.08,P16.09,P20.02 **P17.27 — The human approves one action on a single-use review page (`actions_review_link`).** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1727). [Amended](../product/public-readiness-setup-tasks.md#released-amendments). Kritik yol.
+- [x] ⛓P16.13,P16.15,P16.20,P17.04,P17.07,P17.11,P17.13,P17.21 **P17.32 — Scenario: zero install to the first answer over MCP only (`scn_mcp_only_setup`).** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1732). [Amended](../product/public-readiness-setup-tasks.md#released-amendments).
+- [x] ⛓P16.18,P16.19,P17.01,P17.02,P17.03,P17.04,P17.05,P17.06,P17.07,P17.08,P17.09,P17.10,P17.11,P17.12,P17.13,P17.14,P17.15,P17.16,P17.17,P17.18,P17.19,P17.20,P17.21,P17.22,P17.23,P17.24,P17.25,P17.26,P17.27,P17.28,P17.29,P17.30,P17.31,P17.32 **P17.33 — No planned parity row remains.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1733).
+
+### P18 chain
+
+- [x] **P18.01 — Owner decision: how agent memory writes land.** Spec: [P18](../product/project-memory-tasks.md#p1801).
+- [x] **P18.02 — Owner decision: figures in memory (U-01).** Spec: [P18](../product/project-memory-tasks.md#p1802).
+- [x] ⛓P18.02,P18.05 **P18.07 — Figures carry a date and a source.** Spec: [P18](../product/project-memory-tasks.md#p1807).
+
+### P19 chain
+
+- [x] ⛓P19.01,P18.01 **P19.04 — Review queue: confirm, held writes, stale facts.** Spec: [P19](../product/project-memory-tasks.md#p1904).
+- [x] ⛓P19.04,P18.14,P18.15 **P19.08 — End-to-end: an agent learns in one conversation and knows in the next.** Spec: [P19](../product/project-memory-tasks.md#p1908). Kritik yol.
+
+### P20 chain
+
+- [x] **P20.01 — The capture pipeline uses a fake RevenueCat and makes no real API call.** Spec: [P20](../product/public-readiness-setup-tasks.md#p2001).
+- [x] **P20.02 — Credential and confirm links work on a loopback install.** Spec: [P20](../product/public-readiness-setup-tasks.md#p2002). Kritik yol.
+- [x] ⛓P20.02 **P20.03 — `MIA_LOCAL_URL` and the container name `mia`.** Spec: [P20](../product/public-readiness-setup-tasks.md#p2003). Kritik yol.
+- [x] ⛓P20.01,P20.02 **P20.04 — Token presets; the default preset can set MIA up.** Spec: [P20](../product/public-readiness-setup-tasks.md#p2004). Kritik yol.
+- [x] ⛓P20.01 **P20.05 — The Data page becomes a three-pane explorer (J-19).** Spec: [P20](../product/public-readiness-setup-tasks.md#p2005).
+- [x] ⛓P20.01 **P20.06 — The demo window ends yesterday, `--end` pins it, and the range is shown.** Spec: [P20](../product/public-readiness-setup-tasks.md#p2006). Kritik yol.
+- [x] **P20.07 — `complete_setup` needs an admin password.** Spec: [P20](../product/public-readiness-setup-tasks.md#p2007). Kritik yol.

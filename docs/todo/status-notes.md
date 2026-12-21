@@ -66,4 +66,6 @@ P18 — Project memory: store, budgets and agent access, IN_PROGRESS on 2026-12-
 
 ## P19
 
+- 2026-12-21: the chain parked P19 on P19-R3-1 (a runlog entry that the byte cap rotates out in its own write was never screened; held writes stored it in `memory_proposals.rotated`). The phase reverts broke the append-only RUNLOG gate, so the reverts were dropped before any push and the work was kept; P19.16 fixes the screening contract at its root and P19.17–P19.21 carry the five minor review leftovers. The first run's head is on `park/mia-202612210718-P19`.
+
 P19 — Project memory: panel, curation and portability, IN_PROGRESS on 2026-12-21: — (P19.01–P19.07, P19.09–P19.15 done, phase recorded, re-review r0 clean; P19.04 review queue done 2026-12-21 after M40; P19.08 `scn_project_memory` done 2026-12-21; every P19 task done)

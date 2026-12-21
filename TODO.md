@@ -32,7 +32,7 @@ Longer per-phase history: [status notes](docs/todo/status-notes.md).
 | P16 | IN_PROGRESS | MCP parity infrastructure and agent-first setup | P16.26, P16.27 (from phase review; P16.01–P16.03 decided; P16.10 printed link; P16.14 `mia setup-token`; P16.15 admin setup page) ([notes](docs/todo/status-notes.md#p16)) |
 | P17 | IN_PROGRESS | MCP tools for every panel screen | P17.44 (P17.33 strict `mcp:parity` done) ([notes](docs/todo/status-notes.md#p17)) |
 | P18 | IN_PROGRESS | Project memory: store, budgets and agent access | P18.19, P18.20, P18.21, P18.22 (phase review follow-ups; P18.07 figure check built, ADR-0053) ([notes](docs/todo/status-notes.md#p18)) |
-| P19 | IN_PROGRESS | Project memory: panel, curation and portability | — (P19.08 `scn_project_memory` done; every P19 task done) ([notes](docs/todo/status-notes.md#p19)) |
+| P19 | IN_PROGRESS | Project memory: panel, curation and portability | P19.16 (root cause of the parked finding P19-R3-1), P19.17, P19.18, P19.19, P19.20, P19.21 (phase-review leftovers) ([notes](docs/todo/status-notes.md#p19)) |
 | P20 | IN_PROGRESS | Public-readiness UX blockers | P20.08, P20.09, P20.10, P20.11 (phase-review leftovers, minor) |
 | P21 | NOT_STARTED | Agent-first setup | P21.01 (after P20 and P16, soft) |
 | P22 | NOT_STARTED | Demo story | P22.01 (after P21, soft) |
@@ -229,13 +229,8 @@ infra/scripts/gate verify:smoke
 - **Amaç:** An installer can set MIA up with an agent over MCP alone: new scopes, bootstrap token, human pages reached through URL elicitation for secrets and approvals, generated guide resources and instructions, and the `mcp:parity` gate ([specs](docs/product/mcp-panel-parity-tasks.md), [parity table](docs/mcp/panel-parity.md), ADR-0043…0047).
 
 ### Tasks
-- [x] ⏸M31 **P16.01 — Decision: human approval channel over MCP (U-02).** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1601).
-- [x] ⏸M32 **P16.02 — Decision: printed-link fallback for clients without URL elicitation.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1602). [Amended](docs/product/public-readiness-setup-tasks.md#released-amendments).
-- [x] ⏸M33 **P16.03 — Decision: bootstrap setup token and the single-use admin setup page.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1603). [Amended](docs/product/public-readiness-setup-tasks.md#released-amendments).
+- 6 closed tasks of the 2026-12-21 chain moved to [docs/todo/archive.md](docs/todo/archive.md#p16-p17-p18-p19-p20-chain-tasks-closed-moved-2026-12-21) for the TODO budget.
 - 19 closed tasks moved to [docs/todo/archive.md](docs/todo/archive.md#p0-p10-p16-p17-p18-p19-closed-tasks-moved-2026-12-21) on 2026-12-21 for the TODO budget.
-- [x] ⛓P16.02,P16.09,P20.02 **P16.10 — Clients without URL elicitation get a printed single-use link.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1610). [Amended](docs/product/public-readiness-setup-tasks.md#released-amendments). Kritik yol.
-- [x] ⛓P16.03,P16.06,P16.13 **P16.14 — `mia setup-token` issues a short-lived setup token that reaches only the setup tools (never logged).** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1614). [Amended](docs/product/public-readiness-setup-tasks.md#released-amendments). Kritik yol.
-- [x] ⛓P16.08,P16.09,P16.14,P20.02 **P16.15 — The human sets the admin password, TOTP and key backup on a single-use setup page (`setup_admin_link`).** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1615). [Amended](docs/product/public-readiness-setup-tasks.md#released-amendments). Kritik yol.
 - [ ] ⛓P16.10 **P16.26 — The printed-link fallback reports a link the client never received.** `backend/mia/mcp/elicit.py:171`: a URL-mode link a closed client never showed makes a later client without URL elicitation get `pending` with no URL until `new_link` or expiry. Kaynak: P16 faz review.
 - [ ] ⛓P16.14 **P16.27 — The server directs bootstrap clients to guides they cannot read.** `backend/mia/mcp/instructions.md:5`: a `mia setup-token` caller is told to read `mia://guide/setup` and `mia://guide/tools`, but the scope check rejects bootstrap callers. Kaynak: P16 faz review.
 
@@ -256,11 +251,8 @@ infra/scripts/gate verify:smoke
 - **Amaç:** Every panel route and wizard step has its MCP tool or a documented human-page exception; an agent goes from zero install to the first answer over MCP only ([specs](docs/product/mcp-panel-parity-tasks.md), [parity table](docs/mcp/panel-parity.md)).
 
 ### Tasks
+- 4 closed tasks of the 2026-12-21 chain moved to [docs/todo/archive.md](docs/todo/archive.md#p16-p17-p18-p19-p20-chain-tasks-closed-moved-2026-12-21) for the TODO budget.
 - 39 closed tasks moved to [docs/todo/archive.md](docs/todo/archive.md#p0-p10-p16-p17-p18-p19-closed-tasks-moved-2026-12-21) on 2026-12-21 for the TODO budget.
-- [x] ⛓P16.08,P16.09,P16.14,P20.02 **P17.21 — A new agent token is shown once on a MIA page (`mcp_token_create`).** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1721). [Amended](docs/product/public-readiness-setup-tasks.md#released-amendments). Kritik yol.
-- [x] ⛓P16.01,P16.08,P16.09,P20.02 **P17.27 — The human approves one action on a single-use review page (`actions_review_link`).** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1727). [Amended](docs/product/public-readiness-setup-tasks.md#released-amendments). Kritik yol.
-- [x] ⛓P16.13,P16.15,P16.20,P17.04,P17.07,P17.11,P17.13,P17.21 **P17.32 — Scenario: zero install to the first answer over MCP only (`scn_mcp_only_setup`).** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1732). [Amended](docs/product/public-readiness-setup-tasks.md#released-amendments).
-- [x] ⛓P16.18,P16.19,P17.01,P17.02,P17.03,P17.04,P17.05,P17.06,P17.07,P17.08,P17.09,P17.10,P17.11,P17.12,P17.13,P17.14,P17.15,P17.16,P17.17,P17.18,P17.19,P17.20,P17.21,P17.22,P17.23,P17.24,P17.25,P17.26,P17.27,P17.28,P17.29,P17.30,P17.31,P17.32 **P17.33 — No planned parity row remains.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1733).
 
 - [ ] **P17.44 — The token reveal page shows the requested table access.** A read token limited to one table and an unrestricted read token look identical on the confirmation page (panel/src/reveal/reveal-page.tsx:165), although the response carries the table allowlist and user-level access flag. Source: P17 faz review.
 ### Kabul kriterleri
@@ -280,10 +272,8 @@ infra/scripts/gate verify:smoke
 - **Amaç:** Every project keeps a small, curated, versioned Markdown memory (overview, product, ads, revenue, data notes, decisions, glossary, conventions, topics, runlog) that agents write from conversations and read at the start of the next one; limits are refused at write time ([specs](docs/product/project-memory-tasks.md), [research](docs/research/project-memory-2026-12/README.md), ADR-0050…0054). Every operation also exists in the panel (P16 parity).
 
 ### Tasks
-- [x] **P18.01 — Owner decision: how agent memory writes land.** Spec: [P18](docs/product/project-memory-tasks.md#p1801).
-- [x] **P18.02 — Owner decision: figures in memory (U-01).** Spec: [P18](docs/product/project-memory-tasks.md#p1802).
+- 3 closed tasks of the 2026-12-21 chain moved to [docs/todo/archive.md](docs/todo/archive.md#p16-p17-p18-p19-p20-chain-tasks-closed-moved-2026-12-21) for the TODO budget.
 - 13 closed tasks moved to [docs/todo/archive.md](docs/todo/archive.md#p0-p10-p16-p17-p18-p19-closed-tasks-moved-2026-12-21) on 2026-12-21 for the TODO budget.
-- [x] ⛓P18.02,P18.05 **P18.07 — Figures carry a date and a source.** Spec: [P18](docs/product/project-memory-tasks.md#p1807).
 - [ ] **P18.19 — Markdown list numbering is not a metric value.** A note line `1. Revenue comes from RevenueCat.` is refused with `memory_figure` (backend/mia/memory/figures.py:119), although it holds no value. Source: P18 faz review.
 - [ ] **P18.20 — The figure check validates the date and the source reference.** `as of 2026-02-30` and an empty `sql:` pass (backend/mia/memory/figures.py:133); require a real calendar date and a non-empty query id. Source: P18 faz review.
 - [ ] **P18.21 — Inline code does not hide figures from the check.** A value written as inline code is removed before detection (backend/mia/memory/figures.py:118) and stored without a date or source. Source: P18 faz review.
@@ -310,9 +300,14 @@ infra/scripts/gate memory:budget
 - **Amaç:** The owner reads, edits, confirms, reviews, reverts, exports and imports each project's memory in a finished panel tab, and an agent provably recalls in a new conversation what it learned in an earlier one ([specs](docs/product/project-memory-tasks.md)).
 
 ### Tasks
+- 2 closed tasks of the 2026-12-21 chain moved to [docs/todo/archive.md](docs/todo/archive.md#p16-p17-p18-p19-p20-chain-tasks-closed-moved-2026-12-21) for the TODO budget.
 - 13 closed tasks moved to [docs/todo/archive.md](docs/todo/archive.md#p0-p10-p16-p17-p18-p19-closed-tasks-moved-2026-12-21) on 2026-12-21 for the TODO budget.
-- [x] ⛓P19.01,P18.01 **P19.04 — Review queue: confirm, held writes, stale facts.** Spec: [P19](docs/product/project-memory-tasks.md#p1904).
-- [x] ⛓P19.04,P18.14,P18.15 **P19.08 — End-to-end: an agent learns in one conversation and knows in the next.** Spec: [P19](docs/product/project-memory-tasks.md#p1908). Kritik yol.
+- [ ] **P19.16 — Every runlog entry is screened itself, also when it rotates out in the same write (P19-R3-1).** Spec: [P19](docs/product/project-memory-tasks.md#p1916). Kritik yol.
+- [ ] ⛓P19.16 **P19.17 — Approving a held edit keeps its verification date.** `backend/mia/memory/service.py:600`, [scenario](docs/product/project-memory-tasks.md#p1917-review). Kaynak: P19 faz review. Kritik yol.
+- [ ] ⛓P19.16 **P19.18 — An approved held write counts once against the agent's write rate.** `backend/mia/memory/service.py:619`, [scenario](docs/product/project-memory-tasks.md#p1918-review). Kaynak: P19 faz review. Kritik yol.
+- [ ] ⛓P19.16 **P19.19 — Edit and approve keeps `as_of` and `supersedes`.** `panel/src/projects/memory/memory-review.tsx:289`, [scenario](docs/product/project-memory-tasks.md#p1919-review). Kaynak: P19 faz review.
+- [ ] ⛓P19.19 **P19.20 — The approval diff shows a change of `as_of` or `supersedes`.** `backend/mia/panel_api/memory.py:466`, [scenario](docs/product/project-memory-tasks.md#p1920-review). Kaynak: P19 faz review. Kritik yol.
+- [ ] ⛓P19.20 **P19.21 — Still true never verifies a revision the owner has not seen.** `panel/src/projects/memory/memory-review.tsx:528`, [scenario](docs/product/project-memory-tasks.md#p1921-review). Kaynak: P19 faz review.
 
 ### Kabul kriterleri
 - `scn_project_memory` passes on the demo site; `mcp:parity` lists every memory tool with its panel route or a reasoned exemption.
@@ -331,13 +326,7 @@ infra/scripts/gate verify:smoke
 - **Amaç:** Remove the blockers between a newcomer and a first answer that need no owner decision: a capture pipeline that calls no real API, credential and confirm links that work on a loopback install, the host port and the container name `mia`, token presets whose default can set MIA up, a Data page that fits two screens, a demo window that ends yesterday and an admin-password precondition on `complete` ([specs](docs/product/public-readiness-setup-tasks.md), [research](docs/research/public-readiness-2026-12/README.md), [decisions](docs/research/public-readiness-2026-12/decisions.md); owner-approved plan of 2026-12-21).
 
 ### Tasks
-- [x] **P20.01 — The capture pipeline uses a fake RevenueCat and makes no real API call.** Spec: [P20](docs/product/public-readiness-setup-tasks.md#p2001).
-- [x] **P20.02 — Credential and confirm links work on a loopback install.** Spec: [P20](docs/product/public-readiness-setup-tasks.md#p2002). Kritik yol.
-- [x] ⛓P20.02 **P20.03 — `MIA_LOCAL_URL` and the container name `mia`.** Spec: [P20](docs/product/public-readiness-setup-tasks.md#p2003). Kritik yol.
-- [x] ⛓P20.01,P20.02 **P20.04 — Token presets; the default preset can set MIA up.** Spec: [P20](docs/product/public-readiness-setup-tasks.md#p2004). Kritik yol.
-- [x] ⛓P20.01 **P20.05 — The Data page becomes a three-pane explorer (J-19).** Spec: [P20](docs/product/public-readiness-setup-tasks.md#p2005).
-- [x] ⛓P20.01 **P20.06 — The demo window ends yesterday, `--end` pins it, and the range is shown.** Spec: [P20](docs/product/public-readiness-setup-tasks.md#p2006). Kritik yol.
-- [x] **P20.07 — `complete_setup` needs an admin password.** Spec: [P20](docs/product/public-readiness-setup-tasks.md#p2007). Kritik yol.
+- 7 closed tasks of the 2026-12-21 chain moved to [docs/todo/archive.md](docs/todo/archive.md#p16-p17-p18-p19-p20-chain-tasks-closed-moved-2026-12-21) for the TODO budget.
 - [ ] ⛓P20.05 **P20.08 — The Data preview shows the statement it ran.** `panel/src/data/data-page.tsx:416`: the preview shows and opens `LIMIT 50` but the endpoint runs `LIMIT 51` to detect truncation, so J-19(a) fails. Kaynak: P20 faz review.
 - [ ] ⛓P20.03 **P20.09 — The installer prints the port it published.** `deploy/install.sh:68`: with `MIA_PORT=8791` the success message and SSH tunnel command still say 8790. Kaynak: P20 faz review.
 - [ ] ⛓P20.05 **P20.10 — The schema tree says "first sync pending" for a connected source with no build yet.** `panel/src/data/data-page.tsx:243`: a connected RevenueCat with no table, no last pull and `in_generation` false shows "No source connected". Kaynak: P20 faz review.

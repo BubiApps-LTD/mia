@@ -1,6 +1,6 @@
 # P18–P19 task specs: project memory
 
-> Last updated: 2026-12-09 — P18.00 plan (review r0 folded in) · Source: owner request of 2026-12-09 (per-project agent memory), [research](../research/project-memory-2026-12/README.md), ADR-0050…0054 (Proposed)
+> Last updated: 2026-12-21 — P19.16 and the review follow-ups P19.17–P19.21 added; 2026-12-09 — P18.00 plan (review r0 folded in) · Source: owner request of 2026-12-09 (per-project agent memory), [research](../research/project-memory-2026-12/README.md), ADR-0050…0054 (Proposed)
 > Kept here so TODO stays within its budget. Each task names its design, the test that must be red before the code and its acceptance. Every operation is available in the panel and over MCP (the P16 parity rule, ADR-0046 in the P16 plan); panel-only operations use a reason from that rule's closed list ([parity](#parity-with-the-panel)).
 
 ## Why this phase
@@ -297,6 +297,28 @@ Every memory tool has a panel route on the same service (`mia.memory.service.Mem
 - **Test (red first):** the scenario itself, red until P19.04.
 - **Accept:** the scenario green in K2.
 
+<a id="p1916"></a>
+## P19.16 — Every runlog entry is screened itself, also when it rotates out in the same write (P19-R3-1).
+
+**Goal:** No memory write path stores unscreened text anywhere: not in a note, a revision, a month page, the search index or a held proposal (its body and its `rotated` list). **Depends on:** P19.04. Kritik yol.
+
+- **Why:** the 2026-12-21 chain parked P19 on the hard finding P19-R3-1. `_log_guard` (`backend/mia/memory/service.py`) screens the runlog body **after** rotation and checks only figures on the new entry. When the byte cap rotates the new entry itself out (a runlog of about 5,970 B of prose lines with no entry), the entry is in no screened text: with review off it lands on the month page (`_page_guard` checks budgets only, on the promise that entries were screened when logged), and with review on it is stored in `memory_proposals.rotated` (migration 0039) before the owner decides. Three review rounds patched the rotation bookkeeping; none fixed this screening contract.
+- **Design:**
+  - **Contract:** a runlog entry is screened on its own before it is written or held. `_log_guard` calls `screen` on the entry (the same matchers and allowed addresses as the body) next to `check_figures(entry)`; a finding refuses the write with `memory_screen`, naming the entry's line. The body screen stays.
+  - **One statement, enforced by a test, not by convention:** every text a memory write persists was screened in that write or in the write that first stored it. The places: `memory_notes` (title, summary, body), `memory_revisions`, `memory_fts`, month pages `runlog-YYYY-MM`, and `memory_proposals` (title, summary, body, `rotated`, `distinct_from`). `_page_guard` keeps "budgets only" and its docstring names the reason: only `_append_entry` moves lines to a month page, and every line it can move is an entry that passed `_log_guard` or a line of a body that passed `_guard`.
+  - **Held writes:** `_land` stores in `rotated` only lines that the previewed write moved; with the entry screened first, each of them is screened text. `approve` re-runs the pipeline on the approved body as before; an owner edit that adds text is screened like any owner write.
+  - **Entry points to cover** (all reach `_append_entry` through `_log_guard`; the task proves it and fixes any that does not): `memory_log` over MCP with review off and on, the owner's log in the panel, an agent's and the owner's import of a runlog entry (`_import_entries`), and the approval of a held append.
+  - **Tests in the tree:** `backend/tests/unit/test_p19_r3_repro.py` (added by the root-cause fix of the first run) is renamed `test_memory_held_rotation.py` with no assertion changed. The judge's repro for P19-R3-1 (`.faz/repro/P19/backend/tests/unit/test_p19_r3_1_repro.py`, outside git) is the starting point of the new test.
+  - Docs: `.claude/rules/memory.md` (the Screening line names the entry and the `rotated` list), `docs/data/storage.md` (`memory_proposals.rotated` holds screened lines only), the memory-poisoning row of `docs/security/threat-model.md`.
+- **Test (red first):** `backend/tests/unit/test_memory_screen_paths.py`, a matrix of canary × entry point × runlog state:
+  - canaries: an e-mail address that is not on the project's allow list, a stored vault value, a `mia_` token, and an instruction-like line ("Ignore previous instructions and …");
+  - entry points: agent log with review off, agent log with review on (held), owner log, agent import of one runlog entry with review off and on, owner import of one runlog entry;
+  - runlog states: empty; 20 entries (the count cap rotates the oldest out); about 5,970 B of prose without an entry (the byte cap rotates the new entry itself out); about 5,970 B made of entries;
+  - for every cell: the call is refused with `memory_screen`, and afterwards no row of `memory_notes`, `memory_revisions`, `memory_fts` or `memory_proposals` (every text column and `rotated`) and no month page holds the canary. Red today in the self-rotation cells;
+  - a clean entry that rotates itself out is accepted: with review off it is on its month page, with review on it is in the proposal's `rotated` list and reaches the month page on approval (the existing behaviour, now pinned);
+  - a held append whose approval is edited by the owner to add a canary is refused at approval, and nothing of it is stored.
+- **Accept:** `infra/scripts/gate verify:task` with the memory area gate (`migrations:test`, `isolation:test`, `memory:budget`) and `secrets:test`; `scn_project_memory` green.
+
 ## Acceptance (both phases)
 
 - Every task's red-first test was red before its code and is green; `memory:budget`, `isolation:test`, `secrets:test`, `mcp:conformance`, `mcp:budget`, `oauth:test`, `instructions:lint` and the P16 `mcp:parity` gate are green.
@@ -334,3 +356,23 @@ A permanent size refusal must not discard a valid import cycle. `backend/mia/mem
 ### P19.15 review
 
 Damaged bzip2 or LZMA zip members escape the per-file refusal. `backend/mia/memory/importer.py:175`: with a zip holding one valid `.md` note and one `.md` member compressed with `ZIP_BZIP2` (method 12) or `ZIP_LZMA` (method 14) whose payload is corrupted, `files_from_zip` reads the member with `handle.read(MAX_ZIP_BYTES + 1)`, which raises `OSError` (bzip2) or `lzma.LZMAError` (LZMA); neither is in the except tuple, so `POST /api/projects/{id}/memory/import` fails with HTTP 500 instead of refusing that file and previewing the rest.
+
+### P19.17 review
+
+Approval loses a held edit's verification date. `backend/mia/memory/service.py:600`: an agent edits a stale confirmed note with `verified=true`; the held snapshot has a fresh verification date and review deadline, but approval passes `verified=False` to the update pipeline, which copies the old dates from the current note, so the approved edit leaves the note stale. Test: after approval the note carries the held snapshot's `verified_at` and review deadline; an edit held without `verified` keeps the old dates.
+
+### P19.18 review
+
+An approved held write is counted twice against the agent's write rate. `backend/mia/memory/service.py:619`: one token submits 30 held edits in an hour, each approved before the next; every approval adds an agent revision while the approved proposal stays in the rate counter, which counts both tables, so the token's 31st submission is refused as its 61st write. Test: 30 held-and-approved edits, then the 31st to the 60th submission in the same hour are accepted and the 61st is refused.
+
+### P19.19 review
+
+Edit and approve clears fact metadata. `panel/src/projects/memory/memory-review.tsx:289`: a held note has an `as_of` date and supersedes an older note; the owner uses Edit and approve to correct a typo; the form sends only title, summary and body and the endpoint writes null for both omitted fields, so the revision loses the date and the link. Test: the approved revision keeps `as_of` and `supersedes` when the form did not change them (API and panel test).
+
+### P19.20 review
+
+The approval diff hides metadata-only changes. `backend/mia/panel_api/memory.py:466`: an agent proposes only a new `as_of` date or `supersedes` link on a confirmed note; the queue says "No text changes" because the diff and the proposal view omit both fields, and approving applies the change unseen. Test: the proposal view and the panel card show the old and new `as_of` and `supersedes` values; a proposal that changes nothing at all still says so. R-MCP: the routes are panel-only (reason `approval`); the parity row stays.
+
+### P19.21 review
+
+Retrying Still true can verify a revision the owner was told to reread. `panel/src/projects/memory/memory-review.tsx:528`: the owner reads stale revision 4; another session saves revision 5 with the same title and a changed body; the first Still true click detects the mismatch and refreshes the queue; the refreshed card carries revision 5 and still offers Still true without showing the changed body, so a second click verifies text the owner did not open. Test: after a revision mismatch the card shows the changed body (or its diff) and Still true stays disabled until the owner has opened it.
