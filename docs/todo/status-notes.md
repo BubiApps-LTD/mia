@@ -54,7 +54,7 @@ P15 — Chat readiness leftovers, DONE on 2026-12-21: — (P15.01–P15.32 done,
 
 ## P16
 
-P16 — MCP parity infrastructure and agent-first setup, IN_PROGRESS on 2026-12-21: — (P16.04–P16.09, P16.11–P16.13, P16.16–P16.25 done (P16.23–P16.25 from phase review); P16.15 done (`setup_admin_link` and the single-use admin setup page; `POST /api/auth/setup` needs the setup code); P16.14 done (`mia setup-token`: 60-minute setup token, `BOOTSTRAP_TOOLS` only); P16.10 done (printed single-use link for clients without URL mode); P16.01 done (M31 option 1, ADR-0044 accepted); P16.02 done (M32 option 1, ADR-0043 accepted); P16.03 done (M33 option 2, ADR-0045 accepted, amended by ADR-0058))
+P16 — MCP parity infrastructure and agent-first setup, IN_PROGRESS on 2026-12-21: P16.26, P16.27 (phase review deferred findings) (P16.04–P16.09, P16.11–P16.13, P16.16–P16.25 done (P16.23–P16.25 from phase review); P16.15 done (`setup_admin_link` and the single-use admin setup page; `POST /api/auth/setup` needs the setup code); P16.14 done (`mia setup-token`: 60-minute setup token, `BOOTSTRAP_TOOLS` only); P16.10 done (printed single-use link for clients without URL mode); P16.01 done (M31 option 1, ADR-0044 accepted); P16.02 done (M32 option 1, ADR-0043 accepted); P16.03 done (M33 option 2, ADR-0045 accepted, amended by ADR-0058))
 
 ## P17
 
