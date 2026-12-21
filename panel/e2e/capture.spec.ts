@@ -5,6 +5,7 @@ import { join } from "node:path";
 
 import { expect, type Locator, type Page, test } from "@playwright/test";
 
+import { blockingFindings } from "./axe";
 import { decodePng } from "./png";
 import { expectOffline, fakeProviderApi } from "./provider-fake";
 import type { Fake } from "./readiness";
@@ -508,6 +509,8 @@ async function walkDemo(page: Page): Promise<void> {
   await shoot(page, "demo-done");
 
   await visit(page, "/", "demo-projects");
+  // P20.05 (J-19 c): the sidebar's width on the Projects page, which the Data page keeps
+  const projectsSidebar = await sidebarWidth(page);
   await expect(page.getByRole("list", { name: "Projects" }).locator(":scope > li")).toHaveCount(3);
   const projects = (await (await page.request.get("/api/projects")).json()) as {
     project_id: string;
@@ -546,10 +549,35 @@ async function walkDemo(page: Page): Promise<void> {
     ready: page.getByRole("list", { name: "Revisions" }),
   });
   await visit(page, "/connections", "demo-connections");
-  await visit(page, "/data", "demo-data");
-  // P20.05: the explorer's other two tabs
-  await visit(page, "/data?tab=freshness", "demo-data-freshness");
-  await visit(page, "/data?tab=sql", "demo-data-sql");
+  // P20.05: the explorer's three tabs on the demo-loaded instance. Unlike the other captures, these
+  // also assert the spec's acceptance on real demo data (data-explorer.spec.ts proves it on a fixture):
+  // each tab fits in two screens at 1440x900, the sidebar is as wide as on the Projects page, and axe
+  // finds nothing serious or critical.
+  for (const [path, name] of [
+    ["/data", "demo-data"],
+    ["/data?tab=freshness", "demo-data-freshness"],
+    ["/data?tab=sql", "demo-data-sql"],
+  ] as const) {
+    await visit(page, path, name);
+    expect(await pageHeight(page), `${name}: page height`).toBeLessThanOrEqual(2 * VIEWPORT.height);
+    expect(await sidebarWidth(page), `${name}: sidebar width`).toBe(projectsSidebar);
+    expect(await blockingFindings(page), `${name}: axe`).toEqual([]);
+  }
+}
+
+async function pageHeight(page: Page): Promise<number> {
+  return page.evaluate(() => {
+    const doc = (
+      globalThis as unknown as { document: { documentElement: { scrollHeight: number } } }
+    ).document;
+    return doc.documentElement.scrollHeight;
+  });
+}
+
+async function sidebarWidth(page: Page): Promise<number> {
+  const box = await page.locator('[data-slot="sidebar-gap"]').boundingBox();
+  if (box === null) throw new Error("no sidebar gap");
+  return box.width;
 }
 
 /** Every capture of `from` on exists in both themes at 1440 CSS pixels wide, and the themes differ. */
