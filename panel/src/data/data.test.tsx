@@ -173,6 +173,9 @@ class FakeData {
     };
   }
 
+  /** When set, a SQL query answers only once it resolves (a query still running while the scope changes). */
+  sqlGate: Promise<void> | null = null;
+
   demo: { status: string; window_start: string | null; window_end: string | null } = {
     status: "idle",
     window_start: null,
@@ -207,6 +210,7 @@ class FakeData {
     if (url.pathname === "/api/data/freshness") return json(this.freshness(scope));
     if (url.pathname === "/api/data/sql" && request.method === "POST") {
       const query = body as { project: string; sql: string };
+      if (this.sqlGate !== null) await this.sqlGate;
       if (query.sql.startsWith("DELETE")) {
         return json(
           { detail: "query rejected: statement: DELETE is not an allowed statement" },
@@ -615,6 +619,53 @@ describe("data page: SQL tab", () => {
     );
     expect(screen.getByLabelText("Max rows")).toHaveValue(50);
     expect(screen.getByRole("table", { name: "Query result" })).toHaveTextContent("222");
+  });
+
+  it("shows no result of another project when the project changes on another tab (P20 review r2)", async () => {
+    const server = new FakeData();
+    renderPanel(server, "/data?tab=sql");
+    await screen.findByRole("textbox", { name: "SQL" });
+    fireEvent.change(screen.getByRole("textbox", { name: "SQL" }), {
+      target: { value: "SELECT campaign_id, name FROM core.ad_campaigns" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Run query" }));
+    await screen.findByRole("table", { name: "Query result" });
+    expect(server.requests.at(-1)).toMatchObject({ body: { project: "portfolio" } });
+
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Tables" }), { button: 0 });
+    await screen.findByRole("region", { name: "Tables" });
+    fireEvent.change(screen.getByLabelText("Project"), { target: { value: "p-snap" } });
+    await waitFor(() => {
+      expect(screen.getByLabelText("Project")).toHaveValue("p-snap");
+    });
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "SQL" }), { button: 0 });
+
+    // the draft stays; the portfolio result does not sit under the p-snap scope
+    expect(await screen.findByRole("textbox", { name: "SQL" })).toHaveValue(
+      "SELECT campaign_id, name FROM core.ad_campaigns",
+    );
+    expect(screen.queryByRole("table", { name: "Query result" })).toBeNull();
+  });
+
+  it("does not show a result that arrives after the project changed (P20 review r2)", async () => {
+    const server = new FakeData();
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    server.sqlGate = gate;
+    renderPanel(server, "/data?tab=sql");
+    await screen.findByRole("textbox", { name: "SQL" });
+    fireEvent.click(screen.getByRole("button", { name: "Run query" }));
+    fireEvent.change(screen.getByLabelText("Project"), { target: { value: "p-snap" } });
+    await waitFor(() => {
+      expect(screen.getByLabelText("Project")).toHaveValue("p-snap");
+    });
+    release();
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Run query" })).toBeEnabled();
+    });
+    expect(screen.queryByRole("table", { name: "Query result" })).toBeNull();
   });
 
   it("opens the SQL tab with the query a memory note's source gave (P19.03)", async () => {

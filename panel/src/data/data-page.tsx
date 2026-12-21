@@ -726,6 +726,13 @@ function FreshnessPanel({
   );
 }
 
+/** A SQL console run's result or refusal, and the project it ran on. */
+interface Outcome {
+  project: string;
+  result: QueryRows | null;
+  error: string | null;
+}
+
 function SqlConsole({
   project,
   scope,
@@ -739,29 +746,42 @@ function SqlConsole({
   const id = useId();
   const [sql, setSql] = useState(initialSql ?? DEFAULT_SQL);
   const [maxRows, setMaxRows] = useState("200");
-  const [result, setResult] = useState<QueryRows | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  // P20 review r2: the outcome belongs to the project it ran on. The console stays mounted on the other
+  // tabs, so a project chosen there (or a query that ends after the change) must not leave another
+  // project's rows or refusal under the new scope chip.
+  const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [busy, setBusy] = useState(false);
+  const shown = outcome?.project === project ? outcome : null;
+  const result = shown?.result ?? null;
+  const error = shown?.error ?? null;
 
   async function run(event: SyntheticEvent) {
     event.preventDefault();
-    setError(null);
+    const ranOn = project;
+    setOutcome(null);
     const rows = Number(maxRows);
     if (!Number.isInteger(rows) || rows < 1 || rows > 1000) {
-      setError("Max rows must be a whole number from 1 to 1000.");
+      setOutcome({
+        project: ranOn,
+        result: null,
+        error: "Max rows must be a whole number from 1 to 1000.",
+      });
       return;
     }
     setBusy(true);
     const { data, error: failure } = await client.POST("/api/data/sql", {
-      body: { project, sql, max_rows: rows },
+      body: { project: ranOn, sql, max_rows: rows },
     });
     setBusy(false);
     if (data === undefined) {
-      setResult(null);
-      setError(errorMessage(failure, "The query could not be run."));
+      setOutcome({
+        project: ranOn,
+        result: null,
+        error: errorMessage(failure, "The query could not be run."),
+      });
       return;
     }
-    setResult(data);
+    setOutcome({ project: ranOn, result: data, error: null });
   }
 
   return (
