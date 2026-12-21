@@ -21,6 +21,7 @@ from mia.scheduler.model import (
     from_text,
     to_text,
 )
+from mia.state.db import immediate
 from mia.state.schema import gaps, jobs, stream_schedule
 from mia.vault import REDACTOR
 
@@ -135,7 +136,8 @@ class JobQueue:
         active = select(
             jobs.c.job_id, jobs.c.status, jobs.c.priority, jobs.c.not_before, jobs.c.error_kind
         ).where(jobs.c.dedupe_key == key, jobs.c.status.in_(_ACTIVE))
-        with self._engine.begin() as conn:
+        # it reads, then writes: IMMEDIATE, or a writer committing in between fails it (P17.32)
+        with immediate(self._engine).begin() as conn:
             row = conn.execute(active).first()
             if row is None:
                 result = conn.execute(

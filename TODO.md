@@ -259,7 +259,7 @@ infra/scripts/gate verify:smoke
 - 39 closed tasks moved to [docs/todo/archive.md](docs/todo/archive.md#p0-p10-p16-p17-p18-p19-closed-tasks-moved-2026-12-21) on 2026-12-21 for the TODO budget.
 - [x] ⛓P16.08,P16.09,P16.14,P20.02 **P17.21 — A new agent token is shown once on a MIA page (`mcp_token_create`).** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1721). [Amended](docs/product/public-readiness-setup-tasks.md#released-amendments). Kritik yol.
 - [x] ⛓P16.01,P16.08,P16.09,P20.02 **P17.27 — The human approves one action on a single-use review page (`actions_review_link`).** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1727). [Amended](docs/product/public-readiness-setup-tasks.md#released-amendments). Kritik yol.
-- [ ] ⛓P16.13,P16.15,P16.20,P17.04,P17.07,P17.11,P17.13,P17.21 **P17.32 — Scenario: zero install to the first answer over MCP only (`scn_mcp_only_setup`).** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1732). [Amended](docs/product/public-readiness-setup-tasks.md#released-amendments).
+- [x] ⛓P16.13,P16.15,P16.20,P17.04,P17.07,P17.11,P17.13,P17.21 **P17.32 — Scenario: zero install to the first answer over MCP only (`scn_mcp_only_setup`).** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1732). [Amended](docs/product/public-readiness-setup-tasks.md#released-amendments).
 - [ ] ⛓P16.18,P16.19,P17.01,P17.02,P17.03,P17.04,P17.05,P17.06,P17.07,P17.08,P17.09,P17.10,P17.11,P17.12,P17.13,P17.14,P17.15,P17.16,P17.17,P17.18,P17.19,P17.20,P17.21,P17.22,P17.23,P17.24,P17.25,P17.26,P17.27,P17.28,P17.29,P17.30,P17.31,P17.32 **P17.33 — No planned parity row remains.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1733).
 
 ### Kabul kriterleri

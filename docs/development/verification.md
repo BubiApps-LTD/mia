@@ -1,6 +1,6 @@
 # Verification layers
 
-> Last updated: 2026-12-21 — P16.02 (M32 decided); 2026-12-12 — phase-end speed-up (K2 lanes, one fix round for non-critical findings); 2026-12-11 — P17 review (K1 lanes); 2026-12-09 — P16.20 · Source: blueprint §19.1 ([frozen copy](../blueprint/mia-blueprint-v1.md)) · Decision: [ADR-0024](../architecture/adr/0024-blueprint-system-setup.md)
+> Last updated: 2026-12-21 — P17.32 (`scn_mcp_only_setup`); 2026-12-21 — P16.02 (M32 decided); 2026-12-12 — phase-end speed-up (K2 lanes, one fix round for non-critical findings); 2026-12-11 — P17 review (K1 lanes); 2026-12-09 — P16.20 · Source: blueprint §19.1 ([frozen copy](../blueprint/mia-blueprint-v1.md)) · Decision: [ADR-0024](../architecture/adr/0024-blueprint-system-setup.md)
 
 Every task closes with a real test; expensive checks run once per phase. Code leaves the machine only after the full set and a real run are green.
 
@@ -35,6 +35,10 @@ Since P16.20 a scenario can drive MIA the way a real agent and its human do: onl
 - `McpAgent(client, token)` calls tools with JSON-RPC (protocol 2026-07-28) over the `TestClient` of `create_app`. It declares `elicitation.url` and `elicitation.form` (`url_mode`/`form_mode` switch them off). On an `InputRequiredResult` it gives each request to its `HumanBrowser` and retries with the returned `requestState`.
 - `HumanBrowser(client, script, password=...)` has its own cookie jar on MIA's origin. It follows a page link `/<page>/<link>` the way the panel SPA does: shell, then `GET /api/<page>/<link>` (signing in to the panel on a 401), then one `POST` with the session's CSRF token. `script` is keyed by the request key (the link purpose, or `confirm` for a form).
 - `Recorder` wraps the test app and records request paths by client, so a scenario asserts that the agent made no `/api/*` call and held no panel session.
+
+- `HumanBrowser` also completes the admin setup page (sets the password, downloads and confirms the key backup) and the reveal page (confirms the shown scopes and keeps the token in `revealed`); `McpAgent.read_resource` reads a resource such as `mia://guide/setup`.
+
+Scenarios on it: `scn_mcp_only_setup` (P17.32, `backend/tests/scenarios/test_scn_mcp_only_setup.py`: `mia init`, `mia setup-token`, then over MCP alone the guide, the admin setup page, the first project and app, a RevenueCat connection with the key typed on MIA's page, discovery and binding, an agent token from the reveal page, the setup token dead after `setup_step(complete)`, `sync_request` until published and a `sql_query` answer), `scn_default_token_sets_up`, `scn_agent_recovers_auth_error`, `scn_local_url`.
 
 The harness's own test is `backend/tests/scenarios/test_mcp_agent_harness.py`. Without URL mode a tool names its panel page and gives no link; P16.10 (M32 option 1, decided) turns that into a printed link that the harness follows.
 

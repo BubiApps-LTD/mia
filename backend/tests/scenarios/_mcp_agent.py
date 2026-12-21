@@ -23,6 +23,12 @@ then retries with the returned ``requestState``.
   ``state`` and ``code`` to ``POST /api/oauth/complete``. A test may re-create the app in between.
 - ``page`` reads a page's form as it stands and ``submit`` posts a body and returns the reply unchecked
   (P17.27: a review page refuses an approval without re-authentication, a used link and a changed action).
+- Two pages have their own forms (P17.32): the admin setup page (``/admin-setup/<link>``, P16.15) sets the
+  browser's ``password``, which signs it in, then downloads and confirms the master key backup when the
+  wizard offers it; the reveal page (``/reveal/<link>``, P17.21) confirms the scopes and projects it shows
+  and keeps the token it reveals in ``revealed``, which the test hands to a second agent's configuration,
+  as a person pastes it into the client, never into chat.
+- ``McpAgent.read_resource`` reads a resource (``resources/read``) such as ``mia://guide/setup``.
 """
 
 from collections.abc import Callable, Mapping
@@ -80,6 +86,8 @@ class HumanBrowser:
     totp: Callable[[], str] | None = None
     opened: list[str] = field(default_factory=list)
     submitted: list[tuple[str, int]] = field(default_factory=list)
+    revealed: list[str] = field(default_factory=list)
+    key_backup: list[bytes] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         origin = str(self.client.base_url).rstrip("/")
@@ -104,6 +112,12 @@ class HumanBrowser:
         """Open a URL request's page, sign in when asked, fill it from the script and submit it once."""
         parts = urlsplit(url)
         assert f"{parts.scheme}://{parts.netloc}" == self.origin, f"not MIA's origin: {url}"
+        if parts.path.startswith("/admin-setup/"):
+            self._admin_setup(url)
+            return
+        if parts.path.startswith("/reveal/"):
+            self._reveal(url)
+            return
         page = self.script[key]
         self.opened.append(url)
         shell = self._http.get(parts.path)
@@ -120,6 +134,37 @@ class HumanBrowser:
         )
         self.submitted.append((api, reply.status_code))
         assert reply.status_code == 200, reply.text
+
+    def _admin_setup(self, url: str) -> None:
+        """The admin setup page: set the password (which signs the browser in), then the key backup."""
+        api, form = self.page(url)
+        assert form.status_code == 200, form.text
+        reply = self._http.post(api, json={"password": self.password})
+        self.submitted.append((api, reply.status_code))
+        assert reply.status_code == 201, reply.text
+        assert reply.json()["authenticated"] is True
+        csrf = {CSRF_HEADER: self._csrf()}
+        download = self._http.post("/api/setup/master-key", headers=csrf)
+        self.submitted.append(("/api/setup/master-key", download.status_code))
+        if download.status_code == 200:  # offered once, only when MIA generated the key (ADR-0034)
+            self.key_backup.append(download.content)
+            confirmed = self._http.post("/api/setup/master-key/confirm", headers=csrf)
+            self.submitted.append(("/api/setup/master-key/confirm", confirmed.status_code))
+            assert confirmed.status_code == 200, confirmed.text
+
+    def _reveal(self, url: str) -> None:
+        """The reveal page: confirm the scopes and projects it shows; keep the token it shows once."""
+        api, form = self.page(url)
+        assert form.status_code == 200, form.text
+        shown = form.json()
+        reply = self._http.post(
+            api,
+            json={"scopes": shown["scopes"], "projects": shown["projects"]},
+            headers={CSRF_HEADER: self._csrf()},
+        )
+        self.submitted.append((api, reply.status_code))
+        assert reply.status_code == 200, reply.text
+        self.revealed.append(str(reply.json()["token"]))
 
     def _form(self, url: str) -> str:
         """Open a page link's shell and its form (signing in when asked); the page's API path."""
@@ -221,15 +266,17 @@ class McpAgent:
             elicitation["form"] = {}
         return {"elicitation": elicitation} if elicitation else {}
 
-    def _post(
-        self, name: str, arguments: Mapping[str, Any], state: str | None, responses: Mapping[str, Any] | None
-    ) -> dict[str, Any]:
-        meta = {
+    def _meta(self) -> dict[str, Any]:
+        return {
             "io.modelcontextprotocol/protocolVersion": PROTOCOL,
             "io.modelcontextprotocol/clientInfo": {"name": "scenario-agent", "version": "0"},
             "io.modelcontextprotocol/clientCapabilities": self.capabilities,
         }
-        params: dict[str, Any] = {"name": name, "arguments": dict(arguments), "_meta": meta}
+
+    def _post(
+        self, name: str, arguments: Mapping[str, Any], state: str | None, responses: Mapping[str, Any] | None
+    ) -> dict[str, Any]:
+        params: dict[str, Any] = {"name": name, "arguments": dict(arguments), "_meta": self._meta()}
         if state is not None:
             params["requestState"] = state
         if responses is not None:
@@ -251,6 +298,30 @@ class McpAgent:
         result: dict[str, Any] = body["result"]
         self.rounds.append(result)
         return result
+
+    def read_resource(self, uri: str) -> str:
+        """``resources/read`` of one resource; its text."""
+        reply = self.client.post(
+            "/mcp",
+            json={
+                "jsonrpc": "2.0",
+                "id": len(self.rounds) + 1,
+                "method": "resources/read",
+                "params": {"uri": uri, "_meta": self._meta()},
+            },
+            headers={
+                CLIENT_HEADER: AGENT,
+                "Accept": "application/json, text/event-stream",
+                "Authorization": f"Bearer {self.token}",
+                "MCP-Protocol-Version": PROTOCOL,
+                "Mcp-Method": "resources/read",
+                "Mcp-Name": uri,
+            },
+        )
+        body: dict[str, Any] = reply.json()
+        assert "error" not in body, body
+        self.rounds.append(body["result"])
+        return "".join(str(c.get("text", "")) for c in body["result"]["contents"])
 
     def call(self, name: str, arguments: Mapping[str, Any]) -> dict[str, Any]:
         """Call ``name``; hand every input request to the browser and retry until a final result."""

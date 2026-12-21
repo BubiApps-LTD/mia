@@ -63,6 +63,8 @@ Open <http://127.0.0.1:8790> (on a remote server: `ssh -L 8790:127.0.0.1:8790 <s
 claude mcp add --transport http mia http://127.0.0.1:8790/mcp --header "Authorization: Bearer mia_…"
 ```
 
+Or connect your agent first: run `docker exec mia mia setup-token`, put the printed setup token in place of `mia_…` in the line above, and ask the agent to set MIA up. It reads `mia://guide/setup` and sends you to MIA's own pages for the password, the keys and your agent token; no secret goes through the chat.
+
 Then ask your agent about your apps. Cursor, Codex and Gemini CLI snippets are on the same page; claude.ai and ChatGPT need a public HTTPS address ([remote access](docs/operations/remote-access.md)).
 
 More: [deployment](docs/operations/deployment.md) · [backup and restore](docs/operations/backup-restore.md) · [upgrade and `mia doctor`](docs/operations/upgrade-diagnostics.md) · [MCP tools](docs/mcp/tools.md) · [source catalog](docs/connectors/README.md).

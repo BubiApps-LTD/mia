@@ -3,8 +3,9 @@
 """Agent guide resources and setup prompts, generated from the code (P16.16, docs/mcp/instructions.md
 "Prompts and resources", ADR-0046).
 
-Resources (Markdown, provenance line first, U-03; the token's ``read`` scope is required). Every text is
-built when the resource is read, from the code that does the work, so the guide cannot drift from it:
+Resources (Markdown, provenance line first, U-03; the token's ``read`` scope is required, or the setup token
+of ``mia setup-token``, P16.27). Every text is built when the resource is read, from the code that does the
+work, so the guide cannot drift from it:
 
 - ``mia://guide/setup``: the setup wizard's state machine (``setup_status`` of ``mia.mcp.setup_tools``,
   which reads ``mia.state.setup.setup_progress``): the current step, what is missing and which tool or MIA
@@ -472,7 +473,10 @@ def register_guide(server: MCPServer, setup: SetupToolService | None = None) -> 
     def caller() -> Caller:
         try:
             who = Caller.of(get_access_token())
-            who.require(READ_SCOPE)
+            # P16.27, P17.32: the guides hold no synced data and the instructions send a setup token here
+            # first, so the setup token reads them; every other token needs read
+            if not who.bootstrap:
+                who.require(READ_SCOPE)
         except ReadError as exc:
             raise ResourceError(str(exc)) from exc
         return who

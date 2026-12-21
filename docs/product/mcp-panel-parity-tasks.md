@@ -1,6 +1,6 @@
 # P16–P17 task specs: MCP and panel parity, agent-first setup
 
-> Last updated: 2026-12-21 — P17.27 (built note, ⛓P20.02); 2026-12-21 — P17.21 (built note, ⛓P20.02); 2026-12-21 — P16.15 (built note); 2026-12-21 — P16.03 (M33 option 2 recorded; P16.14, P16.15 and P17.32 sections corrected); 2026-12-21 — public-readiness plan (amendment note); 2026-12-09 — P16.00 (adversarial review r1) · Source: owner instruction 2026-12-09; parity inventory [docs/mcp/panel-parity.md](../mcp/panel-parity.md); ADR-0043…0047
+> Last updated: 2026-12-21 — P17.32 (built note); 2026-12-21 — P17.27 (built note, ⛓P20.02); 2026-12-21 — P17.21 (built note, ⛓P20.02); 2026-12-21 — P16.15 (built note); 2026-12-21 — P16.03 (M33 option 2 recorded; P16.14, P16.15 and P17.32 sections corrected); 2026-12-21 — public-readiness plan (amendment note); 2026-12-09 — P16.00 (adversarial review r1) · Source: owner instruction 2026-12-09; parity inventory [docs/mcp/panel-parity.md](../mcp/panel-parity.md); ADR-0043…0047
 > Kept here so TODO stays within its budget. Each task names one acceptance test (red before the change), the docs it updates and its paths, and fits one K1 session.
 > **Amended 2026-12-21:** the owner decided M31 (option 1), M32 (option 1) and M33 (option 2 plus the token-less header helper). Where a section below still describes another option, or builds a page link without `page_origin`, [the amendments](public-readiness-setup-tasks.md#released-amendments) win (P16.02, P16.03, P16.10, P16.14, P16.15, P17.21, P17.27, P17.32); the executor of each task corrects its own section here.
 
@@ -1031,6 +1031,8 @@ The plan uses these defaults; the owner may override any of them (record a chang
   - **Red today:** the bootstrap token and the setup tools do not exist.
 - **Docs:** `docs/product/user-journeys.md` (J-01 agent-first path), `README.md` quick start (connect your agent first), `docs/development/verification.md` (scenario list).
 - **Paths:** `backend/tests/scenarios/test_scn_mcp_only_setup.py`, `docs/product/user-journeys.md`, `README.md`, `docs/development/verification.md`
+
+**Built (2026-12-21):** the app runs its scheduler; the writer's pulls get the fake RevenueCat API as their transport, and a socket guard proves no request leaves. Two fixes the scenario needed: the guide resources admit the setup token (P16.27: the instructions send it to `mia://guide/setup` first, and the guides hold no synced data), and `JobQueue.enqueue_manual` begins `IMMEDIATE` (it reads, then writes, and failed with "database is locked" when the scheduler committed in between; `backend/tests/unit/test_manual_enqueue_write_lock.py`). `HumanBrowser` handles the admin setup page and the reveal page, and `McpAgent.read_resource` reads a resource.
 
 <a id="p1733"></a>
 ## P17.33 — No planned parity row remains.
