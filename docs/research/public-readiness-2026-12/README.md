@@ -40,6 +40,7 @@ Raw material (fetched pages, captures, renders, PNGs, judge files, workflow outp
 | [panel-mockups/](panel-mockups/README.md) | The 21 panel v2 screens and the status strip as static HTML | The look-and-layout reference (Apple marks replaced by text tiles) | P24.01–P24.09 |
 | [hero-design.md](hero-design.md) | Hero v2 "Signal flow": beats, layout, marks status, checks, self-critique rounds | One frame tells the whole story; an 18 s loop that starts and rests on the complete frame; desktop and phone files | P25.03 |
 | [hero-builder/](hero-builder/README.md) | `build_hero_v2.py` and `check_hero.py` | The prototype generator and its rule checker | P25.03 |
+| [logo-v3/](logo-v3/README.md) | The owner-approved nameplate draft as outlined SVGs, with the two comparison sheets | The geometry and colour reference of the logo (all bone; the `M` in the double rule as square mark) | P23.01 |
 | [brand-tokens.json](brand-tokens.json) | One token set for panel and site (primitive, light, dark) | Ink `#0b1220`, paper `#f6f5f0`, one brass `#d2aa55` (`#7f5c12` as text on light); 85 contrast pairs pass | P23.02 |
 | [decisions.md](decisions.md) | The binding decisions, the owner's answers of 2026-12-21, the plan-to-TODO ID map, the round-2 brief and the CEO answers | — | P20–P25 |
 
