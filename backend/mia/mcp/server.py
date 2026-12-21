@@ -81,6 +81,7 @@ from mcp.server.auth.provider import AccessToken, TokenVerifier
 from mcp.server.auth.settings import AuthSettings
 from mcp.server.caching import CacheableMethod, CacheHint
 from mcp.server.mcpserver import Context, MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecurityMiddleware, TransportSecuritySettings
 from mcp.types import (
     CallToolResult,
@@ -128,7 +129,7 @@ from mia.mcp.secret_guard import SECRET_REFUSAL, mask_personal, redact_arguments
 from mia.mcp.setup_tools import SetupToolService, register_setup_tools
 from mia.mcp.source_tools import SourceToolService, register_source_tools
 from mia.mcp.sync_tool import SyncRequestService, register_sync_tool
-from mia.mcp.tokens import SCOPES, endpoint_url, local_endpoint
+from mia.mcp.tokens import BOOTSTRAP_REFUSAL, BOOTSTRAP_TOOLS, SCOPES, endpoint_url, local_endpoint
 from mia.mcp.tools import TOOL_SCOPES
 from mia.mcp.unassigned_tools import UnassignedToolService, register_unassigned_tools
 
@@ -233,6 +234,11 @@ class MiaMCPServer(MCPServer):
             return refusal
         # P17.30: a person's key is audited only as its hash prefix (and kept out of the logs)
         audited = mask_personal(name, arguments) or arguments
+        token = get_access_token()
+        if getattr(token, "bootstrap", False) and name not in BOOTSTRAP_TOOLS:
+            # P16.14: the setup token reaches only the setup tools, refused before dispatch
+            await self._audit(name, audited, token_id, started, None, BOOTSTRAP_REFUSAL)
+            raise ToolError(BOOTSTRAP_REFUSAL)
         try:
             result = await super().call_tool(name, arguments, context)
         except Exception as exc:

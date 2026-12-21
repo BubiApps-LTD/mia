@@ -24,6 +24,13 @@
   ``tokens_list`` and ``mia mcp-token create --preset`` share. ``analyst`` = read, sync, memory; ``setup``
   ("Set up MIA with my agent", the panel form's default ``DEFAULT_PRESET``) adds configure and secrets. No
   preset holds ``propose`` or ``admin``: ad proposals and token management stay a deliberate choice.
+- Setup token (P16.14, ADR-0045 M33 option 2): ``SetupTokenStore.issue`` (only ``mia setup-token``) makes
+  ``mia_setup_`` + 43 URL-safe characters and stores its SHA-256 in ``setup.token``. One is live at a time (a
+  newer one replaces it); it dies ``SETUP_TOKEN_TTL`` after it was issued (never extended by use) or when
+  ``setup.completed_at`` is set. The verifier admits it as the bootstrap principal
+  (``token_id="setup"``, scopes configure and secrets, all projects, ``bootstrap=True``), which reaches
+  only ``BOOTSTRAP_TOOLS`` (``mia.mcp.reader.Caller.require`` and ``MiaMCPServer.call_tool``). No log line
+  holds it.
 - ``client_snippets`` builds the ready-to-paste configuration for Claude Code, Cursor, Codex CLI and Gemini
   CLI; it is shown together with the token, once.
 - ``local_origin`` (P20.03) is the host-side address of the panel and ``/mcp`` from ``MIA_LOCAL_URL``
@@ -42,7 +49,7 @@ import shlex
 import uuid
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from typing import Final
 
@@ -55,8 +62,40 @@ from mia.mcp.sandbox.precheck import SCHEMAS
 from mia.state.db import immediate
 from mia.state.schema import mcp_token_projects, mcp_tokens
 from mia.state.schema import projects as projects_table
+from mia.state.setup import setup_completed, store_setup_token, stored_setup_token
 
 TOKEN_PREFIX: Final = "mia_"  # noqa: S105 - a format prefix, not a secret
+SETUP_TOKEN_PREFIX: Final = "mia_setup_"  # noqa: S105 - a format prefix, not a secret
+SETUP_TOKEN_ID: Final = "setup"  # noqa: S105 - the bootstrap principal's token ID, not a secret
+SETUP_TOKEN_TTL: Final = timedelta(minutes=60)
+SETUP_TOKEN_SCOPES: Final = ("configure", "secrets")
+BOOTSTRAP_TOOLS: Final = frozenset(
+    {
+        "setup_status",
+        "setup_step",
+        "setup_admin_link",
+        "project_create",
+        "app_add",
+        "sources_catalog",
+        "connection_create",
+        "connection_credential_link",
+        "connection_test",
+        "connection_discover",
+        "bindings_set",
+        "mcp_token_create",
+    }
+)
+"""The only tools the setup token reaches, whatever their usual scope (P16.14); a name not built yet simply
+does not exist. Never ``sql_query``, ``sync_request``, a read of synced data, an action tool or an admin tool
+other than ``mcp_token_create``."""
+BOOTSTRAP_REFUSAL: Final = (
+    "the setup token reaches only the setup tools; create an agent token (the panel's Agents page or "
+    "mia mcp-token create) for everything else"
+)
+SETUP_DONE: Final = (
+    "setup is complete, so no setup token is issued; create an agent token in the panel's Agents page or "
+    "with mia mcp-token create"
+)
 SCOPES: Final = ("read", "sync", "propose", "memory", "configure", "secrets", "admin")
 SCOPE_REQUIRES: Final = {"memory": ("read",)}
 """Scopes a token may hold only together with others (ADR-0051, P18.12): ``memory`` needs ``read``."""
@@ -100,6 +139,7 @@ LOCAL_URL_ERROR: Final = (
 _LOCAL_URL = re.compile(r"http://(127\.0\.0\.1|localhost|\[::1\]):([0-9]{1,5})/?", re.ASCII)
 CODEX_TOKEN_ENV: Final = "MIA_MCP_TOKEN"  # noqa: S105 - an env variable name
 _TOKEN_SHAPE = re.compile(r"mia_[A-Za-z0-9_-]{43}")
+_SETUP_SHAPE = re.compile(r"mia_setup_[A-Za-z0-9_-]{43}")
 _NAME_MAX = 80
 _RELATION = re.compile(r"[a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*")
 
@@ -115,6 +155,7 @@ class MiaAccessToken(AccessToken):
     projects: list[str] | None = None  # None = all projects (portfolio scope included)
     tables: list[str] | None = None  # None = every table; else the allowlist of logical relations
     user_level_tables: bool = True  # False = the user-level tables are refused (S-10)
+    bootstrap: bool = False  # True = the setup token: only BOOTSTRAP_TOOLS admit it (P16.14)
 
 
 @dataclass(frozen=True)
@@ -144,6 +185,10 @@ class IssuedToken:
 
     def __repr__(self) -> str:  # never print the token by accident (S-01)
         return f"IssuedToken(info={self.info!r}, token='***')"
+
+
+def _utcnow() -> datetime:
+    return datetime.now(UTC)
 
 
 def hash_token(token: str) -> str:
@@ -355,8 +400,61 @@ def _projects_by_token(rows: Iterable[object]) -> dict[str, list[str]]:
     return {k: sorted(v) for k, v in out.items()}
 
 
+@dataclass(frozen=True)
+class IssuedSetupToken:
+    """The result of ``SetupTokenStore.issue``: printed once by ``mia setup-token``, never logged."""
+
+    token: str
+    expires_at: datetime
+
+    def __repr__(self) -> str:  # never print the token by accident (S-01)
+        return f"IssuedSetupToken(token='***', expires_at={self.expires_at.isoformat()})"
+
+
+class SetupTokenStore:
+    """Issue and verify the one live setup token (P16.14); only its SHA-256 is stored."""
+
+    def __init__(self, engine: Engine, *, clock: Callable[[], datetime] | None = None) -> None:
+        self._engine = engine
+        self._clock = clock
+
+    def _now(self) -> datetime:
+        return (self._clock or _utcnow)()
+
+    def issue(self) -> IssuedSetupToken:
+        """A new setup token; the previous one stops working. ``TokenError`` once setup is complete."""
+        if setup_completed(self._engine):
+            raise TokenError(SETUP_DONE)
+        token = SETUP_TOKEN_PREFIX + secrets.token_urlsafe(32)
+        issued_at = self._now()
+        expires_at = issued_at + SETUP_TOKEN_TTL
+        store_setup_token(self._engine, hash_token(token), issued_at, expires_at)
+        return IssuedSetupToken(token=token, expires_at=expires_at)
+
+    def verify(self, token: str) -> MiaAccessToken | None:
+        """The bootstrap principal for the live setup token, else ``None`` (401)."""
+        if not isinstance(token, str) or _SETUP_SHAPE.fullmatch(token) is None:
+            return None
+        stored = stored_setup_token(self._engine)
+        if stored is None or not hmac.compare_digest(stored.token_hash, hash_token(token)):
+            return None
+        if self._now() >= stored.expires_at or setup_completed(self._engine):
+            return None
+        return MiaAccessToken(
+            token=SETUP_TOKEN_ID,
+            client_id=SETUP_TOKEN_ID,
+            token_id=SETUP_TOKEN_ID,
+            scopes=list(SETUP_TOKEN_SCOPES),
+            projects=None,
+            bootstrap=True,
+        )
+
+
 class StateTokenVerifier:
-    """SDK ``TokenVerifier`` over the tokens in ``state.sqlite``; admits nothing until the state is open."""
+    """SDK ``TokenVerifier`` over the tokens in ``state.sqlite``; admits nothing until the state is open.
+
+    A ``mia_setup_`` token is checked against the live setup token (P16.14), every other one against
+    ``mcp_tokens``."""
 
     def __init__(self, engine: Callable[[], Engine | None]) -> None:
         self._engine = engine
@@ -365,6 +463,12 @@ class StateTokenVerifier:
         engine = self._engine()
         if engine is None:
             return None
+        if isinstance(token, str) and token.startswith(SETUP_TOKEN_PREFIX):
+            setup = await anyio.to_thread.run_sync(SetupTokenStore(engine).verify, token)
+            if setup is not None:
+                return setup
+            # a panel token is mia_ + 43 random characters, so 1 in 64**6 starts with setup_; its own hash
+            # table decides it, so the fallback widens nothing
         return await anyio.to_thread.run_sync(TokenStore(engine).verify, token)
 
 

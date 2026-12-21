@@ -24,7 +24,7 @@ The admin password, TOTP and the encryption key backup stay on MIA's own pages (
 sees a secret (U-08/S-01).
 
 - **Scopes:** ``setup_status`` needs ``read``, ``setup_step`` needs ``configure`` (ADR-0045,
-  ``Caller.require``).
+  ``Caller.require``); the setup token of ``mia setup-token`` reaches both (``BOOTSTRAP_TOOLS``, P16.14).
 - **U-09:** both are installation-wide, so both need a token for all projects.
 """
 

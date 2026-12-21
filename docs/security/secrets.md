@@ -1,10 +1,12 @@
 # Secrets and keys
 
-> Last updated: 2026-12-12 — P16.23, P18.06; 2026-12-10 — P17.30, P17.08, P16.22, P16.12, P16.11; 2026-11-05 — P11.17 · Source: blueprint §15.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-12-21 — P16.14; 2026-12-12 — P16.23, P18.06; 2026-12-10 — P17.30, P17.08, P16.22, P16.12, P16.11; 2026-11-05 — P11.17 · Source: blueprint §15.3 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 - **Master key:** A 32-byte random value, `/run/secrets/mia_master_key` (Docker secret or bind mount, `0400`). An environment variable is accepted only if the user insists, and with a warning.
 - **Rotation:** `mia rotate-key` rewraps all data keys with the new key. The old key is kept, if the user chooses, so that old backups can be opened.
 - **DuckDB encryption (optional, D-12):** AES-256-GCM with `ATTACH … (ENCRYPTION_KEY …)` (file, WAL and temporary files). Parquet lake files are not encrypted by DuckDB; disk encryption (LUKS/FileVault) is recommended. Note: DuckDB encryption is not NIST-compliant yet.
+
+- **Setup token (P16.14):** `mia setup-token` prints a `mia_setup_` bearer token on its own stdout, nowhere else; `state.sqlite` keeps only its SHA-256 (`settings` → `setup.token`). It lives 60 minutes at most, one at a time, and dies when setup completes; it reaches only the setup tools ([server](../mcp/server.md#authentication)). No log line holds it, and a tool argument holding its shape is refused (P16.12).
 
 ## Vault implementation (P1.01, `backend/mia/vault/`)
 

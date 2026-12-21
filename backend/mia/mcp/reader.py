@@ -94,7 +94,7 @@ from mia.mcp.status import (
     stream_health,
     writers_of,
 )
-from mia.mcp.tokens import SCOPES, MiaAccessToken
+from mia.mcp.tokens import BOOTSTRAP_REFUSAL, BOOTSTRAP_TOOLS, SCOPES, MiaAccessToken
 from mia.mcp.untrusted import escape, field_mark, scrub_foreign_parts
 from mia.memory import settings as memory_settings
 from mia.memory.index import summary_for
@@ -256,6 +256,8 @@ class Caller:
     user_level_tables: bool = True
     oauth_client: str | None = None
     """OAuth client ID when authenticated with an OAuth access token; ``None`` for a panel bearer token."""
+    bootstrap: bool = False
+    """The setup token (P16.14): it passes ``require`` only for a tool in ``BOOTSTRAP_TOOLS``."""
 
     @classmethod
     def of(cls, token: AccessToken | None) -> "Caller":
@@ -272,6 +274,7 @@ class Caller:
                 tables,
                 token.user_level_tables,
                 oauth_client,
+                token.bootstrap,
             )
         # Any other token type (a custom ``token_verifier`` returning a plain SDK token) carries no
         # restriction we can trust: fail closed with no project, no portfolio and no table (U-09).
@@ -286,7 +289,13 @@ class Caller:
     def require(self, scope: str, *, tool: str | None = None) -> None:
         """The one scope check every tool runs (P16.06); the message names the missing scope.
 
-        ``tool`` adds what the tool needs (``…; sync_request needs sync (or propose)``)."""
+        ``tool`` adds what the tool needs (``…; sync_request needs sync (or propose)``). The setup token
+        (``bootstrap``) passes only for a tool in ``BOOTSTRAP_TOOLS``, whatever its usual scope, and never
+        for a check that names no tool (resources, P16.14)."""
+        if self.bootstrap:
+            if tool in BOOTSTRAP_TOOLS:
+                return
+            raise ReadError(BOOTSTRAP_REFUSAL)
         if self.has(scope):
             return
         message = f"this token has no {scope} scope"
@@ -310,6 +319,7 @@ class Caller:
             projects=None if self.projects is None else list(self.projects),
             tables=None if self.tables is None else list(self.tables),
             user_level_tables=self.user_level_tables,
+            bootstrap=self.bootstrap,
         )
 
 

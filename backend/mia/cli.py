@@ -81,6 +81,7 @@ from mia.mcp.mcpb import build_mcpb
 from mia.mcp.tokens import SCOPES as TOKEN_SCOPES
 from mia.mcp.tokens import (
     TOKEN_PRESETS,
+    SetupTokenStore,
     TokenError,
     TokenStore,
     client_snippets,
@@ -458,6 +459,27 @@ def _mcp_token(args: argparse.Namespace) -> int:
         engine.dispose()
 
 
+def _setup_token(args: argparse.Namespace) -> int:
+    """Print a new setup token on stdout only (P16.14, ADR-0045 M33 option 2); the previous one stops working.
+
+    The token is never logged and never written anywhere else: only its SHA-256 is stored."""
+    path = state_path(_folder(args))
+    if not path.exists():
+        raise TokenError(f"no state.sqlite in {path.parent}: run mia init first")
+    engine = open_state(path)
+    try:
+        issued = SetupTokenStore(engine).issue()
+    finally:
+        engine.dispose()
+    until = issued.expires_at.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
+    print(f"MIA setup token: {issued.token}")
+    print(
+        f"valid until {until} or until setup completes; it reaches only the setup tools, and printing a new "
+        "one revokes this one. Give it to your agent as its bearer token; never paste it into a chat log."
+    )
+    return 0
+
+
 def _mcp_calls(args: argparse.Namespace) -> int:
     engine = open_state(state_path(_folder(args)))
     try:
@@ -706,6 +728,12 @@ def _parser() -> argparse.ArgumentParser:
     revoke = token_commands.add_parser("revoke", help="revoke a token; the next request with it gets 401")
     revoke.add_argument("token_id")
     revoke.add_argument("--data-dir", help=data_help)
+    setup_token = commands.add_parser(
+        "setup-token",
+        help="print a one-time setup token (60 minutes, setup tools only) for an agent to set MIA up; "
+        "printing a new one revokes the old one",
+    )
+    setup_token.add_argument("--data-dir", help=data_help)
     calls = commands.add_parser("mcp-calls", help="show the recent MCP calls of the audit, newest first")
     calls.add_argument(
         "--limit",
@@ -912,6 +940,8 @@ def main(
             return _reset_password(args)
         if args.command == "mcp-token":
             return _mcp_token(args)
+        if args.command == "setup-token":
+            return _setup_token(args)
         if args.command == "mcp-calls":
             return _mcp_calls(args)
         if args.command == "memory" and args.memory_command == "export":

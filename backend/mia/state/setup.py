@@ -14,8 +14,11 @@
   wizard (``running``/``done``/``failed``) and the dates the demo covers, ``YYYY-MM-DD`` (P20.06): fixed at
   the first load (``mia demo`` or the wizard) and reused by every later one, so a retry writes nothing new.
 - ``setup.completed_at``: the wizard is finished; the panel opens on the Projects page from then on.
+- ``setup.token`` (``{"hash", "issued_at", "expires_at"}``, P16.14): the live ``mia setup-token`` token, as
+  its SHA-256 only; a newer token overwrites it, so one is live at a time (ADR-0045, M33 option 2).
 
-No value here is a secret: the key material never enters ``state.sqlite``.
+No value here is a secret: the key material never enters ``state.sqlite`` and the setup token is stored as its
+hash.
 """
 
 import json
@@ -34,6 +37,7 @@ MODE_KEY: Final = "setup.mode"
 PROJECT_KEY: Final = "setup.project_id"
 DEMO_KEY: Final = "setup.demo"
 COMPLETED_KEY: Final = "setup.completed_at"
+SETUP_TOKEN_KEY: Final = "setup.token"  # noqa: S105 - a settings key, not a secret
 MODES: Final = ("demo", "connect")
 DEMO_STATUSES: Final = ("running", "done", "failed")
 
@@ -215,3 +219,50 @@ def mark_completed(engine: Engine) -> str:
     now = _now()
     set_setting(engine, COMPLETED_KEY, now)
     return now
+
+
+@dataclass(frozen=True)
+class StoredSetupToken:
+    """The live ``mia setup-token`` token as stored: its SHA-256 and its lifetime (P16.14)."""
+
+    token_hash: str
+    issued_at: datetime
+    expires_at: datetime
+
+
+def _moment(value: Any) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else None
+
+
+def store_setup_token(engine: Engine, token_hash: str, issued_at: datetime, expires_at: datetime) -> None:
+    """Record a new setup token's hash; it replaces the previous one (one live token at a time)."""
+    set_setting(
+        engine,
+        SETUP_TOKEN_KEY,
+        {
+            "hash": token_hash,
+            "issued_at": issued_at.astimezone(UTC).isoformat(),
+            "expires_at": expires_at.astimezone(UTC).isoformat(),
+        },
+    )
+
+
+def stored_setup_token(engine: Engine) -> StoredSetupToken | None:
+    """The stored setup token, or ``None`` when none was issued (or the value is malformed)."""
+    value = get_setting(engine, SETUP_TOKEN_KEY)
+    if not isinstance(value, dict) or not isinstance(value.get("hash"), str):
+        return None
+    issued, expires = _moment(value.get("issued_at")), _moment(value.get("expires_at"))
+    if issued is None or expires is None:
+        return None
+    return StoredSetupToken(value["hash"], issued, expires)
+
+
+def setup_completed(engine: Engine) -> bool:
+    return isinstance(get_setting(engine, COMPLETED_KEY), str)
