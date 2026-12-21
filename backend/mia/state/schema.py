@@ -896,6 +896,7 @@ memory_proposals = Table(
     Column("decided_by", Text),  # panel session
     Column("decision_note", Text),
     Column("distinct_from", Text),  # JSON list of a held create's distinct_from; NULL = none (0038)
+    Column("rotated", Text),  # JSON list of the runlog entries a held append rotated out; NULL = none (0039)
     CheckConstraint(_MEMORY_AUTHOR_CHECK, name="ck_memory_proposals_author_kind"),
     CheckConstraint(_MEMORY_ACTION_CHECK, name="ck_memory_proposals_action"),
     CheckConstraint(

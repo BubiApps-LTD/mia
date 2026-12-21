@@ -11,6 +11,7 @@ project as the write would have, had it not been held:
 """
 
 import sqlite3
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -116,3 +117,56 @@ def test_approving_a_held_near_duplicate_keeps_its_distinct_from(tmp_path: Path)
     assert decided.proposal_status == "approved"
     assert note is not None
     assert note.slug == "meta-naming"
+
+
+def _full_runlog_with_held_append(service: MemoryService) -> tuple[str, datetime]:
+    """A runlog of MAX_RUNLOG_ENTRIES entries (the oldest from November) and a held agent append that
+    rotates that oldest entry out; returns the proposal id and the time it was held."""
+    november = datetime(2026, 11, 30, 18, 0, tzinfo=UTC)
+    service.log("proj-a", "entry 0 in November", [], OWNER, now=november)
+    for i in range(1, budget.MAX_RUNLOG_ENTRIES):
+        service.log("proj-a", f"entry {i} in December", [], OWNER, now=NOW + timedelta(minutes=i))
+    service.flag["on"] = True  # type: ignore[attr-defined]
+    later = NOW + timedelta(hours=2)
+    held = service.route_log("proj-a", "entry 20 in December", [], AGENT, now=later)
+    assert held.proposal is not None
+    return held.proposal.proposal_id, later
+
+
+def test_edit_and_approve_of_a_held_runlog_append_still_rotates_the_oldest_entry(tmp_path: Path) -> None:
+    service = _service(tmp_path, review=False)
+    proposal_id, later = _full_runlog_with_held_append(service)
+    proposal = next(p for p in service.store.pending_proposals("proj-a") if p.proposal_id == proposal_id)
+    edited = replace(proposal.content, title="Runlog of the project")
+
+    service.approve("proj-a", proposal_id, OWNER, now=later, content=edited)
+    runlog = service.store.get("proj-a", "runlog")
+    assert runlog.title == "Runlog of the project"
+    assert "- 2026-11-30 owner: entry 0 in November" not in budget.runlog_entries(runlog.body)
+    month = service.store.get("proj-a", "runlog-2026-11")
+    assert "- 2026-11-30 owner: entry 0 in November" in month.body.split("\n")
+
+
+def test_approving_a_held_runlog_correction_archives_nothing(tmp_path: Path) -> None:
+    service = _service(tmp_path, review=False)
+    service.log("proj-a", "first entry", [], OWNER, now=NOW)
+    service.log("proj-a", "second entry with a typo", [], OWNER, now=NOW + timedelta(minutes=1))
+    runlog = service.store.get("proj-a", "runlog")
+    service.flag["on"] = True  # type: ignore[attr-defined]
+    corrected = service.edited(
+        "proj-a", "runlog", "with a typo", "without the typo", base_revision=runlog.current_revision
+    )
+    held = service.route_update(
+        "proj-a", "runlog", corrected, base_revision=runlog.current_revision, meta=AGENT, now=NOW
+    )
+    assert held.proposal is not None
+
+    service.approve("proj-a", held.proposal.proposal_id, OWNER, now=NOW)
+    entries = budget.runlog_entries(service.store.get("proj-a", "runlog").body)
+    assert entries == [
+        "- 2026-12-12 owner: first entry",
+        "- 2026-12-12 owner: second entry without the typo",
+    ]
+    slugs = [n.slug for n in service.store.list("proj-a", include_archived=True)]
+    assert slugs == ["runlog"]  # no month page: the correction rotated nothing out
+

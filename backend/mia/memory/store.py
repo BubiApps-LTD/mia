@@ -215,6 +215,7 @@ class Proposal:
     decided_by: str | None = None
     decision_note: str | None = None
     distinct_from: tuple[str, ...] = ()  # a held create's near-duplicate exception (P19 review r1)
+    rotated: tuple[str, ...] = ()  # the runlog entries a held append rotated out (P19 review r2)
 
     @property
     def content(self) -> NoteContent:
@@ -285,12 +286,13 @@ def _revision(row: RowMapping) -> Revision:
 
 
 def _proposal(row: RowMapping) -> Proposal:
-    skip = {"links", "sources", "distinct_from"}
+    skip = {"links", "sources", "distinct_from", "rotated"}
     return Proposal(
         **{k: row[k] for k in Proposal.__dataclass_fields__ if k not in skip},
         links=tuple(json.loads(row["links"])),
         sources=tuple(json.loads(row["sources"])),
         distinct_from=tuple(json.loads(row["distinct_from"] or "[]")),
+        rotated=tuple(json.loads(row["rotated"] or "[]")),
     )
 
 
@@ -499,9 +501,11 @@ class MemoryStore:
         reverted_from: int | None = None,
         status: str = "active",
         distinct_from: Collection[str] = (),
+        rotated: Collection[str] = (),
     ) -> Proposal:
         """Store a held write on ``conn`` (inside an open write transaction); ``status`` is the note's status
-        as the write would leave it, ``distinct_from`` a held create's near-duplicate exception."""
+        as the write would leave it, ``distinct_from`` a held create's near-duplicate exception, ``rotated``
+        the runlog entries a held append rotated out."""
         author = _meta_values(meta, now)
         note_id = conn.execute(
             select(memory_notes.c.note_id).where(
@@ -520,6 +524,7 @@ class MemoryStore:
                 reverted_from=reverted_from,
                 proposal_status="pending",
                 distinct_from=json.dumps(list(distinct_from)) if distinct_from else None,
+                rotated=json.dumps(list(rotated)) if rotated else None,
                 **_content_values(content, status),
                 **author,
             )
