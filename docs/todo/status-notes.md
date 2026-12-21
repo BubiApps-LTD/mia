@@ -62,7 +62,7 @@ P17 — MCP tools for every panel screen, IN_PROGRESS on 2026-12-21: P17.44 open
 
 ## P18
 
-P18 — Project memory: store, budgets and agent access, IN_PROGRESS on 2026-12-21: — (P18.03–P18.06, P18.08–P18.18 done, phase recorded, phase review PASS; review follow-ups P18.17–P18.18 done; P18.01 (M40, ADR-0052) and P18.02 (M41, ADR-0053) decided 2026-12-21; P18.07 figure check built 2026-12-21)
+P18 — Project memory: store, budgets and agent access, IN_PROGRESS on 2026-12-21: P18.19–P18.22 open (phase review deferred findings) (P18.03–P18.06, P18.08–P18.18 done, phase recorded, phase review PASS; review follow-ups P18.17–P18.18 done; P18.01 (M40, ADR-0052) and P18.02 (M41, ADR-0053) decided 2026-12-21; P18.07 figure check built 2026-12-21)
 
 ## P19
 
