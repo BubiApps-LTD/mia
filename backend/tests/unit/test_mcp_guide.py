@@ -162,3 +162,25 @@ async def test_guide_resources_and_setup_prompts_follow_the_code(app_client: Tes
         rel = f"backend/mia/mcp/prompts/{name}.md"
         assert rel in lint.targets(str(REPO))
         assert lint.check(str(REPO), [rel]) == []
+
+
+SETUP_TOKEN = Caller("setup", ("configure", "secrets"), None, bootstrap=True)
+"""The bootstrap principal of ``mia setup-token`` (P16.14): no ``read`` scope."""
+
+
+async def test_the_setup_token_reads_every_guide_the_instructions_send_it_to(app_client: TestClient) -> None:
+    """P16.27: the instructions tell a ``mia setup-token`` caller to read the guides first, so it can."""
+    instructions = (REPO / "backend" / "mia" / "mcp" / "instructions.md").read_text(encoding="utf-8")
+    named = sorted(set(re.findall(r"`(mia://guide/[a-z]+)`", instructions)))
+    assert named == sorted({SETUP_GUIDE_URI, TOOLS_GUIDE_URI})
+    for uri in [*named, "mia://guide/source/revenuecat"]:
+        text = await _read(app_client, SETUP_TOKEN, uri)
+        assert text.startswith("provenance: "), uri
+    # the setup guide shows the setup token the live wizard step, not the restricted-token map
+    setup = await _read(app_client, SETUP_TOKEN, SETUP_GUIDE_URI)
+    assert "Current step: `admin_password`" in setup
+    # every other token still needs read; the setup token still reaches no data tool
+    with pytest.raises(ResourceError, match="no read scope"):
+        await _read(app_client, NO_READ, SETUP_GUIDE_URI)
+    with pytest.raises(ResourceError, match="no read scope"):
+        await _read(app_client, NO_READ, "mia://guide/source/revenuecat")
