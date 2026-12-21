@@ -1,9 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { DatabaseIcon } from "lucide-react";
 import { type SyntheticEvent, useId, useState } from "react";
 
-import type { CatalogTable, ConnectionSummary, DataCatalog, QueryRows } from "@/api/client";
+import type {
+  CatalogTable,
+  ConnectionSummary,
+  DataCatalog,
+  DataFreshness,
+  QueryRows,
+} from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
 import {
   useConnections,
@@ -13,7 +20,7 @@ import {
   useTablePreview,
 } from "@/api/queries";
 import { PublishBanner } from "@/components/publish-banner";
-import { QueryFallback } from "@/components/states";
+import { EmptyState, QueryFallback } from "@/components/states";
 import { ErrorText } from "@/components/form";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -25,31 +32,84 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { SELECT_CLASS } from "@/projects/shared";
 import { LocalTime } from "@/components/local-time";
+import { ProviderMark } from "@/sources/provider-mark";
+import { isProviderId } from "@/sources/shared";
+import {
+  type DataSearch,
+  type DataTab,
+  isOneOf,
+  type Layer,
+  LAYERS,
+  parseDataSearch,
+  type SearchPatch,
+  TABS,
+} from "@/data/search";
 
 const PORTFOLIO = "portfolio";
-const LAYERS = ["core", "link", "hist", "meta", "raw"] as const;
 const DEFAULT_SQL = "SELECT * FROM core.projects";
+/** The preview's row limit, sent with every preview request so the SQL line is what ran (J-19 a). */
+const PREVIEW_LIMIT = 50;
+/** Tree entries shown per layer before "Show more" (P20.05: 320 tables never render at once). */
+const TREE_PAGE = 50;
+/** A cell longer than this is clamped to three lines and shows in full on hover or focus (J-19 b). */
+const LONG_CELL = 120;
+// The catalog's own source markers (state, lake, warehouse tables) are not connections (mcp/reader.py).
+const STATE_SOURCES = [
+  "state/",
+  "lake/",
+  "warehouse/",
+  "connectors/",
+  "core.",
+  "link.",
+  "meta.",
+  "hist.",
+];
+const DEMO_PREFIX = "demo/";
 
-/** A sync time in local time with UTC on hover, or "never" (U-55). */
-function When({ value }: { value: string | null | undefined }) {
-  return value === null || value === undefined ? "never" : <LocalTime value={value} />;
+/** A sync time in local time with UTC on hover (U-55). */
+function When({ value }: { value: string }) {
+  return <LocalTime value={value} />;
 }
 
 // Compact tables (P13.12): short rows, small headers, identifiers (tables, columns, types, streams) in mono.
 const FRAME = "rounded-md border border-border";
-const HEAD = "h-8 px-2 text-xs text-muted-foreground";
+const HEAD = "h-8 px-2 text-xs text-muted-foreground whitespace-nowrap";
 const CELL = "px-2 py-1 align-top";
+// Every pane scrolls inside itself at desktop width, so the page stays within two screens (X-14).
+const PANE_BODY =
+  "space-y-3 p-3 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none lg:min-h-0 lg:flex-1 lg:overflow-y-auto";
+const PANE =
+  "flex min-w-0 flex-col rounded-md border border-border bg-card lg:h-[calc(100svh-17rem)] lg:min-h-96";
 
 function cellText(value: QueryRows["rows"][number][number]): string {
   if (value === null) return "NULL";
   return String(value);
 }
 
+/** The chosen project scope as a chip; source text, rendered as plain text (S-08). */
+function ScopeChip({ label }: { label: string }) {
+  return (
+    <span
+      data-testid="scope-chip"
+      title="Chosen project"
+      className="inline-flex max-w-full items-center rounded-full border border-border bg-muted px-2 py-0.5 text-xs break-words text-foreground"
+    >
+      {label}
+    </span>
+  );
+}
+
+function scopeLabel(projects: DataCatalog["projects"], project: string): string {
+  if (project === PORTFOLIO) return "All projects";
+  return projects.find((p) => p.project_id === project)?.name ?? project;
+}
+
 /**
  * A query result: its provenance first (U-03), then the rows. Cells are source data and render as plain
- * text, never markup (S-08).
+ * text, never markup (S-08). Column names are never cut: the frame scrolls sideways (J-19 b).
  */
 function ResultTable({ result, label }: { result: QueryRows; label: string }) {
   return (
@@ -58,7 +118,12 @@ function ResultTable({ result, label }: { result: QueryRows; label: string }) {
       {result.rows.length === 0 ? (
         <p className="text-muted-foreground">No rows.</p>
       ) : (
-        <div className={FRAME}>
+        <div
+          role="region"
+          aria-label={`${label}, scrollable`}
+          tabIndex={0}
+          className={`${FRAME} max-h-[calc(100svh-22rem)] min-h-40 overflow-auto focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none [&>[data-slot=table-container]]:overflow-visible`}
+        >
           <Table aria-label={label}>
             <TableHeader className="bg-muted/50">
               <TableRow>
@@ -72,14 +137,26 @@ function ResultTable({ result, label }: { result: QueryRows; label: string }) {
             <TableBody>
               {result.rows.map((row, r) => (
                 <TableRow key={r}>
-                  {row.map((value, c) => (
-                    <TableCell
-                      key={c}
-                      className={value === null ? `${CELL} text-muted-foreground` : CELL}
-                    >
-                      {cellText(value)}
-                    </TableCell>
-                  ))}
+                  {row.map((value, c) => {
+                    const text = cellText(value);
+                    const long = text.length > LONG_CELL;
+                    return (
+                      <TableCell
+                        key={c}
+                        title={text}
+                        tabIndex={long ? 0 : undefined}
+                        className={`${CELL} group max-w-md min-w-24 break-words whitespace-pre-wrap ${value === null ? "text-muted-foreground" : ""}`}
+                      >
+                        {long ? (
+                          <span className="line-clamp-3 group-hover:line-clamp-none group-focus:line-clamp-none">
+                            {text}
+                          </span>
+                        ) : (
+                          text
+                        )}
+                      </TableCell>
+                    );
+                  })}
                 </TableRow>
               ))}
             </TableBody>
@@ -105,7 +182,7 @@ function ScopeSelect({
 }) {
   const id = useId();
   return (
-    <div className="max-w-xs space-y-1">
+    <div className="w-full max-w-xs space-y-1">
       <label htmlFor={id} className="block text-sm font-medium">
         Project
       </label>
@@ -128,32 +205,112 @@ function ScopeSelect({
   );
 }
 
-function CatalogList({
+function PaneHeader({ title, scope, id }: { title: string; scope: string; id?: string }) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2">
+      <h2 id={id} className="font-mono text-sm font-semibold break-all">
+        {title}
+      </h2>
+      <ScopeChip label={scope} />
+    </div>
+  );
+}
+
+/** The providers a catalog entry reads from (`meta_ads/campaigns` → `meta_ads`), demo prefix removed. */
+function providersOf(table: CatalogTable): string[] {
+  return table.sources
+    .filter((s) => s.includes("/") && !STATE_SOURCES.some((p) => s.startsWith(p)))
+    .map((s) => s.replace(DEMO_PREFIX, "").split("/")[0] ?? "")
+    .filter((s) => s !== "");
+}
+
+/** The restated window as a short field; the prose is in the notes pane (X-16). */
+function restatedShort(window: string | null): string {
+  if (window === null) return "none";
+  const days = /(\d+)\s*day/i.exec(window)?.[1];
+  return days === undefined ? "see notes" : `last ${days} days`;
+}
+
+/** The sync line of one tree entry: last sync and restated window, or "No source connected" (X-16). */
+function SyncFields({ table, connected }: { table: CatalogTable; connected: ReadonlySet<string> }) {
+  if (table.last_pull === null) {
+    const providers = providersOf(table);
+    const linked = providers.some((p) => connected.has(p));
+    return (
+      <p className="text-xs text-muted-foreground">
+        {linked && table.in_generation ? "Not synced yet" : "No source connected"}
+      </p>
+    );
+  }
+  return (
+    <dl className="grid grid-cols-[max-content_1fr] gap-x-2 text-xs text-muted-foreground">
+      <dt>Last sync</dt>
+      <dd data-field="last-sync">
+        <When value={table.last_pull} />
+      </dd>
+      <dt>Refresh window</dt>
+      <dd data-field="restated">{restatedShort(table.restatement_window)}</dd>
+    </dl>
+  );
+}
+
+function SchemaTree({
   tables,
   selected,
-  onSelect,
+  search,
+  scope,
+  connected,
+  onSearch,
 }: {
   tables: CatalogTable[];
-  selected: string | null;
-  onSelect: (table: string) => void;
+  selected: string | undefined;
+  search: DataSearch;
+  scope: string;
+  connected: ReadonlySet<string>;
+  onSearch: (patch: SearchPatch) => void;
 }) {
   const id = useId();
-  const [search, setSearch] = useState("");
-  const [layer, setLayer] = useState("");
-  const needle = search.trim().toLowerCase();
+  const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set(["core"]));
+  const [pages, setPages] = useState<Readonly<Record<string, number>>>({});
+  const query = search.q ?? "";
+  const needle = query.trim().toLowerCase();
+  const filtering = needle !== "" || search.layer !== undefined;
   const shown = tables.filter(
     (t) =>
-      (layer === "" || t.layer === layer) &&
+      (search.layer === undefined || t.layer === search.layer) &&
       (needle === "" ||
         t.table.toLowerCase().includes(needle) ||
         t.description.toLowerCase().includes(needle)),
   );
+  const groups = LAYERS.map((layer) => ({
+    layer,
+    tables: shown.filter((t) => t.layer === layer),
+  })).filter((g) => g.tables.length > 0);
+
+  function chip(layer: Layer | undefined, text: string, name: string) {
+    const pressed = search.layer === layer;
+    return (
+      <Button
+        key={text}
+        type="button"
+        size="sm"
+        variant={pressed ? "default" : "outline"}
+        className="h-7 px-2 font-mono text-xs"
+        aria-pressed={pressed}
+        aria-label={name}
+        onClick={() => {
+          onSearch({ layer });
+        }}
+      >
+        {text}
+      </Button>
+    );
+  }
+
   return (
-    <section className="space-y-3" aria-labelledby={`${id}-heading`}>
-      <h2 id={`${id}-heading`} className="text-lg font-semibold">
-        Catalog
-      </h2>
-      <div className="flex flex-wrap gap-3">
+    <section aria-label="Tables" data-testid="data-pane" className={PANE}>
+      <PaneHeader title="Tables" scope={scope} />
+      <div className={PANE_BODY} role="region" aria-label="Table list, scrollable" tabIndex={0}>
         <div className="space-y-1">
           <label htmlFor={`${id}-search`} className="block text-sm font-medium">
             Search tables
@@ -161,162 +318,155 @@ function CatalogList({
           <Input
             id={`${id}-search`}
             type="search"
-            value={search}
+            value={query}
             onChange={(e) => {
-              setSearch(e.target.value);
+              onSearch({ q: e.target.value === "" ? undefined : e.target.value });
             }}
           />
         </div>
-        <div className="space-y-1">
-          <label htmlFor={`${id}-layer`} className="block text-sm font-medium">
-            Layer
-          </label>
-          <select
-            id={`${id}-layer`}
-            className={SELECT_CLASS}
-            value={layer}
-            onChange={(e) => {
-              setLayer(e.target.value);
-            }}
-          >
-            <option value="">All layers</option>
-            {LAYERS.map((l) => (
-              <option key={l} value={l}>
-                {l}
-              </option>
-            ))}
-          </select>
+        <div className="flex flex-wrap gap-1" role="group" aria-label="Layer">
+          {chip(undefined, "all", "All layers")}
+          {LAYERS.map((l) => chip(l, l, `Only ${l}`))}
         </div>
+        {groups.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No table matches.</p>
+        ) : (
+          <ul className="space-y-1">
+            {groups.map(({ layer, tables: rows }) => {
+              const expanded = filtering || open.has(layer);
+              const limit = pages[layer] ?? TREE_PAGE;
+              const listId = `${id}-${layer}`;
+              return (
+                <li key={layer}>
+                  <button
+                    type="button"
+                    aria-expanded={expanded}
+                    aria-controls={expanded ? listId : undefined}
+                    className="flex w-full items-center justify-between rounded px-1 py-1 text-left font-mono text-sm font-semibold hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                    onClick={() => {
+                      setOpen((prev) => {
+                        const next = new Set(prev);
+                        if (next.has(layer)) next.delete(layer);
+                        else next.add(layer);
+                        return next;
+                      });
+                    }}
+                  >
+                    <span>
+                      {layer} ({rows.length})
+                    </span>
+                    <span aria-hidden="true">{expanded ? "−" : "+"}</span>
+                  </button>
+                  {expanded ? (
+                    <ul id={listId} aria-label={`${layer} tables`} className="space-y-0.5 pl-2">
+                      {rows.slice(0, limit).map((t) => (
+                        <li
+                          key={t.table}
+                          data-table={t.table}
+                          className={
+                            selected === t.table
+                              ? "rounded bg-muted px-1.5 py-1"
+                              : "rounded px-1.5 py-1"
+                          }
+                        >
+                          <button
+                            type="button"
+                            className="text-left font-mono text-xs break-all underline"
+                            aria-pressed={selected === t.table}
+                            onClick={() => {
+                              onSearch({ table: t.table });
+                            }}
+                          >
+                            {t.table}
+                          </button>
+                          <SyncFields table={t} connected={connected} />
+                        </li>
+                      ))}
+                      {rows.length > limit ? (
+                        <li>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            className="h-7 text-xs"
+                            onClick={() => {
+                              setPages((prev) => ({ ...prev, [layer]: limit + TREE_PAGE }));
+                            }}
+                          >
+                            Show more ({rows.length - limit} left)
+                          </Button>
+                        </li>
+                      ) : null}
+                    </ul>
+                  ) : null}
+                </li>
+              );
+            })}
+          </ul>
+        )}
       </div>
-      {shown.length === 0 ? (
-        <p className="text-muted-foreground">No table matches.</p>
-      ) : (
-        <ul className={`divide-y divide-border ${FRAME}`} aria-label="Tables">
-          {shown.map((t) => (
-            <li
-              key={t.table}
-              className={selected === t.table ? "bg-muted/50 px-2 py-1.5" : "px-2 py-1.5"}
-            >
-              <button
-                type="button"
-                className="text-left font-mono text-sm underline"
-                aria-pressed={selected === t.table}
-                onClick={() => {
-                  onSelect(t.table);
-                }}
-              >
-                {t.table}
-              </button>
-              <p className="line-clamp-2 text-xs text-muted-foreground">{t.description}</p>
-              <p className="text-xs text-muted-foreground">
-                Last sync <When value={t.last_pull} />
-                {t.restatement_window === null ? null : ` · restated ${t.restatement_window}`}
-                {t.in_generation ? null : " · not built yet (no source connected)"}
-              </p>
-            </li>
-          ))}
-        </ul>
-      )}
     </section>
   );
 }
 
-function TablePanel({ table, project }: { table: string; project: string }) {
+/** The statement a preview request runs: its table, scope and limit (J-19 a). */
+function previewStatement(table: string): string {
+  return `SELECT * FROM ${table} LIMIT ${String(PREVIEW_LIMIT)}`;
+}
+
+function PreviewPane({
+  table,
+  project,
+  scope,
+  generation,
+}: {
+  table: string;
+  project: string;
+  scope: string;
+  generation: number | null;
+}) {
   const detail = useDataTable(table);
-  const preview = useTablePreview(table, project);
-  const d = detail.data;
+  const preview = useTablePreview(table, project, PREVIEW_LIMIT);
+  const statement = previewStatement(table);
+  const caveats = detail.data?.pitfalls.length;
+  const lastPull = detail.data?.last_pull;
   return (
-    <section className="space-y-4" aria-labelledby="data-table-heading">
-      <h2 id="data-table-heading" className="font-mono text-lg font-semibold">
-        {table}
-      </h2>
-      <QueryFallback query={detail} label="the table" shape="detail" />
-      {d === undefined ? null : (
-        <>
-          <p className="text-sm text-muted-foreground">{d.provenance}</p>
-          {d.description === null ? null : <p>{d.description}</p>}
-          <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
-            <dt className="font-medium">Grain</dt>
-            <dd>{d.grain ?? "not documented"}</dd>
-            <dt className="font-medium">Keys</dt>
-            <dd className={d.keys.length === 0 ? undefined : "font-mono text-xs"}>
-              {d.keys.length === 0 ? "not documented" : d.keys.join(", ")}
-            </dd>
-            <dt className="font-medium">Sources</dt>
-            <dd className={d.sources.length === 0 ? undefined : "font-mono text-xs"}>
-              {d.sources.length === 0 ? "not documented" : d.sources.join(", ")}
-            </dd>
-            <dt className="font-medium">Last sync</dt>
-            <dd>
-              <When value={d.last_pull} />
-            </dd>
-            <dt className="font-medium">Recent data refresh window</dt>
-            <dd>{d.restatement_window ?? "none documented"}</dd>
-          </dl>
-          {d.pitfalls.length === 0 ? null : (
-            <div className="space-y-1">
-              <h3 className="font-semibold">Caveats</h3>
-              <ul className="list-disc space-y-1 pl-5 text-sm">
-                {d.pitfalls.map((p) => (
-                  <li key={p}>{p}</li>
-                ))}
-              </ul>
-            </div>
+    <section aria-labelledby="data-preview-heading" data-testid="data-pane" className={PANE}>
+      <PaneHeader id="data-preview-heading" title={table} scope={scope} />
+      <div className={PANE_BODY} role="region" aria-label="Preview, scrollable" tabIndex={0}>
+        <div
+          data-testid="preview-sql"
+          className="flex flex-wrap items-center gap-2 rounded-md bg-muted/50 px-2 py-1.5"
+        >
+          <code className="font-mono text-xs break-all">{statement}</code>
+          <ScopeChip label={scope} />
+          <Link
+            to="/data"
+            search={{
+              tab: "sql",
+              sql: statement,
+              table,
+              ...(project === PORTFOLIO ? {} : { project }),
+            }}
+            className="ml-auto text-sm font-medium underline"
+          >
+            Open in SQL
+          </Link>
+        </div>
+        <p data-testid="preview-provenance" className="text-xs text-muted-foreground">
+          Snapshot {generation ?? "none"}
+          {lastPull === undefined ? null : lastPull === null ? (
+            " · Not synced yet"
+          ) : (
+            <>
+              {" · Last sync "}
+              <When value={lastPull} />
+            </>
           )}
-          {d.join_recipes.length === 0 ? null : (
-            <div className="space-y-1">
-              <h3 className="font-semibold">Joins</h3>
-              <ul className="list-disc space-y-1 pl-5 font-mono text-xs">
-                {d.join_recipes.map((j) => (
-                  <li key={j}>{j}</li>
-                ))}
-              </ul>
-            </div>
-          )}
-          <div className="space-y-1">
-            <h3 className="font-semibold">Column dictionary</h3>
-            <div className={FRAME}>
-              <Table aria-label="Column dictionary">
-                <TableHeader className="bg-muted/50">
-                  <TableRow>
-                    <TableHead scope="col" className={HEAD}>
-                      Column
-                    </TableHead>
-                    <TableHead scope="col" className={HEAD}>
-                      Type
-                    </TableHead>
-                    <TableHead scope="col" className={HEAD}>
-                      Description
-                    </TableHead>
-                    <TableHead scope="col" className={HEAD}>
-                      Unit
-                    </TableHead>
-                    <TableHead scope="col" className={HEAD}>
-                      Agent exposure
-                    </TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {d.columns.map((c) => (
-                    <TableRow key={c.name}>
-                      <TableCell className={`${CELL} font-mono text-xs`}>{c.name}</TableCell>
-                      <TableCell className={`${CELL} font-mono text-xs`}>{c.type ?? ""}</TableCell>
-                      <TableCell className={`${CELL} whitespace-normal`}>
-                        {c.description ?? "not documented"}
-                        {c.vendor_computed === true ? " (computed by the source)" : null}
-                      </TableCell>
-                      <TableCell className={CELL}>{c.unit ?? ""}</TableCell>
-                      <TableCell className={CELL}>{c.mcp_exposure ?? "show"}</TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
-          </div>
-        </>
-      )}
-      <div className="space-y-1">
-        <h3 className="font-semibold">Preview</h3>
+          {caveats === undefined
+            ? null
+            : ` · ${String(caveats)} ${caveats === 1 ? "caveat" : "caveats"}`}
+        </p>
         <QueryFallback query={preview} label="the preview" />
         {preview.data === undefined ? null : (
           <ResultTable result={preview.data} label={`Preview of ${table}`} />
@@ -326,91 +476,263 @@ function TablePanel({ table, project }: { table: string; project: string }) {
   );
 }
 
-function FreshnessPanel({ project }: { project: string }) {
-  const freshness = useDataFreshness(project);
-  const f = freshness.data;
+function NotesPane({ table, scope }: { table: string; scope: string }) {
+  const detail = useDataTable(table);
+  const d = detail.data;
   return (
-    <section className="space-y-3" aria-labelledby="data-freshness-heading">
-      <h2 id="data-freshness-heading" className="text-lg font-semibold">
-        Freshness
-      </h2>
-      <QueryFallback query={freshness} label="freshness" />
-      {f === undefined ? null : (
-        <>
-          <p className="text-sm text-muted-foreground">{f.provenance}</p>
-          {f.streams.length === 0 ? (
-            <p className="text-muted-foreground">No data feed has synced here yet.</p>
-          ) : (
-            <div className={FRAME}>
-              <Table aria-label="Data feeds">
-                <TableHeader className="bg-muted/50">
-                  <TableRow>
-                    {[
-                      "Data feed",
-                      "Last complete sync",
-                      "Covered through",
-                      "Next sync",
-                      "Gaps",
-                      "Last error",
-                    ].map((name) => (
-                      <TableHead key={name} scope="col" className={HEAD}>
-                        {name}
-                      </TableHead>
-                    ))}
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {f.streams.map((s) => (
-                    <TableRow key={`${s.connection_id ?? ""}/${s.source}/${s.stream}`}>
-                      <TableCell className={`${CELL} font-mono text-xs`}>
-                        {s.source}/{s.stream}
-                      </TableCell>
-                      <TableCell className={CELL}>
-                        <When value={s.last_complete_pull} />
-                      </TableCell>
-                      <TableCell className={CELL}>{s.covered_through ?? ""}</TableCell>
-                      <TableCell className={CELL}>
-                        {s.next_due === null ? "" : <When value={s.next_due} />}
-                      </TableCell>
-                      <TableCell className={CELL}>
-                        {s.open_gaps === 0 && s.permanent_gaps === 0
-                          ? "none"
-                          : `${String(s.open_gaps)} open, ${String(s.permanent_gaps)} permanent`}
-                      </TableCell>
-                      <TableCell className={`${CELL} whitespace-normal`}>
-                        {s.last_error ?? ""}
-                      </TableCell>
-                    </TableRow>
+    <section aria-label="Notes" data-testid="data-pane" className={PANE}>
+      <PaneHeader title="Column notes" scope={scope} />
+      <div className={PANE_BODY} role="region" aria-label="Column notes, scrollable" tabIndex={0}>
+        <QueryFallback query={detail} label="the table" shape="detail" />
+        {d === undefined ? null : (
+          <>
+            <p className="text-xs text-muted-foreground">{d.provenance}</p>
+            {d.description === null ? null : <p className="text-sm">{d.description}</p>}
+            <dl className="grid grid-cols-[max-content_1fr] gap-x-3 gap-y-1 text-xs">
+              <dt className="font-medium">Grain</dt>
+              <dd>{d.grain ?? "not documented"}</dd>
+              <dt className="font-medium">Keys</dt>
+              <dd className={d.keys.length === 0 ? undefined : "font-mono break-all"}>
+                {d.keys.length === 0 ? "not documented" : d.keys.join(", ")}
+              </dd>
+              <dt className="font-medium">Sources</dt>
+              <dd className={d.sources.length === 0 ? undefined : "font-mono break-all"}>
+                {d.sources.length === 0 ? "not documented" : d.sources.join(", ")}
+              </dd>
+              <dt className="font-medium">Last sync</dt>
+              <dd>{d.last_pull === null ? "Not synced yet" : <When value={d.last_pull} />}</dd>
+              <dt className="font-medium">Recent data refresh window</dt>
+              <dd>{d.restatement_window ?? "none documented"}</dd>
+            </dl>
+            {d.pitfalls.length === 0 ? null : (
+              <div className="space-y-1">
+                <h3 className="text-sm font-semibold">Caveats</h3>
+                <ul className="list-disc space-y-1 pl-5 text-xs">
+                  {d.pitfalls.map((p) => (
+                    <li key={p}>{p}</li>
                   ))}
-                </TableBody>
-              </Table>
-            </div>
-          )}
-          <h3 className="font-semibold">
-            Gaps (<span className="font-mono">meta.gaps</span>)
-          </h3>
-          {f.gaps.length === 0 ? (
-            <p className="text-muted-foreground">No gap is recorded here.</p>
-          ) : (
-            <ul className="space-y-1 text-sm" aria-label="Gaps">
-              {f.gaps.map((g) => (
-                <li key={`${g.source}/${g.stream}/${g.source_date}`}>
-                  <span className="font-mono text-xs">
-                    {g.source}/{g.stream}
-                  </span>{" "}
-                  {g.source_date} · {g.status === "permanent" ? "permanent" : "open, retried"} ·{" "}
-                  {g.reason}
+                </ul>
+              </div>
+            )}
+            {d.join_recipes.length === 0 ? null : (
+              <div className="space-y-1">
+                <h3 className="text-sm font-semibold">Joins</h3>
+                <ul className="list-disc space-y-1 pl-5 font-mono text-xs break-all">
+                  {d.join_recipes.map((j) => (
+                    <li key={j}>{j}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            <h3 className="text-sm font-semibold">Columns</h3>
+            <ul aria-label="Column notes" className="divide-y divide-border text-xs">
+              {d.columns.map((c) => (
+                <li key={c.name} className="space-y-0.5 py-1.5">
+                  <p className="font-mono font-semibold break-all">{c.name}</p>
+                  <p className="text-muted-foreground">
+                    {[
+                      c.type,
+                      c.unit,
+                      c.vendor_computed === true ? "computed by the source" : null,
+                      `pii ${c.pii_class ?? "none"}`,
+                      `agents: ${c.mcp_exposure ?? "show"}`,
+                    ]
+                      .filter((part): part is string => part !== null && part !== "")
+                      .join(" · ")}
+                  </p>
+                  <p>{c.description ?? "not documented"}</p>
                 </li>
               ))}
             </ul>
-          )}
-        </>
-      )}
+          </>
+        )}
+      </div>
     </section>
   );
 }
 
-function SqlConsole({ project, initialSql }: { project: string; initialSql?: string | undefined }) {
+function ChooseTable({ scope, title }: { scope: string; title: string }) {
+  return (
+    <section aria-label={title} data-testid="data-pane" className={PANE}>
+      <PaneHeader title={title} scope={scope} />
+      <p className="p-3 text-sm text-muted-foreground">
+        Choose a table to see a preview and its column notes.
+      </p>
+    </section>
+  );
+}
+
+type Stream = DataFreshness["streams"][number];
+
+interface FeedGroup {
+  key: string;
+  label: string;
+  name: string;
+  project: string;
+  source: string;
+  streams: Stream[];
+}
+
+/** Feeds grouped by connection (X-15): mark, display name and project, so same-source connections differ. */
+function feedGroups(
+  streams: readonly Stream[],
+  connections: readonly ConnectionSummary[],
+  projects: DataCatalog["projects"],
+): FeedGroup[] {
+  const groups = new Map<string, FeedGroup>();
+  for (const s of streams) {
+    const key = s.connection_id ?? `source:${s.source}`;
+    let group = groups.get(key);
+    if (group === undefined) {
+      const c = connections.find((x) => x.connection_id === s.connection_id);
+      const owner =
+        c?.owner_project_id === null || c?.owner_project_id === undefined
+          ? undefined
+          : (projects.find((p) => p.project_id === c.owner_project_id)?.name ?? c.owner_project_id);
+      const bound = c?.projects.map((p) => p.name).join(", ");
+      const project =
+        c === undefined
+          ? "no connection"
+          : (owner ?? (bound !== undefined && bound !== "" ? bound : "no project"));
+      const name = c?.display_name ?? s.connection_id ?? s.source;
+      group = {
+        key,
+        name,
+        project,
+        label: `${name} · ${project}`,
+        source: c?.source ?? s.source,
+        streams: [],
+      };
+      groups.set(key, group);
+    }
+    group.streams.push(s);
+  }
+  return [...groups.values()];
+}
+
+function FreshnessPanel({
+  project,
+  scope,
+  projects,
+}: {
+  project: string;
+  scope: string;
+  projects: DataCatalog["projects"];
+}) {
+  const freshness = useDataFreshness(project);
+  const connections = useConnections();
+  const f = freshness.data;
+  const groups = f === undefined ? [] : feedGroups(f.streams, connections.data ?? [], projects);
+  return (
+    <section aria-label="Freshness" data-testid="data-pane" className={PANE}>
+      <PaneHeader title="Freshness" scope={scope} />
+      <div
+        className={PANE_BODY}
+        role="region"
+        aria-label="Freshness by connection, scrollable"
+        tabIndex={0}
+      >
+        <QueryFallback query={freshness} label="freshness" />
+        {f === undefined ? null : (
+          <>
+            <p className="text-xs text-muted-foreground">{f.provenance}</p>
+            {groups.length === 0 ? (
+              <p className="text-muted-foreground">No data feed has synced here yet.</p>
+            ) : (
+              groups.map((g) => (
+                <section key={g.key} aria-label={g.label} className="space-y-1">
+                  <h3 className="flex items-center gap-2 text-sm font-semibold">
+                    {isProviderId(g.source) ? (
+                      <ProviderMark provider={g.source} className="size-6" />
+                    ) : null}
+                    <span>{g.name}</span>
+                    <span className="font-normal text-muted-foreground">· {g.project}</span>
+                  </h3>
+                  <div className={FRAME}>
+                    <Table aria-label={`Data feeds of ${g.label}`}>
+                      <TableHeader className="bg-muted/50">
+                        <TableRow>
+                          {[
+                            "Data feed",
+                            "Last complete sync",
+                            "Covered through",
+                            "Next sync",
+                            "Gaps",
+                            "Last error",
+                          ].map((name) => (
+                            <TableHead key={name} scope="col" className={HEAD}>
+                              {name}
+                            </TableHead>
+                          ))}
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {g.streams.map((s) => (
+                          <TableRow key={`${s.source}/${s.stream}`}>
+                            <TableCell className={`${CELL} font-mono text-xs`}>
+                              {s.stream}
+                            </TableCell>
+                            <TableCell className={CELL}>
+                              {s.last_complete_pull === null ? (
+                                "not yet"
+                              ) : (
+                                <When value={s.last_complete_pull} />
+                              )}
+                            </TableCell>
+                            <TableCell className={CELL}>{s.covered_through ?? ""}</TableCell>
+                            <TableCell className={CELL}>
+                              {s.next_due === null ? "" : <When value={s.next_due} />}
+                            </TableCell>
+                            <TableCell className={CELL}>
+                              {s.open_gaps === 0 && s.permanent_gaps === 0
+                                ? "none"
+                                : `${String(s.open_gaps)} open, ${String(s.permanent_gaps)} permanent`}
+                            </TableCell>
+                            <TableCell className={`${CELL} whitespace-normal`}>
+                              {s.last_error ?? ""}
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </div>
+                </section>
+              ))
+            )}
+            <h3 className="text-sm font-semibold">
+              Gaps (<span className="font-mono">meta.gaps</span>)
+            </h3>
+            {f.gaps.length === 0 ? (
+              <p className="text-sm text-muted-foreground">No gap is recorded here.</p>
+            ) : (
+              <ul className="space-y-1 text-sm" aria-label="Gaps">
+                {f.gaps.map((g) => (
+                  <li key={`${g.source}/${g.stream}/${g.source_date}`}>
+                    <span className="font-mono text-xs">
+                      {g.source}/{g.stream}
+                    </span>{" "}
+                    {g.source_date} · {g.status === "permanent" ? "permanent" : "open, retried"} ·{" "}
+                    {g.reason}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function SqlConsole({
+  project,
+  scope,
+  initialSql,
+}: {
+  project: string;
+  scope: string;
+  initialSql?: string | undefined;
+}) {
   const client = useApi();
   const id = useId();
   const [sql, setSql] = useState(initialSql ?? DEFAULT_SQL);
@@ -441,10 +763,13 @@ function SqlConsole({ project, initialSql }: { project: string; initialSql?: str
   }
 
   return (
-    <section className="space-y-3" aria-labelledby={`${id}-heading`}>
-      <h2 id={`${id}-heading`} className="text-lg font-semibold">
-        SQL console
-      </h2>
+    <section aria-labelledby={`${id}-heading`} data-testid="data-pane" className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 id={`${id}-heading`} className="text-lg font-semibold">
+          SQL console
+        </h2>
+        <ScopeChip label={scope} />
+      </div>
       <p className="text-sm text-muted-foreground">
         Read-only: the query runs in the same sandbox as an agent&apos;s, on the published snapshot
         and filtered to the chosen project.
@@ -456,7 +781,7 @@ function SqlConsole({ project, initialSql }: { project: string; initialSql?: str
           </label>
           <textarea
             id={`${id}-sql`}
-            className="min-h-32 w-full rounded-md border-2 border-input bg-card p-2 font-mono text-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+            className="min-h-28 w-full rounded-md border-2 border-input bg-card p-2 font-mono text-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
             spellCheck={false}
             value={sql}
             onChange={(e) => {
@@ -500,91 +825,162 @@ function NoDataYet({ connections }: { connections: readonly ConnectionSummary[] 
   if (connections === undefined) return null;
   const connected = connections.filter((c) => c.credential_set);
   const [first] = connected;
-  return (
-    <div className="space-y-3 rounded-lg border border-dashed border-border p-6 text-center">
-      {first === undefined ? (
-        <>
-          <p className="text-muted-foreground">
-            No data yet. Connect a source and MIA starts the first sync; tables appear here after
-            it.
-          </p>
+  if (first === undefined) {
+    return (
+      <EmptyState
+        icon={DatabaseIcon}
+        title="No data yet"
+        action={
           <Button asChild>
             <Link to="/connections">Connect a source</Link>
           </Button>
-        </>
-      ) : (
-        <>
-          <p className="text-muted-foreground">
-            {connected.length === 1
-              ? `${first.display_name} is connected. Its first sync hasn't finished yet; tables appear here when it does.`
-              : `${String(connected.length)} sources are connected. Their first sync hasn't finished yet; tables appear here when it does.`}
-          </p>
-          <Button asChild>
-            {connected.length === 1 ? (
-              <Link to="/connections/$connectionId" params={{ connectionId: first.connection_id }}>
-                View sync status
-              </Link>
-            ) : (
-              <Link to="/connections">View sync status</Link>
-            )}
-          </Button>
-        </>
-      )}
-    </div>
+        }
+      >
+        No data yet. Connect a source and MIA starts the first sync; tables appear here after it.
+      </EmptyState>
+    );
+  }
+  return (
+    <EmptyState
+      icon={DatabaseIcon}
+      title="The first sync is running"
+      action={
+        <Button asChild>
+          {connected.length === 1 ? (
+            <Link to="/connections/$connectionId" params={{ connectionId: first.connection_id }}>
+              View sync status
+            </Link>
+          ) : (
+            <Link to="/connections">View sync status</Link>
+          )}
+        </Button>
+      }
+    >
+      {connected.length === 1
+        ? `${first.display_name} is connected. Its first sync hasn't finished yet; tables appear here when it does.`
+        : `${String(connected.length)} sources are connected. Their first sync hasn't finished yet; tables appear here when it does.`}
+    </EmptyState>
   );
 }
 
 /**
- * The Data page: the catalog of the published warehouse generation, a table's column dictionary, caveats
- * and preview, the freshness of every stream with its gaps, and a read-only SQL console. It shows what the
- * warehouse holds and computes nothing (U-01).
+ * The Data page (P20.05): a three-pane explorer on the Tables tab (schema tree, the selected table's
+ * preview with the statement it ran and its provenance, the column notes), the freshness of every feed
+ * grouped by connection on the Freshness tab, and a read-only SQL console on the SQL tab. The tab, the
+ * scope and the selection live in the URL. It shows what the warehouse holds and computes nothing (U-01).
  */
-export function DataPage({
-  sql,
-  project: initialProject,
-}: { sql?: string | undefined; project?: string | undefined } = {}) {
+export function DataPage({ search: given = {} }: { search?: DataSearch } = {}) {
+  // The router keeps unknown raw values next to the validated ones (a root without validateSearch), so
+  // the page reads only what parseDataSearch accepts: `?tab=bogus` opens Tables.
+  const search = parseDataSearch({ ...given });
   const catalog = useDataCatalog();
   const connections = useConnections();
-  const [project, setProject] = useState(initialProject ?? PORTFOLIO);
-  const [table, setTable] = useState<string | null>(null);
+  const navigate = useNavigate();
   const data = catalog.data;
+  const project = search.project ?? PORTFOLIO;
+  const tab: DataTab = search.tab ?? (search.sql === undefined ? "tables" : "sql");
+  const scope = scopeLabel(data?.projects ?? [], project);
+  const connected = new Set(
+    (connections.data ?? []).filter((c) => c.credential_set).map((c) => c.source),
+  );
+
+  function update(patch: SearchPatch) {
+    // from the router's current search, not this render's: two quick changes both land
+    void navigate({
+      to: "/data",
+      search: (prev: Record<string, unknown>) => parseDataSearch({ ...prev, ...patch }),
+      replace: true,
+    });
+  }
+
   return (
-    <section className="space-y-6">
-      <h1 className="text-2xl font-semibold">Data explorer</h1>
-      <p className="text-muted-foreground">
-        Browse tables, check how fresh each source is, and run read-only SQL: exactly what your
-        agent sees.
-      </p>
+    <section className="space-y-4">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div className="space-y-1">
+          <h1 className="text-2xl font-semibold">Data explorer</h1>
+          <p className="text-sm text-muted-foreground">
+            Browse tables, check how fresh each source is, and run read-only SQL: exactly what your
+            agent sees.
+          </p>
+          {data?.generation === null || data === undefined ? null : (
+            <p className="text-xs text-muted-foreground">
+              Published snapshot {data.generation}
+              {data.published_at === null ? null : (
+                <>
+                  {" · "}
+                  <LocalTime value={data.published_at} />
+                </>
+              )}
+              .
+            </p>
+          )}
+        </div>
+        {data === undefined || data.generation === null ? null : (
+          <ScopeSelect
+            projects={data.projects}
+            value={project}
+            onChange={(value) => {
+              update({ project: value === PORTFOLIO ? undefined : value });
+            }}
+          />
+        )}
+      </div>
       <PublishBanner warehouse={connections.data?.[0]?.warehouse} />
       <QueryFallback query={catalog} label="the data catalog" />
       {data === undefined ? null : data.generation === null ? (
         <NoDataYet connections={connections.data} />
       ) : (
-        <>
-          <p className="text-sm text-muted-foreground">
-            Published snapshot {data.generation}
-            {data.published_at === null ? null : (
-              <>
-                {" · "}
-                <LocalTime value={data.published_at} />
-              </>
-            )}
-            .
-          </p>
-          <ScopeSelect projects={data.projects} value={project} onChange={setProject} />
-          <div className="grid gap-6 lg:grid-cols-[minmax(0,20rem)_minmax(0,1fr)]">
-            <CatalogList tables={data.tables} selected={table} onSelect={setTable} />
-            {table === null ? (
-              <p className="text-muted-foreground">
-                Choose a table to see its columns and a preview.
-              </p>
-            ) : (
-              <TablePanel table={table} project={project} />
-            )}
-          </div>
-          <FreshnessPanel project={project} />
-          <SqlConsole project={project} initialSql={sql} />
-        </>
+        <Tabs
+          value={tab}
+          onValueChange={(value) => {
+            if (isOneOf(TABS, value)) update({ tab: value });
+          }}
+        >
+          <TabsList variant="line" aria-label="Data views">
+            <TabsTrigger value="tables">Tables</TabsTrigger>
+            <TabsTrigger value="freshness">Freshness</TabsTrigger>
+            <TabsTrigger value="sql">SQL</TabsTrigger>
+          </TabsList>
+          <TabsContent value="tables">
+            <div className="grid gap-3 lg:grid-cols-[minmax(0,15rem)_minmax(0,1fr)_minmax(0,17rem)]">
+              <SchemaTree
+                tables={data.tables}
+                selected={search.table}
+                search={search}
+                scope={scope}
+                connected={connected}
+                onSearch={update}
+              />
+              {search.table === undefined ? (
+                <>
+                  <ChooseTable scope={scope} title="Preview" />
+                  <ChooseTable scope={scope} title="Column notes" />
+                </>
+              ) : (
+                <>
+                  <PreviewPane
+                    table={search.table}
+                    project={project}
+                    scope={scope}
+                    generation={data.generation}
+                  />
+                  <NotesPane table={search.table} scope={scope} />
+                </>
+              )}
+            </div>
+          </TabsContent>
+          <TabsContent value="freshness">
+            <FreshnessPanel project={project} scope={scope} projects={data.projects} />
+          </TabsContent>
+          <TabsContent value="sql">
+            <SqlConsole
+              key={search.sql ?? ""}
+              project={project}
+              scope={scope}
+              initialSql={search.sql}
+            />
+          </TabsContent>
+        </Tabs>
       )}
     </section>
   );

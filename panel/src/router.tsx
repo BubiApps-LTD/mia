@@ -17,6 +17,7 @@ import { ConnectPage } from "@/connect/connect-page";
 import { ConnectionPage } from "@/connections/connection-page";
 import { ConnectionsList } from "@/connections/connections-list";
 import { DataPage } from "@/data/data-page";
+import { type DataSearch, parseDataSearch } from "@/data/search";
 import { McpPage } from "@/mcp/mcp-page";
 import { OAuthCallbackPage } from "@/oauth/oauth-callback";
 import {
@@ -259,19 +260,11 @@ const dataRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/data",
   // P19.03: a memory note's `sql:` source opens the SQL console with it (`?sql=`), on the note's project
-  // (`?project=`, P19 review r1) so the query reads the data the source cited.
-  validateSearch: (search: Record<string, unknown>): { sql?: string; project?: string } => {
-    const { sql, project } = search;
-    return {
-      ...(typeof sql === "string" && sql.trim() !== "" && sql.length <= 20_000 ? { sql } : {}),
-      ...(typeof project === "string" && project !== "" && project.length <= 200
-        ? { project }
-        : {}),
-    };
-  },
+  // (`?project=`, P19 review r1) so the query reads the data the source cited. P20.05: the explorer's
+  // tab, selected table, layer chip and tree search live in the URL too; an unknown value is dropped.
+  validateSearch: (search: Record<string, unknown>): DataSearch => parseDataSearch(search),
   component: function DataRouteComponent() {
-    const { sql, project } = dataRoute.useSearch();
-    return <DataPage sql={sql} project={project} />;
+    return <DataPage search={dataRoute.useSearch()} />;
   },
 });
 

@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 
 import { App } from "@/app";
 import {
+  type CatalogTable,
   createApiClient,
   type DataCatalog,
   type DataFreshness,
@@ -17,79 +18,129 @@ import { createAppRouter } from "@/router";
 import { expectAccessible } from "@/test/axe";
 
 const HOSTILE = "<img src=x onerror=alert(1)>";
+const LONG_COLUMN = "a_sixty_character_column_name_that_must_never_be_cut_off_xyz";
+
+type Stream = DataFreshness["streams"][number];
+
+function catalogTable(table: string, extra: Partial<CatalogTable> = {}): CatalogTable {
+  return {
+    table,
+    layer: table.split(".")[0] ?? "core",
+    description: `Rows of ${table}.`,
+    grain: null,
+    sources: [],
+    last_pull: null,
+    restatement_window: null,
+    in_generation: true,
+    ...extra,
+  };
+}
+
+function stream(connection: string | null, source: string, name: string): Stream {
+  return {
+    connection_id: connection,
+    source,
+    stream: name,
+    pulls: 3,
+    last_pull: "2026-10-30T05:05:00Z",
+    last_complete_pull: "2026-10-30T05:05:00Z",
+    last_status: "written",
+    covered_through: "2026-10-29",
+    requested_through: "2026-10-30",
+    truncated_pulls: 0,
+    next_due: "2026-10-31T05:00:00Z",
+    jobs: {},
+    last_error: null,
+    open_gaps: 0,
+    permanent_gaps: 1,
+  };
+}
+
+interface FakeConnection {
+  connection_id: string;
+  source: string;
+  display_name: string;
+  credential_set: boolean;
+  owner_project_id: string | null;
+  projects: { project_id: string; name: string; parts: number }[];
+  sync: { activity: "idle" | "queued" | "running" };
+}
+
+function connection(
+  id: string,
+  source: string,
+  name: string,
+  project: string | null = null,
+): FakeConnection {
+  return {
+    connection_id: id,
+    source,
+    display_name: name,
+    credential_set: true,
+    owner_project_id: project,
+    projects: [],
+    sync: { activity: "idle" },
+  };
+}
 
 /** An in-memory stand-in for the P2.08 Data API. */
 class FakeData {
   requests: { method: string; path: string; query: string; body: unknown }[] = [];
   generation: number | null = 4;
+  projects: DataCatalog["projects"] = [{ project_id: "p-snap", name: "Snap Notes" }];
+  tables: CatalogTable[] = [
+    catalogTable("core.ad_campaigns", {
+      description: "Ad campaigns of the ad networks.",
+      grain: "one row per campaign",
+      sources: ["meta_ads/campaigns"],
+      last_pull: "2026-10-30T05:05:00Z",
+      restatement_window:
+        "The last 7 days are re-pulled on every sync because Meta restates spend.",
+    }),
+    catalogTable("raw.meta_ads__campaigns", {
+      description: "Raw pull view of one source stream; undocumented.",
+    }),
+  ];
   /** P13.18: saved connections (`/api/connections`); none by default. */
-  connections: {
-    connection_id: string;
-    display_name: string;
-    credential_set: boolean;
-    sync: { activity: "idle" | "queued" | "running" };
-  }[] = [];
+  connections: FakeConnection[] = [];
+  streams: Stream[] = [stream("conn-meta", "meta_ads", "campaigns")];
+  columns: string[] = ["campaign_id", "name"];
 
   catalog(): DataCatalog {
     return {
       generation: this.generation,
       published_at: this.generation === null ? null : "2026-10-31T09:00:00Z",
       provenance: "provenance: catalog of warehouse generation 4",
-      tables:
-        this.generation === null
-          ? []
-          : [
-              {
-                table: "core.ad_campaigns",
-                layer: "core",
-                description: "Ad campaigns of the ad networks.",
-                grain: "one row per campaign",
-                sources: ["meta_ads/campaigns"],
-                last_pull: "2026-10-30T05:05:00Z",
-                restatement_window: null,
-                in_generation: true,
-              },
-              {
-                table: "raw.meta_ads__campaigns",
-                layer: "raw",
-                description: "Raw pull view of one source stream; undocumented.",
-                grain: null,
-                sources: [],
-                last_pull: null,
-                restatement_window: null,
-                in_generation: true,
-              },
-            ],
-      projects: [{ project_id: "p-snap", name: "Snap Notes" }],
+      tables: this.generation === null ? [] : this.tables,
+      projects: this.projects,
     };
   }
 
-  table(): TableDetail {
+  table(name: string): TableDetail {
+    const entry = this.tables.find((t) => t.table === name);
     return {
-      provenance: "provenance: core.ad_campaigns (pulled 2026-10-30T05:05Z), 1 caveats",
-      table: "core.ad_campaigns",
-      description: "Ad campaigns of the ad networks.",
-      grain: "one row per campaign",
+      provenance: `provenance: ${name} (pulled 2026-10-30T05:05Z), 1 caveats`,
+      table: name,
+      description: entry?.description ?? null,
+      grain: entry?.grain ?? null,
       keys: ["platform", "campaign_id"],
-      sources: ["meta_ads/campaigns"],
+      sources: entry?.sources ?? [],
       join_recipes: [],
       pitfalls: ["A web traffic campaign has no project."],
-      restatement_window: null,
-      last_pull: "2026-10-30T05:05:00Z",
-      columns: [
-        {
-          name: "campaign_id",
-          type: "VARCHAR",
-          description: "Campaign id as the network reports it.",
-          unit: null,
-          source_field: null,
-          vendor_computed: false,
-          additivity: null,
-          pii_class: "none",
-          mcp_exposure: "show",
-          example: null,
-        },
-      ],
+      restatement_window: entry?.restatement_window ?? null,
+      last_pull: entry?.last_pull ?? null,
+      columns: this.columns.map((column) => ({
+        name: column,
+        type: "VARCHAR",
+        description: column === "campaign_id" ? "Campaign id as the network reports it." : null,
+        unit: column === "campaign_id" ? null : "USD",
+        source_field: null,
+        vendor_computed: column !== "campaign_id",
+        additivity: null,
+        pii_class: "none",
+        mcp_exposure: "show",
+        example: null,
+      })),
     };
   }
 
@@ -97,7 +148,7 @@ class FakeData {
     return {
       provenance: "provenance: core.ad_campaigns (pulled 2026-10-30T05:05Z)",
       scope,
-      columns: ["campaign_id", "name"],
+      columns: this.columns,
       rows,
       row_count: rows.length,
       truncated,
@@ -108,25 +159,7 @@ class FakeData {
     return {
       provenance: "provenance: MIA project model and sync state (state.sqlite)",
       scope,
-      streams: [
-        {
-          connection_id: "conn-meta",
-          source: "meta_ads",
-          stream: "campaigns",
-          pulls: 3,
-          last_pull: "2026-10-30T05:05:00Z",
-          last_complete_pull: "2026-10-30T05:05:00Z",
-          last_status: "written",
-          covered_through: "2026-10-29",
-          requested_through: "2026-10-30",
-          truncated_pulls: 0,
-          next_due: "2026-10-31T05:00:00Z",
-          jobs: {},
-          last_error: null,
-          open_gaps: 0,
-          permanent_gaps: 1,
-        },
-      ],
+      streams: this.streams,
       gaps: [
         {
           source: "meta_ads",
@@ -158,10 +191,13 @@ class FakeData {
       this.requests.push({ method: request.method, path: url.pathname, query: url.search, body });
     }
     if (url.pathname === "/api/data/catalog") return json(this.catalog());
-    if (url.pathname === "/api/data/tables/core.ad_campaigns") return json(this.table());
-    if (url.pathname === "/api/data/tables/core.ad_campaigns/preview") {
-      return json(this.rows(scope, [["111", HOSTILE]], true));
+    const preview = /^\/api\/data\/tables\/([^/]+)\/preview$/.exec(url.pathname);
+    if (preview !== null) {
+      const row = this.columns.map((c, i) => (i === 0 ? "111" : c === "name" ? HOSTILE : "x"));
+      return json(this.rows(scope, [row], true));
     }
+    const detail = /^\/api\/data\/tables\/([^/]+)$/.exec(url.pathname);
+    if (detail !== null) return json(this.table(decodeURIComponent(detail[1] ?? "")));
     if (url.pathname === "/api/data/freshness") return json(this.freshness(scope));
     if (url.pathname === "/api/data/sql" && request.method === "POST") {
       const query = body as { project: string; sql: string };
@@ -178,6 +214,10 @@ class FakeData {
     if (url.pathname === "/api/setup") return json({ completed: true });
     return json({ detail: `unexpected ${request.method} ${url.pathname}` }, 500);
   };
+
+  previewRequests() {
+    return this.requests.filter((r) => r.path.endsWith("/preview"));
+  }
 }
 
 function json(body: unknown, status = 200): Response {
@@ -193,63 +233,318 @@ function renderPanel(server: FakeData, path = "/data") {
     fetch: server.fetch,
     csrfToken: getCsrfToken,
   });
-  return render(<App router={createAppRouter({ initialPath: path })} client={client} />);
+  const router = createAppRouter({ initialPath: path });
+  render(<App router={router} client={client} />);
+  return router;
+}
+
+/** The tree's table entries whose name starts with `prefix`. */
+function entries(tree: HTMLElement, prefix = ""): HTMLElement[] {
+  return [...tree.querySelectorAll<HTMLElement>("[data-table]")].filter((e) =>
+    (e.dataset["table"] ?? "").startsWith(prefix),
+  );
+}
+
+function entry(tree: HTMLElement, table: string): HTMLElement {
+  const found = entries(tree).find((e) => e.dataset["table"] === table);
+  if (found === undefined) throw new Error(`no tree entry ${table}`);
+  return found;
+}
+
+function activeTab(): string | null {
+  return screen.getByRole("tab", { selected: true }).textContent;
 }
 
 beforeEach(() => {
   setCsrfToken(null);
 });
 
-describe("data page", () => {
-  it("browses the catalog, a column dictionary and a project-scoped preview", async () => {
+describe("data page: tabs (P20.05)", () => {
+  it("opens Tables by default, Freshness and SQL from the URL, and falls back to Tables", async () => {
+    renderPanel(new FakeData());
+    await screen.findByRole("region", { name: "Tables" });
+    expect(activeTab()).toBe("Tables");
+    expect(screen.queryByRole("table", { name: "Data feeds" })).toBeNull();
+    cleanup();
+
+    renderPanel(new FakeData(), "/data?tab=freshness");
+    await screen.findByRole("table", { name: /^Data feeds/ });
+    expect(activeTab()).toBe("Freshness");
+    expect(screen.queryByRole("region", { name: "Tables" })).toBeNull();
+    cleanup();
+
+    renderPanel(new FakeData(), "/data?tab=sql");
+    await screen.findByRole("textbox", { name: "SQL" });
+    expect(activeTab()).toBe("SQL");
+    cleanup();
+
+    renderPanel(new FakeData(), "/data?tab=bogus");
+    await screen.findByRole("region", { name: "Tables" });
+    expect(activeTab()).toBe("Tables");
+  });
+
+  it("switching a tab writes it to the URL", async () => {
+    const router = renderPanel(new FakeData());
+    await screen.findByRole("region", { name: "Tables" });
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Freshness" }), { button: 0 });
+    await screen.findByRole("table", { name: /^Data feeds/ });
+    expect(router.state.location.search).toMatchObject({ tab: "freshness" });
+  });
+});
+
+describe("data page: tables tab (P20.05)", () => {
+  it("selects the table and project from the URL; the SQL line is the statement the preview ran", async () => {
+    const server = new FakeData();
+    server.projects = [{ project_id: "prj-x", name: "Puzzle Pals" }];
+    server.tables = [catalogTable("core.revenue_events"), ...server.tables];
+    renderPanel(server, "/data?table=core.revenue_events&project=prj-x");
+    const preview = await screen.findByRole("table", { name: "Preview of core.revenue_events" });
+    expect(preview).toBeInTheDocument();
+    const sent = server.previewRequests();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.path).toBe("/api/data/tables/core.revenue_events/preview");
+    const params = new URLSearchParams(sent[0]?.query);
+    expect(params.get("project")).toBe("prj-x");
+    expect(params.get("limit")).toBe("50");
+    const line = screen.getByTestId("preview-sql");
+    expect(line).toHaveTextContent("SELECT * FROM core.revenue_events LIMIT 50");
+    expect(within(line).getByTestId("scope-chip")).toHaveTextContent("Puzzle Pals");
+    // "Open in SQL" opens exactly that statement on that project
+    const open = screen.getByRole("link", { name: "Open in SQL" });
+    const href = new URL(open.getAttribute("href") ?? "", "http://panel.test");
+    expect(href.pathname).toBe("/data");
+    expect(href.searchParams.get("tab")).toBe("sql");
+    expect(href.searchParams.get("sql")).toBe("SELECT * FROM core.revenue_events LIMIT 50");
+    expect(href.searchParams.get("project")).toBe("prj-x");
+  });
+
+  it("Open in SQL fills the console with the preview's statement and scope", async () => {
+    const server = new FakeData();
+    renderPanel(server, "/data?table=core.ad_campaigns&project=p-snap");
+    fireEvent.click(await screen.findByRole("link", { name: "Open in SQL" }));
+    expect(await screen.findByRole("textbox", { name: "SQL" })).toHaveValue(
+      "SELECT * FROM core.ad_campaigns LIMIT 50",
+    );
+    expect(screen.getByLabelText("Project")).toHaveValue("p-snap");
+  });
+
+  it("shows a 60-character column name in full and long cells in full on hover or focus", async () => {
+    const server = new FakeData();
+    expect(LONG_COLUMN).toHaveLength(60);
+    server.columns = ["campaign_id", LONG_COLUMN];
+    renderPanel(server, "/data?table=core.ad_campaigns");
+    const preview = await screen.findByRole("table", { name: "Preview of core.ad_campaigns" });
+    const header = within(preview).getByRole("columnheader", { name: LONG_COLUMN });
+    expect(header).toHaveTextContent(LONG_COLUMN);
+    expect(header.className).not.toMatch(/truncate|ellipsis|line-clamp/);
+    expect(header).toHaveClass("whitespace-nowrap");
+    for (const cell of within(preview).getAllByRole("cell")) {
+      expect(cell.getAttribute("title")).toBe(cell.textContent);
+    }
+    const notes = screen.getByRole("list", { name: "Column notes" });
+    expect(within(notes).getByText(LONG_COLUMN).className).not.toMatch(/truncate|line-clamp/);
+  });
+
+  it("shows the project scope once, as text, in every pane's chip", async () => {
+    const server = new FakeData();
+    server.projects = [{ project_id: "p-cafe", name: "Caf\u00e9 \u00d6deme" }];
+    server.projects.push({ project_id: "p-x", name: HOSTILE });
+    renderPanel(server, "/data?table=core.ad_campaigns&project=p-cafe");
+    await screen.findByRole("table", { name: "Preview of core.ad_campaigns" });
+    await screen.findByRole("list", { name: "Column notes" });
+    const chips = screen.getAllByTestId("scope-chip");
+    // the tree, the preview header, its SQL line and the notes
+    expect(chips.length).toBeGreaterThanOrEqual(4);
+    for (const chip of chips) expect(chip.textContent).toBe("Caf\u00e9 \u00d6deme");
+    for (const pane of screen.getAllByTestId("data-pane")) {
+      expect(within(pane).getAllByTestId("scope-chip").length).toBeGreaterThanOrEqual(1);
+    }
+    cleanup();
+    renderPanel(server, "/data?table=core.ad_campaigns&project=p-x");
+    await screen.findByRole("table", { name: "Preview of core.ad_campaigns" });
+    for (const chip of screen.getAllByTestId("scope-chip")) {
+      expect(chip.textContent).toBe(HOSTILE);
+      expect(chip.querySelector("img")).toBeNull();
+    }
+  });
+
+  it("shows the column notes and the provenance summary beside the preview", async () => {
+    renderPanel(new FakeData(), "/data?table=core.ad_campaigns");
+    const notes = await screen.findByRole("list", { name: "Column notes" });
+    expect(notes).toHaveTextContent("campaign_id");
+    expect(notes).toHaveTextContent("Campaign id as the network reports it.");
+    expect(notes).toHaveTextContent("USD");
+    expect(notes).toHaveTextContent("computed by the source");
+    expect(notes).toHaveTextContent("pii none");
+    expect(notes).toHaveTextContent("agents: show");
+    expect(screen.getByText("A web traffic campaign has no project.")).toBeInTheDocument();
+    // the restatement prose lives in the notes pane
+    expect(
+      screen.getByText("The last 7 days are re-pulled on every sync because Meta restates spend."),
+    ).toBeInTheDocument();
+    const summary = screen.getByTestId("preview-provenance");
+    expect(summary).toHaveTextContent("Snapshot 4");
+    expect(summary).toHaveTextContent("1 caveat");
+    expect(summary).toHaveTextContent(/Last sync Oct 30(, 2026)?, 5:05 AM/);
+  });
+
+  it("shows an empty catalog as the shared empty state with a link to Connections", async () => {
+    const server = new FakeData();
+    server.generation = null;
+    renderPanel(server);
+    await screen.findByText(/No data yet\. Connect a source and MIA starts the first sync/);
+    expect(document.querySelector('[data-state="empty"]')).not.toBeNull();
+    expect(screen.getByRole("link", { name: "Connect a source" })).toHaveAttribute(
+      "href",
+      "/connections",
+    );
+  });
+
+  it("renders at most one page of 320 catalog entries in the tree", async () => {
+    const server = new FakeData();
+    server.tables = Array.from({ length: 320 }, (_, i) =>
+      catalogTable(`core.t${String(i).padStart(3, "0")}`),
+    );
+    renderPanel(server);
+    const tree = await screen.findByRole("region", { name: "Tables" });
+    const items = entries(tree, "core.t");
+    expect(items.length).toBeGreaterThan(0);
+    expect(items.length).toBeLessThanOrEqual(50);
+    fireEvent.click(within(tree).getByRole("button", { name: /Show more/ }));
+    expect(entries(tree, "core.t").length).toBeGreaterThan(items.length);
+    expect(entries(tree, "core.t").length).toBeLessThanOrEqual(100);
+  });
+
+  it("groups the tree by layer with core open, and filters by search and layer chip", async () => {
+    const router = renderPanel(new FakeData());
+    const tree = await screen.findByRole("region", { name: "Tables" });
+    expect(entry(tree, "core.ad_campaigns")).toBeVisible();
+    // raw is closed by default
+    expect(entries(tree, "raw.")).toHaveLength(0);
+    const raw = within(tree).getByRole("button", { name: /^raw/ });
+    expect(raw).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(raw);
+    expect(raw).toHaveAttribute("aria-expanded", "true");
+    expect(entry(tree, "raw.meta_ads__campaigns")).toBeVisible();
+
+    fireEvent.click(screen.getByRole("button", { name: "Only raw" }));
+    await waitFor(() => {
+      expect(entries(tree, "core.")).toHaveLength(0);
+    });
+    expect(router.state.location.search).toMatchObject({ layer: "raw" });
+    fireEvent.click(screen.getByRole("button", { name: "All layers" }));
+    fireEvent.change(screen.getByLabelText("Search tables"), { target: { value: "campaigns of" } });
+    await waitFor(() => {
+      expect(entries(tree)).toHaveLength(1);
+    });
+    expect(router.state.location.search).toMatchObject({ q: "campaigns of" });
+  });
+
+  it("shows a sync line as two short fields, and 'No source connected' for a table without a connection", async () => {
+    const server = new FakeData();
+    server.connections = [connection("conn-meta", "meta_ads", "Meta Ads")];
+    server.tables = [
+      ...server.tables,
+      catalogTable("core.store_reviews", {
+        sources: ["app_store/reviews"],
+        last_pull: null,
+      }),
+    ];
+    renderPanel(server);
+    const tree = await screen.findByRole("region", { name: "Tables" });
+    const synced = entry(tree, "core.ad_campaigns");
+    const fields = synced.querySelectorAll("dd");
+    expect(fields).toHaveLength(2);
+    expect(synced.querySelector('[data-field="last-sync"]')).toHaveTextContent(
+      /Oct 30(, 2026)?, 5:05 AM/,
+    );
+    expect(synced.querySelector('[data-field="restated"]')).toHaveTextContent("last 7 days");
+    // the prose stays out of the tree
+    expect(synced).not.toHaveTextContent("Meta restates spend");
+    const unconnected = entry(tree, "core.store_reviews");
+    expect(unconnected).toHaveTextContent("No source connected");
+    expect(within(unconnected).getByText("No source connected")).toHaveClass(
+      "text-muted-foreground",
+    );
+    expect(tree).not.toHaveTextContent(/never/i);
+  });
+
+  it("browses a project-scoped preview whose cells are plain text", async () => {
     const server = new FakeData();
     renderPanel(server);
-    await screen.findByRole("heading", { level: 1, name: "Data explorer" });
-    const tables = await screen.findByRole("list", { name: "Tables" });
-    expect(within(tables).getAllByRole("listitem")).toHaveLength(2);
+    const tree = await screen.findByRole("region", { name: "Tables" });
     expect(screen.getByText(/Published snapshot 4/)).toHaveTextContent(
       /· Oct 31(, 2026)?, 9:00 AM/,
     );
-
-    fireEvent.change(screen.getByLabelText("Layer"), { target: { value: "raw" } });
-    expect(within(tables).getAllByRole("listitem")).toHaveLength(1);
-    fireEvent.change(screen.getByLabelText("Layer"), { target: { value: "" } });
-    fireEvent.change(screen.getByLabelText("Search tables"), { target: { value: "campaigns of" } });
-    expect(within(tables).getAllByRole("listitem")).toHaveLength(1);
-
     fireEvent.change(screen.getByLabelText("Project"), { target: { value: "p-snap" } });
-    fireEvent.click(within(tables).getByRole("button", { name: "core.ad_campaigns" }));
-    const dictionary = await screen.findByRole("table", { name: "Column dictionary" });
-    expect(dictionary).toHaveTextContent("campaign_id");
-    expect(dictionary).toHaveTextContent("Campaign id as the network reports it.");
-    expect(screen.getByText("A web traffic campaign has no project.")).toBeInTheDocument();
-
+    fireEvent.click(within(tree).getByRole("button", { name: "core.ad_campaigns" }));
     const preview = await screen.findByRole("table", { name: "Preview of core.ad_campaigns" });
     // source text is shown as plain text, never markup (S-08)
     expect(within(preview).getByText(HOSTILE)).toBeInTheDocument();
     expect(preview.querySelector("img")).toBeNull();
     expect(screen.getByText(/more rows exist/)).toBeInTheDocument();
-    expect(server.requests.find((r) => r.path.endsWith("/preview"))?.query).toBe("?project=p-snap");
+    await waitFor(() => {
+      expect(new URLSearchParams(server.previewRequests().at(-1)?.query).get("project")).toBe(
+        "p-snap",
+      );
+    });
+    for (const header of within(preview).getAllByRole("columnheader")) {
+      expect(header).toHaveClass("font-mono");
+    }
   });
+});
 
-  it("shows the freshness of every stream and the recorded gaps", async () => {
-    renderPanel(new FakeData());
-    const streams = await screen.findByRole("table", { name: "Data feeds" });
-    expect(streams).toHaveTextContent("meta_ads/campaigns");
-    // local time in the cell, the exact UTC time on hover (U-55)
-    expect(streams).toHaveTextContent(/Oct 30(, 2026)?, 5:05 AM/);
-    expect(within(streams).getAllByTitle("2026-10-30 05:05 UTC").length).toBeGreaterThan(0);
-    expect(streams).toHaveTextContent("0 open, 1 permanent");
+describe("data page: freshness tab (P20.05)", () => {
+  it("groups feeds by connection, named by display name and project", async () => {
+    const server = new FakeData();
+    server.projects = [
+      { project_id: "p-snap", name: "Snap Notes" },
+      { project_id: "p-puzzle", name: "Puzzle Pals" },
+    ];
+    server.connections = [
+      connection("conn-rc1", "revenuecat", "RevenueCat iOS", "p-snap"),
+      connection("conn-rc2", "revenuecat", "RevenueCat Android", "p-snap"),
+      connection("conn-rc3", "revenuecat", "RevenueCat Puzzle", "p-puzzle"),
+    ];
+    server.streams = [
+      stream("conn-rc1", "revenuecat", "transactions"),
+      stream("conn-rc2", "revenuecat", "transactions"),
+      stream("conn-rc3", "revenuecat", "transactions"),
+      stream("conn-rc3", "revenuecat", "customers"),
+    ];
+    renderPanel(server, "/data?tab=freshness");
+    const groups = await screen.findAllByRole("region", { name: /^RevenueCat / });
+    expect(groups).toHaveLength(3);
+    expect(groups.map((g) => g.getAttribute("aria-label"))).toEqual([
+      "RevenueCat iOS · Snap Notes",
+      "RevenueCat Android · Snap Notes",
+      "RevenueCat Puzzle · Puzzle Pals",
+    ]);
+    const third = groups[2];
+    if (third === undefined) throw new Error("no third group");
+    expect(within(third).getAllByRole("row")).toHaveLength(3);
+    expect(within(third).getByText("customers")).toHaveClass("font-mono");
+    expect(third).toHaveTextContent(/Oct 30(, 2026)?, 5:05 AM/);
+    expect(within(third).getAllByTitle("2026-10-30 05:05 UTC").length).toBeGreaterThan(0);
+    expect(third).toHaveTextContent("0 open, 1 permanent");
     const gaps = screen.getByRole("list", { name: "Gaps" });
     expect(gaps).toHaveTextContent("2026-09-20 · permanent · the source's retention window closed");
+    // compact rows
+    for (const cell of within(third).getAllByRole("cell")) expect(cell).toHaveClass("py-1");
   });
+});
 
+describe("data page: SQL tab", () => {
   it("runs read-only SQL in the chosen scope and shows why a query was refused", async () => {
     const server = new FakeData();
-    renderPanel(server);
-    await screen.findByRole("list", { name: "Tables" });
+    renderPanel(server, "/data?tab=sql");
+    await screen.findByRole("textbox", { name: "SQL" });
+    // the scope lives in the URL (P20.05): the select shows it once the navigation landed
     fireEvent.change(screen.getByLabelText("Project"), { target: { value: "p-snap" } });
-    fireEvent.change(screen.getByLabelText("SQL"), {
+    await waitFor(() => {
+      expect(screen.getByLabelText("Project")).toHaveValue("p-snap");
+    });
+    fireEvent.change(screen.getByRole("textbox", { name: "SQL" }), {
       target: { value: "SELECT campaign_id, name FROM core.ad_campaigns" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Run query" }));
@@ -266,7 +561,7 @@ describe("data page", () => {
       },
     });
 
-    fireEvent.change(screen.getByLabelText("SQL"), {
+    fireEvent.change(screen.getByRole("textbox", { name: "SQL" }), {
       target: { value: "DELETE FROM core.ad_campaigns" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Run query" }));
@@ -276,20 +571,23 @@ describe("data page", () => {
     expect(screen.queryByRole("table", { name: "Query result" })).toBeNull();
   });
 
-  it("opens the SQL console with the query a memory note's source gave (P19.03)", async () => {
+  it("opens the SQL tab with the query a memory note's source gave (P19.03)", async () => {
     renderPanel(new FakeData(), "/data?sql=SELECT%201%20FROM%20core.projects");
-    await screen.findByRole("list", { name: "Tables" });
-    expect(screen.getByLabelText("SQL")).toHaveValue("SELECT 1 FROM core.projects");
+    expect(await screen.findByRole("textbox", { name: "SQL" })).toHaveValue(
+      "SELECT 1 FROM core.projects",
+    );
+    expect(activeTab()).toBe("SQL");
     cleanup();
-    renderPanel(new FakeData(), "/data");
-    await screen.findByRole("list", { name: "Tables" });
-    expect(screen.getByLabelText("SQL")).toHaveValue("SELECT * FROM core.projects");
+    renderPanel(new FakeData(), "/data?tab=sql");
+    expect(await screen.findByRole("textbox", { name: "SQL" })).toHaveValue(
+      "SELECT * FROM core.projects",
+    );
   });
 
   it("opens the SQL console on the project a memory note's source names (P19 review r1)", async () => {
     const server = new FakeData();
     renderPanel(server, "/data?sql=SELECT%201%20FROM%20core.projects&project=p-snap");
-    await screen.findByRole("list", { name: "Tables" });
+    await screen.findByRole("textbox", { name: "SQL" });
     expect(screen.getByLabelText("Project")).toHaveValue("p-snap");
     fireEvent.click(screen.getByRole("button", { name: "Run query" }));
     await waitFor(() => {
@@ -299,34 +597,15 @@ describe("data page", () => {
       });
     });
   });
+});
 
-  it("says when nothing has reached the warehouse yet", async () => {
-    const server = new FakeData();
-    server.generation = null;
-    renderPanel(server);
-    await screen.findByText(/No data yet\. Connect a source and MIA starts the first sync/);
-    expect(screen.getByRole("link", { name: "Connect a source" })).toHaveAttribute(
-      "href",
-      "/connections",
-    );
-  });
-
+describe("data page: empty and navigation", () => {
   it("with a connected source, says its first sync hasn't finished instead of 'Connect a source' (P13.18)", async () => {
     const server = new FakeData();
     server.generation = null;
     server.connections = [
-      {
-        connection_id: "conn-rc",
-        display_name: "RevenueCat",
-        credential_set: true,
-        sync: { activity: "queued" },
-      },
-      {
-        connection_id: "conn-x",
-        display_name: "Unsaved",
-        credential_set: false,
-        sync: { activity: "idle" },
-      },
+      connection("conn-rc", "revenuecat", "RevenueCat"),
+      { ...connection("conn-x", "revenuecat", "Unsaved"), credential_set: false },
     ];
     renderPanel(server);
     await screen.findByText(
@@ -340,24 +619,6 @@ describe("data page", () => {
     expect(screen.queryByText(/Connect a source and MIA/)).toBeNull();
   });
 
-  it("shows identifiers in mono in compact tables (P13.12)", async () => {
-    renderPanel(new FakeData());
-    const tables = await screen.findByRole("list", { name: "Tables" });
-    fireEvent.click(within(tables).getByRole("button", { name: "core.ad_campaigns" }));
-    const dictionary = await screen.findByRole("table", { name: "Column dictionary" });
-    expect(within(dictionary).getByText("campaign_id")).toHaveClass("font-mono");
-    const preview = await screen.findByRole("table", { name: "Preview of core.ad_campaigns" });
-    for (const header of within(preview).getAllByRole("columnheader")) {
-      expect(header).toHaveClass("font-mono");
-    }
-    const streams = screen.getByRole("table", { name: "Data feeds" });
-    expect(within(streams).getByText("meta_ads/campaigns")).toHaveClass("font-mono");
-    // compact rows: no cell keeps the default padding of the kit table
-    for (const cell of within(streams).getAllByRole("cell")) {
-      expect(cell).toHaveClass("py-1");
-    }
-  });
-
   it("is linked from the sidebar (P13.04)", async () => {
     renderPanel(new FakeData(), "/");
     const nav = await screen.findByRole("navigation", { name: "Main" });
@@ -366,13 +627,18 @@ describe("data page", () => {
 });
 
 describe("data page accessibility (P2.10)", () => {
-  it("has no critical or serious axe findings with a table open", async () => {
-    renderPanel(new FakeData());
-    const tables = await screen.findByRole("list", { name: "Tables" });
-    await expectAccessible();
-    fireEvent.click(within(tables).getByRole("button", { name: "core.ad_campaigns" }));
-    await screen.findByRole("table", { name: "Column dictionary" });
+  it("has no critical or serious axe findings on every tab with a table open", async () => {
+    renderPanel(new FakeData(), "/data?table=core.ad_campaigns");
+    await screen.findByRole("list", { name: "Column notes" });
     await screen.findByRole("table", { name: "Preview of core.ad_campaigns" });
+    await expectAccessible();
+    cleanup();
+    renderPanel(new FakeData(), "/data?tab=freshness");
+    await screen.findByRole("table", { name: /^Data feeds/ });
+    await expectAccessible();
+    cleanup();
+    renderPanel(new FakeData(), "/data?tab=sql");
+    await screen.findByRole("textbox", { name: "SQL" });
     await expectAccessible();
   });
 });

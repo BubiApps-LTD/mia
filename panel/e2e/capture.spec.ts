@@ -547,6 +547,9 @@ async function walkDemo(page: Page): Promise<void> {
   });
   await visit(page, "/connections", "demo-connections");
   await visit(page, "/data", "demo-data");
+  // P20.05: the explorer's other two tabs
+  await visit(page, "/data?tab=freshness", "demo-data-freshness");
+  await visit(page, "/data?tab=sql", "demo-data-sql");
 }
 
 /** Every capture of `from` on exists in both themes at 1440 CSS pixels wide, and the themes differ. */

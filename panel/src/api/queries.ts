@@ -373,16 +373,19 @@ export function useDataTable(table: string | null) {
   });
 }
 
-/** The first rows of a table in a project or the portfolio, read through the sandbox. */
-export function useTablePreview(table: string | null, project: string) {
+/**
+ * The first `limit` rows of a table in a project or the portfolio, read through the sandbox. The limit is
+ * always sent, so the statement the page shows is the one the request ran (P20.05, J-19 a).
+ */
+export function useTablePreview(table: string | null, project: string, limit: number) {
   const client = useApi();
   return useQuery({
-    queryKey: [...DATA_QUERY_KEY, "preview", table, project] as const,
+    queryKey: [...DATA_QUERY_KEY, "preview", table, project, limit] as const,
     enabled: table !== null,
     retry: false,
     queryFn: async (): Promise<QueryRows> => {
       const { data, error } = await client.GET("/api/data/tables/{table}/preview", {
-        params: { path: { table: table ?? "" }, query: { project } },
+        params: { path: { table: table ?? "" }, query: { project, limit } },
       });
       if (data === undefined) throw new Error(errorMessage(error, "The preview is not available."));
       return data;
