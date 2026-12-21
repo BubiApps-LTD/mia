@@ -118,6 +118,30 @@ def test_prints_the_host_port_it_published():
             assert not any(' up ' in c + ' ' for c in docker_calls(home)), bad
 
 
+def test_reads_the_port_from_env_lines_compose_accepts():
+    """P20 review r1: a `.env` line compose accepts (an inline ` #` comment, quotes with a comment after them,
+    `export`, surrounding blanks, CRLF) gives the port compose publishes; a re-run never stops on it."""
+    lines = {
+        'MIA_PORT=9101 # local panel\n': '9101',
+        'MIA_PORT="9102" # quoted\n': '9102',
+        "MIA_PORT='9103'\n": '9103',
+        'export MIA_PORT=9104\n': '9104',
+        '  MIA_PORT=9105   \n': '9105',
+        'MIA_PORT=9106\r\n': '9106',
+        'MIA_PORT=9000\nMIA_PORT=9107 # the last line wins\n': '9107',
+    }
+    for text, port in lines.items():
+        with tempfile.TemporaryDirectory() as home:
+            d = os.path.join(home, 'mia')
+            os.makedirs(d)
+            with open(os.path.join(d, '.env'), 'w', newline='') as f:
+                f.write(text)
+            r = run(home)
+            assert r.returncode == 0, (text, r.stdout + r.stderr)
+            assert f'http://127.0.0.1:{port}' in r.stdout, (text, r.stdout)
+            assert any(' up ' in c + ' ' for c in docker_calls(home)), text
+
+
 def test_rerun_keeps_the_existing_key_and_honours_mia_dir():
     with tempfile.TemporaryDirectory() as home:
         target = os.path.join(home, 'srv', 'mia')

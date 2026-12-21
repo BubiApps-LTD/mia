@@ -24,13 +24,20 @@ docker compose version >/dev/null 2>&1 \
 command -v curl >/dev/null 2>&1 || die "curl is not installed"
 
 # The host port compose publishes: MIA_PORT from the environment, else from $MIA_DIR/.env (compose reads it
-# on every run), else 8790. The panel URL and the SSH tunnel below name this port.
+# on every run; read here as compose does: `export`, blanks, CRLF, quotes, an inline ` #` comment), else 8790.
+# The panel URL and the SSH tunnel below name this port.
 PORT=${MIA_PORT:-}
 if [ -z "$PORT" ] && [ -f "$MIA_DIR/.env" ]; then
   while IFS= read -r line || [ -n "$line" ]; do
-    case $line in MIA_PORT=*) PORT=${line#MIA_PORT=} ;; esac
+    line=${line%"$(printf '\r')"}; line=${line#"${line%%[![:space:]]*}"}; line=${line#export }
+    case $line in MIA_PORT=*) v=${line#MIA_PORT=} ;; *) continue ;; esac
+    case $v in
+      \"*) v=${v#\"}; v=${v%%\"*} ;;
+      \'*) v=${v#\'}; v=${v%%\'*} ;;
+      *) v=${v%%[[:space:]]#*}; v=${v%"${v##*[![:space:]]}"} ;;
+    esac
+    PORT=$v
   done <"$MIA_DIR/.env"
-  PORT=${PORT#[\"\']}; PORT=${PORT%[\"\']}
 fi
 PORT=${PORT:-8790}
 case $PORT in ''|*[!0-9]*) die "MIA_PORT must be a port number 1-65535, not '$PORT'" ;; esac
