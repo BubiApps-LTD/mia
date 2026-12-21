@@ -55,12 +55,23 @@ describe("screen capture harness", () => {
     expect(config).toContain("bash scripts/e2e-server.sh 4175 node_modules/.e2e/capture-dist");
     expect(config).toContain("bash scripts/e2e-server.sh 4176 node_modules/.e2e/capture-demo-dist");
     expect(config).toContain('testMatch: ["capture.spec.ts", "capture-offline.spec.ts"]');
-    expect(config).toContain("bash scripts/e2e-server.sh 4177 node_modules/.e2e/capture-dist");
+    expect(config).toContain(
+      "bash scripts/e2e-server.sh 4177 node_modules/.e2e/capture-dist offline",
+    );
     const pkg = JSON.parse(readFileSync(join(PANEL, "package.json"), "utf8")) as {
       scripts: Record<string, string>;
     };
     expect(pkg.scripts["capture"]).toBe("MIA_CAPTURE=1 playwright test");
   }, 30_000);
+
+  it("runs the offline check on a backend without the scheduler, so no pull reaches a provider (P20 review r1)", () => {
+    // the scheduler would add the credential-free ECB connection and pull it, and pull the saved
+    // RevenueCat connection with the fixture key: the backend, not only the browser, must stay offline
+    const script = readFileSync(join(PANEL, "scripts", "e2e-server.sh"), "utf8");
+    expect(script).toContain("mode=${3:-}");
+    expect(script).toContain("create_app(scheduler=False)");
+    expect(script).toMatch(/if \[ "\$mode" = offline \]; then[\s\S]*create_app\(scheduler=False\)/);
+  });
 
   it("waits for loaded content and walks Google Ads, the readiness states and the demo path (P13.24)", () => {
     const spec = readFileSync(join(PANEL, "e2e", "capture.spec.ts"), "utf8");

@@ -138,8 +138,9 @@ const CAPTURE_RUN: Run = {
     },
     {
       // P20.01: the offline check of the connect step on a third fresh instance, served from the 4175
-      // build (built by the first server, which is up before this one starts)
-      command: "bash scripts/e2e-server.sh 4177 node_modules/.e2e/capture-dist",
+      // build (built by the first server, which is up before this one starts); "offline" runs no scheduler,
+      // so the backend pulls nothing either (no built-in ECB, no pull of the saved RevenueCat connection)
+      command: "bash scripts/e2e-server.sh 4177 node_modules/.e2e/capture-dist offline",
       url: `${CAPTURE_OFFLINE_URL}/healthz`,
       reuseExistingServer: false,
       timeout: 180_000,
