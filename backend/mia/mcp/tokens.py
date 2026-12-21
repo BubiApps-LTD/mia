@@ -52,6 +52,7 @@ from sqlalchemy import Engine, insert, select, update
 from sqlalchemy.exc import IntegrityError
 
 from mia.mcp.sandbox.precheck import SCHEMAS
+from mia.state.db import immediate
 from mia.state.schema import mcp_token_projects, mcp_tokens
 from mia.state.schema import projects as projects_table
 
@@ -220,7 +221,9 @@ class TokenStore:
         token = TOKEN_PREFIX + secrets.token_urlsafe(32)
         token_id = f"tok_{uuid.uuid4().hex[:16]}"
         created_at = _iso(self._clock())
-        with self._engine.begin() as conn:
+        # P20 review r1: the project check reads before the insert writes; IMMEDIATE waits for another
+        # writer instead of failing on a stale WAL snapshot (SQLITE_BUSY_SNAPSHOT)
+        with immediate(self._engine).begin() as conn:
             if restricted is not None:
                 known = set(
                     conn.execute(
@@ -288,7 +291,7 @@ class TokenStore:
 
     def revoke(self, token_id: str) -> bool:
         """Revoke a token; ``False`` when it was already revoked. Takes effect on the next request."""
-        with self._engine.begin() as conn:
+        with immediate(self._engine).begin() as conn:  # reads, then writes (P20 review r1)
             row = conn.execute(
                 select(mcp_tokens.c.revoked_at).where(mcp_tokens.c.token_id == token_id)
             ).one_or_none()
