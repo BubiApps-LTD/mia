@@ -21120,11 +21120,16 @@ Each tool's `inputSchema` and `outputSchema` as the MIA MCP server lists them. T
           "mcp_endpoint": {
             "title": "Mcp Endpoint",
             "type": "string"
+          },
+          "local_url": {
+            "title": "Local Url",
+            "type": "string"
           }
         },
         "required": [
           "public_url",
-          "mcp_endpoint"
+          "mcp_endpoint",
+          "local_url"
         ],
         "title": "PublicUrlSettings",
         "type": "object"
@@ -21278,7 +21283,7 @@ Each tool's `inputSchema` and `outputSchema` as the MIA MCP server lists them. T
       },
       "public_url": {
         "$ref": "#/$defs/PublicUrlSettings",
-        "description": "The public HTTPS URL (null: local use only)."
+        "description": "The public HTTPS URL (null: local use only), the MCP endpoint and the read-only local_url (MIA_LOCAL_URL: the loopback address on this server; set by the environment)."
       },
       "backups": {
         "$ref": "#/$defs/BackupSettings",
@@ -21482,11 +21487,16 @@ Each tool's `inputSchema` and `outputSchema` as the MIA MCP server lists them. T
           "mcp_endpoint": {
             "title": "Mcp Endpoint",
             "type": "string"
+          },
+          "local_url": {
+            "title": "Local Url",
+            "type": "string"
           }
         },
         "required": [
           "public_url",
-          "mcp_endpoint"
+          "mcp_endpoint",
+          "local_url"
         ],
         "title": "PublicUrlSettings",
         "type": "object"
@@ -21960,6 +21970,11 @@ Each tool's `inputSchema` and `outputSchema` as the MIA MCP server lists them. T
         },
         "title": "Checklist",
         "type": "array"
+      },
+      "panel_url": {
+        "description": "Where the human opens a panel_page: the public URL when set, else this server's loopback address (MIA_LOCAL_URL); a remote human reaches loopback through an SSH tunnel.",
+        "title": "Panel Url",
+        "type": "string"
       }
     },
     "required": [
@@ -21967,7 +21982,8 @@ Each tool's `inputSchema` and `outputSchema` as the MIA MCP server lists them. T
       "state",
       "auth",
       "steps",
-      "checklist"
+      "checklist",
+      "panel_url"
     ],
     "title": "SetupStatusResult",
     "type": "object"
@@ -22378,6 +22394,11 @@ Each tool's `inputSchema` and `outputSchema` as the MIA MCP server lists them. T
         },
         "title": "Checklist",
         "type": "array"
+      },
+      "panel_url": {
+        "description": "Where the human opens a panel_page: the public URL when set, else this server's loopback address (MIA_LOCAL_URL); a remote human reaches loopback through an SSH tunnel.",
+        "title": "Panel Url",
+        "type": "string"
       }
     },
     "required": [
@@ -22385,7 +22406,8 @@ Each tool's `inputSchema` and `outputSchema` as the MIA MCP server lists them. T
       "state",
       "auth",
       "steps",
-      "checklist"
+      "checklist",
+      "panel_url"
     ],
     "title": "SetupStatusResult",
     "type": "object"

@@ -49,9 +49,9 @@ from mia.mcp.elicit import (
     need_confirm,
     need_url,
 )
-from mia.mcp.human_tools import LOOPBACK_ORIGIN, page_origin
+from mia.mcp.human_tools import page_origin
 from mia.mcp.server import MCP_PATH, MiaMCPServer, build_server, mount_app
-from mia.mcp.tokens import StateTokenVerifier, TokenStore
+from mia.mcp.tokens import StateTokenVerifier, TokenStore, local_origin
 from mia.state import open_state, state_path
 from mia.state.human_links import HumanLinkStore
 from mia.state.schema import mcp_calls
@@ -338,7 +338,7 @@ def test_confirm_link_on_a_loopback_install() -> None:
         )
         client.cookies.clear()
         token = TokenStore(engine).create("ops agent", scopes=["admin"]).token
-        assert page_origin(engine) == LOOPBACK_ORIGIN == LOOPBACK
+        assert page_origin(engine) == local_origin() == LOOPBACK
 
         asked = _compact_call(client, token)
         assert asked.get("resultType") == "input_required", asked
@@ -379,10 +379,10 @@ def test_page_links_use_page_origin() -> None:
             ):
                 offenders.append(f"{path.name}:{node.lineno}")
             if (
-                isinstance(node, ast.Name)
-                and node.id == "LOOPBACK_ORIGIN"
-                and isinstance(node.ctx, ast.Load)
-                and path.name != "human_tools.py"
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id == "local_origin"
+                and path.name != "tokens.py"
             ):
-                offenders.append(f"{path.name}:{node.lineno} (LOOPBACK_ORIGIN outside page_origin)")
+                offenders.append(f"{path.name}:{node.lineno} (local_origin outside page_origin)")
     assert offenders == [], "build human-page links with page_origin(engine): " + ", ".join(offenders)

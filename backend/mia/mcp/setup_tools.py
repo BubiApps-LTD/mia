@@ -5,7 +5,8 @@
 ``setup_status`` says where setup stands: the wizard state of ``GET /api/setup`` (the master key's ID and
 backup dates, never the key material), whether the admin password is set and TOTP is on (the agent's part of
 ``GET /api/auth/status``), the wizard steps and the panel's "Finish setting up" checklist. Each step and
-item says whether it is done, whether only the human can do it, and which tool or panel page does it.
+item says whether it is done, whether only the human can do it, and which tool or panel page does it;
+``panel_url`` is the origin those pages open on (the public URL, else ``MIA_LOCAL_URL``, P20.03).
 
 ``setup_step`` performs the wizard steps that carry no secret, through ``mia.manage.setup``, the very steps
 the panel's ``POST /api/setup/mode``, ``/project`` and ``/complete`` run, with the same preconditions and
@@ -48,8 +49,10 @@ from mia.manage.setup import (
     finish_checklist,
     setup_state,
 )
+from mia.mcp.human_tools import page_origin
 from mia.mcp.read_tools import UntrustedFields
 from mia.mcp.reader import Caller, ReadError
+from mia.mcp.untrusted import escape
 from mia.vault import MasterKey
 
 __all__ = ["SETUP_TOOLS", "SetupToolService", "register_setup_tools"]
@@ -107,6 +110,10 @@ class SetupStatusResult(BaseModel):
     auth: AuthState = Field(description="Whether the admin password is set and TOTP is on.")
     steps: list[SetupStepInfo] = Field(description="The wizard steps in order, with who does each one.")
     checklist: list[ChecklistEntry] = Field(description="The panel's 'Finish setting up' list.")
+    panel_url: str = Field(
+        description="Where the human opens a panel_page: the public URL when set, else this server's "
+        "loopback address (MIA_LOCAL_URL); a remote human reaches loopback through an SSH tunnel."
+    )
 
 
 def _steps(state: SetupState, password_set: bool) -> list[SetupStepInfo]:
@@ -222,8 +229,10 @@ class SetupToolService:
             ),
             state=state,
             auth=AuthState(password_set=auth.password_set, totp_enabled=auth.totp_enabled),
+            untrusted=UntrustedFields(fields=["panel_url"]),
             steps=_steps(state, auth.password_set),
             checklist=_checklist(engine, state),
+            panel_url=escape(page_origin(engine)),
         )
 
     def status(self, caller: Caller) -> SetupStatusResult:

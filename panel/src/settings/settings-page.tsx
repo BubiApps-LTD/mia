@@ -245,6 +245,13 @@ function PublicUrlSection({ state }: { state: SettingsState }) {
       <p className="text-sm">
         MCP endpoint: <code className="break-all">{state.public_url.mcp_endpoint}</code>
       </p>
+      <p className="text-sm">
+        On this server: <code className="break-all">{state.public_url.local_url}</code>
+      </p>
+      <p className="text-sm text-muted-foreground">
+        Set by MIA_LOCAL_URL when the container starts. To move MIA to another port, change MIA_PORT
+        in the compose file, or the -p port and MIA_LOCAL_URL together.
+      </p>
       <Outcome saved={saved} error={error} />
     </Section>
   );

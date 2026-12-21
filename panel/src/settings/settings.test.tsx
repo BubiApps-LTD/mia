@@ -23,7 +23,11 @@ class FakeSettings {
   requests: { method: string; path: string; body: unknown; csrf: string | null }[] = [];
   totp = false;
   state: SettingsState = {
-    public_url: { public_url: null, mcp_endpoint: "http://127.0.0.1:8790/mcp" },
+    public_url: {
+      public_url: null,
+      mcp_endpoint: "http://127.0.0.1:8790/mcp",
+      local_url: "http://127.0.0.1:8790",
+    },
     backups: {
       keep: 7,
       max_keep: 90,
@@ -140,6 +144,7 @@ class FakeSettings {
       this.state.public_url = {
         public_url: value,
         mcp_endpoint: value === null ? "http://127.0.0.1:8790/mcp" : `${value}/mcp`,
+        local_url: "http://127.0.0.1:8790",
       };
       return json(this.state.public_url);
     }
@@ -331,6 +336,10 @@ describe("settings page", () => {
     await screen.findByRole("heading", { level: 1, name: "Settings" });
     const publicUrl = await section("Public URL");
     const input = within(publicUrl).getByLabelText("Public URL");
+    // P20.03: the read-only loopback address MIA_LOCAL_URL names, with no field to change it
+    expect(publicUrl).toHaveTextContent("On this server: http://127.0.0.1:8790");
+    expect(publicUrl).toHaveTextContent("MIA_LOCAL_URL");
+    expect(within(publicUrl).getAllByRole("textbox")).toHaveLength(1);
 
     fireEvent.change(input, { target: { value: "http://mia.example.com" } });
     fireEvent.click(within(publicUrl).getByRole("button", { name: "Save public URL" }));

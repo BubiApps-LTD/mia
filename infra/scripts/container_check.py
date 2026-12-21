@@ -6,7 +6,8 @@ deploy/compose.yaml, service `mia`:
   user 10001 · read_only root · tmpfs /tmp · no-new-privileges · not privileged · every published port
   bound to 127.0.0.1 (remote access only through the HTTPS profile, S-09) · secret `mia_master_key`
   declared and mounted · the only writable mount is /data · ulimits nofile soft and hard ≥ 65536 (P11.29) ·
-  logging driver `json-file` with `max-size` and `max-file` rotation options (P11.48).
+  logging driver `json-file` with `max-size` and `max-file` rotation options (P11.48) · `container_name: mia`
+  (the `docker exec mia …` lines, P20.03) · `MIA_LOCAL_URL` is `http://127.0.0.1:<the published host port>`.
 Dockerfile: multi-stage, the last stage runs as USER 10001, EXPOSE 8790.
 Remote access (P10.04, S-09, U-06): `mia` belongs to no profile and every other service declares one, so a
 plain `docker compose up` starts one container. Service `caddy` runs only under the `public` profile, with a
@@ -82,6 +83,7 @@ def check_compose(root):
             p.append(f'{COMPOSE}: writable mount {target!r} not allowed (only /data and /tmp are writable)')
     p += check_nofile(svc)
     p += check_logging(svc)
+    p += check_local_url(svc)
     if svc.get('profiles'):
         p.append(f'{COMPOSE}: `{SERVICE}` must not declare profiles: the default `up` starts it alone (U-06)')
     services = data.get('services') or {}
@@ -89,6 +91,35 @@ def check_compose(root):
         if name not in (SERVICE, PROXY) and not (isinstance(other, dict) and other.get('profiles')):
             p.append(f'{COMPOSE}: {name}: needs a profile; the default `up` starts only `{SERVICE}` (U-06)')
     return p + check_proxy(services.get(PROXY))
+
+
+def _host_port(entry):
+    """The host side of a `127.0.0.1:<host>:<container>` port entry (it may be `${MIA_PORT:-8790}`)."""
+    if isinstance(entry, dict):
+        return str(entry.get('published', ''))
+    text = str(entry)
+    if not text.startswith('127.0.0.1:'):
+        return None
+    head, _, _container = text[len('127.0.0.1:'):].rpartition(':')
+    return head or None
+
+
+def check_local_url(svc):
+    """P20.03: `docker exec mia` needs the fixed name; MIA_LOCAL_URL must name the published host port."""
+    p = []
+    if svc.get('container_name') != SERVICE:
+        p.append(f'{COMPOSE}: container_name must be {SERVICE} (`docker exec {SERVICE} …` in the panel and docs)')
+    env = svc.get('environment') or {}
+    if isinstance(env, list):
+        env = dict(str(e).split('=', 1) if '=' in str(e) else (str(e), None) for e in env)
+    local = env.get('MIA_LOCAL_URL')
+    published = {_host_port(e) for e in svc.get('ports') or []} - {None}
+    if not published:  # nothing bound to 127.0.0.1: the port check above reports it
+        return p
+    if len(published) != 1 or local != f'http://127.0.0.1:{next(iter(published))}':
+        p.append(f'{COMPOSE}: MIA_LOCAL_URL must be http://127.0.0.1:<published host port> '
+                 f'(got {local!r}, ports {sorted(published)})')
+    return p
 
 
 def check_nofile(svc):

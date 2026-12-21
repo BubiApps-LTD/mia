@@ -13,7 +13,8 @@ hands the human the panel page and nothing else: the tool performs nothing, make
   ``actions``, ``settings``, ``backups``, ``project_settings`` (needs ``project``) and ``connection`` (needs
   ``connection``).
 - **URL:** the page on MIA's public HTTPS origin when one is set, else on the loopback address
-  ``http://127.0.0.1:8790`` (S-09). The panel asks the human to sign in there (S-03).
+  ``MIA_LOCAL_URL`` names (default ``http://127.0.0.1:8790``, P20.03; S-09). The panel asks the human to
+  sign in there (S-03).
 - **Asking:** a 2026-07-28 call that declares ``elicitation.url`` gets one URL request (key ``panel_page``);
   the retry with its ``requestState`` gets the result. Any other call gets the result at once (URL as text).
 - **Scope:** ``read`` (``Caller.require``). The page itself needs the panel session, so the link grants
@@ -38,14 +39,13 @@ from sqlalchemy import Engine
 from mia.mcp.elicit import declares_url, loopback_hint
 from mia.mcp.read_tools import UntrustedFields
 from mia.mcp.reader import PORTFOLIO, Caller, ReadError
-from mia.mcp.tokens import DEFAULT_PORT
+from mia.mcp.tokens import local_origin
 from mia.mcp.untrusted import escape
 from mia.state.projects import ProjectStore
 from mia.state.settings import public_url
 
 __all__ = [
     "HUMAN_TOOLS",
-    "LOOPBACK_ORIGIN",
     "STEP_PAGES",
     "HumanStepService",
     "loopback_hint",
@@ -56,14 +56,13 @@ __all__ = [
 HUMAN_STEP_LINK: Final = "human_step_link"
 HUMAN_TOOLS: Final = (HUMAN_STEP_LINK,)
 READ_SCOPE: Final = "read"
-LOOPBACK_ORIGIN: Final = f"http://127.0.0.1:{DEFAULT_PORT}"
-"""The panel's own address when no public URL is set (S-09: plain http only on loopback)."""
 
 
 def page_origin(engine: Engine) -> str:
     """The origin every human-page link starts with: the public URL in Settings, else the loopback address
-    (ADR-0043: "public URL over HTTPS, or loopback"). Never a trailing slash (P20.02)."""
-    return (public_url(engine) or LOOPBACK_ORIGIN).rstrip("/")
+    ``MIA_LOCAL_URL`` names (ADR-0043: "public URL over HTTPS, or loopback"; S-09: plain http only on
+    loopback). Never a trailing slash (P20.02, P20.03)."""
+    return (public_url(engine) or local_origin()).rstrip("/")
 
 
 PANEL_PAGE_REQUEST: Final = "panel_page"
@@ -184,7 +183,7 @@ class HumanStepService:
         template, page = STEP_PAGES[step]
         path = template.format(**{k: quote(v, safe="") for k, v in parts.items()})
         origin = page_origin(engine)
-        base = origin != LOOPBACK_ORIGIN
+        base = origin.startswith("https://")  # a public URL is HTTPS only (S-09); loopback is plain http
         url = f"{origin}{path}"
         at = self._clock().astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         result = HumanStepResult(

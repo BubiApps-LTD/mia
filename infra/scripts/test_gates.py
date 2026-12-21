@@ -157,6 +157,7 @@ def test_triggers(root):
 GOOD_COMPOSE = """\
 services:
   mia:
+    container_name: mia
     image: mia:dev
     user: "10001:10001"
     read_only: true
@@ -173,7 +174,9 @@ services:
         max-size: "10m"
         max-file: "5"
     ports:
-      - "127.0.0.1:8790:8790"
+      - "127.0.0.1:${MIA_PORT:-8790}:8790"
+    environment:
+      MIA_LOCAL_URL: http://127.0.0.1:${MIA_PORT:-8790}
     volumes:
       - mia-data:/data
     secrets:
@@ -226,7 +229,12 @@ def test_container(root):
         'read_only': _mia('read_only: true', 'read_only: false'),
         '/tmp': _mia('      - /tmp\n', '      - /run\n'),
         'no-new-privileges': _mia('no-new-privileges:true', 'seccomp:unconfined'),
-        '127.0.0.1': _mia('"127.0.0.1:8790:8790"', '"8790:8790"'),
+        '127.0.0.1': _mia('"127.0.0.1:${MIA_PORT:-8790}:8790"', '"${MIA_PORT:-8790}:8790"'),
+        # P20.03: `docker exec mia` needs the fixed name; MIA_LOCAL_URL follows the published host port
+        'container_name must be mia': _mia('    container_name: mia\n', ''),
+        'container_name must be': _mia('container_name: mia', 'container_name: mia-1'),
+        'MIA_LOCAL_URL must be': _mia('"127.0.0.1:${MIA_PORT:-8790}:8790"', '"127.0.0.1:8791:8790"'),
+        'MIA_LOCAL_URL must': _mia('    environment:\n      MIA_LOCAL_URL: http://127.0.0.1:${MIA_PORT:-8790}\n', ''),
         'mia_master_key': _mia('    secrets:\n      - mia_master_key\n', ''),
         'writable mount': _mia('      - mia-data:/data\n',
                                                '      - mia-data:/data\n      - ./x:/app\n'),

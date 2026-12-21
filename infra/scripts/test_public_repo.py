@@ -56,7 +56,9 @@ def test_readme():
     assert 'mia_master_key' in secret_file
     for needle in ('mia_master_key', 'docker compose up', '127.0.0.1:8790', 'claude mcp add --transport http mia'):
         assert needle in install, f'install section lacks {needle!r}'
-    assert '127.0.0.1:8790:8790' in compose['services']['mia']['ports'], 'compose port moved; update the README'
+    # P20.03: MIA_PORT moves the host port; its default is the 8790 the README documents
+    assert '127.0.0.1:${MIA_PORT:-8790}:8790' in compose['services']['mia']['ports'], \
+        'compose port moved; update the README'
     tokens = read('backend/mia/mcp/tokens.py')
     assert 'claude mcp add --transport http mia' in tokens, 'the client snippet changed; update the README'
     for rel in ('CONTRIBUTING.md', 'SECURITY.md', 'CODE_OF_CONDUCT.md', 'CHANGELOG.md', 'LICENSE'):

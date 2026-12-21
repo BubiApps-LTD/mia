@@ -28,6 +28,7 @@ from mia import __version__
 from mia.build import build_id
 from mia.datadir import LAYOUT, WAREHOUSE_FILE
 from mia.mcp.status import stream_health
+from mia.mcp.tokens import DEFAULT_LOCAL_ORIGIN, LocalUrlError, local_origin
 from mia.state import (
     STATE_FILE,
     MigrationError,
@@ -381,7 +382,8 @@ def _address(hex_addr: str, width: int) -> str:
     return ":".join(joined[i : i + 2].hex() for i in range(0, 16, 2))
 
 
-def check_ports(proc: Path = Path("/proc")) -> Check:
+def check_ports(proc: Path = Path("/proc"), *, local: str = DEFAULT_LOCAL_ORIGIN) -> Check:
+    """What listens on the container port; ``local`` is the host-side address ``MIA_LOCAL_URL`` names."""
     listening = _listening(proc)
     service = sorted(addr for addr, port in listening if port == SERVICE_PORT)
     others = sorted({port for _addr, port in listening if port != SERVICE_PORT})
@@ -397,9 +399,16 @@ def check_ports(proc: Path = Path("/proc")) -> Check:
     if exposed:
         detail += (
             "; inside the container all addresses are expected, the host publish address decides"
-            " exposure (default 127.0.0.1:8790, remote access only over HTTPS)"
+            f" exposure (this install: {local.removeprefix('http://')}, remote access only over HTTPS)"
         )
     return Check("ports", Status.OK, detail)
+
+
+def _local(env: Mapping[str, str]) -> str:
+    try:
+        return local_origin(env)
+    except LocalUrlError as exc:  # create_app refuses to start with it; the doctor still reports
+        return str(exc)
 
 
 def run_doctor(
@@ -428,7 +437,7 @@ def run_doctor(
             check_warehouse(folder),
             check_sources(usable),
             check_reference_rates(usable),
-            check_ports(proc),
+            check_ports(proc, local=_local(env)),
         )
     finally:
         if engine is not None:

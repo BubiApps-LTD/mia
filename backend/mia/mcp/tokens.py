@@ -22,11 +22,16 @@
   its scopes and its project restriction for the tools.
 - ``client_snippets`` builds the ready-to-paste configuration for Claude Code, Cursor, Codex CLI and Gemini
   CLI; it is shown together with the token, once.
+- ``local_origin`` (P20.03) is the host-side address of the panel and ``/mcp`` from ``MIA_LOCAL_URL``
+  (default ``http://127.0.0.1:8790``): plain ``http`` on a loopback host with an explicit port and nothing
+  else (S-09). The container itself always listens on 8790; the variable names the published host port, so
+  every link, client line and hint names the port the human and the client really reach.
 """
 
 import hashlib
 import hmac
 import json
+import os
 import re
 import secrets
 import shlex
@@ -34,6 +39,7 @@ import uuid
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import lru_cache
 from typing import Final
 
 import anyio.to_thread
@@ -50,7 +56,15 @@ SCOPES: Final = ("read", "sync", "propose", "memory", "configure", "secrets", "a
 SCOPE_REQUIRES: Final = {"memory": ("read",)}
 """Scopes a token may hold only together with others (ADR-0051, P18.12): ``memory`` needs ``read``."""
 DEFAULT_PORT: Final = 8790
-LOCAL_ENDPOINT: Final = f"http://127.0.0.1:{DEFAULT_PORT}/mcp"
+DEFAULT_LOCAL_ORIGIN: Final = f"http://127.0.0.1:{DEFAULT_PORT}"
+LOCAL_ENDPOINT: Final = f"{DEFAULT_LOCAL_ORIGIN}/mcp"
+"""The default install's MCP address (the public site documents it); a running MIA uses ``local_endpoint``."""
+LOCAL_URL_ENV: Final = "MIA_LOCAL_URL"
+LOCAL_URL_ERROR: Final = (
+    "MIA_LOCAL_URL must be http://127.0.0.1:<port> (loopback only; remote access uses the public URL "
+    "over HTTPS)"
+)
+_LOCAL_URL = re.compile(r"http://(127\.0\.0\.1|localhost|\[::1\]):([0-9]{1,5})/?", re.ASCII)
 CODEX_TOKEN_ENV: Final = "MIA_MCP_TOKEN"  # noqa: S105 - an env variable name
 _TOKEN_SHAPE = re.compile(r"mia_[A-Za-z0-9_-]{43}")
 _NAME_MAX = 80
@@ -319,9 +333,38 @@ class StateTokenVerifier:
         return await anyio.to_thread.run_sync(TokenStore(engine).verify, token)
 
 
+class LocalUrlError(ValueError):
+    """``MIA_LOCAL_URL`` is not a plain-http loopback origin with a port; startup stops (S-09)."""
+
+
+@lru_cache(maxsize=16)
+def _parse_local_url(value: str) -> str:
+    match = _LOCAL_URL.fullmatch(value)
+    if match is None or not 1 <= int(match.group(2)) <= 65535:
+        raise LocalUrlError(LOCAL_URL_ERROR)
+    return f"http://{match.group(1)}:{int(match.group(2))}"
+
+
+def local_origin(environ: Mapping[str, str] | None = None) -> str:
+    """The panel's host-side origin from ``MIA_LOCAL_URL``, without a trailing slash (P20.03).
+
+    Unset or empty means ``http://127.0.0.1:8790``. Accepted: ``http``, host exactly ``127.0.0.1``,
+    ``localhost`` or ``[::1]``, an ASCII port 1 to 65535, at most one trailing slash; no user info, path,
+    query or fragment. Anything else raises ``LocalUrlError`` (``create_app`` checks it at startup).
+    """
+    env = os.environ if environ is None else environ
+    value = env.get(LOCAL_URL_ENV, "").strip(" ")
+    return _parse_local_url(value) if value else DEFAULT_LOCAL_ORIGIN
+
+
+def local_endpoint(environ: Mapping[str, str] | None = None) -> str:
+    """The MCP address on the loopback interface: ``<local_origin>/mcp``."""
+    return f"{local_origin(environ)}/mcp"
+
+
 def endpoint_url(public_url: str | None) -> str:
     """The MCP URL a client uses: the public URL when set (HTTPS, S-09), else the local loopback address."""
-    return f"{public_url.rstrip('/')}/mcp" if public_url else LOCAL_ENDPOINT
+    return f"{public_url.rstrip('/')}/mcp" if public_url else local_endpoint()
 
 
 def client_snippets(url: str, token: str) -> Mapping[str, str]:

@@ -469,6 +469,11 @@ describe("redirects and the frame outside the shell (P13.04)", () => {
     // the command must exist in the CLI; renaming or dropping it fails here
     const cli = readFileSync(resolve(process.cwd(), "../backend/mia/cli.py"), "utf8");
     expect(cli).toMatch(/add_parser\(\s*"reset-password"/);
+    // P20.03 (X-38): the container the command names is the one compose creates
+    const compose = readFileSync(resolve(process.cwd(), "../deploy/compose.yaml"), "utf8");
+    const named = /^ {4}container_name:\s*(\S+)\s*$/m.exec(compose)?.[1];
+    expect(named).toBeDefined();
+    expect("docker exec -it mia mia reset-password".split(" ")[3]).toBe(named);
     await expectAccessible();
   });
 

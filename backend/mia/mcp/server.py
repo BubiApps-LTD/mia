@@ -128,7 +128,7 @@ from mia.mcp.secret_guard import SECRET_REFUSAL, mask_personal, redact_arguments
 from mia.mcp.setup_tools import SetupToolService, register_setup_tools
 from mia.mcp.source_tools import SourceToolService, register_source_tools
 from mia.mcp.sync_tool import SyncRequestService, register_sync_tool
-from mia.mcp.tokens import LOCAL_ENDPOINT, SCOPES, endpoint_url
+from mia.mcp.tokens import SCOPES, endpoint_url, local_endpoint
 from mia.mcp.tools import TOOL_SCOPES
 from mia.mcp.unassigned_tools import UnassignedToolService, register_unassigned_tools
 
@@ -408,7 +408,7 @@ def host_refusal_text(host: str, public_url: str | None) -> str:
     return (
         "MIA refused this host name: no public URL is set, so /mcp answers only on this server's loopback "
         f"address. To connect from another machine, set the public URL in the panel's Settings to the "
-        f"https:// address you use{here}; on the server itself call {LOCAL_ENDPOINT}.\n"
+        f"https:// address you use{here}; on the server itself call {local_endpoint()}.\n"
     )
 
 

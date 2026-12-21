@@ -5,7 +5,8 @@ the logs and the call audit: ``logs_get`` and ``mcp_calls_list`` (P17.19), and t
 bundle: ``tokens_list``, ``token_revoke`` and ``mcp_bundle_get`` (P17.20), and its OAuth section (P17.22).
 
 - **settings_get()** (scope ``admin``, read-only): ``mia.manage.settings.settings_state``, the body of ``GET
-  /api/settings`` (``getSettings``): the public URL, backups, retention, security, update check and about.
+  /api/settings`` (``getSettings``): the public URL (with the read-only ``local_url`` from ``MIA_LOCAL_URL``,
+  P20.03), backups, retention, security, update check and about.
   The master key shows only its id, source, path and rotation state with the ``mia rotate-key`` command (a
   shell step: the running service holds the key, S-01); no key material (U-08).
 - **settings_set(public_url?, backups_keep?, retention?, update_check?)** (scope ``admin``): applies at once
@@ -253,7 +254,10 @@ class _Out(BaseModel):
 
 
 class SettingsGetResult(_Out):
-    public_url: PublicUrlSettings = Field(description="The public HTTPS URL (null: local use only).")
+    public_url: PublicUrlSettings = Field(
+        description="The public HTTPS URL (null: local use only), the MCP endpoint and the read-only "
+        "local_url (MIA_LOCAL_URL: the loopback address on this server; set by the environment)."
+    )
     backups: BackupSettings = Field(description="Daily local backups kept and the files in the folder.")
     retention: RetentionSettings = Field(description="Deep mode event retention and lake compaction.")
     security: SecuritySettings = Field(
@@ -310,6 +314,7 @@ def _safe(state: SettingsState) -> SettingsState:
             "public_url": PublicUrlSettings(
                 public_url=_opt(state.public_url.public_url),
                 mcp_endpoint=escape(state.public_url.mcp_endpoint),
+                local_url=state.public_url.local_url,
             ),
             "backups": state.backups.model_copy(
                 update={"files": [f.model_copy(update={"name": escape(f.name)}) for f in state.backups.files]}
@@ -423,7 +428,9 @@ class SettingsToolService:
             unchanged=[c.setting for c in changes if c.outcome == "same"],
             human_steps=steps,
             public_url=PublicUrlSettings(
-                public_url=_opt(url.public_url), mcp_endpoint=escape(url.mcp_endpoint)
+                public_url=_opt(url.public_url),
+                mcp_endpoint=escape(url.mcp_endpoint),
+                local_url=url.local_url,
             ),
             backups_keep=backup_settings(engine, folder).keep,
             retention=retention_settings(engine),

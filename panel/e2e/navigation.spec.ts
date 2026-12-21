@@ -203,7 +203,11 @@ const API: Record<string, unknown> = {
   },
   // P13.12: the Settings sub-pages
   "/api/settings": {
-    public_url: { public_url: null, mcp_endpoint: "http://127.0.0.1/mcp" },
+    public_url: {
+      public_url: null,
+      mcp_endpoint: "http://127.0.0.1/mcp",
+      local_url: "http://127.0.0.1:8790",
+    },
     backups: {
       keep: 7,
       max_keep: 90,

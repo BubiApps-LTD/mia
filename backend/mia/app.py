@@ -71,7 +71,7 @@ from mia.mcp.server import MCP_PATH, apply_public_url, build_server, mount_app
 from mia.mcp.setup_tools import SetupToolService
 from mia.mcp.source_tools import SourceToolService
 from mia.mcp.sync_tool import SyncRequestService
-from mia.mcp.tokens import StateTokenVerifier
+from mia.mcp.tokens import StateTokenVerifier, local_origin
 from mia.mcp.unassigned_tools import UnassignedToolService
 from mia.oauth.registry import client_lookup
 from mia.oauth.server import OAuthTokenVerifier, protect_mcp
@@ -170,7 +170,9 @@ def create_app(
     ``trusted_proxies`` (default ``$MIA_TRUSTED_PROXIES``, empty) lists the reverse proxies whose forwarded
     client address and scheme are honoured (P2.15); a malformed entry stops startup. ``scheduler`` (default
     ``RUN_SCHEDULER``) runs the in-process scheduler (ADR-0004) with the hourly repo syncs (P8.02) and the
-    saved connections' pulls (P11.13) and the daily lake maintenance (P11.30).
+    saved connections' pulls (P11.13) and the daily lake maintenance (P11.30). ``$MIA_LOCAL_URL`` (P20.03)
+    is the host-side loopback address of the panel and ``/mcp``; a value that is not a plain-http loopback
+    origin with a port stops startup.
     """
     install_log_redaction()  # S-01: every log record of the process is scrubbed of known secrets
     configure_logging()  # P11.48: quiet httpx/httpcore and format stderr with UTC time, level and logger
@@ -180,6 +182,7 @@ def create_app(
         if trusted_proxies is not None
         else configured_trusted_proxies()
     )
+    local_origin()  # P20.03 (S-09): a MIA_LOCAL_URL that is not a plain-http loopback origin stops startup
     key_path = master_key_path if master_key_path is not None else configured_master_key_path()
     app_state: dict[str, Engine] = {}
     # P10.01: OAuth access tokens (bound to the public URL's /mcp resource) next to the panel bearer tokens.

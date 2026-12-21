@@ -75,7 +75,11 @@ def test_routes_need_a_session_and_csrf() -> None:
 
 def test_defaults(client: TestClient, data_dir: Path, master_key_file: Path) -> None:
     body = client.get("/api/settings").json()
-    assert body["public_url"] == {"public_url": None, "mcp_endpoint": "http://127.0.0.1:8790/mcp"}
+    assert body["public_url"] == {
+        "public_url": None,
+        "mcp_endpoint": "http://127.0.0.1:8790/mcp",
+        "local_url": "http://127.0.0.1:8790",
+    }
     assert body["backups"] == {
         "keep": 7,
         "max_keep": 90,
@@ -137,6 +141,7 @@ def test_public_url_is_https_only_and_feeds_the_mcp_allowlist(client: TestClient
     assert saved.json() == {
         "public_url": "https://mia.example.com",
         "mcp_endpoint": "https://mia.example.com/mcp",
+        "local_url": "http://127.0.0.1:8790",
     }
     security = client.app.state.mcp_server.session_manager.security_settings  # type: ignore[attr-defined]
     assert "mia.example.com" in security.allowed_hosts

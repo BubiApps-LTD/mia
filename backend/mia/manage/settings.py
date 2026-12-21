@@ -3,9 +3,9 @@
 """The Settings page's shared logic (P2.09, P17.18, R-MCP): one code path for the panel and MCP.
 
 - ``settings_state`` is the body of ``GET /api/settings`` (``getSettings``) and of ``settings_get``: the
-  public URL, backups, retention, security (TOTP, the master key and the ``mia rotate-key`` command), the
-  update check and "about". No secret and no key material: only the key id, where the key comes from and the
-  rotation state (U-08, S-01).
+  public URL with the read-only local address (``MIA_LOCAL_URL``, P20.03), backups, retention, security
+  (TOTP, the master key and the ``mia rotate-key`` command), the update check and "about". No secret and no
+  key material: only the key id, where the key comes from and the rotation state (U-08, S-01).
 - ``public_url_settings``, ``backup_settings``, ``retention_settings`` and ``update_check_settings`` are the
   answers of the four ``PUT /api/settings/*`` routes after their change.
 - ``classify_change`` sorts a change ``settings_set`` was asked for: what it may apply at once (a higher
@@ -27,7 +27,7 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy import Engine
 
 from mia import __version__
-from mia.mcp.tokens import endpoint_url
+from mia.mcp.tokens import endpoint_url, local_origin
 from mia.runtime import open_file_limit
 from mia.state import SqliteRecordStore
 from mia.state.generations import GenerationStore
@@ -90,6 +90,9 @@ class PublicUrlSettings(_Body):
     """``https://host[:port]``; ``None``: local use only."""
     mcp_endpoint: str
     """The MCP address agents use: ``<public URL>/mcp``, else the loopback address."""
+    local_url: str
+    """The panel and ``/mcp`` on this server's loopback interface (``MIA_LOCAL_URL``, P20.03): set by the
+    environment, never writable in the panel or over MCP."""
 
 
 class BackupFile(_Body):
@@ -227,7 +230,9 @@ def _master_key(engine: Engine, loaded: LoadedMasterKey, folder: Path) -> Master
 def public_url_settings(engine: Engine) -> PublicUrlSettings:
     """The answer of ``PUT /api/settings/public-url`` and the ``public_url`` part of the page."""
     configured = public_url(engine)
-    return PublicUrlSettings(public_url=configured, mcp_endpoint=endpoint_url(configured))
+    return PublicUrlSettings(
+        public_url=configured, mcp_endpoint=endpoint_url(configured), local_url=local_origin()
+    )
 
 
 def backup_settings(engine: Engine, folder: Path) -> BackupSettings:

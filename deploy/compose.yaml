@@ -10,6 +10,8 @@ name: mia
 
 services:
   mia:
+    # `docker exec mia …` (mia reset-password, mia rotate-key) needs this fixed name (P20.03).
+    container_name: mia
     image: ${MIA_IMAGE:-ghcr.io/bubiapps-ltd/mia:latest}
     build:
       context: ..
@@ -36,8 +38,11 @@ services:
         max-size: "10m"
         max-file: "5"
     ports:
-      - "127.0.0.1:8790:8790"
+      # MIA_PORT moves the host port; the container always listens on 8790. MIA_LOCAL_URL below follows it,
+      # so links, client lines and hints name the port you open (P20.03).
+      - "127.0.0.1:${MIA_PORT:-8790}:8790"
     environment:
+      MIA_LOCAL_URL: http://127.0.0.1:${MIA_PORT:-8790}
       # Reverse proxy addresses (IPs or CIDRs, comma-separated) whose X-Forwarded-For is honoured, e.g. the
       # Docker gateway in front of the host's proxy. Empty trusts no one (docs/operations/deployment.md).
       MIA_TRUSTED_PROXIES: ${MIA_TRUSTED_PROXIES:-}

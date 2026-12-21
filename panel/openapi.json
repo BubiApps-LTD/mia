@@ -5960,6 +5960,10 @@
       "PublicUrlSettings": {
         "additionalProperties": false,
         "properties": {
+          "local_url": {
+            "title": "Local Url",
+            "type": "string"
+          },
           "mcp_endpoint": {
             "title": "Mcp Endpoint",
             "type": "string"
@@ -5978,7 +5982,8 @@
         },
         "required": [
           "public_url",
-          "mcp_endpoint"
+          "mcp_endpoint",
+          "local_url"
         ],
         "title": "PublicUrlSettings",
         "type": "object"

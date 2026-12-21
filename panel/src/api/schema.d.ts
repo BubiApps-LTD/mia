@@ -4006,6 +4006,8 @@ export interface components {
         };
         /** PublicUrlSettings */
         PublicUrlSettings: {
+            /** Local Url */
+            local_url: string;
             /** Mcp Endpoint */
             mcp_endpoint: string;
             /** Public Url */
