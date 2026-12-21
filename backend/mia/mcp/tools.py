@@ -35,6 +35,7 @@ TOOLS: tuple[str, ...] = (
     "actions_cancel",
     "actions_undo_propose",
     "action_verify_manual",
+    "actions_review_link",
     "connection_test",
     "connection_credential_link",
     "setup_status",
@@ -130,7 +131,8 @@ Agents page tools ``tokens_list``, ``token_revoke`` and ``mcp_bundle_get`` (P17.
 ``oauth_clients_list``, ``oauth_client_create``, ``oauth_client_revoke``, ``oauth_grant_revoke`` and
 ``oauth_dcr_set`` (P17.22, ``mia.mcp.admin_tools.OAUTH_TOOLS``) and the Guardrails page tools
 ``guardrails_get`` and the tighten-only ``guardrails_set`` (P17.24, ``mia.mcp.action_tools.ACTIONS_TOOLS``)
-and ``actions_undo_propose`` with ``action_verify_manual`` (P17.26, ``mia.mcp.action_tools.ACTIONS_TOOLS``)
+and ``actions_undo_propose`` with ``action_verify_manual`` (P17.26, ``mia.mcp.action_tools.ACTIONS_TOOLS``,
+with the review link ``actions_review_link``, P17.27)
 and the installation tools ``system_doctor``, ``backup_create`` and ``backups_list`` (P17.28) with
 ``warehouse_rebuild`` and ``lake_compact`` (P17.29) and the erasure ``person_purge`` (P17.30,
 ``mia.mcp.admin_tools.OPS_TOOLS``) and the memory read tools ``memory_index``, ``memory_read``,
@@ -193,6 +195,7 @@ TOOL_SCOPES: dict[str, str] = {
     "actions_cancel": "propose",
     "actions_undo_propose": "propose",
     "action_verify_manual": "propose",
+    "actions_review_link": "propose",
     **dict.fromkeys(
         (
             "memory_write",

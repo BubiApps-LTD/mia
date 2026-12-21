@@ -32,6 +32,7 @@ import {
   ProjectSourcesTab,
 } from "@/projects/project-page";
 import { RevealPage } from "@/reveal/reveal-page";
+import { ReviewPage } from "@/review/review-page";
 import { HomePage } from "@/routes/home";
 import { LoginPage } from "@/routes/login";
 import { NotFoundPage } from "@/routes/not-found";
@@ -121,6 +122,16 @@ const revealRoute = createRoute({
   component: function RevealRouteComponent() {
     const { linkId } = revealRoute.useParams();
     return <RevealPage linkId={linkId} />;
+  },
+});
+
+// P17.27: the single-use page where the human approves (after re-authentication) or rejects one action.
+const reviewRoute = createRoute({
+  getParentRoute: () => outsideRoute,
+  path: "/review/$linkId",
+  component: function ReviewRouteComponent() {
+    const { linkId } = reviewRoute.useParams();
+    return <ReviewPage linkId={linkId} />;
   },
 });
 
@@ -392,6 +403,7 @@ const routeTree = rootRoute.addChildren([
     connectRoute,
     confirmRoute,
     revealRoute,
+    reviewRoute,
     adminSetupRoute,
   ]),
   shellRoute.addChildren([

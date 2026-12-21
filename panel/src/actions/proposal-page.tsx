@@ -35,7 +35,7 @@ function useRefresh() {
   return () => void queryClient.invalidateQueries({ queryKey: ACTIONS_QUERY_KEY });
 }
 
-function DiffTable({ action }: { action: ActionReview }) {
+export function DiffTable({ action }: { action: ActionReview }) {
   return (
     <div
       tabIndex={0}
@@ -76,7 +76,7 @@ function DiffTable({ action }: { action: ActionReview }) {
   );
 }
 
-function Guardrails({ action }: { action: ActionReview }) {
+export function Guardrails({ action }: { action: ActionReview }) {
   if (action.guardrails.length === 0) {
     return (
       <p className="text-sm">Guardrails: this action changes no budget, bid or count limit.</p>

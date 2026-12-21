@@ -22,6 +22,14 @@ panel's ``undoAction``); ``action_verify_manual`` reads a ``manual_required`` st
 ``applied`` only when every changed field holds (the panel's ``verifyManualAction``, ``mia.actions.manual``).
 Neither sends anything to the ad account.
 
+``actions_review_link`` (P17.27, ADR-0044, M31 option 1; ``propose`` scope) opens the human approval channel
+for one pending action: a single-use ``review`` link (``mia.state.human_links``, 15 minutes) bound to the
+action ID, its payload digest, the project and the calling token, asked by URL elicitation (or printed once
+for a client without URL mode, P16.10). The page (``mia.panel_api.review_page``) needs the panel session and
+re-authentication every time; there the human approves (then MIA executes) or rejects. The retry learns only
+``pending``, ``approved_and_applied``, ``rejected``, ``failed`` (with a redacted reason) or ``expired``;
+never an approval ID, a signature or anything ``execute`` accepts.
+
 A proposal has no effect on an ad account: it waits for a per-action approval in the panel (U-02). There is
 deliberately no approve or execute tool, and this module reaches neither ``ApprovalService`` nor the
 executor (``writes:guard``). Every tool takes one ``project``; ``actions_list`` also takes ``portfolio`` for a
@@ -31,16 +39,19 @@ non-ASCII and control character escaped, so no value can start a line of its own
 """
 
 import json
+import re
 from collections.abc import Callable
+from datetime import UTC, datetime
 from functools import partial
 from typing import Annotated, Any, Final, Literal
 
 import anyio.to_thread
 from mcp.server.auth.middleware.auth_context import get_access_token
-from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
-from mcp.types import CallToolResult, TextContent, ToolAnnotations
+from mcp.types import CallToolResult, InputRequiredResult, TextContent, ToolAnnotations
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import Engine
 
 from mia.actions.guardrails import GuardrailChange, GuardrailError, GuardrailStore
 from mia.actions.manual import MANUAL, MAX_DETAIL
@@ -56,6 +67,7 @@ from mia.actions.proposals import (
     ProposalService,
     Proposer,
 )
+from mia.actions.state_machine import PENDING
 from mia.manage.guardrails import (
     EVENTS_SHOWN,
     ActionToggle,
@@ -69,10 +81,12 @@ from mia.manage.guardrails import (
     write_settings,
 )
 from mia.mcp.budget import BYTES_PER_TOKEN, CELL_CHARS, DEFAULT_BUDGET
+from mia.mcp.elicit import PrintedLink, asked_link, earlier_link, loopback_hint, need_url
 from mia.mcp.human_tools import STEP_PAGES, page_origin
 from mia.mcp.read_tools import READ_ONLY, Project, UntrustedFields
 from mia.mcp.reader import PORTFOLIO, Caller, ReadError, ReadService
 from mia.mcp.untrusted import escape, field_mark
+from mia.state.human_links import HumanLinkStore, LinkState
 from mia.state.projects import ProjectSnapshot, ProjectStore
 
 PROPOSE_SCOPE: Final = "propose"
@@ -124,6 +138,19 @@ VERIFY_PROVENANCE: Final = (
     "provenance: a live read of the entity from the {source} API through connection {connection}, compared "
     "with the action's expected values in state.sqlite; nothing was sent to the platform"
 )
+REVIEW_LINK: Final = "actions_review_link"
+REVIEW_PURPOSE: Final = "review"
+REVIEW_PATH: Final = "/review/"
+"""The single-use review page (``mia.panel_api.review_page``)."""
+REVIEW_HINTS: Final = ToolAnnotations(
+    read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=False
+)
+"""A new single-use link per first call (not idempotent); the tool itself changes nothing on the ad account
+(not destructive): only the human's approval on the page does."""
+REVIEW_UNTRUSTED: Final = ("reason",)
+REVIEW_OUTCOMES: Final = ("pending", "approved_and_applied", "rejected", "failed", "expired")
+ReviewOutcome = Literal["pending", "approved_and_applied", "rejected", "failed", "expired"]
+_APPROVAL_ID: Final = re.compile(r"apr_[0-9A-Za-z]+")
 ACTIONS_TOOLS: Final = (
     *READ_TOOLS,
     "actions_propose",
@@ -131,6 +158,7 @@ ACTIONS_TOOLS: Final = (
     UNDO_PROPOSE,
     VERIFY_MANUAL,
     GUARDRAILS_SET,
+    REVIEW_LINK,
 )
 """Every tool this module registers (``live_entity_get`` and ``guardrails_get`` are read tools)."""
 ADMIN_SCOPE: Final = "admin"
@@ -415,6 +443,26 @@ class GuardrailsSetResult(GuardrailsGetResult):
     human_step: GuardrailHumanStep | None = Field(description="Set when outcome is human.")
 
 
+class ReviewLinkResult(_Out):
+    project_id: str
+    action_id: str
+    outcome: ReviewOutcome = Field(
+        description="pending (the human has not decided on the page), approved_and_applied (approved after "
+        "re-authentication and applied on the ad account), rejected, failed (approved but not applied, or "
+        "refused; see reason) or expired (the link ran out unused; call again for a new one)."
+    )
+    reason: str | None = Field(
+        default=None, description="Only for failed: why, redacted; source text (untrusted)."
+    )
+    link: str | None = Field(
+        default=None,
+        description="Only for a client without URL elicitation, once: MIA's single-use review page to show "
+        "the human as plain text. It approves nothing without the panel sign-in and re-authentication.",
+    )
+    expires_at: str | None = Field(default=None, description="When the printed link stops working, UTC.")
+    message: str | None = Field(default=None, description="The sentence for the human with the printed link.")
+
+
 class ActionArg(BaseModel):
     source: str = Field(description="google_ads, meta_ads, apple_ads or tiktok_ads.")
     entity: str = Field(description="<kind>/<id>, e.g. campaign/123, adset/456, keyword/789.")
@@ -555,11 +603,28 @@ def _cell(value: object) -> object:
 
 
 class ActionToolService:
-    """Scope checks around ``ProposalService``; evidence runs through ``ReadService`` (the sandbox)."""
+    """Scope checks around ``ProposalService``; evidence runs through ``ReadService`` (the sandbox).
 
-    def __init__(self, proposals: ProposalService, reader: ReadService) -> None:
-        self._proposals = proposals
+    ``proposals`` is the service or a getter of it (the app hands the one its panel uses, so both see the
+    same platform reads); ``engine`` and ``clock`` serve the review links of ``actions_review_link``."""
+
+    def __init__(
+        self,
+        proposals: ProposalService | Callable[[], ProposalService],
+        reader: ReadService,
+        *,
+        engine: Callable[[], Engine | None] | None = None,
+        clock: Callable[[], datetime] | None = None,
+    ) -> None:
+        self._proposals_of = proposals
         self._reader = reader
+        self._engine = engine
+        self._clock = clock or (lambda: datetime.now(UTC))
+
+    @property
+    def _proposals(self) -> ProposalService:
+        given = self._proposals_of
+        return given if isinstance(given, ProposalService) else given()
 
     @staticmethod
     def _proposer(caller: Caller, scope: str) -> Proposer:
@@ -834,6 +899,113 @@ class ActionToolService:
         )
         return result.model_dump(mode="json")
 
+    # --- the review link (P17.27) ---------------------------------------------------------------------------
+
+    def _review_result(
+        self,
+        project: str,
+        action_id: str,
+        found: LinkState | None,
+        at: datetime,
+        *,
+        outcome: str | None = None,
+    ) -> ReviewLinkResult:
+        if outcome is None:
+            outcome = "expired" if found is None else found.outcome
+            if outcome not in REVIEW_OUTCOMES:  # a link outcome of another purpose never reaches an agent
+                outcome = "failed"
+        reason = None
+        if outcome == "failed" and found is not None and found.reason:
+            reason = escape(_APPROVAL_ID.sub("apr_…", found.reason))
+        stamp = at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return ReviewLinkResult(
+            provenance=(
+                "provenance: the state of MIA's single-use review link for this action, read by MIA at "
+                f"{stamp}; the human decides only on that page, after re-authentication"
+            ),
+            untrusted=UntrustedFields(fields=list(REVIEW_UNTRUSTED)),
+            project_id=project,
+            action_id=action_id,
+            outcome=outcome,  # type: ignore[arg-type]
+            reason=reason,
+        )
+
+    def review_link(
+        self,
+        caller: Caller,
+        context: Context[Any, Any],
+        project: str,
+        action_id: str,
+        new_link: bool,
+    ) -> ReviewLinkResult | InputRequiredResult:
+        """``actions_review_link``: a single-use review link for one pending action; the outcome on retry."""
+        proposer = self._proposer(caller, PROPOSE_SCOPE)
+        project = self._one(project)
+        engine = self._engine() if self._engine is not None else None
+        if engine is None:
+            raise ReadError("MIA is starting; try again in a moment")
+        action = self._proposals.action(proposer, project, action_id)  # U-09: only this project's action
+        principal = caller.token_id
+        links = HumanLinkStore(engine)
+        at = self._clock()
+        asked = asked_link(context)
+        if asked is not None:
+            found = links.state(asked, now=at)
+            if found is not None and (
+                found.link.purpose != REVIEW_PURPOSE
+                or found.link.principal != principal
+                or found.link.subject != action.action_id
+                or found.link.project_id != project
+            ):
+                raise ReadError("that link was not made for this action and token")
+            return self._review_result(project, action.action_id, found, at)
+        earlier = earlier_link(
+            context,
+            engine,
+            purposes=(REVIEW_PURPOSE,),
+            principal=principal,
+            subject=action.action_id,
+            payload_digest=action.payload_digest,
+            project_id=project,
+            new_link=new_link,
+            now=at,
+        )
+        if earlier is not None:  # P16.10: the printed link's outcome, never the link again
+            return self._review_result(project, action.action_id, earlier, at)
+        if action.status != PENDING:
+            raise ReadError(
+                f"the action is {action.status}; only an action waiting for approval can be reviewed"
+            )
+        link = links.create(
+            REVIEW_PURPOSE,
+            principal=principal,
+            subject=action.action_id,
+            payload_digest=action.payload_digest,
+            project_id=project,
+            now=at,
+        )
+        base = page_origin(engine).rstrip("/")
+        asked_human = need_url(
+            context,
+            f"{base}{REVIEW_PATH}{link.link_id}",
+            "Open MIA's page to review the ad change your agent proposed. You sign in to MIA there, see the "
+            "change as the panel shows it, and approve it with your password or TOTP code, or reject it. "
+            "The link works once, for 15 minutes." + loopback_hint(base),
+            link_id=link.link_id,
+            purpose=REVIEW_PURPOSE,
+            panel_page="/actions",
+            expires_at=link.expires_at,
+        )
+        if isinstance(asked_human, PrintedLink):
+            return self._review_result(project, action.action_id, None, at, outcome="pending").model_copy(
+                update={
+                    "link": asked_human.link,
+                    "expires_at": asked_human.expires_at,
+                    "message": asked_human.message,
+                }
+            )
+        return asked_human
+
     def guardrails_get(self, caller: Caller, project: str) -> dict[str, Any]:
         """The panel's Guardrails page (``getWriteSettings``) for ``project``."""
         snapshot = self._guardrail_project(caller, READ_SCOPE, GUARDRAILS_GET, project)
@@ -901,7 +1073,8 @@ ActionId = Annotated[str, Field(max_length=200, description="An action ID from a
 
 
 def register_action_tools(server: MCPServer, service: ActionToolService) -> None:
-    """Register the five proposal tools, ``live_entity_get``, ``guardrails_get`` and ``guardrails_set``."""
+    """Register the proposal tools, ``live_entity_get``, ``guardrails_get``, ``guardrails_set`` and
+    ``actions_review_link``."""
 
     def caller() -> Caller:
         try:
@@ -1140,3 +1313,41 @@ def register_action_tools(server: MCPServer, service: ActionToolService) -> None
         change: Annotated[GuardrailChangeArg, Field(description="The one setting to change and its value.")],
     ) -> Annotated[CallToolResult, GuardrailsSetResult]:
         return await sync(service.guardrails_set, project, change)
+
+    @server.tool(
+        name=REVIEW_LINK,
+        title="Open the review page for one action",
+        description=(
+            "Ask the human to review one pending action of a proposal on MIA's own single-use page. The "
+            "human signs in to MIA there, sees the change as the panel shows it, and approves it with the "
+            "panel password or TOTP code (MIA then applies it) or rejects it. This tool approves and applies "
+            "nothing itself. Asks by URL elicitation; call again with the returned requestState to learn "
+            "the outcome only (pending, approved_and_applied, rejected, failed, expired). A client without "
+            "URL elicitation gets the link in the result to show the human as plain text; its next call "
+            "with the same arguments reports the outcome, new_link makes a fresh link."
+        ),
+        annotations=REVIEW_HINTS,
+        structured_output=True,
+    )
+    async def actions_review_link(
+        ctx: Context[Any, Any],
+        project: Project,
+        action_id: ActionId,
+        new_link: Annotated[
+            bool,
+            Field(
+                description=(
+                    "Only for a client without URL elicitation: true makes a fresh single-use link instead "
+                    "of reporting the outcome of the last one."
+                )
+            ),
+        ] = False,
+    ) -> ReviewLinkResult | InputRequiredResult:
+        who = caller()
+        try:
+            result: ReviewLinkResult | InputRequiredResult = await anyio.to_thread.run_sync(
+                lambda: service.review_link(who, ctx, project, action_id, new_link)
+            )
+        except (ReadError, ProposalError) as exc:
+            raise ToolError(str(exc)) from exc
+        return result

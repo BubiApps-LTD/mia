@@ -1,6 +1,6 @@
 # ADR-0044: An MCP tool may open a per-action human approval channel bound to the panel credentials; it never approves or executes
 
-> Last updated: 2026-12-21 — P16.01 (owner decision M31 recorded); 2026-12-09 — P16 plan (review r1) · Status: Accepted (M31 option 1, owner decision 2026-12-21) · Touches U-02 and S-05 ([invariants](../invariants.md), [approval engine](../../writes/approval-engine.md)); uses the page pattern of [ADR-0043](0043-secret-entry-through-url-elicitation.md)
+> Last updated: 2026-12-21 — P17.27 (built; enforcement in place); 2026-12-21 — P16.01 (owner decision M31 recorded); 2026-12-09 — P16 plan (review r1) · Status: Accepted (M31 option 1, owner decision 2026-12-21) · Touches U-02 and S-05 ([invariants](../invariants.md), [approval engine](../../writes/approval-engine.md)); uses the page pattern of [ADR-0043](0043-secret-entry-through-url-elicitation.md)
 
 ## Context
 U-02 says nothing is written to an ad account without a human approval recorded in the panel per action, and MCP has no approval tool. The owner's MCP/panel parity goal (P16–P17, [task specs](../../product/mcp-panel-parity-tasks.md)) asks for every panel capability to be reachable from an agent, which collides with U-02 for approvals.
@@ -36,7 +36,7 @@ The purpose of U-02 is that **a human, not the proposing agent, decides each wri
 - If the owner rejects (A), (E) stays and the parity map records approvals as "panel only by design".
 
 ## Enforcement
-Planned: `writes:guard` (contracts above, AST check of `reauthenticate` before `approve` in the review route, planted-violation tests), `writes:recovery` unchanged, `mcp:conformance` (the review tool returns only the outcome set; no approval ID in any output schema; `InputRequiredResult` only when URL mode is declared), a scenario test: agent proposes, opens the review link, a browser session without re-authentication cannot approve, with it the action applies once; a second use of the link is refused.
+Built in P17.27 ([approval engine as built](../../writes/approval-engine.md#as-built-p1727)): the review page is `/review/<link>` (a `review` link of P16.08, the link ID is the pending entry); `ApprovalService.approve` takes `review_digest` and refuses a review-link approval without `reauthenticated=True`; `writes:guard` holds the AST check, the refusal test and the output-schema check (no approval ID or signature field); the scenario is `test_review_link_approves_once_after_reauthentication`. As planned: `writes:guard` (contracts above, AST check of `reauthenticate` before `approve` in the review route, planted-violation tests), `writes:recovery` unchanged, `mcp:conformance` (the review tool returns only the outcome set; no approval ID in any output schema; `InputRequiredResult` only when URL mode is declared), a scenario test: agent proposes, opens the review link, a browser session without re-authentication cannot approve, with it the action applies once; a second use of the link is refused.
 
 ## Owner decision (M31)
 Decided 2026-12-21: **option 1**, the link-based review page, per action, with re-authentication every time; U-02 reworded as above; no approve or execute tool in MCP.

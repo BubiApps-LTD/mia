@@ -1788,6 +1788,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/review/{link_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Review Form
+         * @description The one action the agent asks about; the link is checked, not used up.
+         */
+        get: operations["getReviewForm"];
+        put?: never;
+        /**
+         * Review Submit
+         * @description Approve (after re-authentication, then execute) or reject the one action; the agent learns only the
+         *     outcome.
+         */
+        post: operations["submitReviewDecision"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/settings": {
         parameters: {
             query?: never;
@@ -4190,6 +4215,63 @@ export interface components {
             untrusted: string[];
             /** User Level Tables */
             user_level_tables: boolean;
+        };
+        /** ReviewDecision */
+        ReviewDecision: {
+            /**
+             * Decision
+             * @enum {string}
+             */
+            decision: "approve" | "reject";
+            /** Password */
+            password?: string | null;
+            /** Reason */
+            reason?: string | null;
+            /** Totp Code */
+            totp_code?: string | null;
+        };
+        /**
+         * ReviewForm
+         * @description The one action the agent asks the human to decide on, as the panel's review shows it.
+         */
+        ReviewForm: {
+            action: components["schemas"]["ActionReview"];
+            /** Events */
+            events: components["schemas"]["ActionEvent"][];
+            /** Evidence */
+            evidence: {
+                [key: string]: unknown;
+            }[];
+            /** Expires At */
+            expires_at: string;
+            /** Notice */
+            notice: string;
+            /** Project Id */
+            project_id: string;
+            /** Project Name */
+            project_name: string;
+            /** Proposal Id */
+            proposal_id: string;
+            /** Rationale */
+            rationale: string;
+            /** Reauthentication Required */
+            reauthentication_required: boolean;
+            /** Untrusted */
+            untrusted: string[];
+        };
+        /** ReviewOutcome */
+        ReviewOutcome: {
+            /** Action Id */
+            action_id: string;
+            /** Detail */
+            detail: string | null;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "approved_and_applied" | "rejected" | "failed";
+            /** Status */
+            status: string;
         };
         /** SecuritySettings */
         SecuritySettings: {
@@ -7944,6 +8026,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["McpIssuedToken"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getReviewForm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                link_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewForm"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    submitReviewDecision: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                link_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviewDecision"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewOutcome"];
                 };
             };
             /** @description Validation Error */

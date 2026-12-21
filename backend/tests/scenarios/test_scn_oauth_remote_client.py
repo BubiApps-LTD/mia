@@ -123,6 +123,7 @@ NO_SCOPE: dict[str, str] = {
     "guardrails_set": "no admin scope",  # P17.24
     "actions_undo_propose": NO_PROPOSE,  # P17.26
     "action_verify_manual": NO_PROPOSE,  # P17.26
+    "actions_review_link": NO_PROPOSE,  # P17.27
     "backup_create": "no admin scope",  # P17.28
     "warehouse_rebuild": "no admin scope",  # P17.29
     "lake_compact": "no admin scope",  # P17.29
@@ -221,6 +222,7 @@ WRITE_CALLS: dict[str, dict[str, Any]] = {
     "guardrails_set": {"project": PUZZLE, "change": {"setting": "master_switch", "on": False}},  # P17.24
     "actions_undo_propose": {"project": PUZZLE, "action_id": "act_does_not_exist"},  # P17.26
     "action_verify_manual": {"project": PUZZLE, "action_id": "act_does_not_exist"},  # P17.26
+    "actions_review_link": {"project": PUZZLE, "action_id": "act_does_not_exist"},  # P17.27
     "backup_create": {},  # P17.28
     "warehouse_rebuild": {},  # P17.29
     "lake_compact": {},  # P17.29

@@ -200,13 +200,25 @@ class ApprovalService:
 
     # --- approve / reject (panel only) ----------------------------------------------------------------------
 
-    def approve(self, action_id: str, *, session_id: str, reauthenticated: bool = False) -> str:
+    def approve(
+        self,
+        action_id: str,
+        *,
+        session_id: str,
+        reauthenticated: bool = False,
+        review_digest: str | None = None,
+    ) -> str:
         """Record the panel approval of one pending action; returns the approval ID.
 
         ``reauthenticated`` says the panel confirmed the user's password or TOTP for this approval; an
-        action marked ``reauth_required`` cannot be approved without it."""
+        action marked ``reauth_required`` cannot be approved without it. ``review_digest`` marks an approval
+        given on the single-use review page an agent's ``actions_review_link`` opened (P17.27, ADR-0044): it
+        always needs ``reauthenticated``, whatever the action's risk, and the action's payload digest must
+        still be the one the link was made for."""
         if not isinstance(session_id, str) or not session_id:
             raise ApprovalError("an approval needs the panel session")
+        if review_digest is not None and reauthenticated is not True:
+            raise ApprovalError("an approval from a review link needs re-authentication (password or TOTP)")
         key = self._signing_key()
         store, now = self._store(), self._clock()
         store.expire_due(now)
@@ -223,6 +235,8 @@ class ApprovalService:
             digest = action.digest()
             if not hmac.compare_digest(digest, action.payload_digest):
                 raise ApprovalError("the action's payload does not match its digest")
+            if review_digest is not None and not hmac.compare_digest(digest, review_digest):
+                raise ApprovalError("the action changed after the review link was made")
             conn.execute(
                 insert(action_approvals).values(
                     approval_id=approval_id,
@@ -242,7 +256,9 @@ class ApprovalService:
                 "approved",
                 actor=f"panel:{session_id}",
                 now=now,
-                detail=f"approval {approval_id}" + (" (re-authenticated)" if reauthenticated else ""),
+                detail=f"approval {approval_id}"
+                + (" (re-authenticated)" if reauthenticated else "")
+                + (" from a review link" if review_digest is not None else ""),
             )
         return approval_id
 

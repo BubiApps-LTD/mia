@@ -1,6 +1,6 @@
 # P16–P17 task specs: MCP and panel parity, agent-first setup
 
-> Last updated: 2026-12-21 — P17.21 (built note, ⛓P20.02); 2026-12-21 — P16.15 (built note); 2026-12-21 — P16.03 (M33 option 2 recorded; P16.14, P16.15 and P17.32 sections corrected); 2026-12-21 — public-readiness plan (amendment note); 2026-12-09 — P16.00 (adversarial review r1) · Source: owner instruction 2026-12-09; parity inventory [docs/mcp/panel-parity.md](../mcp/panel-parity.md); ADR-0043…0047
+> Last updated: 2026-12-21 — P17.27 (built note, ⛓P20.02); 2026-12-21 — P17.21 (built note, ⛓P20.02); 2026-12-21 — P16.15 (built note); 2026-12-21 — P16.03 (M33 option 2 recorded; P16.14, P16.15 and P17.32 sections corrected); 2026-12-21 — public-readiness plan (amendment note); 2026-12-09 — P16.00 (adversarial review r1) · Source: owner instruction 2026-12-09; parity inventory [docs/mcp/panel-parity.md](../mcp/panel-parity.md); ADR-0043…0047
 > Kept here so TODO stays within its budget. Each task names one acceptance test (red before the change), the docs it updates and its paths, and fits one K1 session.
 > **Amended 2026-12-21:** the owner decided M31 (option 1), M32 (option 1) and M33 (option 2 plus the token-less header helper). Where a section below still describes another option, or builds a page link without `page_origin`, [the amendments](public-readiness-setup-tasks.md#released-amendments) win (P16.02, P16.03, P16.10, P16.14, P16.15, P17.21, P17.27, P17.32); the executor of each task corrects its own section here.
 
@@ -925,7 +925,9 @@ The plan uses these defaults; the owner may override any of them (record a chang
 <a id="p1727"></a>
 ## P17.27 — The human approves one action on a single-use review page (`actions_review_link`).
 
-**Goal:** As decided in M31, the agent can open a per-action review page. The human approves there after re-authentication, and MCP never approves or executes. **Depends on:** ⛓P16.01, ⛓P16.08, ⛓P16.09. **Critical path.**
+**Goal:** As decided in M31, the agent can open a per-action review page. The human approves there after re-authentication, and MCP never approves or executes. **Depends on:** ⛓P16.01, ⛓P16.08, ⛓P16.09, ⛓P20.02. **Critical path.**
+
+**Built (2026-12-21):** the review link comes from `page_origin` ([P20.02](public-readiness-setup-tasks.md#p2002), [amendments](public-readiness-setup-tasks.md#released-amendments)); a client without URL elicitation gets the printed link of P16.10 (`new_link`). `ApprovalService.approve` takes the link's `review_digest` (it refuses without `reauthenticated=True`); the page can also reject; a payload change is simulated in the scenario by dropping the payload trigger, since the stored payload is otherwise immutable ([as built](../mcp/tools.md#actions_review_link-as-built-p1727)).
 
 ### Design
 - `actions_review_link(project, action_id)`, scope `propose`. It creates a `review` link (P16.08) bound to the action ID, its payload digest and the principal, and returns `need_url`. On retry it returns only `approved_and_applied`, `rejected`, `failed` (redacted), `pending` or `expired`. It never returns an approval ID or signature.

@@ -1,6 +1,6 @@
 # TODO status notes
 
-> Last updated: 2026-12-21 — P16.15; 2026-12-21 — public-readiness plan · Source: the "Next open task" cells of the [TODO.md](../../TODO.md#status-summary) status summary as they stood before the public-readiness registration of 2026-12-21
+> Last updated: 2026-12-21 — P17.27; 2026-12-21 — P16.15; 2026-12-21 — public-readiness plan · Source: the "Next open task" cells of the [TODO.md](../../TODO.md#status-summary) status summary as they stood before the public-readiness registration of 2026-12-21
 
 The status summary in `TODO.md` keeps one short cell per phase for the TODO budget; the longer history of a phase's cell lives here, word for word as it stood on 2026-12-21 before the cells were shortened. The task boxes in `TODO.md` and [archive.md](archive.md) stay the source of truth; these notes are a record and are not updated per task.
 
@@ -58,7 +58,7 @@ P16 — MCP parity infrastructure and agent-first setup, IN_PROGRESS on 2026-12-
 
 ## P17
 
-P17 — MCP tools for every panel screen, IN_PROGRESS on 2026-12-21: — (r3 known issues done; P17.34–P17.43 done); P17.21 waits on P16.14, P17.27 ⏸M31, P17.32 and P17.33 wait on P17.21 (P17.01–P17.20, P17.22–P17.26, P17.28–P17.31 done; review r0–r5 recorded; phase recorded)
+P17 — MCP tools for every panel screen, IN_PROGRESS on 2026-12-21: — (r3 known issues done; P17.34–P17.43 done); P17.32 and P17.33 open (P17.01–P17.31 done, P17.21 reveal page and P17.27 review page included; review r0–r5 recorded; phase recorded)
 
 ## P18
 

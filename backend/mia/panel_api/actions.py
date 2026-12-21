@@ -46,7 +46,16 @@ from mia.panel_api.auth import reauthenticate, require_session
 from mia.panel_api.security import PASSWORD_MAX, PanelSession
 from mia.state.projects import ProjectSnapshot, ProjectStore
 
-__all__ = ["APPROVE_ALL_MAX", "router"]
+__all__ = [
+    "APPROVE_ALL_MAX",
+    "ActionEvent",
+    "ActionOutcome",
+    "ActionReview",
+    "approvals_of",
+    "execute_outcome",
+    "proposal_review",
+    "router",
+]
 
 APPROVE_ALL_MAX: Final = 10
 """Approve all covers at most this many actions (docs/writes/approval-engine.md)."""
@@ -237,7 +246,8 @@ def _proposals(request: Request) -> ProposalService:
     return service
 
 
-def _approvals(request: Request) -> ApprovalService:
+def approvals_of(request: Request) -> ApprovalService:
+    """The app's approval service (the single path to the executor, U-02); 503 while the app starts."""
     service = getattr(request.app.state, "approvals", None)
     if not isinstance(service, ApprovalService):
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "the panel is starting")
@@ -268,7 +278,7 @@ def _action(request: Request, action_id: str) -> ActionRecord:
     return record
 
 
-async def _execute(approvals: ApprovalService, action_id: str, approval_id: str) -> ActionOutcome:
+async def execute_outcome(approvals: ApprovalService, action_id: str, approval_id: str) -> ActionOutcome:
     """Execute an approval; a refusal that kept the approval unused leaves the action ``approved``."""
     try:
         return _outcome(await approvals.execute(approval_id))
@@ -321,12 +331,21 @@ async def list_actions(
 @router.get("/proposals/{proposal_id}", operation_id="getProposalReview")
 async def get_proposal(proposal_id: str, request: Request) -> ProposalReview:
     """One proposal for review: per action the platform diff, guardrails and warnings; then the rationale."""
+    review = await proposal_review(request, proposal_id)
+    if review is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown proposal")
+    return review
+
+
+async def proposal_review(request: Request, proposal_id: str) -> ProposalReview | None:
+    """The review view of one proposal, as the Actions page and the single-use review page (P17.27) show
+    it; ``None`` for an unknown proposal."""
     view = await anyio.to_thread.run_sync(_proposals(request).review, proposal_id)
     if view is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown proposal")
+        return None
     snapshot = await anyio.to_thread.run_sync(ProjectStore(_engine(request)).snapshot)
     names = {c.connection_id: c.display_name for c in snapshot.connections}
-    approvals = _approvals(request)
+    approvals = approvals_of(request)
     links = {
         a["action_id"]: await approvals.manual_link(a["action_id"])
         for a in view["actions"]
@@ -387,7 +406,7 @@ async def approve_action(
     action_id: str, body: ApproveRequest, session: Session, request: Request
 ) -> ActionOutcome:
     """Approve one action and execute it; a high-risk action needs the password or a TOTP code."""
-    approvals = _approvals(request)
+    approvals = approvals_of(request)
     action = await anyio.to_thread.run_sync(_action, request, action_id)
     reauthenticated = False
     if action.reauth_required or body.password or body.totp_code:
@@ -401,7 +420,7 @@ async def approve_action(
         )
     except ApprovalError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
-    return await _execute(approvals, action_id, approval_id)
+    return await execute_outcome(approvals, action_id, approval_id)
 
 
 @router.post("/proposals/{proposal_id}/approve-all", operation_id="approveAllActions")
@@ -413,7 +432,7 @@ async def approve_all(
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT, "expand and review the list before approving all"
         )
-    approvals = _approvals(request)
+    approvals = approvals_of(request)
     view = await anyio.to_thread.run_sync(_proposals(request).review, proposal_id)
     if view is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown proposal")
@@ -449,7 +468,7 @@ async def approve_all(
             continue
         approved.append((action_id, approval_id))
     for action_id, approval_id in approved:
-        outcomes.append(await _execute(approvals, action_id, approval_id))
+        outcomes.append(await execute_outcome(approvals, action_id, approval_id))
     order = {a: n for n, a in enumerate(eligible)}
     return ApproveAllResult(outcomes=sorted(outcomes, key=lambda o: order[o.action_id]))
 
@@ -459,7 +478,7 @@ async def reject_action(
     action_id: str, body: RejectRequest, session: Session, request: Request
 ) -> ActionOutcome:
     """Reject one pending action."""
-    approvals = _approvals(request)
+    approvals = approvals_of(request)
     await anyio.to_thread.run_sync(_action, request, action_id)
     try:
         await anyio.to_thread.run_sync(
@@ -473,20 +492,20 @@ async def reject_action(
 @router.post("/{action_id}/execute", operation_id="executeApprovedAction")
 async def execute_action(action_id: str, request: Request) -> ActionOutcome:
     """Execute an approved action whose earlier execution was refused before its approval was used."""
-    approvals = _approvals(request)
+    approvals = approvals_of(request)
     action = await anyio.to_thread.run_sync(_action, request, action_id)
     if action.status != "approved":
         raise HTTPException(status.HTTP_409_CONFLICT, f"the action is {action.status}, not waiting to run")
     approval_id = await anyio.to_thread.run_sync(approvals.approval_of, action_id)
     if approval_id is None:  # pragma: no cover - an approved action always has its approval
         raise HTTPException(status.HTTP_409_CONFLICT, "the action has no approval")
-    return await _execute(approvals, action_id, approval_id)
+    return await execute_outcome(approvals, action_id, approval_id)
 
 
 @router.post("/{action_id}/verify-manual", operation_id="verifyManualAction")
 async def verify_manual(action_id: str, session: Session, request: Request) -> ActionOutcome:
     """Read back a change the user applied in the platform UI; ``applied`` when every changed field holds."""
-    approvals = _approvals(request)
+    approvals = approvals_of(request)
     await anyio.to_thread.run_sync(_action, request, action_id)
     try:
         outcome = await approvals.verify_manual(action_id, session_id=session.session_id)
@@ -500,7 +519,7 @@ async def dismiss_manual(
     action_id: str, body: RejectRequest, session: Session, request: Request
 ) -> ActionOutcome:
     """Close a manual step the user will not apply in the platform UI (``cancelled``)."""
-    approvals = _approvals(request)
+    approvals = approvals_of(request)
     await anyio.to_thread.run_sync(_action, request, action_id)
     try:
         outcome = await anyio.to_thread.run_sync(

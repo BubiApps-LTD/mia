@@ -27,6 +27,7 @@ from mia.panel_api import (
     oauth_clients,
     projects,
     reveal_page,
+    review_page,
     settings,
     setup,
     sources,
@@ -92,6 +93,8 @@ router.include_router(connect_page.router)
 router.include_router(confirm_page.router)
 # P17.21: the single-use page where the human creates the agent token an agent asked for (shown once).
 router.include_router(reveal_page.router)
+# P17.27: the single-use page where the human approves (after re-authentication) or rejects one action.
+router.include_router(review_page.router)
 # P16.15: the single-use admin setup page an agent's setup_admin_link opens (no session until the password).
 router.include_router(admin_setup_page.router)
 # P18.16: project memory (the note operations of the memory tools, on the same MemoryService).

@@ -30,7 +30,7 @@ Longer per-phase history: [status notes](docs/todo/status-notes.md).
 | P14 | DONE | Real-data chat readiness | — ([notes](docs/todo/status-notes.md#p14)) |
 | P15 | DONE | Chat readiness leftovers | — ([notes](docs/todo/status-notes.md#p15)) |
 | P16 | IN_PROGRESS | MCP parity infrastructure and agent-first setup | P16.26, P16.27 (from phase review; P16.01–P16.03 decided; P16.10 printed link; P16.14 `mia setup-token`; P16.15 admin setup page) ([notes](docs/todo/status-notes.md#p16)) |
-| P17 | IN_PROGRESS | MCP tools for every panel screen | P17.27 (after P16.01), P17.32, P17.33 (P17.21 reveal page) ([notes](docs/todo/status-notes.md#p17)) |
+| P17 | IN_PROGRESS | MCP tools for every panel screen | P17.32, P17.33 ([notes](docs/todo/status-notes.md#p17)) |
 | P18 | IN_PROGRESS | Project memory: store, budgets and agent access | P18.01, P18.02 ready (M40, M41 decided 2026-12-21); P18.07 after P18.02 ([notes](docs/todo/status-notes.md#p18)) |
 | P19 | IN_PROGRESS | Project memory: panel, curation and portability | P19.04 (after P18.01); P19.08 after P19.04 ([notes](docs/todo/status-notes.md#p19)) |
 | P20 | IN_PROGRESS | Public-readiness UX blockers | P20.08, P20.09, P20.10, P20.11 (phase-review leftovers, minor) |
@@ -258,7 +258,7 @@ infra/scripts/gate verify:smoke
 ### Tasks
 - 39 closed tasks moved to [docs/todo/archive.md](docs/todo/archive.md#p0-p10-p16-p17-p18-p19-closed-tasks-moved-2026-12-21) on 2026-12-21 for the TODO budget.
 - [x] ⛓P16.08,P16.09,P16.14,P20.02 **P17.21 — A new agent token is shown once on a MIA page (`mcp_token_create`).** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1721). [Amended](docs/product/public-readiness-setup-tasks.md#released-amendments). Kritik yol.
-- [ ] ⛓P16.01,P16.08,P16.09,P20.02 **P17.27 — The human approves one action on a single-use review page (`actions_review_link`).** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1727). [Amended](docs/product/public-readiness-setup-tasks.md#released-amendments). Kritik yol.
+- [x] ⛓P16.01,P16.08,P16.09,P20.02 **P17.27 — The human approves one action on a single-use review page (`actions_review_link`).** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1727). [Amended](docs/product/public-readiness-setup-tasks.md#released-amendments). Kritik yol.
 - [ ] ⛓P16.13,P16.15,P16.20,P17.04,P17.07,P17.11,P17.13,P17.21 **P17.32 — Scenario: zero install to the first answer over MCP only (`scn_mcp_only_setup`).** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1732). [Amended](docs/product/public-readiness-setup-tasks.md#released-amendments).
 - [ ] ⛓P16.18,P16.19,P17.01,P17.02,P17.03,P17.04,P17.05,P17.06,P17.07,P17.08,P17.09,P17.10,P17.11,P17.12,P17.13,P17.14,P17.15,P17.16,P17.17,P17.18,P17.19,P17.20,P17.21,P17.22,P17.23,P17.24,P17.25,P17.26,P17.27,P17.28,P17.29,P17.30,P17.31,P17.32 **P17.33 — No planned parity row remains.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1733).
 

@@ -13,6 +13,10 @@ Two checks, each proven to turn red on a planted violation:
    approve/execute word (P16.06, ADR-0045: there is never an ``approve`` scope).
 3. Inside ``mia.actions.approval`` the executor is used only by ``ApprovalService.execute`` (P9.03), which
    runs after the signed, single-use approval was verified and consumed.
+3b. P17.27 (ADR-0044): the single-use review page an agent's ``actions_review_link`` opens calls
+   ``reauthenticate`` before every ``approve`` and passes ``reauthenticated=True`` with the link's digest (an
+   AST check, red on planted violations); ``ApprovalService.approve`` refuses a review-link approval without
+   re-authentication; no MCP tool's output schema has an approval ID or signature field.
 4. D-13 (P9.05, P17.10): the write credential record is named only where it belongs: stored by the
    "Enable writes" step (``mia.manage.write_credentials``, which the panel and MIA's single-use credential
    page run; the OAuth write sign-in), read only by the app's dispatcher,
@@ -21,6 +25,7 @@ Two checks, each proven to turn red on a planted violation:
 
 import ast
 import json
+import re
 import subprocess
 import sys
 import tomllib
@@ -34,6 +39,8 @@ from mia.mcp.tokens import SCOPES as TOKEN_SCOPES
 from mia.mcp.tools import forbidden_tool_names, tool_names
 from mia.oauth.store import SCOPES as OAUTH_SCOPES
 from tests._admin_setup import setup_code
+from tests.unit import test_approval_service as approval_tests
+from tests.unit.test_approval_service import site  # noqa: F401 - the fixture (P17.27)
 
 BACKEND = Path(__file__).resolve().parents[2]
 WRITES_CONTRACTS = (
@@ -208,6 +215,159 @@ def test_the_executor_is_used_only_by_approval_service_execute() -> None:
 def test_executor_check_fails_on_a_planted_caller(planted: str) -> None:
     source = APPROVAL_MODULE.read_text(encoding="utf-8") + "\n\n" + planted
     assert executor_uses_outside_execute(source) != []
+
+
+# --- 3b. the single-use review page approves only after re-authentication (P17.27, ADR-0044) ---------------
+
+REVIEW_PAGE = BACKEND / "mia" / "panel_api" / "review_page.py"
+
+
+def _calls(node: ast.AST, name: str) -> list[ast.Call]:
+    """Calls of ``name`` as a function or a method in ``node``, in source order."""
+    found = [
+        n
+        for n in ast.walk(node)
+        if isinstance(n, ast.Call)
+        and (
+            (isinstance(n.func, ast.Name) and n.func.id == name)
+            or (isinstance(n.func, ast.Attribute) and n.func.attr == name)
+        )
+    ]
+    return sorted(found, key=lambda c: (c.lineno, c.col_offset))
+
+
+def review_approvals_without_reauthentication(source: str) -> list[str]:
+    """Places in the review page module where ``approve`` runs without a ``reauthenticate`` call before it
+    in the same function, or without ``reauthenticated=True`` and the link's ``review_digest``."""
+    tree = ast.parse(source)
+    found: list[str] = []
+    for func in ast.walk(tree):
+        if not isinstance(func, ast.FunctionDef | ast.AsyncFunctionDef):
+            continue
+        own = [c for c in _calls(func, "approve")]
+        if not own:
+            continue
+        guards = _calls(func, "reauthenticate")
+        for call in own:
+            if not any((g.lineno, g.col_offset) < (call.lineno, call.col_offset) for g in guards):
+                found.append(f"line {call.lineno}: approve without reauthenticate before it in {func.name}")
+            keywords = {k.arg: k.value for k in call.keywords}
+            flag = keywords.get("reauthenticated")
+            if not (isinstance(flag, ast.Constant) and flag.value is True):
+                found.append(f"line {call.lineno}: approve without reauthenticated=True")
+            if "review_digest" not in keywords:
+                found.append(f"line {call.lineno}: approve without the link's review_digest")
+    for node in ast.walk(tree):  # a bound method handed on is an approve the check cannot follow
+        if isinstance(node, ast.Attribute) and node.attr in ("approve", "approve_all"):
+            parent_calls = {id(c.func) for c in _calls(tree, node.attr)}
+            if id(node) not in parent_calls:
+                found.append(f"line {node.lineno}: {node.attr} used without being called")
+    return found
+
+
+def test_the_review_page_reauthenticates_before_every_approval() -> None:
+    source = REVIEW_PAGE.read_text(encoding="utf-8")
+    assert ".approve(" in source
+    assert review_approvals_without_reauthentication(source) == []
+    assert "approve_all" not in source  # no approve-all from a link
+
+
+@pytest.mark.parametrize(
+    "planted",
+    [
+        "async def shortcut(request, approvals, action_id, digest):\n"
+        "    return approvals.approve(\n"
+        "        action_id, session_id='s', reauthenticated=True, review_digest=digest\n"
+        "    )\n",
+        "async def late(request, approvals, action_id, digest):\n"
+        "    approvals.approve(action_id, session_id='s', reauthenticated=True, review_digest=digest)\n"
+        "    reauthenticate(request, None, None)\n",
+        "async def unflagged(request, approvals, action_id, digest):\n"
+        "    reauthenticate(request, None, None)\n"
+        "    approvals.approve(action_id, session_id='s', review_digest=digest)\n",
+        "async def unbound(request, approvals, action_id):\n"
+        "    reauthenticate(request, None, None)\n"
+        "    approvals.approve(action_id, session_id='s', reauthenticated=True)\n",
+        "RUN = ApprovalService.approve\n",
+    ],
+)
+def test_review_page_check_fails_on_a_planted_approval(planted: str) -> None:
+    source = REVIEW_PAGE.read_text(encoding="utf-8") + "\n\n" + planted
+    assert review_approvals_without_reauthentication(source) != []
+
+
+async def test_an_approval_from_a_review_link_needs_reauthentication(
+    site: approval_tests.Site,  # noqa: F811 - the approval service fixture
+) -> None:
+    """``ApprovalService.approve`` refuses a review-page approval without ``reauthenticated=True`` even for a
+    low-risk action, and one whose digest is not the link's; nothing is approved either time."""
+    from mia.actions.approval import ApprovalError
+    from mia.actions.store import ProposalStore
+
+    (action_id,) = await approval_tests.proposed(site, approval_tests.PAUSE_C1)
+    action = ProposalStore(site.engine).action(action_id)
+    assert action is not None
+    assert action.reauth_required is False  # the panel would approve it without re-authentication
+    with pytest.raises(ApprovalError, match="needs re-authentication"):
+        site.approvals.approve(action_id, session_id="sess", review_digest=action.payload_digest)
+    with pytest.raises(ApprovalError, match="changed after the review link"):
+        site.approvals.approve(action_id, session_id="sess", reauthenticated=True, review_digest="0" * 64)
+    still = ProposalStore(site.engine).action(action_id)
+    assert still is not None
+    assert still.status == "pending_approval"
+    approval = site.approvals.approve(
+        action_id, session_id="sess", reauthenticated=True, review_digest=action.payload_digest
+    )
+    assert approval.startswith("apr_")
+
+
+APPROVAL_FIELD = re.compile(r"^approvals?($|_)|approval_id|signature", re.IGNORECASE)
+"""An approval record, its ID or its HMAC signature: what ``execute`` accepts. A count such as
+``pending_approval`` is not one."""
+
+
+def _schema_keys(schema: Any, path: str = "") -> list[str]:
+    """Every property name in a JSON schema, with its path."""
+    found: list[str] = []
+    if isinstance(schema, dict):
+        for key, value in schema.items():
+            if key == "properties" and isinstance(value, dict):
+                for name, sub in value.items():
+                    found.append(f"{path}.{name}")
+                    found += _schema_keys(sub, f"{path}.{name}")
+            else:
+                found += _schema_keys(value, path)
+    elif isinstance(schema, list):
+        for item in schema:
+            found += _schema_keys(item, path)
+    return found
+
+
+def approval_fields(tools: list[Any]) -> list[str]:
+    """Output schema fields of MCP tools that name an approval or a signature (``execute`` input)."""
+    return [
+        f"{tool.name}{key}"
+        for tool in tools
+        for key in _schema_keys(tool.output_schema or {})
+        if APPROVAL_FIELD.search(key.rsplit(".", 1)[-1])
+    ]
+
+
+def test_no_mcp_output_schema_has_an_approval_id_field() -> None:
+    import anyio
+    from mcp.types import Tool
+
+    from mia.app import create_app
+
+    tools = anyio.run(create_app().state.mcp_server.list_tools)
+    assert "actions_review_link" in {t.name for t in tools}
+    assert approval_fields(tools) == []
+    planted = Tool(
+        name="probe",
+        input_schema={"type": "object"},
+        output_schema={"type": "object", "properties": {"result": {"properties": {"approval_id": {}}}}},
+    )
+    assert approval_fields([*tools, planted]) == ["probe.result.approval_id"]
 
 
 # --- 4. the write credential: stored only by "Enable writes", read only by the dispatcher (D-13) -----------
@@ -490,7 +650,7 @@ async def test_guardrails_over_mcp_only_tighten() -> None:
     restricted = Caller("tok-admin-p1", ("read", "propose", "admin"), ("p1",))
     reader = Caller("tok-reader", ("read",), ("p1",))
     page = "/actions/guardrails"
-    site = make_service(FIXTURE)
+    site = make_service(FIXTURE)  # noqa: F811 - a local service, not the approval fixture
     try:
         server = build_server(actions=ActionToolService(site.proposals, site.reader))
         rules = site.proposals.guardrails()

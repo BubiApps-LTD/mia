@@ -64,6 +64,8 @@ PUBLIC_ROUTES: Final = frozenset(
         ("GET", "/confirm/{link_id}"),
         # P17.21: the shell of the single-use token reveal page; its request and the reveal need a session
         ("GET", "/reveal/{link_id}"),
+        # P17.27: the shell of the single-use action review page; its action and the decision need a session
+        ("GET", "/review/{link_id}"),
         # P16.15: the single-use admin setup page, authenticated by its link and the live setup token until
         # the admin password exists; TOTP and the key backup then go on under the session it starts
         ("GET", "/admin-setup/{link_id}"),

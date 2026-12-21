@@ -294,6 +294,14 @@ ACTION_HINTS = {
     },
     # P9.18: reads the ad platform (open world), changes nothing there, each read is kept
     "live_entity_get": SOURCE_HINTS,
+    # P17.27: a review link per first call (not idempotent, like a credential link); it approves and sends
+    # nothing itself (not destructive, no platform call)
+    "actions_review_link": {
+        "readOnlyHint": False,
+        "destructiveHint": False,
+        "idempotentHint": False,
+        "openWorldHint": False,
+    },
 }
 
 INJECTIONS = (

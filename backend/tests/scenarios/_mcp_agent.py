@@ -21,6 +21,8 @@ then retries with the returned ``requestState``.
   from the script and starts the sign-in (``POST /api/connect/<link>/oauth/start``), returning the provider's
   consent URL; ``finish_sign_in`` is the provider's redirect back to ``/oauth/callback``, whose page hands
   ``state`` and ``code`` to ``POST /api/oauth/complete``. A test may re-create the app in between.
+- ``page`` reads a page's form as it stands and ``submit`` posts a body and returns the reply unchecked
+  (P17.27: a review page refuses an approval without re-authentication, a used link and a changed action).
 """
 
 from collections.abc import Callable, Mapping
@@ -136,6 +138,28 @@ class HumanBrowser:
 
     def _csrf(self) -> str:
         return str(self._http.get("/api/auth/status").json()["csrf_token"])
+
+    def page(self, url: str) -> tuple[str, Any]:
+        """Open a page link (signing in when asked) and read its form as it stands: ``(api path, reply)``;
+        unlike ``open_url`` the form may be refused (a used link, a changed request)."""
+        parts = urlsplit(url)
+        assert f"{parts.scheme}://{parts.netloc}" == self.origin, f"not MIA's origin: {url}"
+        self.opened.append(url)
+        assert self._http.get(parts.path).status_code == 200
+        api = "/api" + parts.path
+        form = self._http.get(api)
+        if form.status_code == 401:
+            self._sign_in()
+            form = self._http.get(api)
+        return api, form
+
+    def submit(self, url: str, body: Mapping[str, Any]) -> Any:
+        """Post ``body`` to a page link's API as the page does (session and CSRF token); the reply as it is,
+        so a scenario can assert a refusal (P17.27: the review page without re-authentication)."""
+        api, _ = self.page(url)
+        reply = self._http.post(api, json=dict(body), headers={CSRF_HEADER: self._csrf()})
+        self.submitted.append((api, reply.status_code))
+        return reply
 
     def start_sign_in(self, key: str, url: str) -> str:
         """Open an ``oauth`` link's page, enter the OAuth client and start the provider sign-in; returns the

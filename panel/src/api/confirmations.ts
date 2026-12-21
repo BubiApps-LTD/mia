@@ -60,6 +60,8 @@ export const CONFIRMATIONS: Readonly<Record<string, string | null>> = {
   "POST /api/confirm/{link_id}": null,
   // P17.21: the single-use token reveal page shows the new token itself
   "POST /api/reveal/{link_id}": null,
+  // P17.27: the single-use review page shows the approval or rejection outcome itself
+  "POST /api/review/{link_id}": null,
   "POST /api/auth/password": "Password changed",
   "POST /api/auth/totp/enable": "Two-factor sign-in turned on",
   "POST /api/auth/totp/disable": "Two-factor sign-in turned off",

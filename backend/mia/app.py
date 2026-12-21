@@ -85,6 +85,7 @@ from mia.panel_api.logs import LogBuffer, configure_logging
 from mia.panel_api.proxy import parse_trusted_proxies, trust_proxies
 from mia.panel_api.proxy import trusted_proxies as configured_trusted_proxies
 from mia.panel_api.reveal_page import shell_router as reveal_shell_router
+from mia.panel_api.review_page import shell_router as review_shell_router
 from mia.panel_api.security import LoginRateLimiter, PanelAuth
 from mia.panel_api.spa import mount_spa
 from mia.panel_api.spa import panel_dir as configured_panel_dir
@@ -506,7 +507,14 @@ def create_app(
         ),
         # P17.14: the Repos tab tools read the GitHub token from the vault and ask GitHub like the panel
         RepoToolService(repo_reader, vault=sync_vault, github=lambda: _app_attr("github_api")),
-        ActionToolService(proposals, reader),
+        # P17.27: the proposal tools use the service the panel's Actions page uses (``app.state.proposals``)
+        # and keep the single-use review links of actions_review_link in state.sqlite
+        ActionToolService(
+            lambda: given if isinstance(given := _app_attr("proposals"), ProposalService) else proposals,
+            reader,
+            engine=lambda: app_state.get("engine"),
+            clock=lambda: clock() if callable(clock := _app_attr("clock")) else datetime.now(UTC),
+        ),
         ConnectionToolService(
             lambda: app_state.get("engine"),
             vault=sync_vault,
@@ -794,6 +802,8 @@ def create_app(
     app.include_router(confirm_shell_router)
     # P17.21: the single-use token reveal page's public shell (the SPA's index.html, never the request)
     app.include_router(reveal_shell_router)
+    # P17.27: the single-use action review page's public shell (the SPA's index.html, never the action)
+    app.include_router(review_shell_router)
     # P16.15: the single-use admin setup page's public shell (the SPA's index.html, never the link's state)
     app.include_router(admin_setup_shell_router)
     if spa is not None:
