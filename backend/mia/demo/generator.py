@@ -84,6 +84,7 @@ from mia.demo.window import default_end, pull_ceiling, window_start
 from mia.lake import LakeWriter, PullMeta, PullRecord
 from mia.lake.compaction import VersionRule
 from mia.state.connections import record_lake_account
+from mia.state.demo import mark_demo_connections
 from mia.state.projects import ProjectStore
 
 DEFAULT_MONTHS: Final = 12
@@ -1009,9 +1010,13 @@ def register_projects(store: ProjectStore, world: DemoWorld) -> int:
         )
         for pid in sorted(world.rc_projects)
     ]
+    made: list[str] = []
     for cid, source, level, name, owner in connections:
         if cid not in have_connections:
             store.add_connection(cid, source=source, level=level, display_name=name, owner_project_id=owner)
+            made.append(cid)
+    # P21.04: the demo marker; only connections this call created (an existing one is never marked)
+    mark_demo_connections(store.engine, made)
     # the lake accounts each demo connection's pulls write, as the pull handler records them for real pulls
     # (``connection_lake_accounts``): a project's sync_status counts only its own accounts (P11.47, U-09)
     owners = {(a.source, a.account_id): a.connection_id for a in identity.ad_accounts}

@@ -75,7 +75,7 @@ from importlib.resources import files
 from typing import Any
 
 import anyio.to_thread
-from mcp.server.auth.middleware.auth_context import get_access_token
+from mcp.server.auth.middleware.auth_context import auth_context_var, get_access_token
 from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
 from mcp.server.auth.provider import AccessToken, TokenVerifier
 from mcp.server.auth.settings import AuthSettings
@@ -93,6 +93,7 @@ from mcp.types import (
     Tool,
 )
 from pydantic import AnyHttpUrl
+from sqlalchemy import Engine
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
 from starlette.requests import Request
@@ -129,9 +130,20 @@ from mia.mcp.secret_guard import SECRET_REFUSAL, mask_personal, redact_arguments
 from mia.mcp.setup_tools import SetupToolService, register_setup_tools
 from mia.mcp.source_tools import SourceToolService, register_source_tools
 from mia.mcp.sync_tool import SyncRequestService, register_sync_tool
-from mia.mcp.tokens import BOOTSTRAP_REFUSAL, BOOTSTRAP_TOOLS, SCOPES, endpoint_url, local_endpoint
+from mia.mcp.tokens import (
+    BOOTSTRAP_DEMO_READS,
+    BOOTSTRAP_REFUSAL,
+    BOOTSTRAP_TOOLS,
+    DEMO_READ_SCOPES,
+    DEMO_REFUSAL,
+    SCOPES,
+    MiaAccessToken,
+    endpoint_url,
+    local_endpoint,
+)
 from mia.mcp.tools import TOOL_SCOPES
 from mia.mcp.unassigned_tools import UnassignedToolService, register_unassigned_tools
+from mia.state.demo import demo_only, holds_non_demo_data
 
 MCP_PATH = "/mcp"
 SERVER_NAME = "mia"
@@ -194,6 +206,8 @@ logger = logging.getLogger(__name__)
 
 AuditSource = Callable[[], AuditLog | None]
 """Gives the audit log, or ``None`` while the state is not open (the call is then not recorded)."""
+EngineSource = Callable[[], Engine | None]
+"""Gives the ``state.sqlite`` engine, or ``None`` while the state is not open (then no demo read)."""
 
 
 def _token_id() -> str | None:
@@ -221,6 +235,7 @@ class MiaMCPServer(MCPServer):
     """``MCPServer`` with deterministic list methods (ordered by name) and audited tool calls."""
 
     audit: AuditSource | None = None
+    state_engine: EngineSource | None = None
 
     async def call_tool(
         self, name: str, arguments: dict[str, Any], context: Context[Any, Any] | None = None
@@ -235,17 +250,44 @@ class MiaMCPServer(MCPServer):
         # P17.30: a person's key is audited only as its hash prefix (and kept out of the logs)
         audited = mask_personal(name, arguments) or arguments
         token = get_access_token()
+        demo_read: MiaAccessToken | None = None
         if getattr(token, "bootstrap", False) and name not in BOOTSTRAP_TOOLS:
-            # P16.14: the setup token reaches only the setup tools, refused before dispatch
-            await self._audit(name, audited, token_id, started, None, BOOTSTRAP_REFUSAL)
-            raise ToolError(BOOTSTRAP_REFUSAL)
+            # P16.14: the setup token reaches only the setup tools, refused before dispatch; P21.04: plus the
+            # demo reads while the install holds only demo data, checked on every call
+            demo_read, denied = await self._demo_read(name, token)
+            if demo_read is None:
+                await self._audit(name, audited, token_id, started, None, denied)
+                raise ToolError(denied)
+        marker = auth_context_var.set(AuthenticatedUser(demo_read)) if demo_read is not None else None
         try:
             result = await super().call_tool(name, arguments, context)
         except Exception as exc:
             await self._audit(name, audited, token_id, started, None, str(exc) or type(exc).__name__)
             raise
+        finally:
+            if marker is not None:
+                auth_context_var.reset(marker)
         await self._audit(name, audited, token_id, started, _row_count(result), _error_text(result))
         return result
+
+    async def _demo_read(self, name: str, token: AccessToken | None) -> tuple[MiaAccessToken | None, str]:
+        """The setup principal's token for one demo read (P21.04), or ``None`` and the refusal text.
+
+        Admitted only for a ``BOOTSTRAP_DEMO_READS`` tool while ``demo_only`` holds; the copy carries the
+        ``read`` and ``memory`` scopes and ``demo_reads`` for this call only. A demo read refused once real
+        data could exist names the way on (``DEMO_REFUSAL``); any other refusal is the setup token's usual.
+        """
+        engine = self.state_engine() if self.state_engine is not None else None
+        if engine is None or not isinstance(token, MiaAccessToken):
+            return None, BOOTSTRAP_REFUSAL
+        if name not in BOOTSTRAP_DEMO_READS:
+            return None, BOOTSTRAP_REFUSAL
+        if await anyio.to_thread.run_sync(demo_only, engine):
+            copy = token.model_copy(update={"scopes": list(DEMO_READ_SCOPES), "demo_reads": True})
+            return copy, ""
+        if await anyio.to_thread.run_sync(holds_non_demo_data, engine):
+            return None, DEMO_REFUSAL
+        return None, BOOTSTRAP_REFUSAL
 
     async def _audit(
         self,
@@ -310,6 +352,7 @@ def build_server(
     memory: MemoryToolService | None = None,
     memory_writes: MemoryWriteToolService | None = None,
     state_key: Callable[[], bytes | None] | None = None,
+    state_engine: EngineSource | None = None,
 ) -> MiaMCPServer:
     """The MIA MCP server with its instructions and the bearer hook on (no verifier = no token admitted).
 
@@ -329,6 +372,7 @@ def build_server(
         request_state_security=state_security(state_key) if state_key is not None else None,
     )
     server.audit = audit
+    server.state_engine = state_engine  # P21.04: the demo reads of the setup principal
     register_prompts(server)
     register_guide(server, setup)  # P16.16: with or without a ReadService, scope read
     if reader is not None:

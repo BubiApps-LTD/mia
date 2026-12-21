@@ -1,0 +1,140 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+"""Which records ``mia demo`` made, and whether this install has ever held real data (P21.04, ADR-0058).
+
+Settings keys in ``state.sqlite`` (no migration):
+
+- ``demo.connections`` (sorted list of connection IDs): the connections ``register_projects``
+  (``mia.demo.generator``) created itself. Only that function writes it, and only for IDs it created in the
+  same call: an existing connection with the same ID is never marked. P22.03, P22.05 and P22.06 reuse it.
+- ``demo.repositories`` (sorted list of ``owner/name``): the demo's own repository bindings (P22.05).
+- ``setup.real_data_seen`` (timestamp): set, and never cleared, when a credential (read or write) is sealed
+  for a connection outside ``demo.connections``, a repository outside ``demo.repositories`` is bound, or the
+  first pull of a connection outside ``demo.connections`` is recorded. A key saved and then removed still
+  counts. Records that ``mia demo`` writes itself never set it.
+
+``demo_only`` is the one condition the setup principal's demo reads are admitted under (checked on every
+call): setup mode ``demo``, the demo load ``done`` (or still ``running``, when a read answers as on any
+install without a generation), no connection outside the demo set and the marker unset.
+"""
+
+import json
+from collections.abc import Iterable
+from datetime import UTC, datetime
+from typing import Final
+
+from sqlalchemy import Connection, Engine, select
+from sqlalchemy.dialects.sqlite import insert
+
+from mia.state.schema import connections, settings
+
+DEMO_CONNECTIONS_KEY: Final = "demo.connections"
+DEMO_REPOSITORIES_KEY: Final = "demo.repositories"
+REAL_DATA_KEY: Final = "setup.real_data_seen"
+_MODE_KEY: Final = "setup.mode"  # mia.state.setup.MODE_KEY (not imported: records.py imports this module)
+_DEMO_KEY: Final = "setup.demo"  # mia.state.setup.DEMO_KEY
+DEMO_READ_STATUSES: Final = ("running", "done")
+"""Demo load states under which the demo reads are admitted; ``failed`` or no load refuses them."""
+
+
+def _now() -> str:
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _read(conn: Connection, key: str) -> object | None:
+    value = conn.execute(select(settings.c.value).where(settings.c.key == key)).scalar_one_or_none()
+    return None if value is None else json.loads(value)
+
+
+def _ids(conn: Connection, key: str) -> frozenset[str]:
+    value = _read(conn, key)
+    if not isinstance(value, list):
+        return frozenset()
+    return frozenset(v for v in value if isinstance(v, str))
+
+
+def demo_connections(engine: Engine) -> frozenset[str]:
+    """The connection IDs ``mia demo`` created itself."""
+    with engine.connect() as conn:
+        return _ids(conn, DEMO_CONNECTIONS_KEY)
+
+
+def demo_repositories(engine: Engine) -> frozenset[str]:
+    """The repositories (lower-case ``owner/name``) ``mia demo`` bound itself (P22.05)."""
+    with engine.connect() as conn:
+        return frozenset(r.lower() for r in _ids(conn, DEMO_REPOSITORIES_KEY))
+
+
+def _add(engine: Engine, key: str, values: Iterable[str]) -> None:
+    new = set(values)
+    if not new:
+        return
+    with engine.begin() as conn:
+        merged = sorted(_ids(conn, key) | new)
+        stmt = insert(settings).values(key=key, value=json.dumps(merged), updated_at=_now())
+        conn.execute(
+            stmt.on_conflict_do_update(
+                index_elements=[settings.c.key],
+                set_={"value": stmt.excluded.value, "updated_at": stmt.excluded.updated_at},
+            )
+        )
+
+
+def mark_demo_connections(engine: Engine, connection_ids: Iterable[str]) -> None:
+    """Record connections ``mia demo`` has just created (only ``register_projects`` calls this)."""
+    _add(engine, DEMO_CONNECTIONS_KEY, connection_ids)
+
+
+def mark_demo_repositories(engine: Engine, repos: Iterable[str]) -> None:
+    """Record repositories ``mia demo`` has just bound (P22.05)."""
+    _add(engine, DEMO_REPOSITORIES_KEY, repos)
+
+
+def mark_real_data_in(conn: Connection) -> None:
+    """Set the sticky ``setup.real_data_seen`` marker in the caller's transaction; a set marker is kept."""
+    stmt = insert(settings).values(key=REAL_DATA_KEY, value=json.dumps(_now()), updated_at=_now())
+    conn.execute(stmt.on_conflict_do_nothing(index_elements=[settings.c.key]))
+
+
+def note_connection_data_in(conn: Connection, connection_id: str) -> None:
+    """A credential or a pull for ``connection_id``: real data unless ``mia demo`` created it."""
+    if connection_id not in _ids(conn, DEMO_CONNECTIONS_KEY):
+        mark_real_data_in(conn)
+
+
+def note_repository_in(conn: Connection, repo: str) -> None:
+    """A repository binding: real data unless it is the demo's own repository."""
+    demo = {r.lower() for r in _ids(conn, DEMO_REPOSITORIES_KEY)}
+    if repo.lower() not in demo:
+        mark_real_data_in(conn)
+
+
+def real_data_seen(engine: Engine) -> bool:
+    with engine.connect() as conn:
+        return _read(conn, REAL_DATA_KEY) is not None
+
+
+def holds_non_demo_data(engine: Engine) -> bool:
+    """Real data could exist: the marker is set, or a connection outside the demo set exists."""
+    with engine.connect() as conn:
+        if _read(conn, REAL_DATA_KEY) is not None:
+            return True
+        demo = _ids(conn, DEMO_CONNECTIONS_KEY)
+        present = set(conn.execute(select(connections.c.connection_id)).scalars())
+    return bool(present - demo)
+
+
+def demo_only(engine: Engine) -> bool:
+    """The install holds only the synthetic demo: the condition of the setup principal's demo reads."""
+    with engine.connect() as conn:
+        if _read(conn, _MODE_KEY) != "demo":
+            return False
+        demo_state = _read(conn, _DEMO_KEY)
+        # a load still running is admitted too: its reads answer as on any install without a generation
+        if not isinstance(demo_state, dict) or demo_state.get("status") not in DEMO_READ_STATUSES:
+            return False
+        if _read(conn, REAL_DATA_KEY) is not None:
+            return False
+        demo = _ids(conn, DEMO_CONNECTIONS_KEY)
+        present = set(conn.execute(select(connections.c.connection_id)).scalars())
+    return present <= demo

@@ -31,6 +31,9 @@
   (``token_id="setup"``, scopes configure and secrets, all projects, ``bootstrap=True``), which reaches
   only ``BOOTSTRAP_TOOLS`` (``mia.mcp.reader.Caller.require`` and ``MiaMCPServer.call_tool``). No log line
   holds it.
+- Demo reads (P21.04, ADR-0058 M33b): the bootstrap principal also reaches ``BOOTSTRAP_DEMO_READS`` while
+  ``mia.state.demo.demo_only`` holds (checked by ``MiaMCPServer.call_tool`` on every call); once real data
+  could exist a demo read is refused with ``DEMO_REFUSAL``.
 - Helper tokens (P21.03, J-33, ADR-0058): ``issue_helper_token`` (only ``mia agent-header``, the command a
   client's ``headersHelper`` / ``http_headers_helper`` runs) makes a new ``mia_`` token on every run, stored
   hash only as ``kind=helper`` and named ``agent-header``, that dies ``HELPER_TOKEN_TTL`` after it was made.
@@ -100,6 +103,34 @@ BOOTSTRAP_TOOLS: Final = frozenset(
 """The only tools the setup token reaches, whatever their usual scope (P16.14); a name not built yet simply
 does not exist. Never ``sql_query``, ``sync_request``, a read of synced data, an action tool or an admin tool
 other than ``mcp_token_create``."""
+BOOTSTRAP_DEMO_READS: Final = frozenset(
+    {
+        "projects_list",
+        "project_resolve",
+        "project_overview",
+        "catalog_list",
+        "catalog_describe",
+        "sql_query",
+        "sql_page",
+        "sync_status",
+        "memory_index",
+        "memory_read",
+        "memory_search",
+        "repo_list",
+        "repo_tree",
+        "repo_search",
+        "repo_read",
+        "repo_log",
+    }
+)
+"""The read tools the setup principal also reaches, only while ``mia.state.demo.demo_only`` holds, checked on
+every call (P21.04, ADR-0058 M33b). Never ``sync_request``, an ``actions_*`` tool or a memory write."""
+DEMO_READ_SCOPES: Final = ("read", "memory")
+"""The scopes a demo read is checked against (``mia.mcp.reader.Caller.require``)."""
+DEMO_REFUSAL: Final = (
+    "the setup token reads only the demo data, and this MIA now holds your own data: finish setup on MIA's "
+    "page (setup_status names it) and use your agent's own access"
+)
 BOOTSTRAP_REFUSAL: Final = (
     "the setup token reaches only the setup tools; create an agent token (the panel's Agents page or "
     "mia mcp-token create) for everything else"
@@ -175,6 +206,9 @@ class MiaAccessToken(AccessToken):
     tables: list[str] | None = None  # None = every table; else the allowlist of logical relations
     user_level_tables: bool = True  # False = the user-level tables are refused (S-10)
     bootstrap: bool = False  # True = the setup token: only BOOTSTRAP_TOOLS admit it (P16.14)
+    demo_reads: bool = False
+    """Set only by ``MiaMCPServer.call_tool`` for one call of a ``BOOTSTRAP_DEMO_READS`` tool by the setup
+    principal while the install holds only demo data (P21.04); never by the verifier."""
     setup_hash: str | None = None
     """The setup token only: the SHA-256 of the very token that authenticated the request, so a link it makes
     is bound to that token and dies with it, even when a newer token replaced it meanwhile (P16.15)."""

@@ -94,7 +94,7 @@ from mia.mcp.status import (
     stream_health,
     writers_of,
 )
-from mia.mcp.tokens import BOOTSTRAP_REFUSAL, BOOTSTRAP_TOOLS, SCOPES, MiaAccessToken
+from mia.mcp.tokens import BOOTSTRAP_REFUSAL, BOOTSTRAP_TOOLS, DEMO_READ_SCOPES, SCOPES, MiaAccessToken
 from mia.mcp.untrusted import escape, field_mark, scrub_foreign_parts
 from mia.memory import settings as memory_settings
 from mia.memory.index import summary_for
@@ -260,6 +260,8 @@ class Caller:
     """The setup token (P16.14): it passes ``require`` only for a tool in ``BOOTSTRAP_TOOLS``."""
     setup_hash: str | None = None
     """The setup token only: the SHA-256 of the token that authenticated this call (P16.15)."""
+    demo_reads: bool = False
+    """The setup principal inside one admitted demo read (P21.04): ``read`` and ``memory`` checks pass."""
 
     @classmethod
     def of(cls, token: AccessToken | None) -> "Caller":
@@ -278,6 +280,7 @@ class Caller:
                 oauth_client,
                 token.bootstrap,
                 token.setup_hash if token.bootstrap else None,
+                token.bootstrap and token.demo_reads,
             )
         # Any other token type (a custom ``token_verifier`` returning a plain SDK token) carries no
         # restriction we can trust: fail closed with no project, no portfolio and no table (U-09).
@@ -294,10 +297,13 @@ class Caller:
 
         ``tool`` adds what the tool needs (``…; sync_request needs sync (or propose)``). The setup token
         (``bootstrap``) passes only for a tool in ``BOOTSTRAP_TOOLS``, whatever its usual scope, and never
-        for a check that names no tool (resources, P16.14)."""
+        for a check that names no tool (resources, P16.14). Inside a demo read that ``call_tool`` admitted
+        (``demo_reads``, P21.04) its ``read`` and ``memory`` checks pass too."""
         if self.bootstrap:
             if tool in BOOTSTRAP_TOOLS:
                 return
+            if self.demo_reads and scope in DEMO_READ_SCOPES:
+                return  # P21.04: call_tool admitted this demo read for this call only
             raise ReadError(BOOTSTRAP_REFUSAL)
         if self.has(scope):
             return
@@ -324,6 +330,7 @@ class Caller:
             user_level_tables=self.user_level_tables,
             bootstrap=self.bootstrap,
             setup_hash=self.setup_hash,
+            demo_reads=self.demo_reads,
         )
 
 

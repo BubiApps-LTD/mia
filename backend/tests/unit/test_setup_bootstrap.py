@@ -548,3 +548,164 @@ def test_a_printed_link_client_reports_admin_setup_done_through_an_earlier_link(
         later = _tools_call(client, setup_token, "setup_admin_link", {}, capabilities=printed_mode)
         assert later.get("isError") is not True, later
         assert later["structuredContent"]["outcome"] == "done", later
+
+
+# --- P21.04: the setup principal reads the demo while the install holds only demo data ---------------------
+
+
+def _demo_install(folder: Path, *, status: str, publish: bool) -> str:
+    """A demo-mode install over ``folder`` with the demo loaded (stubbed: written directly, months=1) and,
+    with ``publish``, a published warehouse generation; returns a fresh ``mia setup-token`` token."""
+    import shutil
+    from datetime import date
+
+    from mia.demo.generator import write_demo
+    from mia.mcp.tokens import SetupTokenStore
+    from mia.state import open_state
+    from mia.state.generations import PUBLISHED_DIR, GenerationStore, generation_file
+    from mia.state.projects import ProjectStore
+    from mia.state.setup import set_demo_status, set_mode
+    from mia.warehouse import catalog_dir, load_catalog, load_models, rebuild_warehouse
+    from mia.warehouse.graph import models_dir
+
+    engine = open_state(state_path(folder))
+    try:
+        store = ProjectStore(engine)
+        set_mode(engine, "demo")
+        write_demo(folder, store, end=date(2025, 11, 30), months=1)
+        set_demo_status(engine, status)
+        if publish:
+            target = folder / "mia.duckdb"
+            rebuild_warehouse(
+                folder / "lake",
+                target,
+                load_models(models_dir()),
+                load_catalog(catalog_dir()),
+                store.snapshot(),
+            )
+            published = folder / PUBLISHED_DIR / generation_file(1)
+            published.parent.mkdir(exist_ok=True)
+            shutil.copyfile(target, published)
+            GenerationStore(engine).record_and_switch(1, published.stat().st_size)
+        return SetupTokenStore(engine).issue().token
+    finally:
+        engine.dispose()
+
+
+DEMO_PROJECTS = {"prj-puzzle-pals", "prj-habit-harbor", "prj-snap-recipes"}
+DEMO_REFUSED = "the setup token reads only the demo data, and this MIA now holds your own data"
+CORE_TABLE = "core.ad_perf_campaign_country_daily"
+
+
+async def _refused(client: TestClient, access: MiaAccessToken, tool: str, args: dict[str, Any]) -> str:
+    with pytest.raises(ToolError) as refused:
+        await _call(client, access, tool, args)
+    return str(refused.value)
+
+
+async def test_setup_token_reads_the_demo_only_while_the_install_holds_only_demo_data(
+    data_dir: Path, captured: pytest.LogCaptureFixture
+) -> None:
+    from sqlalchemy import delete, select
+
+    from mia.state.connections import write_credential_record_id
+    from mia.state.demo import demo_connections
+    from mia.state.projects import ProjectStore
+    from mia.state.records import SqliteRecordStore, credential_record_id
+    from mia.state.schema import connections, settings
+    from mia.state.setup import set_mode
+    from mia.vault import MasterKey, Vault
+
+    token = _demo_install(data_dir, status="done", publish=True)
+    with TestClient(create_app(), base_url="http://127.0.0.1:8790") as client:
+        engine = client.app.state.state_engine  # type: ignore[attr-defined]
+        access = await _verified(client, token)
+        assert access is not None
+        assert access.bootstrap is True
+
+        # the connections register_projects created are the demo set
+        with engine.connect() as conn:
+            present = set(conn.execute(select(connections.c.connection_id)).scalars())
+        assert present
+        assert demo_connections(engine) == present
+
+        # the demo reads answer the setup principal (red before P21.04: refused)
+        listed = await _call(client, access, "projects_list", {})
+        assert not listed.is_error, listed.content
+        assert {p["project_id"] for p in listed.structured_content["projects"]} == DEMO_PROJECTS
+        sql = f"SELECT DISTINCT project_id FROM {CORE_TABLE}"  # noqa: S608 - a fixed name
+        rows = await _call(client, access, "sql_query", {"project": "prj-puzzle-pals", "sql": sql})
+        assert not rows.is_error, rows.content
+        assert next(iter(rows.structured_content)) == "provenance"  # U-03: provenance first
+        assert rows.structured_content["rows"] == [["prj-puzzle-pals"]]
+        note = await _call(
+            client, access, "memory_read", {"project": "prj-puzzle-pals", "slugs": ["overview"]}
+        )
+        assert not note.is_error, note.content
+        assert note.structured_content["notes"][0]["body"].startswith("# Overview")
+
+        # never a sync, a proposal or a memory write, whatever the state
+        async def never() -> None:
+            for tool, args in (
+                ("sync_request", {"project": "prj-puzzle-pals"}),
+                ("actions_propose", {"project": "prj-puzzle-pals"}),
+                ("memory_write", {"project": "prj-puzzle-pals"}),
+                ("tokens_list", {}),
+            ):
+                await _refused(client, access, tool, args)
+
+        await never()
+
+        # the setup mode decides: connect refuses the reads
+        set_mode(engine, "connect")
+        assert "setup token reaches only the setup tools" in await _refused(
+            client, access, "projects_list", {}
+        )
+        set_mode(engine, "demo")
+
+        # a write-credential record mia demo stores for a demo connection (P22.06) keeps the reads open
+        vault = Vault(MasterKey.generate(), SqliteRecordStore(engine))
+        demo_conn = sorted(present)[0]
+        vault.put(write_credential_record_id(demo_conn), "{}")
+        assert not (await _call(client, access, "sync_status", {"project": "prj-puzzle-pals"})).is_error
+
+        # a non-demo connection with a sealed key closes them, also after the key and connection are gone
+        store = ProjectStore(engine)
+        store.add_connection(
+            "conn-own-rc",
+            source="revenuecat",
+            level="project",
+            display_name="Own",
+            owner_project_id="prj-puzzle-pals",
+        )
+        vault.put(credential_record_id("conn-own-rc"), '{"api_key": "fake"}')
+        for tool, args in (("projects_list", {}), ("sql_query", {"project": "prj-puzzle-pals", "sql": sql})):
+            assert DEMO_REFUSED in await _refused(client, access, tool, args)
+        SqliteRecordStore(engine).delete(credential_record_id("conn-own-rc"))
+        with engine.begin() as conn:
+            conn.execute(delete(connections).where(connections.c.connection_id == "conn-own-rc"))
+        assert DEMO_REFUSED in await _refused(client, access, "memory_read", {"project": "prj-puzzle-pals"})
+        await never()
+
+        # a bound non-demo GitHub repository closes them too (the marker reset stands for a fresh install)
+        with engine.begin() as conn:
+            conn.execute(delete(settings).where(settings.c.key == "setup.real_data_seen"))
+        assert not (await _call(client, access, "projects_list", {})).is_error
+        store.add_connection("conn-own-gh", source="github", level="account", display_name="GitHub")
+        store.bind_repo("prj-puzzle-pals", "conn-own-gh", "acme/app", default_branch="main", role="app")
+        store.unbind_repo("prj-puzzle-pals", "acme/app")
+        with engine.begin() as conn:
+            conn.execute(delete(connections).where(connections.c.connection_id == "conn-own-gh"))
+        assert DEMO_REFUSED in await _refused(client, access, "projects_list", {})
+
+
+async def test_setup_token_reads_answer_as_without_a_generation_while_the_demo_runs(
+    data_dir: Path, captured: pytest.LogCaptureFixture
+) -> None:
+    token = _demo_install(data_dir, status="running", publish=False)
+    with TestClient(create_app(), base_url="http://127.0.0.1:8790") as client:
+        access = await _verified(client, token)
+        assert access is not None
+        sql = f"SELECT 1 FROM {CORE_TABLE}"  # noqa: S608 - a fixed name
+        answer = await _refused(client, access, "sql_query", {"project": "prj-puzzle-pals", "sql": sql})
+        assert "no warehouse generation has been published yet" in answer
