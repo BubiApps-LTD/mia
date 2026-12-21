@@ -5,7 +5,7 @@
 # playwright.config.ts; verify:smoke drives the container instead (MIA_E2E_BASE_URL). The capture harness
 # (P13.15) starts its own instance on another port with its own panel build.
 # Usage: scripts/e2e-server.sh <port> [panel build folder, default node_modules/.e2e/dist] [offline]
-# "offline" (the capture harness's offline check, P20 review r1) starts the app without the scheduler: no
+# "offline" (every capture harness instance, P20 review r1 and r2) starts the app without the scheduler: no
 # built-in ECB connection, no pull of a saved connection and no update check, so the backend makes no
 # outbound call either (U-05).
 set -euo pipefail

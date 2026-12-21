@@ -73,6 +73,17 @@ describe("screen capture harness", () => {
     expect(script).toMatch(/if \[ "\$mode" = offline \]; then[\s\S]*create_app\(scheduler=False\)/);
   });
 
+  it("starts every capture backend without the scheduler, whichever spec runs (P20 review r2)", () => {
+    // Playwright starts all of the project's web servers even when only capture-offline.spec.ts is
+    // selected; a server with the scheduler adds and pulls the built-in ECB connection and pulls the
+    // connections the walk saves, server-side requests the browser tripwire never sees (U-05)
+    const config = readFileSync(join(PANEL, "playwright.config.ts"), "utf8");
+    const capture = config.slice(config.indexOf("const CAPTURE_RUN"));
+    const servers = [...capture.matchAll(/bash scripts\/e2e-server\.sh (\d+)[^"]*"/g)];
+    expect(servers.map((m) => m[1])).toEqual(["4175", "4176", "4177"]);
+    for (const m of servers) expect(m[0], `port ${m[1] ?? ""}`).toMatch(/ offline"$/);
+  });
+
   it("waits for loaded content and walks Google Ads, the readiness states and the demo path (P13.24)", () => {
     const spec = readFileSync(join(PANEL, "e2e", "capture.spec.ts"), "utf8");
     // V-42: a capture waits for a quiet API and no loading region, not only for no aria-busy; the

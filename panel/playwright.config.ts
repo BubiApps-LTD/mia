@@ -23,7 +23,9 @@ import { defineConfig, devices, type PlaywrightTestConfig } from "@playwright/te
 //   second fresh instance on port 4176 (its own build folder too) for the demo path. P20.01: it also runs
 //   e2e/capture-offline.spec.ts (the RevenueCat connect step makes no real API call) on a third fresh
 //   instance on port 4177, served from the 4175 build once that one is up (the servers start in order),
-//   so the walk's own instance keeps its unfinished setup.
+//   so the walk's own instance keeps its unfinished setup. P20 review r2: Playwright starts all three
+//   servers whatever spec is selected, so every one runs "offline" (no scheduler): no built-in ECB pull, no
+//   pull of a connection the walk saves, no update check; the backend makes no outbound call (U-05).
 const external = process.env["MIA_E2E_BASE_URL"];
 const capture = process.env["MIA_CAPTURE"] === "1";
 const SHELL_URL = "http://127.0.0.1:4173";
@@ -121,17 +123,18 @@ const CAPTURE_RUN: Run = {
   ],
   webServer: [
     {
-      // a fresh data folder and key on every run, and a build folder of its own
+      // a fresh data folder and key on every run, and a build folder of its own; "offline": no scheduler
       command:
-        "vite build --outDir node_modules/.e2e/capture-dist && bash scripts/e2e-server.sh 4175 node_modules/.e2e/capture-dist",
+        "vite build --outDir node_modules/.e2e/capture-dist && bash scripts/e2e-server.sh 4175 node_modules/.e2e/capture-dist offline",
       url: `${CAPTURE_URL}/healthz`,
       reuseExistingServer: false,
       timeout: 180_000,
     },
     {
-      // the demo path (P13.24) on a second fresh instance, so the setup can choose demo data
+      // the demo path (P13.24) on a second fresh instance, so the setup can choose demo data; the demo
+      // load runs on the loader's own thread, not the scheduler, so "offline" keeps it
       command:
-        "vite build --outDir node_modules/.e2e/capture-demo-dist && bash scripts/e2e-server.sh 4176 node_modules/.e2e/capture-demo-dist",
+        "vite build --outDir node_modules/.e2e/capture-demo-dist && bash scripts/e2e-server.sh 4176 node_modules/.e2e/capture-demo-dist offline",
       url: `${CAPTURE_DEMO_URL}/healthz`,
       reuseExistingServer: false,
       timeout: 180_000,
