@@ -42,6 +42,9 @@
   client runs its helper again), and ``sweep_expired_tokens`` removes it ``EXPIRED_KEEP`` later.
 - ``client_snippets`` builds the ready-to-paste configuration for Claude Code, Cursor, Codex CLI and Gemini
   CLI; it is shown together with the token, once.
+- ``first_start_banner`` (P21.02) is the banner the writer logs on each start while setup is open: the
+  token-less helper lines of ``helper_client_snippets``, the ``mia setup-token`` pointer, the first sentence
+  for the agent (``MIA_TRY=demo`` picks the demo one, ``try_demo``) and the SSH-tunnel line; never a token.
 - ``local_origin`` (P20.03) is the host-side address of the panel and ``/mcp`` from ``MIA_LOCAL_URL``
   (default ``http://127.0.0.1:8790``): plain ``http`` on a loopback host with an explicit port and nothing
   else (S-09). The container itself always listens on 8790; the variable names the published host port, so
@@ -730,3 +733,60 @@ def helper_client_snippets(url: str, command: str = HELPER_COMMAND) -> Mapping[s
             f"http_headers_helper = {json.dumps(command)}"
         ),
     }
+
+
+BANNER_LOGGER: Final = "mia.banner"
+"""The logger of the first-start banner (P21.02): ``docker logs mia`` shows it."""
+TRY_ENV: Final = "MIA_TRY"
+TRY_ERROR: Final = "MIA_TRY must be demo or unset"
+
+
+class TryModeError(ValueError):
+    """``MIA_TRY`` is neither ``demo`` nor unset; startup stops (P21.02)."""
+
+
+def try_demo(environ: Mapping[str, str] | None = None) -> bool:
+    """Whether this container is the throwaway demo (``MIA_TRY=demo``, P21.02, P21.07).
+
+    Unset or empty means a persistent install. Any other value raises ``TryModeError`` (``create_app`` checks
+    it at startup). It changes only the first-start banner.
+    """
+    value = (os.environ if environ is None else environ).get(TRY_ENV, "")
+    if value not in ("", "demo"):
+        raise TryModeError(TRY_ERROR)
+    return value == "demo"
+
+
+def first_start_banner(origin: str, *, demo: bool = False) -> str:
+    """The first-start banner (P21.02, AS-2, M33 option 2): where the panel is, one line per client, the
+    first sentence for the agent and the remote path. It never holds a token: Claude Code and Codex run the
+    ``agent-header`` helper (P21.03), the other clients get theirs from ``mia setup-token``. English, ASCII,
+    at most 20 lines of at most 160 characters. ``origin`` is ``local_origin()``.
+    """
+    snippets = helper_client_snippets(f"{origin}/mcp")
+    port = origin.rsplit(":", 1)[1]
+    codex = [f"  {line}" for line in snippets["codex"].splitlines() if not line.startswith("# ")]
+    lines = [
+        f"MIA is running. Panel: {origin}",
+        "Connect your agent (no token to copy):",
+        "Claude Code, run:",
+        f"  {snippets['claude_code']}",
+        "Codex, add to ~/.codex/config.toml:",
+        *codex,
+        "Others (Cursor, Gemini CLI, VS Code): `docker exec mia mia setup-token` prints a 60-minute token "
+        "and your line.",
+    ]
+    if demo:
+        lines.append('Then tell your agent: "Set up MIA with the demo data."')
+    else:
+        lines += [
+            'Then tell your agent: "Set up MIA with my apps."',
+            "To try the demo first, use the throwaway container in docs/operations/deployment.md; it never "
+            "touches this install.",
+        ]
+    lines += [
+        f"On a remote server? On your computer run: ssh -L {port}:127.0.0.1:{port} <server>",
+        "  then see docs/operations/remote-access.md.",
+        "Named the container differently? Use that name in the lines above.",
+    ]
+    return "\n".join(lines)
