@@ -2,7 +2,8 @@
 
 """Figures in project memory carry a date and a source (P18.07, ADR-0053, owner decision M41 option 1).
 
-A body line is a figure when it holds a currency amount (``$1,200``, ``0.80 USD``) or a number within
+A body line is a figure when it holds a currency amount (``$1,200``, ``0.80 USD``, ``500 AED``: any
+ISO 4217 code or Unicode currency sign, P18.22) or a number within
 ``_NEAR`` words of a metric word (``METRIC_WORDS``, kept here on its own: the ``metrics:guard`` script lists
 forbidden SQL names and does not ship in the image). A figure line must hold ``as of YYYY-MM-DD`` (a real
 calendar date, P18.20) and a source (``sql:<query_id>`` with a non-empty id, ``owner said``, ``<source> UI``,
@@ -17,6 +18,7 @@ The check runs after content screening, so a quoted line never holds a credentia
 """
 
 import re
+import unicodedata
 from collections.abc import Sequence
 from datetime import date
 from typing import Final
@@ -58,13 +60,21 @@ METRIC_WORDS: Final = frozenset(
 )
 """Words that make a nearby number a figure (singular and plural forms both count)."""
 
-CURRENCY_CODES: Final = frozenset(
-    {
-        *("USD", "EUR", "GBP", "JPY", "TRY", "CNY", "KRW", "INR", "BRL", "CAD", "AUD", "CHF"),
-        *("SEK", "NOK", "DKK", "PLN", "MXN", "RUB", "IDR", "SGD", "HKD", "NZD", "ZAR"),
-    }
+_ISO_4217: Final = (
+    "AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD BIF BMD BND BOB BRL BSD BTN BWP BYN BZD CAD "
+    "CDF CHF CLP CNY COP CRC CUP CVE CZK DJF DKK DOP DZD EGP ERN ETB EUR FJD FKP GBP GEL GHS GIP GMD GNF GTQ "
+    "GYD HKD HNL HTG HUF IDR ILS INR IQD IRR ISK JMD JOD JPY KES KGS KHR KMF KPW KRW KWD KYD KZT LAK LBP LKR "
+    "LRD LSL LYD MAD MDL MGA MKD MMK MNT MOP MRU MUR MVR MWK MXN MYR MZN NAD NGN NIO NOK NPR NZD OMR PAB PEN "
+    "PGK PHP PKR PLN PYG QAR RON RSD RUB RWF SAR SBD SCR SDG SEK SGD SHP SLE SLL SOS SRD SSP STN SVC SYP SZL "
+    "THB TJS TMT TND TOP TRY TTD TWD TZS UAH UGX USD UYU UZS VED VES VND VUV WST XAF XCD XCG XOF XPF YER ZAR "
+    "ZMW ZWG"
 )
-_CURRENCY_SIGNS: Final = "$€£¥₺₩₹"
+CURRENCY_CODES: Final = frozenset(_ISO_4217.split())
+"""Every ISO 4217 currency in use (P18.22); fund, metal and test codes (``XAU``, ``XXX``) are none."""
+_CURRENCY_SIGNS: Final = "".join(
+    sign for sign in map(chr, range(0x20000)) if unicodedata.category(sign) == "Sc"
+)
+"""Every Unicode currency symbol (``$``, ``€``, ``₦``, ``₫``, ``฿``…), not a hand-kept few (P18.22)."""
 _NEAR: Final = 3
 """A number at most this many words from a metric word is a figure ("ROAS was 1.4": two words apart)."""
 _MAX_LISTED: Final = 5
@@ -76,7 +86,7 @@ _BACKTICK: Final = "`"
 """Inline code delimiters are dropped, never the span: a figure in code is still a figure (P18.21)."""
 _LIST_NUMBER: Final = re.compile(r"^[ \t]*(?:>[ \t]*)*(?:[-*+][ \t]+)?\d{1,9}[.)](?=\s|$)")
 """An ordered Markdown list number ("1. ", "2) ", also quoted or nested) holds no value (P18.19)."""
-_NUMBER: Final = rf"[{_CURRENCY_SIGNS}]?(?:\d[\d.,]*\d|\d)%?[kmb]?"
+_NUMBER: Final = rf"[{re.escape(_CURRENCY_SIGNS)}]?(?:\d[\d.,]*\d|\d)%?[kmb]?"
 _IS_NUMBER: Final = re.compile(_NUMBER, re.IGNORECASE)
 _TOKEN: Final = re.compile(
     # A number, or a word; a word joined by "-" or "_" ("meta-us-installs-2025-10", "q_81f2") is one ID.

@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy import Engine
 
-from mia.memory.figures import METRIC_WORDS, MemoryFigureError, check_figures, find_figures
+from mia.memory.figures import CURRENCY_CODES, METRIC_WORDS, MemoryFigureError, check_figures, find_figures
 from mia.memory.service import MemoryService
 from mia.memory.store import NoteContent, WriteMeta
 from mia.state import open_state
@@ -172,6 +172,46 @@ def test_a_figure_in_inline_code_is_refused(line: str) -> None:
 def test_ids_and_dated_figures_in_inline_code_pass(line: str) -> None:
     assert find_figures(line) == []
     check_figures(_topic(line))
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Paid 500 AED for the campaign.",
+        "Paid 2,000 SAR for the launch week.",
+        "Budget of 1.5k VND per day",
+        "We paid NGN 40,000 for the creator post.",
+        "Paid ₦40k to the agency in November",
+        "Paid ₱900 per creator",
+        "Paid ₫50,000 for the test",
+        "Paid ฿300 a day",
+    ],
+)
+def test_any_iso_4217_code_or_currency_sign_makes_a_figure(line: str) -> None:
+    """P18.22 (P18 review): a currency outside the most common few is still a currency amount."""
+    assert find_figures(f"Context line.\n{line}") == [(2, line)]
+    with pytest.raises(MemoryFigureError):
+        check_figures(_topic(f"Context line.\n{line}"))
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Paid 500 AED for the campaign (as of 2026-12-01, owner said).",
+        "We paid NGN 40,000 (as of 2026-12-01, Meta UI)",
+        "Paused 3 ADS groups and 2 API keys",
+        "Region 3 in the MENA rollout",
+    ],
+)
+def test_sourced_amounts_and_non_currency_codes_pass(line: str) -> None:
+    assert find_figures(line) == []
+
+
+def test_the_currency_list_is_iso_4217() -> None:
+    for code in ("AED", "SAR", "VND", "NGN", "EGP", "PHP", "THB", "UAH", "KZT", "USD", "EUR"):
+        assert code in CURRENCY_CODES
+    for word in ("API", "SDK", "MCP", "ADS", "XXX", "XTS"):
+        assert word not in CURRENCY_CODES
 
 
 def test_the_word_list_is_the_adr_list() -> None:
