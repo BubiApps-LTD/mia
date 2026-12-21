@@ -495,6 +495,39 @@ describe("data page: tables tab (P20.05)", () => {
     expect(tree).not.toHaveTextContent(/never/i);
   });
 
+  // Regression (P20.10): a connected RevenueCat whose first sync has not built its tables yet read
+  // "No source connected" because the entry is not in the published generation.
+  it("says 'First sync pending' for a connected source with no build yet", async () => {
+    const server = new FakeData();
+    server.connections = [connection("conn-rc", "revenuecat", "RevenueCat")];
+    server.tables = [
+      ...server.tables,
+      catalogTable("core.revenue_events", {
+        sources: ["revenuecat/events"],
+        last_pull: null,
+        in_generation: false,
+      }),
+      catalogTable("core.subscriptions", {
+        sources: ["revenuecat/subscriptions"],
+        last_pull: null,
+        in_generation: true,
+      }),
+      catalogTable("core.store_reviews", {
+        sources: ["app_store/reviews"],
+        last_pull: null,
+        in_generation: false,
+      }),
+    ];
+    renderPanel(server);
+    const tree = await screen.findByRole("region", { name: "Tables" });
+    for (const name of ["core.revenue_events", "core.subscriptions"]) {
+      const pending = entry(tree, name);
+      expect(pending).toHaveTextContent("First sync pending");
+      expect(pending).not.toHaveTextContent("No source connected");
+    }
+    expect(entry(tree, "core.store_reviews")).toHaveTextContent("No source connected");
+  });
+
   it("browses a project-scoped preview whose cells are plain text", async () => {
     const server = new FakeData();
     renderPanel(server);

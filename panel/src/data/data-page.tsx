@@ -233,14 +233,16 @@ function restatedShort(window: string | null): string {
   return days === undefined ? "see notes" : `last ${days} days`;
 }
 
-/** The sync line of one tree entry: last sync and restated window, or "No source connected" (X-16). */
+/**
+ * The sync line of one tree entry: last sync and restated window; "First sync pending" when a saved
+ * connection feeds it but no pull has landed, built or not (P20.10); else "No source connected" (X-16).
+ */
 function SyncFields({ table, connected }: { table: CatalogTable; connected: ReadonlySet<string> }) {
   if (table.last_pull === null) {
-    const providers = providersOf(table);
-    const linked = providers.some((p) => connected.has(p));
+    const linked = providersOf(table).some((p) => connected.has(p));
     return (
       <p className="text-xs text-muted-foreground">
-        {linked && table.in_generation ? "Not synced yet" : "No source connected"}
+        {linked ? "First sync pending" : "No source connected"}
       </p>
     );
   }
