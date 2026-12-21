@@ -6,6 +6,7 @@ With **Review every agent write** on, every agent write becomes a proposal. Appr
 project as the write would have, had it not been held:
 
 - a held runlog append that rotated the oldest entry out moves that entry to its month page;
+- a held import of an archived file lands archived, outside the active-note quota;
 - a held near-duplicate that named the similar note in ``distinct_from`` with a reason is approved.
 """
 
@@ -14,7 +15,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from mia.memory import budget
-from mia.memory.service import MemoryService
+from mia.memory.service import ImportNote, MemoryService
 from mia.memory.store import NoteContent, WriteMeta
 
 NOW = datetime(2026, 12, 12, 9, 0, tzinfo=UTC)
@@ -68,6 +69,31 @@ def test_approving_a_held_runlog_append_rotates_the_oldest_entry_to_its_month(tm
     month = service.store.get("proj-a", "runlog-2026-11")
     assert month.status == "archived"
     assert "- 2026-11-30 owner: entry 0 in November" in month.body.split("\n")
+
+
+def test_approving_a_held_archived_import_lands_it_archived(tmp_path: Path) -> None:
+    service = _service(tmp_path, review=True)
+    legacy = NoteContent(
+        kind="topic", title="Legacy pricing", summary="The 2024 price grid we replaced", body="Old prices."
+    )
+    done = service.import_notes(
+        "proj-a",
+        [ImportNote("archive/legacy.md", "legacy", legacy, status="archived")],
+        [],
+        IMPORT,
+        now=NOW,
+        dry_run=False,
+        agent=True,
+    )
+    proposal = done[0].proposal
+    assert proposal is not None
+    assert proposal.status == "archived"
+
+    _, note = service.approve("proj-a", proposal.proposal_id, OWNER, now=NOW)
+    assert note is not None
+    assert note.status == "archived"
+    assert [n.slug for n in service.store.list("proj-a")] == []  # not in active memory
+    assert [n.slug for n in service.store.list("proj-a", include_archived=True)] == ["legacy"]
 
 
 def test_approving_a_held_near_duplicate_keeps_its_distinct_from(tmp_path: Path) -> None:

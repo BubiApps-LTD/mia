@@ -371,15 +371,20 @@ class MemoryService:
         distinct_from: Collection[str],
         *,
         rated: bool = True,
+        status: str = "active",
     ) -> _Op:
+        """``status`` ``archived`` is an approved held import of an archived file (P19 review r1): it lands
+        archived, links checked as an archived note's are."""
         content = _dated(content, meta, None, now, verified=False)
         notes = self.store.list(project_id, include_archived=True)
         _check_sources(meta, notes)
-        checked = check_note(notes, slug, content, creating=True)
+        checked = check_note(notes if status == "active" else _as_active(notes), slug, content, creating=True)
         guard = self._guard(
             project_id, slug, "create", meta, now, distinct_from=tuple(distinct_from), rated=rated
         )
-        return lambda conn: self.store.create_in(conn, project_id, slug, checked, meta, now=now, guard=guard)
+        return lambda conn: self.store.create_in(
+            conn, project_id, slug, checked, meta, now=now, status=status, guard=guard
+        )
 
     def _update_op(
         self,
@@ -602,13 +607,22 @@ class MemoryService:
                 )
             content = replace(content, kind=proposal.kind)
             op = (
-                self._create_op(project_id, slug, content, meta, now, proposal.distinct_from)
+                self._create_op(
+                    project_id, slug, content, meta, now, proposal.distinct_from, status=proposal.status
+                )
                 if action == "create"
                 else self._update_op(project_id, slug, content, base or 0, meta, now, False)
             )
         elif action == "create":
             op = self._create_op(
-                project_id, slug, proposal.content, agent, now, proposal.distinct_from, rated=False
+                project_id,
+                slug,
+                proposal.content,
+                agent,
+                now,
+                proposal.distinct_from,
+                rated=False,
+                status=proposal.status,
             )
         elif action == "update":
             op = self._update_op(
@@ -1395,11 +1409,13 @@ class MemoryService:
             notes = MemoryStore.notes_in(conn, project_id)
             content = _content(values)
             if action != "archive":
-                check_note(notes, slug, content, creating=action == "create")
+                # an archived note may link archived notes (P19.13); only a created one is archived here
+                view = notes if values["status"] == "active" or action != "create" else _as_active(notes)
+                check_note(view, slug, content, creating=action == "create")
             budget.check_write(notes, slug, content, status=values["status"], action=action)
             if meta.author_kind == "agent" and rated:
                 budget.check_rate(_agent_writes(conn, project_id, meta.actor, now))
-            if action == "create":
+            if action == "create" and values["status"] == "active":
                 check_duplicate(notes, slug, content, distinct_from=distinct_from, reason=meta.reason)
             if action != "archive":
                 screen(content, matchers=matchers, allowed_addresses=allowed)
