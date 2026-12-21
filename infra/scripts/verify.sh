@@ -175,6 +175,8 @@ case "$mode" in
         && run "scn_propose_approve_execute" bash -c "cd backend && uv run pytest -q tests/scenarios/test_scn_propose_approve_execute.py"
       changed_has "^backend/(mia/(oauth/|mcp/|app)|tests/scenarios/test_scn_oauth_remote_client)" \
         && run "scn_oauth_remote_client" bash -c "cd backend && uv run pytest -q tests/scenarios/test_scn_oauth_remote_client.py"
+      changed_has "^backend/(mia/(memory/|mcp/memory_(write_)?tools|panel_api/memory)|tests/scenarios/test_scn_project_memory)" \
+        && run "scn_project_memory" bash -c "cd backend && uv run pytest -q tests/scenarios/test_scn_project_memory.py"
       changed_has "^(warehouse/|backend/(mia/(mcp|demo|warehouse)/|tests/eval/|tests/scenarios/test_eval_agent_pack))" \
         && run "eval_agent_pack" bash -c "cd backend && uv run pytest -q tests/scenarios/test_eval_agent_pack.py"
       changed_has "^backend/(mia/mcp/|$R|tests/gates/test_mcp_budget)" && run "mcp:budget" $G mcp:budget
