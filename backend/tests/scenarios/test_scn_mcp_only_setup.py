@@ -230,7 +230,10 @@ def test_scn_mcp_only_setup(site: dict[str, Any], caplog: pytest.LogCaptureFixtu
         analyst.call("sql_query", {"project": project, "sql": "select count(*) as n from core.subscriptions"})
     )
     assert next(iter(answer)) == "provenance", list(answer)
-    assert answer["rows"], answer
+    # P17 review r1: a count row of zero would pass a non-empty check; the fake provider's subscriptions
+    # must reach the project's core relation
+    [[subscriptions]] = answer["rows"]
+    assert subscriptions > 0, answer
 
     # the invariants: MCP only, and no secret anywhere the agent or a log can see
     recorder: Recorder = site["recorder"]
