@@ -396,6 +396,57 @@ def test_auth_setup_accepts_the_setup_token_code(
         assert made.json()["authenticated"] is True
 
 
+ACCESS_FORMAT = '%s - "%s %s HTTP/%s" %d'  # uvicorn's access log line
+
+
+def _access_line(caplog: pytest.LogCaptureFixture, path: str) -> str:
+    """The line uvicorn's access logger writes for ``GET path``, after MIA's log redaction (S-01)."""
+    caplog.clear()
+    logging.getLogger("uvicorn.access").info(ACCESS_FORMAT, "127.0.0.1:50000", "GET", path, "1.1", 200)
+    return caplog.text
+
+
+def test_the_admin_setup_link_never_reaches_the_access_log(
+    data_dir: Path, capsys: pytest.CaptureFixture[str], captured: pytest.LogCaptureFixture
+) -> None:
+    """P16 review r1: the link alone claims the first admin account, so no access log line may hold it."""
+    from mia.mcp.server import apply_public_url
+    from mia.state.settings import set_public_url
+    from mia.vault import REDACTOR
+
+    assert cli.main(["init"]) == 0
+    capsys.readouterr()
+    setup_token = _issue(capsys)
+    with TestClient(create_app(), base_url=ORIGIN) as client:
+        engine = client.app.state.state_engine  # type: ignore[attr-defined]
+        set_public_url(engine, ORIGIN)
+        apply_public_url(client.app.state.mcp_server, ORIGIN)  # type: ignore[attr-defined]
+        asked = _tools_call(client, setup_token, "setup_admin_link", {})
+        [request] = asked["inputRequests"].values()
+        link = request["params"]["url"].rsplit("/", 1)[1]
+
+        # the process that made the link never logs it
+        assert client.get(f"/admin-setup/{link}").status_code == 200
+        assert link not in _access_line(captured, f"/admin-setup/{link}")
+        assert link not in _access_line(captured, f"/api/admin-setup/{link}")
+
+        # after a restart the process no longer knows the link: opening the page teaches it before the
+        # access log line is written
+        for path in (f"/admin-setup/{link}", f"/api/admin-setup/{link}"):
+            REDACTOR.clear()
+            assert client.get(path).status_code == 200
+            line = _access_line(captured, path)
+            assert "GET" in line
+            assert link not in line, path
+
+        # an unknown link teaches the redactor nothing (a public caller cannot grow it)
+        REDACTOR.clear()
+        unknown = "u" * 43
+        assert client.get(f"/api/admin-setup/{unknown}").status_code == 404
+        assert client.get(f"/admin-setup/{unknown}").status_code == 200
+        assert not REDACTOR
+
+
 def test_a_replaced_setup_token_gets_no_admin_setup_link(
     data_dir: Path,
     capsys: pytest.CaptureFixture[str],

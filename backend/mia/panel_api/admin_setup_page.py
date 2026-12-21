@@ -27,8 +27,10 @@ re-authentication, a later one does). The link alone never opens anything after 
 agent's retry learns only the outcome (``mia.mcp.setup_tools``): ``done`` once the password is set and the
 key backup confirmed.
 
-Every answer carries ``Cache-Control: no-store`` and ``Referrer-Policy: no-referrer``. An unknown, used,
-expired or orphaned link is one 404, so the page never says which.
+The link ID is registered with the log redactor when ``setup_admin_link`` makes it and again whenever a
+route here sees it live, before the access log line holding the path is written, so no log line holds it
+(S-01). Every answer carries ``Cache-Control: no-store`` and ``Referrer-Policy: no-referrer``. An unknown,
+used, expired or orphaned link is one 404, so the page never says which.
 """
 
 from typing import Annotated, Final
@@ -51,6 +53,7 @@ from mia.panel_api.connect_page import CONNECT_HEADERS, connect_shell
 from mia.panel_api.connections import panel_now, state_engine
 from mia.panel_api.security import PASSWORD_MAX, AuthError
 from mia.state.human_links import HumanLinkStore
+from mia.vault import REDACTOR
 
 __all__ = ["ADMIN_SETUP_HEADERS", "router", "shell_router"]
 
@@ -84,7 +87,19 @@ shell_router = APIRouter(tags=["admin-setup"])
 @shell_router.get("/admin-setup/{link_id}", operation_id="adminSetupPageShell", response_model=None)
 async def admin_setup_shell(link_id: LinkId, request: Request) -> StarletteResponse:
     """The page shell: the panel SPA, which asks the API whether the link still opens."""
+    await anyio.to_thread.run_sync(_unlogged, request, link_id)
     return await connect_shell(link_id, request)
+
+
+def _unlogged(request: Request, link_id: str) -> None:
+    """Teach the log redactor a live link before the access log line holding its path is written (S-01).
+
+    The link alone claims the first admin account until the password exists, so no log line may hold it.
+    ``setup_admin_link`` registers it when it makes it; this covers a restart in between. An unknown, used or
+    expired link is not registered, so a public caller cannot grow the redactor."""
+    live = HumanLinkStore(state_engine(request)).live(link_id, purpose=PURPOSE, now=panel_now(request))
+    if live is not None:
+        REDACTOR.register(link_id)
 
 
 router = APIRouter(prefix="/admin-setup", tags=["admin-setup"])
@@ -92,6 +107,7 @@ router = APIRouter(prefix="/admin-setup", tags=["admin-setup"])
 
 def _open(request: Request, link_id: str) -> str:
     """The link's expiry while it opens the page; a 404 otherwise."""
+    _unlogged(request, link_id)
     engine = state_engine(request)
     now = panel_now(request)
     auth = _auth(request)

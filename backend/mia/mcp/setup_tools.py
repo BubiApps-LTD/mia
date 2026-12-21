@@ -72,7 +72,7 @@ from mia.mcp.tokens import SETUP_TOKEN_ID, SetupTokenStore
 from mia.mcp.untrusted import escape
 from mia.state.human_links import HumanLinkStore, LinkState
 from mia.state.setup import master_key_backup
-from mia.vault import MasterKey
+from mia.vault import REDACTOR, MasterKey
 
 __all__ = ["SETUP_TOOLS", "SetupToolService", "register_setup_tools"]
 
@@ -377,6 +377,7 @@ class SetupToolService:
             return self._admin_result(engine, key, earlier, at)
         if not admin_auth(engine).password_set:
             link = links.create(ADMIN_SETUP_PURPOSE, principal=SETUP_TOKEN_ID, payload_digest=bound, now=at)
+            REDACTOR.register(link.link_id)  # the link alone claims the admin account: never logged (S-01)
             base = page_origin(engine).rstrip("/")
             asked_human = need_url(
                 context,
