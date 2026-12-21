@@ -21,8 +21,9 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from mia.app import create_app
 from mia.demo.generator import DemoResult, write_demo
-from mia.manage.setup import DemoLoader
+from mia.manage.setup import DemoLoader, admin_auth
 from mia.mcp.reader import Caller
+from mia.mcp.tokens import TokenStore
 from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
 from mia.state import DATA_DIR_ENV
 from mia.state.projects import ProjectStore
@@ -181,6 +182,7 @@ def _csrf(client: TestClient) -> dict[str, str]:
 async def test_first_project_in_demo_mode_is_refused_and_the_demo_load_shows_in_status(
     fresh: TestClient, data_dir: Path
 ) -> None:
+    fresh.app.state.panel_auth.set_initial_password(PASSWORD)  # type: ignore[attr-defined]  # P20.07
     loads: list[Path] = []
     fresh.app.state.demo_loader = DemoLoader(data_dir, load=lambda folder, engine: loads.append(folder))  # type: ignore[attr-defined]
     started = await _data(fresh, CONFIGURE, "setup_step", {"step": "mode", "mode": "demo"})
@@ -198,6 +200,65 @@ async def test_first_project_in_demo_mode_is_refused_and_the_demo_load_shows_in_
     assert steps["demo_load"]["done"] is True
     done = await _data(fresh, CONFIGURE, "setup_step", {"step": "complete"})
     assert done["state"]["completed"] is True
+
+
+# --- P20.07: complete needs the admin password ----------------------------------------------------------
+
+COMPLETE_REFUSED = "set the admin password first: the human opens MIA's setup page (setup_status names it)"
+
+
+async def test_complete_is_refused_until_the_admin_password_exists(fresh: TestClient, data_dir: Path) -> None:
+    """An agent cannot end setup before a human can sign in; it keeps its access while it waits (AS-3b)."""
+    engine = fresh.app.state.state_engine  # type: ignore[attr-defined]
+    issued = TokenStore(engine).create("setup agent", scopes=["read", "configure"])
+    verified = TokenStore(engine).verify(issued.token)
+    assert verified is not None
+    agent = Caller.of(verified)
+    assert admin_auth(engine).password_set is False
+
+    await _data(fresh, agent, "setup_step", {"step": "mode", "mode": "connect"})
+    await _data(fresh, agent, "setup_step", {"step": "first_project", "name": "Café Ödeme"})
+    with pytest.raises(ToolError) as refused:
+        await _call(fresh, agent, "setup_step", {"step": "complete"})
+    assert COMPLETE_REFUSED in str(refused.value)
+    assert setup_progress(engine).completed_at is None
+
+    # the refusal locks nothing: the same token still reads where setup stands, password step first
+    status = await _data(fresh, agent, "setup_status")
+    assert status["state"]["completed"] is False
+    assert status["auth"]["password_set"] is False
+    first = status["steps"][0]
+    assert (first["step"], first["done"], first["needs_human"], first["panel_page"]) == (
+        "admin_password",
+        False,
+        True,
+        "/setup",
+    )
+    assert status["panel_url"] == "http://127.0.0.1:8790"
+
+    fresh.app.state.panel_auth.set_initial_password(PASSWORD)  # type: ignore[attr-defined]
+    done = await _data(fresh, agent, "setup_step", {"step": "complete"})
+    assert done["state"]["completed"] is True
+    again = await _data(fresh, agent, "setup_step", {"step": "complete"})
+    assert again["state"] == done["state"]
+
+
+async def test_with_a_password_a_running_demo_still_blocks_complete(
+    fresh: TestClient, data_dir: Path
+) -> None:
+    """The password check comes before the mode checks; once it passes, the demo refusal comes back."""
+    engine = fresh.app.state.state_engine  # type: ignore[attr-defined]
+    _stub_loader(fresh, data_dir, _Clock(DAY))
+    await _data(fresh, CONFIGURE, "setup_step", {"step": "mode", "mode": "demo"})
+    fresh.app.state.demo_loader.join(10)  # type: ignore[attr-defined]
+    set_demo_status(engine, "running")
+    fresh.app.state.demo_loader.running = lambda: True  # type: ignore[attr-defined]
+    with pytest.raises(ToolError, match="set the admin password first"):
+        await _call(fresh, CONFIGURE, "setup_step", {"step": "complete"})
+    fresh.app.state.panel_auth.set_initial_password(PASSWORD)  # type: ignore[attr-defined]
+    with pytest.raises(ToolError, match="the demo data is not loaded yet"):
+        await _call(fresh, CONFIGURE, "setup_step", {"step": "complete"})
+    assert setup_progress(engine).completed_at is None
 
 
 # --- P20.06: the demo window --------------------------------------------------------------------------------

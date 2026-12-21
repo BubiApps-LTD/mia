@@ -24413,7 +24413,7 @@ None.
 
 ## setup_step
 
-**Setup step.** Do one setup wizard step that carries no secret, like the panel's wizard: mode (demo data or your own apps; demo loads in the background, poll setup_status, which shows the dates the demo covers; end pins the demo's last day, default yesterday UTC), first_project (name and aliases, connect mode only) or complete (needs the demo data loaded or the first project). Refused with the panel's reason when a precondition is not met. Needs the configure scope and a token for all projects. The password, TOTP and the key backup stay on MIA's own pages.
+**Setup step.** Do one setup wizard step that carries no secret, like the panel's wizard: mode (demo data or your own apps; demo loads in the background, poll setup_status, which shows the dates the demo covers; end pins the demo's last day, default yesterday UTC), first_project (name and aliases, connect mode only) or complete (needs the admin password, which only the human sets on MIA's setup page, then the demo data loaded or the first project). Refused with the panel's reason when a precondition is not met. Needs the configure scope and a token for all projects. The password, TOTP and the key backup stay on MIA's own pages.
 
 Annotations: read-only no, destructive no, idempotent yes, open world no.
 

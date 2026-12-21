@@ -33,7 +33,7 @@ Longer per-phase history: [status notes](docs/todo/status-notes.md).
 | P17 | IN_PROGRESS | MCP tools for every panel screen | P17.21 (after P16.14), P17.27 (after P16.01), P17.32, P17.33 ([notes](docs/todo/status-notes.md#p17)) |
 | P18 | IN_PROGRESS | Project memory: store, budgets and agent access | P18.01, P18.02 ready (M40, M41 decided 2026-12-21); P18.07 after P18.02 ([notes](docs/todo/status-notes.md#p18)) |
 | P19 | IN_PROGRESS | Project memory: panel, curation and portability | P19.04 (after P18.01); P19.08 after P19.04 ([notes](docs/todo/status-notes.md#p19)) |
-| P20 | IN_PROGRESS | Public-readiness UX blockers | P20.07 ready |
+| P20 | IN_PROGRESS | Public-readiness UX blockers | P20.01–P20.07 done |
 | P21 | NOT_STARTED | Agent-first setup | P21.01 (after P20 and P16, soft) |
 | P22 | NOT_STARTED | Demo story | P22.01 (after P21, soft) |
 | P23 | NOT_STARTED | Brand system | P23.02 (after P22, soft) |
@@ -330,7 +330,7 @@ infra/scripts/gate verify:smoke
 - [x] ⛓P20.01,P20.02 **P20.04 — Token presets; the default preset can set MIA up.** Spec: [P20](docs/product/public-readiness-setup-tasks.md#p2004). Kritik yol.
 - [x] ⛓P20.01 **P20.05 — The Data page becomes a three-pane explorer (J-19).** Spec: [P20](docs/product/public-readiness-setup-tasks.md#p2005).
 - [x] ⛓P20.01 **P20.06 — The demo window ends yesterday, `--end` pins it, and the range is shown.** Spec: [P20](docs/product/public-readiness-setup-tasks.md#p2006). Kritik yol.
-- [ ] **P20.07 — `complete_setup` needs an admin password.** Spec: [P20](docs/product/public-readiness-setup-tasks.md#p2007). Kritik yol.
+- [x] **P20.07 — `complete_setup` needs an admin password.** Spec: [P20](docs/product/public-readiness-setup-tasks.md#p2007). Kritik yol.
 
 ### Kabul kriterleri
 - No capture or test sends a request outside the machine; the capture tripwire was red once (RUNLOG) and both capture walks pass.

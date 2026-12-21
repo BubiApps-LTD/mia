@@ -272,6 +272,11 @@ def setup_state(engine: Engine, key: MasterKey, loader: DemoLoader) -> SetupStat
     )
 
 
+COMPLETE_BEFORE_ADMIN: Final = (
+    "set the admin password first: the human opens MIA's setup page (setup_status names it)"
+)
+
+
 def _require_open(state: SetupState) -> None:
     if state.completed:
         raise SetupError(409, "the setup wizard is already complete")
@@ -331,10 +336,16 @@ def create_first_project(
 
 
 def complete_setup(engine: Engine, key: MasterKey, loader: DemoLoader) -> SetupState:
-    """Finish the wizard; needs the demo data loaded or the first project created."""
+    """Finish the wizard; needs the admin password, then the demo data loaded or the first project created.
+
+    Without the password an agent could end setup before a human can sign in (P20.07, AS-3b); the refusal
+    changes nothing, so the agent keeps its access and retries once the human has set it.
+    """
     state = setup_state(engine, key, loader)
     if state.completed:
         return state
+    if not admin_auth(engine).password_set:
+        raise SetupError(409, COMPLETE_BEFORE_ADMIN)
     if state.mode == "demo" and state.demo.status != "done":
         raise SetupError(409, "the demo data is not loaded yet")
     if state.mode == "connect" and state.project_id is None:
