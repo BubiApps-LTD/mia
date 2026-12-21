@@ -54,11 +54,11 @@ P15 — Chat readiness leftovers, DONE on 2026-12-21: — (P15.01–P15.32 done,
 
 ## P16
 
-P16 — MCP parity infrastructure and agent-first setup, IN_PROGRESS on 2026-12-21: — (P16.04–P16.09, P16.11–P16.13, P16.16–P16.25 done (P16.23–P16.25 from phase review); P16.10 ready, P16.14 waits for P16.03; P16.01 done (M31 option 1, ADR-0044 accepted); P16.02 done (M32 option 1, ADR-0043 accepted); P16.03 ready (M33 decided))
+P16 — MCP parity infrastructure and agent-first setup, IN_PROGRESS on 2026-12-21: — (P16.04–P16.09, P16.11–P16.13, P16.16–P16.25 done (P16.23–P16.25 from phase review); P16.10 and P16.14 ready; P16.01 done (M31 option 1, ADR-0044 accepted); P16.02 done (M32 option 1, ADR-0043 accepted); P16.03 done (M33 option 2, ADR-0045 accepted, amended by ADR-0058))
 
 ## P17
 
-P17 — MCP tools for every panel screen, IN_PROGRESS on 2026-12-21: — (r3 known issues done; P17.34–P17.43 done); P17.21 waits on P16.14 (⏸M33), P17.27 ⏸M31, P17.32 and P17.33 wait on P17.21 (P17.01–P17.20, P17.22–P17.26, P17.28–P17.31 done; review r0–r5 recorded; phase recorded)
+P17 — MCP tools for every panel screen, IN_PROGRESS on 2026-12-21: — (r3 known issues done; P17.34–P17.43 done); P17.21 waits on P16.14, P17.27 ⏸M31, P17.32 and P17.33 wait on P17.21 (P17.01–P17.20, P17.22–P17.26, P17.28–P17.31 done; review r0–r5 recorded; phase recorded)
 
 ## P18
 

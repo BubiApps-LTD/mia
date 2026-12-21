@@ -1,6 +1,6 @@
 # Invariants
 
-> Last updated: 2026-12-21 — P16.01 (U-02 reworded, M31 option 1, ADR-0044); 2026-12-10 — P16.18 (`mcp:parity` on U-02 and S-03); 2026-12-08 — P14.22 (U-03 text form, ADR-0042); 2026-10-31 — P10.04 · Source: blueprint §22, §6.3, §7.7, §8.3, §15.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-12-21 — P16.03 (S-03: the single-use admin setup page, M33 option 2, ADR-0045); 2026-12-21 — P16.01 (U-02 reworded, M31 option 1, ADR-0044); 2026-12-10 — P16.18 (`mcp:parity` on U-02 and S-03); 2026-12-08 — P14.22 (U-03 text form, ADR-0042); 2026-10-31 — P10.04 · Source: blueprint §22, §6.3, §7.7, §8.3, §15.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Invariants index
 
@@ -67,7 +67,7 @@
 |---|---|---|
 | S-01 | All credentials are stored in `state.sqlite` with envelope encryption (a data key per record, AES-256-GCM, wrapped with the master key; rotatable via `key_id`). The master key is in a file separate from the data (`0400`). Secrets are not logged and are not read back through MCP or the panel. | `secrets:test` (log redaction, API response scan) + gitleaks |
 | S-02 | Agent SQL cannot be run through any path other than the [§11.4](../mcp/sandbox.md) sandbox. | `sandbox:test` |
-| S-03 | MCP and the panel always require authentication. The panel binds to `127.0.0.1` by default. | `verify:smoke` + configuration test + `mcp:parity` (sign-in and session routes stay `panel-only: session` exception rows) |
+| S-03 | MCP and the panel always require authentication. The panel binds to `127.0.0.1` by default. The one exception is the single-use admin setup page, authenticated by its link and the bootstrap token until the admin password exists ([ADR-0045](adr/0045-mcp-bootstrap-and-admin-scopes.md), M33 option 2). | `verify:smoke` + configuration test + `mcp:parity` (sign-in and session routes stay `panel-only: session` exception rows) |
 | S-04 | Repo reads happen only on registered repos and with protection against path escapes; denied file patterns are not read. | `repo:test` |
 | S-05 | Write actions do not count as "applied" until they have passed the guardrails, the staleness check and read-back. The write master switch is off by default. | `writes:guard` + scenario tests |
 | S-06 | The panel password is stored with argon2id. Sessions are server-side, time-limited and revocable. Login attempts are rate-limited. CSRF protection is in place. | `panel:security` tests |
