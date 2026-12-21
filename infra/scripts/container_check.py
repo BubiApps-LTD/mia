@@ -8,7 +8,9 @@ deploy/compose.yaml, service `mia`:
   volume `mia-keys` at /keys or the secret `mia_master_key` (P21.01), never from inside /data (S-01: the key
   stays out of the backup) · the only writable mounts are /data and /keys · ulimits nofile soft and hard ≥ 65536 (P11.29) ·
   logging driver `json-file` with `max-size` and `max-file` rotation options (P11.48) · `container_name: mia`
-  (the `docker exec mia …` lines, P20.03) · `MIA_LOCAL_URL` is `http://127.0.0.1:<the published host port>`.
+  (the `docker exec mia …` lines, P20.03) · `MIA_LOCAL_URL` is `http://127.0.0.1:<the published host port>` ·
+  the image default (`${MIA_IMAGE:-…}`) is ghcr.io/bubiapps-ltd/mia pinned to `[project].version` of
+  backend/pyproject.toml, never `latest` or untagged (P21.07).
 Dockerfile: multi-stage, the last stage runs as USER 10001, EXPOSE 8790.
 Remote access (P10.04, S-09, U-06): `mia` belongs to no profile and every other service declares one, so a
 plain `docker compose up` starts one container. Service `caddy` runs only under the `public` profile, with a
@@ -37,6 +39,8 @@ KEYS_DIR = '/keys'
 KEYS_VOLUME = 'mia-keys'
 WRITABLE = {'/data', KEYS_DIR}
 NOFILE_MIN = 65536
+IMAGE_REPO = 'ghcr.io/bubiapps-ltd/mia'
+PYPROJECT = 'backend/pyproject.toml'
 
 
 def _mount_target(entry):
@@ -86,6 +90,7 @@ def check_compose(root):
     p += check_nofile(svc)
     p += check_logging(svc)
     p += check_local_url(svc)
+    p += check_image(root, svc)
     if svc.get('profiles'):
         p.append(f'{COMPOSE}: `{SERVICE}` must not declare profiles: the default `up` starts it alone (U-06)')
     services = data.get('services') or {}
@@ -167,6 +172,31 @@ def check_local_url(svc):
         p.append(f'{COMPOSE}: MIA_LOCAL_URL must be http://127.0.0.1:<published host port> '
                  f'(got {local!r}, ports {sorted(published)})')
     return p
+
+
+def project_version(root):
+    """`[project].version` of backend/pyproject.toml, or None."""
+    import tomllib
+    try:
+        with open(os.path.join(root, PYPROJECT), 'rb') as f:
+            return (tomllib.load(f).get('project') or {}).get('version')
+    except (OSError, tomllib.TOMLDecodeError):
+        return None
+
+
+def check_image(root, svc):
+    """P21.07 (J-34): the compose image default is the published image pinned to the project version."""
+    image = str(svc.get('image') or '')
+    m = re.fullmatch(r'\$\{MIA_IMAGE:-([^}]*)\}', image)
+    default = m.group(1) if m else image
+    version = project_version(root)
+    if not version:
+        return [f'{PYPROJECT}: no [project].version to pin the compose image default to']
+    want = f'{IMAGE_REPO}:{version}'
+    if default != want:
+        return [f'{COMPOSE}: image default must be {want} (got {default!r}): pinned to [project].version, '
+                'never latest']
+    return []
 
 
 def check_nofile(svc):

@@ -35,7 +35,7 @@ Each project is linked to its GitHub repositories. Any AI agent (Claude, ChatGPT
 
 You need Docker with Compose v2 (Linux, macOS with Docker Desktop or OrbStack, Windows with WSL2) and 2 vCPU, 2 GB RAM and 10 GB disk. The demo data needs no account and no credential.
 
-**Shortcut:** [`deploy/install.sh`](deploy/install.sh) does steps 1 and 2 in one go once the release image is published: it checks Docker, creates `~/mia`, generates the master key, fetches the compose file, starts MIA and prints the panel URL. It is short; read it before you run it (`curl -fsSL https://raw.githubusercontent.com/BubiApps-LTD/mia/main/deploy/install.sh | sh`). The manual steps:
+**Shortcut:** [`deploy/install.sh`](deploy/install.sh) does steps 1 and 2 in one go once the release image is published: it checks Docker, creates `~/mia`, fetches the compose file, starts the pinned image (MIA creates its master key in the `mia-keys` volume) and prints MIA's first-start banner with the panel URL. It is short; read it before you run it (`curl -fsSL https://raw.githubusercontent.com/BubiApps-LTD/mia/main/deploy/install.sh | sh`). The manual steps:
 
 ### 1. Get MIA
 

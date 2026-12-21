@@ -369,7 +369,7 @@ cd panel && pnpm capture
 - [x] ⛓P16.14,P20.06 **P21.04 — The setup principal reads the demo while the install holds only demo data.** Spec: [P21](docs/product/public-readiness-setup-tasks.md#p2104). Kritik yol.
 - [x] ⛓P21.04 **P21.05 — Server instructions open with the setup paragraph; a `setup` prompt.** Spec: [P21](docs/product/public-readiness-setup-tasks.md#p2105). Kritik yol.
 - [ ] ⛓P21.03,P21.04,P21.05,P21.08,P17.32 **P21.06 — Scenario `scn_time_to_first_answer` and the `tools/list` size (J-28).** Spec: [P21](docs/product/public-readiness-setup-tasks.md#p2106). Kritik yol.
-- [ ] ⛓P20.03,P21.01,P21.02,P21.03 **P21.07 — Install paths: pinned one-liner, compose, throwaway demo, remote access, trust boundary (J-24, J-27, J-34).** Spec: [P21](docs/product/public-readiness-setup-tasks.md#p2107).
+- [x] ⛓P20.03,P21.01,P21.02,P21.03 **P21.07 — Install paths: pinned one-liner, compose, throwaway demo, remote access, trust boundary (J-24, J-27, J-34).** Spec: [P21](docs/product/public-readiness-setup-tasks.md#p2107).
 - [ ] ⛓P21.03,P16.15,P20.04 **P21.08 — "Allow this agent": the local agent grant on the admin setup page and its revoke.** Spec: [P21](docs/product/public-readiness-setup-tasks.md#p2108). Kritik yol.
 
 ### Kabul kriterleri

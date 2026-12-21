@@ -1,6 +1,6 @@
 # Threat model
 
-> Last updated: 2026-12-22 — P21.03 (the Docker trust boundary of the header helper); 2026-12-12 — P18.06 (memory poisoning); 2026-10-30 — P0.01 · Source: blueprint §15.1 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-12-22 — P21.07 (the trust-boundary paragraph); 2026-12-22 — P21.03 (the Docker trust boundary of the header helper); 2026-12-12 — P18.06 (memory poisoning); 2026-10-30 — P0.01 · Source: blueprint §15.1 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 | Threat | Mitigation |
 |---|---|
@@ -14,3 +14,9 @@
 | Secrets being read through a repo | S-04 read deny list |
 | Panel session hijacking | S-06 |
 | Malicious update or dependency | Signed image (cosign), SBOM, locked dependencies, Dependabot (alerts only) |
+
+## Trust boundary
+
+An agent whose shell can run `docker` on the MIA host is an administrator of MIA: it can mint tokens and reset the password. The `agent-header` helper relies on that. If ad writes are on, or MIA is reached remotely, give the agent a scoped token and do not give its shell access to the Docker socket of the MIA host.
+
+This paragraph is the one place that states it (J-27, CEO answer S7); [deployment](../operations/deployment.md#install-paths), [remote access](../operations/remote-access.md) and the security-model page link it instead of restating it. `infra/scripts/test_install_paths.py` keeps it and the links.

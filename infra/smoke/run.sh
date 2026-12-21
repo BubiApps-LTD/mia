@@ -8,7 +8,9 @@
 # `mia doctor` through `docker exec` (P1.14) → `mia demo` + `mia rebuild-warehouse` with no waiting model (P1.13)
 # → `mia mcp-token create` and every MCP read tool called on the demo data (infra/smoke/mcp_read_tools.py, P3.14)
 # → the one-line `docker run` with two named volumes: healthy without a hand-made key, and after `docker rm -f`
-# the same line reuses the key (P21.01).
+# the same line reuses the key (P21.01) → the throwaway demo line (`--rm`, anonymous /data and /keys,
+# MIA_TRY=demo): healthy, the banner suggests the demo sentence, `agent-header` prints one Authorization
+# header, and `docker stop` removes the container and both anonymous volumes (P21.07).
 # Later phases add the proposal → approve → execute → read-back flow.
 # Exit: 0 PASS · 1 FAIL · 3 NOT RUN (no docker daemon). No paid calls, no real accounts, nothing published.
 set -uo pipefail
@@ -28,6 +30,7 @@ tmp=$(mktemp -d)
 export MIA_IMAGE=${MIA_IMAGE:-mia:dev}
 # The one-line path's container and named volumes, per worktree like the compose project.
 oneline="$project-oneline" oneline_data="$project-oneline-data" oneline_keys="$project-oneline-keys"
+demo="$project-try"
 
 dc() { docker compose -p "$project" -f deploy/compose.yaml -f infra/smoke/compose.smoke.yaml "$@"; }
 # Full Chromium binds $TMPDIR/org.chromium.Chromium.XXXXXX/SingletonSocket and aborts (SIGABRT) when that
@@ -39,6 +42,7 @@ if [ $(( $(printf '%s' "$tmp" | LC_ALL=C wc -c) + 46 )) -gt 107 ]; then
   browser_link=$(mktemp -u /tmp/mia-pw.XXXXXX) && ln -s "$tmp" "$browser_link" && browser_tmp=$browser_link
 fi
 cleanup() {
+  [ -z "${demo_started:-}" ] || docker rm -f -v "$demo" >/dev/null 2>&1
   if [ -n "${oneline_started:-}" ]; then
     docker rm -f "$oneline" >/dev/null 2>&1
     docker volume rm "$oneline_data" "$oneline_keys" >/dev/null 2>&1 \
@@ -139,20 +143,23 @@ ok "$out"
 
 # P21.01: the one-line `docker run` with two named volumes starts healthy without a hand-made key, and the
 # same line after `docker rm -f` reuses the key from the key volume (the same key_id in `mia doctor --json`).
+wait_healthy() {  # NAME WHAT
+  local deadline=$(( SECONDS + timeout )) health=
+  while :; do
+    health=$(docker inspect -f '{{.State.Health.Status}}' "$1" 2>/dev/null)
+    [ "$health" = healthy ] && return 0
+    if [ "$SECONDS" -ge "$deadline" ]; then
+      docker logs --tail 40 "$1" 2>&1 | sed 's/^/    /'
+      fail "the $2 container is not healthy within ${timeout}s (last: ${health:-none})"
+    fi
+    sleep 2
+  done
+}
 oneline_up() {
   docker run -d --name "$oneline" --label t3.project=mia -p 127.0.0.1::8790 \
     -v "$oneline_data:/data" -v "$oneline_keys:/keys" "$MIA_IMAGE" >"$tmp/oneline.log" 2>&1 \
     || { tail -20 "$tmp/oneline.log" | sed 's/^/    /'; fail "the one-line docker run did not start"; }
-  local deadline=$(( SECONDS + timeout )) health=
-  while :; do
-    health=$(docker inspect -f '{{.State.Health.Status}}' "$oneline" 2>/dev/null)
-    [ "$health" = healthy ] && return 0
-    if [ "$SECONDS" -ge "$deadline" ]; then
-      docker logs --tail 40 "$oneline" 2>&1 | sed 's/^/    /'
-      fail "the one-line container is not healthy within ${timeout}s (last: ${health:-none})"
-    fi
-    sleep 2
-  done
+  wait_healthy "$oneline" one-line
 }
 oneline_key() {
   docker exec "$oneline" mia doctor --json 2>/dev/null | python3 -c '
@@ -171,5 +178,37 @@ oneline_up
 second_key=$(oneline_key)
 [ "$second_key" = "$first_key" ] || fail "the re-created one-line container has key ${second_key:-none}, expected $first_key"
 ok "one-line docker run with mia-data and mia-keys volumes: healthy, same key $first_key after docker rm -f"
+
+# P21.07: the throwaway demo line of docs/operations/deployment.md. Its volumes are anonymous, so they go with
+# the container; MIA_TRY=demo only changes the banner's first sentence; the helper needs no copied token.
+demo_started=1
+docker run -d --rm --name "$demo" --label t3.project=mia -p 127.0.0.1::8790 \
+  -v /data -v /keys -e MIA_TRY=demo "$MIA_IMAGE" >"$tmp/try.log" 2>&1 \
+  || { tail -20 "$tmp/try.log" | sed 's/^/    /'; fail "the throwaway demo docker run did not start"; }
+wait_healthy "$demo" "throwaway demo"
+deadline=$(( SECONDS + timeout ))
+until docker logs "$demo" 2>&1 | grep -qF 'Then tell your agent: "Set up MIA with the demo data."'; do
+  [ "$SECONDS" -lt "$deadline" ] || fail "the throwaway demo banner does not suggest the demo sentence"
+  sleep 2
+done
+out=$(docker exec "$demo" agent-header 2>&1) || fail "docker exec $demo agent-header: ${out:-failed}"
+printf '%s' "$out" | python3 -c '
+import json, sys
+header = json.loads(sys.stdin.read())
+sys.exit(0 if list(header) == ["Authorization"] and header["Authorization"].startswith("Bearer mia_") else 1)' \
+  || fail "agent-header did not print one {\"Authorization\": \"Bearer mia_…\"} object"
+read -r -a vols <<<"$(docker inspect -f '{{range .Mounts}}{{.Name}} {{end}}' "$demo" 2>/dev/null)"
+[ "${#vols[@]}" = 2 ] || fail "the throwaway demo has not exactly two anonymous volumes: ${vols[*]:-none}"
+docker stop "$demo" >/dev/null 2>&1 || fail "docker stop $demo failed"
+deadline=$(( SECONDS + 60 ))
+while docker container inspect "$demo" >/dev/null 2>&1; do
+  [ "$SECONDS" -lt "$deadline" ] || fail "the throwaway demo container was not removed after docker stop"
+  sleep 1
+done
+for v in "${vols[@]}"; do
+  docker volume inspect "$v" >/dev/null 2>&1 && fail "the anonymous volume $v outlived the throwaway demo"
+done
+demo_started=
+ok "throwaway demo docker run (--rm, MIA_TRY=demo): healthy, demo banner, agent-header header, both anonymous volumes gone after docker stop"
 
 echo "verify:smoke PASS"
