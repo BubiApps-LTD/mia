@@ -15,7 +15,9 @@ write runs, in order and inside the write's own ``BEGIN IMMEDIATE`` transaction 
    redactor knows, credential shapes, personal data, instruction-like and hidden text; archive only (the text
    does not change) skips it;
 5. on create, the near-duplicate check (``mia.memory.freshness.check_duplicate``, P18.09);
-6. the checks later tasks plug in here (figures P18.07).
+6. figures (``mia.memory.figures.check_figures``, P18.07, ADR-0053): a body line with a figure (a number next
+   to a metric word, or a currency amount) must hold ``as of YYYY-MM-DD`` and a source; archive skips it like
+   screening.
 
 Verification dates (P18.09): a create, a person's (owner's) write and an update with ``verified=True`` set
 ``verified_at`` to today and ``review_by`` to its default (``mia.memory.freshness.review_by``); an import
@@ -56,6 +58,7 @@ from sqlalchemy import Connection, Engine, func, select, union_all
 
 from mia.memory import budget, policy
 from mia.memory import settings as memory_settings
+from mia.memory.figures import check_figures
 from mia.memory.freshness import check_duplicate, review_by
 from mia.memory.kinds import (
     GENERATED_PAGES,
@@ -1025,6 +1028,7 @@ class MemoryService:
             if action == "create" and values["status"] == "active":
                 check_duplicate(notes, slug, written, reason=meta.reason)
             screen(written, matchers=matchers, allowed_addresses=allowed)
+            check_figures(written)
 
         def op(c: Connection) -> Note:
             notes = MemoryStore.notes_in(c, project_id)
@@ -1184,6 +1188,7 @@ class MemoryService:
             if meta.author_kind == "agent" or rated:
                 budget.check_rate(_agent_writes(conn, project_id, meta.actor, now))
             screen(content, matchers=matchers, allowed_addresses=allowed)
+            check_figures(content)
 
         return guard
 
@@ -1214,5 +1219,6 @@ class MemoryService:
                 check_duplicate(notes, slug, content, distinct_from=distinct_from, reason=meta.reason)
             if action != "archive":
                 screen(content, matchers=matchers, allowed_addresses=allowed)
+                check_figures(content)
 
         return guard

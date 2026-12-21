@@ -1,0 +1,114 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+"""P18.07 (ADR-0053, owner decision M41 option 1): a figure in memory carries a date and a source.
+
+A body line with a number next to a metric word, or a currency amount, must hold ``as of YYYY-MM-DD`` and a
+source (``sql:<query_id>``, ``owner said``, ``<source> UI``, ``repo:``); otherwise the ``MemoryService``
+pipeline refuses the write with ``memory_figure``, quoting the line, and nothing is written. Dates, versions,
+IDs and plain counts of things are not figures.
+"""
+
+import sqlite3
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+from sqlalchemy import Engine
+
+from mia.memory.figures import METRIC_WORDS, MemoryFigureError, check_figures, find_figures
+from mia.memory.service import MemoryService
+from mia.memory.store import NoteContent, WriteMeta
+from mia.state import open_state
+
+NOW = datetime(2026, 12, 21, 9, 0, tzinfo=UTC)
+OWNER = WriteMeta(author_kind="owner", actor="panel-session-1", sources=("panel",))
+AGENT = WriteMeta(author_kind="agent", actor="token-a", reason="learned", sources=("conversation",))
+SUMMARY = "A one line summary of the note"
+
+
+def _engine(tmp_path: Path) -> Engine:
+    path = tmp_path / "state.sqlite"
+    engine = open_state(path)
+    with sqlite3.connect(path) as conn:
+        conn.execute(
+            "INSERT INTO projects (project_id, name, aliases, created_at) VALUES ('proj-a', 'A', '[]', ?)",
+            (NOW.isoformat(),),
+        )
+    return engine
+
+
+def _topic(body: str) -> NoteContent:
+    return NoteContent(kind="topic", title="Topic", summary=SUMMARY, body=body)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "ROAS was 1.4 last month",
+        "Spend is about $1,200 a day on Meta.",
+        "budget 1,250.00 USD per day",
+        "D7 retention 32% after the onboarding change",
+        "12k installs from the TikTok campaign",
+        "ROAS 1.4 as of 2026-11-30 with no source",
+        "ROAS 1.4 (sql:q_81f2) with no date",
+        "CPI of 0.80 last week",
+        "Revenue: €3.2k in November",
+    ],
+)
+def test_an_undated_or_unsourced_figure_is_refused(line: str) -> None:
+    assert find_figures(f"Context line.\n{line}") == [(2, line)]
+    with pytest.raises(MemoryFigureError) as caught:
+        check_figures(_topic(f"Context line.\n{line}"))
+    err = caught.value
+    assert err.code == "memory_figure"
+    assert "line 2" in str(err)
+    assert line in str(err)
+    assert "as of YYYY-MM-DD" in str(err)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "ROAS 1.4 (as of 2026-11-30, sql:q_81f2)",
+        "target CPI 0.80 USD (as of 2026-12-01, owner said)",
+        "Spend 1,200 USD a day (as of 2026-12-01, Meta UI)",
+        "LTV 4.10 USD (as of 2026-10-01, repo:acme/app:docs/pricing.md)",
+        "version 2.4.1",
+        "released 2026-11-03",
+        "3 campaigns paused",
+        "Store id 1234567890 and campaign 120210000000000",
+        "Query q_81f2 holds the revenue split by country.",
+        "Revenue truth is RevenueCat, not the store consoles.",
+        "Use the 2 ad networks we connected for installs attribution notes.",
+        "Campagne d\u00e9t\u00e9 \u2014 \u65e5\u672c\u8a9e\u306e\u30e1\u30e2",
+        "",
+    ],
+)
+def test_dated_and_sourced_figures_and_plain_numbers_pass(line: str) -> None:
+    assert find_figures(line) == []
+    check_figures(_topic(line))
+
+
+def test_the_word_list_is_the_adr_list() -> None:
+    for word in ("installs", "spend", "revenue", "roas", "cpi", "ltv", "retention", "mrr", "ecpm"):
+        assert word in METRIC_WORDS
+
+
+def test_every_write_path_refuses_and_changes_nothing(tmp_path: Path) -> None:
+    service = MemoryService(_engine(tmp_path))
+    bad = "Notes.\nROAS was 1.4 last month"
+    for meta in (AGENT, OWNER):
+        with pytest.raises(MemoryFigureError):
+            service.create("proj-a", "meta-results", _topic(bad), meta, now=NOW)
+    assert service.store.list("proj-a", include_archived=True) == []
+
+    good = "Notes.\nROAS 1.4 (as of 2026-11-30, sql:q_81f2)"
+    note = service.create("proj-a", "meta-results", _topic(good), AGENT, now=NOW)
+    with pytest.raises(MemoryFigureError):
+        service.update(
+            "proj-a", "meta-results", _topic(bad), base_revision=note.current_revision, meta=OWNER, now=NOW
+        )
+    assert service.store.get("proj-a", "meta-results").body == good
+    with pytest.raises(MemoryFigureError):
+        service.log("proj-a", "ROAS was 1.4 on Meta", (), AGENT, now=NOW)
+    service.log("proj-a", "Paused 3 campaigns on Meta", (), AGENT, now=NOW)

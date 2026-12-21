@@ -1,6 +1,6 @@
 # ADR-0053: Figures in project memory carry a date and a source
 
-> Last updated: 2026-12-21 — P18.02 (owner decision M41 recorded) · 2026-12-09 — P18 plan · Status: Accepted (M41 option 1, owner decision 2026-12-21, [P18.02](../../product/project-memory-tasks.md#p1802)) · Relates to U-01 ([ADR-0002](0002-mia-does-not-compute.md))
+> Last updated: 2026-12-21 — P18.07 (check built) · 2026-12-21 — P18.02 (owner decision M41 recorded) · 2026-12-09 — P18 plan · Status: Accepted (M41 option 1, owner decision 2026-12-21, [P18.02](../../product/project-memory-tasks.md#p1802)) · Relates to U-01 ([ADR-0002](0002-mia-does-not-compute.md))
 
 ## Context
 U-01: MIA computes no business metric. A memory note is text written by a person or an agent, so storing it is not a MIA computation. But a figure in memory ("ROAS is 1.4") is served at the start of every later conversation, goes stale silently and can be mistaken for current data; the research found staleness and contradiction the main failure of long-lived agent memory (Zep/Graphiti keep validity intervals for this reason).
@@ -18,4 +18,4 @@ Owner answer (M41, 2026-12-21): option 1 of [P18.02](../../product/project-memor
 - MIA still computes nothing: it checks that a figure is dated and sourced, never its value.
 
 ## Enforcement
-`backend/tests/unit/test_memory_figures.py`.
+`backend/tests/unit/test_memory_figures.py` (P18.07): `mia.memory.figures.check_figures` runs in the `MemoryService` pipeline after screening and refuses with `memory_figure`, quoting the line.

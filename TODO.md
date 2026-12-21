@@ -283,7 +283,7 @@ infra/scripts/gate verify:smoke
 - [x] **P18.01 — Owner decision: how agent memory writes land.** Spec: [P18](docs/product/project-memory-tasks.md#p1801).
 - [x] **P18.02 — Owner decision: figures in memory (U-01).** Spec: [P18](docs/product/project-memory-tasks.md#p1802).
 - 13 closed tasks moved to [docs/todo/archive.md](docs/todo/archive.md#p0-p10-p16-p17-p18-p19-closed-tasks-moved-2026-12-21) on 2026-12-21 for the TODO budget.
-- [ ] ⛓P18.02,P18.05 **P18.07 — Figures carry a date and a source.** Spec: [P18](docs/product/project-memory-tasks.md#p1807).
+- [x] ⛓P18.02,P18.05 **P18.07 — Figures carry a date and a source.** Spec: [P18](docs/product/project-memory-tasks.md#p1807).
 
 ### Owner decisions
 | M40 | Decide how agent memory writes land ([P18.01](docs/product/project-memory-tasks.md#p1801)). Decided 2026-12-21: the recommended default, direct for new knowledge, review for owner-confirmed text | Write path | P18.01 | DONE (2026-12-21) |

@@ -1,6 +1,6 @@
 # Project memory
 
-> Last updated: 2026-12-12 — P19.07 (import Markdown or a vault); 2026-12-12 — P19.06 (export as an Obsidian vault); 2026-12-12 — P19.05 (memory settings per project); 2026-12-12 — P18.16 (owner writes born confirmed, owner delete); 2026-12-12 — P18.13 (write routing, sources); 2026-12-12 — P18.10 (index and brief); 2026-12-12 — P18.09 (staleness, near-duplicates); 2026-12-12 — P18.08 (runlog rotation); 2026-12-12 — P18.06 (screening); 2026-12-12 — P18.05 (budgets); 2026-12-12 — P18.04 · Plan: [P18–P19 task specs](project-memory-tasks.md) · ADR: [0050](../architecture/adr/0050-project-memory-store-and-note-model.md)
+> Last updated: 2026-12-21 — P18.07 (figures carry a date and a source); 2026-12-12 — P19.07 (import Markdown or a vault); 2026-12-12 — P19.06 (export as an Obsidian vault); 2026-12-12 — P19.05 (memory settings per project); 2026-12-12 — P18.16 (owner writes born confirmed, owner delete); 2026-12-12 — P18.13 (write routing, sources); 2026-12-12 — P18.10 (index and brief); 2026-12-12 — P18.09 (staleness, near-duplicates); 2026-12-12 — P18.08 (runlog rotation); 2026-12-12 — P18.06 (screening); 2026-12-12 — P18.05 (budgets); 2026-12-12 — P18.04 · Plan: [P18–P19 task specs](project-memory-tasks.md) · ADR: [0050](../architecture/adr/0050-project-memory-store-and-note-model.md)
 
 Each project keeps curated Markdown notes that agents and the owner write and read: what the app is for, ads, revenue, decisions and a runlog. MIA computes nothing into them (U-01); they are untrusted text, served escaped with provenance (U-03, S-08). Storage and revisions: [storage](../data/storage.md) and ADR-0050.
 
@@ -113,6 +113,10 @@ Code: `backend/mia/memory/screen.py` (P18.06). History keeps every revision, so 
 | `encoded_run` | a base64 or hex run of 201 characters or more that mixes letters and digits or cases |
 
 `MemoryService(engine, vault=..., allowed_addresses=...)`: the app passes its vault; without one only the process redactor's values are matched. The project's allow-listed support address (`mia.memory.settings`) is read before each write and added to `allowed_addresses`.
+
+## Figures
+
+Code: `backend/mia/memory/figures.py` (P18.07, [ADR-0053](../architecture/adr/0053-figures-in-project-memory.md), owner decision M41). After screening, `MemoryService` checks the body of every create, update, restore, revert, runlog entry and import (archive skips it). A body line is a figure when it holds a currency amount (`$1,200`, `0.80 USD`) or a number at most three words from a metric word (`METRIC_WORDS`: installs, downloads, spend, cost, revenue, proceeds, ROAS, ROI, CPI, CPA, CPM, CPC, ARPU, ARPPU, LTV, CTR, CVR, conversion, retention, churn, MRR, ARR, trials, subscribers, impressions, clicks, eCPM; singular or plural). A figure line must hold `as of YYYY-MM-DD` and a source: `sql:<query_id>`, `owner said`, `<source> UI` or `repo:`. Example: `ROAS 1.4 (as of 2026-11-30, sql:q_81f2)`; an owner target is `target CPI 0.80 USD (as of 2026-12-01, owner said)`. Otherwise the write is refused with `memory_figure`, quoting each line (after screening, so a quoted line holds no credential). Dates, versions, IDs (inline code and words joined by `-` or `_`, such as `meta-us-installs-2025-10`) and plain counts of things ("3 campaigns paused") are not figures. MIA checks that a figure is dated and sourced, never its value (U-01). Test: `backend/tests/unit/test_memory_figures.py`.
 
 ## Write routing
 
