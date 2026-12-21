@@ -138,6 +138,42 @@ def test_a_real_date_and_a_named_query_pass(line: str) -> None:
     assert find_figures(line) == []
 
 
+@pytest.mark.parametrize(
+    "line",
+    [
+        "ROAS was `1.4` last month",
+        "Spend is about `$1,200` a day on Meta.",
+        "`ROAS 1.4` last month",
+        "budget `1,250.00 USD` per day",
+        "`12k` installs from the TikTok campaign",
+        "D7 retention `32%` after the onboarding change",
+    ],
+)
+def test_a_figure_in_inline_code_is_refused(line: str) -> None:
+    """P18.21 (P18 review): backticks do not hide a figure; the span is read as plain text."""
+    assert find_figures(f"Context line.\n{line}") == [(2, line)]
+    with pytest.raises(MemoryFigureError):
+        check_figures(_topic(f"Context line.\n{line}"))
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "ROAS `1.4` (as of 2026-11-30, sql:q_81f2)",
+        "ROAS 1.4 (as of 2026-11-30, `sql:q_81f2`)",
+        "Query `q_81f2` holds the revenue split by country.",
+        "Campaign `meta-us-installs-2025-10` is paused.",
+        "Pinned the SDK to `v2.4.1` for revenue events.",
+        "Revenue lives in `fact_revenue_daily`.",
+        "Paused `3` campaigns",
+        "``",
+    ],
+)
+def test_ids_and_dated_figures_in_inline_code_pass(line: str) -> None:
+    assert find_figures(line) == []
+    check_figures(_topic(line))
+
+
 def test_the_word_list_is_the_adr_list() -> None:
     for word in ("installs", "spend", "revenue", "roas", "cpi", "ltv", "retention", "mrr", "ecpm"):
         assert word in METRIC_WORDS
