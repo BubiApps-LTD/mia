@@ -31516,6 +31516,7 @@ None.
 | `funnel_investigation` | Method for finding where users leave an in-app flow, using events, revenue and the app's code. | `project` (optional) |
 | `growth_review` | Method for a factual review of installs, revenue and paid acquisition over a period. | `project` (optional) |
 | `keyword_opportunities` | Method for reviewing search keywords and search terms, their history and caveats. | `project` (optional) |
+| `setup` | Method for setting MIA up end to end: demo data or your own apps, every step done by the agent. | none |
 
 ## Resources
 

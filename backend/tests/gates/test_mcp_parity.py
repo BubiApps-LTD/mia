@@ -17,8 +17,10 @@ its MCP tool, a planned task or a documented exception. This suite fails when:
 6. ``docs/mcp/tool-schemas.md`` differs by one byte from ``mia.mcp.docgen.render`` of the live tools
    (P16.19; refresh with ``uv run mia dev mcp-docs --write``);
 7. strict since P17.33: any row of either table still says ``planned`` (new panel work lands with its tool
-   or an exception row in the same change), or a live tool is missing from the generated
-   ``mia/mcp/instructions.md`` snapshot.
+   or an exception row in the same change), or a live tool is named neither in the generated
+   ``mia/mcp/instructions.md`` snapshot nor in ``mia://guide/tools``. Since P21.05 the instructions name the
+   tools through their pointer to ``mia://guide/tools`` (ADR-0046: "in the generated instructions or
+   guide"), so the snapshot must hold that pointer.
 """
 
 import argparse
@@ -38,7 +40,7 @@ from mcp.types import Tool
 from mia.app import create_app
 from mia.cli import _parser
 from mia.mcp import docgen
-from mia.mcp.guide import tools_markdown
+from mia.mcp.guide import TOOLS_GUIDE_URI, tools_markdown
 from mia.mcp.tools import TOOLS
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -308,12 +310,21 @@ def check_strict(first: list[Row], second: list[Row]) -> list[str]:
     ]
 
 
-def check_instructions(live: list[Tool], instructions: str) -> list[str]:
-    return [
-        f"tool missing from the generated instructions (mia/mcp/instructions.md): {t.name}"
+def check_instructions(live: list[Tool], instructions: str, guide: str | None = None) -> list[str]:
+    """Every live tool is named in the instructions or in ``mia://guide/tools``, and the instructions point
+    to that guide (P21.05: the per-scope tool list left the instructions for the pointer)."""
+    guide = tools_markdown(live) if guide is None else guide
+    problems = []
+    if f"`{TOOLS_GUIDE_URI}`" not in instructions:
+        problems.append(
+            f"the generated instructions (mia/mcp/instructions.md) do not point to {TOOLS_GUIDE_URI}"
+        )
+    problems += [
+        f"tool missing from the generated instructions and {TOOLS_GUIDE_URI}: {t.name}"
         for t in live
-        if f"`{t.name}`" not in instructions
+        if f"`{t.name}`" not in instructions and f"`{t.name}`" not in guide
     ]
+    return problems
 
 
 def parity_problems(
@@ -465,6 +476,19 @@ def test_a_planned_row_with_an_open_task_fails_strict(facts: dict[str, Any]) -> 
 
 
 def test_a_tool_missing_from_the_instructions_fails(facts: dict[str, Any]) -> None:
-    instructions = facts["tree"].instructions.replace("`sync_status`", "`sync_state`")
-    problems = check_instructions(facts["tools"], instructions)
-    assert problems == ["tool missing from the generated instructions (mia/mcp/instructions.md): sync_status"]
+    tools = facts["tools"]
+    instructions = facts["tree"].instructions
+    # P21.05: the instructions name the tools through mia://guide/tools; without the pointer the gate fails
+    unpointed = instructions.replace(f"`{TOOLS_GUIDE_URI}`", "the tools guide")
+    assert check_instructions(tools, unpointed) == [
+        "the generated instructions (mia/mcp/instructions.md) do not point to mia://guide/tools"
+    ]
+    # a live tool named neither in the instructions nor in the guide fails
+    guide = tools_markdown(tools).replace("`sync_status`", "`sync_state`")
+    renamed = instructions.replace("`sync_status`", "`sync_state`")
+    assert check_instructions(tools, renamed, guide) == [
+        "tool missing from the generated instructions and mia://guide/tools: sync_status"
+    ]
+    # named in either one is enough
+    assert check_instructions(tools, instructions, guide) == []
+    assert check_instructions(tools, renamed) == []

@@ -37,9 +37,9 @@
   ``resource_metadata`` when OAuth is on. A call without the headers (2025 era) is not classified from its
   body: the tool's own ``Caller.require`` answers with the same text as a tool error.
 - The guide resources ``mia://guide/setup``, ``mia://guide/tools``, ``mia://guide/source/{source_id}`` and
-  the setup prompts ``connect_source`` and ``first_question`` (P16.16, ``mia.mcp.guide``) are always
-  registered; their text is generated from the live tool registry, ``TOOL_SCOPES``, the setup wizard and
-  each ``connector.yaml`` when read.
+  the setup prompts ``setup`` (P21.05), ``connect_source`` and ``first_question`` (P16.16,
+  ``mia.mcp.guide``) are always registered; their text is generated from the live tool registry,
+  ``TOOL_SCOPES``, the setup wizard and each ``connector.yaml`` when read.
 - ``setup_status`` and ``setup_step`` (P16.13, ``mia.mcp.setup_tools``) are registered when a
   ``SetupToolService`` is given; ``mia.app.create_app`` always gives one. They run the wizard's shared steps
   (``mia.manage.setup``).
@@ -136,7 +136,6 @@ from mia.mcp.tokens import (
     BOOTSTRAP_TOOLS,
     DEMO_READ_SCOPES,
     DEMO_REFUSAL,
-    SCOPES,
     MiaAccessToken,
     endpoint_url,
     local_endpoint,
@@ -162,28 +161,18 @@ LIST_CACHE_HINTS: dict[CacheableMethod, CacheHint] = {
 
 INSTRUCTIONS_FILE = "instructions.md"
 INSTRUCTIONS_TEMPLATE = "instructions.md.j2"
-TOOLS_BY_SCOPE = "{{ tools_by_scope }}"
-"""The one placeholder of the template (P16.17): the registered tool names, one line per scope."""
-
-
-def tools_by_scope() -> str:
-    """One Markdown line per scope that has tools (``- <scope>: `tool`, ...``), in ``SCOPES`` order."""
-    lines = []
-    for scope in SCOPES:
-        names = [name for name, needed in TOOL_SCOPES.items() if needed == scope]
-        if names:
-            lines.append(f"- {scope}: " + ", ".join(f"`{name}`" for name in names))
-    return "\n".join(lines)
 
 
 def render_instructions() -> str:
-    """The server instructions rendered from ``mia/mcp/instructions.md.j2`` with the live tool names (P16.17).
+    """The server instructions rendered from ``mia/mcp/instructions.md.j2`` (P16.17).
 
-    ``mia dev instructions --write`` writes the result to the committed ``instructions.md`` snapshot that
-    ``instructions:lint`` reads; ``test_mcp_instructions.py`` checks that the two are equal.
+    Since P21.05 the template has no placeholder: the per-scope tool list left it for the pointer to
+    ``mia://guide/tools``, which lists every live tool with its scope (P16.16), so the text stays under the
+    4,000-character cap. ``mia dev instructions --write`` writes the result to the committed
+    ``instructions.md`` snapshot that ``instructions:lint`` reads; ``test_mcp_instructions.py`` checks that
+    the two are equal.
     """
-    template = files("mia.mcp").joinpath(INSTRUCTIONS_TEMPLATE).read_text(encoding="utf-8")
-    text = template.replace(TOOLS_BY_SCOPE, tools_by_scope())
+    text = files("mia.mcp").joinpath(INSTRUCTIONS_TEMPLATE).read_text(encoding="utf-8")
     if "{{" in text or "}}" in text:
         raise ValueError(f"{INSTRUCTIONS_TEMPLATE}: unknown placeholder left after rendering")
     return text

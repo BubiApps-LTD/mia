@@ -184,3 +184,58 @@ async def test_the_setup_token_reads_every_guide_the_instructions_send_it_to(app
         await _read(app_client, NO_READ, SETUP_GUIDE_URI)
     with pytest.raises(ResourceError, match="no read scope"):
         await _read(app_client, NO_READ, "mia://guide/source/revenuecat")
+
+
+async def test_setup_prompt_is_method_only(app_client: TestClient) -> None:
+    """P21.05 (AS-6): clients with prompts get ``/mia:setup``. ``prompts/list`` holds ``setup`` in sorted
+    order; the prompt names only registered tools, passes ``instructions:lint`` (no formula, threshold, rule
+    table or ad-control decision), tells the agent never to ask for a secret in chat, and the
+    ``mia://guide/setup`` body names the prompt."""
+    from mia.mcp.tools import TOOLS
+
+    server = _server(app_client)
+    names = [p.name for p in await server.list_prompts()]
+    assert "setup" in names
+    assert names == sorted(names)
+    assert "setup" in SETUP_PROMPTS
+    text = load_setup_prompt("setup")
+    rendered = await server.get_prompt("setup", {})
+    assert rendered.messages[0].content.text == text
+    named = {c for c in re.findall(r"`([^`(]+)(?:\([^`]*\))?`", text) if re.fullmatch(r"[a-z][a-z0-9_]*", c)}
+    named -= {
+        "setup",
+        "connect_source",
+        "first_question",
+        "demo",
+        "connect",
+        "mode",
+        "first_project",
+        "complete",
+    }
+    assert named, text
+    assert named <= set(TOOLS), named - set(TOOLS)
+    for tool in (
+        "setup_status",
+        "setup_step",
+        "projects_list",
+        "sql_query",
+        "app_add",
+        "github_repos_list",
+        "project_repo_add",
+        "sync_request",
+        "sync_status",
+    ):
+        assert f"`{tool}" in text, tool
+    lint = _lint()
+    rel = "backend/mia/mcp/prompts/setup.md"
+    assert rel in lint.targets(str(REPO))
+    assert lint.check(str(REPO), [rel]) == []
+    assert re.search(
+        r"[Nn]ever ask (?:the human |the user )?for a (?:secret|key)[^.]*in (?:the )?chat", text
+    ), text
+    steps = re.sub(r"(?m)^\d+\. ", "", text)  # the step numbers of the method list
+    assert not re.search(r"\d", steps), "method only: no numbers, durations or thresholds"
+    guide = await _read(app_client, ALL, SETUP_GUIDE_URI)
+    assert "`setup` prompt" in guide
+    generic = await _read(app_client, RESTRICTED, SETUP_GUIDE_URI)
+    assert "`setup` prompt" in generic

@@ -19,8 +19,9 @@ work, so the guide cannot drift from it:
   the docs) with its scope (``mia.mcp.tools.TOOL_SCOPES``), its project rule (U-09) and the first sentence
   of its description.
 
-Prompts: ``connect_source`` and ``first_question``, method templates like the six D-11 prompts
-(``mia.mcp.resources``), packaged under ``mia/mcp/prompts/`` and kept method-only by ``instructions:lint``.
+Prompts: ``setup`` (P21.05), ``connect_source`` and ``first_question``, method templates like the six D-11
+prompts (``mia.mcp.resources``), packaged under ``mia/mcp/prompts/`` and kept method-only by
+``instructions:lint``.
 """
 
 import re
@@ -73,6 +74,10 @@ READ_SCOPE: Final = "read"
 CREDENTIAL_TOOL: Final = "connection_credential_link"
 
 SETUP_PROMPTS: Final = {
+    "setup": (
+        "Set MIA up",
+        "Method for setting MIA up end to end: demo data or your own apps, every step done by the agent.",
+    ),
     "connect_source": (
         "Connect a source",
         "Method for connecting one source: read its guide page, send the human to MIA's key page, test.",
@@ -167,6 +172,10 @@ def connect_source(source: SourceArg = None, project: ProjectArg = None) -> str:
 
 def first_question(project: ProjectArg = None) -> str:
     return render_first_question(project)
+
+
+def setup_prompt() -> str:
+    return load_setup_prompt("setup")
 
 
 # --- the tools guide --------------------------------------------------------------------------------------
@@ -458,8 +467,8 @@ def setup_markdown(status: SetupStatusResult | None, why_not: str | None = None)
         "- `connection_writes_disable` (scope `configure`) deletes an ad connection's write key; "
         "`connection_disconnect` (scope `admin`) stops a connection after the human confirms, or hands you "
         "its panel page. Synced data stays.",
-        "- The `connect_source` prompt holds the method; `first_question` the first question once data "
-        "synced.",
+        "- The `setup` prompt holds the whole setup method (demo data or your own apps); `connect_source` "
+        "connecting one source; `first_question` the first question once data synced.",
     ]
     return "\n".join(lines) + "\n"
 
@@ -526,6 +535,7 @@ def register_guide(server: MCPServer, setup: SetupToolService | None = None) -> 
         return source_markdown(spec)
 
     prompt_fns: dict[str, Callable[..., str]] = {
+        "setup": setup_prompt,
         "connect_source": connect_source,
         "first_question": first_question,
     }

@@ -247,15 +247,15 @@ async def test_instructions_fit_the_cap_and_match_the_render(data_dir: Path) -> 
     assert "approv" in head
     assert SNAPSHOT.read_text(encoding="utf-8") == rendered, "run `uv run mia dev instructions --write`"
     assert TEMPLATE.is_file()
-    # Every backticked tool exists on the live server, and every registered tool is listed under its scope.
+    # Every backticked tool exists on the live server. P21.05: the per-scope tool list left the text (it
+    # was about 1,700 of 3,997 characters); `mia://guide/tools` lists every live tool with its scope.
     live = await _tools(data_dir)
     named = {c for c in re.findall(r"`([^`]+)`", rendered) if TOOL_LIKE.match(c)}
     assert named - set(live) == set()
-    assert set(TOOL_SCOPES) <= named
     for scope in SCOPES:
         tools = [n for n, s in TOOL_SCOPES.items() if s == scope]
         if tools:
-            assert f"{scope}: " + ", ".join(f"`{n}`" for n in tools) in rendered, scope
+            assert f"- {scope}: " + ", ".join(f"`{n}`" for n in tools) not in rendered, scope
     # The lint enforces the character cap and the first-paragraph check.
     lint = _lint()
     assert lint.CHAR_CAP == CHAR_CAP
@@ -307,3 +307,34 @@ async def test_how_to_start_points_to_the_memory_brief_and_rules(data_dir: Path)
     lint = _lint()
     assert tuple(lint.headings(TEXT)) == lint.HEADINGS
     assert len(TEXT) < CHAR_CAP
+
+
+# --- P21.05: the first paragraph starts setup -------------------------------------------------------------
+
+
+def test_first_paragraph_starts_setup() -> None:
+    """P21.05 (AS-6, F11): an agent that reads only the first 512 characters starts setup the right way:
+    the first paragraph ends within 512 characters and says MIA does not compute, a human approves, start
+    with ``setup_status``, the setup method (``mia://guide/setup``), never ask for a secret in chat, and
+    where the tool list is (``mia://guide/tools``). The whole text stays under 4,000 characters, counted as
+    characters, with no placeholder left, and the committed snapshot equals the render."""
+    from mia.mcp.server import render_instructions
+
+    lint = _lint()
+    rendered = render_instructions()
+    end, para = lint.first_paragraph(rendered)
+    assert end <= FIRST, end
+    plain = para.replace("`", "")
+    for needle in ("setup_status", "does not compute", "approv", "mia://guide/setup", "mia://guide/tools"):
+        assert needle in plain, needle
+    assert "secret" in plain
+    assert "chat" in plain
+    assert "setup_status" in lint.FIRST_NEEDS
+    assert len(rendered) < CHAR_CAP, len(rendered)
+    # characters, not bytes: a non-ASCII character in the template counts once
+    assert len("é" * (CHAR_CAP - 1)) == CHAR_CAP - 1
+    assert "{{" not in rendered
+    assert "}}" not in rendered
+    assert "{{" not in TEMPLATE.read_text(encoding="utf-8")
+    assert SNAPSHOT.read_text(encoding="utf-8") == rendered
+    assert lint.check(str(REPO), [lint.INSTRUCTIONS]) == []
