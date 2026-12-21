@@ -355,6 +355,15 @@ class FakePanel {
             active: true,
           })),
           projects: [{ project_id: "p-abc", name: "Snap Notes" }],
+          presets: [
+            { id: "analyst", label: "Analyst", scopes: ["read", "sync", "memory"] },
+            {
+              id: "setup",
+              label: "Set up MIA with my agent",
+              scopes: ["read", "sync", "memory", "configure", "secrets"],
+            },
+          ],
+          default_preset: "setup",
         });
       case "POST /api/mcp/tokens":
         this.tokens += 1;
@@ -609,24 +618,27 @@ describe("setup wizard", () => {
       expect(skipped.className).not.toMatch(/line-through/);
     }
     expect(progress.querySelector('[aria-current="step"]')).toHaveTextContent("Connect your agent");
-    // P13.21: the same flow as the Agents page: place, client, a token named after both, the steps
+    // P13.21, P20.04: the same flow as the Agents page: client, place, a token named after both, the steps
     expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([
-      "1. Where does your agent run?",
-      "2. Pick your client",
+      "1. Pick your client",
+      "2. Where does it run?",
       "3. Create an access token",
       "4. Set up Claude Desktop",
     ]);
-    expect(await screen.findByLabelText("Token name")).toHaveValue("Claude Desktop on this server");
+    expect(await screen.findByLabelText("Token name")).toHaveValue(
+      "Claude Desktop on this computer",
+    );
     fireEvent.click(screen.getByRole("radio", { name: "Claude Code" }));
-    expect(screen.getByLabelText("Token name")).toHaveValue("Claude Code on this server");
+    expect(screen.getByLabelText("Token name")).toHaveValue("Claude Code on this computer");
     expect(button("Copy Claude Code command")).toBeDisabled();
     expect(button("Finish setup")).toBeDisabled();
     click("Create token");
     await screen.findByText("Copy this token now. You can't view it again.");
     expect(panel.tokenRequests).toEqual([
       {
-        name: "Claude Code on this server",
-        scopes: ["read"],
+        name: "Claude Code on this computer",
+        // P20.04 (X-25): the form's default preset can set MIA up
+        scopes: ["read", "sync", "memory", "configure", "secrets"],
         projects: null,
         user_level_tables: true,
       },
@@ -1103,7 +1115,7 @@ describe("setup wizard", () => {
     panel.completed = true;
     panel.tokens = 1;
     panel.calls = [
-      { called_at: new Date().toISOString(), token_name: "Claude Code on this server" },
+      { called_at: new Date().toISOString(), token_name: "Claude Code on this computer" },
     ];
     renderPanel(panel, "/setup?step=9");
     await step("Done");

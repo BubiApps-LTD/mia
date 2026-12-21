@@ -148,6 +148,7 @@ from mia.manage.settings import (
 from mia.manage.tokens import (
     BUNDLE_FILE_NAME,
     BUNDLE_MEDIA_TYPE,
+    McpPreset,
     McpProjectChoice,
     McpTab,
     McpTokenInfo,
@@ -721,6 +722,10 @@ class TokensListResult(_Out):
     public_url: str | None = Field(description="The public HTTPS URL (null: local use only).")
     tokens: list[McpTokenInfo] = Field(description="Every token, active and revoked: metadata only (U-08).")
     projects: list[McpProjectChoice] = Field(description="The projects a token can be limited to.")
+    presets: list[McpPreset] = Field(
+        description="The token presets of the panel form and mia mcp-token create --preset (scopes only)."
+    )
+    default_preset: str = Field(description="The preset the panel form starts on.")
 
 
 class TokenRevokeResult(_Out):
@@ -772,6 +777,8 @@ class TokenToolService:
             public_url=tab.public_url,
             tokens=[_safe_info(t) for t in tab.tokens],
             projects=[p.model_copy(update={"name": escape(p.name)}) for p in tab.projects],
+            presets=tab.presets,
+            default_preset=tab.default_preset,
         )
 
     def revoke(self, caller: Caller, token_id: str) -> TokenRevokeResult:

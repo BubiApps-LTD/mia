@@ -5,13 +5,16 @@
 - ``mcp_tab`` is the body of ``GET /api/mcp`` (``getMcpTab``) and of the MCP tool ``tokens_list``: the
   endpoint, every token (active and revoked) and the projects a token can be limited to. Never a token or its
   hash (U-08): ``TokenStore.list`` reads neither.
+- ``mcp_tab`` also carries the token presets (``presets``, ``default_preset``; P20.04): the one list in
+  ``mia.mcp.tokens.TOKEN_PRESETS`` that the panel form, ``tokens_list`` and ``mia mcp-token create --preset``
+  share.
 - ``revoke_token`` is the body of ``POST /api/mcp/tokens/{token_id}/revoke`` (``revokeMcpToken``) and of
   ``token_revoke``: idempotent, it takes effect on the token's next MCP request (401).
 - ``bundle_bytes`` is the body of ``GET /api/mcp/bundle`` (``downloadMcpBundle``) and of ``mcp_bundle_get``:
   the deterministic Claude Desktop extension ``mia.mcpb`` (``mia.mcp.mcpb.build_mcpb``), the same bytes
   ``mia mcp-bundle`` writes. It holds no token and no user data.
 
-The models keep their names and fields: ``panel/openapi.json`` does not change.
+The models keep their names; P20.04 added ``McpPreset`` and the two preset fields of ``McpTab``.
 """
 
 import tempfile
@@ -22,13 +25,14 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy import Engine
 
 from mia.mcp.mcpb import build_mcpb
-from mia.mcp.tokens import TokenInfo, TokenStore, endpoint_url
+from mia.mcp.tokens import DEFAULT_PRESET, TOKEN_PRESETS, TokenInfo, TokenStore, endpoint_url
 from mia.state.projects import ProjectStore
 from mia.state.settings import public_url
 
 __all__ = [
     "BUNDLE_FILE_NAME",
     "BUNDLE_MEDIA_TYPE",
+    "McpPreset",
     "McpProjectChoice",
     "McpTab",
     "McpTokenInfo",
@@ -37,6 +41,7 @@ __all__ = [
     "mcp_tab",
     "revoke_token",
     "token_info",
+    "token_presets",
 ]
 
 BUNDLE_FILE_NAME: Final = "mia.mcpb"
@@ -52,6 +57,22 @@ class _Body(BaseModel):
 class McpProjectChoice(_Body):
     project_id: str
     name: str
+
+
+class McpPreset(_Body):
+    """A token preset the create form offers (P20.04): a name and its scopes in canonical order."""
+
+    id: str
+    label: str
+    scopes: list[Scope]
+
+
+def token_presets() -> list[McpPreset]:
+    """``TOKEN_PRESETS`` as the panel and ``tokens_list`` show them."""
+    return [
+        McpPreset(id=p.preset_id, label=p.label, scopes=list(p.scopes))  # type: ignore[arg-type]
+        for p in TOKEN_PRESETS
+    ]
 
 
 class McpTokenInfo(_Body):
@@ -75,6 +96,10 @@ class McpTab(_Body):
     public_url: str | None
     tokens: list[McpTokenInfo]
     projects: list[McpProjectChoice]
+    presets: list[McpPreset]
+    """The token presets (P20.04); the panel's checkboxes are the third, custom choice."""
+    default_preset: str
+    """The preset the create form starts on: ``setup``, so the defaults can set MIA up (X-25)."""
 
 
 def token_info(token: TokenInfo) -> McpTokenInfo:
@@ -103,6 +128,8 @@ def mcp_tab(engine: Engine) -> McpTab:
             McpProjectChoice(project_id=p.project_id, name=p.name)
             for p in ProjectStore(engine).snapshot().projects
         ],
+        presets=token_presets(),
+        default_preset=DEFAULT_PRESET,
     )
 
 

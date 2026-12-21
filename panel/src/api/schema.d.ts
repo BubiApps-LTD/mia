@@ -3304,6 +3304,18 @@ export interface components {
             /** Token */
             token: string;
         };
+        /**
+         * McpPreset
+         * @description A token preset the create form offers (P20.04): a name and its scopes in canonical order.
+         */
+        McpPreset: {
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+            /** Scopes */
+            scopes: ("read" | "sync" | "propose" | "memory" | "configure" | "secrets" | "admin")[];
+        };
         /** McpProjectChoice */
         McpProjectChoice: {
             /** Name */
@@ -3313,8 +3325,12 @@ export interface components {
         };
         /** McpTab */
         McpTab: {
+            /** Default Preset */
+            default_preset: string;
             /** Endpoint */
             endpoint: string;
+            /** Presets */
+            presets: components["schemas"]["McpPreset"][];
             /** Projects */
             projects: components["schemas"]["McpProjectChoice"][];
             /** Public Url */

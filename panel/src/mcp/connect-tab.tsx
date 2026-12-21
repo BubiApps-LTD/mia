@@ -13,13 +13,14 @@ import { formatUtc } from "@/connections/shared";
 import {
   type AgentPlace,
   CLIENTS,
+  PLACES,
   type ClientId,
-  clientsFor,
   clientSteps,
   defaultTokenName,
   hasPlaceholder,
   lastCallText,
-  PLACES,
+  placeFor,
+  placesFor,
   type StepCode,
   TRY_ASKING,
   usesToken,
@@ -187,11 +188,13 @@ function ShownOnceToken({ issued, onDone }: { issued: McpIssuedToken; onDone: ()
   );
 }
 
-/** Step 1 of the flow: where the agent runs (P13.21). */
+/** Step 2 of the flow: where the agent runs; it follows the client and can be changed (P20.04, X-26). */
 function PlaceChoice({
+  offered,
   place,
   onChange,
 }: {
+  offered: readonly (typeof PLACES)[number][];
   place: AgentPlace;
   onChange: (place: AgentPlace) => void;
 }) {
@@ -199,7 +202,7 @@ function PlaceChoice({
   return (
     <fieldset className="space-y-2">
       <legend className="sr-only">Where your agent runs</legend>
-      {PLACES.map((p) => (
+      {offered.map((p) => (
         <label
           key={p.id}
           className="flex items-start gap-2 rounded-md border border-border p-3 text-sm has-[:checked]:border-primary"
@@ -227,7 +230,7 @@ function PlaceChoice({
 }
 
 /**
- * Step 2: the client, as a segmented control (a choice, not page tabs). The checked segment uses the
+ * Step 1: the client, as a segmented control (a choice, not page tabs). The checked segment uses the
  * V-19 active-segment pair: the lighter fill and a 2 px primary underline on the muted track.
  */
 function ClientChoice({
@@ -284,37 +287,11 @@ function RemoteBlocker() {
   );
 }
 
-/** Clients that normally run on the owner's own computer, not on the server (P13.27, R-11). */
-const DESKTOP_CLIENTS: readonly ClientId[] = ["claude_desktop", "cursor"];
-
 /**
- * A desktop client paired with "On this server" while MIA has no public HTTPS address (R-11): the
- * address in the steps works only on the server itself, so say how to reach it from a laptop.
- */
-function DesktopOnServerWarning({ label }: { label: string }) {
-  return (
-    <Alert variant="warning" role="note" data-desktop-warning="">
-      <TriangleAlert aria-hidden="true" />
-      <AlertTitle className="line-clamp-none">
-        {label} usually runs on your own computer.
-      </AlertTitle>
-      <AlertDescription>
-        <p>
-          The address below works only on this server. To connect from your computer, set a public
-          HTTPS address in Settings → General and pick &quot;On another computer&quot;.
-        </p>
-        <Link to="/settings/general" className="font-medium text-foreground underline">
-          Set up remote access
-        </Link>
-      </AlertDescription>
-    </Alert>
-  );
-}
-
-/**
- * The connect flow (P13.11, reordered in P13.21), shared by the Agents page and the setup wizard's agent
- * step: 1) where the agent runs, 2) the client, 3) a scoped token named after both, 4) only that client's
- * steps with the real endpoint and the new token filled in, ending with the first call arriving.
+ * The connect flow (P13.11, reordered in P13.21 and P20.04), shared by the Agents page and the setup
+ * wizard's agent step: 1) the client, 2) where it runs (inferred from the client, X-26), 3) a scoped token
+ * named after both, 4) only that client's steps with the real endpoint and the new token filled in, ending
+ * with the first call arriving. The public HTTPS address is asked for only when the chosen place needs it.
  */
 export function ConnectTab({
   tab,
@@ -335,55 +312,54 @@ export function ConnectTab({
   tryAsking?: boolean;
 }) {
   const id = useId();
-  const [place, setPlace] = useState<AgentPlace>(tab.public_url === null ? "server" : "remote");
   const [client, setClient] = useState<ClientId>("claude_desktop");
-  const offered = clientsFor(place);
-  const shown = offered.some((c) => c.id === client) ? client : "claude_desktop";
-  const label = CLIENTS.find((c) => c.id === shown)?.label ?? shown;
+  const [place, setPlace] = useState<AgentPlace>(() => placeFor("claude_desktop", tab.public_url));
+  const offered = placesFor(client);
+  const label = CLIENTS.find((c) => c.id === client)?.label ?? client;
   const blocked = place === "remote" && tab.public_url === null;
-  const signsIn = !blocked && !usesToken(shown);
-  const desktopOnServer =
-    place === "server" && tab.public_url === null && DESKTOP_CLIENTS.includes(shown);
+  const signsIn = !blocked && !usesToken(client);
   useEffect(() => {
     onSignsIn?.(signsIn);
   }, [onSignsIn, signsIn]);
   return (
     <div className="space-y-6">
+      <section className="space-y-3" aria-labelledby={`${id}-client`}>
+        <h2 id={`${id}-client`} className="text-lg font-semibold">
+          1. Pick your client
+        </h2>
+        <ClientChoice
+          offered={CLIENTS}
+          client={client}
+          onChange={(next) => {
+            setClient(next);
+            setPlace(placeFor(next, tab.public_url));
+          }}
+        />
+      </section>
       <section className="space-y-3" aria-labelledby={`${id}-place`}>
         <h2 id={`${id}-place`} className="text-lg font-semibold">
-          1. Where does your agent run?
+          2. Where does it run?
         </h2>
-        <PlaceChoice place={place} onChange={setPlace} />
+        <PlaceChoice offered={offered} place={place} onChange={setPlace} />
         {blocked ? <RemoteBlocker /> : null}
       </section>
       {blocked ? null : (
         <>
-          <section className="space-y-3" aria-labelledby={`${id}-client`}>
-            <h2 id={`${id}-client`} className="text-lg font-semibold">
-              2. Pick your client
-            </h2>
-            <ClientChoice
-              offered={offered}
-              client={shown}
-              onChange={(next) => {
-                setClient(next);
-              }}
-            />
-            {desktopOnServer ? <DesktopOnServerWarning label={label} /> : null}
-          </section>
           <section className="space-y-3" aria-labelledby={`${id}-token`}>
             <h2 id={`${id}-token`} className="text-lg font-semibold">
               3. Create an access token
             </h2>
-            {!usesToken(shown) ? (
+            {!usesToken(client) ? (
               <p className="text-sm">
                 {label} signs in to MIA with your panel password instead of a token.
               </p>
             ) : issued === null ? (
               <TokenCreateForm
-                key={`${shown}-${place}`}
+                key={`${client}-${place}`}
                 projects={tab.projects}
-                defaultName={defaultTokenName(shown, place)}
+                presets={tab.presets}
+                defaultPreset={tab.default_preset}
+                defaultName={defaultTokenName(client, place)}
                 onCreated={(created) => {
                   onIssued(created);
                 }}
@@ -401,7 +377,7 @@ export function ConnectTab({
             <h2 id={`${id}-steps`} className="text-lg font-semibold">
               {SETUP_STEP}. Set up {label}
             </h2>
-            <ClientSteps client={shown} tab={tab} token={issued?.token ?? null} />
+            <ClientSteps client={client} tab={tab} token={issued?.token ?? null} />
           </section>
         </>
       )}

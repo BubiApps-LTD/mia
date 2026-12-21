@@ -29507,6 +29507,8 @@ None.
 | `public_url` | string | The public HTTPS URL (null: local use only). |
 | `tokens` | array of McpTokenInfo | Every token, active and revoked: metadata only (U-08). |
 | `projects` | array of McpProjectChoice | The projects a token can be limited to. |
+| `presets` | array of McpPreset | The token presets of the panel form and mia mcp-token create --preset (scopes only). |
+| `default_preset` | string | The preset the panel form starts on. |
 
 <details>
 <summary>JSON schemas</summary>
@@ -29520,6 +29522,43 @@ None.
   },
   "outputSchema": {
     "$defs": {
+      "McpPreset": {
+        "additionalProperties": false,
+        "description": "A token preset the create form offers (P20.04): a name and its scopes in canonical order.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "scopes": {
+            "items": {
+              "enum": [
+                "read",
+                "sync",
+                "propose",
+                "memory",
+                "configure",
+                "secrets",
+                "admin"
+              ],
+              "type": "string"
+            },
+            "title": "Scopes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "scopes"
+        ],
+        "title": "McpPreset",
+        "type": "object"
+      },
       "McpProjectChoice": {
         "additionalProperties": false,
         "properties": {
@@ -29696,6 +29735,19 @@ None.
         },
         "title": "Projects",
         "type": "array"
+      },
+      "presets": {
+        "description": "The token presets of the panel form and mia mcp-token create --preset (scopes only).",
+        "items": {
+          "$ref": "#/$defs/McpPreset"
+        },
+        "title": "Presets",
+        "type": "array"
+      },
+      "default_preset": {
+        "description": "The preset the panel form starts on.",
+        "title": "Default Preset",
+        "type": "string"
       }
     },
     "required": [
@@ -29703,7 +29755,9 @@ None.
       "endpoint",
       "public_url",
       "tokens",
-      "projects"
+      "projects",
+      "presets",
+      "default_preset"
     ],
     "title": "TokensListResult",
     "type": "object"

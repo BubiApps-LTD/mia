@@ -136,6 +136,8 @@ function mcp(active: boolean): McpTab {
     endpoint: "http://panel.test/mcp",
     public_url: null,
     projects: [],
+    presets: [],
+    default_preset: "setup",
     tokens: active
       ? [
           {

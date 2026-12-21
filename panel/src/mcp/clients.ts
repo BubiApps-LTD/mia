@@ -1,16 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { lastSyncText } from "@/connections/state";
+import type { McpTokenInfo } from "@/api/client";
 
 /** Where the agent runs (P13.21): the first question of the connect flow. */
 export type AgentPlace = "server" | "remote";
 
 export const PLACES: readonly { id: AgentPlace; label: string; hint: string }[] = [
-  { id: "server", label: "On this server", hint: "The same machine MIA runs on." },
+  {
+    id: "server",
+    label: "On this computer",
+    hint: "The computer MIA runs on: your own computer, or the server itself.",
+  },
   {
     id: "remote",
     label: "On another computer",
-    hint: "Your laptop, or a web app such as ChatGPT. Needs a public HTTPS address.",
+    hint: "A laptop that reaches MIA over the internet, or a web app such as ChatGPT. Needs a public HTTPS address.",
   },
 ];
 
@@ -25,9 +30,22 @@ export const CLIENTS = [
 
 export type ClientId = (typeof CLIENTS)[number]["id"];
 
-/** ChatGPT connects from the internet, so it is offered only for an agent on another computer. */
-export function clientsFor(place: AgentPlace): (typeof CLIENTS)[number][] {
-  return CLIENTS.filter((c) => place === "remote" || c.id !== "chatgpt");
+/** Clients that normally run on the owner's own computer, not on the server (P13.27, R-11). */
+export const DESKTOP_CLIENTS: readonly ClientId[] = ["claude_desktop", "cursor"];
+
+/** The places a client can run: ChatGPT connects from the internet, so only from another computer. */
+export function placesFor(client: ClientId): (typeof PLACES)[number][] {
+  return PLACES.filter((p) => client !== "chatgpt" || p.id === "remote");
+}
+
+/**
+ * Where the chosen client most likely runs (P20.04, X-26): the place follows the client. ChatGPT is always
+ * remote; a desktop client is on the owner's computer, which is MIA's own computer on a loopback install
+ * and another computer once MIA has a public address; a command-line client runs beside MIA.
+ */
+export function placeFor(client: ClientId, publicUrl: string | null): AgentPlace {
+  if (client === "chatgpt") return "remote";
+  return publicUrl !== null && DESKTOP_CLIENTS.includes(client) ? "remote" : "server";
 }
 
 /** ChatGPT signs in with OAuth; every other client takes a scoped token. */
@@ -38,7 +56,7 @@ export function usesToken(client: ClientId): boolean {
 /** The token name the create form starts with: the client and where it runs (U-28, V-02). */
 export function defaultTokenName(client: ClientId, place: AgentPlace): string {
   const label = CLIENTS.find((c) => c.id === client)?.label ?? "Agent";
-  return place === "server" ? `${label} on this server` : `${label} on my computer`;
+  return place === "server" ? `${label} on this computer` : `${label} on another computer`;
 }
 
 /** The panel route that serves the same `mia.mcpb` as `mia mcp-bundle` (P13.21). */
@@ -237,3 +255,14 @@ export const TRY_ASKING = [
   "Using MIA, how did installs and trial starts move per country last week?",
   "Using MIA, list the newest one- and two-star App Store reviews.",
 ] as const;
+
+/** The short permission names a token row and a preset card show (the checkboxes say what each allows). */
+export const PERMISSION_NAMES: Record<McpTokenInfo["scopes"][number], string> = {
+  read: "Read data",
+  sync: "Request syncs",
+  propose: "Suggest ad changes",
+  memory: "Write project memory",
+  configure: "Change setup",
+  secrets: "Key entry pages",
+  admin: "Administer",
+};

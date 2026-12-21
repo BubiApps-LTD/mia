@@ -8,23 +8,24 @@ import { errorMessage, useApi } from "@/api/context";
 import { MCP_QUERY_KEY, useMcpCalls, useMcpTab } from "@/api/queries";
 import { QueryFallback } from "@/components/states";
 import { ErrorText } from "@/components/form";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ConnectTab } from "@/mcp/connect-tab";
 import { OAuthClientsSection } from "@/mcp/oauth-section";
+import { PERMISSION_NAMES } from "@/mcp/clients";
 import { SELECT_CLASS } from "@/projects/shared";
 import { LocalTime } from "@/components/local-time";
-
-/** The short permission names a token row shows (the create form says what each allows). */
-const PERMISSION_NAMES: Record<McpTokenInfo["scopes"][number], string> = {
-  read: "Read data",
-  sync: "Request syncs",
-  propose: "Suggest ad changes",
-  memory: "Write project memory",
-  configure: "Change setup",
-  secrets: "Key entry pages",
-  admin: "Administer",
-};
 
 type Project = McpTab["projects"][number];
 
@@ -70,15 +71,33 @@ function TokenRow({ token, projects }: { token: McpTokenInfo; projects: Project[
           </p>
         </div>
         {token.active ? (
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={busy}
-            aria-label={`Revoke ${token.name}`}
-            onClick={() => void revoke()}
-          >
-            Revoke
-          </Button>
+          // P20.04 (X-24): revoking cannot be undone, so it asks first
+          <AlertDialog>
+            <AlertDialogTrigger asChild>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={busy}
+                aria-label={`Revoke ${token.name}`}
+              >
+                Revoke
+              </Button>
+            </AlertDialogTrigger>
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>{`Revoke ${token.name}?`}</AlertDialogTitle>
+                <AlertDialogDescription>
+                  The agent using it loses access at its next call.
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel>Cancel</AlertDialogCancel>
+                <AlertDialogAction variant="destructive" onClick={() => void revoke()}>
+                  Revoke token
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
         ) : null}
       </div>
       <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">

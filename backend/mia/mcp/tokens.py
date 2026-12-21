@@ -20,6 +20,10 @@
   every active stored hash with ``hmac.compare_digest``. Unknown, malformed and revoked tokens get ``None``,
   which the SDK turns into ``401``. The returned ``MiaAccessToken`` carries the token ID (never the token),
   its scopes and its project restriction for the tools.
+- Presets (P20.04, X-25): ``TOKEN_PRESETS`` is the one list the panel form, ``GET /api/mcp``,
+  ``tokens_list`` and ``mia mcp-token create --preset`` share. ``analyst`` = read, sync, memory; ``setup``
+  ("Set up MIA with my agent", the panel form's default ``DEFAULT_PRESET``) adds configure and secrets. No
+  preset holds ``propose`` or ``admin``: ad proposals and token management stay a deliberate choice.
 - ``client_snippets`` builds the ready-to-paste configuration for Claude Code, Cursor, Codex CLI and Gemini
   CLI; it is shown together with the token, once.
 - ``local_origin`` (P20.03) is the host-side address of the panel and ``/mcp`` from ``MIA_LOCAL_URL``
@@ -55,6 +59,34 @@ TOKEN_PREFIX: Final = "mia_"  # noqa: S105 - a format prefix, not a secret
 SCOPES: Final = ("read", "sync", "propose", "memory", "configure", "secrets", "admin")
 SCOPE_REQUIRES: Final = {"memory": ("read",)}
 """Scopes a token may hold only together with others (ADR-0051, P18.12): ``memory`` needs ``read``."""
+
+
+@dataclass(frozen=True)
+class TokenPreset:
+    """A named set of scopes the token form and the CLI offer (P20.04); scopes in ``SCOPES`` order."""
+
+    preset_id: str
+    label: str
+    scopes: tuple[str, ...]
+
+
+TOKEN_PRESETS: Final = (
+    TokenPreset("analyst", "Analyst", ("read", "sync", "memory")),
+    TokenPreset("setup", "Set up MIA with my agent", ("read", "sync", "memory", "configure", "secrets")),
+)
+DEFAULT_PRESET: Final = "setup"
+"""The preset the panel's token form starts on: an owner who accepts the defaults can set MIA up (X-25)."""
+
+
+def preset_scopes(preset_id: str) -> tuple[str, ...]:
+    """The scopes of a preset; ``TokenError`` for an unknown preset."""
+    for preset in TOKEN_PRESETS:
+        if preset.preset_id == preset_id:
+            return preset.scopes
+    names = ", ".join(p.preset_id for p in TOKEN_PRESETS)
+    raise TokenError(f"unknown preset: {preset_id}; allowed: {names}")
+
+
 DEFAULT_PORT: Final = 8790
 DEFAULT_LOCAL_ORIGIN: Final = f"http://127.0.0.1:{DEFAULT_PORT}"
 LOCAL_ENDPOINT: Final = f"{DEFAULT_LOCAL_ORIGIN}/mcp"

@@ -7,9 +7,14 @@ import { errorMessage, useApi } from "@/api/context";
 import { ErrorText, Field } from "@/components/form";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { PERMISSION_NAMES } from "@/mcp/clients";
 
 type Permission = McpTokenInfo["scopes"][number];
 type Project = McpTab["projects"][number];
+type Preset = McpTab["presets"][number];
+
+/** The third choice beside the server's presets: the checkboxes themselves (P20.04). */
+const CUSTOM = "custom";
 
 const PERMISSION_LABELS: Record<Permission, string> = {
   read: "Read data: browse tables and run queries",
@@ -68,22 +73,31 @@ export function CopyBlock({ label, text }: { label: string; text: string }) {
 }
 
 /**
- * Create an MCP token: name, scopes and all or selected projects. The panel MCP tab and the setup wizard's
- * step 8 use this same form and route (`POST /api/mcp/tokens`).
+ * Create an MCP token: name, a preset or custom scopes, and all or selected projects. The panel MCP tab and
+ * the setup wizard's step 8 use this same form and route (`POST /api/mcp/tokens`). It starts on the server's
+ * default preset; ticking or unticking a permission switches to Custom (P20.04).
  */
 export function TokenCreateForm({
   projects,
+  presets,
+  defaultPreset,
   defaultName = "",
   onCreated,
 }: {
   projects: Project[];
+  /** The presets of `GET /api/mcp` (`mia.mcp.tokens.TOKEN_PRESETS`), shared with MCP and the CLI. */
+  presets: Preset[];
+  /** The preset the form starts on: "Set up MIA with my agent", so the defaults can set MIA up (X-25). */
+  defaultPreset: string;
   defaultName?: string;
   onCreated: (issued: McpIssuedToken) => void;
 }) {
   const client = useApi();
   const id = useId();
   const [name, setName] = useState(defaultName);
-  const [scopes, setScopes] = useState<Permission[]>(["read"]);
+  const initial = presets.find((p) => p.id === defaultPreset);
+  const [preset, setPreset] = useState<string>(initial === undefined ? CUSTOM : initial.id);
+  const [scopes, setScopes] = useState<Permission[]>(initial?.scopes ?? ["read"]);
   const [allProjects, setAllProjects] = useState(true);
   const [selected, setSelected] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -136,6 +150,43 @@ export function TokenCreateForm({
           />
         )}
       </Field>
+      <fieldset className="space-y-2">
+        <legend className="text-sm font-medium">What the agent may do</legend>
+        <div className="grid gap-2 sm:grid-cols-3">
+          {[
+            ...presets.map((p) => ({
+              id: p.id,
+              label: p.label,
+              hint: p.scopes.map((s) => PERMISSION_NAMES[s]).join(", "),
+            })),
+            { id: CUSTOM, label: "Custom", hint: "Choose the permissions below." },
+          ].map((card) => (
+            <label
+              key={card.id}
+              className="flex items-start gap-2 rounded-md border border-border p-3 text-sm has-[:checked]:border-primary"
+            >
+              <input
+                type="radio"
+                name={`${id}-preset`}
+                className="mt-1"
+                checked={preset === card.id}
+                aria-describedby={`${id}-preset-${card.id}`}
+                onChange={() => {
+                  setPreset(card.id);
+                  const chosen = presets.find((p) => p.id === card.id);
+                  if (chosen !== undefined) setScopes(chosen.scopes);
+                }}
+              />
+              <span>
+                <span className="block font-medium">{card.label}</span>
+                <span id={`${id}-preset-${card.id}`} className="block text-muted-foreground">
+                  {card.hint}
+                </span>
+              </span>
+            </label>
+          ))}
+        </div>
+      </fieldset>
       <fieldset className="space-y-1">
         <legend className="text-sm font-medium">Permissions</legend>
         {PERMISSION_ORDER.map((scope) => (
@@ -145,6 +196,7 @@ export function TokenCreateForm({
               checked={scopes.includes(scope)}
               onChange={(e) => {
                 const on = e.target.checked;
+                setPreset(CUSTOM);
                 setScopes((current) =>
                   on ? [...current, scope] : current.filter((s) => s !== scope),
                 );

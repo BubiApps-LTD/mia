@@ -143,7 +143,14 @@ const API: Record<string, unknown> = {
       },
     ],
   },
-  "/api/mcp": { endpoint: "http://127.0.0.1/mcp", public_url: null, projects: [], tokens: [] },
+  "/api/mcp": {
+    endpoint: "http://127.0.0.1/mcp",
+    public_url: null,
+    projects: [],
+    tokens: [],
+    presets: [],
+    default_preset: "setup",
+  },
   // P13.11: an empty call log, so the Agents page's check step waits for the first call
   "/api/mcp/calls": { calls: [], limit: 50 },
   "/api/projects": [PROJECT],
@@ -502,8 +509,8 @@ test("Agents connects a client with numbered steps and waits for the first call 
     "Access tokens",
     "Recent calls",
   ]);
-  // P13.21: where the agent runs comes first, then the client
-  await expect(page.getByRole("radio", { name: /^On this server/ })).toBeChecked();
+  // P20.04 (X-26): the client comes first and the place follows it
+  await expect(page.getByRole("radio", { name: /^On this computer/ })).toBeChecked();
   await page
     .getByRole("group", { name: "Client" })
     .getByText("Claude Code", { exact: true })

@@ -77,7 +77,14 @@ from mia.mcp import bridge
 from mia.mcp.audit import RECENT_DEFAULT, RECENT_MAX, AuditLog
 from mia.mcp.mcpb import build_mcpb
 from mia.mcp.tokens import SCOPES as TOKEN_SCOPES
-from mia.mcp.tokens import TokenError, TokenStore, client_snippets, endpoint_url
+from mia.mcp.tokens import (
+    TOKEN_PRESETS,
+    TokenError,
+    TokenStore,
+    client_snippets,
+    endpoint_url,
+    preset_scopes,
+)
 from mia.memory.export import vault, vault_zip
 from mia.memory.store import MemoryStore
 from mia.panel_api.security import AuthError, reset_admin_password
@@ -391,7 +398,7 @@ def _mcp_token(args: argparse.Namespace) -> int:
         if args.subcommand == "create":
             issued = store.create(
                 args.name,
-                scopes=args.scope or ["read"],
+                scopes=preset_scopes(args.preset) if args.preset else (args.scope or ["read"]),
                 projects=args.project or None,
                 tables=args.table or None,
                 user_level_tables=not args.no_user_level_tables,
@@ -642,8 +649,15 @@ def _parser() -> argparse.ArgumentParser:
         "create", help="issue a token; it is printed once with client snippets"
     )
     create.add_argument("--name", required=True, help="label shown in the token list")
-    create.add_argument(
+    granted = create.add_mutually_exclusive_group()
+    granted.add_argument(
         "--scope", action="append", choices=list(TOKEN_SCOPES), help="scope (repeatable, default: read)"
+    )
+    granted.add_argument(
+        "--preset",
+        choices=[p.preset_id for p in TOKEN_PRESETS],
+        help="a named scope set instead of --scope (P20.04): "
+        + "; ".join(f"{p.preset_id} = {', '.join(p.scopes)}" for p in TOKEN_PRESETS),
     )
     create.add_argument(
         "--project",

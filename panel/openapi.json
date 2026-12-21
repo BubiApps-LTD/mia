@@ -3674,6 +3674,43 @@
         "title": "McpIssuedToken",
         "type": "object"
       },
+      "McpPreset": {
+        "additionalProperties": false,
+        "description": "A token preset the create form offers (P20.04): a name and its scopes in canonical order.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "scopes": {
+            "items": {
+              "enum": [
+                "read",
+                "sync",
+                "propose",
+                "memory",
+                "configure",
+                "secrets",
+                "admin"
+              ],
+              "type": "string"
+            },
+            "title": "Scopes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "scopes"
+        ],
+        "title": "McpPreset",
+        "type": "object"
+      },
       "McpProjectChoice": {
         "additionalProperties": false,
         "properties": {
@@ -3696,9 +3733,20 @@
       "McpTab": {
         "additionalProperties": false,
         "properties": {
+          "default_preset": {
+            "title": "Default Preset",
+            "type": "string"
+          },
           "endpoint": {
             "title": "Endpoint",
             "type": "string"
+          },
+          "presets": {
+            "items": {
+              "$ref": "#/components/schemas/McpPreset"
+            },
+            "title": "Presets",
+            "type": "array"
           },
           "projects": {
             "items": {
@@ -3730,7 +3778,9 @@
           "endpoint",
           "public_url",
           "tokens",
-          "projects"
+          "projects",
+          "presets",
+          "default_preset"
         ],
         "title": "McpTab",
         "type": "object"

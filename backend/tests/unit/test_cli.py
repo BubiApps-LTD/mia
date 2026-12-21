@@ -231,3 +231,51 @@ def test_doctor_reports_the_builtin_ecb_rates(tmp_path: Path) -> None:
         assert "unreachable" not in held.detail  # never the source error text
     finally:
         engine.dispose()
+
+
+# --- P20.04: token presets -------------------------------------------------------------------------------
+
+
+def _token_scopes(data_dir: Path) -> list[tuple[str, ...]]:
+    from mia.mcp.tokens import TokenStore
+
+    engine = open_state(state_path(data_dir))
+    try:
+        return [t.scopes for t in TokenStore(engine).list()]
+    finally:
+        engine.dispose()
+
+
+def test_mcp_token_create_with_a_preset(
+    data_dir: Path, master_key_file: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert cli.main(["init"]) == 0
+    folder = ["--data-dir", str(data_dir)]
+    assert cli.main(["mcp-token", "create", "--name", "agent", "--preset", "setup", *folder]) == 0
+    assert "scopes: read, sync, memory, configure, secrets" in capsys.readouterr().out
+    assert cli.main(["mcp-token", "create", "--name", "analyst", "--preset", "analyst", *folder]) == 0
+    assert "scopes: read, sync, memory" in capsys.readouterr().out
+    assert _token_scopes(data_dir) == [
+        ("read", "sync", "memory", "configure", "secrets"),
+        ("read", "sync", "memory"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        ["--preset", "admin"],  # not a preset: token management stays a deliberate --scope admin
+        ["--preset", "custom"],  # the panel's checkboxes, not a CLI preset
+        ["--preset", "setup", "--scope", "read"],  # a preset and scopes together
+    ],
+)
+def test_mcp_token_create_refuses_a_bad_preset(
+    data_dir: Path, master_key_file: Path, capsys: pytest.CaptureFixture[str], extra: list[str]
+) -> None:
+    assert cli.main(["init"]) == 0
+    capsys.readouterr()
+    with pytest.raises(SystemExit) as exited:
+        cli.main(["mcp-token", "create", "--name", "x", *extra, "--data-dir", str(data_dir)])
+    assert exited.value.code == 2
+    assert "--preset" in capsys.readouterr().err
+    assert _token_scopes(data_dir) == []

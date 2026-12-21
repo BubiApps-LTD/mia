@@ -91,6 +91,16 @@ def test_the_tab_lists_the_endpoint_and_the_projects(client: TestClient) -> None
             {"project_id": "p-run", "name": "Run Club"},
             {"project_id": "p-snap", "name": "Snap Notes"},
         ],
+        # P20.04: the token presets the create form offers, the same list as tokens_list and the CLI
+        "presets": [
+            {"id": "analyst", "label": "Analyst", "scopes": ["read", "sync", "memory"]},
+            {
+                "id": "setup",
+                "label": "Set up MIA with my agent",
+                "scopes": ["read", "sync", "memory", "configure", "secrets"],
+            },
+        ],
+        "default_preset": "setup",
     }
     set_public_url(_engine(client), "https://mia.example")
     tab = client.get("/api/mcp").json()

@@ -87,8 +87,8 @@ test("the setup wizard completes end to end in demo mode", async ({ page }) => {
   await resume.click();
   await expectStep(page, 8, "Connect your agent");
   await expect(page.getByRole("button", { name: "Finish setup" })).toBeDisabled();
-  // P13.21: the Agents flow: where the agent runs, the client, a token named after both, the steps
-  await expect(page.getByLabel("Token name")).toHaveValue("Claude Desktop on this server");
+  // P13.21, P20.04: the Agents flow: the client, where it runs, a token named after both, the steps
+  await expect(page.getByLabel("Token name")).toHaveValue("Claude Desktop on this computer");
   await page
     .getByRole("group", { name: "Client" })
     .getByText("Claude Code", { exact: true })

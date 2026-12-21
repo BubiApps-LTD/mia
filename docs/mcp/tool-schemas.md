@@ -26784,6 +26784,43 @@ Each tool's `inputSchema` and `outputSchema` as the MIA MCP server lists them. T
   },
   "outputSchema": {
     "$defs": {
+      "McpPreset": {
+        "additionalProperties": false,
+        "description": "A token preset the create form offers (P20.04): a name and its scopes in canonical order.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "scopes": {
+            "items": {
+              "enum": [
+                "read",
+                "sync",
+                "propose",
+                "memory",
+                "configure",
+                "secrets",
+                "admin"
+              ],
+              "type": "string"
+            },
+            "title": "Scopes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "scopes"
+        ],
+        "title": "McpPreset",
+        "type": "object"
+      },
       "McpProjectChoice": {
         "additionalProperties": false,
         "properties": {
@@ -26960,6 +26997,19 @@ Each tool's `inputSchema` and `outputSchema` as the MIA MCP server lists them. T
         },
         "title": "Projects",
         "type": "array"
+      },
+      "presets": {
+        "description": "The token presets of the panel form and mia mcp-token create --preset (scopes only).",
+        "items": {
+          "$ref": "#/$defs/McpPreset"
+        },
+        "title": "Presets",
+        "type": "array"
+      },
+      "default_preset": {
+        "description": "The preset the panel form starts on.",
+        "title": "Default Preset",
+        "type": "string"
       }
     },
     "required": [
@@ -26967,7 +27017,9 @@ Each tool's `inputSchema` and `outputSchema` as the MIA MCP server lists them. T
       "endpoint",
       "public_url",
       "tokens",
-      "projects"
+      "projects",
+      "presets",
+      "default_preset"
     ],
     "title": "TokensListResult",
     "type": "object"
