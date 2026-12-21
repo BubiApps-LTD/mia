@@ -31,10 +31,12 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy import Engine, select
 
 from mia.datadir import WAREHOUSE_FILE
+from mia.demo.generator import API_VERSION as DEMO_API_VERSION
 from mia.demo.generator import DEFAULT_MONTHS, TRUTHS_FILE, write_demo
 from mia.demo.window import LEGACY_WINDOW, WINDOW_FIXED, DemoWindowError, default_end, window_start
 from mia.lake.barrier import building
 from mia.lake.compaction import release_replaced
+from mia.lake.writer import LakeWriter
 from mia.mcp.tokens import TokenStore
 from mia.state.action_log import applied_changes
 from mia.state.generations import GenerationStore
@@ -101,27 +103,45 @@ def _utcnow() -> datetime:
 
 
 def existing_demo_window(folder: Path) -> tuple[date, date] | None:
-    """The window of a demo already in ``folder`` that ``state.sqlite`` does not record (P20 review r1).
+    """The window of a demo already in ``folder`` that ``state.sqlite`` does not record (P20 review r1, r2).
 
-    The known truths file is written by every ``mia demo``: its ``window`` when it has one, else
-    ``LEGACY_WINDOW`` (a file written before P20.06, whose world was always that window). ``None`` when the
-    folder holds no demo.
+    The known truths file is written by every ``mia demo``: its ``window`` when it has one. Without one (a
+    file written before P20.06, or no file at all: a backup restored without ``exports/``) the demo pulls in
+    the lake (``api_version`` ``demo-v1``) tell it: the earliest window start and the latest window end they
+    request are the demo window. A truths file with neither falls back to ``LEGACY_WINDOW`` (the fixed world
+    of every demo written before P20.06). ``None`` when the folder holds no demo.
     """
     path = folder / TRUTHS_FILE
     try:
         doc = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        return None
+        return _lake_demo_window(folder)
     except (OSError, ValueError):
-        return LEGACY_WINDOW
+        return _lake_demo_window(folder) or LEGACY_WINDOW
     span = doc.get("window") if isinstance(doc, dict) else None
     if not isinstance(span, dict):
-        return LEGACY_WINDOW
+        return _lake_demo_window(folder) or LEGACY_WINDOW
     try:
         start, end = date.fromisoformat(span["start"]), date.fromisoformat(span["end"])
     except (KeyError, TypeError, ValueError):
-        return LEGACY_WINDOW
-    return (start, end) if start <= end else LEGACY_WINDOW
+        return _lake_demo_window(folder) or LEGACY_WINDOW
+    return (start, end) if start <= end else (_lake_demo_window(folder) or LEGACY_WINDOW)
+
+
+def _lake_demo_window(folder: Path) -> tuple[date, date] | None:
+    """The span the demo pulls in ``<folder>/lake`` request (first start, last end); ``None`` without any."""
+    starts: list[date] = []
+    ends: list[date] = []
+    for record in LakeWriter(folder / "lake").pulls():
+        if record.api_version != DEMO_API_VERSION:
+            continue
+        if record.window_start is not None:
+            starts.append(record.window_start)
+        if record.window_end is not None:
+            ends.append(record.window_end)
+    if not starts or not ends or min(starts) > max(ends):
+        return None
+    return min(starts), max(ends)
 
 
 def fix_demo_window(
