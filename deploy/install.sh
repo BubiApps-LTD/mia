@@ -11,7 +11,6 @@ MIA_DIR=${MIA_DIR:-"$HOME/mia"}
 MIA_REF=${MIA_REF:-main}
 MIA_BASE_URL=${MIA_BASE_URL:-"https://raw.githubusercontent.com/BubiApps-LTD/mia/$MIA_REF/deploy"}
 IMAGE=${MIA_IMAGE:-ghcr.io/bubiapps-ltd/mia:latest}
-URL=http://127.0.0.1:8790
 
 say() { printf '%s\n' "mia: $*"; }
 die() { printf '%s\n' "mia: error: $*" >&2; exit 1; }
@@ -23,6 +22,20 @@ docker info >/dev/null 2>&1 \
 docker compose version >/dev/null 2>&1 \
   || die "Docker Compose v2 is missing (the 'docker compose' plugin): https://docs.docker.com/compose/install/"
 command -v curl >/dev/null 2>&1 || die "curl is not installed"
+
+# The host port compose publishes: MIA_PORT from the environment, else from $MIA_DIR/.env (compose reads it
+# on every run), else 8790. The panel URL and the SSH tunnel below name this port.
+PORT=${MIA_PORT:-}
+if [ -z "$PORT" ] && [ -f "$MIA_DIR/.env" ]; then
+  while IFS= read -r line || [ -n "$line" ]; do
+    case $line in MIA_PORT=*) PORT=${line#MIA_PORT=} ;; esac
+  done <"$MIA_DIR/.env"
+  PORT=${PORT#[\"\']}; PORT=${PORT%[\"\']}
+fi
+PORT=${PORT:-8790}
+case $PORT in ''|*[!0-9]*) die "MIA_PORT must be a port number 1-65535, not '$PORT'" ;; esac
+[ "$PORT" -ge 1 ] && [ "$PORT" -le 65535 ] || die "MIA_PORT must be a port number 1-65535, not '$PORT'"
+URL=http://127.0.0.1:$PORT
 
 # 2. One folder holds the compose file and the key; the data lives in the Docker volume mia-data.
 umask 077
@@ -65,7 +78,7 @@ dc up -d --no-build --wait || die "MIA did not become healthy; see: docker compo
 # 6. Done.
 say "MIA is running."
 say ""
-say "  Panel:   $URL   (on a remote server: ssh -L 8790:127.0.0.1:8790 <server>, then open it)"
+say "  Panel:   $URL   (on a remote server: ssh -L $PORT:127.0.0.1:$PORT <server>, then open it)"
 say "  The setup wizard asks for an admin password, then offers demo data or a source,"
 say "  and its 'Connect your agent' step prints the MCP command for your client."
 if [ "$NEW_KEY" = 1 ]; then

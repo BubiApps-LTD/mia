@@ -6,7 +6,7 @@ It runs the real script under POSIX `sh` (it is piped from curl) with a fake `do
 file fetched from this checkout over file://. Checks: it stops with a clear message without Docker, without a
 reachable daemon or without Compose v2; it creates the install folder, a 32-byte master key with mode 0400,
 the compose file and Caddyfile identical to deploy/; it pulls the image, hands the key to uid 10001, starts
-the stack with --wait and prints the panel URL; a second run keeps the existing key; it stays short and
+the stack with --wait and prints the panel URL with the published port (MIA_PORT, P20.09); a second run keeps the existing key; it stays short and
 shellcheck-clean; the README and the deployment doc point at it. Run: python3 this file"""
 import os
 import shutil
@@ -91,6 +91,31 @@ def test_installs_key_compose_and_starts():
         assert f'--project-directory {d}' in calls[up], calls[up]
         assert 'http://127.0.0.1:8790' in r.stdout, r.stdout
         assert 'back up' in r.stdout.lower(), 'no backup warning for the master key'
+
+
+def test_prints_the_host_port_it_published():
+    """P20.09: with MIA_PORT the panel URL and the SSH tunnel name the published port, never 8790; the port
+    in the install folder's .env (which compose reads on a re-run) counts too; a bad port stops early."""
+    with tempfile.TemporaryDirectory() as home:
+        r = run(home, env_extra={'MIA_PORT': '8791'})
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert 'http://127.0.0.1:8791' in r.stdout, r.stdout
+        assert 'ssh -L 8791:127.0.0.1:8791' in r.stdout, r.stdout
+        assert '8790' not in r.stdout, r.stdout
+    with tempfile.TemporaryDirectory() as home:
+        d = os.path.join(home, 'mia')
+        os.makedirs(d)
+        with open(os.path.join(d, '.env'), 'w') as f:
+            f.write('# local overrides\nMIA_PORT=9100\n')
+        r = run(home)
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert 'http://127.0.0.1:9100' in r.stdout and 'ssh -L 9100:127.0.0.1:9100' in r.stdout, r.stdout
+        assert '8790' not in r.stdout, r.stdout
+    for bad in ('abc', '0', '70000', '87 90'):
+        with tempfile.TemporaryDirectory() as home:
+            r = run(home, env_extra={'MIA_PORT': bad})
+            assert r.returncode != 0 and 'MIA_PORT' in r.stderr, (bad, r.returncode, r.stderr)
+            assert not any(' up ' in c + ' ' for c in docker_calls(home)), bad
 
 
 def test_rerun_keeps_the_existing_key_and_honours_mia_dir():
