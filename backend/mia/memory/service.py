@@ -744,7 +744,7 @@ class MemoryService:
                 content,
                 meta,
                 now=now,
-                guard=self._log_guard(project_id, "create", meta, now, matchers, rated=rated),
+                guard=self._log_guard(project_id, "create", meta, now, matchers, entry, rated=rated),
             )
         else:
             content = replace(_note_content(runlog), body=body, links=link_targets(body))
@@ -755,7 +755,7 @@ class MemoryService:
                 content,
                 meta,
                 now=now,
-                guard=self._log_guard(project_id, "update", meta, now, matchers, rated=rated),
+                guard=self._log_guard(project_id, "update", meta, now, matchers, entry, rated=rated),
             )
         for month in sorted(moved):
             self._rotate(conn, project_id, month, moved[month], now)
@@ -1176,6 +1176,7 @@ class MemoryService:
         meta: WriteMeta,
         now: datetime,
         matchers: tuple[Redactor, ...],
+        entry: str,
         *,
         rated: bool = False,
     ) -> Guard:
@@ -1188,7 +1189,9 @@ class MemoryService:
             if meta.author_kind == "agent" or rated:
                 budget.check_rate(_agent_writes(conn, project_id, meta.actor, now))
             screen(content, matchers=matchers, allowed_addresses=allowed)
-            check_figures(content)
+            # Only the new entry: entries logged before the figure check (P18.07) stay and must not block
+            # every later append (P18 review r1).
+            check_figures(replace(content, body=entry))
 
         return guard
 

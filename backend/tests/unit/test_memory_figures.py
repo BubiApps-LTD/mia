@@ -112,3 +112,22 @@ def test_every_write_path_refuses_and_changes_nothing(tmp_path: Path) -> None:
     with pytest.raises(MemoryFigureError):
         service.log("proj-a", "ROAS was 1.4 on Meta", (), AGENT, now=NOW)
     service.log("proj-a", "Paused 3 campaigns on Meta", (), AGENT, now=NOW)
+
+
+def test_an_old_runlog_entry_does_not_block_a_new_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P18 review r1: a runlog written before the figure check still takes new entries; only the new
+    entry is checked."""
+    service = MemoryService(_engine(tmp_path))
+    with monkeypatch.context() as patched:  # the entry an older MIA logged before P18.07
+        patched.setattr("mia.memory.service.check_figures", lambda content: None)
+        service.log("proj-a", "ROAS was 1.4 last month", (), AGENT, now=NOW)
+
+    note = service.log("proj-a", "Paused the Meta campaign", (), AGENT, now=NOW)
+    assert "ROAS was 1.4 last month" in note.body
+    assert "Paused the Meta campaign" in note.body
+    with pytest.raises(MemoryFigureError) as refused:
+        service.log("proj-a", "CPI of 0.80 last week", (), AGENT, now=NOW)
+    assert "CPI of 0.80" in str(refused.value)
+    assert "ROAS was 1.4" not in str(refused.value)
