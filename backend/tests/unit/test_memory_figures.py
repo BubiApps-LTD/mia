@@ -159,6 +159,34 @@ def test_a_figure_in_inline_code_is_refused(line: str) -> None:
 @pytest.mark.parametrize(
     "line",
     [
+        "Revenue for app `123456789` comes from App Store Connect.",
+        "Installs of app ``1450123456`` come from the Play Console.",
+        "Spend on Google Ads customer `5551234567` is pulled daily.",
+        "Revenue for app ` 123456789 ` comes from App Store Connect.",
+    ],
+)
+def test_a_bare_digit_id_in_inline_code_is_not_a_figure(line: str) -> None:
+    """P18 review r1: a code span holding only digits is an ID (an app or account id), not a value."""
+    assert find_figures(line) == []
+    check_figures(_topic(line))
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Revenue was `1,200` yesterday",
+        "Revenue was 1200 for app `123456789`",
+        "ROAS was `1.4` for app `123456789`",
+        "Spend `1200 USD` per day",
+    ],
+)
+def test_a_formatted_value_in_code_next_to_a_code_id_is_still_a_figure(line: str) -> None:
+    assert find_figures(line) == [(1, line)]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
         "ROAS `1.4` (as of 2026-11-30, sql:q_81f2)",
         "ROAS 1.4 (as of 2026-11-30, `sql:q_81f2`)",
         "Query `q_81f2` holds the revenue split by country.",
