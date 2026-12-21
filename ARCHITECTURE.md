@@ -1,6 +1,6 @@
 # ARCHITECTURE.md — MIA architecture rules, ADR index, deferred decisions
 
-> Last updated: 2026-12-10 — P15.22 (ADR-0056); 2026-12-10 — P15.20 (ADR-0055); 2026-12-10 — P15.18 (ADR-0048); 2026-12-09 — P16 plan (proposed ADRs 0043–0047); 2026-12-09 — P18 plan (ADR-0050…0054 proposed); 2026-11-27 — P11.45 · Not auto-loaded. Details: [docs/architecture/overview.md](docs/architecture/overview.md), invariants: [docs/architecture/invariants.md](docs/architecture/invariants.md).
+> Last updated: 2026-12-21 — public-readiness plan (ADR-0057…0061; ADR-0036 superseded); 2026-12-10 — P15.22 (ADR-0056); 2026-12-10 — P15.20 (ADR-0055); 2026-12-10 — P15.18 (ADR-0048); 2026-12-09 — P16 plan (proposed ADRs 0043–0047); 2026-12-09 — P18 plan (ADR-0050…0054 proposed); 2026-11-27 — P11.45 · Not auto-loaded. Details: [docs/architecture/overview.md](docs/architecture/overview.md), invariants: [docs/architecture/invariants.md](docs/architecture/invariants.md).
 
 ## MUST
 - Pull, store, link, serve and apply approved changes — nothing else ([philosophy](docs/product/philosophy.md)).
@@ -75,7 +75,7 @@
 | [0033](docs/architecture/adr/0033-internal-pilot-first-and-docs-verified-connectors.md) | Internal pilot on BubiApps' own apps first; connectors without a BubiApps account ship docs-verified | — |
 | [0034](docs/architecture/adr/0034-master-key-backup-confirm-to-close.md) | Master-key backup: downloadable until confirmed, re-authentication after the first serve, closed when setup completes | — |
 | [0035](docs/architecture/adr/0035-panel-visual-language-shell-and-provider-marks.md) | Panel visual language "Instrument", app shell and sitemap, and real provider logos | D-05 |
-| [0036](docs/architecture/adr/0036-logo-precise-monogram.md) | Logo C "Precise monogram" | — |
+| [0036](docs/architecture/adr/0036-logo-precise-monogram.md) | Superseded by [0057](docs/architecture/adr/0057-brand-system-nameplate-and-source-marks.md): Logo C "Precise monogram" | — |
 | [0037](docs/architecture/adr/0037-coalesced-warehouse-publishing.md) | Coalesced warehouse publishing: jobs mark the lake dirty, one publisher publishes when the queue is idle or after a 10-minute cap | D-22 |
 | [0038](docs/architecture/adr/0038-per-connection-sync-interval.md) | Per-connection "Sync every" (default 3 h, 1–24 h) over a per-stream freshness floor; no-drift `next_due` | — |
 | [0039](docs/architecture/adr/0039-mcp-sync-scope.md) | A `sync` MCP scope that allows `sync_request` only; `propose` implies it | D-18 |
@@ -95,6 +95,11 @@
 | [0054](docs/architecture/adr/0054-memory-budgets-and-runlog-rotation.md) | Proposed: byte limits refused at write time (`memory:budget`), runlog rotation, staleness and duplicate checks | — |
 | [0055](docs/architecture/adr/0055-google-play-no-value-zeros-are-null.md) | Google Play statistics read Google's no-value 0 as NULL in the two star averages and total_user_installs; raw keeps the cell | U-01, U-04 |
 | [0056](docs/architecture/adr/0056-product-price-effective-end-and-rc-key.md) | hist.product_prices carries effective_end_date (store end, else next scheduled start) and store_product_ref (RevenueCat's store identifier) for an exact join to core.products | U-01, V-07 |
+| [0057](docs/architecture/adr/0057-brand-system-nameplate-and-source-marks.md) | Owner decision: the M.I.A nameplate mark and its reductions, one ink-paper-brass token set (violet retired), forbidden elements; real vendor source marks unmodified, never Apple, one flag for a text-tile variant, trademark footnote; supersedes 0036, amends 0035 | U-05, U-07 |
+| [0058](docs/architecture/adr/0058-agent-header-helper-and-demo-reads-for-setup.md) | Owner decision M33 option 2: setup token only from `mia setup-token`; token-less header helper `mia agent-header` for Claude Code and Codex; a shell that reaches Docker on the MIA host is an administrator; the setup principal reads demo data only while the install holds only demo data; amends 0045 | S-03, U-02, U-08, U-09 |
+| [0059](docs/architecture/adr/0059-demo-story-rolling-window-local-repo-and-sandbox-platforms.md) | The demo plants a story with known truths, ends yesterday (`--end` pins it), writes its own local repository (MIA never writes to a repository it syncs) and runs its ad accounts on in-process fake platforms; no demo removal (U-04) | U-01, U-02, U-04, U-05, V-07 |
+| [0060](docs/architecture/adr/0060-panel-information-architecture-home-activity-system.md) | Panel information architecture: Home at `/`, Projects at `/projects`, Activity with `activity_list`, one Approvals inbox incl. held memory writes, three-pane Data explorer, Agents & access, System and security; one administrator; MCP counterpart per page | U-01, U-02, U-09 |
+| [0061](docs/architecture/adr/0061-readme-truth-gate-and-media-pipeline.md) | README truth gate (every sentence and number sourced, no `TARGET` marker at the swap), `docs/assets/media.json` and `media:check`, recordings from real MCP sessions on demo data, animated SVG hero with a complete still, no third-party loads, nothing published without the owner | U-01, U-03, U-05 |
 
 ## Deferred decisions and their triggers
 Source: blueprint §23.2. A deferred decision becomes an ADR when its trigger fires.

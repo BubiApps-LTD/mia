@@ -1,0 +1,69 @@
+# TODO status notes
+
+> Last updated: 2026-12-21 — public-readiness plan · Source: the "Next open task" cells of the [TODO.md](../../TODO.md#status-summary) status summary as they stood before the public-readiness registration of 2026-12-21
+
+The status summary in `TODO.md` keeps one short cell per phase for the TODO budget; the longer history of a phase's cell lives here, word for word as it stood on 2026-12-21 before the cells were shortened. The task boxes in `TODO.md` and [archive.md](archive.md) stay the source of truth; these notes are a record and are not updated per task.
+
+## P4
+
+P4 — Connector wave 1, BLOCKED on 2026-12-21: P4.22 (⏸M23; P4.01–P4.21, P4.23–P4.26 done, phase recorded; Meta docs-verified, ADR-0033; Apple Ads checked on the owner's account in P11.19–P11.24; Google Ads and ASC checked live on 2026-11-25)
+
+## P5
+
+P5 — Connector wave 2, DONE on 2026-12-21: — (P5.09 skipped, ADR-0033; P5.01–P5.08, P5.10 done, phase recorded)
+
+## P6
+
+P6 — Connector wave 3, DONE on 2026-12-21: — (P6.09, P6.10 skipped, ADR-0033; P6.01–P6.08, P6.11, P6.12 done, phase recorded)
+
+## P7
+
+P7 — Link layer and automatic assignment, DONE on 2026-12-21: — (P7.01–P7.17 done, phase recorded)
+
+## P8
+
+P8 — GitHub integration, DONE on 2026-12-21: — (P8.01–P8.11 done, phase recorded)
+
+## P9
+
+P9 — Approved write engine, BLOCKED on 2026-12-21: P9.12 (⏸M26) open; P9.01–P9.11, P9.13–P9.22 done, phase recorded
+
+## P10
+
+P10 — Remote access, OAuth, backup, BLOCKED on 2026-12-21: P10.07 (⏸M24 public HTTPS name; P10.01–P10.06, P10.08 done, phase recorded)
+
+## P11
+
+P11 — Pilot, IN_PROGRESS on 2026-12-21: P11.04 ⏸M29; P11.05 ⏸M28 (reopened; Q-04, Q-06, Q-08 answered, Q-07 partly; MV-04…MV-11 open), P11.06 ⏸M26, P11.09 ⏸M11; P11.01–P11.03, P11.07, P11.08, P11.10–P11.66, P11.68–P11.73, P11.75–P11.79 done; P11.67, P11.74 skipped (folded); phase recorded (P11.75–P11.77 from review, P11.78, P11.79 from the 2026-12-17 redeploy)
+
+## P12
+
+P12 — Open source launch preparation, BLOCKED on 2026-12-21: P12.12 (⏸M21 waits on the first scheduled routine run; P12.09 ⏸M20 needs a person; P12.07 ⏸M12, P12.08 ⏸M02,M08, P12.10 ⏸M07,M08,M13,M14; P12.01–P12.06, P12.11, P12.13–P12.17 done, phase recorded after P12.14, after P12.15–P12.16 and after P12.17 (decision task), K2 PASS)
+
+## P13
+
+P13 — Panel UX round, DONE on 2026-12-21: — (P13.01–P13.35 done; G-JUDGE waived by the owner, M25 done; phase recorded)
+
+## P14
+
+P14 — Real-data chat readiness, DONE on 2026-12-21: — (P14.01–P14.29 done, phase recorded; P14.30 moved to P15.11)
+
+## P15
+
+P15 — Chat readiness leftovers, DONE on 2026-12-21: — (P15.01–P15.32 done, phase recorded)
+
+## P16
+
+P16 — MCP parity infrastructure and agent-first setup, IN_PROGRESS on 2026-12-21: — (P16.04–P16.09, P16.11–P16.13, P16.16–P16.25 done (P16.23–P16.25 from phase review); P16.10 waits for P16.02, P16.14 for P16.03; P16.01 ⏸M31, P16.02 ⏸M32, P16.03 ⏸M33 wait for owner decisions)
+
+## P17
+
+P17 — MCP tools for every panel screen, IN_PROGRESS on 2026-12-21: — (r3 known issues done; P17.34–P17.43 done); P17.21 waits on P16.14 (⏸M33), P17.27 ⏸M31, P17.32 and P17.33 wait on P17.21 (P17.01–P17.20, P17.22–P17.26, P17.28–P17.31 done; review r0–r5 recorded; phase recorded)
+
+## P18
+
+P18 — Project memory: store, budgets and agent access, IN_PROGRESS on 2026-12-21: — (P18.03–P18.06, P18.08–P18.18 done, phase recorded, phase review PASS; review follow-ups P18.17–P18.18 done; P18.01 ⏸M40, P18.02 ⏸M41 owner decisions; P18.07 waits on P18.02)
+
+## P19
+
+P19 — Project memory: panel, curation and portability, IN_PROGRESS on 2026-12-21: — (P19.01–P19.03, P19.05–P19.07, P19.09–P19.15 done, phase recorded, re-review r0 clean; P19.04 waits on P18.01 ⏸M40; P19.08 needs P19.04)

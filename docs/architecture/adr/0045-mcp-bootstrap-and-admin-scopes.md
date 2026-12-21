@@ -1,6 +1,8 @@
 # ADR-0045: A fresh install is bootstrapped through a one-time setup token, and MCP gains `configure`, `secrets` and `admin` scopes
 
-> Last updated: 2026-12-10 — P17.23 (OAuth grant project restriction built), P16.06 (scopes built); 2026-12-09 — P16 plan (review r1) · Status: Proposed · Touches S-03, U-08, U-09, S-08/S-10 ([invariants](../invariants.md)); amends the scope set of [ADR-0018](0018-mcp-auth-bearer-then-oauth.md) and [ADR-0039](0039-mcp-sync-scope.md); keeps [ADR-0013](0013-separate-read-write-credentials.md) (D-13), [ADR-0034](0034-master-key-backup-confirm-to-close.md) and [ADR-0006](0006-single-user.md)
+> Last updated: 2026-12-21 — public-readiness plan (amended by ADR-0058); 2026-12-10 — P17.23 (OAuth grant project restriction built), P16.06 (scopes built); 2026-12-09 — P16 plan (review r1) · Status: Proposed · Touches S-03, U-08, U-09, S-08/S-10 ([invariants](../invariants.md)); amends the scope set of [ADR-0018](0018-mcp-auth-bearer-then-oauth.md) and [ADR-0039](0039-mcp-sync-scope.md); keeps [ADR-0013](0013-separate-read-write-credentials.md) (D-13), [ADR-0034](0034-master-key-backup-confirm-to-close.md) and [ADR-0006](0006-single-user.md)
+
+> Note (2026-12-21): setup-token issuance (only `mia setup-token`, never in a log), the token-less header helper `mia agent-header` and demo reads for the setup principal while the install holds only demo data are decided in [ADR-0058](0058-agent-header-helper-and-demo-reads-for-setup.md); this ADR's status is recorded by P16.03.
 
 ## Context
 An agent-first setup (P16–P17 parity, [task specs](../../product/mcp-panel-parity-tasks.md)) needs MCP access before any MCP token exists, and tools that change MIA's configuration. Today:

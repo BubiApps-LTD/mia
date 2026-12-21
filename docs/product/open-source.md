@@ -1,8 +1,8 @@
 # Open source governance, versioning, release
 
-> Last updated: 2026-11-02 — P12.06 · Source: blueprint §20 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-12-21 — public-readiness plan; 2026-11-02 — P12.06 · Source: blueprint §20 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
-- **Visibility:** The repo is private throughout P0-P11. It becomes public after P12 acceptance (D-15).
+- **Visibility:** The repo is private throughout P0-P11. It becomes public after P12 acceptance (D-15). 2026-12-21: the owner-approved public-readiness round (TODO phases P20–P25, [specs](public-readiness-setup-tasks.md)) comes before the switch (P12.10).
 - **License:** AGPL-3.0-only. An SPDX header in every source file (`SPDX-License-Identifier: AGPL-3.0-only`).
 - **Contribution:** CLA (CLA Assistant bot; an unsigned PR is not merged). `CONTRIBUTING.md`: new connector guide (contract, fixture recording, contract test, catalog file), code rules, PR template.
 - **Security policy:** `SECURITY.md` and GitHub private vulnerability reporting.

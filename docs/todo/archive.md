@@ -552,3 +552,133 @@ P9 stays open in `TODO.md` for its manual-gated tasks; its closed tasks live her
 infra/scripts/gate verify:batch
 infra/scripts/gate verify:smoke
 ```
+
+## P0, P10, P16, P17, P18, P19 closed tasks (moved 2026-12-21)
+
+P0 and P10 stay open in `TODO.md` for their manual-gated tasks and P16–P19 for their remaining tasks (released by the owner decisions of 2026-12-21); their closed tasks live here.
+
+### P0
+
+- [x] **P0.01 — blueprint-system setup.** Frozen English blueprint, docs tree, ADRs 0001–0024, TODO/RUNLOG, `infra/scripts/gate` with `docs:check`, `blueprint:check`, `invariants:check` (`lang:check` U-07, `ci:guard`, CI triggers D-16) and their tests.
+- [x] **P0.02 — Backend toolchain.** `backend/` per [stack](../development/stack.md): `uv`, Python 3.13, FastAPI app factory with `/healthz`, ruff, mypy strict, pytest + pytest-asyncio + hypothesis, import-linter; `verify.sh` runs them and they pass on the empty app.
+- [x] **P0.03 — Panel toolchain.** `panel/` with pnpm, React 19 + Vite + TypeScript strict + Tailwind + shadcn/ui + TanStack Router/Query, eslint, prettier, tsc, vitest, Playwright skeleton; `verify.sh` runs lint/typecheck/test and they pass.
+- [x] **P0.04 — SPDX headers and lang:check coverage.** `SPDX-License-Identifier: AGPL-3.0-only` on every source file, `spdx:check` in `invariants:check`; extend `lang:check` to panel UI strings. Prove each fails once on a deliberate violation.
+- [x] **P0.05 — Container skeleton.** Multi-stage Dockerfile and `deploy/compose.yaml` per [deployment](../operations/deployment.md) (127.0.0.1:8790, read-only root, tmpfs /tmp, user 10001, no-new-privileges, `mia_master_key` secret); `image:size` gate (< 400 MB); S-07 settings test.
+- [x] ⛓P0.05 **P0.06 — verify:smoke harness.** `infra/smoke/run.sh`: start the compose stack under a per-worktree project name, wait for health, run checks, always `docker compose down -v`. Grows each phase toward the [§19.1](../development/verification.md) flow.
+- [x] **P0.07 — metrics:guard (U-01).** Scan `warehouse/sql/**` and `warehouse/catalog/**` for forbidden column names and cross-column ratio expressions; `vendor_computed` exception only when flagged in the catalog. Prove FAIL on a planted `roas` column.
+- [x] **P0.08 — writes:guard skeleton (U-02, S-05).** import-linter contract: only `ApprovalService` may import the executor; test that the MCP tool list has no approve/execute tool. Prove both fail once.
+- [x] **P0.09 — Security gate suites.** `sandbox:test`, `secrets:test` (+ gitleaks), `egress:test`, `ssrf:test` as pytest suites wired into `gate` and `verify:batch`, each with a probe showing it runs and fails on a violation. Kritik yol.
+- [x] **P0.10 — Data and write gate suites.** `replacement:test`, `erasure:test`, `writes:recovery`, `mcp:budget`, `isolation:test`, `connector:contract`, `warehouse:rebuild`, `migrations:test` as wired pytest suites with a failing probe each.
+- [x] **P0.11 — Static gates.** `catalog:check`, `instructions:lint`, `deprecations:check` + `docs/deprecations.yaml`, `deps:check` (lock files, DuckDB version from the ADR, AGPL-compatible licenses). Prove each once.
+- [x] **P0.12 — CI workflow.** `.github/workflows/ci.yml`: `workflow_dispatch` + `workflow_call` only, `runs-on: [self-hosted, linux, mia-ci]`, concurrency `ci-${{ github.ref }}`, runs `verify:batch`, skips absent components; `invariants:check` PASS.
+- [x] **P0.14 — Demo identity seed.** Deterministic seed for 3 projects, iOS/Android apps, 4 ad networks, accounts and campaigns, plus the known-truths file format ([testing](../connectors/testing.md)). Input of P1.13.
+- [x] **P0.15 — SP-01 spike: writer, query worker, published generations.** DuckDB 2.0.0 load test (demo ×100): generation publish time and disk cost, READ_ONLY open, locked settings with Parquet reads, ingestion during worker OOM, `max_execution_time`. Result → ADR. Kritik yol.
+- [x] **P0.16 — SP-07 spike: as-of design.** Prototype table macros vs schema redirection vs DuckLake; correct results at < 2× query time. Result → ADR.
+- [x] **P0.17 — SP-08 spike: MCP SDK 2.x.** FastAPI mount, bearer hook, host validation, 2025-11-25 compatibility; connect Claude Code, Codex CLI and Gemini CLI locally (Cursor → MV row). Result → ADR.
+- [x] **P0.18 — Parallel K2 pytest.** `verify:batch` ran the backend suite on one core (~17 min). `pytest-xdist` dev dependency; K2 runs `pytest -n auto --dist loadfile` (`MIA_PYTEST_WORKERS`) without `tests/perf`, then `tests/perf` alone; hypothesis drops its deadline only under xdist. Same tests.
+
+### P10
+
+- [x] **P10.01 — OAuth 2.1 authorization server.** RFC 9728 metadata, 401 + `WWW-Authenticate`, PKCE, RFC 8707, RFC 9207 `iss`, consent = panel login; `oauth:test`. Kritik yol.
+- [x] ⛓P10.01 **P10.02 — Client registration.** CIMD through a restricted fetcher (S-11), pre-registration, optional DCR; `ssrf:test` covers CIMD and download URLs. Kritik yol.
+- [x] ⛓P10.02 **P10.03 — scn_oauth_remote_client.** A read-only token cannot reach write tools; full remote client flow on fixtures. Kritik yol.
+- [x] **P10.04 — Public access paths (S-09).** Compose `public` profile with Caddy, Cloudflare Tunnel and Tailscale Funnel guides; the panel refuses an HTTP public URL.
+- [x] **P10.05 — Backup and restore.** Generation-boundary backup (writer barrier, online `state.sqlite` backup, pinned lake manifest), daily local backups (keep 7), `mia backup` to a remote target, `mia restore` with integrity check and rebuild. Kritik yol.
+- [x] ⛓P10.05 **P10.06 — Upgrade path.** Version check (and the opt-in update check of `updates.check`, P2.09, through an egress allowlist, U-05), automatic pre-backup, migrations, background model rebuild, rollback instructions, `lake_format_version`; `scn_backup_restore_upgrade` (J-10) incl. destroyed volume and crashes between ingestion steps. Kritik yol.
+- [x] **P10.08 — A panel bearer whose secret starts with `at_` is verified as a panel token.** `backend/mia/oauth/server.py:625` sends every `mia_at_…` bearer only to the OAuth store, so about 1 in 262,144 panel tokens gets 401; fall back to the panel verifier on an unknown hash, with a forced `at_` secret regression test. Kritik yol. Source: P10 phase review (late review, P10-RX-5).
+
+### P16
+
+- [x] ⛓P15.05 **P16.04 — An agent can test a connection over MCP (`connection_test`).** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1604). Kritik yol.
+- [x] ⛓P15.03,P15.07,P16.04 **P16.05 — sync_status says why a connection stopped and when it is tested next.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1605). Kritik yol.
+- [x] **P16.06 — MCP scopes `configure`, `secrets` and `admin`.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1606). Kritik yol.
+- [x] ⛓P16.06 **P16.07 — A call without the needed scope gets a step-up answer.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1607). Kritik yol.
+- [x] **P16.08 — Single-use human links live in state.sqlite.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1608). Kritik yol.
+- [x] ⛓P16.08 **P16.09 — Tools can ask the human through URL and form elicitation.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1609). Kritik yol.
+- [x] ⛓P16.04,P16.06,P16.09 **P16.11 — A source credential is entered on a single-use MIA page (`connection_credential_link`).** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1611). Kritik yol.
+- [x] **P16.12 — A secret pasted into a tool argument is refused and kept out of the audit.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1612). Kritik yol.
+- [x] ⛓P16.04,P16.06 **P16.13 — Setup over MCP: `setup_status` and `setup_step`.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1613). Kritik yol.
+- [x] ⛓P16.07 **P16.16 — Agent guide resources and setup prompts are generated from code.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1616). Kritik yol.
+- [x] ⛓P16.16,P15.15,P15.16,P15.11,P15.14 **P16.17 — Server instructions are short, generated and point to the guide.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1617). Kritik yol.
+- [x] ⛓P16.16 **P16.18 — The parity table becomes a machine gate (`mcp:parity`).** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1618). Kritik yol.
+- [x] ⛓P16.18 **P16.19 — Tool schemas in the docs are generated and checked byte for byte.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1619). Kritik yol.
+- [x] ⛓P16.09 **P16.20 — Scenario harness: an MCP agent with a test browser that completes MIA's pages.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1620).
+- [x] ⛓P15.02,P16.04,P16.20 **P16.21 — Scenario: an agent recovers an auth_error connection without the panel.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1621).
+- [x] ⛓P16.08,P16.09 **P16.22 — Irreversible CLI jobs are confirmed on a single-use MIA page (`need_human_confirm`).** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1622). Kritik yol.
+- [x] ⛓P16.08,P16.22 **P16.23 — `HumanLinkStore.sweep` runs on a schedule.** `backend/mia/state/human_links.py:221` `sweep()` had no caller, so expired links and their sealed vault records (U-08/S-01) piled up; added the in-process job and a test. Kaynak: P16 faz review.
+- [x] ⛓P16.13 **P16.24 — The generated site MCP tool reference lists `setup_status` and `setup_step`.** `backend/mia/sitegen.py:240` `_lists` lacked `setup=`; fixed, and `site:check` now compares with the live tool list. Kaynak: P16 faz review.
+- [x] ⛓P16.24 **P16.25 — `site:check` also catches a live MCP tool left out of the site generator.** `backend/mia/sitegen.py:555` compares `tool_names()` with `TOOLS`, not the running app: a tool from a new service missing in `_lists` and `TOOLS` is served but absent from the reference, and `site:check` passes; compare against the production-built app's tool list, with a test. Kaynak: P16 faz review.
+
+### P17
+
+- [x] ⛓P16.06,P16.09 **P17.01 — `human_step_link` opens the exact panel page for human-only steps.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1701). Kritik yol.
+- [x] ⛓P16.04,P16.06 **P17.02 — Source catalog over MCP (`sources_catalog`).** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1702). Kritik yol.
+- [x] ⛓P16.05,P16.06 **P17.03 — Connections over MCP: `connections_list` and `connection_get`.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1703). Kritik yol.
+- [x] ⛓P16.11,P16.20,P17.02 **P17.04 — The agent creates a connection; the human enters its key on the MIA page (`connection_create`).** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1704). Kritik yol.
+- [x] ⛓P16.04,P16.06 **P17.05 — Connection and stream settings over MCP: `connection_update` and `stream_set`.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1705). Kritik yol.
+- [x] ⛓P16.04,P16.06 **P17.06 — Sync now and retry failed history over MCP.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1706). Kritik yol.
+- [x] ⛓P16.04,P16.06 **P17.07 — Discover and bind connection parts over MCP: `connection_discover` and `bindings_set`.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1707). Kritik yol.
+- [x] ⛓P16.11,P16.20 **P17.08 — OAuth sources sign in through the credential link, and the pending sign-in survives a restart.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1708). Kritik yol.
+- [x] ⛓P16.04,P16.09,P17.01 **P17.09 — Disconnect and write-key removal over MCP.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1709). Kritik yol.
+- [x] ⛓P16.11 **P17.10 — The write key is entered by the human on the credential page (D-13).** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1710). Kritik yol.
+- [x] ⛓P16.04,P16.06 **P17.11 — Projects over MCP: `project_create`, `project_update` and a fuller `project_overview`.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1711). Kritik yol.
+- [x] ⛓P16.09,P17.01,P17.11 **P17.12 — Project deletion over MCP after a human confirm (`project_delete`).** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1712). Kritik yol.
+- [x] ⛓P17.11 **P17.13 — Apps over MCP: `app_add`, `app_update` and `app_remove`.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1713). Kritik yol.
+- [x] ⛓P16.04,P16.06 **P17.14 — Project repositories over MCP.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1714). Kritik yol.
+- [x] ⛓P16.04,P17.01 **P17.15 — The repo read-deny list over MCP, tighten-only.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1715). Kritik yol.
+- [x] ⛓P16.04,P16.06 **P17.16 — SKAN conversion value schemas over MCP.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1716). Kritik yol.
+- [x] ⛓P16.04,P16.06 **P17.17 — Unassigned parts over MCP: `unassigned_list` and `unassigned_assign`.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1717). Kritik yol.
+- [x] ⛓P16.04,P17.01 **P17.18 — Settings over MCP: `settings_get` and `settings_set`, safe changes only.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1718). Kritik yol.
+- [x] ⛓P16.04,P16.06,P16.12 **P17.19 — Logs and the call audit over MCP: `logs_get` and `mcp_calls_list`.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1719). Kritik yol.
+- [x] ⛓P16.04,P16.06 **P17.20 — Agent token list and revoke, and the bundle, over MCP.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1720). Kritik yol.
+- [x] ⛓P16.04,P17.01 **P17.22 — OAuth clients, grants and DCR over MCP.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1722). Kritik yol.
+- [x] ⛓P16.06 **P17.23 — An OAuth grant can be restricted to projects.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1723). Kritik yol.
+- [x] ⛓P16.04,P17.01 **P17.24 — Guardrails over MCP, tighten-only: `guardrails_get` and `guardrails_set`.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1724). Kritik yol.
+- [x] ⛓P16.06 **P17.25 — Proposal review detail, a cancel reason and manual-step dismissal over MCP.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1725). Kritik yol.
+- [x] ⛓P17.25 **P17.26 — Undo proposals and manual-step verification over MCP.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1726). Kritik yol.
+- [x] ⛓P16.04,P16.06 **P17.28 — Installation report and backups over MCP: `system_doctor`, `backup_create` and `backups_list`.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1728). Kritik yol.
+- [x] ⛓P16.04,P16.06,P16.22 **P17.29 — Warehouse rebuild and lake compaction over MCP.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1729). Kritik yol.
+- [x] ⛓P16.04,P16.06,P16.12,P16.22 **P17.30 — Erasure over MCP after a human confirm on the MIA page (`person_purge`).** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1730). Kritik yol.
+- [x] **P17.31 — Data screens and MCP give the same answers.** Spec: [P16–P17](../product/mcp-panel-parity-tasks.md#p1731).
+- [x] **P17.34 — Known issue: Restore settles owed erasure ids without erasing their rows.** (backend/mia/lake/erasure.py ~700) Source: P17 review r3.
+- [x] **P17.35 — Known issue: A restart can settle an erasure with personal ids still in evidence.** (backend/mia/lake/erasure.py ~570) Source: P17 review r3.
+- [x] **P17.36 — Known issue: A pull can commit an owed id after restart recovery scanned for it.** (backend/mia/lake/erasure.py ~668) Source: P17 review r3.
+- [x] **P17.37 — Known issue: A backup can pair a new suppression list with stale erasure debt.** (backend/mia/backup.py ~318) Source: P17 review r3.
+- [x] **P17.38 — Known issue: Restart recovery can miss an older GA4 pull before the first counted publish.** (backend/mia/warehouse/publisher.py ~539) Source: P17 review r3.
+- [x] **P17.39 — Known issue: An already-suppressed id inside a JSON payload makes every retry of a pull fail.** (backend/mia/lake/writer.py) Source: P17 review r3.
+- [x] **P17.40 — Known issue: The final suppression check can block the service event loop.** (backend/mia/lake/suppression.py) Source: P17 review r3.
+- [x] **P17.41 — Known issue: A K1 lane killed with an empty result file can pass verification.** (infra/scripts/verify.sh) Source: P17 review r3.
+- [x] **P17.42 — Restart recovery scrubs saved evidence for every transitively linked id.** After a restart only ids hashed in pending.json are scanned whole, so a transitively linked alias C (pending holds B) survives in evidence like `https://example.test/users/alias-c/view` (backend/mia/lake/erasure.py ~626). Major. Source: P17 phase review.
+- [x] **P17.43 — A backup takes one consistent snapshot of pending.json and suppression.json even before erasure/ exists.** A backup started before erasure/ exists takes no lock and can copy a newer suppression list without the matching pending debt (backend/mia/lake/suppression.py ~360). Source: P17 phase review.
+
+### P18
+
+- [x] **P18.03 — Memory store: notes, proposals and append-only revisions in state.sqlite.** Spec: [P18](../product/project-memory-tasks.md#p1803). Kritik yol.
+- [x] ⛓P18.03 **P18.04 — Note kinds, slugs, links and templates.** Spec: [P18](../product/project-memory-tasks.md#p1804).
+- [x] ⛓P18.04 **P18.05 — Budgets refused at write time; `memory:budget` gate.** Spec: [P18](../product/project-memory-tasks.md#p1805).
+- [x] ⛓P18.05 **P18.06 — Content screening: secrets, personal data, instruction-like and hidden text.** Spec: [P18](../product/project-memory-tasks.md#p1806). Kritik yol.
+- [x] ⛓P18.05 **P18.08 — Runlog entries and rotation.** Spec: [P18](../product/project-memory-tasks.md#p1808).
+- [x] ⛓P18.05 **P18.09 — Staleness flags and near-duplicate refusal.** Spec: [P18](../product/project-memory-tasks.md#p1809).
+- [x] ⛓P18.08,P18.09 **P18.10 — Generated index and brief.** Spec: [P18](../product/project-memory-tasks.md#p1810).
+- [x] ⛓P18.10 **P18.11 — MCP read tools: memory_index, memory_read, memory_search, memory_history.** Spec: [P18](../product/project-memory-tasks.md#p1811). Kritik yol.
+- [x] ⛓P18.03 **P18.12 — The `memory` scope.** Spec: [P18](../product/project-memory-tasks.md#p1812). Kritik yol.
+- [x] ⛓P18.06,P18.10,P18.11,P18.12 **P18.13 — MCP write tools.** Spec: [P18](../product/project-memory-tasks.md#p1813). Kritik yol.
+- [x] ⛓P18.11 **P18.14 — The brief reaches the agent at conversation start.** Spec: [P18](../product/project-memory-tasks.md#p1814). Kritik yol.
+- [x] ⛓P18.13 **P18.15 — Isolation and project deletion cover memory.** Spec: [P18](../product/project-memory-tasks.md#p1815). Kritik yol.
+- [x] ⛓P18.13 **P18.16 — Panel API: the note operations on the same service.** Spec: [P18](../product/project-memory-tasks.md#p1816).
+
+### P19
+
+- [x] ⛓P18.16 **P19.01 — Memory tab: index and reader.** Spec: [P19](../product/project-memory-tasks.md#p1901).
+- [x] ⛓P19.01 **P19.02 — Note editor with live budget and conflict handling.** Spec: [P19](../product/project-memory-tasks.md#p1902).
+- [x] ⛓P19.01 **P19.03 — History, diff and revert.** Spec: [P19](../product/project-memory-tasks.md#p1903).
+- [x] ⛓P19.01 **P19.05 — Memory settings per project.** Spec: [P19](../product/project-memory-tasks.md#p1905).
+- [x] ⛓P18.16 **P19.06 — Export as an Obsidian vault.** Spec: [P19](../product/project-memory-tasks.md#p1906).
+- [x] ⛓P19.06 **P19.07 — Import Markdown or an Obsidian vault.** Spec: [P19](../product/project-memory-tasks.md#p1907).
+- [x] ⛓P19.07 **P19.09 — A valid topic named `readme` is dropped on re-import.** `importer.py:285`, [scenario](../product/project-memory-tasks.md#p1909-review). Kaynak: P19 faz review.
+- [x] ⛓P19.03 **P19.10 — Repository source links keep the repository and file path.** `memory-history.tsx:71`, [scenario](../product/project-memory-tasks.md#p1910-review). Kaynak: P19 faz review.
+- [x] ⛓P19.07 **P19.11 — Unreadable ZIP members are refused per file, not by failing the preview.** `importer.py:165`, [scenario](../product/project-memory-tasks.md#p1911-review). Kaynak: P19 faz review.
+- [x] ⛓P19.07 **P19.12 — An invalid unquoted verification date no longer aborts the import.** `importer.py:248`, [scenario](../product/project-memory-tasks.md#p1912-review). Kaynak: P19 faz review.
+- [x] ⛓P19.07 **P19.13 — Cycle imports refuse an active note linking to an archived note.** `service.py:878`, [scenario](../product/project-memory-tasks.md#p1913-review). Kaynak: P19 faz review.
+- [x] ⛓P19.07 **P19.14 — A permanent size refusal must not discard a valid import cycle.** `service.py:898`, [scenario](../product/project-memory-tasks.md#p1914-review). Kaynak: P19 faz review.
+- [x] ⛓P19.07 **P19.15 — Damaged bzip2 or LZMA zip members are refused per file.** `importer.py:175`, [scenario](../product/project-memory-tasks.md#p1915-review). Kaynak: P19 faz review.

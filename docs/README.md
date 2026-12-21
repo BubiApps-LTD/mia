@@ -1,6 +1,6 @@
 # Documentation map
 
-> Last updated: 2026-12-12 — P18.04 (project memory doc); 2026-12-09 — P16 plan (ADR range 0001–0047); 2026-12-09 — P18 plan (project memory); 2026-11-05 — P13 registration
+> Last updated: 2026-12-21 — public-readiness plan (ADR range 0001–0061; P20–P25 specs, research pack, TODO status notes); 2026-12-12 — P18.04 (project memory doc); 2026-12-09 — P16 plan (ADR range 0001–0047); 2026-12-09 — P18 plan (project memory); 2026-11-05 — P13 registration
 
 If you are asking …, read … . Every file traces back to a section of the frozen blueprint ([blueprint map](reference/blueprint-map.md)).
 
@@ -19,6 +19,9 @@ If you are asking …, read … . Every file traces back to a section of the fro
 | How do P16–P17 make every panel action doable over MCP? | [product/mcp-panel-parity-tasks.md](product/mcp-panel-parity-tasks.md), [mcp/panel-parity.md](mcp/panel-parity.md) |
 | How will each project keep a memory that agents write and read (P18–P19)? | [product/project-memory-tasks.md](product/project-memory-tasks.md) |
 | Which note kinds, slugs, links and templates does project memory have? | [product/project-memory.md](product/project-memory.md) |
+| What does the public-readiness round build before MIA goes public (P20 UX blockers, P21 agent-first setup)? | [product/public-readiness-setup-tasks.md](product/public-readiness-setup-tasks.md) |
+| Which demo story and brand system does the public-readiness round build (P22–P23)? | [product/public-readiness-demo-brand-tasks.md](product/public-readiness-demo-brand-tasks.md) |
+| Which panel console, README, media and launch files does the public-readiness round build (P24–P25)? | [product/public-readiness-panel-readme-tasks.md](product/public-readiness-panel-readme-tasks.md) |
 | What is in and out of v1? | [product/scope.md](product/scope.md) |
 | Market and competitors? | [product/market.md](product/market.md) |
 | Governance, versioning, release; site and launch? | [product/open-source.md](product/open-source.md), [product/launch.md](product/launch.md) |
@@ -29,7 +32,7 @@ If you are asking …, read … . Every file traces back to a section of the fro
 | Rules, trust boundaries, ADR index, deferred decisions | [../ARCHITECTURE.md](../ARCHITECTURE.md) |
 | Every invariant (U, T, V, S) and how it is enforced | [architecture/invariants.md](architecture/invariants.md) |
 | Components, processes, data flows, ports, data volume | [architecture/overview.md](architecture/overview.md) |
-| Decisions and their reasons | [architecture/adr/](architecture/adr/0001-product-name-mia.md) (0001–0048, 0050–0056; 0043+ proposed except 0047, 0048, 0055 and 0056) |
+| Decisions and their reasons | [architecture/adr/](architecture/adr/0001-product-name-mia.md) (0001–0048, 0050–0061; 0043–0045 and 0050–0054 proposed; 0036 superseded by 0057) |
 | Storage choice, layers, retention | [data/storage.md](data/storage.md) |
 | `core` tables and common columns | [data/core-tables.md](data/core-tables.md) |
 | `hist`, `link`, `meta` layers; catalog | [data/hist-layer.md](data/hist-layer.md), [data/link-layer.md](data/link-layer.md), [data/meta-layer.md](data/meta-layer.md), [data/catalog.md](data/catalog.md) |
@@ -57,6 +60,7 @@ If you are asking …, read … . Every file traces back to a section of the fro
 | Panel pages and setup wizard | [panel/panel.md](panel/panel.md) |
 | Why the panel looks and flows the way it does (P13 research: competitors, UX audit, UI stack, copy, persona, judging) | [research/panel-ux-2026-11/](research/panel-ux-2026-11/README.md) |
 | Why project memory is designed the way it is (2026 research: agent memory systems, context files, Obsidian, memory poisoning) | [research/project-memory-2026-12/](research/project-memory-2026-12/README.md) |
+| Why the public-readiness round is planned the way it is (2026-12 research: setup, demo story, brand, panel, README, media, launch; owner decisions of 2026-12-21; judge defects J-01…J-40) | [research/public-readiness-2026-12/](research/public-readiness-2026-12/README.md), [decisions](research/public-readiness-2026-12/decisions.md) |
 
 ## Security and operations
 | Question | File |
@@ -85,4 +89,4 @@ If you are asking …, read … . Every file traces back to a section of the fro
 | Spikes, risks, bibliography | [reference/spikes.md](reference/spikes.md), [reference/risks.md](reference/risks.md), [reference/bibliography.md](reference/bibliography.md) |
 | Blueprint section → doc | [reference/blueprint-map.md](reference/blueprint-map.md) |
 | The frozen blueprint and its drafts | [blueprint/README.md](blueprint/README.md) |
-| Tasks, manual tasks, status | [../TODO.md](../TODO.md); log: [../RUNLOG.md](../RUNLOG.md) |
+| Tasks, manual tasks, status | [../TODO.md](../TODO.md); closed phases and tasks: [todo/archive.md](todo/archive.md); longer status history: [todo/status-notes.md](todo/status-notes.md); log: [../RUNLOG.md](../RUNLOG.md) |

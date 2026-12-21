@@ -1,6 +1,6 @@
 # ADR-0036: Logo C "Precise monogram"
 
-> Last updated: 2026-11-05 — P13 registration · Status: Accepted · Replaces the P12.06 placeholder mark and lockups in `docs/assets/brand/` (implementation: P13.03); research in [logo](../../research/panel-ux-2026-11/logo.md) and [judging](../../research/panel-ux-2026-11/judging.md)
+> Last updated: 2026-12-21 — public-readiness plan (superseded); 2026-11-05 — P13 registration · Status: Superseded by [ADR-0057](0057-brand-system-nameplate-and-source-marks.md) (owner decision 2026-12-21) · Replaces the P12.06 placeholder mark and lockups in `docs/assets/brand/` (implementation: P13.03); research in [logo](../../research/panel-ux-2026-11/logo.md) and [judging](../../research/panel-ux-2026-11/judging.md)
 
 ## Context
 P12.06 shipped a placeholder "M" mark and lockups in `docs/assets/brand/`, copied byte for byte into the site (`site:check`, `BRAND_COPIES`); the panel shows no brand at all. The owner asked for a real project logo as SVG (O-10). Three directions went through two rounds: A "Convergence" (three streams into one node), B "Talk to your data" (a data cylinder that is also a speech bubble) and C "Precise monogram" (a monoline lowercase m with a violet dot on an ink tile). After round 2 no candidate passed the judging gate (mean ≥ 8, lowest ≥ 6): the Claude logo judge ranked B first, the cross-family judge (Codex) ranked A first, and the persona chose C; two of the three evaluators rejected A for an unfortunate organic reading. By the two-round rule the candidates went to the owner with their scores.

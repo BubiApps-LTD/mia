@@ -1,9 +1,10 @@
 # getmia.dev and launch
 
-> Last updated: 2026-11-05 — P13.03 · Source: blueprint §21.1, §21.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-12-21 — public-readiness plan; 2026-11-05 — P13.03 · Source: blueprint §21.1, §21.2 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Site
 
+- **2026-12-21 (public-readiness plan):** the README, site landing, media, brand and launch preparation below are being reworked in TODO phases P23 (brand: the nameplate logo and real vendor source marks replace logo C and the violet tokens, [ADR-0057](../architecture/adr/0057-brand-system-nameplate-and-source-marks.md)) and P25 (README truth gate, media pipeline, site, `llms.txt`, MCP registry file, launch kit, [ADR-0061](../architecture/adr/0061-readme-truth-gate-and-media-pipeline.md)); specs in [public-readiness-demo-brand-tasks.md](public-readiness-demo-brand-tasks.md) and [public-readiness-panel-readme-tasks.md](public-readiness-panel-readme-tasks.md). This page describes the state as built until those tasks land.
 - **Technology:** Astro Starlight; `site/` in the repo; static build. Hosting: Cloudflare Pages or GitHub Pages (M-02).
 - **Landing structure:**
   1. Hero section: one sentence + "self-hosted · open source · MCP" badges + install command
