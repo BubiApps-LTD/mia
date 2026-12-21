@@ -75,8 +75,9 @@ def main() -> int:
     # The root file system must be mounted read-only; a write probe alone would pass for any non-root user.
     problems += [f"{d} is not on a read-only mount" for d in ("/", "/app") if not os.statvfs(d).f_flag & os.ST_RDONLY]
     problems += [f"{d} is not writable" for d in ("/data", "/tmp") if not writable(d)]
-    if not os.path.exists("/run/secrets/mia_master_key"):
-        problems.append("secret mia_master_key is not mounted")
+    # P21.01: the master key comes from the secret or the key volume mounted at /keys.
+    if not os.path.exists("/run/secrets/mia_master_key") and not os.path.ismount("/keys"):
+        problems.append("neither the secret mia_master_key nor a key volume at /keys is mounted")
     with open("/proc/self/status", encoding="ascii") as f:
         status = dict(line.split(":", 1) for line in f if ":" in line)
     if status.get("NoNewPrivs", "").strip() != "1":

@@ -64,12 +64,15 @@ RUN ln -s /usr/bin/git /usr/lib/git-core/git \
  && git --version
 RUN groupadd --system --gid 10001 mia \
  && useradd --system --uid 10001 --gid 10001 --home-dir /data --no-create-home --shell /usr/sbin/nologin mia \
- && mkdir -p /data && chown 10001:10001 /data && chmod 0700 /data
+ && mkdir -p /data /keys && chown 10001:10001 /data /keys && chmod 0700 /data /keys
 COPY --from=backend /app/.venv /app/.venv
 COPY --from=panel /src/panel/dist /app/panel
 USER 10001:10001
 WORKDIR /data
 VOLUME ["/data"]
+# /keys holds only the master key (P21.01). It is created above (0700, owner 10001) so a fresh named volume
+# `-v mia-keys:/keys` inherits owner and mode, but it is deliberately no VOLUME: without a mount the app
+# refuses to generate a key, so a key never lands silently in an anonymous volume lost with `docker rm`.
 EXPOSE 8790
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
   CMD ["python", "-c", "import urllib.request,sys; sys.exit(urllib.request.urlopen('http://127.0.0.1:8790/healthz', timeout=4).status != 200)"]

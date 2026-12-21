@@ -12,6 +12,8 @@ export const KEY_LOSS_LINE =
 
 /** Where Docker Compose mounts its secrets inside the container (deploy/compose.yaml). */
 const COMPOSE_SECRETS_DIR = "/run/secrets/";
+/** The key volume `mia-keys` inside the container (P21.01); the host has no such path. */
+const KEY_VOLUME_DIR = "/keys/";
 
 /**
  * The Compose project name in deploy/compose.yaml (`name: mia`). The file sets no `container_name`, so
@@ -20,9 +22,17 @@ const COMPOSE_SECRETS_DIR = "/run/secrets/";
  */
 export const COMPOSE_PROJECT = "mia";
 
-/** True when the key file path is a Docker Compose secret, i.e. a path inside the container (P13.33). */
+/** True when the key file sits on the key volume at /keys inside the container (P21.01). */
+export function isKeyVolumePath(path: string): boolean {
+  return path.startsWith(KEY_VOLUME_DIR);
+}
+
+/**
+ * True when the key file path exists only inside the container: a Docker Compose secret (P13.33) or the
+ * key volume at /keys (P21.01).
+ */
 export function isContainerKeyPath(path: string): boolean {
-  return path.startsWith(COMPOSE_SECRETS_DIR);
+  return path.startsWith(COMPOSE_SECRETS_DIR) || path.startsWith(KEY_VOLUME_DIR);
 }
 
 /**

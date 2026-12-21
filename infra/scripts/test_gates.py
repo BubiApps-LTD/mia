@@ -255,6 +255,24 @@ def test_container(root):
         write(root, 'deploy/compose.yaml', text)
         problems = container_check.check(root)
         assert len(problems) == 1 and needle in problems[0], (needle, problems)
+    # P21.01: the key volume `mia-keys` at /keys replaces the secret; neither, or a key inside /data, fails.
+    secret = '    secrets:\n      - mia_master_key\n'
+    keys = _mia(secret, '').replace('      - mia-data:/data\n', '      - mia-data:/data\n      - mia-keys:/keys\n', 1)
+    keys = keys.replace('volumes:\n  mia-data: {}\n', 'volumes:\n  mia-data: {}\n  mia-keys: {}\n')
+    keys = keys.replace('secrets:\n  mia_master_key:\n    file: ./mia_master_key\n', '')
+    write(root, 'deploy/compose.yaml', keys)
+    assert container_check.check(root) == [], container_check.check(root)
+    for needle, text in {
+        'secret mia_master_key or the volume mia-keys': _mia(secret, ''),
+        'must mount at /keys': keys.replace('mia-keys:/keys', 'mia-keys:/data/keys'),
+        'inside /data': keys.replace('mia-keys:/keys', 'other-keys:/data/keys'),
+        'mia-data must not': keys.replace('mia-keys:/keys', 'mia-data:/keys'),
+        'MIA_MASTER_KEY_PATH': keys.replace('      MIA_LOCAL_URL:', '      MIA_MASTER_KEY_PATH: /data/k\n      MIA_LOCAL_URL:'),
+        'volume mia-keys must be declared': keys.replace('  mia-keys: {}\n', ''),
+    }.items():
+        write(root, 'deploy/compose.yaml', text)
+        problems = container_check.check(root)
+        assert len(problems) == 1 and needle in problems[0], (needle, problems)
     # S-09 / U-06: the HTTPS proxy runs only under the `public` profile, locked down, away from the key and the
     # data volume; its Caddyfile serves the configured domain over HTTPS and proxies to mia:8790 only.
     write(root, 'deploy/compose.yaml', GOOD_COMPOSE)
@@ -329,8 +347,15 @@ case " $* " in
   *" info "*) [ "$FAKE_FAIL" = info ] && exit 1; exit 0 ;;
   *" up "*) [ "$FAKE_FAIL" = up ] && exit 1; exit 0 ;;
   *" port "*) echo "127.0.0.1:$FAKE_PORT"; exit 0 ;;
+  *" inspect "*) [ "$FAKE_FAIL" = oneline ] && { echo unhealthy; exit 0; }; echo healthy; exit 0 ;;
+  *" run "*) [ "$FAKE_FAIL" = run ] && exit 125; echo "0123456789ab"; exit 0 ;;
   *" exec "*) [ "$FAKE_FAIL" = exec ] && { echo "runtime FAIL: / is writable"; exit 1; }
     case " $* " in
+      *" doctor --json "*) n=$(cat "$FAKE_LOG.n" 2>/dev/null || echo 0); echo $((n + 1)) > "$FAKE_LOG.n"
+                           id=mk_00112233445566aa
+                           [ "$FAKE_FAIL" = keyid ] && [ "$n" -gt 0 ] && id=mk_ffeeddccbbaa9988
+                           printf '{"checks": [{"name": "master key", "status": "warn", "detail": "key %s from the key volume /keys/mia_master_key"}]}\n' "$id"
+                           exit 1 ;;
       *" setup-token "*) [ "$FAKE_FAIL" = setup ] && { echo "no state.sqlite" >&2; exit 1; }
                          echo "MIA setup token: mia_setup_fake_code"; exit 0 ;;
       *" mcp-token "*) [ "$FAKE_FAIL" = token ] && { echo "token id: x"; exit 0; }
@@ -417,11 +442,25 @@ def test_smoke(root):
         doctor = [i for i, c in enumerate(calls) if c.endswith(' mia doctor')]
         init = [i for i, c in enumerate(calls) if c.endswith(' mia init')]
         assert doctor and init and doctor[0] < init[0], calls
-        for fail in ('up', 'exec', 'e2e', 'setup', 'token', 'mcp', 'disk'):
+        # P21.01: the one-line `docker run` with two named volumes starts healthy without a hand-made key;
+        # after `docker rm -f` the same line reuses the key (the same key_id in `mia doctor --json`).
+        runs = [c for c in calls if c.startswith('run ')]
+        assert len(runs) == 2 and runs[0] == runs[1], runs
+        vols = [w for w in runs[0].split() if w.endswith(':/data') or w.endswith(':/keys')]
+        assert [v.split(':')[1] for v in vols] == ['/data', '/keys'] and all(v.startswith(project) for v in vols), runs
+        assert 'mia_master_key' not in runs[0] and '/run/secrets' not in runs[0], runs
+        name = runs[0].split('--name ', 1)[1].split()[0]
+        assert calls.index(f'rm -f {name}') > calls.index(runs[0]), calls
+        assert sum(c == f'exec {name} mia doctor --json' for c in calls) == 2, calls
+        assert 'same key mk_00112233445566aa' in out, out
+        assert any(c.startswith('volume rm ') and all(v.split(':')[0] in c for v in vols) for c in calls), calls
+        for fail in ('up', 'exec', 'e2e', 'setup', 'token', 'mcp', 'disk', 'run', 'oneline', 'keyid'):
             code, out, calls = _smoke(root, fail, port)
             assert code == 1 and 'verify:smoke FAIL' in out, (fail, code, out)
             last = [c for c in calls if c.startswith('compose ')][-1]
             assert ' down ' in f' {last} ' and '-v' in last.split(), (fail, calls)
+            if fail in ('run', 'oneline', 'keyid'):  # the one-line container and its volumes go too
+                assert any(c.startswith('volume rm ') for c in calls), (fail, calls)
         # P11 review r1: Chromium binds $TMPDIR/org.chromium.Chromium.XXXXXX/SingletonSocket, and a socket path
         # holds at most 107 bytes; under a long TMPDIR (a deep worktree) Playwright gets a short one that is
         # removed afterwards.

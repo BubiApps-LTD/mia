@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# MIA deployment (docs/operations/deployment.md): one service, one data volume, one secret (U-06).
+# MIA deployment (docs/operations/deployment.md): one service, one data volume, one key volume (U-06).
 # S-07 locks the runtime: non-root user, read-only root file system, only /data and /tmp writable,
 # no-new-privileges. The panel and MCP listen on 127.0.0.1 only; remote access goes over HTTPS (S-09).
 # `docker compose up -d` starts only `mia` (U-06). `docker compose --profile public up -d` adds Caddy with
@@ -48,8 +48,13 @@ services:
       MIA_TRUSTED_PROXIES: ${MIA_TRUSTED_PROXIES:-}
     volumes:
       - mia-data:/data
-    secrets:
-      - mia_master_key
+      # P21.01: the master key lives in its own volume, apart from the data and its backups (S-01). MIA
+      # generates it on the first start; back the volume up apart from mia-data (docs/operations/backup-restore.md).
+      - mia-keys:/keys
+    # Alternative: keep the key on the host as a file secret. Remove the mia-keys line above, uncomment
+    # these lines and the top-level `secrets:` block below (docs/security/secrets.md).
+    # secrets:
+    #   - mia_master_key
 
   caddy:
     # Profile `public` only (P10.04, S-09): TLS certificates from Let's Encrypt/ZeroSSL for MIA_DOMAIN, port 80
@@ -83,10 +88,12 @@ services:
 
 volumes:
   mia-data: {}
+  mia-keys: {}
   caddy-data: {}
   caddy-config: {}
 
-secrets:
-  mia_master_key:
-    # A 32-byte random value, mode 0400, kept apart from the data volume (S-01, docs/security/secrets.md).
-    file: ${MIA_MASTER_KEY_FILE:-./mia_master_key}
+# The file-secret alternative to the mia-keys volume (see the `mia` service above):
+# secrets:
+#   mia_master_key:
+#     # A 32-byte random value, mode 0400, owner 10001, kept apart from the data volume (S-01).
+#     file: ${MIA_MASTER_KEY_FILE:-./mia_master_key}

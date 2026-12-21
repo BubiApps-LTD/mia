@@ -15,9 +15,12 @@ from mia.vault.envelope import (
     unwrap_data_key,
 )
 from mia.vault.master import (
+    DEFAULT_KEYS_DIR,
     DEFAULT_MASTER_KEY_PATH,
     MASTER_KEY_ENV,
     MASTER_KEY_PATH_ENV,
+    KeyLocation,
+    KeyLocations,
     LoadedMasterKey,
     MasterKey,
     MasterKeyError,
@@ -31,12 +34,15 @@ from mia.vault.redact import REDACTED, REDACTOR, Redactor, install_log_redaction
 from mia.vault.secret import Secret
 
 __all__ = [
+    "DEFAULT_KEYS_DIR",
     "DEFAULT_MASTER_KEY_PATH",
     "MASTER_KEY_ENV",
     "MASTER_KEY_PATH_ENV",
     "REDACTED",
     "REDACTOR",
     "KeyFence",
+    "KeyLocation",
+    "KeyLocations",
     "LoadedMasterKey",
     "MasterKey",
     "MasterKeyError",

@@ -120,6 +120,12 @@ def _folder(args: argparse.Namespace) -> Path:
     return Path(args.data_dir) if args.data_dir else data_dir()
 
 
+KEY_FILE_HELP = (
+    "master key file (default: $MIA_MASTER_KEY_PATH, else /run/secrets/mia_master_key when present, "
+    "else /keys/mia_master_key)"
+)
+
+
 def _key_path(args: argparse.Namespace) -> Path:
     return Path(args.key_file) if args.key_file else master_key_path()
 
@@ -130,7 +136,7 @@ def _init(args: argparse.Namespace) -> int:
     print(f"folders created: {', '.join(result.created) if result.created else 'none (already present)'}")
     master = result.master_key
     where = master.path if master.path is not None else "MIA_MASTER_KEY environment variable"
-    print(f"master key: {master.key.key_id} ({master.source.value}, {where})")
+    print(f"master key: {master.key.key_id} ({master.source.value}, {master.location.value} {where})")
     if master.generated:
         print("a new master key was generated: back up the key file now, it is needed to open any backup")
     print(f"state.sqlite: revision {result.state_revision}")
@@ -603,7 +609,7 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="mia", description="MIA maintenance commands.")
     commands = parser.add_subparsers(dest="command", required=True)
     data_help = "data folder (default: $MIA_DATA_DIR or /data)"
-    key_help = "master key file (default: $MIA_MASTER_KEY_PATH or /run/secrets/mia_master_key)"
+    key_help = KEY_FILE_HELP
     init = commands.add_parser(
         "init", help="create the data folder layout, the master key and state.sqlite (idempotent)"
     )
@@ -668,9 +674,7 @@ def _parser() -> argparse.ArgumentParser:
     rotate = commands.add_parser(
         "rotate-key", help="re-wrap every stored data key with a new master key (S-01)"
     )
-    rotate.add_argument(
-        "--key-file", help="master key file (default: $MIA_MASTER_KEY_PATH or /run/secrets/mia_master_key)"
-    )
+    rotate.add_argument("--key-file", help=KEY_FILE_HELP)
     rotate.add_argument(
         "--keep-old-key",
         action="store_true",

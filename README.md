@@ -37,15 +37,11 @@ You need Docker with Compose v2 (Linux, macOS with Docker Desktop or OrbStack, W
 
 **Shortcut:** [`deploy/install.sh`](deploy/install.sh) does steps 1 and 2 in one go once the release image is published: it checks Docker, creates `~/mia`, generates the master key, fetches the compose file, starts MIA and prints the panel URL. It is short; read it before you run it (`curl -fsSL https://raw.githubusercontent.com/BubiApps-LTD/mia/main/deploy/install.sh | sh`). The manual steps:
 
-### 1. Get MIA and create the master key
+### 1. Get MIA
 
 ```bash
 git clone https://github.com/BubiApps-LTD/mia.git && cd mia/deploy
-head -c 32 /dev/urandom > mia_master_key && chmod 0400 mia_master_key
-sudo chown 10001:10001 mia_master_key   # the container reads it as uid 10001
 ```
-
-The master key encrypts every saved credential. Back up `mia_master_key` somewhere other than this server: without it the saved credentials cannot be opened ([secrets](docs/security/secrets.md)).
 
 ### 2. Start it
 
@@ -53,7 +49,7 @@ The master key encrypts every saved credential. Back up `mia_master_key` somewhe
 docker compose up -d --build --wait
 ```
 
-One container (`mia`) and one data volume (`mia-data`). The panel and the MCP server listen on `127.0.0.1:8790` only.
+One container (`mia`), one data volume (`mia-data`) and one key volume (`mia-keys`). On the first start MIA creates the master key in `mia-keys`; it encrypts every saved credential. Back it up somewhere other than this server, because without it the saved credentials cannot be opened: `docker exec mia cat /keys/mia_master_key > mia_master_key` ([secrets](docs/security/secrets.md)). The panel and the MCP server listen on `127.0.0.1:8790` only.
 
 ### 3. Set up in the panel and connect your agent
 

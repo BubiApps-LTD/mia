@@ -4,8 +4,9 @@
 
 deploy/compose.yaml, service `mia`:
   user 10001 · read_only root · tmpfs /tmp · no-new-privileges · not privileged · every published port
-  bound to 127.0.0.1 (remote access only through the HTTPS profile, S-09) · secret `mia_master_key`
-  declared and mounted · the only writable mount is /data · ulimits nofile soft and hard ≥ 65536 (P11.29) ·
+  bound to 127.0.0.1 (remote access only through the HTTPS profile, S-09) · the master key comes from the
+  volume `mia-keys` at /keys or the secret `mia_master_key` (P21.01), never from inside /data (S-01: the key
+  stays out of the backup) · the only writable mounts are /data and /keys · ulimits nofile soft and hard ≥ 65536 (P11.29) ·
   logging driver `json-file` with `max-size` and `max-file` rotation options (P11.48) · `container_name: mia`
   (the `docker exec mia …` lines, P20.03) · `MIA_LOCAL_URL` is `http://127.0.0.1:<the published host port>`.
 Dockerfile: multi-stage, the last stage runs as USER 10001, EXPOSE 8790.
@@ -32,7 +33,9 @@ SERVICE = 'mia'
 UID = '10001'
 PORT = '8790'
 SECRET = 'mia_master_key'
-WRITABLE = {'/data'}
+KEYS_DIR = '/keys'
+KEYS_VOLUME = 'mia-keys'
+WRITABLE = {'/data', KEYS_DIR}
 NOFILE_MIN = 65536
 
 
@@ -74,13 +77,12 @@ def check_compose(root):
             str(port).split(':')[0] if str(port).count(':') >= 2 else None)
         if host_ip != '127.0.0.1':
             p.append(f'{COMPOSE}: port {port!r} must bind 127.0.0.1 (remote access only over HTTPS, S-09)')
-    mounted = [s.get('source') if isinstance(s, dict) else s for s in svc.get('secrets') or []]
-    if SECRET not in mounted or SECRET not in (data.get('secrets') or {}):
-        p.append(f'{COMPOSE}: secret {SECRET} must be declared and mounted')
+    key_problems, reported = check_master_key(svc, data)
+    p += key_problems
     for entry in svc.get('volumes') or []:
         target, ro = _mount_target(entry)
-        if target not in WRITABLE and not ro:
-            p.append(f'{COMPOSE}: writable mount {target!r} not allowed (only /data and /tmp are writable)')
+        if target not in WRITABLE and not ro and target not in reported:
+            p.append(f'{COMPOSE}: writable mount {target!r} not allowed (only /data, /keys and /tmp are writable)')
     p += check_nofile(svc)
     p += check_logging(svc)
     p += check_local_url(svc)
@@ -91,6 +93,51 @@ def check_compose(root):
         if name not in (SERVICE, PROXY) and not (isinstance(other, dict) and other.get('profiles')):
             p.append(f'{COMPOSE}: {name}: needs a profile; the default `up` starts only `{SERVICE}` (U-06)')
     return p + check_proxy(services.get(PROXY))
+
+
+def _inside_data(path):
+    return str(path or '').rstrip('/').startswith('/data/')
+
+
+def check_master_key(svc, data):
+    """P21.01 (S-01): the key volume `mia-keys` at /keys or the secret; never inside /data (the backup).
+
+    Returns the problems and the mount targets they already name (the writable-mount check skips those).
+    """
+    p, reported = [], set()
+    mounted = [s.get('source') if isinstance(s, dict) else s for s in svc.get('secrets') or []]
+    has_secret = SECRET in mounted and SECRET in (data.get('secrets') or {})
+    if SECRET in mounted and not has_secret:
+        p.append(f'{COMPOSE}: secret {SECRET} is mounted but not declared')
+    has_volume = False
+    for entry in svc.get('volumes') or []:
+        target, _ro = _mount_target(entry)
+        source = _source(entry)
+        if source == KEYS_VOLUME and target != KEYS_DIR:
+            p.append(f'{COMPOSE}: volume {KEYS_VOLUME} must mount at {KEYS_DIR} (got {target!r})')
+            reported.add(target)
+        elif source == DATA_VOLUME and target != '/data':
+            p.append(f'{COMPOSE}: {DATA_VOLUME} must not mount at {target!r}: the key stays out of the data '
+                     'volume and its backup (S-01)')
+            reported.add(target)
+        elif _inside_data(target):
+            p.append(f'{COMPOSE}: mount {target!r} sits inside /data: a key there would land in the backup (S-01)')
+            reported.add(target)
+        elif target == KEYS_DIR:
+            has_volume = True
+            if source == KEYS_VOLUME and KEYS_VOLUME not in (data.get('volumes') or {}):
+                p.append(f'{COMPOSE}: volume {KEYS_VOLUME} must be declared under the top-level volumes')
+    env = svc.get('environment') or {}
+    if isinstance(env, list):
+        env = dict(str(e).split('=', 1) if '=' in str(e) else (str(e), None) for e in env)
+    key_path = env.get('MIA_MASTER_KEY_PATH')
+    if key_path and (_inside_data(key_path) or str(key_path).rstrip('/') == '/data'):
+        p.append(f'{COMPOSE}: MIA_MASTER_KEY_PATH {key_path!r} sits inside /data: the key would land in the '
+                 'backup (S-01)')
+    if not p and not has_secret and not has_volume:
+        p.append(f'{COMPOSE}: the master key needs the secret {SECRET} or the volume {KEYS_VOLUME} at '
+                 f'{KEYS_DIR} (S-01)')
+    return p, reported
 
 
 def _host_port(entry):
