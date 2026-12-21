@@ -103,6 +103,10 @@ describe("single-use action review page (P17.27)", () => {
     ).toBeInTheDocument();
     expect(screen.getByText(HOSTILE)).toBeInTheDocument(); // rendered as text, not markup
     expect(screen.getByText("PAUSED")).toBeInTheDocument();
+    // P17 review r1: the ad-account connection and the parent campaign, as the Actions page shows them
+    const target = screen.getByLabelText("Account and campaign");
+    expect(target).toHaveTextContent("Shared Meta");
+    expect(target).toHaveTextContent("campaign c1");
     expect(screen.queryByRole("button", { name: /approve all/i })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Approve and apply" }));

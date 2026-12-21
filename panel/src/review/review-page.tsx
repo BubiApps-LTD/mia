@@ -158,6 +158,11 @@ function ReviewDecision({
         {words(action.action_type)} on <span className="font-mono">{action.entity}</span> ·{" "}
         {statusLabel(action.status)} · link expires <LocalTime value={detail.expires_at} />
       </p>
+      <p className="text-sm" aria-label="Account and campaign">
+        {platformLabel(action.source)} account{" "}
+        <span className="font-medium">{action.connection_name ?? action.connection_id}</span> ·
+        campaign <span className="font-mono">{action.campaign_id}</span>
+      </p>
       <DiffTable action={action} />
       <Guardrails action={action} />
       {action.warnings.length === 0 ? null : (
