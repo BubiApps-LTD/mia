@@ -3522,6 +3522,14 @@ export interface components {
             active: boolean;
             /** Created At */
             created_at: string;
+            /** Expires At */
+            expires_at?: string | null;
+            /**
+             * Kind
+             * @default token
+             * @enum {string}
+             */
+            kind: "token" | "helper";
             /** Name */
             name: string;
             /** Projects */

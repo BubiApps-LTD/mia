@@ -71,7 +71,7 @@ from mia.mcp.server import MCP_PATH, apply_public_url, build_server, mount_app
 from mia.mcp.setup_tools import SetupToolService
 from mia.mcp.source_tools import SourceToolService
 from mia.mcp.sync_tool import SyncRequestService
-from mia.mcp.tokens import StateTokenVerifier, local_origin
+from mia.mcp.tokens import StateTokenVerifier, local_origin, sweep_expired_tokens
 from mia.mcp.unassigned_tools import UnassignedToolService
 from mia.oauth.registry import client_lookup
 from mia.oauth.server import OAuthTokenVerifier, protect_mcp
@@ -446,6 +446,11 @@ def create_app(
                 await anyio.to_thread.run_sync(sweep_expired, engine)
             except Exception:
                 log.exception("sweeping the expired human links failed; it is tried again shortly")
+            try:
+                # P21.03: an expired MCP token (a helper token) leaves the list seven days after its expiry
+                await anyio.to_thread.run_sync(sweep_expired_tokens, engine)
+            except Exception:
+                log.exception("sweeping the expired MCP tokens failed; it is tried again shortly")
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(stop.wait(), HUMAN_LINK_SWEEP_EVERY.total_seconds())
 

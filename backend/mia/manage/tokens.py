@@ -106,6 +106,12 @@ class McpTokenInfo(_Body):
     created_at: str
     revoked_at: str | None
     active: bool
+    """Not revoked and not expired."""
+    kind: Literal["token", "helper"] = "token"
+    """``helper``: minted by ``mia agent-header`` for a client's header helper (P21.03); listed in its own
+    group with its expiry."""
+    expires_at: str | None = None
+    """ISO 8601 UTC; ``None`` = never. An expired token stays listed seven days, then the sweep removes it."""
 
 
 class McpTab(_Body):
@@ -131,6 +137,8 @@ def token_info(token: TokenInfo) -> McpTokenInfo:
         created_at=token.created_at,
         revoked_at=token.revoked_at,
         active=token.active,
+        kind="helper" if token.kind == "helper" else "token",
+        expires_at=token.expires_at,
     )
 
 
@@ -140,7 +148,8 @@ def mcp_tab(engine: Engine) -> McpTab:
     return McpTab(
         endpoint=endpoint_url(configured),
         public_url=configured,
-        tokens=[token_info(t) for t in TokenStore(engine).list()],
+        # helper tokens (P21.03) form their own group after the tokens a person made, each oldest first
+        tokens=[token_info(t) for t in sorted(TokenStore(engine).list(), key=lambda t: t.kind == "helper")],
         projects=[
             McpProjectChoice(project_id=p.project_id, name=p.name)
             for p in ProjectStore(engine).snapshot().projects

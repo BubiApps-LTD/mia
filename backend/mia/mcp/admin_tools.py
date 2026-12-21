@@ -30,8 +30,10 @@ bundle: ``tokens_list``, ``token_revoke`` and ``mcp_bundle_get`` (P17.20), and i
   each cut to ``TEXT_CHARS`` characters, and the oldest entries are left out until the answer fits the
   default token budget (U-03), with a note saying how many.
 - **tokens_list()** (scope ``admin``, read-only, all-projects token): ``mia.manage.tokens.mcp_tab``, the body
-  of ``GET /api/mcp`` (``getMcpTab``): the endpoint, every token's metadata and the projects. Never a token or
-  its hash (U-08). Token and project names are typed by people: untrusted (S-08), served escaped.
+  of ``GET /api/mcp`` (``getMcpTab``): the endpoint, every token's metadata and the projects. Helper tokens
+  of ``mia agent-header`` (``kind=helper``, P21.03) come last as their own group, each with ``expires_at``.
+  Never a token or its hash (U-08). Token and project names are typed by people: untrusted (S-08), served
+  escaped.
 - **token_revoke(token_id)** (scope ``admin``, all-projects token): ``mia.manage.tokens.revoke_token``, the
   body of ``POST /api/mcp/tokens/{token_id}/revoke`` (``revokeMcpToken``). It only reduces access and is
   idempotent; the token gets 401 on its next request, the caller's own token included (``own_token``).

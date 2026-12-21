@@ -57,6 +57,8 @@ function token(overrides: Partial<McpTokenInfo>): McpTokenInfo {
     created_at: "2026-10-30T08:00:00Z",
     revoked_at: null,
     active: true,
+    kind: "token",
+    expires_at: null,
     ...overrides,
   };
 }
@@ -608,6 +610,41 @@ describe("Agents page tokens and calls", () => {
     expect(rows[1]).toHaveTextContent("ProjectsSnap Notes");
     expect(rows[1]).toHaveTextContent("user-level tables refused");
     expect(document.body).not.toHaveTextContent(SECRET);
+  });
+
+  it("lists header helper tokens in their own group with their expiry (P21.03)", async () => {
+    const fake = new FakeMcp();
+    fake.tokens.push(
+      token({
+        token_id: "tok_helper_live",
+        name: "agent-header",
+        scopes: ["configure", "secrets"],
+        kind: "helper",
+        expires_at: "2026-10-30T20:00:00Z",
+      }),
+      token({
+        token_id: "tok_helper_old",
+        name: "agent-header",
+        scopes: ["configure", "secrets"],
+        kind: "helper",
+        expires_at: "2026-10-29T20:00:00Z",
+        active: false,
+      }),
+    );
+    renderPanel(fake);
+    await openTab("Access tokens");
+    const own = await screen.findByRole("list", { name: "Tokens" });
+    expect(within(own).getAllByRole("listitem")).toHaveLength(2);
+    expect(screen.getByRole("heading", { name: "Tokens (2)" })).toBeInTheDocument();
+    const helpers = screen.getByRole("list", { name: "Header helper tokens" });
+    const rows = within(helpers).getAllByRole("listitem");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toHaveTextContent("tok_helper_live");
+    expect(rows[0]).toHaveTextContent("StatusActive");
+    expect(rows[0]).toHaveTextContent("Expires");
+    expect(rows[1]).toHaveTextContent("StatusExpired");
+    // only the live helper token can still be revoked
+    expect(within(helpers).getAllByRole("button", { name: /Revoke/ })).toHaveLength(1);
   });
 
   it("creates a token for selected projects with validation", async () => {

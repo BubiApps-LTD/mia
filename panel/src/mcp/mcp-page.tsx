@@ -98,14 +98,28 @@ function TokenRow({ token, projects }: { token: McpTokenInfo; projects: Project[
       <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
         <dt className="font-medium">Status</dt>
         <dd>
-          {token.revoked_at === null ? (
-            "Active"
-          ) : (
+          {token.revoked_at !== null ? (
             <>
               Revoked <LocalTime value={token.revoked_at} />
             </>
+          ) : token.active ? (
+            "Active"
+          ) : token.expires_at ? (
+            <>
+              Expired <LocalTime value={token.expires_at} />
+            </>
+          ) : (
+            "Inactive"
           )}
         </dd>
+        {token.expires_at && token.active ? (
+          <>
+            <dt className="font-medium">Expires</dt>
+            <dd>
+              <LocalTime value={token.expires_at} />
+            </dd>
+          </>
+        ) : null}
         <dt className="font-medium">Permissions</dt>
         <dd>{token.scopes.map((s) => PERMISSION_NAMES[s]).join(", ")}</dd>
         <dt className="font-medium">Projects</dt>
@@ -237,6 +251,8 @@ export function McpPage() {
   const [issued, setIssued] = useState<McpIssuedToken | null>(null);
   const [section, setSection] = useState<Section>("connect");
   const data = tab.data;
+  const ownTokens = data?.tokens.filter((t) => t.kind !== "helper") ?? [];
+  const helperTokens = data?.tokens.filter((t) => t.kind === "helper") ?? [];
   return (
     <section className="space-y-6">
       <h1 className="text-2xl font-semibold">Agents</h1>
@@ -270,21 +286,39 @@ export function McpPage() {
           <TabsContent value="tokens" className="space-y-6 pt-4">
             <section className="space-y-3" aria-labelledby="mcp-tokens">
               <h2 id="mcp-tokens" className="text-lg font-semibold">
-                Tokens ({data.tokens.length})
+                Tokens ({ownTokens.length})
               </h2>
-              {data.tokens.length === 0 ? (
+              {ownTokens.length === 0 ? (
                 <p className="text-muted-foreground">
-                  No token yet; MIA refuses every agent request. Create one under Connect your
-                  agent.
+                  {helperTokens.length === 0
+                    ? "No token yet; MIA refuses every agent request. Create one under Connect your agent."
+                    : "No token made here yet; only the header helper tokens below reach MIA."}
                 </p>
               ) : (
                 <ul className="space-y-2" aria-label="Tokens">
-                  {data.tokens.map((token) => (
+                  {ownTokens.map((token) => (
                     <TokenRow key={token.token_id} token={token} projects={data.projects} />
                   ))}
                 </ul>
               )}
             </section>
+            {helperTokens.length === 0 ? null : (
+              // P21.03: tokens minted by `docker exec mia agent-header` for a local agent's header helper
+              <section className="space-y-3" aria-labelledby="mcp-helper-tokens">
+                <h2 id="mcp-helper-tokens" className="text-lg font-semibold">
+                  Header helper tokens ({helperTokens.length})
+                </h2>
+                <p className="text-sm text-muted-foreground">
+                  Each run of agent-header makes one; it expires after 12 hours, and the agent runs
+                  the helper again.
+                </p>
+                <ul className="space-y-2" aria-label="Header helper tokens">
+                  {helperTokens.map((token) => (
+                    <TokenRow key={token.token_id} token={token} projects={data.projects} />
+                  ))}
+                </ul>
+              </section>
+            )}
             <OAuthClientsSection />
           </TabsContent>
           <TabsContent value="calls" className="pt-4">

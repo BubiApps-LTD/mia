@@ -27306,6 +27306,27 @@ Each tool's `inputSchema` and `outputSchema` as the MIA MCP server lists them. T
           "active": {
             "title": "Active",
             "type": "boolean"
+          },
+          "kind": {
+            "default": "token",
+            "enum": [
+              "token",
+              "helper"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Expires At"
           }
         },
         "required": [
@@ -27527,6 +27548,27 @@ Each tool's `inputSchema` and `outputSchema` as the MIA MCP server lists them. T
           "active": {
             "title": "Active",
             "type": "boolean"
+          },
+          "kind": {
+            "default": "token",
+            "enum": [
+              "token",
+              "helper"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Expires At"
           }
         },
         "required": [

@@ -30115,6 +30115,27 @@ Annotations: read-only no, destructive yes, idempotent yes, open world no.
           "active": {
             "title": "Active",
             "type": "boolean"
+          },
+          "kind": {
+            "default": "token",
+            "enum": [
+              "token",
+              "helper"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Expires At"
           }
         },
         "required": [
@@ -30360,6 +30381,27 @@ None.
           "active": {
             "title": "Active",
             "type": "boolean"
+          },
+          "kind": {
+            "default": "token",
+            "enum": [
+              "token",
+              "helper"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Expires At"
           }
         },
         "required": [
