@@ -6,7 +6,8 @@ import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 
 import { decodePng } from "./png";
-import { type Fake, mirror, nameKey } from "./readiness";
+import { expectOffline, fakeProviderApi } from "./provider-fake";
+import type { Fake } from "./readiness";
 
 // P13.15: the screen capture harness for the persona verification tour and the G-JUDGE gate. It runs only
 // with MIA_CAPTURE=1 (`pnpm capture`), on a fresh instance of its own (scripts/e2e-server.sh, a new data
@@ -14,7 +15,9 @@ import { type Fake, mirror, nameKey } from "./readiness";
 // page and the sign-in page. Every page and dialog is captured at 1440x900 CSS pixels and DPR 1 in light
 // and dark into a git-ignored folder (panel/captures/<UTC time>/, or MIA_CAPTURE_DIR), with a
 // manifest.json. The source is RevenueCat: the panel saves its credential in the real backend, and the
-// provider's API is faked (page.route on the connection test and discovery), so nothing leaves the machine.
+// provider's API is faked (page.route on "Test and save", the connection test and discovery; P20.01: the
+// fake of e2e/provider-fake.ts, whose tripwire aborts any other provider-bound route and any request to
+// another host and fails the walk), so nothing leaves the machine.
 // Captures are not assertions about the design; the walk fails only when a step it needs is missing.
 //
 // P13.24: a capture waits for loaded content, not only for no `aria-busy` (V-42: a skeleton appears only
@@ -191,67 +194,6 @@ function discovered(source: string | undefined) {
   };
 }
 
-/**
- * The providers' side of the connections: a passing RevenueCat test with one project to assign, and two
- * Google Ads customer accounts to assign. The backend never saw those calls, so its reads still say
- * "untested"; they are shown with the status the test gave (and, for the readiness captures, the data
- * readiness the walk sets).
- */
-async function fakeProviderApi(page: Page): Promise<Fake> {
-  const fake: Fake = { tested: new Set(), sources: new Map(), readiness: null, names: new Map() };
-  await page.route("**/api/**", async (route) => {
-    const request = route.request();
-    const url = new URL(request.url());
-    const created = /^\/api\/sources\/([^/]+)\/connections$/.exec(url.pathname);
-    if (request.method() === "POST" && created !== null) {
-      const response = await route.fetch();
-      const body = (await response.json()) as { connection?: { connection_id?: string } };
-      const id = body.connection?.connection_id;
-      if (id !== undefined) fake.sources.set(id, created[1]);
-      await route.fulfill({ response, body: JSON.stringify(body) });
-      return;
-    }
-    const call = /^\/api\/connections\/([^/]+)\/(test|discover)$/.exec(url.pathname);
-    if (request.method() === "POST" && call !== null) {
-      const [, id = "", kind] = call;
-      if (kind === "test") fake.tested.add(id);
-      const body =
-        kind === "test"
-          ? { ok: true, message: "Reached 1 RevenueCat project.", error: null, status: "active" }
-          : discovered(fake.sources.get(id));
-      if (kind === "discover" && "parts" in body) {
-        // P13.31: the reads name what this discovery reported, as the backend's part names would
-        for (const part of body.parts as {
-          selector_type: string;
-          selector_value: string;
-          name?: string;
-        }[]) {
-          if (part.name !== undefined) {
-            fake.names?.set(nameKey(id, part.selector_type, part.selector_value), part.name);
-          }
-        }
-      }
-      await route.fulfill({ contentType: "application/json", body: JSON.stringify(body) });
-      return;
-    }
-    if (request.method() !== "GET" || (fake.tested.size === 0 && fake.names?.size === 0)) {
-      await route.continue();
-      return;
-    }
-    const response = await route.fetch();
-    const type = response.headers()["content-type"] ?? "";
-    if (!type.includes("application/json")) {
-      await route.fulfill({ response });
-      return;
-    }
-    await route.fulfill({
-      response,
-      body: JSON.stringify(mirror(await response.json(), fake, CLOCK)),
-    });
-  });
-  return fake;
-}
-
 async function walkSetup(page: Page): Promise<void> {
   await page.goto("/");
   await heading(page, "Welcome");
@@ -351,6 +293,11 @@ async function walkGoogleAds(page: Page, p: string): Promise<void> {
   await catalog.getByRole("button", { name: /^Connect Google Ads/ }).click();
   const dialog = page.getByRole("dialog", { name: "Connect Google Ads" });
   await shoot(page, "dialog-connect-google-ads", "dialog");
+  // the dialog opens on "Service account JSON"; the walk signs in with the OAuth client
+  await dialog
+    .getByRole("group", { name: "Authentication method" })
+    .getByRole("button", { name: "OAuth client" })
+    .click();
   await dialog.getByLabel(/^OAuth client ID/).fill(GADS.clientId);
   await dialog.getByLabel(/^OAuth client secret/).fill(GADS.clientSecret);
   await dialog.getByLabel(/^Google Ads customer ID/).fill(GADS.customerId);
@@ -625,9 +572,14 @@ test.beforeAll(() => {
 
 test("captures every page and dialog in light and dark", async ({ page }) => {
   trackApi(page);
-  const fake = await fakeProviderApi(page);
-  await walkSetup(page);
-  await walkPages(page, fake);
+  const fake = await fakeProviderApi(page, { clock: CLOCK, discovered });
+  try {
+    await walkSetup(page);
+    await walkPages(page, fake);
+  } finally {
+    // P20.01: a step that would call a provider fails the walk with that step, not with its timeout
+    expectOffline(fake);
+  }
   checkShots(0);
 });
 
@@ -641,11 +593,13 @@ test("captures the demo path in light and dark", async ({ browser }) => {
   context.setDefaultTimeout(30_000);
   const page = await context.newPage();
   trackApi(page);
+  const fake = await fakeProviderApi(page, { clock: CLOCK, discovered });
   const from = shots.length;
   try {
     await walkDemo(page);
   } finally {
     await context.close();
+    expectOffline(fake);
   }
   checkShots(from);
 });
@@ -659,7 +613,7 @@ test.afterAll(() => {
         viewport: VIEWPORT,
         device_scale_factor: 1,
         schemes: SCHEMES,
-        note: "Pages are full length at 1440 CSS px wide; dialogs show the 1440x900 viewport. In a full-length page the fixed sidebar covers only the first 900 px (a capture artifact). The RevenueCat test and discovery and the Google Ads discovery answers are faked. The readiness-* captures show RevenueCat's data readiness as rewritten by the harness under a fixed page clock (the faked scheduler clock). The demo-* captures come from a second fresh instance with the real demo load.",
+        note: "Pages are full length at 1440 CSS px wide; dialogs show the 1440x900 viewport. In a full-length page the fixed sidebar covers only the first 900 px (a capture artifact). RevenueCat's Test and save, test and discovery and the Google Ads discovery answers are faked; no request reached a provider or left the machine. The readiness-* captures show RevenueCat's data readiness as rewritten by the harness under a fixed page clock (the faked scheduler clock). The demo-* captures come from a second fresh instance with the real demo load.",
         scheduler_clock: CLOCK.toISOString(),
         shots,
       },

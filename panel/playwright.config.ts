@@ -18,13 +18,17 @@ import { defineConfig, devices, type PlaywrightTestConfig } from "@playwright/te
 // - "capture" (P13.15): the screen capture harness (e2e/capture.spec.ts). Not in the default run: it
 //   exists only with MIA_CAPTURE=1 (`pnpm capture`), and then it is the only project and its fresh
 //   instance (scripts/e2e-server.sh on port 4175, its own build folder) the only server; P13.24 adds a
-//   second fresh instance on port 4176 (its own build folder too) for the demo path.
+//   second fresh instance on port 4176 (its own build folder too) for the demo path. P20.01: it also runs
+//   e2e/capture-offline.spec.ts (the RevenueCat connect step makes no real API call) on a third fresh
+//   instance on port 4177, served from the 4175 build once that one is up (the servers start in order),
+//   so the walk's own instance keeps its unfinished setup.
 const external = process.env["MIA_E2E_BASE_URL"];
 const capture = process.env["MIA_CAPTURE"] === "1";
 const SHELL_URL = "http://127.0.0.1:4173";
 const WIZARD_URL = external ?? "http://127.0.0.1:4174";
 const CAPTURE_URL = "http://127.0.0.1:4175";
 const CAPTURE_DEMO_URL = "http://127.0.0.1:4176";
+const CAPTURE_OFFLINE_URL = "http://127.0.0.1:4177";
 
 type Run = Pick<PlaywrightTestConfig, "projects" | "webServer">;
 
@@ -90,7 +94,7 @@ const CAPTURE_RUN: Run = {
   projects: [
     {
       name: "capture",
-      testMatch: "capture.spec.ts",
+      testMatch: ["capture.spec.ts", "capture-offline.spec.ts"],
       // per test: the walk, and the demo path with its real demo load
       timeout: 600_000,
       // 1440x900 CSS pixels at DPR 1, never scaled into a smaller frame
@@ -121,6 +125,14 @@ const CAPTURE_RUN: Run = {
       command:
         "vite build --outDir node_modules/.e2e/capture-demo-dist && bash scripts/e2e-server.sh 4176 node_modules/.e2e/capture-demo-dist",
       url: `${CAPTURE_DEMO_URL}/healthz`,
+      reuseExistingServer: false,
+      timeout: 180_000,
+    },
+    {
+      // P20.01: the offline check of the connect step on a third fresh instance, served from the 4175
+      // build (built by the first server, which is up before this one starts)
+      command: "bash scripts/e2e-server.sh 4177 node_modules/.e2e/capture-dist",
+      url: `${CAPTURE_OFFLINE_URL}/healthz`,
       reuseExistingServer: false,
       timeout: 180_000,
     },

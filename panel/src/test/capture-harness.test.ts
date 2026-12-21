@@ -10,6 +10,8 @@ import { describe, expect, it } from "vitest";
 // runs in the default `pnpm e2e`, starts its own fresh instance, captures at 1440x900 in both themes and
 // writes into a git-ignored folder. `playwright test --list` reads the config without starting a server.
 // P13.24: it waits for loaded content (V-42), walks Google Ads, the readiness states and the demo path.
+// P20.01: it fakes "Test and save" (`/connect`), aborts every other provider-bound route (the tripwire)
+// and any request to another host, and runs the offline check of the connect step on its own instance.
 
 const PANEL = join(import.meta.dirname, "..", "..");
 
@@ -41,14 +43,19 @@ describe("screen capture harness", () => {
 
   it("is the only project with MIA_CAPTURE=1, on its own fresh instance at 1440x900 and DPR 1", () => {
     const tests = listed({ MIA_CAPTURE: "1" });
-    // the walk and the demo path (P13.24)
-    expect(tests).toHaveLength(2);
-    for (const t of tests) expect(t).toMatch(/^capture capture\.spec\.ts:\d+:\d+$/);
+    // the walk and the demo path (P13.24), and the offline check of the connect step (P20.01)
+    expect(tests.filter((t) => /^capture capture\.spec\.ts:\d+:\d+$/.test(t))).toHaveLength(2);
+    expect(
+      tests.filter((t) => /^capture capture-offline\.spec\.ts:\d+:\d+$/.test(t)).length,
+    ).toBeGreaterThan(0);
+    for (const t of tests) expect(t).toMatch(/^capture capture(-offline)?\.spec\.ts:\d+:\d+$/);
     const config = readFileSync(join(PANEL, "playwright.config.ts"), "utf8");
     expect(config).toContain("viewport: { width: 1440, height: 900 }");
     expect(config).toContain("deviceScaleFactor: 1");
     expect(config).toContain("bash scripts/e2e-server.sh 4175 node_modules/.e2e/capture-dist");
     expect(config).toContain("bash scripts/e2e-server.sh 4176 node_modules/.e2e/capture-demo-dist");
+    expect(config).toContain('testMatch: ["capture.spec.ts", "capture-offline.spec.ts"]');
+    expect(config).toContain("bash scripts/e2e-server.sh 4177 node_modules/.e2e/capture-dist");
     const pkg = JSON.parse(readFileSync(join(PANEL, "package.json"), "utf8")) as {
       scripts: Record<string, string>;
     };
@@ -94,5 +101,32 @@ describe("screen capture harness", () => {
       encoding: "utf8",
     });
     expect(check.trim()).toBe("captures/run/01-welcome-light.png");
+  });
+
+  it("fakes Test and save and trips on every other provider-bound route (P20.01)", async () => {
+    const fake = readFileSync(join(PANEL, "e2e", "provider-fake.ts"), "utf8");
+    // "Test and save" is answered from the backend's no-test routes, never its real connection test
+    expect(fake).toContain("/^\\/api\\/sources\\/([^/]+)\\/connect$/");
+    expect(fake).toContain("`/api/sources/${source}/connections`");
+    expect(fake).toContain("`/api/connections/${replacing}/credential`");
+    // the tripwire: every provider-bound panel route, aborted with its message when not faked
+    const { TRIPWIRE, tripped } = await import("../../e2e/provider-fake");
+    const trips = (method: string, path: string) =>
+      TRIPWIRE.some((t) => t.method === method && t.path.test(path));
+    expect(trips("POST", "/api/sources/revenuecat/connect")).toBe(true);
+    for (const kind of ["test", "discover", "live", "oauth/start"]) {
+      expect(trips("POST", `/api/connections/revenuecat-1a2b3c4d/${kind}`), kind).toBe(true);
+    }
+    expect(trips("POST", "/api/sources/revenuecat/connections")).toBe(false);
+    expect(trips("GET", "/api/connections/revenuecat-1a2b3c4d")).toBe(false);
+    expect(trips("PUT", "/api/connections/revenuecat-1a2b3c4d/credential")).toBe(false);
+    expect(tripped("POST", "/api/connections/x/live")).toBe(
+      "this step would call a provider: POST /api/connections/x/live",
+    );
+    // browser-side egress (U-05) fails the walk, and both walks check it
+    expect(fake).toContain('page.on("request"');
+    expect(fake).toContain('LOCAL_HOSTS = new Set(["127.0.0.1", "localhost"])');
+    const spec = readFileSync(join(PANEL, "e2e", "capture.spec.ts"), "utf8");
+    expect(spec.match(/expectOffline\(fake\);/g)).toHaveLength(2);
   });
 });
