@@ -1,6 +1,6 @@
 # ARCHITECTURE.md — MIA architecture rules, ADR index, deferred decisions
 
-> Last updated: 2026-12-21 — P18.01 (ADR-0052 accepted, M40 option 1); 2026-12-21 — P16.03 (ADR-0045 accepted, M33 option 2); 2026-12-21 — P16.02 (ADR-0043 accepted, M32 option 1); 2026-12-21 — P16.01 (ADR-0044 accepted, M31 option 1); 2026-12-21 — public-readiness plan (ADR-0057…0061; ADR-0036 superseded); 2026-12-10 — P15.22 (ADR-0056); 2026-12-10 — P15.20 (ADR-0055); 2026-12-10 — P15.18 (ADR-0048); 2026-12-09 — P16 plan (proposed ADRs 0043–0047); 2026-12-09 — P18 plan (ADR-0050…0054 proposed); 2026-11-27 — P11.45 · Not auto-loaded. Details: [docs/architecture/overview.md](docs/architecture/overview.md), invariants: [docs/architecture/invariants.md](docs/architecture/invariants.md).
+> Last updated: 2026-12-21 — P18.02 (ADR-0053 accepted, M41 option 1); 2026-12-21 — P18.01 (ADR-0052 accepted, M40 option 1); 2026-12-21 — P16.03 (ADR-0045 accepted, M33 option 2); 2026-12-21 — P16.02 (ADR-0043 accepted, M32 option 1); 2026-12-21 — P16.01 (ADR-0044 accepted, M31 option 1); 2026-12-21 — public-readiness plan (ADR-0057…0061; ADR-0036 superseded); 2026-12-10 — P15.22 (ADR-0056); 2026-12-10 — P15.20 (ADR-0055); 2026-12-10 — P15.18 (ADR-0048); 2026-12-09 — P16 plan (proposed ADRs 0043–0047); 2026-12-09 — P18 plan (ADR-0050…0054 proposed); 2026-11-27 — P11.45 · Not auto-loaded. Details: [docs/architecture/overview.md](docs/architecture/overview.md), invariants: [docs/architecture/invariants.md](docs/architecture/invariants.md).
 
 ## MUST
 - Pull, store, link, serve and apply approved changes — nothing else ([philosophy](docs/product/philosophy.md)).
@@ -91,7 +91,7 @@
 | [0050](docs/architecture/adr/0050-project-memory-store-and-note-model.md) | Proposed: project memory as Markdown notes with append-only revisions in `state.sqlite`; eight hub kinds, topics, runlog; Obsidian export and import | U-06, U-09 |
 | [0051](docs/architecture/adr/0051-memory-mcp-tools-scope-and-untrusted-serving.md) | Proposed: `memory_*` tools, a `memory` scope, a brief in `project_overview`; confirm and approve panel-only; notes served escaped as untrusted context | U-03, S-08 |
 | [0052](docs/architecture/adr/0052-agent-memory-writes-direct-revisioned-labelled.md) | Accepted (M40 option 1): agent writes direct and labelled `unconfirmed`; changes to confirmed text held for panel review | U-02 |
-| [0053](docs/architecture/adr/0053-figures-in-project-memory.md) | Proposed (owner decision M41): figures in memory only with a date and a source | U-01 |
+| [0053](docs/architecture/adr/0053-figures-in-project-memory.md) | Accepted (M41 option 1): figures in memory only with a date and a source | U-01 |
 | [0054](docs/architecture/adr/0054-memory-budgets-and-runlog-rotation.md) | Proposed: byte limits refused at write time (`memory:budget`), runlog rotation, staleness and duplicate checks | — |
 | [0055](docs/architecture/adr/0055-google-play-no-value-zeros-are-null.md) | Google Play statistics read Google's no-value 0 as NULL in the two star averages and total_user_installs; raw keeps the cell | U-01, U-04 |
 | [0056](docs/architecture/adr/0056-product-price-effective-end-and-rc-key.md) | hist.product_prices carries effective_end_date (store end, else next scheduled start) and store_product_ref (RevenueCat's store identifier) for an exact join to core.products | U-01, V-07 |
