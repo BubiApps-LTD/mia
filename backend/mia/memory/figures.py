@@ -8,7 +8,8 @@ forbidden SQL names and does not ship in the image). A figure line must hold ``a
 (``sql:<query_id>``, ``owner said``, ``<source> UI``, ``repo:``); otherwise ``MemoryService`` refuses the
 write with ``memory_figure``, quoting the line. Dates, versions, IDs and plain counts of things ("3 campaigns
 paused") are not figures; neither are inline code spans and IDs joined by ``-`` or ``_``
-(``meta-us-installs-2025-10``). MIA checks that a figure is dated and sourced, never its value (U-01): memory
+(``meta-us-installs-2025-10``), nor the number of an ordered Markdown list item (``1. Revenue comes from
+RevenueCat.``, P18.19). MIA checks that a figure is dated and sourced, never its value (U-01): memory
 explains, SQL answers.
 
 The check runs after content screening, so a quoted line never holds a credential.
@@ -70,6 +71,8 @@ _MAX_QUOTE: Final = 160
 _DATE: Final = re.compile(r"(?<![\w.])\d{4}-\d{2}-\d{2}(?![\w.])")
 _VERSION: Final = re.compile(r"(?<![\w.])v?\d+(?:\.\d+){2,}(?![\w.])", re.IGNORECASE)
 _CODE: Final = re.compile(r"`[^`]*`")
+_LIST_NUMBER: Final = re.compile(r"^[ \t]*(?:>[ \t]*)*(?:[-*+][ \t]+)?\d{1,9}[.)](?=\s|$)")
+"""An ordered Markdown list number ("1. ", "2) ", also quoted or nested) holds no value (P18.19)."""
 _NUMBER: Final = rf"[{_CURRENCY_SIGNS}]?(?:\d[\d.,]*\d|\d)%?[kmb]?"
 _IS_NUMBER: Final = re.compile(_NUMBER, re.IGNORECASE)
 _TOKEN: Final = re.compile(
@@ -115,7 +118,7 @@ def _is_metric(token: str) -> bool:
 
 
 def _is_figure(line: str) -> bool:
-    plain = _VERSION.sub(" ", _DATE.sub(" ", _CODE.sub(" ", line)))
+    plain = _VERSION.sub(" ", _DATE.sub(" ", _CODE.sub(" ", _LIST_NUMBER.sub(" ", line))))
     tokens = _TOKEN.findall(plain)
     numbers = [i for i, t in enumerate(tokens) if _is_number(t)]
     if not numbers:

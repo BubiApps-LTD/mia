@@ -53,6 +53,8 @@ def _topic(body: str) -> NoteContent:
         "ROAS 1.4 (sql:q_81f2) with no date",
         "CPI of 0.80 last week",
         "Revenue: €3.2k in November",
+        "1. ROAS was 1.4 last month",
+        "- 2) 12k installs from TikTok",
     ],
 )
 def test_an_undated_or_unsourced_figure_is_refused(line: str) -> None:
@@ -87,6 +89,23 @@ def test_an_undated_or_unsourced_figure_is_refused(line: str) -> None:
 def test_dated_and_sourced_figures_and_plain_numbers_pass(line: str) -> None:
     assert find_figures(line) == []
     check_figures(_topic(line))
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "1. Revenue comes from RevenueCat.",
+        "2) Installs are reported by the store consoles.",
+        "   10. Spend lives in the Meta connector.",
+        "- 3. Retention is read from Firebase.",
+        "> 1. Revenue comes from RevenueCat.",
+        "1.",
+    ],
+)
+def test_markdown_list_numbering_is_not_a_figure(line: str) -> None:
+    """P18.19 (P18 review): the number of an ordered Markdown list item holds no value."""
+    assert find_figures(f"Context line.\n{line}") == []
+    check_figures(_topic(f"Context line.\n{line}"))
 
 
 def test_the_word_list_is_the_adr_list() -> None:
