@@ -1,6 +1,6 @@
 # ARCHITECTURE.md — MIA architecture rules, ADR index, deferred decisions
 
-> Last updated: 2026-12-21 — P16.01 (ADR-0044 accepted, M31 option 1); 2026-12-21 — public-readiness plan (ADR-0057…0061; ADR-0036 superseded); 2026-12-10 — P15.22 (ADR-0056); 2026-12-10 — P15.20 (ADR-0055); 2026-12-10 — P15.18 (ADR-0048); 2026-12-09 — P16 plan (proposed ADRs 0043–0047); 2026-12-09 — P18 plan (ADR-0050…0054 proposed); 2026-11-27 — P11.45 · Not auto-loaded. Details: [docs/architecture/overview.md](docs/architecture/overview.md), invariants: [docs/architecture/invariants.md](docs/architecture/invariants.md).
+> Last updated: 2026-12-21 — P16.02 (ADR-0043 accepted, M32 option 1); 2026-12-21 — P16.01 (ADR-0044 accepted, M31 option 1); 2026-12-21 — public-readiness plan (ADR-0057…0061; ADR-0036 superseded); 2026-12-10 — P15.22 (ADR-0056); 2026-12-10 — P15.20 (ADR-0055); 2026-12-10 — P15.18 (ADR-0048); 2026-12-09 — P16 plan (proposed ADRs 0043–0047); 2026-12-09 — P18 plan (ADR-0050…0054 proposed); 2026-11-27 — P11.45 · Not auto-loaded. Details: [docs/architecture/overview.md](docs/architecture/overview.md), invariants: [docs/architecture/invariants.md](docs/architecture/invariants.md).
 
 ## MUST
 - Pull, store, link, serve and apply approved changes — nothing else ([philosophy](docs/product/philosophy.md)).
@@ -82,7 +82,7 @@
 | [0040](docs/architecture/adr/0040-open-month-compaction-threshold.md) | Open lake months are compacted once they hold more than 64 live files (no thinning); closed months as before | D-03 |
 | [0041](docs/architecture/adr/0041-raw-current-views.md) | `raw.<source>__<stream>__current` views apply each stream's declared replacement rule; `raw.*` stays the audit trail | D-03 |
 | [0042](docs/architecture/adr/0042-targeted-caveat-footer.md) | `sql_query` text quotes only `always` caveats and those of referenced columns, counts the rest; structuredContent keeps every caveat | U-03 |
-| [0043](docs/architecture/adr/0043-secret-entry-through-url-elicitation.md) | Proposed: source credentials from MCP only through a single-use, session-bound MIA page (URL elicitation or printed link); secrets pasted into chat are refused | U-08, S-01 |
+| [0043](docs/architecture/adr/0043-secret-entry-through-url-elicitation.md) | Accepted (M32 option 1): source credentials from MCP only through a single-use, session-bound MIA page (URL elicitation, or a printed link on clients without it); secrets pasted into chat are refused | U-08, S-01 |
 | [0044](docs/architecture/adr/0044-human-approval-over-mcp.md) | Accepted (M31 option 1): an MCP tool may only open a per-action approval page with panel re-authentication; no MCP tool approves or executes | U-02, S-05 |
 | [0045](docs/architecture/adr/0045-mcp-bootstrap-and-admin-scopes.md) | Proposed: one-time setup token for a fresh install; `configure`, `secrets`, `admin` scopes, no `approve` scope; `insufficient_scope` step-up | S-03, U-08, U-09, D-13 |
 | [0046](docs/architecture/adr/0046-agent-first-setup-and-mcp-parity-rule.md) | Proposed: generated MCP instructions, guide resources and setup prompts; no panel change merges without its MCP counterpart (`mcp:parity`) | U-03, S-08 |

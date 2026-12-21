@@ -1,6 +1,6 @@
 # Verification layers
 
-> Last updated: 2026-12-12 — phase-end speed-up (K2 lanes, one fix round for non-critical findings); 2026-12-11 — P17 review (K1 lanes); 2026-12-09 — P16.20 · Source: blueprint §19.1 ([frozen copy](../blueprint/mia-blueprint-v1.md)) · Decision: [ADR-0024](../architecture/adr/0024-blueprint-system-setup.md)
+> Last updated: 2026-12-21 — P16.02 (M32 decided); 2026-12-12 — phase-end speed-up (K2 lanes, one fix round for non-critical findings); 2026-12-11 — P17 review (K1 lanes); 2026-12-09 — P16.20 · Source: blueprint §19.1 ([frozen copy](../blueprint/mia-blueprint-v1.md)) · Decision: [ADR-0024](../architecture/adr/0024-blueprint-system-setup.md)
 
 Every task closes with a real test; expensive checks run once per phase. Code leaves the machine only after the full set and a real run are green.
 
@@ -36,7 +36,7 @@ Since P16.20 a scenario can drive MIA the way a real agent and its human do: onl
 - `HumanBrowser(client, script, password=...)` has its own cookie jar on MIA's origin. It follows a page link `/<page>/<link>` the way the panel SPA does: shell, then `GET /api/<page>/<link>` (signing in to the panel on a 401), then one `POST` with the session's CSRF token. `script` is keyed by the request key (the link purpose, or `confirm` for a form).
 - `Recorder` wraps the test app and records request paths by client, so a scenario asserts that the agent made no `/api/*` call and held no panel session.
 
-The harness's own test is `backend/tests/scenarios/test_mcp_agent_harness.py`. Without URL mode a tool names its panel page and gives no link; P16.10 (waits for M32) turns that into a printed link that the harness follows.
+The harness's own test is `backend/tests/scenarios/test_mcp_agent_harness.py`. Without URL mode a tool names its panel page and gives no link; P16.10 (M32 option 1, decided) turns that into a printed link that the harness follows.
 
 ## Gates
 The gate list, what each one enforces, and the scenario registry: [gates.md](gates.md). Rule: every gate is proven **once** when it is created or its logic changes, by a deliberate violation that turns it red (recorded in RUNLOG). A command that "does not fail" is not proof that it checks anything.
