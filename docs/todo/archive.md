@@ -708,6 +708,10 @@ Closed by the public-readiness chain of 2026-12-21 and moved here for the TODO b
 - [x] **P18.01 — Owner decision: how agent memory writes land.** Spec: [P18](../product/project-memory-tasks.md#p1801).
 - [x] **P18.02 — Owner decision: figures in memory (U-01).** Spec: [P18](../product/project-memory-tasks.md#p1802).
 - [x] ⛓P18.02,P18.05 **P18.07 — Figures carry a date and a source.** Spec: [P18](../product/project-memory-tasks.md#p1807).
+- [x] **P18.19 — Markdown list numbering is not a metric value.** A note line `1. Revenue comes from RevenueCat.` is refused with `memory_figure` (backend/mia/memory/figures.py:119), although it holds no value. Source: P18 faz review.
+- [x] **P18.20 — The figure check validates the date and the source reference.** `as of 2026-02-30` and an empty `sql:` pass (backend/mia/memory/figures.py:133); require a real calendar date and a non-empty query id. Source: P18 faz review.
+- [x] **P18.21 — Inline code does not hide figures from the check.** A value written as inline code is removed before detection (backend/mia/memory/figures.py:118) and stored without a date or source. Source: P18 faz review.
+- [x] **P18.22 — Currency amounts outside the hardcoded list are checked.** `Paid 500 AED for the campaign.` passes because AED is not listed (backend/mia/memory/figures.py:126). Source: P18 faz review.
 
 ### P19 chain
 
