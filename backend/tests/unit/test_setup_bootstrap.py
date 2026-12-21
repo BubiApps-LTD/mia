@@ -394,3 +394,44 @@ def test_auth_setup_accepts_the_setup_token_code(
         made = client.post("/api/auth/setup", json={"password": PASSWORD, "code": code})
         assert made.status_code == 201, made.text
         assert made.json()["authenticated"] is True
+
+
+def test_a_replaced_setup_token_gets_no_admin_setup_link(
+    data_dir: Path,
+    capsys: pytest.CaptureFixture[str],
+    captured: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """P16 review r1: a request authenticated with token A that runs after token B replaced A binds nothing
+    to B; the holder of A never gets a link that outlives A."""
+    import json
+
+    from sqlalchemy import func, select
+
+    from mia.mcp.server import apply_public_url
+    from mia.state.schema import human_links
+    from mia.state.settings import set_public_url
+
+    assert cli.main(["init"]) == 0
+    capsys.readouterr()
+    first = _issue(capsys)
+    replaced: list[str] = []
+    admit = tokens.SetupTokenStore.verify
+
+    def admit_then_replace(store: tokens.SetupTokenStore, token: str) -> MiaAccessToken | None:
+        found = admit(store, token)  # the request authenticated with A ...
+        if found is not None and not replaced:
+            replaced.append(store.issue().token)  # ... then the owner printed B, which revokes A
+        return found
+
+    monkeypatch.setattr(tokens.SetupTokenStore, "verify", admit_then_replace)
+    with TestClient(create_app(), base_url=ORIGIN) as client:
+        engine = client.app.state.state_engine  # type: ignore[attr-defined]
+        set_public_url(engine, ORIGIN)
+        apply_public_url(client.app.state.mcp_server, ORIGIN)  # type: ignore[attr-defined]
+        refused = _tools_call(client, first, "setup_admin_link", {})
+        assert replaced, "the race did not run"
+        with engine.connect() as conn:
+            assert conn.execute(select(func.count()).select_from(human_links)).scalar_one() == 0
+        assert refused.get("isError") is True, refused
+        assert "mia setup-token" in json.dumps(refused)

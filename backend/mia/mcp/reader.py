@@ -258,6 +258,8 @@ class Caller:
     """OAuth client ID when authenticated with an OAuth access token; ``None`` for a panel bearer token."""
     bootstrap: bool = False
     """The setup token (P16.14): it passes ``require`` only for a tool in ``BOOTSTRAP_TOOLS``."""
+    setup_hash: str | None = None
+    """The setup token only: the SHA-256 of the token that authenticated this call (P16.15)."""
 
     @classmethod
     def of(cls, token: AccessToken | None) -> "Caller":
@@ -275,6 +277,7 @@ class Caller:
                 token.user_level_tables,
                 oauth_client,
                 token.bootstrap,
+                token.setup_hash if token.bootstrap else None,
             )
         # Any other token type (a custom ``token_verifier`` returning a plain SDK token) carries no
         # restriction we can trust: fail closed with no project, no portfolio and no table (U-09).
@@ -320,6 +323,7 @@ class Caller:
             tables=None if self.tables is None else list(self.tables),
             user_level_tables=self.user_level_tables,
             bootstrap=self.bootstrap,
+            setup_hash=self.setup_hash,
         )
 
 

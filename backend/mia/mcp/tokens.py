@@ -156,6 +156,9 @@ class MiaAccessToken(AccessToken):
     tables: list[str] | None = None  # None = every table; else the allowlist of logical relations
     user_level_tables: bool = True  # False = the user-level tables are refused (S-10)
     bootstrap: bool = False  # True = the setup token: only BOOTSTRAP_TOOLS admit it (P16.14)
+    setup_hash: str | None = None
+    """The setup token only: the SHA-256 of the very token that authenticated the request, so a link it makes
+    is bound to that token and dies with it, even when a newer token replaced it meanwhile (P16.15)."""
 
 
 @dataclass(frozen=True)
@@ -456,6 +459,7 @@ class SetupTokenStore:
             scopes=list(SETUP_TOKEN_SCOPES),
             projects=None,
             bootstrap=True,
+            setup_hash=stored.token_hash,
         )
 
 

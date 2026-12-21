@@ -38,6 +38,7 @@ key backup is confirmed) or ``expired`` (the link ran out unused). Nothing the p
 result carries only the outcome and whether the password is set, TOTP is on and the key backup is done.
 """
 
+import hmac
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Annotated, Any, Final, Literal
@@ -344,7 +345,13 @@ class SetupToolService:
         self, caller: Caller, context: Context[Any, Any], new_link: bool = False
     ) -> AdminSetupLinkResult | InputRequiredResult:
         engine, key, _ = self._open(caller, CONFIGURE_SCOPE, SETUP_ADMIN_LINK)
-        if not caller.bootstrap or caller.token_id != SETUP_TOKEN_ID:
+        if not caller.bootstrap or caller.token_id != SETUP_TOKEN_ID or caller.setup_hash is None:
+            raise ReadError(ONLY_FOR_SETUP)
+        # bind to the token that authenticated this call, never to whichever token is live now: a newer
+        # token printed while this call was in flight revokes the caller's, and its link with it
+        bound = caller.setup_hash
+        live = SetupTokenStore(engine).live_hash()
+        if live is None or not hmac.compare_digest(live, bound):
             raise ReadError(ONLY_FOR_SETUP)
         links = HumanLinkStore(engine)
         at = self._clock()
@@ -362,17 +369,14 @@ class SetupToolService:
             purposes=(ADMIN_SETUP_PURPOSE,),
             principal=SETUP_TOKEN_ID,
             subject=None,
-            payload_digest=SetupTokenStore(engine).live_hash(),
+            payload_digest=bound,
             new_link=new_link,
             now=at,
         )
         if earlier is not None:  # P16.10: the printed link's outcome, never the link again
             return self._admin_result(engine, key, earlier, at)
         if not admin_auth(engine).password_set:
-            live = SetupTokenStore(engine).live_hash()
-            if live is None:  # the verifier admitted it a moment ago; it ran out in between
-                raise ReadError(ONLY_FOR_SETUP)
-            link = links.create(ADMIN_SETUP_PURPOSE, principal=SETUP_TOKEN_ID, payload_digest=live, now=at)
+            link = links.create(ADMIN_SETUP_PURPOSE, principal=SETUP_TOKEN_ID, payload_digest=bound, now=at)
             base = page_origin(engine).rstrip("/")
             asked_human = need_url(
                 context,
