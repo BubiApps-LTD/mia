@@ -602,12 +602,14 @@ class MemoryService:
                 )
             content = replace(content, kind=proposal.kind)
             op = (
-                self._create_op(project_id, slug, content, meta, now, ())
+                self._create_op(project_id, slug, content, meta, now, proposal.distinct_from)
                 if action == "create"
                 else self._update_op(project_id, slug, content, base or 0, meta, now, False)
             )
         elif action == "create":
-            op = self._create_op(project_id, slug, proposal.content, agent, now, (), rated=False)
+            op = self._create_op(
+                project_id, slug, proposal.content, agent, now, proposal.distinct_from, rated=False
+            )
         elif action == "update":
             op = self._update_op(
                 project_id, slug, proposal.content, base or 0, agent, now, False, rated=False
@@ -689,6 +691,7 @@ class MemoryService:
         base_revision: int | None = None,
         reverted_from: int | None = None,
         stored_action: str | None = None,
+        distinct_from: Collection[str] = (),
     ) -> Outcome:
         review_every_write = self._review_every_write(project_id)  # read before the write transaction
         with self.store.begin() as conn:
@@ -721,6 +724,7 @@ class MemoryService:
                 now=now,
                 reverted_from=reverted_from,
                 status=would_be.status,
+                distinct_from=distinct_from,
             )
             return Outcome(current, proposal)
 
@@ -736,7 +740,16 @@ class MemoryService:
     ) -> Outcome:
         now = now.astimezone(UTC)
         op = self._create_op(project_id, slug, content, meta, now, distinct_from)
-        return self._routed(project_id, slug, "create", op, meta, now, kinds=(content.kind,))
+        return self._routed(
+            project_id,
+            slug,
+            "create",
+            op,
+            meta,
+            now,
+            kinds=(content.kind,),
+            distinct_from=tuple(distinct_from),
+        )
 
     def route_update(
         self,

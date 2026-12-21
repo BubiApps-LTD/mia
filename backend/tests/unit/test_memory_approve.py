@@ -5,7 +5,8 @@
 With **Review every agent write** on, every agent write becomes a proposal. Approving it must leave the
 project as the write would have, had it not been held:
 
-- a held runlog append that rotated the oldest entry out moves that entry to its month page.
+- a held runlog append that rotated the oldest entry out moves that entry to its month page;
+- a held near-duplicate that named the similar note in ``distinct_from`` with a reason is approved.
 """
 
 import sqlite3
@@ -14,7 +15,7 @@ from pathlib import Path
 
 from mia.memory import budget
 from mia.memory.service import MemoryService
-from mia.memory.store import WriteMeta
+from mia.memory.store import NoteContent, WriteMeta
 
 NOW = datetime(2026, 12, 12, 9, 0, tzinfo=UTC)
 OWNER = WriteMeta(author_kind="owner", actor="panel-session-1", sources=("panel",))
@@ -67,3 +68,25 @@ def test_approving_a_held_runlog_append_rotates_the_oldest_entry_to_its_month(tm
     month = service.store.get("proj-a", "runlog-2026-11")
     assert month.status == "archived"
     assert "- 2026-11-30 owner: entry 0 in November" in month.body.split("\n")
+
+
+def test_approving_a_held_near_duplicate_keeps_its_distinct_from(tmp_path: Path) -> None:
+    service = _service(tmp_path, review=True)
+    summary = "How Meta campaigns are named"
+    service.create(
+        "proj-a",
+        "meta-ads-naming",
+        NoteContent(kind="topic", title="Meta ads campaign naming", summary=summary, body="Scheme A."),
+        OWNER,
+        now=NOW,
+    )
+    near = NoteContent(kind="topic", title="Meta campaign naming for ads", summary=summary, body="Scheme B.")
+    held = service.route_create(
+        "proj-a", "meta-naming", near, AGENT, now=NOW, distinct_from=["meta-ads-naming"]
+    )
+    assert held.proposal is not None
+
+    decided, note = service.approve("proj-a", held.proposal.proposal_id, OWNER, now=NOW)
+    assert decided.proposal_status == "approved"
+    assert note is not None
+    assert note.slug == "meta-naming"

@@ -26,7 +26,7 @@ import builtins
 import json
 import re
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import datetime
@@ -214,6 +214,7 @@ class Proposal:
     decided_at: str | None = None
     decided_by: str | None = None
     decision_note: str | None = None
+    distinct_from: tuple[str, ...] = ()  # a held create's near-duplicate exception (P19 review r1)
 
     @property
     def content(self) -> NoteContent:
@@ -284,11 +285,12 @@ def _revision(row: RowMapping) -> Revision:
 
 
 def _proposal(row: RowMapping) -> Proposal:
-    skip = {"links", "sources"}
+    skip = {"links", "sources", "distinct_from"}
     return Proposal(
         **{k: row[k] for k in Proposal.__dataclass_fields__ if k not in skip},
         links=tuple(json.loads(row["links"])),
         sources=tuple(json.loads(row["sources"])),
+        distinct_from=tuple(json.loads(row["distinct_from"] or "[]")),
     )
 
 
@@ -496,9 +498,10 @@ class MemoryStore:
         now: datetime,
         reverted_from: int | None = None,
         status: str = "active",
+        distinct_from: Collection[str] = (),
     ) -> Proposal:
         """Store a held write on ``conn`` (inside an open write transaction); ``status`` is the note's status
-        as the write would leave it."""
+        as the write would leave it, ``distinct_from`` a held create's near-duplicate exception."""
         author = _meta_values(meta, now)
         note_id = conn.execute(
             select(memory_notes.c.note_id).where(
@@ -516,6 +519,7 @@ class MemoryStore:
                 action=action,
                 reverted_from=reverted_from,
                 proposal_status="pending",
+                distinct_from=json.dumps(list(distinct_from)) if distinct_from else None,
                 **_content_values(content, status),
                 **author,
             )
