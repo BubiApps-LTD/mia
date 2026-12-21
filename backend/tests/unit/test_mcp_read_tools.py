@@ -199,6 +199,7 @@ async def test_the_ten_read_tools_are_listed_with_schemas_and_read_only_hints(si
             "mcp_calls_list",
             "tokens_list",
             "token_revoke",
+            "mcp_token_create",  # P17.21
             "mcp_bundle_get",
             "oauth_clients_list",
             "oauth_client_create",
@@ -258,6 +259,7 @@ async def test_the_ten_read_tools_are_listed_with_schemas_and_read_only_hints(si
             "unassigned_assign",  # P17.17
             "settings_set",  # P17.18
             "token_revoke",  # P17.20
+            "mcp_token_create",  # P17.21: stores a single-use reveal link
             "oauth_client_create",  # P17.22
             "oauth_client_revoke",  # P17.22
             "oauth_grant_revoke",  # P17.22
@@ -265,6 +267,7 @@ async def test_the_ten_read_tools_are_listed_with_schemas_and_read_only_hints(si
             "guardrails_set",  # P17.24
             "actions_undo_propose",  # P17.26
             "action_verify_manual",  # P17.26
+            "actions_review_link",  # P17.27: stores a single-use review link
             "backup_create",  # P17.28
             "warehouse_rebuild",  # P17.29
             "lake_compact",  # P17.29
