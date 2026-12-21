@@ -165,7 +165,7 @@ def _demo(args: argparse.Namespace) -> int:
     engine = open_state(state_path(folder))
     try:
         try:
-            _, last = fix_demo_window(engine, end, now)
+            _, last = fix_demo_window(engine, end, now, folder)
         except DemoWindowError as exc:
             print(f"mia demo: {exc}", file=sys.stderr)
             return 2

@@ -346,6 +346,64 @@ def test_demo_end_pins_the_window_and_a_later_run_reuses_it(
     assert written.ends == [date(2026, 9, 30)] * 3
 
 
+def _legacy_demo_folder(folder: Path) -> Path:
+    """A data folder ``mia demo`` filled before P20.06: the fixed 2025-10-01 to 2026-09-30 world, a known
+    truths file without ``window`` and no stored window in ``state.sqlite``."""
+    from mia.demo.generator import TRUTHS_FILE, write_demo
+    from mia.state.projects import ProjectStore
+
+    engine = open_state(state_path(folder))
+    try:
+        write_demo(folder, ProjectStore(engine), end=date(2026, 9, 30), clock=lambda: DEMO_DAY)
+    finally:
+        engine.dispose()
+    truths = folder / TRUTHS_FILE
+    doc = json.loads(truths.read_text(encoding="utf-8"))
+    del doc["window"]
+    truths.write_text(json.dumps(doc), encoding="utf-8")
+    return truths
+
+
+def test_demo_rerun_on_a_pre_window_folder_keeps_its_dataset(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P20 review r1: a folder with the legacy demo keeps its window; a rerun writes nothing new and the
+    known truths still describe the lake (no second synthetic dataset beside the first)."""
+    folder = tmp_path / "data"
+    truths = _legacy_demo_folder(folder)
+    before = json.loads(truths.read_text(encoding="utf-8"))
+    pulls = sorted(p.name for p in (folder / "lake").rglob("*.parquet"))
+    monkeypatch.setattr(cli, "_utcnow", lambda: DEMO_DAY)
+    assert cli.main(["demo", "--data-dir", str(folder)]) == 0
+    out = capsys.readouterr().out
+    assert "demo window: 2025-10-01 to 2026-09-30 (UTC)" in out
+    assert "pulls written: 0," in out
+    assert sorted(p.name for p in (folder / "lake").rglob("*.parquet")) == pulls
+    after = json.loads(truths.read_text(encoding="utf-8"))
+    assert after.pop("window") == {"start": "2025-10-01", "end": "2026-09-30"}
+    assert after == before
+    # the legacy window is now the stored one: another end is refused
+    assert cli.main(["demo", "--data-dir", str(folder), "--end", "2026-12-20"]) == 2
+    assert "the demo window is fixed at the first load" in capsys.readouterr().err
+
+
+def test_demo_rerun_without_a_stored_window_reuses_the_truths_file_window(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A folder whose state lost the stored window (e.g. a fresh state.sqlite) takes the window its known
+    truths file records."""
+    written = _Written()
+    monkeypatch.setattr(cli, "write_demo", written)
+    monkeypatch.setattr(cli, "_utcnow", lambda: DEMO_DAY)
+    folder = tmp_path / "data"
+    truths = folder / "exports" / "demo-known-truths.json"
+    truths.parent.mkdir(parents=True)
+    truths.write_text(json.dumps({"window": {"start": "2025-11-01", "end": "2026-10-31"}}), encoding="utf-8")
+    assert cli.main(["demo", "--data-dir", str(folder)]) == 0
+    assert written.ends == [date(2026, 10, 31)]
+    assert "demo window: 2025-11-01 to 2026-10-31 (UTC)" in capsys.readouterr().out
+
+
 def test_demo_without_end_ends_yesterday(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

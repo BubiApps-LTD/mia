@@ -20,6 +20,7 @@ __all__ = [
     "END_EARLY",
     "END_NOT_A_DATE",
     "END_NOT_BEFORE_TODAY",
+    "LEGACY_WINDOW",
     "WINDOW_FIXED",
     "DemoWindowError",
     "default_end",
@@ -29,6 +30,8 @@ __all__ = [
 ]
 
 EARLIEST_END: Final = date(2000, 1, 1)
+LEGACY_WINDOW: Final = (date(2025, 10, 1), date(2026, 9, 30))
+"""The fixed window of every demo written before P20.06; a folder that holds one keeps it (P20 review r1)."""
 END_NOT_A_DATE: Final = "--end must be a date written YYYY-MM-DD"
 END_NOT_BEFORE_TODAY: Final = "--end must be before today (UTC)"
 END_EARLY: Final = "--end must be on or after 2000-01-01"

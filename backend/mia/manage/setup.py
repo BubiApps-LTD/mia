@@ -18,6 +18,7 @@
   ``setupChecklist``) computed from the same state on the server.
 """
 
+import json
 import logging
 import threading
 from collections.abc import Callable
@@ -30,8 +31,8 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy import Engine, select
 
 from mia.datadir import WAREHOUSE_FILE
-from mia.demo.generator import DEFAULT_MONTHS, write_demo
-from mia.demo.window import WINDOW_FIXED, DemoWindowError, default_end, window_start
+from mia.demo.generator import DEFAULT_MONTHS, TRUTHS_FILE, write_demo
+from mia.demo.window import LEGACY_WINDOW, WINDOW_FIXED, DemoWindowError, default_end, window_start
 from mia.lake.barrier import building
 from mia.lake.compaction import release_replaced
 from mia.mcp.tokens import TokenStore
@@ -69,6 +70,7 @@ __all__ = [
     "choose_mode",
     "complete_setup",
     "create_first_project",
+    "existing_demo_window",
     "finish_checklist",
     "fix_demo_window",
     "load_demo",
@@ -98,14 +100,46 @@ def _utcnow() -> datetime:
     return datetime.now(UTC)
 
 
-def fix_demo_window(engine: Engine, end: date | None, now: datetime) -> tuple[date, date]:
+def existing_demo_window(folder: Path) -> tuple[date, date] | None:
+    """The window of a demo already in ``folder`` that ``state.sqlite`` does not record (P20 review r1).
+
+    The known truths file is written by every ``mia demo``: its ``window`` when it has one, else
+    ``LEGACY_WINDOW`` (a file written before P20.06, whose world was always that window). ``None`` when the
+    folder holds no demo.
+    """
+    path = folder / TRUTHS_FILE
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError):
+        return LEGACY_WINDOW
+    span = doc.get("window") if isinstance(doc, dict) else None
+    if not isinstance(span, dict):
+        return LEGACY_WINDOW
+    try:
+        start, end = date.fromisoformat(span["start"]), date.fromisoformat(span["end"])
+    except (KeyError, TypeError, ValueError):
+        return LEGACY_WINDOW
+    return (start, end) if start <= end else LEGACY_WINDOW
+
+
+def fix_demo_window(
+    engine: Engine, end: date | None, now: datetime, folder: Path | None = None
+) -> tuple[date, date]:
     """The demo window (first day, last day): the stored one, else fixed now and stored.
 
-    Without a stored window it ends on ``end``, by default yesterday in UTC from ``now``. With one, ``end``
-    must be absent or equal to its end: the demo window is fixed at the first load (``DemoWindowError``).
-    ``end`` is validated by the caller (``mia.demo.window.parse_end``).
+    Without a stored window, a demo already in ``folder`` (``existing_demo_window``: a folder filled before
+    P20.06, or one whose state lost the setting) keeps its window, so a rerun adds no second synthetic
+    dataset; otherwise the window ends on ``end``, by default yesterday in UTC from ``now``. With a stored or
+    existing window, ``end`` must be absent or equal to its end: the demo window is fixed at the first load
+    (``DemoWindowError``). ``end`` is validated by the caller (``mia.demo.window.parse_end``).
     """
     stored = demo_window(engine)
+    if stored is None and folder is not None:
+        stored = existing_demo_window(folder)
+        if stored is not None and (end is None or end == stored[1]):
+            set_demo_window(engine, *stored)
     if stored is not None:
         if end is not None and end != stored[1]:
             raise DemoWindowError(WINDOW_FIXED)
@@ -123,7 +157,7 @@ def load_demo(folder: Path, engine: Engine) -> int:
     stored one (``fix_demo_window``), so a retry on a later day writes nothing new.
     """
     store = ProjectStore(engine)
-    _, end = fix_demo_window(engine, None, _utcnow())
+    _, end = fix_demo_window(engine, None, _utcnow(), folder)
     write_demo(folder, store, end=end)
     with building(folder):  # P17 review r1: one build of mia.duckdb at a time (the publisher's too)
         result = rebuild_warehouse(
@@ -177,7 +211,7 @@ class DemoLoader:
         with self._lock:
             if self._thread is not None and self._thread.is_alive():
                 return False
-            fix_demo_window(engine, end, self._clock())
+            fix_demo_window(engine, end, self._clock(), self._folder)
             set_demo_status(engine, "running")
             self._thread = threading.Thread(
                 target=self._run, args=(engine,), name="mia-demo-load", daemon=True
