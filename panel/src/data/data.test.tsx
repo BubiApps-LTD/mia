@@ -593,6 +593,30 @@ describe("data page: SQL tab", () => {
     expect(screen.queryByRole("table", { name: "Query result" })).toBeNull();
   });
 
+  it("keeps the draft, row limit and result while another tab is open (P20 review r1)", async () => {
+    renderPanel(new FakeData(), "/data?tab=sql");
+    await screen.findByRole("textbox", { name: "SQL" });
+    fireEvent.change(screen.getByRole("textbox", { name: "SQL" }), {
+      target: { value: "SELECT campaign_id, name FROM core.ad_campaigns" },
+    });
+    fireEvent.change(screen.getByLabelText("Max rows"), { target: { value: "50" } });
+    fireEvent.click(screen.getByRole("button", { name: "Run query" }));
+    await screen.findByRole("table", { name: "Query result" });
+
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Tables" }), { button: 0 });
+    await screen.findByRole("region", { name: "Tables" });
+    expect(screen.queryByRole("textbox", { name: "SQL" })).toBeNull(); // hidden, not shown twice
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Freshness" }), { button: 0 });
+    await screen.findByRole("table", { name: /^Data feeds/ });
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "SQL" }), { button: 0 });
+
+    expect(await screen.findByRole("textbox", { name: "SQL" })).toHaveValue(
+      "SELECT campaign_id, name FROM core.ad_campaigns",
+    );
+    expect(screen.getByLabelText("Max rows")).toHaveValue(50);
+    expect(screen.getByRole("table", { name: "Query result" })).toHaveTextContent("222");
+  });
+
   it("opens the SQL tab with the query a memory note's source gave (P19.03)", async () => {
     renderPanel(new FakeData(), "/data?sql=SELECT%201%20FROM%20core.projects");
     expect(await screen.findByRole("textbox", { name: "SQL" })).toHaveValue(

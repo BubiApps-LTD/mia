@@ -981,7 +981,9 @@ export function DataPage({ search: given = {} }: { search?: DataSearch } = {}) {
           <TabsContent value="freshness">
             <FreshnessPanel project={project} scope={scope} projects={data.projects} />
           </TabsContent>
-          <TabsContent value="sql">
+          {/* P20 review r1: the console stays mounted (hidden) on the other tabs, so a look at Tables or
+              Freshness keeps the draft, the row limit and the result */}
+          <TabsContent value="sql" forceMount hidden={tab !== "sql"}>
             <SqlConsole
               key={search.sql ?? ""}
               project={project}
