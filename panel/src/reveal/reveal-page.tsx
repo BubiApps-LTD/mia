@@ -11,7 +11,7 @@ import { ErrorText } from "@/components/form";
 import { LoginForm } from "@/components/login-form";
 import { QueryFallback } from "@/components/states";
 import { Button } from "@/components/ui/button";
-import { PERMISSION_NAMES } from "@/mcp/clients";
+import { PERMISSION_NAMES, tableAccessText } from "@/mcp/clients";
 import { CopyBlock } from "@/mcp/token-flow";
 import { useResolvedTheme } from "@/theme/theme";
 
@@ -161,6 +161,17 @@ function RevealChoice({
       >
         <p className="text-sm font-medium">Token name (written by your agent)</p>
         <p className="break-words whitespace-pre-wrap">{detail.name}</p>
+      </div>
+      <div
+        role="region"
+        className="space-y-1 rounded-md border border-border p-4"
+        aria-label="Table access"
+      >
+        <p className="text-sm font-medium">Tables the agent may query</p>
+        <p className="break-words">{tableAccessText(detail.tables, detail.user_level_tables)}</p>
+        <p className="text-sm text-muted-foreground">
+          Set by the request; to change it, ask your agent for a new link.
+        </p>
       </div>
       <form className="space-y-4" onSubmit={(event) => void submit(event)} noValidate>
         <fieldset className="space-y-1">

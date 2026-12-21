@@ -30,7 +30,7 @@ Longer per-phase history: [status notes](docs/todo/status-notes.md).
 | P14 | DONE | Real-data chat readiness | — ([notes](docs/todo/status-notes.md#p14)) |
 | P15 | DONE | Chat readiness leftovers | — ([notes](docs/todo/status-notes.md#p15)) |
 | P16 | IN_PROGRESS | MCP parity infrastructure and agent-first setup | P16.28 (P16.27 done: the setup token reads the guides; P16.26 done; P16.01–P16.03 decided; P16.10 printed link; P16.14 `mia setup-token`; P16.15 admin setup page) ([notes](docs/todo/status-notes.md#p16)) |
-| P17 | IN_PROGRESS | MCP tools for every panel screen | P17.44 (P17.33 strict `mcp:parity` done) ([notes](docs/todo/status-notes.md#p17)) |
+| P17 | IN_PROGRESS | MCP tools for every panel screen | — (P17.44 reveal page table access done; P17.33 strict `mcp:parity` done) ([notes](docs/todo/status-notes.md#p17)) |
 | P18 | IN_PROGRESS | Project memory: store, budgets and agent access | P18.19, P18.20, P18.21, P18.22 (phase review follow-ups; P18.07 figure check built, ADR-0053) ([notes](docs/todo/status-notes.md#p18)) |
 | P19 | IN_PROGRESS | Project memory: panel, curation and portability | P19.16 (root cause of the parked finding P19-R3-1), P19.17, P19.18, P19.19, P19.20, P19.21 (phase-review leftovers) ([notes](docs/todo/status-notes.md#p19)) |
 | P20 | IN_PROGRESS | Public-readiness UX blockers | P20.12, P20.13, P20.14, P20.15, P20.16 (phase review follow-ups; P20.01–P20.11 done) |
@@ -255,7 +255,7 @@ infra/scripts/gate verify:smoke
 - 4 closed tasks of the 2026-12-21 chain moved to [docs/todo/archive.md](docs/todo/archive.md#p16-p17-p18-p19-p20-chain-tasks-closed-moved-2026-12-21) for the TODO budget.
 - 39 closed tasks moved to [docs/todo/archive.md](docs/todo/archive.md#p0-p10-p16-p17-p18-p19-closed-tasks-moved-2026-12-21) on 2026-12-21 for the TODO budget.
 
-- [ ] **P17.44 — The token reveal page shows the requested table access.** A read token limited to one table and an unrestricted read token look identical on the confirmation page (panel/src/reveal/reveal-page.tsx:165), although the response carries the table allowlist and user-level access flag. Source: P17 faz review.
+- [x] **P17.44 — The token reveal page shows the requested table access.** A read token limited to one table and an unrestricted read token look identical on the confirmation page (panel/src/reveal/reveal-page.tsx:165), although the response carries the table allowlist and user-level access flag. Source: P17 faz review.
 ### Kabul kriterleri
 - `mcp:parity` reports no `planned` row; every new tool is in docs/mcp/tools.md, the generated instructions and guide resources.
 - `scn_mcp_only_setup` passes with fake providers without calling the panel API directly.

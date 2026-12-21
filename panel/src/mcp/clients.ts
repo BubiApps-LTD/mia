@@ -266,3 +266,12 @@ export const PERMISSION_NAMES: Record<McpTokenInfo["scopes"][number], string> = 
   secrets: "Key entry pages",
   admin: "Administer",
 };
+
+/** How a token's table allowlist reads: ``null`` tables mean every table (P17.44). */
+export function tableAccessText(
+  tables: readonly string[] | null,
+  userLevelTables: boolean,
+): string {
+  const listed = tables === null ? "Every table" : tables.join(", ");
+  return userLevelTables ? listed : `${listed}; user-level tables refused`;
+}

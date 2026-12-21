@@ -41,7 +41,7 @@ const ISSUED = {
   snippets: { claude_code: `claude mcp add --transport http mia ... ${TOKEN}` },
 };
 
-function panel(authenticated: boolean, posted: unknown[] = []) {
+function panel(authenticated: boolean, posted: unknown[] = [], form: object = FORM) {
   return createApiClient({
     baseUrl: "http://panel.test",
     fetch: async (input: RequestInfo | URL) => {
@@ -55,7 +55,7 @@ function panel(authenticated: boolean, posted: unknown[] = []) {
         status = 401;
         body = { detail: "login required" };
       } else if (path === `/api/reveal/${LINK}` && request.method === "GET") {
-        body = FORM;
+        body = form;
       } else if (path === `/api/reveal/${LINK}` && request.method === "POST") {
         posted.push(await request.json());
         body = ISSUED;
@@ -105,5 +105,25 @@ describe("single-use token reveal page (P17.21)", () => {
       TOKEN,
     );
     expect(posted).toEqual([{ scopes: ["read"], projects: ["prj-a"] }]);
+  });
+
+  it("shows the table access the agent asked for (P17.44)", async () => {
+    const limited = { ...FORM, tables: ["fct_ad_spend_daily"], user_level_tables: false };
+    const router = createAppRouter({ initialPath: `/reveal/${LINK}` });
+    render(<App router={router} client={panel(true, [], limited)} />);
+
+    const access = await screen.findByRole("region", { name: "Table access" });
+    expect(access).toHaveTextContent("fct_ad_spend_daily");
+    expect(access).toHaveTextContent("user-level tables refused");
+    expect(access).not.toHaveTextContent("Every table");
+  });
+
+  it("says an unrestricted request may read every table (P17.44)", async () => {
+    const router = createAppRouter({ initialPath: `/reveal/${LINK}` });
+    render(<App router={router} client={panel(true)} />);
+
+    const access = await screen.findByRole("region", { name: "Table access" });
+    expect(access).toHaveTextContent("Every table");
+    expect(access).not.toHaveTextContent("refused");
   });
 });

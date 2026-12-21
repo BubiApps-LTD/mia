@@ -23,7 +23,7 @@ import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ConnectTab } from "@/mcp/connect-tab";
 import { OAuthClientsSection } from "@/mcp/oauth-section";
-import { PERMISSION_NAMES } from "@/mcp/clients";
+import { PERMISSION_NAMES, tableAccessText } from "@/mcp/clients";
 import { SELECT_CLASS } from "@/projects/shared";
 import { LocalTime } from "@/components/local-time";
 
@@ -34,11 +34,6 @@ function projectsText(token: McpTokenInfo, projects: Project[]): string {
   return token.projects
     .map((id) => projects.find((p) => p.project_id === id)?.name ?? id)
     .join(", ");
-}
-
-function tablesText(token: McpTokenInfo): string {
-  const tables = token.tables === null ? "Every table" : token.tables.join(", ");
-  return token.user_level_tables ? tables : `${tables}; user-level tables refused`;
 }
 
 function TokenRow({ token, projects }: { token: McpTokenInfo; projects: Project[] }) {
@@ -116,7 +111,7 @@ function TokenRow({ token, projects }: { token: McpTokenInfo; projects: Project[
         <dt className="font-medium">Projects</dt>
         <dd>{projectsText(token, projects)}</dd>
         <dt className="font-medium">Tables</dt>
-        <dd>{tablesText(token)}</dd>
+        <dd>{tableAccessText(token.tables, token.user_level_tables)}</dd>
       </dl>
       {error === null ? null : <ErrorText>{error}</ErrorText>}
     </li>
