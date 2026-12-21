@@ -31,7 +31,7 @@ Longer per-phase history: [status notes](docs/todo/status-notes.md).
 | P15 | DONE | Chat readiness leftovers | — ([notes](docs/todo/status-notes.md#p15)) |
 | P16 | IN_PROGRESS | MCP parity infrastructure and agent-first setup | P16.28 (P16.27 done: the setup token reads the guides; P16.26 done; P16.01–P16.03 decided; P16.10 printed link; P16.14 `mia setup-token`; P16.15 admin setup page) ([notes](docs/todo/status-notes.md#p16)) |
 | P17 | IN_PROGRESS | MCP tools for every panel screen | P17.45 open (reveal page table access without read scope); (P17.44 reveal page table access done; P17.33 strict `mcp:parity` done) ([notes](docs/todo/status-notes.md#p17)) |
-| P18 | IN_PROGRESS | Project memory: store, budgets and agent access | P18.20, P18.21, P18.22 (phase review follow-ups; P18.07 figure check built, ADR-0053) ([notes](docs/todo/status-notes.md#p18)) |
+| P18 | IN_PROGRESS | Project memory: store, budgets and agent access | P18.21, P18.22 (phase review follow-ups; P18.07 figure check built, ADR-0053) ([notes](docs/todo/status-notes.md#p18)) |
 | P19 | IN_PROGRESS | Project memory: panel, curation and portability | P19.16 (root cause of the parked finding P19-R3-1), P19.17, P19.18, P19.19, P19.20, P19.21 (phase-review leftovers) ([notes](docs/todo/status-notes.md#p19)) |
 | P20 | IN_PROGRESS | Public-readiness UX blockers | P20.12, P20.13, P20.14, P20.15, P20.16 (phase review follow-ups; P20.01–P20.11 done) |
 | P21 | NOT_STARTED | Agent-first setup | P21.01 (after P20 and P16, soft) |
@@ -277,7 +277,7 @@ infra/scripts/gate verify:smoke
 - 3 closed tasks of the 2026-12-21 chain moved to [docs/todo/archive.md](docs/todo/archive.md#p16-p17-p18-p19-p20-chain-tasks-closed-moved-2026-12-21) for the TODO budget.
 - 13 closed tasks moved to [docs/todo/archive.md](docs/todo/archive.md#p0-p10-p16-p17-p18-p19-closed-tasks-moved-2026-12-21) on 2026-12-21 for the TODO budget.
 - [x] **P18.19 — Markdown list numbering is not a metric value.** A note line `1. Revenue comes from RevenueCat.` is refused with `memory_figure` (backend/mia/memory/figures.py:119), although it holds no value. Source: P18 faz review.
-- [ ] **P18.20 — The figure check validates the date and the source reference.** `as of 2026-02-30` and an empty `sql:` pass (backend/mia/memory/figures.py:133); require a real calendar date and a non-empty query id. Source: P18 faz review.
+- [x] **P18.20 — The figure check validates the date and the source reference.** `as of 2026-02-30` and an empty `sql:` pass (backend/mia/memory/figures.py:133); require a real calendar date and a non-empty query id. Source: P18 faz review.
 - [ ] **P18.21 — Inline code does not hide figures from the check.** A value written as inline code is removed before detection (backend/mia/memory/figures.py:118) and stored without a date or source. Source: P18 faz review.
 - [ ] **P18.22 — Currency amounts outside the hardcoded list are checked.** `Paid 500 AED for the campaign.` passes because AED is not listed (backend/mia/memory/figures.py:126). Source: P18 faz review.
 

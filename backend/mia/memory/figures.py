@@ -4,19 +4,20 @@
 
 A body line is a figure when it holds a currency amount (``$1,200``, ``0.80 USD``) or a number within
 ``_NEAR`` words of a metric word (``METRIC_WORDS``, kept here on its own: the ``metrics:guard`` script lists
-forbidden SQL names and does not ship in the image). A figure line must hold ``as of YYYY-MM-DD`` and a source
-(``sql:<query_id>``, ``owner said``, ``<source> UI``, ``repo:``); otherwise ``MemoryService`` refuses the
-write with ``memory_figure``, quoting the line. Dates, versions, IDs and plain counts of things ("3 campaigns
-paused") are not figures; neither are inline code spans and IDs joined by ``-`` or ``_``
-(``meta-us-installs-2025-10``), nor the number of an ordered Markdown list item (``1. Revenue comes from
-RevenueCat.``, P18.19). MIA checks that a figure is dated and sourced, never its value (U-01): memory
-explains, SQL answers.
+forbidden SQL names and does not ship in the image). A figure line must hold ``as of YYYY-MM-DD`` (a real
+calendar date, P18.20) and a source (``sql:<query_id>`` with a non-empty id, ``owner said``, ``<source> UI``,
+``repo:``); otherwise ``MemoryService`` refuses the write with ``memory_figure``, quoting the line. Dates,
+versions, IDs and plain counts of things ("3 campaigns paused") are not figures; neither are inline code
+spans and IDs joined by ``-`` or ``_`` (``meta-us-installs-2025-10``), nor the number of an ordered Markdown
+list item (``1. Revenue comes from RevenueCat.``, P18.19). MIA checks that a figure is dated and sourced,
+never its value (U-01): memory explains, SQL answers.
 
 The check runs after content screening, so a quoted line never holds a credential.
 """
 
 import re
 from collections.abc import Sequence
+from datetime import date
 from typing import Final
 
 from mia.memory.store import MemoryStoreError, NoteContent
@@ -80,8 +81,9 @@ _TOKEN: Final = re.compile(
     rf"{_NUMBER}(?![^\W_]|[-_][^\W_])|[^\W_]+(?:[-_][^\W_]+)*",
     re.IGNORECASE,
 )
-_AS_OF: Final = re.compile(r"\bas of \d{4}-\d{2}-\d{2}\b", re.IGNORECASE)
-_SOURCE: Final = re.compile(r"\bsql:\S|\bowner said\b|\brepo:\S", re.IGNORECASE)
+_AS_OF: Final = re.compile(r"\bas of (\d{4}-\d{2}-\d{2})\b", re.IGNORECASE)
+_SOURCE: Final = re.compile(r"\bsql:[^\W_][\w-]*|\bowner said\b|\brepo:[^\W_]", re.IGNORECASE)
+"""``sql:`` names a query id and ``repo:`` a repository; a bare or punctuation-only reference is no source."""
 _UI: Final = re.compile(r"\S UI\b")
 """``<source> UI`` is case-sensitive: "ui" in running text is not a source."""
 
@@ -132,8 +134,17 @@ def _is_figure(line: str) -> bool:
     return any(abs(i - j) <= _NEAR for i in numbers for j in metrics)
 
 
+def _is_calendar_date(text: str) -> bool:
+    try:
+        date.fromisoformat(text)
+    except ValueError:
+        return False
+    return True
+
+
 def _tagged(line: str) -> bool:
-    return bool(_AS_OF.search(line)) and bool(_SOURCE.search(line) or _UI.search(line))
+    dated = any(_is_calendar_date(m.group(1)) for m in _AS_OF.finditer(line))
+    return dated and bool(_SOURCE.search(line) or _UI.search(line))
 
 
 def find_figures(body: str) -> list[tuple[int, str]]:

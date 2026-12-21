@@ -108,6 +108,36 @@ def test_markdown_list_numbering_is_not_a_figure(line: str) -> None:
     check_figures(_topic(f"Context line.\n{line}"))
 
 
+@pytest.mark.parametrize(
+    "line",
+    [
+        "ROAS 1.4 (as of 2026-02-30, sql:q_81f2)",
+        "ROAS 1.4 (as of 2026-13-01, owner said)",
+        "ROAS 1.4 (as of 0000-00-00, Meta UI)",
+        "ROAS 1.4 (as of 2026-11-30, sql:)",
+        "ROAS 1.4 (as of 2026-11-30, sql: q_81f2)",
+        "ROAS 1.4 (as of 2026-11-30, sql:,)",
+        "ROAS 1.4 (as of 2026-11-30, repo:)",
+    ],
+)
+def test_an_impossible_date_or_an_empty_source_reference_is_refused(line: str) -> None:
+    """P18.20 (P18 review): the date is a real calendar date and ``sql:`` names a query id."""
+    assert find_figures(line) == [(1, line)]
+    with pytest.raises(MemoryFigureError):
+        check_figures(_topic(line))
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "ROAS 1.4 (as of 2024-02-29, sql:q-81f2a0)",
+        "ROAS 1.4 (as of 2026-12-31, sql:q_81f2)",
+    ],
+)
+def test_a_real_date_and_a_named_query_pass(line: str) -> None:
+    assert find_figures(line) == []
+
+
 def test_the_word_list_is_the_adr_list() -> None:
     for word in ("installs", "spend", "revenue", "roas", "cpi", "ltv", "retention", "mrr", "ecpm"):
         assert word in METRIC_WORDS
