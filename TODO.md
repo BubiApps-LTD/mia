@@ -29,7 +29,7 @@ Longer per-phase history: [status notes](docs/todo/status-notes.md).
 | P13 | DONE | Panel UX round | — ([notes](docs/todo/status-notes.md#p13)) |
 | P14 | DONE | Real-data chat readiness | — ([notes](docs/todo/status-notes.md#p14)) |
 | P15 | DONE | Chat readiness leftovers | — ([notes](docs/todo/status-notes.md#p15)) |
-| P16 | IN_PROGRESS | MCP parity infrastructure and agent-first setup | P16.01, P16.02, P16.03 ready (M31–M33 decided 2026-12-21); P16.10 after P16.02, P16.14 after P16.03, P16.15 after P16.14 ([notes](docs/todo/status-notes.md#p16)) |
+| P16 | IN_PROGRESS | MCP parity infrastructure and agent-first setup | P16.02, P16.03 ready (M32, M33 decided 2026-12-21; P16.01 done, M31 option 1); P16.10 after P16.02, P16.14 after P16.03, P16.15 after P16.14 ([notes](docs/todo/status-notes.md#p16)) |
 | P17 | IN_PROGRESS | MCP tools for every panel screen | P17.21 (after P16.14), P17.27 (after P16.01), P17.32, P17.33 ([notes](docs/todo/status-notes.md#p17)) |
 | P18 | IN_PROGRESS | Project memory: store, budgets and agent access | P18.01, P18.02 ready (M40, M41 decided 2026-12-21); P18.07 after P18.02 ([notes](docs/todo/status-notes.md#p18)) |
 | P19 | IN_PROGRESS | Project memory: panel, curation and portability | P19.04 (after P18.01); P19.08 after P19.04 ([notes](docs/todo/status-notes.md#p19)) |
@@ -229,7 +229,7 @@ infra/scripts/gate verify:smoke
 - **Amaç:** An installer can set MIA up with an agent over MCP alone: new scopes, bootstrap token, human pages reached through URL elicitation for secrets and approvals, generated guide resources and instructions, and the `mcp:parity` gate ([specs](docs/product/mcp-panel-parity-tasks.md), [parity table](docs/mcp/panel-parity.md), ADR-0043…0047).
 
 ### Tasks
-- [ ] ⏸M31 **P16.01 — Decision: human approval channel over MCP (U-02).** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1601).
+- [x] ⏸M31 **P16.01 — Decision: human approval channel over MCP (U-02).** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1601).
 - [ ] ⏸M32 **P16.02 — Decision: printed-link fallback for clients without URL elicitation.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1602). [Amended](docs/product/public-readiness-setup-tasks.md#released-amendments).
 - [ ] ⏸M33 **P16.03 — Decision: bootstrap setup token and the single-use admin setup page.** Spec: [P16–P17](docs/product/mcp-panel-parity-tasks.md#p1603). [Amended](docs/product/public-readiness-setup-tasks.md#released-amendments).
 - 19 closed tasks moved to [docs/todo/archive.md](docs/todo/archive.md#p0-p10-p16-p17-p18-p19-closed-tasks-moved-2026-12-21) on 2026-12-21 for the TODO budget.

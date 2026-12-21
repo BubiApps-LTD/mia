@@ -1,6 +1,6 @@
 # AGENTS.md — MIA binding working contract
 
-> System: blueprint-system v3 · Last updated: 2026-12-10 — P16.18 (`mcp:parity`); 2026-12-09 — P16 plan (R-MCP parity rule); 2026-10-30 — P0.01
+> System: blueprint-system v3 · Last updated: 2026-12-21 — P16.01 (U-02 wording, ADR-0044); 2026-12-10 — P16.18 (`mcp:parity`); 2026-12-09 — P16 plan (R-MCP parity rule); 2026-10-30 — P0.01
 
 **Product in one sentence:** MIA is a self-hosted, open source data layer that pulls a mobile developer's ad, revenue, store, analytics and code data into one versioned DuckDB + Parquet store on their own server, serves it to any AI agent through one MCP server, and applies agent-proposed ad changes only after per-action human approval. **MIA does not compute metrics.**
 
@@ -15,7 +15,7 @@ Full text and enforcement: [docs/architecture/invariants.md](docs/architecture/i
 | # | Invariant (one line) | Enforcement | ADR |
 |---|---|---|---|
 | U-01 | No business metric, score, signal or forecast anywhere; source-computed values only raw with `vendor_computed` | `metrics:guard` | [0002](docs/architecture/adr/0002-mia-does-not-compute.md) |
-| U-02 | No ad-account write without a per-action approval in the panel; no approve/execute tool in MCP | `writes:guard` | — |
+| U-02 | No ad-account write without a per-action, re-authenticated human approval in the panel; no MCP tool approves or executes, one may only open a per-action approval channel bound to the panel credentials | `writes:guard` | [0044](docs/architecture/adr/0044-human-approval-over-mcp.md) |
 | U-03 | Every result served to an agent carries provenance | `mcp:conformance` | [0042](docs/architecture/adr/0042-targeted-caveat-footer.md) |
 | U-04 | Raw data is never changed or deleted (retention/erasure excepted); core is rebuildable from raw | `warehouse:rebuild` | [0003](docs/architecture/adr/0003-duckdb-parquet-sqlite-storage.md) |
 | U-05 | No telemetry; every outbound call goes through the connector's domain allowlist | `egress:test` | — |

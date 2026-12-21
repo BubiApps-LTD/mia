@@ -54,7 +54,7 @@ P15 — Chat readiness leftovers, DONE on 2026-12-21: — (P15.01–P15.32 done,
 
 ## P16
 
-P16 — MCP parity infrastructure and agent-first setup, IN_PROGRESS on 2026-12-21: — (P16.04–P16.09, P16.11–P16.13, P16.16–P16.25 done (P16.23–P16.25 from phase review); P16.10 waits for P16.02, P16.14 for P16.03; P16.01 ⏸M31, P16.02 ⏸M32, P16.03 ⏸M33 wait for owner decisions)
+P16 — MCP parity infrastructure and agent-first setup, IN_PROGRESS on 2026-12-21: — (P16.04–P16.09, P16.11–P16.13, P16.16–P16.25 done (P16.23–P16.25 from phase review); P16.10 waits for P16.02, P16.14 for P16.03; P16.01 done (M31 option 1, ADR-0044 accepted); P16.02 and P16.03 ready (M32, M33 decided))
 
 ## P17
 
