@@ -910,11 +910,15 @@ def test_token_create_over_mcp_returns_a_reveal_link_not_a_token(
             call({"name": "proposer", "scopes": ["propose"]}, token=configure_admin)
         )
         assert "all projects" in error_text(call({"name": "wide", "scopes": ["read"]}, token=restricted))
-        outside = error_text(call({"name": "other", "scopes": ["read"], "projects": ["prj-b"]}, token=restricted))
+        outside = error_text(
+            call({"name": "other", "scopes": ["read"], "projects": ["prj-b"]}, token=restricted)
+        )
         assert "prj-b" in outside
         # U-09 (P17 review r1): a project outside the caller's scope answers the same whether it exists or
         # not, so a restricted token cannot probe which other projects the installation holds
-        absent = error_text(call({"name": "other", "scopes": ["read"], "projects": ["prj-z"]}, token=restricted))
+        absent = error_text(
+            call({"name": "other", "scopes": ["read"], "projects": ["prj-z"]}, token=restricted)
+        )
         assert absent == outside.replace("prj-b", "prj-z")
         assert "admin" in json.dumps(call({"name": "x", "scopes": ["read"]}, token=reader))
         assert link_of(call({"name": "mine", "scopes": ["read"], "projects": ["prj-a"]}, token=restricted))

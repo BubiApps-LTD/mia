@@ -149,7 +149,7 @@ REVIEW_HINTS: Final = ToolAnnotations(
 (not destructive): only the human's approval on the page does."""
 REVIEW_UNTRUSTED: Final = ("reason",)
 APPLIED_STATUSES: Final = frozenset({"applied", "reconciled_applied"})
-"""The action statuses after which the account holds the approved change (as the review page's ``APPLIED``)."""
+"""The statuses after which the account holds the approved change (the review page's ``APPLIED``)."""
 REVIEW_OUTCOMES: Final = ("pending", "approved_and_applied", "rejected", "failed", "expired")
 ReviewOutcome = Literal["pending", "approved_and_applied", "rejected", "failed", "expired"]
 _APPROVAL_ID: Final = re.compile(r"apr_[0-9A-Za-z]+")
