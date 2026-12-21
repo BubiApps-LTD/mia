@@ -438,8 +438,10 @@ RUNLOG_APPEND_RATCHET = 1797034452
 # P19.05: fc6be528 shortened the row c31d2b0e added to the line budget (P19 review r1)
 # P17.41: 68633ba8 reworded the row 2d23d360 added (its `PASS|FAIL` text split it into 10 cells)
 # P16.10: 4158a06f (P16.14) shortened the row 5b41e19f added to the line budget instead of appending
+# P18.19: e4e21532 changed the test count of the row e6e8309d added (39 to 33) instead of appending
 REWRITTEN_RUNLOG_ROWS = {('P18.14', '2026-12-12T00:49Z'): 'b4a099c7', ('P19.05', '2026-12-12T05:10Z'): 'fc6be528',
-                         ('P17.41', '2026-12-12T20:45Z'): '68633ba8', ('P16.10', '2026-12-21T12:20Z'): '4158a06f'}
+                         ('P17.41', '2026-12-12T20:45Z'): '68633ba8', ('P16.10', '2026-12-21T12:20Z'): '4158a06f',
+                         ('P18.19', '2026-12-21T21:38Z'): 'e4e21532'}
 
 
 def runlog_rows_rewritten(log_patch, since=RUNLOG_APPEND_RATCHET, rewritten=REWRITTEN_RUNLOG_ROWS):
