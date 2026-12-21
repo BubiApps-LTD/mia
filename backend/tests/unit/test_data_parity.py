@@ -173,7 +173,7 @@ async def test_panel_data_routes_and_mcp_tools_agree(demo: TestClient) -> None:
             "/api/data/tables/core.ad_campaigns/preview", params={"project": project, "limit": 1000}
         ).json()
         assert preview["truncated"] is False
-        columns, rows = await _rows(demo, project, "SELECT * FROM core.ad_campaigns LIMIT 1001")
+        columns, rows = await _rows(demo, project, "SELECT * FROM core.ad_campaigns LIMIT 1000")
         assert preview["columns"] == columns
         assert sorted(map(repr, preview["rows"])) == sorted(map(repr, rows))
         assert preview["row_count"] == len(rows) > 0

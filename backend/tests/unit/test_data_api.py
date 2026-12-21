@@ -117,7 +117,6 @@ def test_preview_is_project_scoped(demo: TestClient) -> None:
     assert body["provenance"].startswith("provenance: core.ad_campaigns")
     assert body["scope"] == PUZZLE
     assert body["row_count"] == 2
-    assert body["truncated"] is True
     project = body["columns"].index("project_id")
     assert {r[project] for r in body["rows"]} == {PUZZLE}
 
@@ -126,6 +125,23 @@ def test_preview_is_project_scoped(demo: TestClient) -> None:
     assert len({r[project] for r in portfolio["rows"]}) > 1
     unknown = demo.get("/api/data/tables/core.ad_campaigns/preview", params={"project": "prj-nope"})
     assert unknown.status_code == 400
+
+
+def test_preview_runs_the_statement_the_panel_shows(demo: TestClient) -> None:
+    """J-19 (a), P20.08: the preview is ``SELECT * FROM <table> LIMIT <limit>``, nothing else.
+
+    "Open in SQL" opens that statement on the console; both give the same rows and the same truncation flag,
+    so the preview never runs a hidden ``LIMIT limit + 1``.
+    """
+    for project, limit in ((PUZZLE, 2), ("portfolio", 3), (PUZZLE, 1000)):
+        preview = demo.get(
+            "/api/data/tables/core.ad_campaigns/preview", params={"project": project, "limit": limit}
+        ).json()
+        statement = f"SELECT * FROM core.ad_campaigns LIMIT {limit}"  # noqa: S608 - a fixed table, an int
+        console = _sql(demo, project, statement, max_rows=1000).json()
+        for key in ("columns", "rows", "row_count", "truncated", "scope"):
+            assert preview[key] == console[key], (project, limit, key)
+        assert preview["row_count"] <= limit
 
 
 def test_sql_console_runs_through_the_mcp_sandbox(demo: TestClient) -> None:

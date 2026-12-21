@@ -297,13 +297,15 @@ def table_preview(
     limit: Annotated[int, Query(ge=1, le=MAX_ROWS)] = PREVIEW_ROWS,
 ) -> QueryRows:
     """The first rows of a table in a project (or the portfolio), through the sandbox."""
+    # Exactly the statement the panel shows and "Open in SQL" opens (J-19 a, P20.08), run the way the
+    # console runs it: the same rows and the same ``truncated`` flag, never a hidden ``LIMIT limit + 1``.
     name = _check_table(table)
     reader = _reader(request)
     meta = reader.generation_meta()
     if meta is None or name not in meta.columns:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "the table is not built in this generation")
     try:
-        sql = f"SELECT * FROM {name} LIMIT {limit + 1}"  # noqa: S608 - a checked catalog name
+        sql = f"SELECT * FROM {name} LIMIT {limit}"  # noqa: S608 - a checked catalog name
         result = reader.query(PANEL_CALLER, project, sql, max_rows=limit + 1)
     except ReadError as exc:
         raise _refused(exc) from None
