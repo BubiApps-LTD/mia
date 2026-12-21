@@ -134,7 +134,9 @@ export function MemoryTab({
   const deferred = useDeferredValue(query);
   if (memory.data === undefined) return <QueryFallback query={memory} label="the memory" />;
   const overview = memory.data;
-  const empty = overview.notes.length === 0 && overview.archived.length === 0;
+  // a held first write counts too: the owner reviews it here before any note is saved (P19 review r1)
+  const empty =
+    overview.notes.length === 0 && overview.archived.length === 0 && overview.usage.to_review === 0;
   const editor = edit ? (
     <NoteEditor
       projectId={projectId}

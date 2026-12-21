@@ -294,7 +294,14 @@ describe("Memory tab: index", () => {
   it("shows the eight hub templates as Start with… cards when the memory is empty", async () => {
     const fake = new FakeMemory();
     fake.overview = { ...fake.overview, notes: [], archived: [] };
-    fake.overview.usage = { ...fake.overview.usage, notes: 0, bytes_used: 0 };
+    // an empty memory has nothing to review: to_review counts held writes and flagged notes
+    fake.overview.usage = {
+      ...fake.overview.usage,
+      notes: 0,
+      bytes_used: 0,
+      pending_review: 0,
+      to_review: 0,
+    };
     renderAt(fake, "/projects/p-1/memory");
     const cards = await screen.findByRole("list", { name: "Start with…" });
     expect(
