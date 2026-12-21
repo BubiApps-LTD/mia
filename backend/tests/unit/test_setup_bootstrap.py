@@ -177,7 +177,8 @@ async def test_bootstrap_token_reaches_only_setup_and_dies_after_setup(
         third = _issue(capsys)
         live = await _verified(client, third)
         assert live is not None
-        assert client.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        # the panel's step 2 takes the printed token as its one-time code (P16.15)
+        assert client.post("/api/auth/setup", json={"password": PASSWORD, "code": third}).status_code == 201
         _panel(client, "/api/setup/project", {"name": "Puzzle Pals", "aliases": []})
         done = await _call(client, live, "setup_step", {"step": "complete"})
         assert not done.is_error, done.content
@@ -220,3 +221,176 @@ def test_the_bootstrap_principal_is_refused_by_resources_and_unknown_scope_check
     with pytest.raises(ReadError, match="setup token reaches only the setup tools"):
         caller.require("configure", tool="settings_set")
     assert caller.access_token().bootstrap is True
+
+
+# --- P16.15: the single-use admin setup page (setup_admin_link) ---------------------------------------------
+
+ORIGIN = "https://mia.example.test"
+URL_MODE: dict[str, Any] = {"elicitation": {"url": {}}}
+
+
+def _tools_call(
+    client: TestClient,
+    token: str,
+    tool: str,
+    arguments: dict[str, Any],
+    *,
+    capabilities: dict[str, Any] | None = None,
+    state: str | None = None,
+) -> dict[str, Any]:
+    meta = {
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientInfo": {"name": "test", "version": "0"},
+        "io.modelcontextprotocol/clientCapabilities": URL_MODE if capabilities is None else capabilities,
+    }
+    params: dict[str, Any] = {"name": tool, "arguments": arguments, "_meta": meta}
+    if state is not None:
+        params["requestState"] = state
+    reply = client.post(
+        "/mcp",
+        json={"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params},
+        headers={
+            "Accept": "application/json, text/event-stream",
+            "Authorization": f"Bearer {token}",
+            "MCP-Protocol-Version": "2026-07-28",
+            "Mcp-Method": "tools/call",
+            "Mcp-Name": tool,
+        },
+    )
+    assert reply.status_code == 200, reply.text
+    result: dict[str, Any] = reply.json()["result"]
+    return result
+
+
+def _totp_now(secret: str) -> str:
+    from mia.panel_api.security import totp_code
+
+    return totp_code(secret, int(datetime.now(UTC).timestamp()) // 30)
+
+
+def test_admin_setup_page_sets_the_password_and_closes_first_come(
+    data_dir: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    captured: pytest.LogCaptureFixture,
+) -> None:
+    import json
+
+    from sqlalchemy import select
+
+    from mia.mcp.server import apply_public_url
+    from mia.state.schema import mcp_calls
+    from mia.state.settings import set_public_url
+    from mia.vault import MASTER_KEY_PATH_ENV
+
+    # no key file yet: mia init generates it, so the setup page offers its backup (ADR-0034)
+    monkeypatch.setenv(MASTER_KEY_PATH_ENV, str(tmp_path / "secrets" / "mia_master_key"))
+    assert cli.main(["init"]) == 0
+    capsys.readouterr()
+    setup_token = _issue(capsys)
+    with TestClient(create_app(), base_url=ORIGIN) as client:
+        engine = client.app.state.state_engine  # type: ignore[attr-defined]
+        set_public_url(engine, ORIGIN)
+        apply_public_url(client.app.state.mcp_server, ORIGIN)  # type: ignore[attr-defined]
+        key = client.app.state.master_key.key.material()  # type: ignore[attr-defined]
+
+        # first-come is closed: no code or a wrong code is a 403 and sets nothing
+        assert client.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 403
+        wrong = {"password": PASSWORD, "code": "mia_setup_" + "x" * 43}
+        assert client.post("/api/auth/setup", json=wrong).status_code == 403
+        assert client.get("/api/auth/status").json()["setup_required"] is True
+
+        # an ordinary agent token never gets the link: it is for the setup token only
+        from mia.mcp.tokens import TokenStore
+
+        agent = TokenStore(engine).create("admin agent", scopes=["admin", "configure", "secrets"]).token
+        refused = _tools_call(client, agent, "setup_admin_link", {})
+        assert refused["isError"] is True
+        assert "mia setup-token" in json.dumps(refused)
+
+        # through the setup token the tool asks the human with one URL on MIA's origin
+        asked = _tools_call(client, setup_token, "setup_admin_link", {})
+        assert asked["resultType"] == "input_required", asked
+        [request] = asked["inputRequests"].values()
+        assert request["params"]["mode"] == "url"
+        url = request["params"]["url"]
+        assert url.startswith(f"{ORIGIN}/admin-setup/")
+        link = url.rsplit("/", 1)[1]
+        state = asked["requestState"]
+        assert link not in state
+        pending = _tools_call(client, setup_token, "setup_admin_link", {}, state=state)
+        assert pending["structuredContent"]["outcome"] == "pending", pending
+
+        # the browser: the shell is public and carries nothing; the form shows only the link's state
+        shell = client.get(f"/admin-setup/{link}")
+        assert shell.status_code == 200
+        assert shell.headers["cache-control"] == "no-store"
+        form = client.get(f"/api/admin-setup/{link}")
+        assert form.status_code == 200, form.text
+        assert form.headers["cache-control"] == "no-store"
+        assert form.json()["password_set"] is False
+        weak = client.post(f"/api/admin-setup/{link}", json={"password": "short"})
+        assert weak.status_code == 422  # a refused password keeps the link
+        saved = client.post(f"/api/admin-setup/{link}", json={"password": PASSWORD})
+        assert saved.status_code == 201, saved.text
+        assert saved.json()["authenticated"] is True  # the page signs the browser in
+
+        # a second open of the link is refused, with or without the session
+        assert client.get(f"/api/admin-setup/{link}").status_code == 404
+        again = client.post(f"/api/admin-setup/{link}", json={"password": "another long password"})
+        assert again.status_code == 404
+        assert TestClient(client.app).get(f"/api/admin-setup/{link}").status_code == 404
+
+        # TOTP enrolment and the key backup in the signed-in page (ADR-0034 contract B unchanged)
+        session = client.cookies.get(SESSION_COOKIE)
+        assert session is not None
+        headers = {CSRF_HEADER: csrf_token(session)}
+        enrollment = client.post("/api/auth/totp/setup", json={"password": PASSWORD}, headers=headers)
+        assert enrollment.status_code == 200, enrollment.text
+        code = _totp_now(enrollment.json()["secret"])
+        enabled = client.post("/api/auth/totp/enable", json={"code": code}, headers=headers)
+        assert enabled.status_code == 204, enabled.text
+        assert (
+            _tools_call(client, setup_token, "setup_admin_link", {}, state=state)["structuredContent"][
+                "outcome"
+            ]
+            == "pending"
+        )
+        download = client.post("/api/setup/master-key", headers=headers)
+        assert download.status_code == 200
+        assert download.content == key
+        assert client.post("/api/setup/master-key", headers=headers).status_code == 403  # once only
+        assert client.post("/api/setup/master-key/confirm", headers=headers).status_code == 200
+
+        # the retry reports done, and nothing the page handled reached MCP
+        done = _tools_call(client, setup_token, "setup_admin_link", {}, state=state)
+        assert done["structuredContent"]["outcome"] == "done", done
+        assert done["structuredContent"]["totp_enabled"] is True
+        with engine.connect() as conn:
+            audit = json.dumps([list(map(str, row)) for row in conn.execute(select(mcp_calls)).fetchall()])
+        for seen in (json.dumps(asked), json.dumps(pending), json.dumps(done), audit):
+            assert PASSWORD not in seen
+            assert key.hex() not in seen
+        for seen in (json.dumps(pending), json.dumps(done), audit):
+            assert link not in seen  # the link is shown once, never in the audit
+
+        # once the password exists the first-come route stays closed, the link spent
+        other = TestClient(client.app)
+        assert other.post("/api/auth/setup", json={"password": PASSWORD, "code": link}).status_code == 409
+
+
+def test_auth_setup_accepts_the_setup_token_code(
+    data_dir: Path, capsys: pytest.CaptureFixture[str], captured: pytest.LogCaptureFixture
+) -> None:
+    """The panel wizard's step 2: the human types the code ``mia setup-token`` printed (M33 option 2)."""
+    assert cli.main(["init"]) == 0
+    capsys.readouterr()
+    code = _issue(capsys)
+    with TestClient(create_app(), base_url="http://127.0.0.1:8790") as client:
+        assert client.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 403
+        bad = {"password": PASSWORD, "code": code[:-1] + ("A" if code[-1] != "A" else "B")}
+        assert client.post("/api/auth/setup", json=bad).status_code == 403
+        made = client.post("/api/auth/setup", json={"password": PASSWORD, "code": code})
+        assert made.status_code == 201, made.text
+        assert made.json()["authenticated"] is True

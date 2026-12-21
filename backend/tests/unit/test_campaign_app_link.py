@@ -38,6 +38,7 @@ from mia.warehouse.catalog import catalog_dir, load_catalog
 from mia.warehouse.generations import publish_warehouse
 from mia.warehouse.graph import load_models, models_dir
 from mia.warehouse.raw import rebuild_warehouse
+from tests._admin_setup import setup_code
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
 WEATHER, SKY = "prj-weather", "prj-sky"
@@ -169,7 +170,9 @@ def link_rows(target: Path) -> dict[tuple[str, str], tuple[Any, ...]]:
 @pytest.fixture
 def client(data_dir: Path) -> Iterator[TestClient]:
     with TestClient(create_app()) as c:
-        assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            c.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(c)}).status_code == 201
+        )
         registry(ProjectStore(c.app.state.state_engine))  # type: ignore[attr-defined]
         write_campaigns(data_dir / "lake")
         yield c

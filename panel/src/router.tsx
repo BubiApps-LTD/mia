@@ -12,6 +12,7 @@ import {
 import { ActionsPage } from "@/actions/actions-page";
 import { ProposalPage } from "@/actions/proposal-page";
 import { GuardrailsPage } from "@/actions/write-settings";
+import { AdminSetupPage } from "@/admin-setup/admin-setup-page";
 import { ConfirmPage } from "@/confirm/confirm-page";
 import { ConnectPage } from "@/connect/connect-page";
 import { ConnectionPage } from "@/connections/connection-page";
@@ -109,6 +110,16 @@ const confirmRoute = createRoute({
   component: function ConfirmRouteComponent() {
     const { linkId } = confirmRoute.useParams();
     return <ConfirmPage linkId={linkId} />;
+  },
+});
+
+// P16.15: the single-use admin setup page an agent's setup_admin_link opens (password, TOTP, key backup).
+const adminSetupRoute = createRoute({
+  getParentRoute: () => outsideRoute,
+  path: "/admin-setup/$linkId",
+  component: function AdminSetupRouteComponent() {
+    const { linkId } = adminSetupRoute.useParams();
+    return <AdminSetupPage linkId={linkId} />;
   },
 });
 
@@ -364,7 +375,7 @@ const oauthCallbackRoute = createRoute({
 });
 
 const routeTree = rootRoute.addChildren([
-  outsideRoute.addChildren([setupRoute, loginRoute, connectRoute, confirmRoute]),
+  outsideRoute.addChildren([setupRoute, loginRoute, connectRoute, confirmRoute, adminSetupRoute]),
   shellRoute.addChildren([
     homeRoute,
     projectRoute.addChildren([

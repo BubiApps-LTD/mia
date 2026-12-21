@@ -31,6 +31,7 @@ from mia.state.generations import GenerationStore
 from mia.state.projects import ProjectStore
 from mia.state.setup import confirm_master_key_backup, mark_master_key_generated, master_key_backup
 from mia.vault import read_key_file
+from tests._admin_setup import setup_code
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
 DEMO_PROJECTS = {"prj-puzzle-pals", "prj-snap-recipes", "prj-habit-harbor"}
@@ -79,7 +80,10 @@ def test_wizard_routes_need_a_session(fresh: TestClient) -> None:
     assert fresh.post("/api/setup/master-key").status_code == 401
     assert fresh.post("/api/setup/mode", json={"mode": "demo"}).status_code == 401
     assert fresh.post("/api/setup/complete").status_code == 401
-    assert fresh.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+    assert (
+        fresh.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(fresh)}).status_code
+        == 201
+    )
     # a session without the CSRF token cannot change anything
     assert fresh.post("/api/setup/master-key").status_code == 403
 
@@ -87,7 +91,10 @@ def test_wizard_routes_need_a_session(fresh: TestClient) -> None:
 def test_wizard_end_to_end_in_demo_mode(fresh: TestClient, new_key_path: Path, data_dir: Path) -> None:
     # 1-2. welcome, admin password (the session starts here)
     assert fresh.get("/api/auth/status").json()["setup_required"] is True
-    assert fresh.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+    assert (
+        fresh.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(fresh)}).status_code
+        == 201
+    )
 
     # 3. master key: generated on first start, offered until the owner confirms the backup
     state = fresh.get("/api/setup").json()
@@ -176,7 +183,12 @@ def test_wizard_end_to_end_in_demo_mode(fresh: TestClient, new_key_path: Path, d
 def test_a_supplied_master_key_is_never_offered(data_dir: Path) -> None:
     # conftest provides the key file: the owner supplied it, so there is nothing to download
     with TestClient(create_app()) as client:
-        assert client.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            client.post(
+                "/api/auth/setup", json={"password": PASSWORD, "code": setup_code(client)}
+            ).status_code
+            == 201
+        )
         key = client.get("/api/setup").json()["master_key"]
         assert key["generated"] is False
         assert key["downloadable"] is False
@@ -187,7 +199,12 @@ def test_a_supplied_master_key_is_never_offered(data_dir: Path) -> None:
 
 def test_the_download_survives_a_restart_until_it_is_confirmed(new_key_path: Path) -> None:
     with TestClient(create_app(master_key_path=new_key_path)) as client:
-        assert client.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            client.post(
+                "/api/auth/setup", json={"password": PASSWORD, "code": setup_code(client)}
+            ).status_code
+            == 201
+        )
     with TestClient(create_app(master_key_path=new_key_path)) as client:
         assert client.post("/api/auth/login", json={"password": PASSWORD}).status_code == 200
         assert client.get("/api/setup").json()["master_key"]["downloadable"] is True
@@ -220,7 +237,10 @@ def test_mia_init_marks_a_generated_key_for_the_wizard(tmp_path: Path) -> None:
 
 
 def test_connect_mode_creates_the_first_project(fresh: TestClient) -> None:
-    assert fresh.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+    assert (
+        fresh.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(fresh)}).status_code
+        == 201
+    )
     assert _post(fresh, "/api/setup/complete").status_code == 409
     # P13.22: the choice comes first; "connect" without a project cannot finish yet
     state = _post(fresh, "/api/setup/mode", {"mode": "connect"}).json()
@@ -241,7 +261,10 @@ def test_connect_mode_creates_the_first_project(fresh: TestClient) -> None:
 
 def test_a_project_from_before_the_choice_still_finishes(fresh: TestClient) -> None:
     # an install that created its first project before P13.22 (project first, then the choice) carries on
-    assert fresh.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+    assert (
+        fresh.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(fresh)}).status_code
+        == 201
+    )
     project_id = _post(fresh, "/api/setup/project", {"name": "Snap Notes"}).json()["project_id"]
     assert _post(fresh, "/api/setup/complete").status_code == 409
     state = _post(fresh, "/api/setup/mode", {"mode": "connect"}).json()
@@ -250,7 +273,10 @@ def test_a_project_from_before_the_choice_still_finishes(fresh: TestClient) -> N
 
 
 def test_a_failed_demo_load_is_reported_and_can_be_started_again(fresh: TestClient) -> None:
-    assert fresh.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+    assert (
+        fresh.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(fresh)}).status_code
+        == 201
+    )
     calls: list[Path] = []
 
     def broken(folder: Path, engine: object) -> None:
@@ -272,7 +298,10 @@ def test_a_failed_demo_load_is_reported_and_can_be_started_again(fresh: TestClie
 def test_the_demo_load_warms_the_panel_reads_before_it_says_done(fresh: TestClient) -> None:
     # P11 review r1: the first panel read of a new generation starts the query worker and loads the
     # generation's metadata, seconds on a loaded host; the loader does it before "done", never after
-    assert fresh.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+    assert (
+        fresh.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(fresh)}).status_code
+        == 201
+    )
     seen: list[str | None] = []
 
     def warm() -> None:
@@ -288,7 +317,10 @@ def test_the_demo_load_warms_the_panel_reads_before_it_says_done(fresh: TestClie
 
 def test_a_failed_warm_up_still_finishes_the_demo_load(fresh: TestClient) -> None:
     # the warm-up is a speed-up: the data is published, so a read that fails now is retried by the panel
-    assert fresh.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+    assert (
+        fresh.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(fresh)}).status_code
+        == 201
+    )
 
     def warm() -> None:
         raise RuntimeError("worker did not start")
@@ -302,7 +334,10 @@ def test_a_failed_warm_up_still_finishes_the_demo_load(fresh: TestClient) -> Non
 
 def test_the_choice_can_change_until_the_demo_data_starts_loading(fresh: TestClient) -> None:
     # P13.06/P13.22: Back in the wizard may revisit the choice; it never deletes the project
-    assert fresh.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+    assert (
+        fresh.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(fresh)}).status_code
+        == 201
+    )
     loads: list[Path] = []
 
     def held(folder: Path, engine: object) -> None:
@@ -327,7 +362,10 @@ def test_the_choice_can_change_until_the_demo_data_starts_loading(fresh: TestCli
 @pytest.fixture
 def owner(fresh: TestClient) -> TestClient:
     """A fresh instance with the admin password set: the generated key is downloadable."""
-    assert fresh.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+    assert (
+        fresh.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(fresh)}).status_code
+        == 201
+    )
     return fresh
 
 

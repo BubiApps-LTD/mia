@@ -35,6 +35,7 @@ from mia.state.connections import (
 from mia.state.projects import ProjectStore
 from mia.state.records import SqliteRecordStore
 from mia.vault import Secret, Vault, load_master_key
+from tests._admin_setup import setup_code
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
 START = datetime(2026, 11, 27, 9, 0, tzinfo=UTC)
@@ -200,7 +201,9 @@ def client() -> Iterator[TestClient]:
     app = create_app()
     app.state.source_connectors = {"revenuecat": RevenueCatConnector()}
     with TestClient(app) as c:
-        assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            c.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(c)}).status_code == 201
+        )
         engine = c.app.state.state_engine  # type: ignore[attr-defined]
         store = ProjectStore(engine)
         store.create_project("Pilot", project_id=PROJECT)

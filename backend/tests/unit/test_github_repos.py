@@ -27,6 +27,7 @@ from mia.connectors.github.fake import FakeGitHubApi, FakeToken, repo
 from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
 from mia.state.projects import ProjectModelError, ProjectStore, normalize_repo_paths
 from mia.warehouse.projects import publish_projects
+from tests._admin_setup import setup_code
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
 ACME = "github_pat_11ACME0000000000000000_acmeacmeacmeacmeacmeacme"  # synthetic
@@ -57,7 +58,9 @@ def client(github: FakeGitHubApi) -> Iterator[TestClient]:
     app = create_app()
     app.state.github_api = GitHubApi(transport=github)
     with TestClient(app) as c:
-        assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            c.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(c)}).status_code == 201
+        )
         yield c
 
 
@@ -99,7 +102,9 @@ def test_routes_need_a_session_and_csrf(data_dir: object) -> None:
         assert c.get("/api/github/connections").status_code == 401
         assert c.post("/api/github/connections", json={"token": ACME}).status_code == 401
         assert c.get("/api/projects/p1/repos").status_code == 401
-        assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            c.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(c)}).status_code == 201
+        )
         assert c.post("/api/github/connections", json={"token": ACME}).status_code == 403
         assert c.post("/api/projects/p1/repos", json={}).status_code == 403
         assert c.delete("/api/projects/p1/repos/acme/x").status_code == 403

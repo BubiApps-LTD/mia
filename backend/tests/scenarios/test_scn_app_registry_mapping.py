@@ -35,6 +35,7 @@ from mia.warehouse.catalog import catalog_dir, load_catalog
 from mia.warehouse.generations import publish_warehouse
 from mia.warehouse.graph import load_models, models_dir
 from mia.warehouse.raw import rebuild_warehouse
+from tests._admin_setup import setup_code
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
 
@@ -51,7 +52,12 @@ def _post(client: TestClient, path: str, body: object) -> Any:
 
 def test_scn_app_registry_mapping_basic_path(data_dir: Path) -> None:
     with TestClient(create_app()) as client:
-        assert client.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            client.post(
+                "/api/auth/setup", json={"password": PASSWORD, "code": setup_code(client)}
+            ).status_code
+            == 201
+        )
         engine = client.app.state.state_engine  # type: ignore[attr-defined]
         store = ProjectStore(engine)
         # account-level connections already exist (their cards are P2.05/P2.06)
@@ -259,7 +265,12 @@ def _preview_campaigns(client: TestClient, project_id: str) -> set[str]:
 
 def test_scn_app_registry_mapping_full_path(data_dir: Path) -> None:
     with TestClient(create_app()) as client:
-        assert client.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            client.post(
+                "/api/auth/setup", json={"password": PASSWORD, "code": setup_code(client)}
+            ).status_code
+            == 201
+        )
         store = ProjectStore(client.app.state.state_engine)  # type: ignore[attr-defined]
         # the account connections are entered once (their cards are P2.05/P2.06)
         store.add_connection("conn-google", source="google_ads", level="account", display_name="Google")

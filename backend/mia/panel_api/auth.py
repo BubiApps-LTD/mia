@@ -3,6 +3,10 @@
 """Panel auth endpoints and the session guard of every other panel endpoint (P2.02, S-06).
 
 Public: ``GET /api/auth/status``, ``POST /api/auth/setup`` (first launch only), ``POST /api/auth/login``.
+``POST /api/auth/setup`` is not first-come (P16.15, ADR-0045 M33 option 2): it needs a one-time code, the
+token ``mia setup-token`` printed on the server or the ID of a live ``admin_setup`` link; without one, or
+with a wrong one, it is a 403 that counts toward the login rate limit. No loopback exception: ``_client``
+reads only the socket peer, so a reverse proxy on the same host would look like loopback.
 Everything else under ``/api`` except ``GET /api/system`` depends on ``require_session``: a live server-side
 session from the ``mia_session`` cookie, and on a state-changing method also a same-origin request carrying
 the session's CSRF token in ``X-CSRF-Token``. The cookie is ``HttpOnly``, ``SameSite=Strict``, ``Path=/``
@@ -10,11 +14,14 @@ and ``Secure`` on HTTPS (the request is HTTPS or arrives at the configured publi
 """
 
 import hmac
+from datetime import UTC, datetime
 from typing import Annotated, Final
 from urllib.parse import urlsplit
 
+import anyio.to_thread
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import Engine
 
 from mia.panel_api.security import (
     CSRF_HEADER,
@@ -26,12 +33,24 @@ from mia.panel_api.security import (
     PanelSession,
     csrf_token,
 )
+from mia.state.human_links import HumanLinkStore
 from mia.state.settings import public_url
 
-__all__ = ["PUBLIC_ROUTES", "reauthenticate", "require_session", "router", "session_router"]
+__all__ = [
+    "PUBLIC_ROUTES",
+    "SETUP_CODE_REFUSED",
+    "admin_setup_link_live",
+    "reauthenticate",
+    "require_session",
+    "router",
+    "session_router",
+]
 
 _SAFE_METHODS: Final = frozenset({"GET", "HEAD", "OPTIONS"})
 _BAD_LOGIN: Final = "wrong password or code"
+SETUP_CODE_REFUSED: Final = (
+    "enter the setup code: run `mia setup-token` on the MIA server and type the code it prints"
+)
 # The only panel routes reachable without a session (tests/gates/test_panel_security.py keeps this honest).
 PUBLIC_ROUTES: Final = frozenset(
     {
@@ -43,6 +62,11 @@ PUBLIC_ROUTES: Final = frozenset(
         ("GET", "/connect/{link_id}"),
         # P16.22: the shell of the single-use confirm page; its request and submit need a session
         ("GET", "/confirm/{link_id}"),
+        # P16.15: the single-use admin setup page, authenticated by its link and the live setup token until
+        # the admin password exists; TOTP and the key backup then go on under the session it starts
+        ("GET", "/admin-setup/{link_id}"),
+        ("GET", "/api/admin-setup/{link_id}"),
+        ("POST", "/api/admin-setup/{link_id}"),
     }
 )
 
@@ -65,6 +89,8 @@ class AuthStatus(_Body):
 
 class PasswordSetup(_Body):
     password: str = Field(max_length=PASSWORD_MAX)
+    code: str | None = Field(default=None, max_length=128)
+    """The one-time code: the token ``mia setup-token`` printed, or a live admin setup link's ID (P16.15)."""
 
 
 class LoginRequest(_Body):
@@ -205,6 +231,33 @@ def reauthenticate(request: Request, password: str | None, code: str | None) -> 
     )
 
 
+def _panel_now(request: Request) -> datetime:
+    """The panel's clock (``app.state.clock`` in tests), as ``mia.panel_api.connections.panel_now``."""
+    clock = getattr(request.app.state, "clock", None)
+    return clock() if callable(clock) else datetime.now(UTC)
+
+
+def admin_setup_link_live(engine: Engine, link_id: str, now: datetime) -> bool:
+    """A live ``admin_setup`` link whose setup token is still the live one (P16.15)."""
+    from mia.mcp.tokens import SetupTokenStore  # the panel reads the setup token's state, never the token
+
+    link = HumanLinkStore(engine).live(link_id, purpose="admin_setup", now=now)
+    live = SetupTokenStore(engine).live_hash()
+    return link is not None and live is not None and link.payload_digest == live
+
+
+def _setup_code(auth: PanelAuth, code: str | None, now: datetime) -> str | None:
+    """``token`` for the live ``mia setup-token`` token, ``link`` for a live admin setup link, else
+    ``None``."""
+    from mia.mcp.tokens import SETUP_TOKEN_PREFIX, SetupTokenStore
+
+    if not code:
+        return None
+    if code.startswith(SETUP_TOKEN_PREFIX):
+        return "token" if SetupTokenStore(auth.engine).verify(code) is not None else None
+    return "link" if admin_setup_link_live(auth.engine, code, now) else None
+
+
 def require_session(request: Request) -> PanelSession:
     """The guard of every non-public panel endpoint: a live session, plus CSRF on state-changing methods."""
     auth = _auth(request)
@@ -245,17 +298,30 @@ async def auth_status(request: Request) -> AuthStatus:
 
 @router.post("/setup", operation_id="setupAdmin", status_code=status.HTTP_201_CREATED)
 async def setup(body: PasswordSetup, request: Request, response: Response) -> AuthStatus:
-    """First launch: set the admin password and log in. Refused (409) once a password exists."""
+    """First launch: set the admin password and log in. Refused (409) once a password exists.
+
+    Needs the one-time ``code`` (P16.15): the token ``mia setup-token`` printed, or a live admin setup link's
+    ID; a missing or wrong code is a 403 (rate-limited like a login)."""
     _require_same_origin(request)
     auth = _auth(request)
     if not auth.setup_required():
         raise HTTPException(status.HTTP_409_CONFLICT, "the admin password is already set")
+    client = _client(request)
+    _check_rate_limit(auth, client)
+    now = _panel_now(request)
+    kind = await anyio.to_thread.run_sync(_setup_code, auth, body.code, now)
+    if kind is None:
+        auth.limiter.failure(client)
+        raise HTTPException(status.HTTP_403_FORBIDDEN, SETUP_CODE_REFUSED)
     try:
         auth.set_initial_password(body.password)
     except AuthError as exc:
         if not auth.setup_required():
             raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
+    auth.limiter.success(client)
+    if kind == "link" and body.code is not None:
+        HumanLinkStore(auth.engine).consume(body.code, purpose="admin_setup", now=now)
     token, _ = auth.create_session(request.headers.get("user-agent"))
     _set_session_cookie(request, response, auth, token)
     return _status(auth, token)

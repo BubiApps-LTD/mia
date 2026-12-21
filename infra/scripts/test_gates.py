@@ -331,6 +331,8 @@ case " $* " in
   *" port "*) echo "127.0.0.1:$FAKE_PORT"; exit 0 ;;
   *" exec "*) [ "$FAKE_FAIL" = exec ] && { echo "runtime FAIL: / is writable"; exit 1; }
     case " $* " in
+      *" setup-token "*) [ "$FAKE_FAIL" = setup ] && { echo "no state.sqlite" >&2; exit 1; }
+                         echo "MIA setup token: mia_setup_fake_code"; exit 0 ;;
       *" mcp-token "*) [ "$FAKE_FAIL" = token ] && { echo "token id: x"; exit 0; }
                        printf 'token (shown once, only its hash is stored):\nmia_fake_token\n'; exit 0 ;;
       *"MIA_SMOKE_TOKEN"*) [ "$FAKE_FAIL" = mcp ] && { echo "read tools FAIL: sql_query"; exit 1; }
@@ -348,6 +350,7 @@ FAKE_PNPM = """#!/usr/bin/env bash
 echo "pnpm $* base=${MIA_E2E_BASE_URL:-}" >> "$FAKE_LOG"
 case " $* " in
   *" playwright test "*) [ -d "${TMPDIR:-/tmp}/" ] && echo "browser tmpdir ${TMPDIR:-/tmp}" >> "$FAKE_LOG"
+                         [ -n "${MIA_E2E_SETUP_CODE:-}" ] && echo "setup code ${MIA_E2E_SETUP_CODE}" >> "$FAKE_LOG"
                          [ "$FAKE_FAIL" = e2e ] && { echo "1 failed: wizard"; exit 1; }; echo "1 passed" ;;
 esac
 exit 0
@@ -405,13 +408,16 @@ def test_smoke(root):
                        f'pnpm exec playwright test --project contrast base=http://127.0.0.1:{port}',
                        f'pnpm exec playwright test --project navigation base=http://127.0.0.1:{port}'], calls
         assert 'setup wizard completed' in out, out
+        # P16.15: the wizard's step 2 gets the code `mia setup-token` printed in the container
+        assert any(c.endswith(' mia setup-token') for c in compose), compose
+        assert 'setup code mia_setup_fake_code' in calls, calls
         assert 'rendered contrast holds' in out, out
         assert 'app shell navigation works' in out, out
         # P14.29: doctor runs before `mia init`, so a compose start alone must give an OK disk check.
         doctor = [i for i, c in enumerate(calls) if c.endswith(' mia doctor')]
         init = [i for i, c in enumerate(calls) if c.endswith(' mia init')]
         assert doctor and init and doctor[0] < init[0], calls
-        for fail in ('up', 'exec', 'e2e', 'token', 'mcp', 'disk'):
+        for fail in ('up', 'exec', 'e2e', 'setup', 'token', 'mcp', 'disk'):
             code, out, calls = _smoke(root, fail, port)
             assert code == 1 and 'verify:smoke FAIL' in out, (fail, code, out)
             last = [c for c in calls if c.startswith('compose ')][-1]

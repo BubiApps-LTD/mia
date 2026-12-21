@@ -1,6 +1,6 @@
 # TODO status notes
 
-> Last updated: 2026-12-21 — public-readiness plan · Source: the "Next open task" cells of the [TODO.md](../../TODO.md#status-summary) status summary as they stood before the public-readiness registration of 2026-12-21
+> Last updated: 2026-12-21 — P16.15; 2026-12-21 — public-readiness plan · Source: the "Next open task" cells of the [TODO.md](../../TODO.md#status-summary) status summary as they stood before the public-readiness registration of 2026-12-21
 
 The status summary in `TODO.md` keeps one short cell per phase for the TODO budget; the longer history of a phase's cell lives here, word for word as it stood on 2026-12-21 before the cells were shortened. The task boxes in `TODO.md` and [archive.md](archive.md) stay the source of truth; these notes are a record and are not updated per task.
 
@@ -54,7 +54,7 @@ P15 — Chat readiness leftovers, DONE on 2026-12-21: — (P15.01–P15.32 done,
 
 ## P16
 
-P16 — MCP parity infrastructure and agent-first setup, IN_PROGRESS on 2026-12-21: — (P16.04–P16.09, P16.11–P16.13, P16.16–P16.25 done (P16.23–P16.25 from phase review); P16.14 done (`mia setup-token`: 60-minute setup token, `BOOTSTRAP_TOOLS` only); P16.10 done (printed single-use link for clients without URL mode); P16.01 done (M31 option 1, ADR-0044 accepted); P16.02 done (M32 option 1, ADR-0043 accepted); P16.03 done (M33 option 2, ADR-0045 accepted, amended by ADR-0058))
+P16 — MCP parity infrastructure and agent-first setup, IN_PROGRESS on 2026-12-21: — (P16.04–P16.09, P16.11–P16.13, P16.16–P16.25 done (P16.23–P16.25 from phase review); P16.15 done (`setup_admin_link` and the single-use admin setup page; `POST /api/auth/setup` needs the setup code); P16.14 done (`mia setup-token`: 60-minute setup token, `BOOTSTRAP_TOOLS` only); P16.10 done (printed single-use link for clients without URL mode); P16.01 done (M31 option 1, ADR-0044 accepted); P16.02 done (M32 option 1, ADR-0043 accepted); P16.03 done (M33 option 2, ADR-0045 accepted, amended by ADR-0058))
 
 ## P17
 

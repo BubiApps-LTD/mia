@@ -34,6 +34,7 @@ from mia.panel_api.data import CatalogTable, ColumnInfo, StreamFreshness, TableD
 from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
 from mia.panel_api.setup import load_demo
 from mia.state.schema import gaps
+from tests._admin_setup import setup_code
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
 PUZZLE = "prj-puzzle-pals"
@@ -52,7 +53,12 @@ NUMBERS_SQL = "SELECT * FROM core.ad_perf_campaign_country_daily ORDER BY ALL LI
 @pytest.fixture
 def demo(data_dir: Path) -> Iterator[TestClient]:
     with TestClient(create_app()) as client:
-        assert client.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            client.post(
+                "/api/auth/setup", json={"password": PASSWORD, "code": setup_code(client)}
+            ).status_code
+            == 201
+        )
         engine = client.app.state.state_engine  # type: ignore[attr-defined]
         load_demo(data_dir, engine)
         now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")

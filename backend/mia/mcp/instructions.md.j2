@@ -16,7 +16,7 @@ Cite provenance (`last_pull`, `caveats`); say first if a source is stale (`sync_
 
 ## Time and money
 
-Align days by `source_date`/`source_tz`; name the zone. App revenue: RevenueCat (`core.transactions`, `core.revenue_events`) + `core.ad_revenue_daily`; store reports: reconciliation. Big RevenueCat projects: partial until `sync_status` `customers` has full `scan_coverage` (`raw.revenuecat__customers` holds `details_read` with `customer_id`, the `user_key` of the core tables): say so, do not estimate. Empty `core.ad_revenue_daily`: ad revenue not connected. Currencies: join `core.fx_rates` on `source_date` and `quote` matching the fact's `currency` (`rate`: `quote` per EUR); name the date. MIA converts nothing.
+Align days by `source_date`/`source_tz`; name the zone. App revenue: RevenueCat (`core.transactions`, `core.revenue_events`) + `core.ad_revenue_daily`; store reports: reconciliation. Big RevenueCat projects: partial until `sync_status` `customers` has full `scan_coverage` (`raw.revenuecat__customers` holds `details_read` with `customer_id`, the `user_key` of the core tables): say so, do not estimate. Empty `core.ad_revenue_daily`: not connected. Currencies: join `core.fx_rates` on `source_date` and `quote` matching the fact's `currency` (`rate`: `quote` per EUR); name the date. MIA converts nothing.
 
 ## Restatement and maturity
 
@@ -28,7 +28,7 @@ Show rival claims (`link.attribution_claims`). Check `meta.capabilities` (platfo
 
 ## Matching problems
 
-Show weak matches; read repo/platform docs.
+Show weak matches; read the docs.
 
 ## Writes
 

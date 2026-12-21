@@ -39,6 +39,7 @@ from mia.memory.store import MemoryStore
 from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
 from mia.state.projects import ProjectStore
 from mia.state.schema import mcp_calls, memory_notes
+from tests._admin_setup import setup_code
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
 PUZZLE = "prj-puzzle-pals"
@@ -102,7 +103,12 @@ async def _refusal(client: TestClient, caller: Caller, name: str, args: dict[str
 @pytest.fixture
 def site(data_dir: Path, tmp_path: Path) -> Iterator[TestClient]:
     with TestClient(create_app(master_key_path=tmp_path / "secrets" / "mia_master_key")) as client:
-        assert client.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            client.post(
+                "/api/auth/setup", json={"password": PASSWORD, "code": setup_code(client)}
+            ).status_code
+            == 201
+        )
         write_demo(data_dir, ProjectStore(_engine(client)), end=date(2025, 10, 31), months=1)
         yield client
 

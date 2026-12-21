@@ -28,6 +28,7 @@ from mia.mcp.tokens import hash_token
 from mia.mcp.tools import TOOL_SCOPES
 from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
 from mia.state.projects import ProjectStore
+from tests._admin_setup import setup_code
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
 ADMIN_ALL = Caller("tok-admin", ("read", "admin"), None)
@@ -62,7 +63,12 @@ def _mcp_status(client: TestClient, token: str) -> int:
 @pytest.fixture
 def site(data_dir: Path) -> Iterator[TestClient]:
     with TestClient(create_app()) as client:
-        assert client.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            client.post(
+                "/api/auth/setup", json={"password": PASSWORD, "code": setup_code(client)}
+            ).status_code
+            == 201
+        )
         ProjectStore(client.app.state.state_engine).create_project("Run Club", project_id="p-run")  # type: ignore[attr-defined]
         yield client
 

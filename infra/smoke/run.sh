@@ -87,7 +87,10 @@ export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
   || { tail -20 "$tmp/pnpm.log" | sed 's/^/    /'; fail "pnpm install for the wizard E2E failed"; }
 (cd panel && "${pnpm[@]}" exec playwright install chromium) >"$tmp/browser.log" 2>&1 \
   || { tail -20 "$tmp/browser.log" | sed 's/^/    /'; fail "playwright install chromium failed"; }
-(cd panel && TMPDIR="$browser_tmp" MIA_E2E_BASE_URL="http://$addr" "${pnpm[@]}" exec playwright test --project wizard) >"$tmp/e2e.log" 2>&1 \
+# P16.15: step 2 asks for the code `mia setup-token` prints (ADR-0045 M33 option 2); the owner runs it on the host
+setup_code=$(dc exec -T mia mia setup-token 2>"$tmp/setup-token.log" | sed -n 's/^MIA setup token: //p')
+[ -n "$setup_code" ] || { tail -5 "$tmp/setup-token.log" | sed 's/^/    /'; fail "docker exec mia mia setup-token printed no code"; }
+(cd panel && TMPDIR="$browser_tmp" MIA_E2E_BASE_URL="http://$addr" MIA_E2E_SETUP_CODE="$setup_code" "${pnpm[@]}" exec playwright test --project wizard) >"$tmp/e2e.log" 2>&1 \
   || { tail -60 "$tmp/e2e.log" | sed 's/^/    /'; fail "Playwright: the setup wizard did not complete in demo mode"; }
 ok "Playwright: setup wizard completed end to end in demo mode, no critical or serious axe finding"
 # P13.01: the panel CSS the container ships, drawn at DPR 1, 1.25 and 2 in both themes; every control

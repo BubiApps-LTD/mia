@@ -45,6 +45,7 @@ from mia.state import SqliteRecordStore
 from mia.state.connections import credential_record_id, write_credential_record_id, writes_enabled
 from mia.state.projects import ProjectStore
 from mia.vault import Vault
+from tests._admin_setup import setup_code
 from tests.unit.test_action_proposals import SetStatus
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
@@ -154,7 +155,12 @@ def site(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Site]:
     app = create_app(scheduler=False)
     app.state.source_connectors = {"meta_ads": FakeMeta()}
     with TestClient(app) as client:
-        assert client.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            client.post(
+                "/api/auth/setup", json={"password": PASSWORD, "code": setup_code(client)}
+            ).status_code
+            == 201
+        )
         engine: Engine = client.app.state.state_engine  # type: ignore[attr-defined]
         projects = ProjectStore(engine)
         projects.create_project("Alpha", project_id="p1")
@@ -299,7 +305,9 @@ def google(data_dir: Path) -> Iterator[tuple[TestClient, FakeGoogleAdsApi]]:
     app = create_app(scheduler=False)
     app.state.source_connectors = {"google_ads": GoogleAdsConnector(transport=api)}
     with TestClient(app) as c:
-        assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            c.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(c)}).status_code == 201
+        )
         yield c, api
 
 

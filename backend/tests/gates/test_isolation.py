@@ -22,6 +22,7 @@ from typing import Protocol
 
 import pytest
 
+from tests._admin_setup import setup_code
 from tests.gates._real import real_impl
 
 
@@ -851,7 +852,10 @@ async def test_project_memory_never_crosses_a_project(data_dir: Path, tmp_path: 
     shared = ("Paywall price test", "The weekly paywall price test on the onboarding screen")
     with TestClient(create_app(master_key_path=tmp_path / "secrets" / "mia_master_key")) as client:
         assert (
-            client.post("/api/auth/setup", json={"password": "correct horse battery staple"}).status_code
+            client.post(
+                "/api/auth/setup",
+                json={"password": "correct horse battery staple", "code": setup_code(client)},
+            ).status_code
             == 201
         )
         engine = client.app.state.state_engine  # type: ignore[attr-defined]

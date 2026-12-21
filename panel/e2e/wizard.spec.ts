@@ -5,6 +5,7 @@ import { readFile } from "node:fs/promises";
 import { expect, type Page, test } from "@playwright/test";
 
 import { blockingFindings } from "./axe";
+import { fillSetupCode } from "./setup-code";
 
 // P2.11: the first-launch wizard end to end in demo mode against a real MIA (docs/panel/panel.md#setup-wizard-
 // first-launch). Every step is audited with axe in a real browser, so colour contrast is judged too.
@@ -27,6 +28,7 @@ test("the setup wizard completes end to end in demo mode", async ({ page }) => {
 
   // 2. Admin password; two-factor sign-in is optional and skipped here.
   await expectStep(page, 2, "Admin password");
+  await fillSetupCode(page);
   await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
   await page.getByLabel("Repeat the password").fill(PASSWORD);
   await page.getByRole("button", { name: "Save password" }).click();

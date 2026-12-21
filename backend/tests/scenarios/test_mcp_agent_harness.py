@@ -31,6 +31,7 @@ from mia.mcp.tokens import TokenStore
 from mia.panel_api.auth import require_session
 from mia.state.human_links import HumanLinkStore
 from mia.state.settings import set_public_url
+from tests._admin_setup import setup_code
 from tests.scenarios._mcp_agent import (
     AGENT,
     BROWSER,
@@ -125,7 +126,11 @@ def harness() -> Iterator[dict[str, Any]]:
     recorder = Recorder(app)
     with TestClient(recorder, base_url=ORIGIN) as client:
         engine = app.state.state_engine
-        setup = client.post("/api/auth/setup", json={"password": PASSWORD}, headers={CLIENT_HEADER: "setup"})
+        setup = client.post(
+            "/api/auth/setup",
+            json={"password": PASSWORD, "code": setup_code(client)},
+            headers={CLIENT_HEADER: "setup"},
+        )
         assert setup.status_code == 201
         client.cookies.clear()  # the agent's client never holds a panel session
         set_public_url(engine, ORIGIN)

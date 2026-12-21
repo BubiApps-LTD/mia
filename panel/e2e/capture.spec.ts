@@ -9,6 +9,7 @@ import { blockingFindings } from "./axe";
 import { decodePng } from "./png";
 import { expectOffline, fakeProviderApi } from "./provider-fake";
 import type { Fake } from "./readiness";
+import { fillSetupCode } from "./setup-code";
 
 // P13.15: the screen capture harness for the persona verification tour and the G-JUDGE gate. It runs only
 // with MIA_CAPTURE=1 (`pnpm capture`), on a fresh instance of its own (scripts/e2e-server.sh, a new data
@@ -203,6 +204,7 @@ async function walkSetup(page: Page): Promise<void> {
 
   await heading(page, "Admin password");
   await shoot(page, "setup-admin-password");
+  await fillSetupCode(page);
   await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
   await page.getByLabel("Repeat the password").fill(PASSWORD);
   await page.getByRole("button", { name: "Save password" }).click();
@@ -473,6 +475,7 @@ async function walkDemo(page: Page): Promise<void> {
   await heading(page, "Welcome");
   await page.getByRole("button", { name: "Start setup" }).click();
   await heading(page, "Admin password");
+  await fillSetupCode(page);
   await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
   await page.getByLabel("Repeat the password").fill(PASSWORD);
   await page.getByRole("button", { name: "Save password" }).click();

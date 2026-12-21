@@ -22,6 +22,7 @@ from mia.connectors.revenuecat.fake import FakeRevenueCatApi
 from mia.mcp.tokens import LOCAL_URL_ENV, TokenStore
 from mia.panel_api.security import CSRF_HEADER
 from mia.state.projects import ProjectStore
+from tests._admin_setup import setup_code
 from tests.scenarios._mcp_agent import AGENT, CLIENT_HEADER, HumanBrowser, McpAgent, PageScript, Recorder
 
 LOCAL = "http://127.0.0.1:8791"
@@ -38,7 +39,11 @@ def moved(monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[str, Any]]:
     recorder = Recorder(app)
     with TestClient(recorder, base_url=LOCAL) as client:
         engine = app.state.state_engine
-        setup = client.post("/api/auth/setup", json={"password": PASSWORD}, headers={CLIENT_HEADER: "setup"})
+        setup = client.post(
+            "/api/auth/setup",
+            json={"password": PASSWORD, "code": setup_code(client)},
+            headers={CLIENT_HEADER: "setup"},
+        )
         assert setup.status_code == 201
         client.cookies.clear()
         ProjectStore(engine).create_project("Alpha", project_id="prj-a")

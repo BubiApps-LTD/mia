@@ -36,6 +36,7 @@ from mia.state.connections import (
 from mia.state.projects import ProjectStore
 from mia.vault import REDACTOR, Secret, Vault
 from mia.warehouse.publish_state import record_attempt, record_failure, record_success
+from tests._admin_setup import setup_code
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
 EXAMPLE = Path(__file__).resolve().parents[1] / "fixtures" / "connectors" / "example" / "connector.yaml"
@@ -78,7 +79,9 @@ def client(spec: ConnectorSpec) -> Iterator[TestClient]:
     app = create_app()
     app.state.connector_specs = {spec.id: spec}
     with TestClient(app) as c:
-        assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            c.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(c)}).status_code == 201
+        )
         engine = c.app.state.state_engine  # type: ignore[attr-defined]
         store = ProjectStore(engine)
         store.create_project("Snap Notes", project_id="p-snap")
@@ -114,7 +117,9 @@ def test_routes_need_a_session_and_csrf(data_dir: Path) -> None:
         assert c.put("/api/connections/conn-ex/credential", json={"values": {}}).status_code == 401
         assert c.patch("/api/connections/conn-ex/streams/s", json={}).status_code == 401
         assert c.patch("/api/connections/conn-ex", json={}).status_code == 401
-        assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            c.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(c)}).status_code == 201
+        )
         assert c.get("/api/connections").json() == []
         assert c.put("/api/connections/conn-ex/credential", json={"values": {}}).status_code == 403
         assert c.patch("/api/connections/conn-ex/streams/s", json={}).status_code == 403
@@ -681,7 +686,9 @@ def test_sync_now_refuses_an_expired_credential(client: TestClient) -> None:
 def test_sync_now_needs_a_session_and_csrf(data_dir: Path) -> None:
     with TestClient(create_app()) as c:
         assert c.post("/api/connections/conn-ex/sync").status_code == 401
-        assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            c.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(c)}).status_code == 201
+        )
         assert c.post("/api/connections/conn-ex/sync").status_code == 403
 
 
@@ -781,7 +788,9 @@ def test_a_saved_oauth_client_without_its_sign_in_needs_sign_in(data_dir: Path) 
     app = create_app()
     app.state.connector_specs = {spec.id: spec}
     with TestClient(app) as c:
-        assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            c.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(c)}).status_code == 201
+        )
         engine = c.app.state.state_engine  # type: ignore[attr-defined]
         ProjectStore(engine).add_connection(
             "conn-gads", source="google_ads", level="account", display_name="Google Ads"
@@ -828,7 +837,9 @@ def test_an_api_key_source_never_needs_sign_in(client: TestClient) -> None:
 def test_demo_connections_are_marked_and_a_saved_credential_ends_the_mark(data_dir: Path) -> None:
     """P13.27 (R-04): the demo data set's connections (no credential, never synced) say ``demo``."""
     with TestClient(create_app()) as c:
-        assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            c.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(c)}).status_code == 201
+        )
         store = ProjectStore(c.app.state.state_engine)  # type: ignore[attr-defined]
         register_projects(store, build_world())
         listed = c.get("/api/connections").json()

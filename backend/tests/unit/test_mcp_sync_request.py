@@ -65,6 +65,7 @@ from mia.state.holds import StreamHoldStore, current_basis
 from mia.state.projects import ProjectStore
 from mia.state.schema import jobs
 from mia.vault import MasterKey, Secret, Vault
+from tests._admin_setup import setup_code
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "fixtures" / "connectors" / "example" / "connector.yaml"
 PLAY_YAML = Path(__file__).resolve().parents[2] / "mia" / "connectors" / "google_play" / "connector.yaml"
@@ -310,7 +311,12 @@ def test_panel_sync_now_records_requested_by_panel(spec: ConnectorSpec) -> None:
     app = create_app()
     app.state.connector_specs = {spec.id: spec}
     with TestClient(app) as client:
-        assert client.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            client.post(
+                "/api/auth/setup", json={"password": PASSWORD, "code": setup_code(client)}
+            ).status_code
+            == 201
+        )
         engine = client.app.state.state_engine  # type: ignore[attr-defined]
         ProjectStore(engine).add_connection(CONN_A, source=spec.id, level="account", display_name="Ads")
         vault = Vault(client.app.state.master_key.key, SqliteRecordStore(engine))  # type: ignore[attr-defined]
@@ -721,7 +727,12 @@ async def test_connection_wide_sync_and_history_retry_match_the_panel(
     app = create_app(master_key_path=tmp_path / "secrets" / "mia_master_key")
     app.state.connector_specs = {spec.id: spec}
     with TestClient(app) as client:
-        assert client.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            client.post(
+                "/api/auth/setup", json={"password": PASSWORD, "code": setup_code(client)}
+            ).status_code
+            == 201
+        )
         engine: Engine = client.app.state.state_engine  # type: ignore[attr-defined]
         server = client.app.state.mcp_server  # type: ignore[attr-defined]
         store = ProjectStore(engine)

@@ -33,6 +33,7 @@ from mia.state.settings import (
     set_update_check_enabled,
     update_check_enabled,
 )
+from tests._admin_setup import setup_code
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
 ADMIN_ALL = Caller("tok-admin", ("read", "admin"), None)
@@ -45,7 +46,12 @@ BACKUPS_PAGE = "http://127.0.0.1:8790/settings/backups"
 @pytest.fixture
 def site(data_dir: Path) -> Iterator[TestClient]:
     with TestClient(create_app()) as client:
-        assert client.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            client.post(
+                "/api/auth/setup", json={"password": PASSWORD, "code": setup_code(client)}
+            ).status_code
+            == 201
+        )
         yield client
 
 

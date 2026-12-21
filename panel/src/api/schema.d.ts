@@ -305,6 +305,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin-setup/{link_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Admin Setup Form
+         * @description Whether the link still opens the page; it is checked, not used up.
+         */
+        get: operations["getAdminSetupForm"];
+        put?: never;
+        /**
+         * Admin Setup Password
+         * @description Set the admin password once and sign the browser in; the link is used up.
+         */
+        post: operations["submitAdminSetupPassword"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/auth/login": {
         parameters: {
             query?: never;
@@ -417,6 +441,9 @@ export interface paths {
         /**
          * Setup
          * @description First launch: set the admin password and log in. Refused (409) once a password exists.
+         *
+         *     Needs the one-time ``code`` (P16.15): the token ``mia setup-token`` printed, or a live admin setup link's
+         *     ID; a missing or wrong code is a 403 (rate-limited like a login).
          */
         post: operations["setupAdmin"];
         delete?: never;
@@ -2268,6 +2295,21 @@ export interface components {
             /** Proposals */
             proposals: components["schemas"]["ProposalListItem"][];
         };
+        /** AdminPassword */
+        AdminPassword: {
+            /** Password */
+            password: string;
+        };
+        /**
+         * AdminSetupForm
+         * @description What the page needs before the password exists: nothing of the link, nothing secret.
+         */
+        AdminSetupForm: {
+            /** Expires At */
+            expires_at: string;
+            /** Password Set */
+            password_set: boolean;
+        };
         /** AppCreate */
         AppCreate: {
             /** Apple Adam Id */
@@ -3852,6 +3894,8 @@ export interface components {
         };
         /** PasswordSetup */
         PasswordSetup: {
+            /** Code */
+            code?: string | null;
             /** Password */
             password: string;
         };
@@ -5063,6 +5107,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ActionOutcome"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getAdminSetupForm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                link_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminSetupForm"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    submitAdminSetupPassword: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                link_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminPassword"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthStatus"];
                 };
             };
             /** @description Validation Error */

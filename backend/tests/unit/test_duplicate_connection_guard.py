@@ -30,6 +30,7 @@ from mia.state.identity import IDENTITY_SALT_KEY
 from mia.state.migrations import _config, upgrade_engine
 from mia.state.projects import ProjectStore
 from mia.state.schema import connections, settings
+from tests._admin_setup import setup_code
 from tests.unit.test_source_cards_api import (
     PASSWORD,
     FakeCardConnector,
@@ -85,7 +86,9 @@ def client() -> Iterator[TestClient]:
         s.id: FakeCardConnector(s) for s in (ga4_spec(), project_sa_spec(), revenue_spec())
     }
     with TestClient(app) as c:
-        assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            c.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(c)}).status_code == 201
+        )
         store = ProjectStore(c.app.state.state_engine)  # type: ignore[attr-defined]
         store.create_project("Snap Notes", project_id="p-snap")
         store.create_project("Run Club", project_id="p-run")

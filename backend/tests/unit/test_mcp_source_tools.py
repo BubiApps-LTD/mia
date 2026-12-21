@@ -29,6 +29,7 @@ from mia.state import SqliteRecordStore
 from mia.state.connections import credential_record_id
 from mia.state.projects import ProjectStore
 from mia.vault import Secret, Vault
+from tests._admin_setup import setup_code
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
 FAKE_KEY = "sk_fake_catalog_key_8c1f2e"  # a fake credential value that must never be served
@@ -77,7 +78,12 @@ def _connections(data: dict[str, Any]) -> set[str]:
 @pytest.fixture
 def site(tmp_path: Path, data_dir: Path) -> Iterator[TestClient]:
     with TestClient(create_app(master_key_path=tmp_path / "secrets" / "mia_master_key")) as client:
-        assert client.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            client.post(
+                "/api/auth/setup", json={"password": PASSWORD, "code": setup_code(client)}
+            ).status_code
+            == 201
+        )
         engine: Engine = client.app.state.state_engine  # type: ignore[attr-defined]
         store = ProjectStore(engine)
         store.create_project("Alpha", project_id=PROJECT_A)

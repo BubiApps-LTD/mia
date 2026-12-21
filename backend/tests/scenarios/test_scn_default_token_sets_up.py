@@ -22,6 +22,7 @@ from mia.connectors.revenuecat.connector import RevenueCatConnector
 from mia.connectors.revenuecat.fake import FakeRevenueCatApi
 from mia.panel_api.security import CSRF_HEADER
 from mia.state.projects import ProjectStore
+from tests._admin_setup import setup_code
 from tests.scenarios._mcp_agent import AGENT, CLIENT_HEADER, HumanBrowser, McpAgent, PageScript, Recorder
 
 LOOPBACK = "http://127.0.0.1:8790"
@@ -39,7 +40,11 @@ def mia() -> Iterator[dict[str, Any]]:
     app.state.source_connectors = {"revenuecat": RevenueCatConnector(transport=FakeRevenueCatApi())}
     recorder = Recorder(app)
     with TestClient(recorder, base_url=LOOPBACK) as client:
-        setup = client.post("/api/auth/setup", json={"password": PASSWORD}, headers={CLIENT_HEADER: "setup"})
+        setup = client.post(
+            "/api/auth/setup",
+            json={"password": PASSWORD, "code": setup_code(client)},
+            headers={CLIENT_HEADER: "setup"},
+        )
         assert setup.status_code == 201
         client.cookies.clear()  # the agent's client never holds a panel session
         yield {"app": app, "client": client, "recorder": recorder}

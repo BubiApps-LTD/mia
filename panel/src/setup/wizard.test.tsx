@@ -26,6 +26,8 @@ import {
 import { expectAccessible } from "@/test/axe";
 
 const PASSWORD = "correct horse battery staple";
+/** The code `mia setup-token` printed (P16.15): step 2 sends it with the password. */
+const SETUP_CODE = "mia_setup_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 const KEY_BYTES = new Uint8Array(32).fill(7);
 
 /** An in-memory stand-in for the panel API of P2.02/P2.03, enough to drive the wizard. */
@@ -168,7 +170,7 @@ class FakePanel {
         if (this.authHold !== null) await this.authHold;
         return json(this.auth());
       case "POST /api/auth/setup":
-        expect(body).toEqual({ password: PASSWORD });
+        expect(body).toEqual({ password: PASSWORD, code: SETUP_CODE });
         this.passwordSet = true;
         this.signedIn = true;
         return json(this.auth(), 201);
@@ -556,6 +558,10 @@ describe("setup wizard", () => {
     expect(router.state.location.search).toEqual({ step: 2 });
     type("Password", "1234567");
     type("Repeat the password", "1234567");
+    click("Save password");
+    // P16.15: the step needs the code mia setup-token printed; the install is not first-come
+    expect(await screen.findByRole("alert")).toHaveTextContent("setup code");
+    type("Setup code", SETUP_CODE);
     click("Save password");
     expect(await screen.findByRole("alert")).toHaveTextContent("at least 8 characters");
     type("Password", PASSWORD);
@@ -1007,6 +1013,7 @@ describe("setup wizard", () => {
     await step("Welcome");
     click("Start setup");
     await step("Admin password");
+    type("Setup code", SETUP_CODE);
     type("Password", PASSWORD);
     type("Repeat the password", PASSWORD);
     click("Save password");
@@ -1033,6 +1040,7 @@ describe("setup wizard", () => {
     panel.authHold = new Promise<void>((resolve) => {
       release = resolve;
     });
+    type("Setup code", SETUP_CODE);
     type("Password", PASSWORD);
     type("Repeat the password", PASSWORD);
     click("Save password");
@@ -1166,6 +1174,7 @@ describe("setup wizard", () => {
     renderPanel(panel, "/setup?step=2");
     await step("Admin password");
     expect(screen.queryByRole("button", { name: "Sign out" })).toBeNull();
+    type("Setup code", SETUP_CODE);
     type("Password", PASSWORD);
     type("Repeat the password", PASSWORD);
     click("Save password");

@@ -60,7 +60,7 @@ import {
 import { SourceCatalog } from "@/sources/source-catalog";
 import { connectedOf } from "@/sources/shared";
 
-const PASSWORD_MIN = 8;
+export const PASSWORD_MIN = 8;
 const CALLS_POLL_MS = 5_000;
 
 // --- the grouped vertical stepper --------------------------------------------------------------------------
@@ -259,6 +259,7 @@ function PasswordStep({
 }) {
   const client = useApi();
   const queryClient = useQueryClient();
+  const [code, setCode] = useState("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [saved, setSaved] = useState(false);
@@ -268,6 +269,10 @@ function PasswordStep({
   async function submit(event: SyntheticEvent) {
     event.preventDefault();
     setError(null);
+    if (code.trim() === "") {
+      setError("Enter the setup code that mia setup-token printed.");
+      return;
+    }
     if (password.length < PASSWORD_MIN) {
       setError(`Use at least ${String(PASSWORD_MIN)} characters.`);
       return;
@@ -278,7 +283,7 @@ function PasswordStep({
     }
     setBusy(true);
     const { data, error: failure } = await client.POST("/api/auth/setup", {
-      body: { password },
+      body: { password, code: code.trim() },
     });
     setBusy(false);
     if (data === undefined) {
@@ -316,6 +321,24 @@ function PasswordStep({
   return (
     <form className="space-y-4" onSubmit={(event) => void submit(event)} noValidate>
       <p>This password protects the panel. MIA has a single admin.</p>
+      <Field
+        label="Setup code"
+        hint="Run mia setup-token on the MIA server (docker exec mia mia setup-token) and enter the code it prints. It proves this install is yours."
+      >
+        {(id, hintId) => (
+          <Input
+            id={id}
+            type="password"
+            autoComplete="off"
+            spellCheck={false}
+            aria-describedby={hintId}
+            value={code}
+            onChange={(event) => {
+              setCode(event.target.value);
+            }}
+          />
+        )}
+      </Field>
       <Field label="Password" hint={`At least ${String(PASSWORD_MIN)} characters.`}>
         {(id, hintId) => (
           <Input
@@ -353,7 +376,8 @@ function PasswordStep({
   );
 }
 
-function TotpOffer({ password, onNext }: { password: string; onNext: () => void }) {
+/** The two-factor offer right after the password is set; the admin setup page (P16.15) shows it too. */
+export function TotpOffer({ password, onNext }: { password: string; onNext: () => void }) {
   const client = useApi();
   const queryClient = useQueryClient();
   const [enrollment, setEnrollment] = useState<TotpEnrollmentInfo | null>(null);

@@ -131,7 +131,7 @@ def _operations(document: dict[str, Any]) -> dict[tuple[str, str], str]:
     return {
         (method.upper(), path): operation.get("operationId", "")
         for path, item in document["paths"].items()
-        if path.startswith(("/api/", "/connect/", "/confirm/"))
+        if path.startswith(("/api/", "/connect/", "/confirm/", "/admin-setup/"))
         for method, operation in item.items()
         if method in METHODS
     }
@@ -182,7 +182,8 @@ def check_operations(
     problems += [
         f"panel/openapi.json differs from the app at: {m} {p}"
         for m, p in sorted({k for k in live if k[1].startswith("/api/")} ^ set(committed))
-    ]  # the committed document is the panel router only; the /connect/ and /confirm/ page shells are not
+    ]  # the committed document is the panel router only; the /connect/, /confirm/ and /admin-setup/
+    # page shells are not
     for row in rows:
         key = (row["Method"], row["Route"].strip("`"))
         if key in live and not row["Note"].startswith(f"`{live[key]}`:"):

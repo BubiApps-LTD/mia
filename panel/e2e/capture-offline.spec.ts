@@ -3,6 +3,7 @@
 import { type BrowserContext, expect, type Locator, type Page, test } from "@playwright/test";
 
 import { type OfflineFake, expectOffline, fakeProviderApi, tripped } from "./provider-fake";
+import { fillSetupCode } from "./setup-code";
 
 // P20.01: the capture walk's RevenueCat connect step makes no real API call (U-05, C-05). It runs with
 // the capture harness (`pnpm capture`, MIA_CAPTURE=1) on a fresh instance of its own (port 4177), so the
@@ -55,6 +56,7 @@ async function toSources(page: Page): Promise<void> {
   await heading(page, "Welcome");
   await page.getByRole("button", { name: "Start setup" }).click();
   await heading(page, "Admin password");
+  await fillSetupCode(page);
   await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
   await page.getByLabel("Repeat the password").fill(PASSWORD);
   await page.getByRole("button", { name: "Save password" }).click();

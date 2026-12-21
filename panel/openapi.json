@@ -532,6 +532,41 @@
         "title": "ActionsList",
         "type": "object"
       },
+      "AdminPassword": {
+        "additionalProperties": false,
+        "properties": {
+          "password": {
+            "maxLength": 1024,
+            "title": "Password",
+            "type": "string"
+          }
+        },
+        "required": [
+          "password"
+        ],
+        "title": "AdminPassword",
+        "type": "object"
+      },
+      "AdminSetupForm": {
+        "additionalProperties": false,
+        "description": "What the page needs before the password exists: nothing of the link, nothing secret.",
+        "properties": {
+          "expires_at": {
+            "title": "Expires At",
+            "type": "string"
+          },
+          "password_set": {
+            "title": "Password Set",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "password_set",
+          "expires_at"
+        ],
+        "title": "AdminSetupForm",
+        "type": "object"
+      },
       "AppCreate": {
         "additionalProperties": false,
         "properties": {
@@ -5462,6 +5497,18 @@
       "PasswordSetup": {
         "additionalProperties": false,
         "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
           "password": {
             "maxLength": 1024,
             "title": "Password",
@@ -8660,6 +8707,108 @@
         ]
       }
     },
+    "/api/admin-setup/{link_id}": {
+      "get": {
+        "description": "Whether the link still opens the page; it is checked, not used up.",
+        "operationId": "getAdminSetupForm",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "link_id",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 16,
+              "pattern": "^[A-Za-z0-9_-]+$",
+              "title": "Link Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminSetupForm"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Admin Setup Form",
+        "tags": [
+          "panel",
+          "admin-setup"
+        ]
+      },
+      "post": {
+        "description": "Set the admin password once and sign the browser in; the link is used up.",
+        "operationId": "submitAdminSetupPassword",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "link_id",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 16,
+              "pattern": "^[A-Za-z0-9_-]+$",
+              "title": "Link Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminPassword"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Admin Setup Password",
+        "tags": [
+          "panel",
+          "admin-setup"
+        ]
+      }
+    },
     "/api/auth/login": {
       "post": {
         "description": "Password (and TOTP code when enabled) -> a new session cookie. Rate-limited per client (429).",
@@ -8828,7 +8977,7 @@
     },
     "/api/auth/setup": {
       "post": {
-        "description": "First launch: set the admin password and log in. Refused (409) once a password exists.",
+        "description": "First launch: set the admin password and log in. Refused (409) once a password exists.\n\nNeeds the one-time ``code`` (P16.15): the token ``mia setup-token`` printed, or a live admin setup link's\nID; a missing or wrong code is a 403 (rate-limited like a login).",
         "operationId": "setupAdmin",
         "requestBody": {
           "content": {

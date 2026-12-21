@@ -32,6 +32,7 @@ from mia.warehouse.catalog import catalog_dir, load_catalog
 from mia.warehouse.generations import publish_warehouse
 from mia.warehouse.graph import load_models, models_dir
 from mia.warehouse.raw import rebuild_warehouse
+from tests._admin_setup import setup_code
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
 PUZZLE = "prj-puzzle-pals"
@@ -46,7 +47,12 @@ GROUPS = ("campaigns", "store_apps", "ad_units")
 @pytest.fixture
 def site(data_dir: Path) -> Iterator[TestClient]:
     with TestClient(create_app()) as client:
-        assert client.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            client.post(
+                "/api/auth/setup", json={"password": PASSWORD, "code": setup_code(client)}
+            ).status_code
+            == 201
+        )
         yield client
 
 

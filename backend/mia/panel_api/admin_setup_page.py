@@ -1,0 +1,133 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+"""The single-use admin setup page an agent sends the human to (P16.15, ADR-0045 M33 option 2).
+
+MCP ``setup_admin_link`` (only the setup token of ``mia setup-token`` may call it) makes an
+``admin_setup`` link (60 minutes, ``mia.state.human_links``) bound to the principal ``setup`` and to the hash
+of the live setup token, and asks the human to open ``/admin-setup/<link>``. The password, the TOTP secret
+and the encryption key stay between the human's browser and MIA and never pass through the agent or the LLM
+(U-08/S-01).
+
+This is the only page authenticated by its link and a live setup-principal token instead of the panel session,
+and only until the admin password exists:
+
+- ``GET /admin-setup/{link_id}``: the page shell, public (``auth.PUBLIC_ROUTES``): the panel SPA's
+  ``index.html`` (a plain notice when the panel is not built). It carries nothing of the link.
+- ``GET /api/admin-setup/{link_id}``: public. The link's state for the page: open while the link is unused
+  and unexpired, the setup token that made it is still the live one (not expired, not replaced, setup not
+  complete) and no admin password exists. It is checked, not used up.
+- ``POST /api/admin-setup/{link_id}``: public, same-origin. Sets the admin password
+  (``PanelAuth.set_initial_password``: a refused password is a 422 that keeps the link), then uses the link up
+  by a compare-and-set and signs the browser in (the session cookie, as ``POST /api/auth/setup``).
+
+From then on the page goes on under that session with the panel's own routes: TOTP enrolment
+(``/api/auth/totp/setup`` and ``/enable``) and the encryption key download and confirm
+(``/api/setup/master-key`` and ``/confirm``), so ADR-0034 contract B holds unchanged (the first serve needs no
+re-authentication, a later one does). The link alone never opens anything after the password exists. The
+agent's retry learns only the outcome (``mia.mcp.setup_tools``): ``done`` once the password is set and the
+key backup confirmed.
+
+Every answer carries ``Cache-Control: no-store`` and ``Referrer-Policy: no-referrer``. An unknown, used,
+expired or orphaned link is one 404, so the page never says which.
+"""
+
+from typing import Annotated, Final
+
+import anyio.to_thread
+from fastapi import APIRouter, HTTPException, Request, Response, status
+from fastapi import Path as PathParam
+from pydantic import BaseModel, ConfigDict, Field
+from starlette.responses import Response as StarletteResponse
+
+from mia.panel_api.auth import (
+    AuthStatus,
+    _auth,
+    _require_same_origin,
+    _set_session_cookie,
+    _status,
+    admin_setup_link_live,
+)
+from mia.panel_api.connect_page import CONNECT_HEADERS, connect_shell
+from mia.panel_api.connections import panel_now, state_engine
+from mia.panel_api.security import PASSWORD_MAX, AuthError
+from mia.state.human_links import HumanLinkStore
+
+__all__ = ["ADMIN_SETUP_HEADERS", "router", "shell_router"]
+
+ADMIN_SETUP_HEADERS: Final = CONNECT_HEADERS
+_GONE: Final = "this link is unknown, used or expired; ask your agent for a new one"
+PURPOSE: Final = "admin_setup"
+
+LinkId = Annotated[str, PathParam(min_length=16, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")]
+
+
+class _Body(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class AdminSetupForm(_Body):
+    """What the page needs before the password exists: nothing of the link, nothing secret."""
+
+    password_set: bool
+    """Always false while the link opens (the link alone never opens anything after the password exists)."""
+    expires_at: str
+    """When the link stops working, UTC."""
+
+
+class AdminPassword(_Body):
+    password: str = Field(max_length=PASSWORD_MAX)
+
+
+shell_router = APIRouter(tags=["admin-setup"])
+
+
+@shell_router.get("/admin-setup/{link_id}", operation_id="adminSetupPageShell", response_model=None)
+async def admin_setup_shell(link_id: LinkId, request: Request) -> StarletteResponse:
+    """The page shell: the panel SPA, which asks the API whether the link still opens."""
+    return await connect_shell(link_id, request)
+
+
+router = APIRouter(prefix="/admin-setup", tags=["admin-setup"])
+
+
+def _open(request: Request, link_id: str) -> str:
+    """The link's expiry while it opens the page; a 404 otherwise."""
+    engine = state_engine(request)
+    now = panel_now(request)
+    auth = _auth(request)
+    if not auth.setup_required() or not admin_setup_link_live(engine, link_id, now):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, _GONE)
+    link = HumanLinkStore(engine).live(link_id, purpose=PURPOSE, now=now)
+    if link is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, _GONE)
+    return link.expires_at
+
+
+@router.get("/{link_id}", operation_id="getAdminSetupForm")
+async def admin_setup_form(link_id: LinkId, request: Request, response: Response) -> AdminSetupForm:
+    """Whether the link still opens the page; it is checked, not used up."""
+    response.headers.update(ADMIN_SETUP_HEADERS)
+    expires_at = await anyio.to_thread.run_sync(_open, request, link_id)
+    return AdminSetupForm(password_set=False, expires_at=expires_at)
+
+
+@router.post("/{link_id}", operation_id="submitAdminSetupPassword", status_code=status.HTTP_201_CREATED)
+async def admin_setup_password(
+    link_id: LinkId, body: AdminPassword, request: Request, response: Response
+) -> AuthStatus:
+    """Set the admin password once and sign the browser in; the link is used up."""
+    response.headers.update(ADMIN_SETUP_HEADERS)
+    _require_same_origin(request)
+    await anyio.to_thread.run_sync(_open, request, link_id)
+    auth = _auth(request)
+    try:
+        await anyio.to_thread.run_sync(auth.set_initial_password, body.password)
+    except AuthError as exc:
+        if not auth.setup_required():  # set in between, by another request: this link opens nothing now
+            raise HTTPException(status.HTTP_404_NOT_FOUND, _GONE) from None
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
+    # the password is set by this request (set_initial_password is a first-insert-wins); the link is spent
+    HumanLinkStore(state_engine(request)).consume(link_id, purpose=PURPOSE, now=panel_now(request))
+    token, _ = auth.create_session(request.headers.get("user-agent"))
+    _set_session_cookie(request, response, auth, token)
+    return _status(auth, token)

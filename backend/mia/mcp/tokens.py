@@ -431,6 +431,15 @@ class SetupTokenStore:
         store_setup_token(self._engine, hash_token(token), issued_at, expires_at)
         return IssuedSetupToken(token=token, expires_at=expires_at)
 
+    def live_hash(self) -> str | None:
+        """The SHA-256 of the live setup token, ``None`` when none is live (expired, replaced by nothing yet,
+        or setup complete). P16.15: an ``admin_setup`` link carries the hash of the token that made it, and
+        its page opens only while that token is still the live one."""
+        stored = stored_setup_token(self._engine)
+        if stored is None or self._now() >= stored.expires_at or setup_completed(self._engine):
+            return None
+        return stored.token_hash
+
     def verify(self, token: str) -> MiaAccessToken | None:
         """The bootstrap principal for the live setup token, else ``None`` (401)."""
         if not isinstance(token, str) or _SETUP_SHAPE.fullmatch(token) is None:

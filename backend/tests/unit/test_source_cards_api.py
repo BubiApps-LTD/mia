@@ -39,6 +39,7 @@ from mia.state import SqliteRecordStore
 from mia.state.connections import credential_record_id
 from mia.state.projects import ProjectStore
 from mia.vault import KeyFence, Vault, VaultError
+from tests._admin_setup import setup_code
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
 EXAMPLE = Path(__file__).resolve().parents[1] / "fixtures" / "connectors" / "example" / "connector.yaml"
@@ -140,7 +141,9 @@ def client(connectors: dict[str, FakeCardConnector]) -> Iterator[TestClient]:
     app = create_app()
     app.state.source_connectors = connectors
     with TestClient(app) as c:
-        assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            c.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(c)}).status_code == 201
+        )
         store = ProjectStore(c.app.state.state_engine)  # type: ignore[attr-defined]
         store.create_project("Snap Notes", project_id="p-snap")
         store.create_project("Run Club", project_id="p-run")
@@ -167,7 +170,9 @@ def test_routes_need_a_session_and_csrf(data_dir: Path) -> None:
         assert c.post("/api/sources/x/connections", json={}).status_code == 401
         assert c.post("/api/connections/c/test").status_code == 401
         assert c.post("/api/connections/c/discover").status_code == 401
-        assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            c.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(c)}).status_code == 201
+        )
         # the shipped card sources in wizard order: RevenueCat since P4.03, App Store Connect since P4.05,
         # Google Play since P4.07, Google Ads since P4.08, Meta Ads since P4.10, Apple Ads since P4.12,
         # GA4 since P5.01, the BigQuery bridge since P5.03, AdMob since P5.04, AppLovin MAX since P5.05,
@@ -300,7 +305,9 @@ def test_a_card_that_does_not_sync_says_so_and_saves_nothing(data_dir: Path) -> 
     app = create_app()
     app.state.source_connectors = {"example_later": later, "example_ads": ads}
     with TestClient(app) as c:
-        assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            c.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(c)}).status_code == 201
+        )
         cards = {card["source"]: card for card in c.get("/api/sources").json()}
         assert (cards["example_later"]["syncs"], cards["example_ads"]["syncs"]) == (False, True)
         body = {"display_name": "Later", "values": {"token": TOKEN}}
@@ -377,7 +384,12 @@ def test_no_first_sync_is_promised_without_a_scheduler_that_pulls(
     app = create_app(scheduler=False)
     app.state.source_connectors = connectors
     with TestClient(app) as client:
-        assert client.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            client.post(
+                "/api/auth/setup", json={"password": PASSWORD, "code": setup_code(client)}
+            ).status_code
+            == 201
+        )
         assert app.state.pulls_connectors is False
         connection_id = _connect(client)
         assert _post(client, f"/api/connections/{connection_id}/test").json()["ok"] is True

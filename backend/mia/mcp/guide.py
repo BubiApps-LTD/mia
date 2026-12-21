@@ -41,7 +41,13 @@ from mia import __version__
 from mia.actions.catalog import ACTION_TYPES, PLATFORM_CONSTRAINTS, PLATFORMS, entity_kinds
 from mia.connectors.base.spec import AuthType, ConnectorSpec
 from mia.mcp.reader import SCOPE_IMPLIED_BY, Caller, ReadError
-from mia.mcp.setup_tools import SETUP_STATUS, SETUP_STEP, SetupStatusResult, SetupToolService
+from mia.mcp.setup_tools import (
+    SETUP_ADMIN_LINK,
+    SETUP_STATUS,
+    SETUP_STEP,
+    SetupStatusResult,
+    SetupToolService,
+)
 from mia.mcp.tokens import SCOPES
 from mia.mcp.tools import TOOL_SCOPES
 from mia.mcp.untrusted import escape
@@ -91,8 +97,8 @@ STEP_TEXT: Final = {
 """What each wizard step of ``setup_status`` is (``mia.mcp.setup_tools._steps`` names the steps)."""
 
 GENERIC_STEPS: Final = (
-    ("admin_password", None, "/setup"),
-    ("encryption_key", None, "/setup"),
+    ("admin_password", SETUP_ADMIN_LINK, "/setup"),
+    ("encryption_key", SETUP_ADMIN_LINK, "/setup"),
     ("mode", SETUP_STEP, "/setup"),
     ("demo_load", SETUP_STEP, "/setup"),
     ("first_project", SETUP_STEP, "/setup"),
@@ -320,7 +326,16 @@ def source_markdown(spec: ConnectorSpec) -> str:
 # --- the setup guide --------------------------------------------------------------------------------------
 
 
+HUMAN_PAGE_TOOLS: Final = frozenset({SETUP_ADMIN_LINK})
+"""Tools that only send the human to MIA's single-use page (P16.15): the human does the step there."""
+
+
 def _who(tool: str | None, page: str | None) -> str:
+    if tool in HUMAN_PAGE_TOOLS:
+        return (
+            f"only the human, on MIA's single-use page that tool `{tool}` sends them to (setup token only), "
+            f"or on MIA's page `{page}`; never in chat"
+        )
     if tool is not None:
         return f"tool `{tool}`" + (f" (or the human on MIA's page `{page}`)" if page else "")
     return f"only the human, on MIA's page `{page}` (never in chat)"

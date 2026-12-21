@@ -31,6 +31,7 @@ from mia.oauth.store import DEFAULT_SCOPES
 from mia.oauth.store import SCOPES as OAUTH_SCOPES
 from mia.panel_api.agents import McpTokenRequest
 from mia.state.settings import set_public_url
+from tests._admin_setup import setup_code
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
 ISSUER = "https://mia.example.test"
@@ -49,7 +50,12 @@ def client() -> Iterator[TestClient]:
     with TestClient(create_app(), base_url=ISSUER) as test_client:
         app: Any = test_client.app
         app.state.oauth_clients = _clients
-        assert test_client.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            test_client.post(
+                "/api/auth/setup", json={"password": PASSWORD, "code": setup_code(test_client)}
+            ).status_code
+            == 201
+        )
         test_client.cookies.clear()
         set_public_url(app.state.state_engine, ISSUER)
         apply_public_url(app.state.mcp_server, ISSUER)

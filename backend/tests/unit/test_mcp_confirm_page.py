@@ -30,6 +30,7 @@ from mia.state.human_links import link_hash, sealed_record_id
 from mia.state.schema import human_links
 from mia.state.settings import set_public_url
 from mia.vault import Vault
+from tests._admin_setup import setup_code
 
 ORIGIN = "https://mia.example.test"
 PASSWORD = "a panel password for the confirm test"  # noqa: S105 - a test password
@@ -77,7 +78,12 @@ def test_an_irreversible_job_runs_only_after_the_page_confirm(runs: list[dict[st
 
     with TestClient(app, base_url=ORIGIN) as client:
         engine = app.state.state_engine
-        assert client.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            client.post(
+                "/api/auth/setup", json={"password": PASSWORD, "code": setup_code(client)}
+            ).status_code
+            == 201
+        )
         client.cookies.clear()  # the human's browser starts signed out
         set_public_url(engine, ORIGIN)
         apply_public_url(app.state.mcp_server, ORIGIN)

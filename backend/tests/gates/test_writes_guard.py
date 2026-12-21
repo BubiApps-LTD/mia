@@ -33,6 +33,7 @@ from mia.mcp.reader import SCOPE_IMPLIED_BY
 from mia.mcp.tokens import SCOPES as TOKEN_SCOPES
 from mia.mcp.tools import forbidden_tool_names, tool_names
 from mia.oauth.store import SCOPES as OAUTH_SCOPES
+from tests._admin_setup import setup_code
 
 BACKEND = Path(__file__).resolve().parents[2]
 WRITES_CONTRACTS = (
@@ -326,7 +327,12 @@ def test_write_key_link_stores_only_the_write_record(
     texts: list[str] = []
     with TestClient(app, base_url=origin) as client:
         engine = app.state.state_engine
-        assert client.post("/api/auth/setup", json={"password": password}).status_code == 201
+        assert (
+            client.post(
+                "/api/auth/setup", json={"password": password, "code": setup_code(client)}
+            ).status_code
+            == 201
+        )
         client.cookies.clear()
         set_public_url(engine, origin)
         apply_public_url(app.state.mcp_server, origin)

@@ -37,6 +37,7 @@ from mia.state.settings import (
 )
 from mia.vault.envelope import KeyFence
 from mia.vault.redact import REDACTOR
+from tests._admin_setup import setup_code
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
 
@@ -54,7 +55,9 @@ def _put(client: TestClient, path: str, body: Any) -> Any:
 @pytest.fixture
 def client() -> Iterator[TestClient]:
     with TestClient(create_app()) as c:
-        assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            c.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(c)}).status_code == 201
+        )
         yield c
 
 
@@ -68,7 +71,9 @@ def test_routes_need_a_session_and_csrf() -> None:
         assert c.get("/api/settings/logs").status_code == 401
         for path in ("public-url", "backups", "retention", "update-check"):
             assert c.put(f"/api/settings/{path}", json={}).status_code == 401, path
-        assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            c.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(c)}).status_code == 201
+        )
         assert c.put("/api/settings/update-check", json={"enabled": True}).status_code == 403
         assert update_check_enabled(c.app.state.state_engine) is False  # type: ignore[attr-defined]
 
@@ -275,7 +280,10 @@ def test_a_read_only_key_folder_stages_the_new_key_on_the_data_volume(
         if os.access(folder, os.W_OK):
             pytest.skip("running as a user that can write any folder")
         with TestClient(create_app(master_key_path=key)) as c:
-            assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+            assert (
+                c.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(c)}).status_code
+                == 201
+            )
             command = c.get("/api/settings").json()["security"]["master_key"]["rotate_command"]
         assert command == (
             f"docker exec mia mia rotate-key --keep-old-key --new-key-file {data_dir / 'mia_master_key.new'}"
@@ -291,7 +299,9 @@ def test_an_environment_key_cannot_be_rotated_in_place(
 
     monkeypatch.setenv("MIA_MASTER_KEY", base64.b64encode(master_key_file.read_bytes()).decode())
     with TestClient(create_app(master_key_path=tmp_path / "missing" / "key")) as c:
-        assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            c.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(c)}).status_code == 201
+        )
         key = c.get("/api/settings").json()["security"]["master_key"]
     assert key["source"] == "environment"
     assert key["rotation"] == "environment"

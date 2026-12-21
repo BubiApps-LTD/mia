@@ -43,6 +43,8 @@ export const CONFIRMATIONS: Readonly<Record<string, string | null>> = {
   "POST /api/auth/login": null,
   "POST /api/auth/logout": null,
   "POST /api/auth/setup": null,
+  // P16.15: the single-use admin setup page goes on to two-factor sign-in and the key backup
+  "POST /api/admin-setup/{link_id}": null,
   "POST /api/auth/totp/setup": null,
   "POST /api/setup/complete": null,
   "POST /api/setup/master-key": null,

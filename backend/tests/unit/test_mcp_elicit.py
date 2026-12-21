@@ -64,6 +64,7 @@ from mia.state import open_state, state_path
 from mia.state.human_links import HumanLinkStore
 from mia.state.schema import mcp_calls
 from mia.state.settings import PUBLIC_URL_KEY, set_public_url, set_setting
+from tests._admin_setup import setup_code
 
 ORIGIN = "https://mia.example.test"
 PANEL_PAGE = "/sources"
@@ -454,7 +455,10 @@ def test_confirm_link_on_a_loopback_install() -> None:
     with TestClient(app, base_url=LOOPBACK) as client:
         engine = app.state.state_engine
         assert (
-            client.post("/api/auth/setup", json={"password": "a loopback test password"}).status_code == 201
+            client.post(
+                "/api/auth/setup", json={"password": "a loopback test password", "code": setup_code(client)}
+            ).status_code
+            == 201
         )
         client.cookies.clear()
         token = TokenStore(engine).create("ops agent", scopes=["admin"]).token

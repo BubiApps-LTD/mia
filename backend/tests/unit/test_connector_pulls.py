@@ -37,6 +37,7 @@ from mia.state.projects import ProjectStore
 from mia.state.records import SqliteRecordStore
 from mia.vault import Secret, Vault, load_master_key
 from mia.warehouse.publisher import read_dirty
+from tests._admin_setup import setup_code
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
 EXAMPLE = Path(__file__).resolve().parents[1] / "fixtures" / "connectors" / "example" / "connector.yaml"
@@ -122,7 +123,9 @@ def app_client(monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
     app.state.connector_specs = {SPEC.id: SPEC}
     app.state.source_connectors = {SPEC.id: FakeConnector()}
     with TestClient(app) as c:
-        assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            c.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(c)}).status_code == 201
+        )
         ProjectStore(c.app.state.state_engine).add_connection(  # type: ignore[attr-defined]
             "conn-ex", source=SPEC.id, level="account", display_name="Example Ads", status="untested"
         )
@@ -459,7 +462,12 @@ def test_the_app_adds_the_builtin_ecb_connection_at_start_and_pulls_it(
         queue = JobQueue(engine)
         _wait(lambda: bool(queue.jobs(status=JobStatus.DONE, source_id=BUILTIN_ECB_FX)))
         # the built-in source is always on: the panel cannot disconnect it
-        assert client.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            client.post(
+                "/api/auth/setup", json={"password": PASSWORD, "code": setup_code(client)}
+            ).status_code
+            == 201
+        )
         refused = client.delete(f"/api/connections/{BUILTIN_ECB_FX}", headers=_headers(client))
         assert refused.status_code == 409
         assert ProjectStore(engine).connection_status(BUILTIN_ECB_FX) == "active"

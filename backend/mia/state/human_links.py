@@ -19,6 +19,8 @@ sign-in (``oauth``), admin setup (``admin_setup``), token reveal (``token_reveal
 - ``latest`` reads the newest link one principal made for one purpose and subject, with its outcome
   (P16.10: a client without URL elicitation has no ``requestState``, so its next call finds the printed link
   this way and reports its outcome; the clear ID is never stored, so the link itself is never repeated).
+- ``state`` reads one link by its clear ID with whether it was used (P16.15: the admin setup link is used
+  when the password is set; its step goes on in the browser the page signed in).
 - ``sweep`` deletes expired links together with any vault record sealed for them (``human_link.<hash>``,
   S-01), in one transaction. ``drop_sealed`` deletes only the sealed records of expired links. A link used
   in time counts as expired ``USED_GRACE`` later, so its step can still read its sealed record.
@@ -303,6 +305,34 @@ class HumanLinkStore:
                 )
                 .order_by(h.created_at.desc(), literal_column("rowid").desc())
                 .limit(1)
+            ).one_or_none()
+        if row is None:
+            return None
+        link = HumanLink(*row[:8])
+        used_at, outcome, reason = row[8], str(row[9]), row[10]
+        if outcome == "pending" and link.expires_at <= _iso(_now(now)):
+            outcome = "expired"
+        return LinkState(link=link, used=used_at is not None, outcome=outcome, reason=reason)
+
+    def state(self, link_id: str, *, now: datetime | None = None) -> LinkState | None:
+        """One link by its clear ID, with whether it was used and its outcome (``expired`` once its time ran
+        out before the step finished); ``None`` when unknown or swept."""
+        h = human_links.c
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                select(
+                    h.link_hash,
+                    h.purpose,
+                    h.subject,
+                    h.payload_digest,
+                    h.principal,
+                    h.project_id,
+                    h.created_at,
+                    h.expires_at,
+                    h.used_at,
+                    h.outcome,
+                    h.outcome_reason,
+                ).where(h.link_hash == link_hash(link_id))
             ).one_or_none()
         if row is None:
             return None

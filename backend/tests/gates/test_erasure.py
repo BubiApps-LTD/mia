@@ -24,6 +24,7 @@ from typing import Any, Protocol
 
 import pytest
 
+from tests._admin_setup import setup_code
 from tests.gates._real import real_impl
 
 
@@ -235,7 +236,10 @@ async def test_person_purge_over_mcp_confirms_and_never_audits_the_key(
     app = create_app()
     with TestClient(app, base_url=ORIGIN) as site:
         engine = app.state.state_engine
-        assert site.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            site.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(site)}).status_code
+            == 201
+        )
         set_public_url(engine, ORIGIN)
         apply_public_url(app.state.mcp_server, ORIGIN)
         tokens = TokenStore(engine)

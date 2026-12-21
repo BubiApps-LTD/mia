@@ -1,6 +1,6 @@
 # P16–P17 task specs: MCP and panel parity, agent-first setup
 
-> Last updated: 2026-12-21 — P16.03 (M33 option 2 recorded; P16.14, P16.15 and P17.32 sections corrected); 2026-12-21 — public-readiness plan (amendment note); 2026-12-09 — P16.00 (adversarial review r1) · Source: owner instruction 2026-12-09; parity inventory [docs/mcp/panel-parity.md](../mcp/panel-parity.md); ADR-0043…0047
+> Last updated: 2026-12-21 — P16.15 (built note); 2026-12-21 — P16.03 (M33 option 2 recorded; P16.14, P16.15 and P17.32 sections corrected); 2026-12-21 — public-readiness plan (amendment note); 2026-12-09 — P16.00 (adversarial review r1) · Source: owner instruction 2026-12-09; parity inventory [docs/mcp/panel-parity.md](../mcp/panel-parity.md); ADR-0043…0047
 > Kept here so TODO stays within its budget. Each task names one acceptance test (red before the change), the docs it updates and its paths, and fits one K1 session.
 > **Amended 2026-12-21:** the owner decided M31 (option 1), M32 (option 1) and M33 (option 2 plus the token-less header helper). Where a section below still describes another option, or builds a page link without `page_origin`, [the amendments](public-readiness-setup-tasks.md#released-amendments) win (P16.02, P16.03, P16.10, P16.14, P16.15, P17.21, P17.27, P17.32); the executor of each task corrects its own section here.
 
@@ -342,6 +342,8 @@ The plan uses these defaults; the owner may override any of them (record a chang
 ## P16.15 — The human sets the admin password, TOTP and key backup on a single-use setup page (`setup_admin_link`).
 
 **Goal:** The admin password, TOTP and the master-key backup are done by the human on one single-use MIA page that the agent opens; the first-come `POST /api/auth/setup` is closed. **Depends on:** ⛓P16.08, ⛓P16.09, ⛓P16.14. **Critical path.**
+
+**Built (2026-12-21):** the page sets the password itself (`POST /api/admin-setup/{link_id}`, public until the password exists) and signs the browser in; TOTP and the key backup then use the panel's own session routes, so contract B is unchanged. `POST /api/auth/setup` takes `code`: the `mia setup-token` token or a live link's ID. The link is bound to the live setup token's hash; helper setup tokens (P21.03) are not built yet, so only the `mia setup-token` token opens it today ([as built](../mcp/tools.md#setup_admin_link-as-built-p1615)).
 
 ### Design
 - **Tool `setup_admin_link()`**, bootstrap only: returns `need_url` for an `admin_setup` link (P16.08, 60 minutes) bound to the bootstrap principal. On retry it returns `pending`, `done` or `expired`.

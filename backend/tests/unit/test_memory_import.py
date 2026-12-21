@@ -51,6 +51,7 @@ from mia.state.projects import ProjectStore
 from mia.state.records import SqliteRecordStore, credential_record_id
 from mia.state.schema import memory_proposals, memory_revisions
 from mia.vault import REDACTOR, MasterKey, Vault
+from tests._admin_setup import setup_code
 from tests.unit.test_memory_export import NOW, OWNER, PROJECT, TODAY, _seed
 
 EMPTY = "prj-empty"
@@ -349,7 +350,12 @@ PUZZLE = "prj-puzzle-pals"
 @pytest.fixture
 def site(data_dir: Path, tmp_path: Path) -> Iterator[TestClient]:
     with TestClient(create_app(master_key_path=tmp_path / "secrets" / "mia_master_key")) as client:
-        assert client.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            client.post(
+                "/api/auth/setup", json={"password": PASSWORD, "code": setup_code(client)}
+            ).status_code
+            == 201
+        )
         write_demo(data_dir, ProjectStore(client.app.state.state_engine), end=date(2025, 10, 31), months=1)  # type: ignore[attr-defined]
         yield client
 

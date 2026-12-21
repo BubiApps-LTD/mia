@@ -78,6 +78,7 @@ from mia.oauth.server import OAuthTokenVerifier, protect_mcp
 from mia.oauth.server import router as oauth_router
 from mia.panel_api import router as panel_router
 from mia.panel_api import validation_error
+from mia.panel_api.admin_setup_page import shell_router as admin_setup_shell_router
 from mia.panel_api.confirm_page import shell_router as confirm_shell_router
 from mia.panel_api.connect_page import shell_router as connect_shell_router
 from mia.panel_api.logs import LogBuffer, configure_logging
@@ -785,6 +786,8 @@ def create_app(
     app.include_router(connect_shell_router)
     # P16.22: the single-use confirm page's public shell (the SPA's index.html, never the request)
     app.include_router(confirm_shell_router)
+    # P16.15: the single-use admin setup page's public shell (the SPA's index.html, never the link's state)
+    app.include_router(admin_setup_shell_router)
     if spa is not None:
         mount_spa(app, spa)  # last: the SPA only sees what no route above matched
     return app

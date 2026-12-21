@@ -28,6 +28,7 @@ from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
 from mia.state import DATA_DIR_ENV
 from mia.state.projects import ProjectStore
 from mia.state.setup import demo_window, set_demo_status, setup_progress
+from tests._admin_setup import setup_code
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
 CONFIGURE = Caller("tok-configure", ("read", "configure"), None)
@@ -89,7 +90,10 @@ async def test_setup_steps_over_mcp_match_the_wizard(
     fresh: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     key = fresh.app.state.master_key.key  # type: ignore[attr-defined]
-    assert fresh.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+    assert (
+        fresh.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(fresh)}).status_code
+        == 201
+    )
 
     # setup_status on a fresh install: the open steps name their tool or the human's page; no key bytes
     status = await _data(fresh, READ_ONLY, "setup_status")
@@ -164,7 +168,10 @@ async def test_setup_steps_over_mcp_match_the_wizard(
     second.mkdir()
     monkeypatch.setenv(DATA_DIR_ENV, str(second))
     with _client(tmp_path / "secrets2" / "mia_master_key") as panel:
-        assert panel.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            panel.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(panel)}).status_code
+            == 201
+        )
         panel_states = [
             _panel(panel, "/api/setup/mode", {"mode": "connect"}),
             _panel(panel, "/api/setup/project", {"name": "Puzzle Pals", "aliases": ["pp"]}),

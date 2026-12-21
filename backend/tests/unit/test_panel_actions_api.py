@@ -36,6 +36,7 @@ from mia.state.part_names import PartNameStore
 from mia.state.projects import ProjectStore
 from mia.state.schema import action_approvals, action_dispatches, part_names
 from mia.supervisor import NoGeneration, QueryResult
+from tests._admin_setup import setup_code
 from tests.unit.test_action_proposals import ALL, CONN, LINK, Clock, enable_writes
 from tests.unit.test_approval_service import (
     ALL_SPECS,
@@ -85,7 +86,12 @@ def _csrf(client: TestClient) -> dict[str, str]:
 @pytest.fixture
 def panel() -> Iterator[Panel]:
     with TestClient(create_app()) as client:
-        assert client.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            client.post(
+                "/api/auth/setup", json={"password": PASSWORD, "code": setup_code(client)}
+            ).status_code
+            == 201
+        )
         app = client.app
         engine: Engine = app.state.state_engine  # type: ignore[attr-defined]
         projects = ProjectStore(engine)
@@ -134,7 +140,9 @@ def test_routes_need_a_session_and_csrf() -> None:
         for path in ("/api/actions", "/api/actions/settings", "/api/actions/proposals/prop_x"):
             assert c.get(path).status_code == 401
         assert c.post("/api/actions/act_x/approve", json={}).status_code == 401
-        assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            c.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(c)}).status_code == 201
+        )
         assert c.post("/api/actions/act_x/approve", json={}).status_code == 403
         assert c.post("/api/actions/proposals/p/approve-all", json={}).status_code == 403
         assert c.post("/api/actions/act_x/undo").status_code == 403

@@ -54,6 +54,7 @@ from mia.vault import (
     load_master_key,
     uninstall_log_redaction,
 )
+from tests._admin_setup import setup_code
 
 REPO = Path(__file__).resolve().parents[3]
 GITLEAKS = REPO / "infra" / "scripts" / "gitleaks_scan.py"
@@ -245,7 +246,10 @@ def test_a_saved_connection_credential_is_never_shown_again(
     texts: list[str] = []
     with TestClient(app) as client:
         assert (
-            client.post("/api/auth/setup", json={"password": "a panel password for the gate"}).status_code
+            client.post(
+                "/api/auth/setup",
+                json={"password": "a panel password for the gate", "code": setup_code(client)},
+            ).status_code
             == 201
         )
         store = ProjectStore(app.state.state_engine)
@@ -307,7 +311,10 @@ def test_a_source_card_credential_never_comes_back_from_test_or_discovery(
     texts: list[str] = []
     with TestClient(app) as client:
         assert (
-            client.post("/api/auth/setup", json={"password": "a panel password for the gate"}).status_code
+            client.post(
+                "/api/auth/setup",
+                json={"password": "a panel password for the gate", "code": setup_code(client)},
+            ).status_code
             == 201
         )
         token = client.cookies.get(SESSION_COOKIE)
@@ -369,7 +376,10 @@ def test_the_duplicate_guard_never_shows_the_key_or_the_client_email(
     texts: list[str] = []
     with TestClient(app) as client:
         assert (
-            client.post("/api/auth/setup", json={"password": "a panel password for the gate"}).status_code
+            client.post(
+                "/api/auth/setup",
+                json={"password": "a panel password for the gate", "code": setup_code(client)},
+            ).status_code
             == 201
         )
         token = client.cookies.get(SESSION_COOKIE)
@@ -611,7 +621,12 @@ def test_credential_link_keeps_the_secret_out_of_mcp(
     texts: list[str] = []
     with TestClient(app, base_url=origin) as client:
         engine = app.state.state_engine
-        assert client.post("/api/auth/setup", json={"password": password}).status_code == 201
+        assert (
+            client.post(
+                "/api/auth/setup", json={"password": password, "code": setup_code(client)}
+            ).status_code
+            == 201
+        )
         client.cookies.clear()  # the human's browser starts signed out
         set_public_url(engine, origin)
         apply_public_url(app.state.mcp_server, origin)

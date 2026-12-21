@@ -22,6 +22,7 @@ from mia.app import create_app
 from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
 from mia.panel_api.setup import load_demo
 from mia.state.schema import gaps
+from tests._admin_setup import setup_code
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
 PUZZLE = "prj-puzzle-pals"
@@ -40,7 +41,9 @@ def _sql(client: TestClient, project: str, sql: str, **extra: Any) -> Any:
 @pytest.fixture
 def client() -> Iterator[TestClient]:
     with TestClient(create_app()) as c:
-        assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            c.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(c)}).status_code == 201
+        )
         yield c
 
 
@@ -60,7 +63,9 @@ def test_routes_need_a_session_and_csrf() -> None:
         ):
             assert c.get(path).status_code == 401, path
         assert c.post("/api/data/sql", json={}).status_code == 401
-        assert c.post("/api/auth/setup", json={"password": PASSWORD}).status_code == 201
+        assert (
+            c.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(c)}).status_code == 201
+        )
         body = {"project": "portfolio", "sql": "SELECT 1"}
         assert c.post("/api/data/sql", json=body).status_code == 403
 

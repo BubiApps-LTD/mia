@@ -63,6 +63,7 @@ from mia.oauth.server import AS_METADATA_PATH, AUTHORIZE_PATH, PRM_PATH, TOKEN_P
 from mia.oauth.store import ACCESS_PREFIX
 from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
 from mia.state.settings import set_public_url
+from tests._admin_setup import setup_code_at
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
 ISSUER = "https://mia.example.test"
@@ -90,6 +91,7 @@ NO_SCOPE: dict[str, str] = {
     "connection_test": "no sync scope",  # P16.04
     "connection_credential_link": "no secrets scope",  # P16.11
     "setup_step": "no configure scope",  # P16.13
+    "setup_admin_link": "no configure scope",  # P16.15
     "connection_create": "no configure scope",  # P17.04
     "connection_update": "no configure scope",  # P17.05
     "stream_set": "no configure scope",  # P17.05
@@ -159,6 +161,7 @@ WRITE_CALLS: dict[str, dict[str, Any]] = {
     "connection_test": {"project": PUZZLE, "connection": "conn-does-not-exist"},  # P16.04
     "connection_credential_link": {"project": PUZZLE, "connection": "conn-does-not-exist"},  # P16.11
     "setup_step": {"step": "complete"},  # P16.13
+    "setup_admin_link": {},  # P16.15
     "connection_create": {"project": PUZZLE, "source": "revenuecat", "display_name": "RC"},  # P17.04
     # P17.05
     "connection_update": {"project": PUZZLE, "connection": "conn-does-not-exist", "sync_every": "6h"},
@@ -488,7 +491,9 @@ async def test_remote_client_flow_and_read_only_tokens_never_reach_write_tools(
 
     async with owner.web() as web:
         # the owner sets the panel password once (consent = the panel login)
-        assert (await web.post("/api/auth/setup", json={"password": PASSWORD})).status_code == 201
+        assert (
+            await web.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code_at(data_dir)})
+        ).status_code == 201
         unauthenticated = await web.post(MCP_PATH, json={"jsonrpc": "2.0", "id": 1, "method": "ping"})
         assert unauthenticated.status_code == 401
         assert f'resource_metadata="{ISSUER}{PRM_PATH}"' in unauthenticated.headers["www-authenticate"]

@@ -116,10 +116,12 @@ LINK_HINTS = {
     "openWorldHint": False,
 }
 # P16.13: installation-wide setup tools (no project: an all-projects token, U-09); setup_step changes MIA's
-# own setup state, idempotently, and reaches no source
-SETUP_TOOLS = ("setup_status", "setup_step")
+# own setup state, idempotently, and reaches no source; setup_admin_link (P16.15) makes a new single-use link
+# per first call (LINK_HINTS)
+SETUP_TOOLS = ("setup_status", "setup_step", "setup_admin_link")
 SETUP_HINTS = {
     "setup_status": READ_HINTS,
+    "setup_admin_link": LINK_HINTS,
     "setup_step": {
         "readOnlyHint": False,
         "destructiveHint": False,
