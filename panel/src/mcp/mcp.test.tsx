@@ -647,6 +647,53 @@ describe("Agents page tokens and calls", () => {
     expect(within(helpers).getAllByRole("button", { name: /Revoke/ })).toHaveLength(1);
   });
 
+  it("lists the local agent grant with its scopes and Revoke, which asks first (P21.08)", async () => {
+    const server = new FakeMcp();
+    server.tokens.push(
+      token({
+        token_id: "grant_local",
+        name: "Local agent (agent-header)",
+        scopes: ["read", "memory", "configure"],
+        projects: ["p-snap"],
+        kind: "grant",
+      }),
+    );
+    renderPanel(server);
+    await openTab("Access tokens");
+    const own = await screen.findByRole("list", { name: "Tokens" });
+    expect(within(own).queryByText("Local agent (agent-header)")).toBeNull();
+    const grants = screen.getByRole("list", { name: "Local agent access" });
+    const [row] = within(grants).getAllByRole("listitem");
+    expect(row).toHaveTextContent("grant_local");
+    expect(row).toHaveTextContent("PermissionsRead data, Write project memory, Change setup");
+    expect(row).toHaveTextContent("ProjectsSnap Notes");
+    fireEvent.click(
+      within(grants).getByRole("button", { name: "Revoke Local agent (agent-header)" }),
+    );
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Revoke Local agent (agent-header)?",
+    });
+    expect(dialog).toHaveTextContent("agent-header stops making tokens for it");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+    });
+    expect(server.requests).toEqual([]);
+    fireEvent.click(
+      within(grants).getByRole("button", { name: "Revoke Local agent (agent-header)" }),
+    );
+    fireEvent.click(
+      within(await screen.findByRole("alertdialog")).getByRole("button", {
+        name: "Revoke access",
+      }),
+    );
+    await waitFor(() => {
+      expect(server.requests).toEqual([
+        { method: "POST", path: "/api/mcp/tokens/grant_local/revoke", body: null },
+      ]);
+    });
+  });
+
   it("creates a token for selected projects with validation", async () => {
     const server = new FakeMcp();
     renderPanel(server);

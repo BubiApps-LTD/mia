@@ -31,12 +31,14 @@ bundle: ``tokens_list``, ``token_revoke`` and ``mcp_bundle_get`` (P17.20), and i
   default token budget (U-03), with a note saying how many.
 - **tokens_list()** (scope ``admin``, read-only, all-projects token): ``mia.manage.tokens.mcp_tab``, the body
   of ``GET /api/mcp`` (``getMcpTab``): the endpoint, every token's metadata and the projects. Helper tokens
-  of ``mia agent-header`` (``kind=helper``, P21.03) come last as their own group, each with ``expires_at``.
+  of ``mia agent-header`` (``kind=helper``, P21.03) come last as their own group, each with ``expires_at``;
+  the local agent grant (``kind=grant``, P21.08) comes between the two groups.
   Never a token or its hash (U-08). Token and project names are typed by people: untrusted (S-08), served
   escaped.
 - **token_revoke(token_id)** (scope ``admin``, all-projects token): ``mia.manage.tokens.revoke_token``, the
   body of ``POST /api/mcp/tokens/{token_id}/revoke`` (``revokeMcpToken``). It only reduces access and is
-  idempotent; the token gets 401 on its next request, the caller's own token included (``own_token``).
+  idempotent; the token gets 401 on its next request, the caller's own token included (``own_token``). The
+  local agent grant's ID revokes the grant and every token minted from it (P21.08).
 - **mcp_bundle_get()** (scope ``read``): ``mia.manage.tokens.bundle_bytes``, the body of ``GET
   /api/mcp/bundle`` (``downloadMcpBundle``), as an embedded blob resource next to the JSON. It holds no token
   and no user data, so any token with ``read`` gets it.
@@ -1076,7 +1078,8 @@ def register_token_tools(server: MCPServer, service: TokenToolService) -> None:
         description=(
             "Revoke an agent token by its token_id from tokens_list, like the panel's Revoke. It cannot "
             "be undone; the token's next request gets 401, this call's own token included. Revoking again "
-            "changes nothing. Needs the admin scope and an all-projects token."
+            "changes nothing. The local agent grant (kind grant) is revoked the same way, with every token "
+            "minted from it. Needs the admin scope and an all-projects token."
         ),
         annotations=REVOKE_HINTS,
         structured_output=True,

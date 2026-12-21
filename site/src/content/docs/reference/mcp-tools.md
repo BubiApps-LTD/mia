@@ -29994,7 +29994,7 @@ None.
 
 ## token_revoke
 
-**Revoke an agent token.** Revoke an agent token by its token_id from tokens_list, like the panel's Revoke. It cannot be undone; the token's next request gets 401, this call's own token included. Revoking again changes nothing. Needs the admin scope and an all-projects token.
+**Revoke an agent token.** Revoke an agent token by its token_id from tokens_list, like the panel's Revoke. It cannot be undone; the token's next request gets 401, this call's own token included. Revoking again changes nothing. The local agent grant (kind grant) is revoked the same way, with every token minted from it. Needs the admin scope and an all-projects token.
 
 Annotations: read-only no, destructive yes, idempotent yes, open world no.
 
@@ -30120,7 +30120,8 @@ Annotations: read-only no, destructive yes, idempotent yes, open world no.
             "default": "token",
             "enum": [
               "token",
-              "helper"
+              "helper",
+              "grant"
             ],
             "title": "Kind",
             "type": "string"
@@ -30386,7 +30387,8 @@ None.
             "default": "token",
             "enum": [
               "token",
-              "helper"
+              "helper",
+              "grant"
             ],
             "title": "Kind",
             "type": "string"

@@ -43,6 +43,17 @@
   mints a token of the local agent grant (``local_agent_grant``, P21.08), or nothing. Every token may carry
   an ``expires_at``; at or after it the verifier answers ``None`` (401 with ``WWW-Authenticate``, so the
   client runs its helper again), and ``sweep_expired_tokens`` removes it ``EXPIRED_KEEP`` later.
+- Local agent grant (P21.08, ADR-0058): the human allows the local helper agent once on the admin setup page
+  (``PUT /api/mcp/agent-grant``, session only). ``grant_local_agent`` stores it as one ``mcp_tokens`` row of
+  ``kind=grant`` (scopes, projects, granted at; its ``token_hash`` is ``grant:`` + random hex, never a
+  SHA-256, so no bearer ever matches it) and the session that gave it in the ``agent.grant`` setting. Its
+  scopes are a non-empty subset of the ``setup`` preset (``GRANT_SCOPES``); ``propose`` and ``admin`` are
+  never offered. Granting again while a grant is live changes that grant in place. Once a grant is live the
+  helper mints tokens of exactly its scopes and projects (also while setup is still open), and the verifier
+  narrows every such token (``kind=helper``, not a setup principal) to the grant on each request, so a
+  narrowing applies at once. ``TokenStore.revoke`` of the grant's ID (``token_revoke``, the Agents page)
+  revokes it together with every live token minted from it; the next helper run then exits 1 once setup is
+  complete.
 - ``client_snippets`` builds the ready-to-paste configuration for Claude Code, Cursor, Codex CLI and Gemini
   CLI; it is shown together with the token, once.
 - ``first_start_banner`` (P21.02) is the banner the writer logs on each start while setup is open: the
@@ -70,13 +81,14 @@ from typing import Any, Final
 
 import anyio.to_thread
 from mcp.server.auth.provider import AccessToken
-from sqlalchemy import Engine, delete, insert, select, update
+from sqlalchemy import Connection, Engine, delete, insert, select, update
 from sqlalchemy.exc import IntegrityError
 
 from mia.mcp.sandbox.precheck import SCHEMAS
 from mia.state.db import immediate
 from mia.state.schema import mcp_token_projects, mcp_tokens
 from mia.state.schema import projects as projects_table
+from mia.state.settings import set_setting
 from mia.state.setup import setup_completed, store_setup_token, stored_setup_token
 
 TOKEN_PREFIX: Final = "mia_"  # noqa: S105 - a format prefix, not a secret
@@ -145,6 +157,12 @@ HELPER_TOKEN_NAME: Final = "agent-header"  # noqa: S105 - a token's display name
 EXPIRED_KEEP: Final = timedelta(days=7)
 """How long an expired token stays listed before the writer's sweep removes it (P21.03)."""
 TOKEN_KINDS: Final = ("token", "helper")
+GRANT_KIND: Final = "grant"
+"""The ``mcp_tokens.kind`` of the local agent grant row (P21.08); never a bearer, never made by ``create``."""
+GRANT_NAME: Final = "Local agent (agent-header)"
+GRANT_SETTING: Final = "agent.grant"
+"""Settings key: the grant ID, the panel session that gave or last changed it and when (P21.08)."""
+_GRANT_HASH_PREFIX: Final = "grant:"
 HELPER_NO_GRANT: Final = "approve this agent on MIA's page first (setup is complete and no agent is approved)"
 SCOPES: Final = ("read", "sync", "propose", "memory", "configure", "secrets", "admin")
 SCOPE_REQUIRES: Final = {"memory": ("read",)}
@@ -166,6 +184,8 @@ TOKEN_PRESETS: Final = (
 )
 DEFAULT_PRESET: Final = "setup"
 """The preset the panel's token form starts on: an owner who accepts the defaults can set MIA up (X-25)."""
+GRANT_SCOPES: Final = next(p.scopes for p in TOKEN_PRESETS if p.preset_id == "setup")
+"""The most a local agent grant may hold, the ``setup`` preset (P21.08): a scope is removed, never added."""
 
 
 def preset_scopes(preset_id: str) -> tuple[str, ...]:
@@ -437,17 +457,25 @@ class TokenStore:
         """Revoke a token; ``False`` when it was already revoked. Takes effect on the next request."""
         with immediate(self._engine).begin() as conn:  # reads, then writes (P20 review r1)
             row = conn.execute(
-                select(mcp_tokens.c.revoked_at).where(mcp_tokens.c.token_id == token_id)
+                select(mcp_tokens.c.revoked_at, mcp_tokens.c.kind).where(mcp_tokens.c.token_id == token_id)
             ).one_or_none()
             if row is None:
                 raise TokenError(f"unknown token {token_id}")
             if row.revoked_at is not None:
                 return False
-            conn.execute(
-                update(mcp_tokens)
-                .where(mcp_tokens.c.token_id == token_id)
-                .values(revoked_at=_iso(self._clock()))
-            )
+            now = _iso(self._clock())
+            conn.execute(update(mcp_tokens).where(mcp_tokens.c.token_id == token_id).values(revoked_at=now))
+            if row.kind == GRANT_KIND:
+                # P21.08: the grant goes with every live token minted from it, so a later grant revives none
+                conn.execute(
+                    update(mcp_tokens)
+                    .where(
+                        mcp_tokens.c.kind == "helper",
+                        mcp_tokens.c.setup_principal == 0,
+                        mcp_tokens.c.revoked_at.is_(None),
+                    )
+                    .values(revoked_at=now)
+                )
         return True
 
     def verify(self, token: str) -> MiaAccessToken | None:
@@ -467,7 +495,8 @@ class TokenStore:
                     mcp_tokens.c.user_level_tables,
                     mcp_tokens.c.expires_at,
                     mcp_tokens.c.setup_principal,
-                ).where(mcp_tokens.c.revoked_at.is_(None))
+                    mcp_tokens.c.kind,
+                ).where(mcp_tokens.c.revoked_at.is_(None), mcp_tokens.c.kind != GRANT_KIND)
             ).all()
             match = None
             for row in rows:  # compare with every active hash, no early exit (ADR-0027)
@@ -487,6 +516,13 @@ class TokenStore:
                         )
                     ).scalars()
                 )
+            scopes = list(json.loads(match.scopes))
+            if match.kind == "helper" and not match.setup_principal:
+                # a token minted from the local agent grant: never wider than the grant as it stands now
+                narrowed = _within_grant(_live_grant(conn), scopes, restricted)
+                if narrowed is None:
+                    return None
+                scopes, restricted = narrowed
         if match.setup_principal:
             if setup_completed(self._engine):
                 return None
@@ -503,7 +539,7 @@ class TokenStore:
             token=match.token_id,
             client_id=match.token_id,
             token_id=match.token_id,
-            scopes=list(json.loads(match.scopes)),
+            scopes=scopes,
             projects=restricted,
             tables=None if match.tables is None else list(json.loads(match.tables)),
             user_level_tables=bool(match.user_level_tables),
@@ -561,14 +597,134 @@ class AgentGrant:
 
     scopes: tuple[str, ...]
     projects: tuple[str, ...] | None  # None = all projects
+    grant_id: str = ""
+    granted_at: str = ""
+
+
+def _live_grant(conn: Connection) -> AgentGrant | None:
+    row = conn.execute(
+        select(mcp_tokens.c.token_id, mcp_tokens.c.scopes, mcp_tokens.c.all_projects, mcp_tokens.c.created_at)
+        .where(mcp_tokens.c.kind == GRANT_KIND, mcp_tokens.c.revoked_at.is_(None))
+        .order_by(mcp_tokens.c.created_at.desc(), mcp_tokens.c.token_id)
+        .limit(1)
+    ).one_or_none()
+    if row is None:
+        return None
+    projects = None
+    if not row.all_projects:
+        projects = tuple(
+            sorted(
+                conn.execute(
+                    select(mcp_token_projects.c.project_id).where(
+                        mcp_token_projects.c.token_id == row.token_id
+                    )
+                ).scalars()
+            )
+        )
+    return AgentGrant(tuple(json.loads(row.scopes)), projects, row.token_id, row.created_at)
+
+
+def _within_grant(
+    grant: AgentGrant | None, scopes: list[str], projects: list[str] | None
+) -> tuple[list[str], list[str] | None] | None:
+    """A grant token's scopes and projects cut down to the live grant; ``None`` when nothing is left."""
+    if grant is None:
+        return None
+    kept = {s for s in scopes if s in grant.scopes}
+    for scope, needs in SCOPE_REQUIRES.items():
+        if scope in kept and not all(n in kept for n in needs):
+            kept.discard(scope)
+    if not kept:
+        return None
+    if grant.projects is None:
+        within = projects
+    elif projects is None:
+        within = list(grant.projects)
+    else:
+        within = sorted(set(projects) & set(grant.projects))
+    if within is not None and not within:
+        return None
+    return [s for s in SCOPES if s in kept], within
 
 
 def local_agent_grant(engine: Engine) -> AgentGrant | None:
-    """The stored local agent grant, ``None`` while none exists; P21.08 stores it, until then always ``None``.
+    """The live local agent grant (P21.08), ``None`` while none exists or after its revoke.
 
-    The one lookup ``issue_helper_token`` uses after setup."""
-    del engine
-    return None
+    The one lookup ``issue_helper_token`` uses."""
+    with engine.connect() as conn:
+        return _live_grant(conn)
+
+
+def grant_scopes(values: Iterable[str]) -> tuple[str, ...]:
+    """The scopes of a grant request in canonical order; ``TokenError`` for one outside ``GRANT_SCOPES``."""
+    chosen = set(values)
+    extra = sorted(chosen - set(GRANT_SCOPES))
+    if extra:
+        raise TokenError(
+            f"the local agent grant holds only the setup preset's permissions ({', '.join(GRANT_SCOPES)}); "
+            f"{', '.join(extra)} is not offered"
+        )
+    return _scopes(chosen)
+
+
+def grant_local_agent(
+    engine: Engine,
+    *,
+    scopes: Iterable[str],
+    projects: Iterable[str] | None,
+    session_id: str,
+    clock: Callable[[], datetime] | None = None,
+) -> AgentGrant:
+    """Store the local agent grant the human gave on the admin setup page (P21.08), or change the live one.
+
+    ``scopes`` is a non-empty subset of ``GRANT_SCOPES`` (``TokenError`` otherwise, and nothing is stored);
+    ``projects=None`` means all projects. The grant keeps its ID; tokens already minted from it follow the
+    change on their next request (never wider than they were minted)."""
+    clean = grant_scopes(scopes)
+    restricted = None if projects is None else tuple(sorted(set(projects)))
+    if restricted is not None and not restricted:
+        raise TokenError("a project-restricted grant needs at least one project")
+    now = _iso((clock or _utcnow)())
+    with immediate(engine).begin() as conn:
+        if restricted is not None:
+            known = set(
+                conn.execute(
+                    select(projects_table.c.project_id).where(projects_table.c.project_id.in_(restricted))
+                ).scalars()
+            )
+            missing = [p for p in restricted if p not in known]
+            if missing:
+                raise TokenError(f"unknown project(s): {', '.join(missing)}")
+        live = _live_grant(conn)
+        values = {"scopes": json.dumps(list(clean)), "all_projects": 1 if restricted is None else 0}
+        if live is None:
+            grant_id = f"grant_{uuid.uuid4().hex[:16]}"
+            conn.execute(
+                insert(mcp_tokens).values(
+                    token_id=grant_id,
+                    name=GRANT_NAME,
+                    token_hash=_GRANT_HASH_PREFIX + secrets.token_hex(32),
+                    created_at=now,
+                    revoked_at=None,
+                    tables=None,
+                    user_level_tables=1,
+                    expires_at=None,
+                    kind=GRANT_KIND,
+                    setup_principal=0,
+                    **values,
+                )
+            )
+            granted_at = now
+        else:
+            grant_id, granted_at = live.grant_id, live.granted_at
+            conn.execute(update(mcp_tokens).where(mcp_tokens.c.token_id == grant_id).values(**values))
+            conn.execute(delete(mcp_token_projects).where(mcp_token_projects.c.token_id == grant_id))
+        if restricted is not None:
+            conn.execute(
+                insert(mcp_token_projects), [{"token_id": grant_id, "project_id": p} for p in restricted]
+            )
+    set_setting(engine, GRANT_SETTING, {"grant_id": grant_id, "session_id": session_id, "changed_at": now})
+    return AgentGrant(clean, restricted, grant_id, granted_at)
 
 
 class HelperRefusedError(TokenError):
@@ -578,10 +734,12 @@ class HelperRefusedError(TokenError):
 def issue_helper_token(engine: Engine, *, clock: Callable[[], datetime] | None = None) -> IssuedToken:
     """A new token for the client's header helper (P21.03, ADR-0058); ``HelperRefusedError`` if none may be.
 
-    Setup open: a setup-principal token. Setup complete: a token of exactly the local agent grant. Either way
+    A live local agent grant (P21.08): a token of exactly that grant, whether setup is open or not. No grant
+    and setup open: a setup-principal token. No grant and setup complete: ``HelperRefusedError``. Either way
     it lives ``HELPER_TOKEN_TTL`` and is ``kind=helper``; it never revokes another token."""
     store = TokenStore(engine, clock=clock)
-    if not setup_completed(engine):
+    grant = local_agent_grant(engine)
+    if grant is None and not setup_completed(engine):
         return store.create(
             HELPER_TOKEN_NAME,
             scopes=SETUP_TOKEN_SCOPES,
@@ -589,7 +747,6 @@ def issue_helper_token(engine: Engine, *, clock: Callable[[], datetime] | None =
             kind="helper",
             setup_principal=True,
         )
-    grant = local_agent_grant(engine)
     if grant is None:
         raise HelperRefusedError(HELPER_NO_GRANT)
     return store.create(

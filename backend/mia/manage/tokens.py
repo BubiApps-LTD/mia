@@ -8,6 +8,10 @@
 - ``mcp_tab`` also carries the token presets (``presets``, ``default_preset``; P20.04): the one list in
   ``mia.mcp.tokens.TOKEN_PRESETS`` that the panel form, ``tokens_list`` and ``mia mcp-token create --preset``
   share.
+- ``set_agent_grant`` is the body of ``PUT /api/mcp/agent-grant`` (``setAgentGrant``, P21.08): the human's
+  local agent grant from the admin setup page, at most the ``setup`` preset. It has no MCP tool (an agent
+  never grants itself access); its revoke is ``revoke_token`` with the grant's ID, which ``token_revoke``
+  runs.
 - ``revoke_token`` is the body of ``POST /api/mcp/tokens/{token_id}/revoke`` (``revokeMcpToken``) and of
   ``token_revoke``: idempotent, it takes effect on the token's next MCP request (401).
 - ``bundle_bytes`` is the body of ``GET /api/mcp/bundle`` (``downloadMcpBundle``) and of ``mcp_bundle_get``:
@@ -36,7 +40,14 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy import Engine
 
 from mia.mcp.mcpb import build_mcpb
-from mia.mcp.tokens import DEFAULT_PRESET, TOKEN_PRESETS, TokenInfo, TokenStore, endpoint_url
+from mia.mcp.tokens import (
+    DEFAULT_PRESET,
+    TOKEN_PRESETS,
+    TokenInfo,
+    TokenStore,
+    endpoint_url,
+    grant_local_agent,
+)
 from mia.state.human_links import sealed_record_id
 from mia.state.projects import ProjectStore
 from mia.state.settings import public_url
@@ -57,12 +68,14 @@ __all__ = [
     "open_token_request",
     "revoke_token",
     "seal_token_request",
+    "set_agent_grant",
     "token_info",
     "token_presets",
 ]
 
 BUNDLE_FILE_NAME: Final = "mia.mcpb"
 BUNDLE_MEDIA_TYPE: Final = "application/zip"
+_GROUP: Final = {"token": 0, "grant": 1, "helper": 2}
 
 Scope = Literal["read", "sync", "propose", "memory", "configure", "secrets", "admin"]
 
@@ -107,9 +120,11 @@ class McpTokenInfo(_Body):
     revoked_at: str | None
     active: bool
     """Not revoked and not expired."""
-    kind: Literal["token", "helper"] = "token"
+    kind: Literal["token", "helper", "grant"] = "token"
     """``helper``: minted by ``mia agent-header`` for a client's header helper (P21.03); listed in its own
-    group with its expiry."""
+    group with its expiry. ``grant``: the local agent grant the human gave on the admin setup page (P21.08);
+    not a bearer, but the scopes and projects the helper mints; revoking it stops the helper and every token
+    minted from it."""
     expires_at: str | None = None
     """ISO 8601 UTC; ``None`` = never. An expired token stays listed seven days, then the sweep removes it."""
 
@@ -137,7 +152,7 @@ def token_info(token: TokenInfo) -> McpTokenInfo:
         created_at=token.created_at,
         revoked_at=token.revoked_at,
         active=token.active,
-        kind="helper" if token.kind == "helper" else "token",
+        kind=token.kind if token.kind in ("helper", "grant") else "token",  # type: ignore[arg-type]
         expires_at=token.expires_at,
     )
 
@@ -148,8 +163,11 @@ def mcp_tab(engine: Engine) -> McpTab:
     return McpTab(
         endpoint=endpoint_url(configured),
         public_url=configured,
-        # helper tokens (P21.03) form their own group after the tokens a person made, each oldest first
-        tokens=[token_info(t) for t in sorted(TokenStore(engine).list(), key=lambda t: t.kind == "helper")],
+        # the tokens a person made, then the local agent grant (P21.08), then the helper tokens (P21.03), each
+        # group oldest first
+        tokens=[
+            token_info(t) for t in sorted(TokenStore(engine).list(), key=lambda t: _GROUP.get(t.kind, 0))
+        ],
         projects=[
             McpProjectChoice(project_id=p.project_id, name=p.name)
             for p in ProjectStore(engine).snapshot().projects
@@ -157,6 +175,14 @@ def mcp_tab(engine: Engine) -> McpTab:
         presets=token_presets(),
         default_preset=DEFAULT_PRESET,
     )
+
+
+def set_agent_grant(
+    engine: Engine, scopes: Sequence[str], projects: Sequence[str] | None, *, session_id: str
+) -> McpTab:
+    """Store or change the local agent grant; ``TokenError`` for a scope outside the setup preset."""
+    grant_local_agent(engine, scopes=scopes, projects=projects, session_id=session_id)
+    return mcp_tab(engine)
 
 
 def revoke_token(engine: Engine, token_id: str) -> bool:

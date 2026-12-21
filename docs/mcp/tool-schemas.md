@@ -27311,7 +27311,8 @@ Each tool's `inputSchema` and `outputSchema` as the MIA MCP server lists them. T
             "default": "token",
             "enum": [
               "token",
-              "helper"
+              "helper",
+              "grant"
             ],
             "title": "Kind",
             "type": "string"
@@ -27553,7 +27554,8 @@ Each tool's `inputSchema` and `outputSchema` as the MIA MCP server lists them. T
             "default": "token",
             "enum": [
               "token",
-              "helper"
+              "helper",
+              "grant"
             ],
             "title": "Kind",
             "type": "string"

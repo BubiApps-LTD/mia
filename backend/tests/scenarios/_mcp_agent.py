@@ -24,10 +24,11 @@ then retries with the returned ``requestState``.
 - ``page`` reads a page's form as it stands and ``submit`` posts a body and returns the reply unchecked
   (P17.27: a review page refuses an approval without re-authentication, a used link and a changed action).
 - Two pages have their own forms (P17.32): the admin setup page (``/admin-setup/<link>``, P16.15) sets the
-  browser's ``password``, which signs it in, then downloads and confirms the master key backup when the
-  wizard offers it; the reveal page (``/reveal/<link>``, P17.21) confirms the scopes and projects it shows
-  and keeps the token it reveals in ``revealed``, which the test hands to a second agent's configuration,
-  as a person pastes it into the client, never into chat.
+  browser's ``password``, which signs it in, then downloads and confirms the master key backup when the wizard
+  offers it, and, when the script has ``agent_grant``, allows the local agent with those values
+  (``PUT /api/mcp/agent-grant``, P21.08); the reveal page (``/reveal/<link>``, P17.21) confirms the scopes and
+  projects it shows and keeps the token it reveals in ``revealed``, which the test hands to a second agent's
+  configuration, as a person pastes it into the client, never into chat.
 - ``McpAgent.read_resource`` reads a resource (``resources/read``) such as ``mia://guide/setup``.
 """
 
@@ -151,6 +152,11 @@ class HumanBrowser:
             confirmed = self._http.post("/api/setup/master-key/confirm", headers=csrf)
             self.submitted.append(("/api/setup/master-key/confirm", confirmed.status_code))
             assert confirmed.status_code == 200, confirmed.text
+        grant = self.script.get("agent_grant")
+        if grant is not None:  # P21.08: "Allow this agent", the page's last section
+            allowed = self._http.put("/api/mcp/agent-grant", json=dict(grant.values), headers=csrf)
+            self.submitted.append(("/api/mcp/agent-grant", allowed.status_code))
+            assert allowed.status_code == 200, allowed.text
 
     def _reveal(self, url: str) -> None:
         """The reveal page: confirm the scopes and projects it shows; keep the token it shows once."""
