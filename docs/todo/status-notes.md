@@ -58,7 +58,7 @@ P16 — MCP parity infrastructure and agent-first setup, IN_PROGRESS on 2026-12-
 
 ## P17
 
-P17 — MCP tools for every panel screen, IN_PROGRESS on 2026-12-21: — (r3 known issues done; P17.34–P17.43 done); P17.32 and P17.33 open (P17.01–P17.31 done, P17.21 reveal page and P17.27 review page included; review r0–r5 recorded; phase recorded)
+P17 — MCP tools for every panel screen, IN_PROGRESS on 2026-12-21: — (r3 known issues done; P17.34–P17.43 done); P17.32 and P17.33 done (P17.33: `mcp:parity` strict, no `planned` row; P17.01–P17.31 done, P17.21 reveal page and P17.27 review page included; review r0–r5 recorded; phase recorded)
 
 ## P18
 

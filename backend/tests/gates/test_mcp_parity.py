@@ -15,7 +15,10 @@ its MCP tool, a planned task or a documented exception. This suite fails when:
 4. a live tool has no row in the ``docs/mcp/tools.md`` tool table or is missing from ``mia://guide/tools``;
 5. ``mia.mcp.tools.TOOLS`` differs from the live ``tools/list`` names (``writes:guard`` reads ``TOOLS``);
 6. ``docs/mcp/tool-schemas.md`` differs by one byte from ``mia.mcp.docgen.render`` of the live tools
-   (P16.19; refresh with ``uv run mia dev mcp-docs --write``).
+   (P16.19; refresh with ``uv run mia dev mcp-docs --write``);
+7. strict since P17.33: any row of either table still says ``planned`` (new panel work lands with its tool
+   or an exception row in the same change), or a live tool is missing from the generated
+   ``mia/mcp/instructions.md`` snapshot.
 """
 
 import argparse
@@ -44,6 +47,7 @@ TOOLS_DOC = ROOT / "docs" / "mcp" / "tools.md"
 PANEL_DOC = ROOT / "docs" / "panel" / "panel.md"
 TODO = ROOT / "TODO.md"
 COMMITTED_OPENAPI = ROOT / "panel" / "openapi.json"
+INSTRUCTIONS = ROOT / "backend" / "mia" / "mcp" / "instructions.md"
 
 STATUSES = frozenset({"covered", "planned", "exception"})
 REASONS = ("approval", "session", "secret-entry page", "static asset", "host authority", "developer tool")
@@ -72,6 +76,7 @@ class Tree:
     panel_doc: str
     todo: str
     tool_schemas: str
+    instructions: str
 
 
 def _split(line: str) -> list[str]:
@@ -291,6 +296,23 @@ def check_tool_schemas(live: list[Tool], committed: str) -> list[str]:
     ]
 
 
+def check_strict(first: list[Row], second: list[Row]) -> list[str]:
+    """P17.33: no ``planned`` row is left in either table; a new route or command needs its tool now."""
+    return [
+        f"line {row.line}: planned row (strict since P17.33): land the tool or an exception row"
+        for row in [*first, *second]
+        if row["Status"] == "planned"
+    ]
+
+
+def check_instructions(live: list[Tool], instructions: str) -> list[str]:
+    return [
+        f"tool missing from the generated instructions (mia/mcp/instructions.md): {t.name}"
+        for t in live
+        if f"`{t.name}`" not in instructions
+    ]
+
+
 def parity_problems(
     tree: Tree,
     tools: list[Tool],
@@ -308,6 +330,8 @@ def parity_problems(
         *check_tool_docs(tools, tree.tools_doc),
         *check_registry(tools),
         *check_tool_schemas(tools, tree.tool_schemas),
+        *check_strict(first, second),
+        *check_instructions(tools, tree.instructions),
     ]
 
 
@@ -330,6 +354,7 @@ def facts(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
                 if docgen.TOOL_SCHEMAS_DOC.is_file()
                 else ""
             ),
+            instructions=INSTRUCTIONS.read_text(encoding="utf-8"),
         ),
     }
 
@@ -414,3 +439,29 @@ def test_a_new_input_field_makes_the_schema_docs_stale(facts: dict[str, Any]) ->
     assert len(problems) == 1, problems
     assert "docs/mcp/tool-schemas.md differs" in problems[0]
     assert check_tool_schemas(drifted, docgen.render(drifted)) == []
+
+
+def test_no_planned_rows_remain(facts: dict[str, Any]) -> None:
+    first, second = tables(facts["tree"].parity)
+    planned = [row.line for row in [*first, *second] if row["Status"] == "planned"]
+    assert planned == [], f"planned rows at lines {planned}"
+    assert check_instructions(facts["tools"], facts["tree"].instructions) == []
+
+
+def test_a_planned_row_with_an_open_task_fails_strict(facts: dict[str, Any]) -> None:
+    # P17.33 deliberate red: a new route row on `planned` whose task is still open passed before strict mode
+    tree: Tree = facts["tree"]
+    covered = "| `mia mcp-token create` | CLI command | `mcp_token_create` | admin | covered |"
+    assert covered in tree.parity
+    parity = tree.parity.replace(covered, covered.replace("| covered |", "| planned |"), 1)
+    todo = re.sub(r"^- \[x\] (.*?\*\*P17\.21 —)", r"- [ ] \1", tree.todo, count=1, flags=re.MULTILINE)
+    assert re.search(r"^- \[ \] .*?\*\*P17\.21 —", todo, flags=re.MULTILINE)
+    problems = _problems(facts, replace(tree, parity=parity, todo=todo))
+    assert any("planned row (strict since P17.33)" in p for p in problems), problems
+    assert not any("stale planned row" in p for p in problems), problems
+
+
+def test_a_tool_missing_from_the_instructions_fails(facts: dict[str, Any]) -> None:
+    instructions = facts["tree"].instructions.replace("`sync_status`", "`sync_state`")
+    problems = check_instructions(facts["tools"], instructions)
+    assert problems == ["tool missing from the generated instructions (mia/mcp/instructions.md): sync_status"]
