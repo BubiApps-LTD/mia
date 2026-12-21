@@ -88,7 +88,7 @@ describe("single-use token reveal page (P17.21)", () => {
     render(<App router={router} client={panel(true, posted)} />);
 
     expect(
-      await screen.findByRole("heading", { level: 1, name: "Create an agent token" }),
+      await screen.findByRole("heading", { level: 1, name: "Create agent token" }),
     ).toBeInTheDocument();
     expect(screen.getByText(FORM.name)).toBeInTheDocument();
     expect(screen.queryByText(/Administer/)).not.toBeInTheDocument(); // only what was asked

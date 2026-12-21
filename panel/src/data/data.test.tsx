@@ -61,6 +61,7 @@ interface FakeConnection {
   source: string;
   display_name: string;
   credential_set: boolean;
+  demo?: boolean;
   owner_project_id: string | null;
   projects: { project_id: string; name: string; parts: number }[];
   sync: { activity: "idle" | "queued" | "running" };
@@ -315,6 +316,51 @@ describe("data page: the demo window (P20.06)", () => {
     renderPanel(new FakeData());
     await screen.findByRole("region", { name: "Tables" });
     expect(screen.queryByText(/^Demo data:/)).toBeNull();
+  });
+  // Regression (P20.11): after demo data plus a real project, the real project's scope still showed the
+  // demo's dates in the header. The range belongs to the demo's projects and to All projects only.
+  it("shows the range under All projects and a demo project, not under a real project", async () => {
+    const server = new FakeData();
+    server.demo = { status: "done", window_start: "2025-12-21", window_end: "2026-12-20" };
+    server.projects = [
+      { project_id: "p-habit", name: "Habit Harbor" },
+      { project_id: "p-meta", name: "Snap Notes" },
+      { project_id: "p-real", name: "My Real App" },
+    ];
+    server.connections = [
+      {
+        ...connection("conn-revenuecat", "revenuecat", "RevenueCat"),
+        credential_set: false,
+        demo: true,
+        projects: [{ project_id: "p-habit", name: "Habit Harbor", parts: 1 }],
+      },
+      {
+        ...connection("conn-meta-snap", "meta_ads", "Meta Ads · Snap Notes", "p-meta"),
+        credential_set: false,
+        demo: true,
+      },
+      connection("conn-real", "revenuecat", "RevenueCat · My Real App", "p-real"),
+    ];
+    const label = "Demo data: 21 Dec 2025 – 20 Dec 2026 (UTC)";
+
+    // a demo project's scope: the range shows (the setup state and the connections have both answered)
+    renderPanel(server, "/data?project=p-habit");
+    expect(await screen.findByText(label)).toBeInTheDocument();
+
+    // the real project's scope: the range goes
+    fireEvent.change(screen.getByLabelText("Project"), { target: { value: "p-real" } });
+    await waitFor(() => {
+      expect(screen.queryByText(label)).toBeNull();
+    });
+    expect(screen.getByLabelText("Project")).toHaveValue("p-real");
+
+    // the project-level demo connection's project and All projects show it again
+    fireEvent.change(screen.getByLabelText("Project"), { target: { value: "portfolio" } });
+    expect(await screen.findByText(label)).toBeInTheDocument();
+    cleanup();
+
+    renderPanel(server, "/data?project=p-meta");
+    expect(await screen.findByText(label)).toBeInTheDocument();
   });
 });
 

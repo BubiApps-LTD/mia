@@ -104,6 +104,23 @@ function ScopeChip({ label }: { label: string }) {
   );
 }
 
+/**
+ * Whether the demo's dates belong in the header under this scope (P20.11): under All projects, and under a
+ * project a demo connection serves (its owner or a project bound to one of its parts). A real project's
+ * scope never shows them, nor any project before the connections have answered.
+ */
+function showsDemoWindow(
+  connections: readonly ConnectionSummary[] | undefined,
+  project: string,
+): boolean {
+  if (project === PORTFOLIO) return true;
+  return (connections ?? []).some(
+    (c) =>
+      c.demo &&
+      (c.owner_project_id === project || c.projects.some((p) => p.project_id === project)),
+  );
+}
+
 function scopeLabel(projects: DataCatalog["projects"], project: string): string {
   if (project === PORTFOLIO) return "All projects";
   return projects.find((p) => p.project_id === project)?.name ?? project;
@@ -900,10 +917,12 @@ export function DataPage({ search: given = {} }: { search?: DataSearch } = {}) {
   const catalog = useDataCatalog();
   const connections = useConnections();
   // P20.06: the dates the demo covers, once a demo load fixed them
-  const demoWindow = demoWindowLabel(useSetupState(true).data?.demo);
+  const demoDates = demoWindowLabel(useSetupState(true).data?.demo);
   const navigate = useNavigate();
   const data = catalog.data;
   const project = search.project ?? PORTFOLIO;
+  // P20.11: only under All projects or a demo project's scope, never a real project's
+  const demoWindow = showsDemoWindow(connections.data, project) ? demoDates : null;
   const tab: DataTab = search.tab ?? (search.sql === undefined ? "tables" : "sql");
   const scope = scopeLabel(data?.projects ?? [], project);
   const connected = new Set(

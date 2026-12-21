@@ -144,7 +144,7 @@ function RevealChoice({
       aria-labelledby="reveal-heading"
     >
       <h1 id="reveal-heading" className="text-xl font-semibold">
-        Create an agent token
+        Create agent token
       </h1>
       <p>
         Your agent asked for a token. You may remove permissions or projects; you cannot add any.
