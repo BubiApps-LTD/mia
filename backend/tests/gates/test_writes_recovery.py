@@ -239,7 +239,7 @@ async def test_a_lost_response_on_the_demo_sandbox_is_reconciled_with_one_write(
     from mia.actions.proposals import ActionInput, ProposalService, Proposer
     from mia.connectors.base.live import LiveEntity
     from mia.connectors.tiktok_ads.connector import TikTokAdsConnector
-    from mia.demo.identity import ADS_PROJECT_ID, build_identity
+    from mia.demo.identity import ADS_PROJECT_ID, PROJECT_NAMES, build_identity
     from mia.demo.sandbox import DemoSandbox
     from mia.state import open_state, state_path
     from mia.state.demo import mark_demo_connections
@@ -251,13 +251,13 @@ async def test_a_lost_response_on_the_demo_sandbox_is_reconciled_with_one_write(
     [campaign] = [
         c.campaign_id
         for c in build_identity().campaigns
-        if c.source == "tiktok_ads" and c.name == "Mossy Riddle android sea"
+        if c.source == "tiktok_ads" and c.name == f"{PROJECT_NAMES[0]} android sea"
     ]
     entity = f"campaign/{campaign}"
     engine = open_state(state_path(tmp_path))
     try:
         store = ProjectStore(engine)
-        store.create_project("Mossy Riddle", project_id=ADS_PROJECT_ID)
+        store.create_project(PROJECT_NAMES[0], project_id=ADS_PROJECT_ID)
         store.add_connection(conn, source="tiktok_ads", level="account", display_name="Demo TikTok")
         store.bind(ADS_PROJECT_ID, conn, "campaign", campaign)
         mark_demo_connections(engine, [conn])

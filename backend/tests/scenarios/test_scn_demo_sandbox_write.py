@@ -36,7 +36,7 @@ from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
 from sqlalchemy import Engine
 
 from mia.app import create_app
-from mia.demo.identity import ADS_PROJECT_ID, REFUND_PROJECT_ID, build_identity
+from mia.demo.identity import ADS_PROJECT_ID, PROJECT_NAMES, REFUND_PROJECT_ID, build_identity
 from mia.demo.sandbox import DemoSandbox
 from mia.mcp.tokens import SetupTokenStore, StateTokenVerifier, TokenStore
 from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
@@ -62,9 +62,10 @@ def _campaign(name: str) -> str:
     return found
 
 
-PUZZLE_SEA = _campaign("Mossy Riddle android sea")
-PUZZLE_SEA_IOS = _campaign("Mossy Riddle ios sea")
-OTHER_PROJECT_SEA = _campaign("Cedar Ritual android sea")  # bound to the habit tracker, not the puzzle game
+PUZZLE_SEA = _campaign(f"{PROJECT_NAMES[0]} android sea")
+PUZZLE_SEA_IOS = _campaign(f"{PROJECT_NAMES[0]} ios sea")
+# bound to the habit tracker, not the puzzle game
+OTHER_PROJECT_SEA = _campaign(f"{PROJECT_NAMES[1]} android sea")
 
 
 @dataclass
@@ -211,7 +212,7 @@ def run_journey(tmp_path: Path) -> dict[str, Any]:
         other = _propose(agent, _pause(OTHER_PROJECT_SEA))
         assert other.get("isError"), other
         assert REFUND_PROJECT_ID not in _error_text(other)
-        assert "Cedar Ritual" not in _error_text(other)
+        assert PROJECT_NAMES[1] not in _error_text(other)
         assert len(api.updates) == 1
 
         # a credential for a demo connection is refused, panel and MCP alike
