@@ -33,6 +33,7 @@ from typing import Final
 from sqlalchemy import Connection, Engine, select
 from sqlalchemy.dialects.sqlite import insert
 
+from mia.state.db import immediate
 from mia.state.schema import connections, settings
 
 DEMO_CONNECTIONS_KEY: Final = "demo.connections"
@@ -84,7 +85,9 @@ def _add(engine: Engine, key: str, values: Iterable[str]) -> None:
     new = set(values)
     if not new:
         return
-    with engine.begin() as conn:
+    # reads, then writes: an immediate transaction waits for another writer (the demo load runs beside the
+    # service) instead of failing on a stale WAL snapshot (P21 review r1)
+    with immediate(engine).begin() as conn:
         merged = sorted(_ids(conn, key) | new)
         stmt = insert(settings).values(key=key, value=json.dumps(merged), updated_at=_now())
         conn.execute(
