@@ -62,6 +62,10 @@ function proposal(id: string, extra: Partial<MemoryProposalView> = {}): MemoryPr
     reverted_from: null,
     current_revision: 2,
     conflict: false,
+    as_of: null,
+    supersedes: null,
+    current_as_of: null,
+    current_supersedes: null,
     diff: "--- r2\n+++ held write\n@@ -3 +3 @@\n-- Apple Ads for search on iOS.\n+- Apple Ads for search on iOS and iPadOS.",
     author_kind: "agent",
     actor: "tok-notes",
@@ -483,6 +487,37 @@ describe("Memory review queue", () => {
         body: {},
       });
     });
+  });
+
+  it("shows a held change of only the fact date or the supersedes link (P19.20)", async () => {
+    const fake = new FakeReview();
+    fake.proposals = [
+      proposal("mem-5", {
+        as_of: "2026-12-05",
+        current_as_of: "2026-12-01",
+        supersedes: null,
+        current_supersedes: "campaign-naming",
+        diff: "--- r2\n+++ held write\n@@ -4,2 +4,2 @@\n-as_of: 2026-12-01\n-supersedes: campaign-naming\n+as_of: 2026-12-05\n+supersedes: none",
+      }),
+      proposal("mem-6", {
+        title: "Same",
+        as_of: "2026-12-01",
+        current_as_of: "2026-12-01",
+        diff: "",
+      }),
+    ];
+    renderAt(fake, "/projects/p-1/memory?review=true");
+    const held = await card(/Change to Ads/);
+    const facts = within(held).getByRole("list", { name: "Fact changes" });
+    expect(facts).toHaveTextContent("Fact date: 2026-12-01 → 2026-12-05");
+    expect(facts).toHaveTextContent("Supersedes: campaign-naming → none");
+    expect(within(held).getByLabelText("Changes against the note now")).toHaveTextContent(
+      "+as_of: 2026-12-05",
+    );
+    const same = await card(/Change to Same/);
+    expect(within(same).queryByRole("list", { name: "Fact changes" })).not.toBeInTheDocument();
+    expect(same).toHaveTextContent("No changes.");
+    await expectAccessible(document.body);
   });
 
   it("confirms an unconfirmed note from the reader", async () => {

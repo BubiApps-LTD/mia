@@ -3797,6 +3797,8 @@ export interface components {
             action: "create" | "update" | "archive" | "restore" | "revert" | "delete";
             /** Actor */
             actor: string | null;
+            /** As Of */
+            as_of: string | null;
             /** Author Kind */
             author_kind: string;
             /** Base Revision */
@@ -3809,8 +3811,12 @@ export interface components {
             conflict: boolean;
             /** Created At */
             created_at: string;
+            /** Current As Of */
+            current_as_of: string | null;
             /** Current Revision */
             current_revision: number | null;
+            /** Current Supersedes */
+            current_supersedes: string | null;
             /** Decided At */
             decided_at: string | null;
             /** Decision Note */
@@ -3841,6 +3847,8 @@ export interface components {
             status: "active" | "archived";
             /** Summary */
             summary: string;
+            /** Supersedes */
+            supersedes: string | null;
             /** Title */
             title: string;
         };

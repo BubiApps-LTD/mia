@@ -128,7 +128,7 @@ function Card({ title, children }: { title: string; children: ReactNode }) {
 
 /** A unified diff, one line each, added and removed lines marked by colour and their +/- sign. */
 function Diff({ diff, label }: { diff: string; label: string }) {
-  if (diff === "") return <p className="text-sm text-muted-foreground">No text changes.</p>;
+  if (diff === "") return <p className="text-sm text-muted-foreground">No changes.</p>;
   return (
     <pre
       aria-label={label}
@@ -149,6 +149,26 @@ function Diff({ diff, label }: { diff: string; label: string }) {
         </span>
       ))}
     </pre>
+  );
+}
+
+/** The fact fields a held write changes on an existing note, old and new value each (P19.20). */
+function FactChanges({ proposal }: { proposal: MemoryProposalView }) {
+  if (proposal.current_revision === null || proposal.action === "delete") return null;
+  const rows = [
+    { label: "Fact date", before: proposal.current_as_of, after: proposal.as_of },
+    { label: "Supersedes", before: proposal.current_supersedes, after: proposal.supersedes },
+  ].filter((row) => row.before !== row.after);
+  if (rows.length === 0) return null;
+  return (
+    <ul aria-label="Fact changes" className="space-y-1 text-sm">
+      {rows.map((row) => (
+        <li key={row.label}>
+          <span className="font-medium">{row.label}: </span>
+          {`${row.before ?? "none"} → ${row.after ?? "none"}`}
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -214,6 +234,7 @@ function HeldWrite({ projectId, proposal }: { projectId: string; proposal: Memor
             : `The note changed since this was written (now r${String(proposal.current_revision)}). Approving it will be refused; reject it or edit the note itself.`}
         </p>
       ) : null}
+      <FactChanges proposal={proposal} />
       <Diff diff={proposal.diff} label="Changes against the note now" />
       {mode === "edit" ? (
         <EditForm

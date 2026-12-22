@@ -4841,6 +4841,17 @@
             ],
             "title": "Actor"
           },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
           "author_kind": {
             "title": "Author Kind",
             "type": "string"
@@ -4879,6 +4890,17 @@
             "title": "Created At",
             "type": "string"
           },
+          "current_as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current As Of"
+          },
           "current_revision": {
             "anyOf": [
               {
@@ -4889,6 +4911,17 @@
               }
             ],
             "title": "Current Revision"
+          },
+          "current_supersedes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Supersedes"
           },
           "decided_at": {
             "anyOf": [
@@ -4978,6 +5011,17 @@
             "title": "Summary",
             "type": "string"
           },
+          "supersedes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supersedes"
+          },
           "title": {
             "title": "Title",
             "type": "string"
@@ -4996,6 +5040,10 @@
           "reverted_from",
           "current_revision",
           "conflict",
+          "as_of",
+          "supersedes",
+          "current_as_of",
+          "current_supersedes",
           "diff",
           "author_kind",
           "actor",

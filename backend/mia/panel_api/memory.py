@@ -315,8 +315,17 @@ class MemoryProposalView(_Body):
     """The note's revision now; null when the note does not exist (yet, or any more)."""
     conflict: bool
     """The note moved since the write was held: approving it is refused as ``memory_conflict``."""
+    as_of: str | None
+    """The fact date the held write would leave on the note."""
+    supersedes: str | None
+    """The note the held write would mark as superseded."""
+    current_as_of: str | None
+    """The note's fact date now; null when it has none or the note does not exist."""
+    current_supersedes: str | None
+    """The note the note supersedes now; null when none or the note does not exist."""
     diff: str
-    """Unified diff from the note as it is now to the held write (title, summary, status, body)."""
+    """Unified diff from the note as it is now to the held write (title, summary, status, as_of,
+    supersedes, body); empty when the held write changes none of them."""
     author_kind: str
     actor: str | None
     client_name: str | None
@@ -465,17 +474,22 @@ def _written(request: Request, engine: Engine, project_id: str, action: str, not
     )
 
 
-def _lines(title: str, summary: str, status_: str, body: str) -> list[str]:
-    return [f"title: {title}", f"summary: {summary}", f"status: {status_}", "", *body.split("\n")]
+def _lines(item: Note | Proposal) -> list[str]:
+    # as_of and supersedes are part of the diff, so a change of only one of them is shown (P19.20)
+    return [
+        f"title: {item.title}",
+        f"summary: {item.summary}",
+        f"status: {item.status}",
+        f"as_of: {item.as_of or 'none'}",
+        f"supersedes: {item.supersedes or 'none'}",
+        "",
+        *item.body.split("\n"),
+    ]
 
 
 def _proposal_view(proposal: Proposal, note: Note | None) -> MemoryProposalView:
-    before = [] if note is None else _lines(note.title, note.summary, note.status, note.body)
-    after = (
-        []
-        if proposal.action == "delete"
-        else _lines(proposal.title, proposal.summary, proposal.status, proposal.body)
-    )
+    before = [] if note is None else _lines(note)
+    after = [] if proposal.action == "delete" else _lines(proposal)
     current = None if note is None else note.current_revision
     return MemoryProposalView(
         proposal_id=proposal.proposal_id,
@@ -490,6 +504,10 @@ def _proposal_view(proposal: Proposal, note: Note | None) -> MemoryProposalView:
         reverted_from=proposal.reverted_from,
         current_revision=current,
         conflict=current != proposal.base_revision,
+        as_of=proposal.as_of,
+        supersedes=proposal.supersedes,
+        current_as_of=None if note is None else note.as_of,
+        current_supersedes=None if note is None else note.supersedes,
         diff="\n".join(
             difflib.unified_diff(
                 before,

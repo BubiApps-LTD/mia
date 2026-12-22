@@ -903,6 +903,66 @@ async def test_edit_and_approve_keeps_as_of_and_supersedes(site: TestClient) -> 
     assert (again["note"]["as_of"], again["note"]["supersedes"]) == ("2026-12-01", "campaign-naming")
 
 
+async def test_the_queue_shows_a_change_of_as_of_or_supersedes(site: TestClient) -> None:
+    """P19.20: a held write that changes only ``as_of`` or ``supersedes`` shows the old and new values.
+
+    The proposal view carries the held and the current values of both fields, and the diff lists them, so
+    the queue no longer says there is nothing to see; a held write that changes nothing has an empty diff."""
+    text = {
+        "project": PUZZLE,
+        "slug": "decisions",
+        "kind": "decisions",
+        "title": "Decisions",
+        "summary": "Dated owner decisions about Puzzle Pals, newest first",
+        "body": "# Decisions\n\n- 2026-12-01: paused the worldwide campaign (owner said).\n",
+        "reason": "the owner decided",
+        "sources": ["conversation"],
+    }
+
+    async def held(**fields: object) -> dict[str, Any]:
+        result = (await _tool(site, WRITER, "memory_write", {**text, **fields})).structured_content
+        assert result["outcome"] == "pending_review"
+        found: list[dict[str, Any]] = [
+            p
+            for p in _ok(site, "GET", f"{BASE}/proposals")["proposals"]
+            if p["proposal_id"] == result["proposal_id"]
+        ]
+        [shown] = found
+        return shown
+
+    first = await held(as_of="2026-12-01", supersedes="campaign-naming")
+    assert (first["as_of"], first["supersedes"]) == ("2026-12-01", "campaign-naming")
+    assert (first["current_as_of"], first["current_supersedes"]) == (None, None)  # no note yet
+    assert "+as_of: 2026-12-01" in first["diff"].split("\n")
+    assert "+supersedes: campaign-naming" in first["diff"].split("\n")
+    _ok(site, "POST", f"{BASE}/proposals/{first['proposal_id']}/approve", {})
+
+    # only the fact date changes: the view and the diff show the old and the new date, nothing else
+    dated = await held(base_revision=1, as_of="2026-12-05", supersedes="campaign-naming")
+    assert (dated["current_as_of"], dated["as_of"]) == ("2026-12-01", "2026-12-05")
+    assert (dated["current_supersedes"], dated["supersedes"]) == ("campaign-naming", "campaign-naming")
+    changed = [
+        line for line in dated["diff"].split("\n") if line[:1] in "+-" and not line.startswith(("+++", "---"))
+    ]
+    assert changed == ["-as_of: 2026-12-01", "+as_of: 2026-12-05"]
+    _ok(site, "POST", f"{BASE}/proposals/{dated['proposal_id']}/reject", {"reason": "wrong date"})
+
+    # only the supersedes link is dropped
+    unlinked = await held(base_revision=1, as_of="2026-12-01", supersedes=None)
+    assert (unlinked["current_supersedes"], unlinked["supersedes"]) == ("campaign-naming", None)
+    changed = [
+        line
+        for line in unlinked["diff"].split("\n")
+        if line[:1] in "+-" and not line.startswith(("+++", "---"))
+    ]
+    assert changed == ["-supersedes: campaign-naming", "+supersedes: none"]
+    _ok(site, "POST", f"{BASE}/proposals/{unlinked['proposal_id']}/reject", {"reason": "keep the link"})
+
+    # a held write that changes nothing at all still has an empty diff
+    same = await held(base_revision=1, as_of="2026-12-01", supersedes="campaign-naming")
+    assert same["diff"] == ""
+
+
 def test_no_memory_tool_confirms_or_decides() -> None:
     """Confirm and the decisions on held writes are panel-only (ADR-0052): no memory tool does them."""
     memory = [name for name in TOOLS if name.startswith("memory_")]

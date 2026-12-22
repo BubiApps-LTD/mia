@@ -371,7 +371,7 @@ Edit and approve clears fact metadata. `panel/src/projects/memory/memory-review.
 
 ### P19.20 review
 
-The approval diff hides metadata-only changes. `backend/mia/panel_api/memory.py:466`: an agent proposes only a new `as_of` date or `supersedes` link on a confirmed note; the queue says "No text changes" because the diff and the proposal view omit both fields, and approving applies the change unseen. Test: the proposal view and the panel card show the old and new `as_of` and `supersedes` values; a proposal that changes nothing at all still says so. R-MCP: the routes are panel-only (reason `approval`); the parity row stays.
+The approval diff hides metadata-only changes. `backend/mia/panel_api/memory.py:466`: an agent proposes only a new `as_of` date or `supersedes` link on a confirmed note; the queue says "No text changes" because the diff and the proposal view omit both fields, and approving applies the change unseen. Test: the proposal view and the panel card show the old and new `as_of` and `supersedes` values; a proposal that changes nothing at all still says so. R-MCP: the routes are panel-only (reason `approval`); the parity row stays. Done: the proposal view carries `as_of`, `supersedes`, `current_as_of` and `current_supersedes`; the diff lists `as_of` and `supersedes` lines (`none` when null); the card shows a **Fact changes** list and "No changes." for an empty diff.
 
 ### P19.21 review
 
