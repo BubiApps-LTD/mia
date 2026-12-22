@@ -29,7 +29,7 @@ Longer per-phase history: [status notes](docs/todo/status-notes.md).
 | P13 | DONE | Panel UX round | — ([notes](docs/todo/status-notes.md#p13)) |
 | P14 | DONE | Real-data chat readiness | — ([notes](docs/todo/status-notes.md#p14)) |
 | P15 | DONE | Chat readiness leftovers | — ([notes](docs/todo/status-notes.md#p15)) |
-| P16 | IN_PROGRESS | MCP parity infrastructure and agent-first setup | P16.28 (P16.27 done: the setup token reads the guides; P16.26 done; P16.01–P16.03 decided; P16.10 printed link; P16.14 `mia setup-token`; P16.15 admin setup page) ([notes](docs/todo/status-notes.md#p16)) |
+| P16 | IN_PROGRESS | MCP parity infrastructure and agent-first setup | — (P16.28 done: unused links from before revision 0040 count as elicited; P16.27 done: the setup token reads the guides; P16.26 done; P16.01–P16.03 decided; P16.10 printed link; P16.14 `mia setup-token`; P16.15 admin setup page) ([notes](docs/todo/status-notes.md#p16)) |
 | P17 | IN_PROGRESS | MCP tools for every panel screen | P17.45 open (reveal page table access without read scope); (P17.44 reveal page table access done; P17.33 strict `mcp:parity` done) ([notes](docs/todo/status-notes.md#p17)) |
 | P18 | IN_PROGRESS | Project memory: store, budgets and agent access | P18.23, P18.24, P18.25 (phase review: P18.23 known issue; P18.19–P18.22 done; P18.07 figure check built, ADR-0053) ([notes](docs/todo/status-notes.md#p18)) |
 | P19 | IN_PROGRESS | Project memory: panel, curation and portability | P19.22, P19.23, P19.24 (phase-review leftovers P19.16–P19.21 done) ([notes](docs/todo/status-notes.md#p19)) |
@@ -233,7 +233,7 @@ infra/scripts/gate verify:smoke
 - 19 closed tasks moved to [docs/todo/archive.md](docs/todo/archive.md#p0-p10-p16-p17-p18-p19-closed-tasks-moved-2026-12-21) on 2026-12-21 for the TODO budget.
 - [x] ⛓P16.10 **P16.26 — The printed-link fallback reports a link the client never received.** `backend/mia/mcp/elicit.py:171`: a URL-mode link a closed client never showed makes a later client without URL elicitation get `pending` with no URL until `new_link` or expiry. Kaynak: P16 faz review.
 - [x] ⛓P16.14 **P16.27 — The server directs bootstrap clients to guides they cannot read.** `backend/mia/mcp/instructions.md:5`: a `mia setup-token` caller is told to read `mia://guide/setup` and `mia://guide/tools`, but the scope check rejects bootstrap callers. Kaynak: P16 faz review.
-- [ ] ⛓P16.10 **P16.28 — Live elicitation links created before revision 0040 still stall the printed-link fallback.** `backend/migrations/versions/0040_human_link_elicited.py:26`: a live link from revision 0039 gets elicited=0, so a client without URL mode gets `pending` with no URL until `new_link` or expiry. Kaynak: P16 faz review.
+- [x] ⛓P16.10 **P16.28 — Live elicitation links created before revision 0040 still stall the printed-link fallback.** `backend/migrations/versions/0040_human_link_elicited.py:26`: a live link from revision 0039 gets elicited=0, so a client without URL mode gets `pending` with no URL until `new_link` or expiry. Kaynak: P16 faz review.
 
 ### Kabul kriterleri
 - No secret passes through the LLM (U-08/S-01) and no agent approves its own proposal (U-02): proven by `secrets:test`, `writes:guard` and the scenario harness.

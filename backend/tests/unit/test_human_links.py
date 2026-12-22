@@ -14,15 +14,18 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from alembic import command
 from sqlalchemy import Engine
 
 from mia.state import SqliteRecordStore, open_state
+from mia.state.db import create_state_engine
 from mia.state.human_links import (
     ADMIN_SETUP_TTL,
     DEFAULT_TTL,
     HumanLinkStore,
     sealed_record_id,
 )
+from mia.state.migrations import _config
 from mia.vault import REDACTOR, MasterKey, Vault
 
 NOW = datetime(2026, 12, 9, 10, 0, tzinfo=UTC)
@@ -113,5 +116,47 @@ def test_a_link_refuses_an_unknown_purpose_or_outcome(tmp_path: Path) -> None:
         link = store.create("oauth", subject="conn-2", principal="grant-1", now=NOW)
         with pytest.raises(ValueError, match="outcome"):
             store.record_outcome(link.link_id, "approved_by_agent")
+    finally:
+        engine.dispose()
+
+
+def test_an_unused_link_from_before_revision_0040_counts_as_possibly_never_shown(tmp_path: Path) -> None:
+    """P16.28: revision 0039 did not record how a link was sent. An unused pending link it left may have gone
+    by URL elicitation to a client that closed, so the upgrade marks it elicited: a later client without URL
+    mode prints a link of its own instead of reporting ``pending`` with no link. A used link keeps its
+    outcome."""
+    path = tmp_path / "state.sqlite"
+    old = create_state_engine(path)
+    with old.connect() as alembic_conn:
+        command.upgrade(_config(alembic_conn), "0039")
+    old.dispose()
+    created = NOW.strftime("%Y-%m-%dT%H:%M:%SZ")
+    expires = (NOW + DEFAULT_TTL).strftime("%Y-%m-%dT%H:%M:%SZ")
+    with sqlite3.connect(path) as conn:
+        for subject, used_at, outcome in (
+            ("conn-live", None, "pending"),
+            ("conn-used", created, "saved_and_tested"),
+            ("conn-opened", created, "pending"),
+        ):
+            conn.execute(
+                "INSERT INTO human_links (link_hash, purpose, subject, principal, created_at, expires_at, "
+                "used_at, outcome) VALUES (?, 'credential', ?, 'token-a', ?, ?, ?, ?)",
+                (hashlib.sha256(subject.encode()).hexdigest(), subject, created, expires, used_at, outcome),
+            )
+    engine = open_state(path)
+    try:
+        store = HumanLinkStore(engine)
+
+        def elicited(subject: str) -> bool:
+            state = store.latest(purposes=("credential",), principal="token-a", subject=subject, now=NOW)
+            assert state is not None
+            return state.elicited
+
+        assert elicited("conn-live") is True
+        assert elicited("conn-used") is False
+        assert elicited("conn-opened") is False
+        # a link made after the upgrade records how it was sent, as before
+        store.create("credential", subject="conn-new", principal="token-a", now=NOW + timedelta(seconds=1))
+        assert elicited("conn-new") is False
     finally:
         engine.dispose()
