@@ -36,6 +36,7 @@ from mia.mcp.reader import Caller
 from mia.memory.budget import MAX_OVERVIEW_BODY_BYTES, size
 from mia.memory.figures import find_figures
 from mia.memory.store import MemoryStore
+from mia.state import open_state, state_path
 from mia.state.projects import ProjectStore
 from mia.state.schema import memory_revisions
 from tests._admin_setup import setup_code
@@ -148,3 +149,21 @@ def test_no_seeded_or_fixture_note_holds_an_undated_figure(site: TestClient) -> 
     assert len(texts) >= 8
     figures = {name: find_figures(text) for name, text in texts if find_figures(text)}
     assert figures == {}
+
+
+@pytest.mark.parametrize("projects", [1, 2])
+def test_a_demo_with_fewer_projects_seeds_only_the_projects_it_has(tmp_path: Path, projects: int) -> None:
+    # P22 review r1: a one- or two-project demo has no recipe app; the seed skips it and the load completes
+    folder = tmp_path / f"demo-{projects}"
+    engine = open_state(state_path(folder))
+    try:
+        demo = write_demo(
+            folder, ProjectStore(engine), end=date(2025, 10, 31), months=1, projects_count=projects
+        )
+        store = MemoryStore(engine)
+        assert store.list(ADS_PROJECT_ID)
+        assert not store.list(STORY_PROJECT_ID, include_archived=True)
+    finally:
+        engine.dispose()
+    assert demo.written
+    assert dict(demo.memory) == {PROJECT_NAMES[0]: 4}
