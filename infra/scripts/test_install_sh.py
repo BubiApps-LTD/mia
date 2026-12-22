@@ -6,7 +6,8 @@ It runs the real script under POSIX `sh` (it is piped from curl) with a fake `do
 file fetched from this checkout over file://. Checks: it stops with a clear message without Docker, without a
 reachable daemon or without Compose v2; it creates the install folder, a 32-byte master key with mode 0400,
 the compose file and Caddyfile identical to deploy/; it pulls the image, hands the key to uid 10001, starts
-the stack with --wait and prints the panel URL with the published port (MIA_PORT, P20.09); a second run keeps the existing key; it stays short and
+the stack with --wait and prints the panel URL with the published port (MIA_PORT, P20.09; P20.17: the port compose
+publishes, the script parses no `.env`); a second run keeps the existing key; it stays short and
 shellcheck-clean; the README and the deployment doc point at it.
 P21.07 changes the end: the image is pinned to the pyproject version; with 8790 taken it picks the next free loopback port and passes it
 as MIA_PORT (compose derives MIA_LOCAL_URL from it); it ends with the first-start banner read from
@@ -33,22 +34,29 @@ case "$1" in
   compose)
     if [ "$2" = version ]; then [ "${FAKE_NO_COMPOSE:-}" = 1 ] && exit 1; echo "Docker Compose version v2.40.0"; fi
     case " $* " in *" config "*)
-      # The real Compose when the test found one (it resolves the secret path from the environment and .env as a
-      # start does, P21 review r2); else the secret path from MIA_MASTER_KEY_FILE of the environment, printed with
-      # a literal $ as $$ as compose prints it (P21 root cause).
-      [ -n "${REAL_DOCKER:-}" ] && exec "$REAL_DOCKER" "$@"
-      k=${MIA_MASTER_KEY_FILE:-./mia_master_key}; case $k in /*) ;; *) k="$3/${k#./}" ;; esac
-      k=$(printf '%s\n' "$k" | awk '{gsub(/[$]/, "$$"); print}')
-      printf 'secrets:\n  mia_master_key:\n    file: %s\n' "$k"; exit 0 ;; esac
-    case " $* " in *" up "*) echo "env MIA_PORT=${MIA_PORT:-} MIA_IMAGE=${MIA_IMAGE:-}" >> "$FAKE_DOCKER_LOG" ;; esac
+      # The real Compose when the test found one (it resolves the port and the secret path from the environment
+      # and .env as a start does, P21 review r2, P20.17); else MIA_PORT and MIA_MASTER_KEY_FILE of the environment,
+      # the path printed with a literal $ as $$ as compose prints it (P21 root cause). The published port is kept
+      # for `up` and `logs` (a start publishes what config resolved).
+      out="$FAKE_DOCKER_LOG.cfg"
+      if [ -n "${REAL_DOCKER:-}" ]; then "$REAL_DOCKER" "$@" >"$out" || exit $?
+      else
+        k=${MIA_MASTER_KEY_FILE:-./mia_master_key}; case $k in /*) ;; *) k="$3/${k#./}" ;; esac
+        k=$(printf '%s\n' "$k" | awk '{gsub(/[$]/, "$$"); print}')
+        p=${MIA_PORT:-$(sed -n 's/^MIA_PORT=//p' "$3/.env" 2>/dev/null | tail -n 1)}
+        printf 'services:\n  mia:\n    ports:\n      - mode: ingress\n        published: "%s"\nsecrets:\n  mia_master_key:\n    file: %s\n' \
+          "${p:-8790}" "$k" >"$out"
+      fi
+      awk '/^ +published: /{gsub(/[^0-9]/, ""); print; exit}' "$out" >"$FAKE_DOCKER_LOG.port"; cat "$out"; exit 0 ;; esac
+    case " $* " in *" up "*) echo "env MIA_PORT=$(cat "$FAKE_DOCKER_LOG.port") MIA_IMAGE=${MIA_IMAGE:-}" >> "$FAKE_DOCKER_LOG" ;; esac
     exit 0 ;;
   container) [ "$2" = inspect ] && [ "${FAKE_EXISTS:-}" != 1 ] && exit 1; exit 0 ;;
   logs)
     # The container log as MIA writes it: other records, an older banner of an earlier start, then the
     # banner of this start (one multi-line record of the logger mia.banner, P21.02). MIA_LOCAL_URL follows
-    # MIA_PORT as in deploy/compose.yaml.
+    # the published port as in deploy/compose.yaml.
     [ "${FAKE_NO_BANNER:-}" = 1 ] && { echo "2026-12-22T10:00:00.000Z INFO mia.app: started"; exit 0; }
-    p=${MIA_PORT:-8790}
+    p=$(cat "$FAKE_DOCKER_LOG.port")
     printf '%s\n' "2026-12-22T09:00:00.000Z INFO mia.banner: MIA is running. Panel: http://127.0.0.1:7777" \
       "Named the container differently? Use that name in the lines above." \
       "2026-12-22T10:00:00.000Z INFO mia.app: started" \
@@ -91,7 +99,7 @@ def run(home, *, docker=True, env_extra=None):
     bindir = os.path.join(home, 'bin')
     os.makedirs(bindir, exist_ok=True)
     for tool in ('curl', 'head', 'chmod', 'mkdir', 'cat', 'mv', 'rm', 'dirname', 'wc', 'tr', 'id', 'cmp', 'awk',
-                 'sleep', 'date', 'grep'):
+                 'sleep', 'date', 'grep', 'sed', 'tail'):
         path = shutil.which(tool)
         if path and not os.path.exists(os.path.join(bindir, tool)):
             os.symlink(path, os.path.join(bindir, tool))
@@ -217,29 +225,33 @@ def test_picks_the_next_free_port_when_8790_is_taken():
         assert r.returncode == 0, r.stdout + r.stderr
         assert [c for c in docker_calls(home) if c.startswith('env ')][0].startswith('env MIA_PORT=8790 ')
         assert not os.path.exists(os.path.join(home, 'mia', '.env'))
-    with tempfile.TemporaryDirectory() as home:  # a port the user gave is used as given
+    with tempfile.TemporaryDirectory() as home:  # a port the user gave is never moved: taken, it stops and names it
         r = run(home, env_extra={'FAKE_BUSY_PORTS': '9200', 'MIA_PORT': '9200'})
+        assert r.returncode != 0 and '9200' in r.stderr and 'MIA_PORT' in r.stderr, (r.returncode, r.stderr)
+        assert not any(' up ' in c + ' ' for c in docker_calls(home))
+        assert not os.path.exists(os.path.join(home, 'mia', '.env')), 'moved a port the user gave'
+    with tempfile.TemporaryDirectory() as home:  # ... and held by MIA's own container it is used as given
+        r = run(home, env_extra={'FAKE_BUSY_PORTS': '9200', 'MIA_PORT': '9200', 'FAKE_EXISTS': '1'})
         assert r.returncode == 0, r.stdout + r.stderr
         assert [c for c in docker_calls(home) if c.startswith('env ')][0].startswith('env MIA_PORT=9200 ')
+    with tempfile.TemporaryDirectory() as home:  # MIA_PORT in the environment wins over .env
+        d = os.path.join(home, 'mia')
+        os.makedirs(d)
+        with open(os.path.join(d, '.env'), 'w') as f:
+            f.write('MIA_PORT=9300\n')
+        r = run(home, env_extra={'MIA_PORT': '9301'})
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert 'http://127.0.0.1:9301' in r.stdout and '9300' not in r.stdout, r.stdout
 
 
 def test_prints_the_host_port_it_published():
     """P20.09: with MIA_PORT the panel URL and the SSH tunnel name the published port, never 8790; the port
-    in the install folder's .env (which compose reads on a re-run) counts too; a bad port stops early."""
+    in the install folder's .env is in ENV_CORPUS (P20.17); a bad port stops before any start."""
     with tempfile.TemporaryDirectory() as home:
         r = run(home, env_extra={'MIA_PORT': '8791'})
         assert r.returncode == 0, r.stdout + r.stderr
         assert 'http://127.0.0.1:8791' in r.stdout, r.stdout
         assert 'ssh -L 8791:127.0.0.1:8791' in r.stdout, r.stdout
-        assert '8790' not in r.stdout, r.stdout
-    with tempfile.TemporaryDirectory() as home:
-        d = os.path.join(home, 'mia')
-        os.makedirs(d)
-        with open(os.path.join(d, '.env'), 'w') as f:
-            f.write('# local overrides\nMIA_PORT=9100\n')
-        r = run(home)
-        assert r.returncode == 0, r.stdout + r.stderr
-        assert 'http://127.0.0.1:9100' in r.stdout and 'ssh -L 9100:127.0.0.1:9100' in r.stdout, r.stdout
         assert '8790' not in r.stdout, r.stdout
     for bad in ('abc', '0', '70000', '87 90'):
         with tempfile.TemporaryDirectory() as home:
@@ -248,63 +260,109 @@ def test_prints_the_host_port_it_published():
             assert not any(' up ' in c + ' ' for c in docker_calls(home)), bad
 
 
-def test_reads_the_port_from_env_lines_compose_accepts():
-    """P20 review r1: a `.env` line compose accepts (an inline ` #` comment, quotes with a comment after them,
-    `export`, surrounding blanks, blanks between `=` and a quoted value, CRLF) gives the port compose publishes; a re-run never stops on it."""
-    lines = {
-        'MIA_PORT=9101 # local panel\n': '9101',
-        'MIA_PORT="9102" # quoted\n': '9102',
-        "MIA_PORT='9103'\n": '9103',
-        'export MIA_PORT=9104\n': '9104',
-        '  MIA_PORT=9105   \n': '9105',
-        'MIA_PORT=9106\r\n': '9106',
-        'MIA_PORT=9000\nMIA_PORT=9107 # the last line wins\n': '9107',
-        # P20.14: blanks after `=` come before the value, quoted or not, as compose reads them.
-        'MIA_PORT= "9108" # note\n': '9108',
-        "MIA_PORT=  '9109'\n": '9109',
-        'MIA_PORT= 9110 # bare\n': '9110',
-    }
-    for text, port in lines.items():
+# P20.17: every `.env` shape a review round found (P20.09, P20.14, P20.15, P20.16, the escaped backslash before a
+# closing quote) and the plain ones (CRLF, `export`, a duplicate MIA_PORT, no `.env`). The value is the port compose
+# publishes for it, as the review rounds read compose; the test checks it against the real Compose as well.
+ENV_CORPUS = {
+    None: '8790',
+    '# local overrides\nMIA_PORT=9100\n': '9100',
+    'MIA_PORT=9101 # local panel\n': '9101',
+    'MIA_PORT="9102" # quoted\n': '9102',
+    "MIA_PORT='9103'\n": '9103',
+    'export MIA_PORT=9104\n': '9104',
+    '  MIA_PORT=9105   \n': '9105',
+    'MIA_PORT=9106\r\n': '9106',
+    'MIA_PORT=9000\nMIA_PORT=9107 # the last line wins\n': '9107',
+    'MIA_PORT=9000\r\nexport MIA_PORT=9120\r\n': '9120',
+    'MIA_PORT= "9108" # note\n': '9108',
+    "MIA_PORT=  '9109'\n": '9109',
+    'MIA_PORT= 9110 # bare\n': '9110',
+    "DESCRIPTION='notes\nexport MIA_PORT=bogus\nend'\n": '8790',
+    'DESCRIPTION="notes\nMIA_PORT=bogus\nend"\n': '8790',
+    'DESCRIPTION="a \\" quote\nMIA_PORT=bogus\n"\nMIA_PORT=9111\n': '9111',
+    "MIA_PORT=9112\nNOTE='one\nMIA_PORT=9999\ntwo' # c\n": '9112',
+    "NOTE='it\\'s a note\nMIA_PORT=bogus\nend'\n": '8790',
+    "NOTE='one\nit\\'s\nMIA_PORT=bogus\n'\nMIA_PORT=9113\n": '9113',
+    "NOTE: 'a note\nMIA_PORT=bogus\nend'\n": '8790',
+    'NOTE:"one\nMIA_PORT=9999\n"\nMIA_PORT=9114\n': '9114',
+    "MIA_PORT: 9115 # yaml style\n": '9115',
+    "URL=http://x:1 'y\nMIA_PORT=9116\n": '9116',
+    # The P20 review r4 finding: an escaped backslash before the closing quote closes the value.
+    'NOTE="a\\\\"\nMIA_PORT=9118\n': '9118',
+    "NOTE='a\\\\'\nMIA_PORT=9117\n": '9117',
+}
+
+
+def compose_published(d):
+    """The host port and MIA_LOCAL_URL the real Compose resolves for `mia` in install folder D (no MIA_ variable
+    of this process leaks in)."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith(('MIA_', 'COMPOSE_'))}
+    cfg = subprocess.run([REAL_DOCKER, 'compose', '--project-directory', d, '-f', os.path.join(d, 'compose.yaml'),
+                          'config', '--format', 'json', 'mia'], capture_output=True, text=True, env=env)
+    assert cfg.returncode == 0, cfg.stderr
+    mia = json.loads(cfg.stdout)['services']['mia']
+    return str(mia['ports'][0]['published']), mia['environment']['MIA_LOCAL_URL']
+
+
+def test_the_printed_port_is_the_port_compose_publishes():
+    """P20.17 (root cause of P20.14-P20.17): the installer parses no `.env`; for every `.env` of the corpus the port
+    it prints (panel URL and SSH tunnel) is the host port `docker compose config` publishes, MIA_LOCAL_URL names it,
+    and a re-run never stops on the file."""
+    if not REAL_DOCKER:
+        print('SKIP test_the_printed_port_is_the_port_compose_publishes: no real docker compose')
+        return
+    for text, port in ENV_CORPUS.items():
         with tempfile.TemporaryDirectory() as home:
             d = os.path.join(home, 'mia')
             os.makedirs(d)
-            with open(os.path.join(d, '.env'), 'w', newline='') as f:
-                f.write(text)
+            if text is not None:
+                with open(os.path.join(d, '.env'), 'w', newline='') as f:
+                    f.write(text)
             r = run(home)
             assert r.returncode == 0, (text, r.stdout + r.stderr)
-            assert f'http://127.0.0.1:{port}' in r.stdout, (text, r.stdout)
-            assert any(' up ' in c + ' ' for c in docker_calls(home)), text
+            published, local = compose_published(d)
+            assert published == port, (text, published, port)
+            assert f'MIA is running. Panel: http://127.0.0.1:{published}\n' in r.stdout, (text, r.stdout)
+            assert f'ssh -L {published}:127.0.0.1:{published} <server>' in r.stdout, (text, r.stdout)
+            assert local == f'http://127.0.0.1:{published}', (text, local)
+            ups = [c for c in docker_calls(home) if c.startswith('env ')]
+            assert ups == [f'env MIA_PORT={published} MIA_IMAGE=ghcr.io/bubiapps-ltd/mia:{pyproject_version()}'], \
+                (text, ups)
+            if text is not None:
+                assert open(os.path.join(d, '.env'), newline='').read() == text, (text, 'the installer changed .env')
 
 
-def test_ignores_port_lines_inside_a_multiline_value():
-    """P20 review r2: compose keeps a quoted value open across lines, so a `MIA_PORT=` line inside it is text,
-    not an assignment; the installer must not read it as the port (or stop on it) and must still see a real
-    assignment after the value closes; an escaped quote (`\\'`, `\\"`) does not close it (P20.15); a value
-    after a `:` delimiter (`NOTE: 'a`) opens one as well (P20.16)."""
-    cases = {
-        "DESCRIPTION='notes\nexport MIA_PORT=bogus\nend'\n": '8790',
-        'DESCRIPTION="notes\nMIA_PORT=bogus\nend"\n': '8790',
-        'DESCRIPTION="a \\" quote\nMIA_PORT=bogus\n"\nMIA_PORT=9111\n': '9111',
-        "MIA_PORT=9112\nNOTE='one\nMIA_PORT=9999\ntwo' # c\n": '9112',
-        # P20.15: compose skips a quote preceded by a backslash in either quoting, so `\'` keeps the value open.
-        "NOTE='it\\'s a note\nMIA_PORT=bogus\nend'\n": '8790',
-        "NOTE='one\nit\\'s\nMIA_PORT=bogus\n'\nMIA_PORT=9113\n": '9113',
-        # P20.16: compose also takes `KEY: value` (the first `=` or `:` ends the key), so a colon opens a value too.
-        "NOTE: 'a note\nMIA_PORT=bogus\nend'\n": '8790',
-        'NOTE:"one\nMIA_PORT=9999\n"\nMIA_PORT=9114\n': '9114',
-        "MIA_PORT: 9115 # yaml style\n": '9115',
-        "URL=http://x:1 'y\nMIA_PORT=9116\n": '9116',
-    }
-    for text, port in cases.items():
-        with tempfile.TemporaryDirectory() as home:
-            d = os.path.join(home, 'mia')
-            os.makedirs(d)
-            with open(os.path.join(d, '.env'), 'w', newline='') as f:
-                f.write(text)
-            r = run(home)
-            assert r.returncode == 0, (text, r.stdout + r.stderr)
-            assert f'http://127.0.0.1:{port}' in r.stdout, (text, r.stdout)
-            assert any(' up ' in c + ' ' for c in docker_calls(home)), text
+def test_a_moved_port_is_the_one_compose_then_publishes():
+    """P20.17: a taken port from `.env` (no `mia` container) moves to the next free port, saved in `.env`; the port
+    printed is the one compose publishes after that, and a re-run with MIA's container on it keeps it."""
+    if not REAL_DOCKER:
+        print('SKIP test_a_moved_port_is_the_one_compose_then_publishes: no real docker compose')
+        return
+    with tempfile.TemporaryDirectory() as home:
+        d = os.path.join(home, 'mia')
+        os.makedirs(d)
+        with open(os.path.join(d, '.env'), 'w') as f:
+            f.write('export MIA_PORT="8800" # pinned\n')
+        r = run(home, env_extra={'FAKE_BUSY_PORTS': '8800 8801'})
+        assert r.returncode == 0, r.stdout + r.stderr
+        published, local = compose_published(d)
+        assert published == '8802' and local == 'http://127.0.0.1:8802', (published, local)
+        assert 'MIA is running. Panel: http://127.0.0.1:8802\n' in r.stdout and 'using 8802' in r.stdout, r.stdout
+        saved = open(os.path.join(d, '.env')).read()
+        os.remove(os.path.join(home, 'docker.log'))
+        r = run(home, env_extra={'FAKE_BUSY_PORTS': '8800 8801 8802', 'FAKE_EXISTS': '1'})
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert 'http://127.0.0.1:8802' in r.stdout, r.stdout
+        assert open(os.path.join(d, '.env')).read() == saved, 'the re-run changed .env'
+
+
+def test_the_script_parses_no_env_file():
+    """P20.17: the port comes from compose, so the script holds no `.env` read loop or dotenv unquoting."""
+    text = open(SCRIPT, encoding='utf-8').read()
+    assert not re.search(r'<\s*"?\$MIA_DIR/\.env', text), 'install.sh reads $MIA_DIR/.env'
+    assert 'read -r' not in text and 'while IFS' not in text, 'install.sh has a read loop'
+    assert not re.search(r'^\s*(unq|setv)\s*\(\)', text, flags=re.M), 'install.sh keeps its dotenv helpers'
+    assert re.search(r'published', text), 'install.sh does not take the port compose publishes'
 
 
 def test_rerun_keeps_the_key_and_a_main_installer_folder_upgrades():
