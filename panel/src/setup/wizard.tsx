@@ -41,6 +41,7 @@ import { ReposEditor } from "@/projects/repos-editor";
 import { BackContext } from "@/setup/back-context";
 import { finishLaterStep, finishSetupLater, forgetFinishLater } from "@/setup/finish-later";
 import { KeyStep } from "@/setup/key-step";
+import { StarterQuestions } from "@/setup/starter-questions";
 import { StepActions } from "@/setup/step-actions";
 import {
   DEMO_SKIPPED_STEPS,
@@ -533,6 +534,7 @@ function ModeStep({
             {demoWindowLabel(demo)}
           </p>
         )}
+        <StarterQuestions questions={current.starter_questions} />
         <StepActions>
           <Button
             onClick={() => {
@@ -1024,12 +1026,17 @@ function DoneStep({ setup }: { setup: SetupState }) {
       </section>
       {/* one label for the question (P13.32): the block's own "Ask your agent" */}
       {sourcesReady ? null : <p>Connect a source so your agent has data to read first.</p>}
-      <CodeBlock
-        code={{
-          label: "Ask your agent",
-          text: hasData ? FOUNDER_QUESTION : HEALTH_QUESTION,
-        }}
-      />
+      {demo ? (
+        // P22.08: the demo's own questions, from the same list as `mia demo` and setup_status
+        <StarterQuestions questions={setup.starter_questions} />
+      ) : (
+        <CodeBlock
+          code={{
+            label: "Ask your agent",
+            text: hasData ? FOUNDER_QUESTION : HEALTH_QUESTION,
+          }}
+        />
+      )}
       <StepActions>
         <Button asChild>
           <Link to="/">Go to projects</Link>

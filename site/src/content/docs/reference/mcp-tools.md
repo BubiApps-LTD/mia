@@ -24930,6 +24930,14 @@ None.
               }
             ],
             "title": "Completed At"
+          },
+          "starter_questions": {
+            "description": "What to ask the agent about the demo window, the list `mia demo` prints (P22.08); empty until the demo load is done and always empty on the connect path.",
+            "items": {
+              "$ref": "#/$defs/StarterQuestion"
+            },
+            "title": "Starter Questions",
+            "type": "array"
           }
         },
         "required": [
@@ -24938,7 +24946,8 @@ None.
           "demo",
           "project_id",
           "completed",
-          "completed_at"
+          "completed_at",
+          "starter_questions"
         ],
         "title": "SetupState",
         "type": "object"
@@ -24993,6 +25002,32 @@ None.
           "panel_page"
         ],
         "title": "SetupStepInfo",
+        "type": "object"
+      },
+      "StarterQuestion": {
+        "additionalProperties": false,
+        "description": "One question the human can paste into their agent after the demo load.",
+        "properties": {
+          "text": {
+            "description": "The question, as the human asks it; it holds no figure.",
+            "title": "Text",
+            "type": "string"
+          },
+          "needs": {
+            "description": "The token it needs: all_projects (it compares the demo apps) or project (one app).",
+            "enum": [
+              "all_projects",
+              "project"
+            ],
+            "title": "Needs",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "needs"
+        ],
+        "title": "StarterQuestion",
         "type": "object"
       },
       "UntrustedFields": {
@@ -25421,6 +25456,14 @@ Annotations: read-only no, destructive no, idempotent yes, open world no.
               }
             ],
             "title": "Completed At"
+          },
+          "starter_questions": {
+            "description": "What to ask the agent about the demo window, the list `mia demo` prints (P22.08); empty until the demo load is done and always empty on the connect path.",
+            "items": {
+              "$ref": "#/$defs/StarterQuestion"
+            },
+            "title": "Starter Questions",
+            "type": "array"
           }
         },
         "required": [
@@ -25429,7 +25472,8 @@ Annotations: read-only no, destructive no, idempotent yes, open world no.
           "demo",
           "project_id",
           "completed",
-          "completed_at"
+          "completed_at",
+          "starter_questions"
         ],
         "title": "SetupState",
         "type": "object"
@@ -25484,6 +25528,32 @@ Annotations: read-only no, destructive no, idempotent yes, open world no.
           "panel_page"
         ],
         "title": "SetupStepInfo",
+        "type": "object"
+      },
+      "StarterQuestion": {
+        "additionalProperties": false,
+        "description": "One question the human can paste into their agent after the demo load.",
+        "properties": {
+          "text": {
+            "description": "The question, as the human asks it; it holds no figure.",
+            "title": "Text",
+            "type": "string"
+          },
+          "needs": {
+            "description": "The token it needs: all_projects (it compares the demo apps) or project (one app).",
+            "enum": [
+              "all_projects",
+              "project"
+            ],
+            "title": "Needs",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "needs"
+        ],
+        "title": "StarterQuestion",
         "type": "object"
       },
       "UntrustedFields": {

@@ -27,13 +27,14 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Final, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import Engine, select
 
 from mia.datadir import WAREHOUSE_FILE
 from mia.demo.generator import API_VERSION as DEMO_API_VERSION
 from mia.demo.generator import DEFAULT_MONTHS, TRUTHS_FILE, write_demo
 from mia.demo.identity import DEFAULT_SEED
+from mia.demo.questions import StarterQuestion, starter_questions
 from mia.demo.window import (
     LEGACY_WINDOW,
     SEED_FIXED,
@@ -342,6 +343,12 @@ class SetupState(_Body):
     project_id: str | None
     completed: bool
     completed_at: str | None
+    starter_questions: list[StarterQuestion] = Field(
+        description=(
+            "What to ask the agent about the demo window, the list `mia demo` prints (P22.08); empty until "
+            "the demo load is done and always empty on the connect path."
+        ),
+    )
 
 
 def setup_state(engine: Engine, key: MasterKey, loader: DemoLoader) -> SetupState:
@@ -370,6 +377,11 @@ def setup_state(engine: Engine, key: MasterKey, loader: DemoLoader) -> SetupStat
         project_id=progress.project_id,
         completed=progress.completed_at is not None,
         completed_at=progress.completed_at,
+        starter_questions=(
+            starter_questions(*progress.demo_window)
+            if progress.mode == "demo" and demo_status == "done" and progress.demo_window is not None
+            else []
+        ),
     )
 
 

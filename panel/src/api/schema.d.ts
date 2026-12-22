@@ -4582,6 +4582,11 @@ export interface components {
             mode: ("demo" | "connect") | null;
             /** Project Id */
             project_id: string | null;
+            /**
+             * Starter Questions
+             * @description What to ask the agent about the demo window, the list `mia demo` prints (P22.08); empty until the demo load is done and always empty on the connect path.
+             */
+            starter_questions: components["schemas"]["StarterQuestion"][];
         };
         /** SourceCard */
         SourceCard: {
@@ -4666,6 +4671,23 @@ export interface components {
             sql: string;
             /** Timeout */
             timeout?: number | null;
+        };
+        /**
+         * StarterQuestion
+         * @description One question the human can paste into their agent after the demo load.
+         */
+        StarterQuestion: {
+            /**
+             * Needs
+             * @description The token it needs: all_projects (it compares the demo apps) or project (one app).
+             * @enum {string}
+             */
+            needs: "all_projects" | "project";
+            /**
+             * Text
+             * @description The question, as the human asks it; it holds no figure.
+             */
+            text: string;
         };
         /** StreamFreshness */
         StreamFreshness: {

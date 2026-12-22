@@ -356,7 +356,7 @@ infra/scripts/gate secrets:test
 - [x] ⛓P22.01,P22.03 **P22.05 — The demo repository as a local copy that the planner skips.** Spec: [P22](docs/product/public-readiness-demo-brand-tasks.md#p2205). Kritik yol.
 - [x] ⛓P22.03 **P22.06 — Demo ad accounts on in-process fake platforms; the approval loop end to end.** Spec: [P22](docs/product/public-readiness-demo-brand-tasks.md#p2206). Kritik yol.
 - [x] ⛓P22.02,P22.03,P22.04,P22.05,P22.06 **P22.07 — Memory seed and the story eval (S0 and S1–S6).** Spec: [P22](docs/product/public-readiness-demo-brand-tasks.md#p2207).
-- [ ] ⛓P20.06,P22.07 **P22.08 — `mia demo` output and the starter questions in `setup_status` and the panel.** Spec: [P22](docs/product/public-readiness-demo-brand-tasks.md#p2208). Kritik yol.
+- [x] ⛓P20.06,P22.07 **P22.08 — `mia demo` output and the starter questions in `setup_status` and the panel.** Spec: [P22](docs/product/public-readiness-demo-brand-tasks.md#p2208). Kritik yol.
 
 ### Kabul kriterleri
 - Every task's red-first test was red before its code and is green; `metrics:guard`, `warehouse:rebuild`, `replacement:test`, `egress:test` (zero outbound in demo mode), `writes:guard`, `writes:recovery`, `repo:test`, `isolation:test`, `mcp:conformance`, `mcp:parity` and `docs:check` are green.

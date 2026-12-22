@@ -101,7 +101,7 @@ from mia.demo.identity import (
     demo_project_connection_name,
     product_prefix,
 )
-from mia.demo.memory import seed_memory
+from mia.demo.memory import seed_memory_counts
 from mia.demo.repo import (
     DEMO_GITHUB_CONNECTION,
     DEMO_GITHUB_NAME,
@@ -307,6 +307,64 @@ class DemoWorld:
     the demo repository is written only with a story)."""
 
 
+_SHORT_LABELS: Final = {
+    "apple_ads": "Apple Ads",
+    "google_ads": "Google Ads",
+    "meta_ads": "Meta",
+    "tiktok_ads": "TikTok",
+    REVENUE_SOURCE: "RevenueCat",
+    "app_store_connect": "App Store",
+    "google_play": "Google Play",
+    GA4_SOURCE: "GA4",
+}
+"""The short source names ``mia demo`` prints per project (demo-story §4)."""
+
+
+@dataclass(frozen=True)
+class DemoProjectSummary:
+    """One project line of ``mia demo`` (P22.08): what the demo loaded for it, never a figure."""
+
+    project_id: str
+    name: str
+    currency: str
+    sources: tuple[str, ...]
+    """Short source names; an ad account whose currency is neither USD nor the project's is marked, e.g.
+    ``Meta (TRY)``."""
+
+
+def project_summaries(world: "DemoWorld") -> tuple[DemoProjectSummary, ...]:
+    """The sources each demo project reads, in the order the ``mia demo`` output lists them."""
+    identity = world.identity
+    accounts = {(a.source, a.account_id): a for a in identity.ad_accounts}
+    store_sources = tuple(s.source for s in world.store_accounts)
+    out = []
+    for project in identity.projects:
+        bound = [
+            accounts[(b.source, b.selector_value)]
+            for b in identity.bindings
+            if b.project_id == project.project_id and (b.source, b.selector_value) in accounts
+        ]
+        sources: list[str] = []
+        for network in AD_NETWORKS:
+            for account in (a for a in bound if a.source == network):
+                label = _SHORT_LABELS[network]
+                if account.currency not in ("USD", project.reporting_currency_hint):
+                    label = f"{label} ({account.currency})"
+                if label not in sources:
+                    sources.append(label)
+        if project.project_id in world.rc_projects:
+            sources.append(_SHORT_LABELS[REVENUE_SOURCE])
+        sources += [_SHORT_LABELS[s] for s in store_sources]
+        if project.project_id == STORY_PROJECT_ID and world.ga4_property is not None:
+            sources.append(_SHORT_LABELS[GA4_SOURCE])
+        out.append(
+            DemoProjectSummary(
+                project.project_id, project.name, project.reporting_currency_hint, tuple(sources)
+            )
+        )
+    return tuple(out)
+
+
 @dataclass(frozen=True)
 class DemoResult:
     seed: int
@@ -319,6 +377,10 @@ class DemoResult:
     window_end: date
     repository: DemoRepoOutcome | None = None
     """P22.05: what the demo repository step did (written, unchanged, refused or no story)."""
+    projects: tuple[DemoProjectSummary, ...] = ()
+    """P22.08: one line per demo project for the ``mia demo`` output."""
+    memory: tuple[tuple[str, int], ...] = ()
+    """P22.08: (project name, notes created) for each project this run seeded; empty when none."""
 
 
 def _months(start: date, end: date) -> list[tuple[date, date]]:
@@ -2343,7 +2405,7 @@ def write_demo(
     fixed across loads (``mia.manage.setup.fix_demo_window``) passes the stored end."""
     world = build_world(seed, end=end, months=months, projects_count=projects_count, clock=clock)
     created = register_projects(store, world)
-    seed_memory(store.engine, now=clock())  # P18.11: the puzzle game's notes
+    seeded = seed_memory_counts(store.engine, now=clock())  # P18.11, P22.07: the demo notes
     # P22.05: the recipe app's repository, a local copy the planner never syncs
     repository = write_demo_repository(data_dir, store, shift_days=world.story_shift, clock=clock)
     written, skipped = write_pulls(data_dir / "lake", world.pulls)
@@ -2352,4 +2414,16 @@ def write_demo(
     tmp = truths_path.with_name(f".{truths_path.name}.tmp")
     tmp.write_text(dumps_known_truths(world.truths, world.identity), encoding="utf-8")
     tmp.replace(truths_path)
-    return DemoResult(seed, tuple(written), skipped, truths_path, created, world.start, world.end, repository)
+    names = {p.project_id: p.name for p in world.identity.projects}
+    return DemoResult(
+        seed,
+        tuple(written),
+        skipped,
+        truths_path,
+        created,
+        world.start,
+        world.end,
+        repository,
+        project_summaries(world),
+        tuple((names[pid], count) for pid, count in seeded.items() if count),
+    )

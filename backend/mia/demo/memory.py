@@ -29,7 +29,7 @@ from mia.demo.identity import (
 from mia.memory.service import MemoryService
 from mia.memory.store import NoteContent, WriteMeta
 
-__all__ = ["DEMO_MEMORY_PROJECT", "seed_memory"]
+__all__ = ["DEMO_MEMORY_PROJECT", "seed_memory", "seed_memory_counts"]
 
 DEMO_MEMORY_PROJECT: Final = ADS_PROJECT_ID
 _APP: Final = PROJECT_NAMES[0]
@@ -126,15 +126,21 @@ def seed_memory(engine: Engine, *, now: datetime) -> int:
 
     Each project is seeded only while it has no note at all (archived ones count), so a second run, or a
     project whose notes the owner changed, gets nothing (0 when every seeded project already has notes)."""
+    return sum(seed_memory_counts(engine, now=now).values())
+
+
+def seed_memory_counts(engine: Engine, *, now: datetime) -> dict[str, int]:
+    """``seed_memory`` per project (P22.08, for the ``mia demo`` output): project ID -> notes created, the
+    runlog counted as one note; a project that already had notes maps to 0."""
     service = MemoryService(engine)
-    created = 0
+    created = {DEMO_MEMORY_PROJECT: 0, STORY_PROJECT_ID: 0}
     if not service.store.list(DEMO_MEMORY_PROJECT, include_archived=True):
         for slug, content in _NOTES:
             service.create(DEMO_MEMORY_PROJECT, slug, content, _META, now=now)
         for text, refs in _RUNLOG:
             service.log(DEMO_MEMORY_PROJECT, text, refs, _META, now=now)
-        created += len(_NOTES) + 1
+        created[DEMO_MEMORY_PROJECT] = len(_NOTES) + 1
     if not service.store.list(STORY_PROJECT_ID, include_archived=True):
         service.create(STORY_PROJECT_ID, "overview", _RECIPE_OVERVIEW, _META, now=now)
-        created += 1
+        created[STORY_PROJECT_ID] = 1
     return created

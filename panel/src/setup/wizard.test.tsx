@@ -29,6 +29,11 @@ const PASSWORD = "correct horse battery staple";
 /** The code `mia setup-token` printed (P16.15): step 2 sends it with the password. */
 const SETUP_CODE = "mia_setup_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 const KEY_BYTES = new Uint8Array(32).fill(7);
+/** P22.08: the starter questions the backend returns after a done demo load (`mia.demo.questions`). */
+const DEMO_QUESTIONS: SetupState["starter_questions"] = [
+  { text: "Why is Saffron Ladder earning less than my other apps?", needs: "all_projects" },
+  { text: "Which Mossy Riddle campaign should I pause?", needs: "project" },
+];
 
 /** An in-memory stand-in for the panel API of P2.02/P2.03, enough to drive the wizard. */
 class FakePanel {
@@ -46,6 +51,10 @@ class FakePanel {
   demo: SetupState["demo"]["status"] = "idle";
   projectId: string | null = null;
   completed = false;
+  /** What GET /api/setup lists once the demo load is done (P22.08); always empty on the connect path. */
+  starterQuestions: SetupState["starter_questions"] = DEMO_QUESTIONS;
+  /** Whether the connections report synced data (R-23: Done asks the founder's question then). */
+  hasData = false;
   tokens = 0;
   /** The panel's public HTTPS URL; null keeps remote agents (and ChatGPT) blocked. */
   publicUrl: string | null = null;
@@ -150,6 +159,7 @@ class FakePanel {
       project_id: this.projectId,
       completed: this.completed,
       completed_at: this.completed ? "2026-10-31T12:05:00Z" : null,
+      starter_questions: this.mode === "demo" && this.demo === "done" ? this.starterQuestions : [],
     };
   }
 
@@ -292,7 +302,7 @@ class FakePanel {
             last_sync_at: null,
             sync: {
               activity: "idle",
-              has_data: false,
+              has_data: this.hasData,
               feeds_total: 1,
               feeds_done: 0,
               feeds_failed: 0,
@@ -498,6 +508,20 @@ function actionRow(): string[] {
 }
 
 /** A signed-in owner whose password is set; the wizard starts at the encryption key step. */
+/** P22.08: the starter questions as a list with one copy button each, and the token each one needs. */
+function expectStarterQuestions() {
+  const list = screen.getByRole("list", { name: "Ask your agent" });
+  const items = within(list).getAllByRole("listitem");
+  expect(items.map((item) => item.querySelector("q")?.textContent)).toEqual(
+    DEMO_QUESTIONS.map((q) => q.text),
+  );
+  expect(items[0]).toHaveTextContent("needs a token for all projects");
+  expect(items[1]).toHaveTextContent("needs a token for its project");
+  for (const q of DEMO_QUESTIONS) {
+    expect(within(list).getByRole("button", { name: `Copy: ${q.text}` })).toBeInTheDocument();
+  }
+}
+
 function signedInPanel() {
   const panel = new FakePanel();
   panel.passwordSet = true;
@@ -624,6 +648,9 @@ describe("setup wizard", () => {
     await screen.findByText(/The demo data is loaded/);
     // P20.06: step 4's loaded state says which dates the demo covers
     expect(screen.getByText("Demo data: 21 Dec 2025 – 20 Dec 2026 (UTC)")).toBeInTheDocument();
+    // P22.08: the demo-ready screen lists the API's starter questions, each with its own copy button
+    expectStarterQuestions();
+    expect(screen.queryByText(FOUNDER_QUESTION)).toBeNull();
     expect(button("Back")).toBeEnabled();
     click("Continue");
 
@@ -685,14 +712,14 @@ describe("setup wizard", () => {
     expect(within(checklist).queryByText(/Snap Notes/)).toBeNull();
     expect(within(checklist).queryByRole("link", { name: "Connect a source" })).toBeNull();
     expect(panel.projectId).toBeNull();
-    // R-23: the demo has data, so Done asks the founder's question; Done has no Back
-    expect(screen.getByRole("region", { name: "Ask your agent" })).toHaveTextContent(
-      FOUNDER_QUESTION,
-    );
-    click("Copy Ask your agent");
-    // P13.32: one label for the question
+    // P22.08: in demo mode Done lists the starter questions instead of the founder's question; no Back
+    expectStarterQuestions();
+    expect(screen.queryByText(FOUNDER_QUESTION)).toBeNull();
+    click(`Copy: ${DEMO_QUESTIONS[0]?.text ?? ""}`);
+    // P13.32: one label for the questions
     expect(screen.queryByText(/Question for your agent/)).toBeNull();
-    expect(writeText).toHaveBeenCalledWith(FOUNDER_QUESTION);
+    expect(writeText).toHaveBeenCalledWith(DEMO_QUESTIONS[0]?.text);
+    expect(await screen.findByText("Question copied")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
     expect(screen.getByRole("link", { name: "Go to projects" })).toHaveAttribute("href", "/");
     expect(screen.getByRole("link", { name: "Open Agents" })).toHaveAttribute("href", "/agents");
@@ -1050,6 +1077,48 @@ describe("setup wizard", () => {
     panel.authHold = null;
     release();
     await step("Encryption key");
+  });
+
+  it("shows the health question in demo mode when the API lists no starter question", async () => {
+    const panel = projectPanel();
+    panel.projectId = null;
+    panel.mode = "demo";
+    panel.demo = "done";
+    panel.completed = true;
+    panel.starterQuestions = [];
+    renderPanel(panel, "/setup?step=9");
+    await step("Done");
+    expect(screen.getByRole("region", { name: "Ask your agent" })).toHaveTextContent(
+      HEALTH_QUESTION,
+    );
+    expect(screen.queryByText(FOUNDER_QUESTION)).toBeNull();
+  });
+
+  it("keeps the founder's question on the connect path once data exists", async () => {
+    const panel = projectPanel();
+    panel.mode = "connect";
+    panel.completed = true;
+    panel.hasData = true;
+    panel.connections = [
+      {
+        connection_id: "c-1",
+        display_name: "Example Revenue",
+        level: "project",
+        owner_project_id: "p-abc",
+        status: "ok",
+        credential_set: true,
+        needs_sign_in: false,
+        expires_at: null,
+      },
+    ];
+    renderPanel(panel, "/setup?step=9");
+    await step("Done");
+    await waitFor(() => {
+      expect(screen.getByRole("region", { name: "Ask your agent" })).toHaveTextContent(
+        FOUNDER_QUESTION,
+      );
+    });
+    expect(screen.queryByText(DEMO_QUESTIONS[0]?.text ?? "")).toBeNull();
   });
 
   it("goes back from the agent step to the choice in demo mode", async () => {

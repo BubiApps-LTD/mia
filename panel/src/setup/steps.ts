@@ -41,7 +41,8 @@ export const DEMO_SKIPPED_STEPS: readonly StepNumber[] = [5, 6, 7];
 
 /** Done's question before any data exists: a health check of what is connected (P13.27, R-23). */
 export const HEALTH_QUESTION = "What's connected in MIA and how fresh is the data?";
-/** Done's question once data exists: the question the founder came for (R-23). */
+/** Done's question once data exists on the connect path: the question the founder came for (R-23); the demo
+ * path shows its starter questions instead (P22.08). */
 export const FOUNDER_QUESTION =
   "Using MIA, compare ad spend with revenue after refunds per campaign for the last 30 days.";
 

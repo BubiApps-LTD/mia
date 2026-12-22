@@ -4,7 +4,7 @@
 
 Each tool's `inputSchema` and `outputSchema` as the MIA MCP server lists them. The contracts, scopes and project rules are in [tools](tools.md); this page is only the machine schemas.
 
-Context cost: `tools/list`: 466,865 bytes, about 155,622 tokens (measured 2026-12-22); tokens are bytes / 3 rounded up, the `mcp:budget` convention. Which clients load the whole list: [server](server.md#context-cost).
+Context cost: `tools/list`: 468,477 bytes, about 156,159 tokens (measured 2026-12-22); tokens are bytes / 3 rounded up, the `mcp:budget` convention. Which clients load the whole list: [server](server.md#context-cost).
 
 ## action_verify_manual
 
@@ -22444,6 +22444,14 @@ Context cost: `tools/list`: 466,865 bytes, about 155,622 tokens (measured 2026-1
               }
             ],
             "title": "Completed At"
+          },
+          "starter_questions": {
+            "description": "What to ask the agent about the demo window, the list `mia demo` prints (P22.08); empty until the demo load is done and always empty on the connect path.",
+            "items": {
+              "$ref": "#/$defs/StarterQuestion"
+            },
+            "title": "Starter Questions",
+            "type": "array"
           }
         },
         "required": [
@@ -22452,7 +22460,8 @@ Context cost: `tools/list`: 466,865 bytes, about 155,622 tokens (measured 2026-1
           "demo",
           "project_id",
           "completed",
-          "completed_at"
+          "completed_at",
+          "starter_questions"
         ],
         "title": "SetupState",
         "type": "object"
@@ -22507,6 +22516,32 @@ Context cost: `tools/list`: 466,865 bytes, about 155,622 tokens (measured 2026-1
           "panel_page"
         ],
         "title": "SetupStepInfo",
+        "type": "object"
+      },
+      "StarterQuestion": {
+        "additionalProperties": false,
+        "description": "One question the human can paste into their agent after the demo load.",
+        "properties": {
+          "text": {
+            "description": "The question, as the human asks it; it holds no figure.",
+            "title": "Text",
+            "type": "string"
+          },
+          "needs": {
+            "description": "The token it needs: all_projects (it compares the demo apps) or project (one app).",
+            "enum": [
+              "all_projects",
+              "project"
+            ],
+            "title": "Needs",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "needs"
+        ],
+        "title": "StarterQuestion",
         "type": "object"
       },
       "UntrustedFields": {
@@ -22906,6 +22941,14 @@ Context cost: `tools/list`: 466,865 bytes, about 155,622 tokens (measured 2026-1
               }
             ],
             "title": "Completed At"
+          },
+          "starter_questions": {
+            "description": "What to ask the agent about the demo window, the list `mia demo` prints (P22.08); empty until the demo load is done and always empty on the connect path.",
+            "items": {
+              "$ref": "#/$defs/StarterQuestion"
+            },
+            "title": "Starter Questions",
+            "type": "array"
           }
         },
         "required": [
@@ -22914,7 +22957,8 @@ Context cost: `tools/list`: 466,865 bytes, about 155,622 tokens (measured 2026-1
           "demo",
           "project_id",
           "completed",
-          "completed_at"
+          "completed_at",
+          "starter_questions"
         ],
         "title": "SetupState",
         "type": "object"
@@ -22969,6 +23013,32 @@ Context cost: `tools/list`: 466,865 bytes, about 155,622 tokens (measured 2026-1
           "panel_page"
         ],
         "title": "SetupStepInfo",
+        "type": "object"
+      },
+      "StarterQuestion": {
+        "additionalProperties": false,
+        "description": "One question the human can paste into their agent after the demo load.",
+        "properties": {
+          "text": {
+            "description": "The question, as the human asks it; it holds no figure.",
+            "title": "Text",
+            "type": "string"
+          },
+          "needs": {
+            "description": "The token it needs: all_projects (it compares the demo apps) or project (one app).",
+            "enum": [
+              "all_projects",
+              "project"
+            ],
+            "title": "Needs",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "needs"
+        ],
+        "title": "StarterQuestion",
         "type": "object"
       },
       "UntrustedFields": {

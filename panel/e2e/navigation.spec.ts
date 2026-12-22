@@ -90,6 +90,7 @@ const API: Record<string, unknown> = {
   "/api/setup": {
     completed: true,
     completed_at: "2026-10-31T12:05:00Z",
+    starter_questions: [],
     mode: "connect",
     project_id: "p-1",
     demo: { status: "idle", error: null },

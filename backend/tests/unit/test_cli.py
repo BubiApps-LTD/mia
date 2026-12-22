@@ -335,7 +335,7 @@ def test_demo_end_pins_the_window_and_a_later_run_reuses_it(
     monkeypatch.setattr(cli, "_utcnow", lambda: DEMO_DAY)
     folder = tmp_path / "data"
     assert cli.main(["demo", "--data-dir", str(folder), "--end", "2026-09-30"]) == 0
-    assert "demo window: 2025-10-01 to 2026-09-30 (UTC)" in capsys.readouterr().out
+    assert ", 2025-10-01 to 2026-09-30 (UTC), seed " in capsys.readouterr().out
     # a later day without --end keeps the stored window; the same --end is accepted, another is refused
     monkeypatch.setattr(cli, "_utcnow", lambda: DEMO_DAY + timedelta(days=40))
     assert cli.main(["demo", "--data-dir", str(folder)]) == 0
@@ -376,7 +376,7 @@ def test_demo_rerun_on_a_pre_window_folder_keeps_its_dataset(
     monkeypatch.setattr(cli, "_utcnow", lambda: DEMO_DAY)
     assert cli.main(["demo", "--data-dir", str(folder)]) == 0
     out = capsys.readouterr().out
-    assert "demo window: 2025-10-01 to 2026-09-30 (UTC)" in out
+    assert ", 2025-10-01 to 2026-09-30 (UTC), seed " in out
     assert "pulls written: 0," in out
     assert sorted(p.name for p in (folder / "lake").rglob("*.parquet")) == pulls
     after = json.loads(truths.read_text(encoding="utf-8"))
@@ -399,7 +399,7 @@ def test_demo_rerun_on_a_restored_legacy_folder_without_truths_keeps_its_dataset
     monkeypatch.setattr(cli, "_utcnow", lambda: DEMO_DAY)
     assert cli.main(["demo", "--data-dir", str(folder)]) == 0
     out = capsys.readouterr().out
-    assert "demo window: 2025-10-01 to 2026-09-30 (UTC)" in out
+    assert ", 2025-10-01 to 2026-09-30 (UTC), seed " in out
     assert "pulls written: 0," in out
     assert sorted(p.name for p in (folder / "lake").rglob("*.parquet")) == pulls
     assert json.loads(truths.read_text(encoding="utf-8"))["window"] == {
@@ -424,7 +424,7 @@ def test_demo_rerun_without_a_stored_window_reuses_the_truths_file_window(
     truths.write_text(json.dumps({"window": {"start": "2025-11-01", "end": "2026-10-31"}}), encoding="utf-8")
     assert cli.main(["demo", "--data-dir", str(folder)]) == 0
     assert written.ends == [date(2026, 10, 31)]
-    assert "demo window: 2025-11-01 to 2026-10-31 (UTC)" in capsys.readouterr().out
+    assert ", 2025-11-01 to 2026-10-31 (UTC), seed " in capsys.readouterr().out
 
 
 def test_demo_without_end_ends_yesterday(
@@ -435,4 +435,4 @@ def test_demo_without_end_ends_yesterday(
     monkeypatch.setattr(cli, "_utcnow", lambda: DEMO_DAY)
     assert cli.main(["demo", "--data-dir", str(tmp_path / "data")]) == 0
     assert written.ends == [date(2026, 12, 20)]
-    assert "demo window: 2025-12-21 to 2026-12-20 (UTC)" in capsys.readouterr().out
+    assert ", 2025-12-21 to 2026-12-20 (UTC), seed " in capsys.readouterr().out

@@ -70,8 +70,9 @@ from mia.connectors.livecheck import (
 )
 from mia.connectors.registry import CONNECTORS, ConnectorFactory, connector_by_id
 from mia.datadir import WAREHOUSE_FILE, init_data_dir
-from mia.demo.generator import DemoConflictError, write_demo
-from mia.demo.identity import DEFAULT_SEED
+from mia.demo.generator import DemoConflictError, DemoResult, write_demo
+from mia.demo.identity import DEFAULT_SEED, STORY_PROJECT_ID
+from mia.demo.questions import starter_questions
 from mia.demo.window import DemoWindowError, parse_end
 from mia.doctor import run_doctor
 from mia.lake import LakeWriteError
@@ -192,18 +193,51 @@ def _demo(args: argparse.Namespace) -> int:
             return 2
     finally:
         engine.dispose()
-    print(f"demo seed: {result.seed}")
-    print(f"demo window: {result.window_start} to {result.window_end} (UTC)")
-    print(f"projects created: {result.projects_created}")
-    print(f"pulls written: {len(result.written)}, already in the lake: {result.skipped}")
-    print(f"known truths (seeded, never computed by MIA): {result.truths_path}")
-    if result.repository is not None:
-        print(result.repository.message)
+    for line in demo_report(result):
+        print(line)
+    return 0
+
+
+_NEEDS: Final = {"all_projects": "all-projects token", "project": "project token"}
+
+
+def demo_report(result: DemoResult) -> list[str]:
+    """What ``mia demo`` prints (P22.08, demo-story §4): what was loaded, the window and what to ask."""
+    lines = [
+        f"MIA demo: synthetic data for {len(result.projects)} apps (iOS + Android), {result.window_start} to "
+        f"{result.window_end} (UTC), seed {result.seed}"
+    ]
+    width = max((len(p.name) for p in result.projects), default=0) + 2
+    repo = result.repository
+    local_copy = repo is not None and repo.status in ("written", "unchanged")
+    for project in result.projects:
+        head = f"  {project.name.ljust(width)}{project.currency}  "
+        sources = ", ".join(project.sources)
+        if local_copy and repo is not None and project.project_id == STORY_PROJECT_ID:
+            lines.append(f"{head}{sources},")
+            lines.append(" " * len(head) + f"repository {repo.repo} (local copy)")
+        else:
+            lines.append(head + sources)
+    if repo is not None and not local_copy and repo.status != "no_story":
+        lines.append(repo.message)
+    lines.append(f"projects created: {result.projects_created}")
+    lines.append(f"pulls written: {len(result.written)}, already in the lake: {result.skipped}")
+    if result.memory:
+        notes = ", ".join(f"{name} {n} note{'s' if n != 1 else ''}" for name, n in result.memory)
+        lines.append(f"project memory: {notes}")
+    else:
+        lines.append("project memory: nothing added (every demo project already has notes)")
+    lines.append(f"known truths (seeded, never computed by MIA): {result.truths_path}")
     # P22.06 (D-13): only the panel's or setup_step's demo load holds the master key and seals the sandbox
     # write records of the demo ad connections; a shell load leaves ad writes not enabled
-    print("demo ad writes: not enabled (load the demo from the panel or setup_step to try the approval loop)")
-    print("next: mia rebuild-warehouse")
-    return 0
+    lines.append(
+        "demo ad writes: not enabled (load the demo from the panel or setup_step to try the approval loop)"
+    )
+    lines += ["", "next: mia rebuild-warehouse, then ask your agent:"]
+    lines += [
+        f"  {q.text}  ({_NEEDS[q.needs]})" for q in starter_questions(result.window_start, result.window_end)
+    ]
+    return lines
 
 
 def _rebuild_warehouse(args: argparse.Namespace) -> int:

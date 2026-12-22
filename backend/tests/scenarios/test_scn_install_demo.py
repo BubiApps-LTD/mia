@@ -165,7 +165,7 @@ async def test_last_30_days_has_rows(
     monkeypatch.setattr(cli_module, "_utcnow", lambda: datetime(2026, 12, 21, 9, 0, tzinfo=UTC))
     cli(capsys, "init", "--data-dir", str(folder), "--key-file", str(key))
     loaded = cli(capsys, "demo", "--data-dir", str(folder))
-    assert "demo window: 2025-12-21 to 2026-12-20 (UTC)" in loaded
+    assert ", 2025-12-21 to 2026-12-20 (UTC), seed " in loaded
     cli(capsys, "rebuild-warehouse", "--data-dir", str(folder))
 
     with TestClient(create_app(master_key_path=key, data_dir=folder)) as site:

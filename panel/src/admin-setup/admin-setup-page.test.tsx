@@ -55,6 +55,7 @@ function fakePanel(posted: string[], gone = false) {
           project_id: null,
           completed: false,
           completed_at: null,
+          starter_questions: [],
         };
       } else {
         status = 404;

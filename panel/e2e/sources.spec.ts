@@ -145,6 +145,7 @@ const AT_SOURCES = {
   project_id: "p-1",
   completed: false,
   completed_at: null,
+  starter_questions: [],
 };
 
 async function expectOneScreen(page: Page, where: string): Promise<void> {

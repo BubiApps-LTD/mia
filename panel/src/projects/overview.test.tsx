@@ -50,6 +50,7 @@ function setupState(over: Partial<SetupState["master_key"]> = {}): SetupState {
     project_id: "p-1",
     completed: true,
     completed_at: "2026-11-01T12:05:00Z",
+    starter_questions: [],
   };
 }
 

@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """P16.13: an agent sees where setup stands (``setup_status``) and does the wizard steps without a secret
-(``setup_step``: mode, first project, complete) through the same shared steps as the panel's wizard.
+(``setup_step``: mode, first project, complete) through the same shared steps as the panel's wizard; after a
+done demo load the state carries the starter questions `mia demo` prints (P22.08).
 
 The refusals carry the panel's reasons; a project-restricted token or one without the configure scope is
 refused and changes nothing; the master key never reaches a result (U-08/S-01).
@@ -22,6 +23,8 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mia.app import create_app
 from mia.demo.generator import DemoResult, write_demo
 from mia.demo.identity import PROJECT_NAMES
+from mia.demo.questions import starter_questions
+from mia.demo.window import window_start
 from mia.manage.setup import DemoLoader, admin_auth
 from mia.mcp.reader import Caller
 from mia.mcp.tokens import TokenStore
@@ -360,3 +363,49 @@ async def test_a_later_load_keeps_the_window_and_writes_no_pull(fresh: TestClien
     assert results[0].written
     assert results[1].written == ()
     assert results[1].skipped == len(results[0].written)
+
+
+# --- P22.08: the starter questions --------------------------------------------------------------------------
+
+
+def _questions(end: date) -> list[dict[str, str]]:
+    return [q.model_dump() for q in starter_questions(window_start(end, 12), end)]
+
+
+async def test_starter_questions_appear_only_after_a_done_demo_load(
+    fresh: TestClient, data_dir: Path
+) -> None:
+    signed_in = fresh.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(fresh)})
+    assert signed_in.status_code == 201
+    status = await _data(fresh, READ_ONLY, "setup_status")
+    assert status["state"]["starter_questions"] == []  # before any choice
+
+    def broken(folder: Path, engine: Any) -> None:
+        raise RuntimeError("disk full")
+
+    fresh.app.state.clock = _Clock(DAY)  # type: ignore[attr-defined]
+    fresh.app.state.demo_loader = DemoLoader(data_dir, load=broken, clock=_Clock(DAY))  # type: ignore[attr-defined]
+    await _data(fresh, CONFIGURE, "setup_step", {"step": "mode", "mode": "demo", "end": "2026-09-30"})
+    fresh.app.state.demo_loader.join(10)  # type: ignore[attr-defined]
+    failed = await _data(fresh, READ_ONLY, "setup_status")
+    assert failed["state"]["demo"]["status"] == "failed"
+    assert failed["state"]["starter_questions"] == []
+
+    _stub_loader(fresh, data_dir, _Clock(DAY))
+    await _data(fresh, CONFIGURE, "setup_step", {"step": "mode", "mode": "demo"})
+    fresh.app.state.demo_loader.join(10)  # type: ignore[attr-defined]
+    done = await _data(fresh, READ_ONLY, "setup_status")
+    assert done["state"]["demo"]["status"] == "done"
+    expected = _questions(date(2026, 9, 30))
+    assert done["state"]["starter_questions"] == expected  # the very list `mia demo` prints
+    assert {q["needs"] for q in expected} == {"all_projects", "project"}
+    assert fresh.get("/api/setup").json()["starter_questions"] == expected  # the panel's list
+
+
+async def test_the_connect_path_never_returns_starter_questions(fresh: TestClient) -> None:
+    fresh.app.state.panel_auth.set_initial_password(PASSWORD)  # type: ignore[attr-defined]
+    after_mode = await _data(fresh, CONFIGURE, "setup_step", {"step": "mode", "mode": "connect"})
+    assert after_mode["state"]["starter_questions"] == []
+    await _data(fresh, CONFIGURE, "setup_step", {"step": "first_project", "name": "Kitchen Atlas"})
+    done = await _data(fresh, CONFIGURE, "setup_step", {"step": "complete"})
+    assert done["state"]["starter_questions"] == []
