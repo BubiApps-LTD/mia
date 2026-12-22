@@ -24,7 +24,13 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { CopyCommand } from "@/components/copy-command";
-import { COMPOSE_PROJECT, copyKeyCommand, isContainerKeyPath, KEY_LOSS_LINE } from "@/lib/key-loss";
+import {
+  COMPOSE_PROJECT,
+  copyKeyCommand,
+  isContainerKeyPath,
+  isKeyVolumePath,
+  KEY_LOSS_LINE,
+} from "@/lib/key-loss";
 import { PasswordInput } from "@/components/password-input";
 import { describeUserAgent } from "@/lib/user-agent";
 import { SETTINGS_PAGES } from "@/shell/nav";
@@ -437,12 +443,23 @@ function MasterKeySection({ state }: { state: SettingsState }) {
           <h3 className="font-semibold">Copy key file off the server</h3>
           {isContainerKeyPath(key.path) ? (
             <p data-copy-key-line="">
-              This path is inside the MIA container. On the server the file sits next to{" "}
-              <code className="font-mono">compose.yaml</code> (or where{" "}
-              <code className="font-mono">MIA_MASTER_KEY_FILE</code> points). Run this on your
-              computer to copy it (<code className="font-mono">-p {COMPOSE_PROJECT}</code> is the
-              project name in <code className="font-mono">compose.yaml</code>; use yours if you
-              started MIA with another <code className="font-mono">-p</code>):
+              This path is inside the MIA container.{" "}
+              {isKeyVolumePath(key.path) ? (
+                <>
+                  On the server the file lives in the Docker volume{" "}
+                  <code className="font-mono">mia-keys</code>, so read it through the container.
+                </>
+              ) : (
+                <>
+                  On the server the file sits next to{" "}
+                  <code className="font-mono">compose.yaml</code> (or where{" "}
+                  <code className="font-mono">MIA_MASTER_KEY_FILE</code> points).
+                </>
+              )}{" "}
+              Run this on your computer to copy it (
+              <code className="font-mono">-p {COMPOSE_PROJECT}</code> is the project name in{" "}
+              <code className="font-mono">compose.yaml</code>; use yours if you started MIA with
+              another <code className="font-mono">-p</code>):
             </p>
           ) : (
             <p data-copy-key-line="">Run this on your computer to copy the key file:</p>

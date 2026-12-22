@@ -150,6 +150,8 @@ function mcp(active: boolean): McpTab {
             created_at: "2026-11-01T12:00:00Z",
             revoked_at: null,
             active: true,
+            kind: "token",
+            expires_at: null,
           },
         ]
       : [],

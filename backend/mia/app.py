@@ -21,6 +21,7 @@ from fastapi.exceptions import RequestValidationError
 from mcp.server.auth.provider import TokenVerifier
 from sqlalchemy import Engine
 from starlette.routing import Route
+from starlette.types import ASGIApp, Message, Scope
 
 from mia import __version__
 from mia.actions.approval import KEY_BYTES as APPROVAL_KEY_BYTES
@@ -71,7 +72,14 @@ from mia.mcp.server import MCP_PATH, apply_public_url, build_server, mount_app
 from mia.mcp.setup_tools import SetupToolService
 from mia.mcp.source_tools import SourceToolService
 from mia.mcp.sync_tool import SyncRequestService
-from mia.mcp.tokens import StateTokenVerifier, local_origin
+from mia.mcp.tokens import (
+    BANNER_LOGGER,
+    StateTokenVerifier,
+    first_start_banner,
+    local_origin,
+    sweep_expired_tokens,
+    try_demo,
+)
 from mia.mcp.unassigned_tools import UnassignedToolService
 from mia.oauth.registry import client_lookup
 from mia.oauth.server import OAuthTokenVerifier, protect_mcp
@@ -101,7 +109,7 @@ from mia.state.human_links import SWEEP_EVERY as HUMAN_LINK_SWEEP_EVERY
 from mia.state.human_links import sweep_expired
 from mia.state.records import SqliteRecordStore
 from mia.state.settings import dispatch_limits, public_url, read_deny
-from mia.state.setup import mark_master_key_generated
+from mia.state.setup import mark_master_key_generated, setup_completed
 from mia.supervisor import QueryWorkerSupervisor
 from mia.upgrade import check_for_update, models_changed, prepare_startup
 from mia.vault import MASTER_KEY_PATH_ENV, REDACTOR, Vault, install_log_redaction, load_master_key
@@ -156,6 +164,52 @@ def dispatch_policy(pulls: ConnectionPulls) -> Callable[[str, JobKind], BucketPo
     return policy
 
 
+async def healthz_green(app: ASGIApp) -> bool:
+    """Call the app's own ``/healthz`` in process (no socket, U-05) and say whether it answered 200."""
+    status: list[int] = []
+
+    async def receive() -> Message:
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(message: Message) -> None:
+        if message["type"] == "http.response.start":
+            status.append(int(message["status"]))
+
+    scope: Scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "GET",
+        "scheme": "http",
+        "path": "/healthz",
+        "raw_path": b"/healthz",
+        "query_string": b"",
+        "root_path": "",
+        "headers": [(b"host", b"127.0.0.1")],
+        "client": ("127.0.0.1", 0),
+        "server": ("127.0.0.1", 8790),
+    }
+    await app(scope, receive, send)
+    return status == [200]
+
+
+async def announce_first_start(app: ASGIApp, engine: Engine) -> None:
+    """Log the first-start banner (P21.02) while ``setup.completed_at`` is unset, after a green ``/healthz``.
+
+    The banner never holds a token (M33 option 2); the log redactor stays as a second fence. A failure here
+    never stops the service: the banner is a hint, the panel and ``mia setup-token`` stay the way in.
+    """
+    try:
+        if await anyio.to_thread.run_sync(setup_completed, engine):
+            return
+        if not await healthz_green(app):
+            log.warning("the /healthz self-check did not pass; no first-start banner")
+            return
+        logging.getLogger(BANNER_LOGGER).info(first_start_banner(local_origin(), demo=try_demo()))
+    except Exception:
+        log.exception("printing the first-start banner failed")
+
+
 def create_app(
     *,
     master_key_path: Path | None = None,
@@ -186,6 +240,7 @@ def create_app(
         else configured_trusted_proxies()
     )
     local_origin()  # P20.03 (S-09): a MIA_LOCAL_URL that is not a plain-http loopback origin stops startup
+    try_demo()  # P21.02: a MIA_TRY other than demo or empty stops startup
     key_path = master_key_path if master_key_path is not None else configured_master_key_path()
     app_state: dict[str, Engine] = {}
     # P10.01: OAuth access tokens (bound to the public URL's /mcp resource) next to the panel bearer tokens.
@@ -446,6 +501,11 @@ def create_app(
                 await anyio.to_thread.run_sync(sweep_expired, engine)
             except Exception:
                 log.exception("sweeping the expired human links failed; it is tried again shortly")
+            try:
+                # P21.03: an expired MCP token (a helper token) leaves the list seven days after its expiry
+                await anyio.to_thread.run_sync(sweep_expired_tokens, engine)
+            except Exception:
+                log.exception("sweeping the expired MCP tokens failed; it is tried again shortly")
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(stop.wait(), HUMAN_LINK_SWEEP_EVERY.total_seconds())
 
@@ -603,6 +663,8 @@ def create_app(
         ),
         # P16.09: requestState is sealed under a key derived from the master key, so it survives a restart
         state_key=lambda: loaded.key.material() if (loaded := _app_attr("master_key")) is not None else None,
+        # P21.04: the setup principal's demo reads check the install's state on every call
+        state_engine=lambda: app_state.get("engine"),
     )
     # P10.01: a 401 from /mcp names the RFC 9728 metadata once the public HTTPS URL is set.
     mcp_app = protect_mcp(mount_app(mcp_server), lambda: app_state.get("engine"))
@@ -621,7 +683,7 @@ def create_app(
     async def serve(app: FastAPI) -> AsyncIterator[None]:
         # S-01: load the master key on startup; the key file is generated on first start. A missing,
         # unreadable or malformed key stops startup instead of running without a vault.
-        app.state.master_key = load_master_key(key_path)
+        app.state.master_key = load_master_key(key_path, state_file=state_path(data_dir))
         # P10.06: version check, pre-upgrade backup, lake format and migrations before the state opens; a
         # failed migration puts state.sqlite back and stops startup with the rollback instructions.
         app.state.upgrade = await anyio.to_thread.run_sync(prepare_startup, folder)
@@ -665,9 +727,11 @@ def create_app(
             # queued on the first plan, daily gap scan), published by the warehouse publisher; the credential
             # is decrypted here, in the writer (T-01, U-06, U-08).
             # P14.06: the shipped sources that need no credential (ECB rates) are built-in connections,
-            # added before the scheduler plans its first tick (also on an upgraded install)
+            # added before the scheduler plans its first tick (also on an upgraded install). The throwaway
+            # demo container (MIA_TRY=demo) gets none, like any demo install (P21 review r1): a real ECB
+            # backfill would replace the demo's synthetic rates.
             try:
-                if ADD_BUILTINS:
+                if ADD_BUILTINS and not try_demo():
                     ensure_builtin_connections(app.state.state_engine, pull_connectors())
             except Exception:
                 log.exception("adding the built-in connections failed; the next start tries again")
@@ -735,6 +799,8 @@ def create_app(
             apply_public_url(mcp_server, public_url(app.state.state_engine))
             # A mounted app's own lifespan never runs: the MCP session manager runs here (ADR-0027).
             async with mcp_server.session_manager.run():
+                # P21.02: once per start while setup is open, after a green /healthz, the client lines
+                await announce_first_start(app, app.state.state_engine)
                 yield
         finally:
             stop.set()

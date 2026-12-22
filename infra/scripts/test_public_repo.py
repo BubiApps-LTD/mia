@@ -52,8 +52,10 @@ def test_readme():
     steps = re.findall(r'^### (\d)\. ', install, flags=re.M)
     assert steps == ['1', '2', '3'], f'install must have exactly three numbered steps, got {steps}'
     compose = yaml.safe_load(read('deploy/compose.yaml'))
-    secret_file = compose['secrets']['mia_master_key']['file']
-    assert 'mia_master_key' in secret_file
+    # P21.01: the master key lives in the key volume mia-keys at /keys; the README says how to back it up
+    assert 'mia-keys:/keys' in compose['services']['mia']['volumes'], 'compose lost the key volume'
+    assert 'mia-keys' in compose['volumes'], 'compose does not declare the key volume'
+    assert '/keys/mia_master_key' in install and 'mia-keys' in install, 'install section lacks the key backup line'
     for needle in ('mia_master_key', 'docker compose up', '127.0.0.1:8790', 'claude mcp add --transport http mia'):
         assert needle in install, f'install section lacks {needle!r}'
     # P20.03: MIA_PORT moves the host port; its default is the 8790 the README documents

@@ -57,6 +57,8 @@ function token(overrides: Partial<McpTokenInfo>): McpTokenInfo {
     created_at: "2026-10-30T08:00:00Z",
     revoked_at: null,
     active: true,
+    kind: "token",
+    expires_at: null,
     ...overrides,
   };
 }
@@ -608,6 +610,88 @@ describe("Agents page tokens and calls", () => {
     expect(rows[1]).toHaveTextContent("ProjectsSnap Notes");
     expect(rows[1]).toHaveTextContent("user-level tables refused");
     expect(document.body).not.toHaveTextContent(SECRET);
+  });
+
+  it("lists header helper tokens in their own group with their expiry (P21.03)", async () => {
+    const fake = new FakeMcp();
+    fake.tokens.push(
+      token({
+        token_id: "tok_helper_live",
+        name: "agent-header",
+        scopes: ["configure", "secrets"],
+        kind: "helper",
+        expires_at: "2026-10-30T20:00:00Z",
+      }),
+      token({
+        token_id: "tok_helper_old",
+        name: "agent-header",
+        scopes: ["configure", "secrets"],
+        kind: "helper",
+        expires_at: "2026-10-29T20:00:00Z",
+        active: false,
+      }),
+    );
+    renderPanel(fake);
+    await openTab("Access tokens");
+    const own = await screen.findByRole("list", { name: "Tokens" });
+    expect(within(own).getAllByRole("listitem")).toHaveLength(2);
+    expect(screen.getByRole("heading", { name: "Tokens (2)" })).toBeInTheDocument();
+    const helpers = screen.getByRole("list", { name: "Header helper tokens" });
+    const rows = within(helpers).getAllByRole("listitem");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toHaveTextContent("tok_helper_live");
+    expect(rows[0]).toHaveTextContent("StatusActive");
+    expect(rows[0]).toHaveTextContent("Expires");
+    expect(rows[1]).toHaveTextContent("StatusExpired");
+    // only the live helper token can still be revoked
+    expect(within(helpers).getAllByRole("button", { name: /Revoke/ })).toHaveLength(1);
+  });
+
+  it("lists the local agent grant with its scopes and Revoke, which asks first (P21.08)", async () => {
+    const server = new FakeMcp();
+    server.tokens.push(
+      token({
+        token_id: "grant_local",
+        name: "Local agent (agent-header)",
+        scopes: ["read", "memory", "configure"],
+        projects: ["p-snap"],
+        kind: "grant",
+      }),
+    );
+    renderPanel(server);
+    await openTab("Access tokens");
+    const own = await screen.findByRole("list", { name: "Tokens" });
+    expect(within(own).queryByText("Local agent (agent-header)")).toBeNull();
+    const grants = screen.getByRole("list", { name: "Local agent access" });
+    const [row] = within(grants).getAllByRole("listitem");
+    expect(row).toHaveTextContent("grant_local");
+    expect(row).toHaveTextContent("PermissionsRead data, Write project memory, Change setup");
+    expect(row).toHaveTextContent("ProjectsSnap Notes");
+    fireEvent.click(
+      within(grants).getByRole("button", { name: "Revoke Local agent (agent-header)" }),
+    );
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Revoke Local agent (agent-header)?",
+    });
+    expect(dialog).toHaveTextContent("agent-header stops making tokens for it");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+    });
+    expect(server.requests).toEqual([]);
+    fireEvent.click(
+      within(grants).getByRole("button", { name: "Revoke Local agent (agent-header)" }),
+    );
+    fireEvent.click(
+      within(await screen.findByRole("alertdialog")).getByRole("button", {
+        name: "Revoke access",
+      }),
+    );
+    await waitFor(() => {
+      expect(server.requests).toEqual([
+        { method: "POST", path: "/api/mcp/tokens/grant_local/revoke", body: null },
+      ]);
+    });
   });
 
   it("creates a token for selected projects with validation", async () => {

@@ -543,6 +543,51 @@ def test_recording_runlog_row_is_not_stamped_before_the_session():
     json.loads(transcript)
 
 
+def checked_without_smoke_measurement(todo, runlog, spec_texts):
+    """Checked tasks whose spec **Accept:** line asks for measured `verify:smoke` output in RUNLOG, but whose
+    RUNLOG rows have no Verification clause where verify:smoke itself reports PASS (a local run of the same
+    test outside verify:smoke, or verify:smoke NOT RUN, is not that receipt)."""
+    smoke_accept = set()
+    for text in spec_texts:
+        for m in re.finditer(r'<a id="p(\d+)(\d\d)"></a>(.*?)(?=<a id="p\d+"></a>|\Z)', text, re.S):
+            accept = re.search(r'^- \*\*Accept:\*\*(.*)$', m.group(3), re.M)
+            if accept and 'verify:smoke' in accept.group(1) and 'RUNLOG' in accept.group(1):
+                smoke_accept.add(f'P{m.group(1)}.{m.group(2)}')
+    receipted = set()
+    for line in runlog.splitlines():
+        cells = [c.strip() for c in line.strip().strip('|').split('|')]
+        if len(cells) > 5 and cells[2] in smoke_accept:
+            for clause in re.split(r'[;.]\s', cells[5]):
+                if (re.search(r'\bverify:smoke\b.*\bPASS\b', clause) and 'NOT RUN' not in clause
+                        and not re.search(r'\bnot verify:smoke', clause)):
+                    receipted.add(cells[2])
+    checked = set(re.findall(r'^- \[x\][^*]*\*\*(P\d+\.\d+) ', todo, re.M))
+    return sorted(checked & smoke_accept - receipted)
+
+
+def test_a_task_accepted_by_smoke_is_not_checked_without_the_smoke_receipt():
+    # P21.06 review regression: the box was checked with the real demo load timed by a local `-m slow` run and
+    # "the verify:smoke seconds are NOT RUN (K2)", although its Accept line asks for verify:smoke's seconds
+    import glob
+    specs = [open(p, encoding='utf-8').read() for p in glob.glob(os.path.join(ROOT, 'docs', 'product', '*.md'))]
+    problems = checked_without_smoke_measurement(_read('TODO.md'), _runlog_history(ROOT), specs)
+    assert not problems, f'checked without the verify:smoke receipt its Accept line asks for: {problems}'
+
+
+def test_smoke_receipt_check_catches_a_local_run_and_a_not_run():
+    spec = ('<a id="p901"></a>\n## P9.01 — a.\n- **Accept:** `verify:smoke` green and its seconds in RUNLOG.\n'
+            '<a id="p902"></a>\n## P9.02 — b.\n- **Accept:** `verify:task` PASS.\n')
+    head = '| UTC | S | Task | Result | Summary | Verification |\n|---|---|---|---|---|---|\n'
+    todo = '- [x] **P9.01 — a.**\n- [x] **P9.02 — b.**\n'
+    local = head + ('| t1 | s | P9.01 | DONE | x | Real load (`-m slow`, local, not verify:smoke): 79 s PASS; '
+                    'K1 PASS; verify:smoke NOT RUN (K2) |\n| t1 | s | P9.02 | DONE | x | K1 PASS |\n')
+    assert checked_without_smoke_measurement(todo, local, [spec]) == ['P9.01'], \
+        checked_without_smoke_measurement(todo, local, [spec])
+    done = local + '| t2 | s | P9.01 | DONE | x | K2 `gate verify:smoke` PASS: first answer after 81 s |\n'
+    assert checked_without_smoke_measurement(todo, done, [spec]) == []
+    assert checked_without_smoke_measurement(todo.replace('[x] **P9.01', '[ ] **P9.01'), local, [spec]) == []
+
+
 if __name__ == '__main__':
     tests = [v for k, v in sorted(globals().items()) if k.startswith('test_') and callable(v)]
     failed = 0

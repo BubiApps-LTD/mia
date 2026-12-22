@@ -40,6 +40,7 @@ HOSTILE: dict[str, tuple[str, str]] = {
     "read_json": ("file", "SELECT * FROM read_json('/run/secrets/mia_master_key')"),
     "read_text": ("file", "SELECT content FROM read_text('/run/secrets/mia_master_key')"),
     "read_blob": ("file", "SELECT content FROM read_blob('/data/mia.duckdb')"),
+    "read_blob_key_volume": ("file", "SELECT content FROM read_blob('/keys/mia_master_key')"),  # P21.01
     "glob": ("file", "SELECT * FROM glob('/data/**')"),
     "parquet_scan": ("file", "SELECT * FROM parquet_scan('/data/lake/raw/x.parquet')"),
     "parquet_metadata": ("file", "SELECT * FROM parquet_metadata('/data/lake/raw/x.parquet')"),

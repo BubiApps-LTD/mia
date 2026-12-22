@@ -991,3 +991,76 @@ async def test_project_memory_never_crosses_a_project(data_dir: Path, tmp_path: 
             assert b_word not in answer, answer
             assert b not in answer.replace("b-only", ""), answer
             assert "Beta" not in answer, answer
+
+
+async def test_the_setup_principal_is_refused_once_real_data_exists(data_dir: Path) -> None:
+    """P21.04 (U-09, ADR-0058 M33b): the setup principal reads the demo projects while the install holds only
+    the demo (its own connections, sandbox write records included), and is refused once a credential was
+    sealed for a non-demo connection, also after that credential and connection are gone."""
+    from datetime import date
+    from typing import Any
+
+    from fastapi.testclient import TestClient
+    from mcp.server.auth.middleware.auth_context import auth_context_var
+    from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
+    from mcp.server.mcpserver.exceptions import ToolError
+    from sqlalchemy import delete
+
+    from mia.app import create_app
+    from mia.demo.generator import write_demo
+    from mia.mcp.tokens import SetupTokenStore, StateTokenVerifier
+    from mia.state import open_state, state_path
+    from mia.state.connections import write_credential_record_id
+    from mia.state.demo import demo_connections
+    from mia.state.projects import ProjectStore
+    from mia.state.records import SqliteRecordStore, credential_record_id
+    from mia.state.schema import connections
+    from mia.state.setup import set_demo_status, set_mode
+    from mia.vault import MasterKey, Vault
+
+    engine = open_state(state_path(data_dir))
+    try:
+        set_mode(engine, "demo")
+        write_demo(data_dir, ProjectStore(engine), end=date(2025, 11, 30), months=1)
+        set_demo_status(engine, "done")
+        token = SetupTokenStore(engine).issue().token
+    finally:
+        engine.dispose()
+
+    with TestClient(create_app(), base_url="http://127.0.0.1:8790") as client:
+        engine = client.app.state.state_engine  # type: ignore[attr-defined]
+        access = await StateTokenVerifier(lambda: engine).verify_token(token)
+        assert access is not None
+
+        async def call(name: str, args: dict[str, Any]) -> Any:
+            marker = auth_context_var.set(AuthenticatedUser(access))
+            try:
+                return await client.app.state.mcp_server.call_tool(name, args)  # type: ignore[attr-defined]
+            finally:
+                auth_context_var.reset(marker)
+
+        demo = demo_connections(engine)
+        vault = Vault(MasterKey.generate(), SqliteRecordStore(engine))
+        vault.put(write_credential_record_id(sorted(demo)[0]), "{}")  # a sandbox write record (P22.06)
+        listed = await call("projects_list", {})
+        assert not listed.is_error, listed.content
+        demo_projects = {p["project_id"] for p in listed.structured_content["projects"]}
+        assert demo_projects == {"prj-puzzle-pals", "prj-habit-harbor", "prj-snap-recipes"}
+
+        store = ProjectStore(engine)
+        store.create_project("Own app", project_id="prj-own")
+        store.add_connection(
+            "conn-own", source="revenuecat", level="project", display_name="Own", owner_project_id="prj-own"
+        )
+        vault.put(credential_record_id("conn-own"), '{"api_key": "fake"}')
+        SqliteRecordStore(engine).delete(credential_record_id("conn-own"))
+        with engine.begin() as conn:
+            conn.execute(delete(connections).where(connections.c.connection_id == "conn-own"))
+        for name, args in (
+            ("projects_list", {}),
+            ("sync_status", {"project": "prj-own"}),
+            ("sync_status", {"project": "prj-puzzle-pals"}),
+            ("sql_query", {"project": "portfolio", "sql": "SELECT 1"}),
+        ):
+            with pytest.raises(ToolError, match="reads only the demo data"):
+                await call(name, args)

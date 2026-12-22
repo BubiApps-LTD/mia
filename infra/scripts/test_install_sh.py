@@ -7,7 +7,14 @@ file fetched from this checkout over file://. Checks: it stops with a clear mess
 reachable daemon or without Compose v2; it creates the install folder, a 32-byte master key with mode 0400,
 the compose file and Caddyfile identical to deploy/; it pulls the image, hands the key to uid 10001, starts
 the stack with --wait and prints the panel URL with the published port (MIA_PORT, P20.09); a second run keeps the existing key; it stays short and
-shellcheck-clean; the README and the deployment doc point at it. Run: python3 this file"""
+shellcheck-clean; the README and the deployment doc point at it.
+P21.07 changes the key and the end: the script makes no host key file and runs no `chown` container (MIA creates
+its key in the volume mia-keys, P21.01) while an install that already has a host key keeps it as the secret; the
+image is pinned to the pyproject version; with 8790 taken it picks the next free loopback port and passes it
+as MIA_PORT (compose derives MIA_LOCAL_URL from it); it ends with the first-start banner read from
+`docker logs mia` (P21.02). Run: python3 this file"""
+import json
+import re
 import os
 import shutil
 import stat
@@ -25,16 +32,47 @@ case "$1" in
   info) [ "${FAKE_NO_DAEMON:-}" = 1 ] && exit 1; exit 0 ;;
   compose)
     if [ "$2" = version ]; then [ "${FAKE_NO_COMPOSE:-}" = 1 ] && exit 1; echo "Docker Compose version v2.40.0"; fi
+    case " $* " in *" up "*) echo "env MIA_PORT=${MIA_PORT:-} MIA_IMAGE=${MIA_IMAGE:-}" >> "$FAKE_DOCKER_LOG" ;; esac
+    exit 0 ;;
+  container) [ "$2" = inspect ] && [ "${FAKE_EXISTS:-}" != 1 ] && exit 1; exit 0 ;;
+  logs)
+    # The container log as MIA writes it: other records, an older banner of an earlier start, then the
+    # banner of this start (one multi-line record of the logger mia.banner, P21.02). MIA_LOCAL_URL follows
+    # MIA_PORT as in deploy/compose.yaml.
+    [ "${FAKE_NO_BANNER:-}" = 1 ] && { echo "2026-12-22T10:00:00.000Z INFO mia.app: started"; exit 0; }
+    p=${MIA_PORT:-8790}
+    printf '%s\n' "2026-12-22T09:00:00.000Z INFO mia.banner: MIA is running. Panel: http://127.0.0.1:7777" \
+      "Named the container differently? Use that name in the lines above." \
+      "2026-12-22T10:00:00.000Z INFO mia.app: started" \
+      "2026-12-22T10:00:01.000Z INFO mia.banner: MIA is running. Panel: http://127.0.0.1:$p" \
+      "Connect your agent (no token to copy):" \
+      "Claude Code, run:" \
+      "  claude mcp add-json mia '{\"type\": \"http\", \"url\": \"http://127.0.0.1:$p/mcp\", \"headersHelper\": \"docker exec mia agent-header\"}'" \
+      "On a remote server? On your computer run: ssh -L $p:127.0.0.1:$p <server>" \
+      "  then see docs/operations/remote-access.md." \
+      "Named the container differently? Use that name in the lines above." \
+      "2026-12-22T10:00:02.000Z INFO mia.sync: scheduler idle"
     exit 0 ;;
 esac
 exit 0
 '''
+# A stand-in for `nc -z 127.0.0.1 PORT`: the ports in FAKE_BUSY_PORTS are taken.
+FAKE_NC = r'''#!/bin/sh
+for p in ${FAKE_BUSY_PORTS:-}; do [ "$p" = "$3" ] && exit 0; done
+exit 1
+'''
+
+
+def pyproject_version():
+    text = open(os.path.join(REPO, 'backend', 'pyproject.toml'), encoding='utf-8').read()
+    return re.search(r'^version = "([^"]+)"', text, flags=re.M).group(1)
 
 
 def run(home, *, docker=True, env_extra=None):
     bindir = os.path.join(home, 'bin')
     os.makedirs(bindir, exist_ok=True)
-    for tool in ('curl', 'head', 'chmod', 'mkdir', 'cat', 'mv', 'rm', 'dirname', 'wc', 'tr', 'id', 'cmp'):
+    for tool in ('curl', 'head', 'chmod', 'mkdir', 'cat', 'mv', 'rm', 'dirname', 'wc', 'tr', 'id', 'cmp', 'awk',
+                 'sleep', 'date', 'grep'):
         path = shutil.which(tool)
         if path and not os.path.exists(os.path.join(bindir, tool)):
             os.symlink(path, os.path.join(bindir, tool))
@@ -45,6 +83,9 @@ def run(home, *, docker=True, env_extra=None):
         os.chmod(fake, 0o755)
     elif os.path.exists(fake):
         os.remove(fake)
+    with open(os.path.join(bindir, 'nc'), 'w') as f:
+        f.write(FAKE_NC)
+    os.chmod(os.path.join(bindir, 'nc'), 0o755)
     env = {'HOME': home, 'PATH': bindir, 'FAKE_DOCKER_LOG': os.path.join(home, 'docker.log'),
            'MIA_BASE_URL': 'file://' + os.path.join(REPO, 'deploy')}
     env.update(env_extra or {})
@@ -70,27 +111,94 @@ def test_refuses_without_docker_daemon_or_compose_v2():
         assert not any(c.startswith('compose up') for c in docker_calls(home))
 
 
-def test_installs_key_compose_and_starts():
+def test_installs_compose_and_starts_without_a_host_key():
+    """P21.07: no host key file and no `chown` container; MIA makes its key in the volume mia-keys."""
     with tempfile.TemporaryDirectory() as home:
         r = run(home)
         assert r.returncode == 0, r.stdout + r.stderr
         d = os.path.join(home, 'mia')
-        key = os.path.join(d, 'mia_master_key')
-        assert os.path.getsize(key) == 32, 'master key is not 32 bytes'
-        assert stat.S_IMODE(os.stat(key).st_mode) == 0o400, oct(os.stat(key).st_mode)
+        assert not os.path.exists(os.path.join(d, 'mia_master_key')), 'the installer made a host key file'
+        assert not os.path.exists(os.path.join(d, 'compose.override.yaml')), 'a fresh install got the secret path'
         for name in ('compose.yaml', 'Caddyfile'):
             want = open(os.path.join(REPO, 'deploy', name), 'rb').read()
             assert open(os.path.join(d, name), 'rb').read() == want, f'{name} differs from deploy/{name}'
         calls = docker_calls(home)
+        assert not any('chown' in c for c in calls), calls
+        assert not any(c.startswith('run ') for c in calls), calls
         pull = next(i for i, c in enumerate(calls) if c.startswith('compose') and ' pull' in c)
-        chown = next(i for i, c in enumerate(calls) if c.startswith('run ') and '--entrypoint chown' in c
-                     and c.endswith('10001:10001 /install/mia_master_key'))
         up = next(i for i, c in enumerate(calls) if c.startswith('compose') and ' up ' in c + ' ')
-        assert pull < chown < up, calls
+        logs = next(i for i, c in enumerate(calls) if re.fullmatch(r'logs --since \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ mia', c))
+        assert pull < up < logs, calls
         assert '--wait' in calls[up] and '--no-build' in calls[up] and '-d' in calls[up].split(), calls[up]
-        assert f'--project-directory {d}' in calls[up], calls[up]
+        assert f'--project-directory {d}' in calls[up] and 'compose.secret.yaml' not in calls[up], calls[up]
+        assert f' -f {d}/compose.yaml ' in calls[up] + ' ' and 'compose.override.yaml' not in calls[up], calls[up]
         assert 'http://127.0.0.1:8790' in r.stdout, r.stdout
-        assert 'back up' in r.stdout.lower(), 'no backup warning for the master key'
+        assert 'mia-keys' in r.stdout and 'back up' in r.stdout.lower(), 'no backup hint for the key volume'
+
+
+def test_pins_the_image_to_the_pyproject_version():
+    version = pyproject_version()
+    text = open(SCRIPT, encoding='utf-8').read()
+    assert f'ghcr.io/bubiapps-ltd/mia:{version}' in text, 'install.sh does not pin the pyproject version'
+    assert 'latest' not in text, 'install.sh names latest'
+    with tempfile.TemporaryDirectory() as home:
+        r = run(home)
+        assert r.returncode == 0, r.stdout + r.stderr
+        env = [c for c in docker_calls(home) if c.startswith('env ')]
+        assert env == [f'env MIA_PORT=8790 MIA_IMAGE=ghcr.io/bubiapps-ltd/mia:{version}'], env
+        assert f'pulling ghcr.io/bubiapps-ltd/mia:{version}' in r.stdout, r.stdout
+
+
+def test_prints_the_banner_it_read_from_docker_logs():
+    """P21.02/P21.07: the end of the run is MIA's own first-start banner of this start, without log prefixes;
+    with no banner in the log (setup already complete) it falls back to the panel URL and the tunnel."""
+    with tempfile.TemporaryDirectory() as home:
+        r = run(home)
+        assert r.returncode == 0, r.stdout + r.stderr
+        out = r.stdout
+        assert 'MIA is running. Panel: http://127.0.0.1:8790\n' in out, out
+        assert 'Connect your agent (no token to copy):' in out, out
+        assert '"headersHelper": "docker exec mia agent-header"' in out, out
+        assert 'ssh -L 8790:127.0.0.1:8790 <server>' in out, out
+        assert 'mia.banner' not in out and 'INFO' not in out and 'scheduler idle' not in out, out
+        assert '7777' not in out, 'printed the banner of an earlier start'
+        assert out.count('Named the container differently?') == 1, out
+    with tempfile.TemporaryDirectory() as home:
+        r = run(home, env_extra={'FAKE_NO_BANNER': '1'})
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert 'http://127.0.0.1:8790' in r.stdout and 'ssh -L 8790:127.0.0.1:8790' in r.stdout, r.stdout
+        assert 'Connect your agent' not in r.stdout, r.stdout
+
+
+def test_picks_the_next_free_port_when_8790_is_taken():
+    """P21.07: no port given and 8790 taken -> the next free loopback port, passed as MIA_PORT (compose derives
+    MIA_LOCAL_URL from it) and saved in .env so a re-run keeps it; a given port or an existing `mia` container
+    is never moved."""
+    with tempfile.TemporaryDirectory() as home:
+        r = run(home, env_extra={'FAKE_BUSY_PORTS': '8790 8791'})
+        assert r.returncode == 0, r.stdout + r.stderr
+        env = [c for c in docker_calls(home) if c.startswith('env ')]
+        assert len(env) == 1 and env[0].startswith('env MIA_PORT=8792 '), env
+        assert 'MIA is running. Panel: http://127.0.0.1:8792' in r.stdout, r.stdout
+        assert 'ssh -L 8792:127.0.0.1:8792' in r.stdout, r.stdout
+        dotenv = open(os.path.join(home, 'mia', '.env')).read()
+        assert re.search(r'^MIA_PORT=8792$', dotenv, flags=re.M), dotenv
+        # The re-run: MIA itself now holds 8792 and the container exists; the saved port stays.
+        os.remove(os.path.join(home, 'docker.log'))
+        r = run(home, env_extra={'FAKE_BUSY_PORTS': '8790 8791 8792', 'FAKE_EXISTS': '1'})
+        assert r.returncode == 0, r.stdout + r.stderr
+        env = [c for c in docker_calls(home) if c.startswith('env ')]
+        assert len(env) == 1 and env[0].startswith('env MIA_PORT=8792 '), env
+        assert open(os.path.join(home, 'mia', '.env')).read() == dotenv, 'the re-run changed .env'
+    with tempfile.TemporaryDirectory() as home:  # an existing container on 8790 without .env keeps 8790
+        r = run(home, env_extra={'FAKE_BUSY_PORTS': '8790', 'FAKE_EXISTS': '1'})
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert [c for c in docker_calls(home) if c.startswith('env ')][0].startswith('env MIA_PORT=8790 ')
+        assert not os.path.exists(os.path.join(home, 'mia', '.env'))
+    with tempfile.TemporaryDirectory() as home:  # a port the user gave is used as given
+        r = run(home, env_extra={'FAKE_BUSY_PORTS': '9200', 'MIA_PORT': '9200'})
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert [c for c in docker_calls(home) if c.startswith('env ')][0].startswith('env MIA_PORT=9200 ')
 
 
 def test_prints_the_host_port_it_published():
@@ -164,17 +272,90 @@ def test_ignores_port_lines_inside_a_multiline_value():
             assert any(' up ' in c + ' ' for c in docker_calls(home)), text
 
 
-def test_rerun_keeps_the_existing_key_and_honours_mia_dir():
+def test_rerun_with_a_host_key_keeps_the_secret_path_and_honours_mia_dir():
+    """An install made by the earlier script keeps its host key file as the Docker secret: the script adds a
+    compose override that mounts it (the secret wins over the mia-keys volume, P21.01) and never touches it.
+    P21 review r2: the override is `compose.override.yaml`, the file a plain `docker compose up` in the folder
+    loads by itself, so a later start without the script or `-f` still mounts the key. P21 root cause: the
+    script itself names both files with `-f`, so an ambient COMPOSE_FILE cannot replace them."""
     with tempfile.TemporaryDirectory() as home:
         target = os.path.join(home, 'srv', 'mia')
-        assert run(home, env_extra={'MIA_DIR': target}).returncode == 0
+        os.makedirs(target)
         key = os.path.join(target, 'mia_master_key')
+        with open(key, 'wb') as f:
+            f.write(os.urandom(32))
+        os.chmod(key, 0o400)
         first = open(key, 'rb').read()
         r = run(home, env_extra={'MIA_DIR': target})
         assert r.returncode == 0, r.stdout + r.stderr
-        assert open(key, 'rb').read() == first, 'a second run replaced the master key'
+        assert open(key, 'rb').read() == first, 'the run replaced the master key'
+        assert stat.S_IMODE(os.stat(key).st_mode) == 0o400
         assert 'existing master key' in r.stdout.lower(), r.stdout
+        assert not os.path.exists(os.path.join(target, 'compose.secret.yaml')), 'a plain compose up skips it'
+        override = os.path.join(target, 'compose.override.yaml')
+        text = open(override).read()
+        assert 'secrets:' in text and '- mia_master_key' in text and 'mia_master_key}' in text, text
+        calls = docker_calls(home)
+        up = [c for c in calls if c.startswith('compose') and ' up ' in c + ' ']
+        files = f'--project-directory {target} -f {target}/compose.yaml -f {target}/compose.override.yaml up'
+        assert len(up) == 1 and files in up[0], up
+        assert not any('chown' in c for c in calls), calls
         assert not os.path.exists(os.path.join(home, 'mia')), 'MIA_DIR was ignored'
+        # A second run keeps the override it wrote.
+        r = run(home, env_extra={'MIA_DIR': target})
+        assert r.returncode == 0 and open(override).read() == text, r.stdout + r.stderr
+        real = shutil.which('docker')
+        if real and subprocess.run([real, 'compose', 'version'], capture_output=True).returncode == 0:
+            # The real Compose: the plain command of a later start mounts the host key as the secret.
+            cfg = subprocess.run([real, 'compose', '--project-directory', target, 'config', '--format', 'json'],
+                                 capture_output=True, text=True, env={**os.environ, 'MIA_MASTER_KEY_FILE': ''})
+            assert cfg.returncode == 0, cfg.stderr
+            conf = json.loads(cfg.stdout)
+            assert [s['source'] for s in conf['services']['mia']['secrets']] == ['mia_master_key'], conf
+            assert conf['secrets']['mia_master_key']['file'] == key, conf['secrets']
+
+
+def test_an_ambient_compose_file_never_redirects_the_installer():
+    """P21 root cause (P21-R2-1): COMPOSE_FILE in the environment or in $MIA_DIR/.env names another stack. Every
+    compose call of the script names its own files, so it pulls and starts MIA, never that stack."""
+    with tempfile.TemporaryDirectory() as home:
+        other = os.path.join(home, 'other')
+        os.makedirs(other)
+        foreign = os.path.join(other, 'compose.yaml')
+        with open(foreign, 'w') as f:
+            f.write('services:\n  web:\n    image: nginx\n')
+        d = os.path.join(home, 'mia')
+        os.makedirs(d)
+        with open(os.path.join(d, '.env'), 'w') as f:
+            f.write(f'COMPOSE_FILE={foreign}\n')
+        r = run(home, env_extra={'COMPOSE_FILE': foreign})
+        assert r.returncode == 0, r.stdout + r.stderr
+        calls = [c for c in docker_calls(home) if c.startswith('compose ') and c.split()[1] != 'version']
+        assert calls and all(c.startswith(f'compose --project-directory {d} -f {d}/compose.yaml ') for c in calls), calls
+        real = shutil.which('docker')
+        if real and subprocess.run([real, 'compose', 'version'], capture_output=True).returncode == 0:
+            # The real Compose with the script's own arguments resolves MIA's service, not the foreign one.
+            args = calls[0].split()[:-2]  # `compose --project-directory D -f D/compose.yaml` without `pull mia`
+            cfg = subprocess.run([real, *args, 'config', '--services'], capture_output=True, text=True,
+                                 env={**os.environ, 'COMPOSE_FILE': foreign})
+            assert cfg.returncode == 0 and cfg.stdout.split() == ['mia'], (cfg.stdout, cfg.stderr)
+
+
+def test_a_foreign_compose_override_without_the_key_stops_the_upgrade():
+    """P21 review r2: an operator's own compose.override.yaml is never overwritten. Without the key secret in
+    it, a plain `docker compose up` would start without the host key, so the script stops before any start."""
+    with tempfile.TemporaryDirectory() as home:
+        target = os.path.join(home, 'mia')
+        os.makedirs(target)
+        with open(os.path.join(target, 'mia_master_key'), 'wb') as f:
+            f.write(os.urandom(32))
+        own = 'services:\n  mia:\n    environment:\n      TZ: UTC\n'
+        with open(os.path.join(target, 'compose.override.yaml'), 'w') as f:
+            f.write(own)
+        r = run(home)
+        assert r.returncode != 0 and 'compose.override.yaml' in r.stderr, r.stdout + r.stderr
+        assert open(os.path.join(target, 'compose.override.yaml')).read() == own
+        assert not any(' up ' in c + ' ' for c in docker_calls(home)), docker_calls(home)
 
 
 def test_short_readable_and_documented():

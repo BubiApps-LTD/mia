@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 
+import { AllowAgent } from "@/admin-setup/admin-setup-page";
 import { createApiClient } from "@/api/client";
+import { ApiContext } from "@/api/context";
 import { App } from "@/app";
 import { createAppRouter } from "@/router";
 
@@ -100,5 +103,72 @@ describe("single-use admin setup page (P16.15)", () => {
 
     expect(await screen.findByText(/unknown, used or expired/)).toBeInTheDocument();
     expect(screen.queryByLabelText("Password")).not.toBeInTheDocument();
+  });
+});
+
+describe('"Allow this agent" on the admin setup page (P21.08)', () => {
+  function grantPanel(puts: unknown[]) {
+    return createApiClient({
+      baseUrl: "http://panel.test",
+      fetch: async (input: RequestInfo | URL) => {
+        const request = input instanceof Request ? input : new Request(input);
+        const route = `${request.method} ${new URL(request.url).pathname}`;
+        const tab = {
+          endpoint: "http://127.0.0.1:8790/mcp",
+          public_url: null,
+          tokens: [],
+          projects: [{ project_id: "cafe-odeme", name: "Cafe Odeme" }],
+          presets: [
+            { id: "analyst", label: "Analyst", scopes: ["read", "sync", "memory"] },
+            {
+              id: "setup",
+              label: "Set up MIA with my agent",
+              scopes: ["read", "sync", "memory", "configure", "secrets"],
+            },
+          ],
+          default_preset: "setup",
+        };
+        if (route === "PUT /api/mcp/agent-grant") puts.push(await request.json());
+        const known = route === "GET /api/mcp" || route === "PUT /api/mcp/agent-grant";
+        return new Response(JSON.stringify(known ? tab : { detail: "Not Found" }), {
+          status: known ? 200 : 404,
+          headers: { "Content-Type": "application/json" },
+        });
+      },
+    });
+  }
+
+  it("pre-selects the setup preset, offers nothing beyond it and stores a narrowed grant", async () => {
+    const puts: unknown[] = [];
+    const done = vi.fn();
+    render(
+      <ApiContext.Provider value={grantPanel(puts)}>
+        <QueryClientProvider client={new QueryClient()}>
+          <AllowAgent onNext={done} />
+        </QueryClientProvider>
+      </ApiContext.Provider>,
+    );
+    expect(
+      await screen.findByRole("heading", { level: 2, name: "Allow this agent" }),
+    ).toBeInTheDocument();
+    const boxes = screen.getAllByRole("checkbox");
+    expect(boxes).toHaveLength(5);
+    for (const box of boxes) expect(box).toBeChecked();
+    expect(screen.queryByLabelText("Suggest ad changes")).toBeNull();
+    expect(screen.queryByLabelText("Administer")).toBeNull();
+
+    fireEvent.click(screen.getByLabelText("Key entry pages"));
+    fireEvent.click(screen.getByLabelText("Only some projects"));
+    fireEvent.click(screen.getByRole("button", { name: "Allow this agent" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Choose at least one project");
+    expect(puts).toEqual([]);
+    fireEvent.click(screen.getByLabelText("Cafe Odeme"));
+    fireEvent.click(screen.getByRole("button", { name: "Allow this agent" }));
+    await waitFor(() => {
+      expect(done).toHaveBeenCalledTimes(1);
+    });
+    expect(puts).toEqual([
+      { scopes: ["read", "sync", "memory", "configure"], projects: ["cafe-odeme"] },
+    ]);
   });
 });
