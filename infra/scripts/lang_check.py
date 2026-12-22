@@ -22,7 +22,6 @@ import argparse
 import fnmatch
 import os
 import re
-import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -47,9 +46,7 @@ BINARY_EXT = {'.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.pdf', '.zip', 
 
 
 def repo_files(root):
-    r = subprocess.run(['git', '-C', root, 'ls-files', '--cached', '--others', '--exclude-standard'],
-                       capture_output=True, text=True)
-    return [f for f in r.stdout.splitlines() if f]
+    return forbidden_names.repo_files(root)
 
 
 def exempt(path):

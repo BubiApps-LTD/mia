@@ -232,9 +232,10 @@ def vocabulary(root, files):
 
 
 def repo_files(root):
-    r = subprocess.run(['git', '-C', root, 'ls-files', '--cached', '--others', '--exclude-standard'],
-                       capture_output=True, text=True)
-    return [f for f in r.stdout.splitlines() if f]
+    """Tracked and new (not ignored) paths, NUL-separated so git never quotes a non-ASCII path."""
+    r = subprocess.run(['git', '-C', root, 'ls-files', '-z', '--cached', '--others', '--exclude-standard'],
+                       capture_output=True)
+    return [f for f in r.stdout.decode('utf-8', 'surrogateescape').split('\0') if f]
 
 
 def check(root, files):

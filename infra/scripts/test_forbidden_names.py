@@ -105,6 +105,25 @@ def test_binary_and_empty_files_are_skipped_and_reports_hold_no_text():
         assert 'example' not in report.lower() and 'signals' not in report.lower(), report
 
 
+def test_repo_files_lists_non_ascii_paths_as_real_paths():
+    """git quotes a non-ASCII path in ls-files by default ("docs/\\303\\274berblick.md"); the scan must still
+    open the file and see a listed name inside it, and lang:check must list the same real paths."""
+    import lang_check
+    with tempfile.TemporaryDirectory() as d:
+        entries = fake_list(d)
+        subprocess.run(['git', 'init', '-q', d], check=True, capture_output=True)
+        write(d, 'docs/\u00fcberblick.md', f'the {FAKE_NAME}\n')
+        write(d, 'docs/plain.md', 'plain\n')
+        write(d, 'docs/new \u4f8b.md', 'untracked, not ignored\n')
+        subprocess.run(['git', '-C', d, 'add', 'docs/\u00fcberblick.md', 'docs/plain.md'], check=True,
+                       capture_output=True)
+        want = {'docs/\u00fcberblick.md', 'docs/plain.md', 'docs/new \u4f8b.md', 'list.sha256'}
+        assert set(fn.repo_files(d)) == want, fn.repo_files(d)
+        assert set(lang_check.repo_files(d)) == want, lang_check.repo_files(d)
+        hits = fn.scan(d, fn.repo_files(d), entries)
+        assert [(h.path, h.line) for h in hits] == [('docs/\u00fcberblick.md', 1)], hits
+
+
 def test_real_list_is_well_formed():
     path = os.path.join(REPO, fn.LIST)
     text = open(path, encoding='utf-8').read()
