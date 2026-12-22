@@ -7,6 +7,8 @@ Settings keys in ``state.sqlite`` (no migration):
 - ``demo.connections`` (sorted list of connection IDs): the connections ``register_projects``
   (``mia.demo.generator``) created itself. Only that function writes it, and only for IDs it created in the
   same call: an existing connection with the same ID is never marked. P22.03, P22.05 and P22.06 reuse it.
+- ``demo.projects`` (sorted list of project IDs): the projects ``register_projects`` created itself, the
+  only projects the setup principal's demo reads reach (P21 review r1). Written like ``demo.connections``.
 - ``demo.repositories`` (sorted list of ``owner/name``): the demo's own repository bindings (P22.05).
 - ``setup.real_data_seen`` (timestamp): set, and never cleared, when a credential (read or write) is sealed
   for a connection outside ``demo.connections``, a repository outside ``demo.repositories`` is bound, or the
@@ -35,6 +37,7 @@ from mia.state.schema import connections, settings
 
 DEMO_CONNECTIONS_KEY: Final = "demo.connections"
 DEMO_REPOSITORIES_KEY: Final = "demo.repositories"
+DEMO_PROJECTS_KEY: Final = "demo.projects"
 REAL_DATA_KEY: Final = "setup.real_data_seen"
 _MODE_KEY: Final = "setup.mode"  # mia.state.setup.MODE_KEY (not imported: records.py imports this module)
 _DEMO_KEY: Final = "setup.demo"  # mia.state.setup.DEMO_KEY
@@ -65,6 +68,12 @@ def demo_connections(engine: Engine) -> frozenset[str]:
         return _ids(conn, DEMO_CONNECTIONS_KEY)
 
 
+def demo_projects(engine: Engine) -> frozenset[str]:
+    """The project IDs ``mia demo`` created itself: the only projects a demo read reaches."""
+    with engine.connect() as conn:
+        return _ids(conn, DEMO_PROJECTS_KEY)
+
+
 def demo_repositories(engine: Engine) -> frozenset[str]:
     """The repositories (lower-case ``owner/name``) ``mia demo`` bound itself (P22.05)."""
     with engine.connect() as conn:
@@ -89,6 +98,11 @@ def _add(engine: Engine, key: str, values: Iterable[str]) -> None:
 def mark_demo_connections(engine: Engine, connection_ids: Iterable[str]) -> None:
     """Record connections ``mia demo`` has just created (only ``register_projects`` calls this)."""
     _add(engine, DEMO_CONNECTIONS_KEY, connection_ids)
+
+
+def mark_demo_projects(engine: Engine, project_ids: Iterable[str]) -> None:
+    """Record projects ``mia demo`` has just created (only ``register_projects`` calls this)."""
+    _add(engine, DEMO_PROJECTS_KEY, project_ids)
 
 
 def mark_demo_repositories(engine: Engine, repos: Iterable[str]) -> None:

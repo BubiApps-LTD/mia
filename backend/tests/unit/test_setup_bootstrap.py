@@ -744,6 +744,47 @@ async def test_setup_token_reads_the_demo_beside_the_built_in_ecb_connection(
         assert DEMO_REFUSED in await _refused(client, access, "projects_list", {})
 
 
+async def test_setup_token_demo_reads_reach_only_the_demo_projects(
+    data_dir: Path, captured: pytest.LogCaptureFixture
+) -> None:
+    """P21 review r1: a project the owner creates with a private note and no connector or repository leaves
+    ``demo_only`` true. The demo read's token copy kept unrestricted project access, so the setup token listed
+    that project and read its note. The copy now reaches only the projects ``mia demo`` created."""
+    from datetime import UTC, datetime
+
+    from mia.memory.service import MemoryService
+    from mia.memory.store import NoteContent, WriteMeta
+    from mia.state.demo import demo_only, demo_projects
+    from mia.state.projects import ProjectStore
+
+    token = _demo_install(data_dir, status="done", publish=True)
+    with TestClient(create_app(), base_url="http://127.0.0.1:8790") as client:
+        engine = client.app.state.state_engine  # type: ignore[attr-defined]
+        access = await _verified(client, token)
+        assert access is not None
+        assert demo_projects(engine) == DEMO_PROJECTS
+        private = ProjectStore(engine).create_project("Private Diary")
+        meta = WriteMeta(author_kind="owner", client_name="panel", reason="note", sources=("owner",))
+        content = NoteContent(
+            kind="overview",
+            title="Overview",
+            summary="The private launch plans of the owner",
+            body="# Overview\n\n- secret plan\n",
+        )
+        MemoryService(engine).create(private, "overview", content, meta, now=datetime.now(UTC))
+        assert demo_only(engine)  # nothing here is a connection, a credential or a repository
+
+        listed = await _call(client, access, "projects_list", {})
+        assert not listed.is_error, listed.content
+        assert {p["project_id"] for p in listed.structured_content["projects"]} == DEMO_PROJECTS
+        answer = await _refused(client, access, "memory_read", {"project": private, "slugs": ["overview"]})
+        assert "secret plan" not in answer
+        note = await _call(
+            client, access, "memory_read", {"project": "prj-puzzle-pals", "slugs": ["overview"]}
+        )
+        assert not note.is_error, note.content
+
+
 async def test_setup_token_reads_answer_as_without_a_generation_while_the_demo_runs(
     data_dir: Path, captured: pytest.LogCaptureFixture
 ) -> None:
