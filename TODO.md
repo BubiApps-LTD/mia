@@ -188,7 +188,7 @@ infra/scripts/gate verify:smoke
 - [ ] ⏸M11 ⛓P11.03 **P11.09 — GitHub repos in the pilot.** Bind pilot repos with the M11 PAT and check J-06/J-08 paths on real code.
 - [x] **P11.78 — App Store engagement builds on a real account's report history.** The 2026-12-17 pilot redeploy could not publish: the P15.23 `IN` join over both code columns of `link.country_codes` hits a DuckDB 2.0.0 internal error; now one equality lookup. Kaynak: pilot redeploy.
 - [x] **P11.79 — The query worker writes JSON lines only.** DuckDB drew its progress bar on the worker's stdout from 2 s on; a query interrupted at its timeout had its JSON reply on the bar's line and the supervisor never saw it. Kaynak: P11.78 K2 (sandbox:test).
-- [ ] **P11.80 — Phase gate within 15 minutes.** 39 gate runs of 8–22 December: median 19 min; backend pytest takes about 14 min, `erasure:test` about 5.5. Measure the slowest test files first, then split or speed them up without dropping a test. Done when three gate runs in a row have a median ≤ 15 min.
+- [ ] **P11.80 — Phase gate within 15 minutes.** 39 gate runs of 8–22 December: median 19 min; backend pytest takes about 14 min, `erasure:test` about 5.5. First `gate verify:batch --since <base>` runs only the steps and tests affected since the phase base: an unmapped file or a git error runs the full suite, a step outside the scope prints a SKIP line. Then split or speed up the slowest test files. Done when three gate runs in a row have a median ≤ 15 min and no test is lost. Spec: [P11 tasks](docs/product/pilot-tasks.md#p1180--phase-gate-within-15-minutes).
 
 ### Kabul kriterleri
 - Reconciliation within tolerance; `eval_agent_pack` passes.
