@@ -21,6 +21,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from mia.app import create_app
 from mia.demo.generator import DemoResult, write_demo
+from mia.demo.identity import PROJECT_NAMES
 from mia.manage.setup import DemoLoader, admin_auth
 from mia.mcp.reader import Caller
 from mia.mcp.tokens import TokenStore
@@ -147,7 +148,7 @@ async def test_setup_steps_over_mcp_match_the_wizard(
     with pytest.raises(ToolError, match="create the first project first"):
         await _call(fresh, CONFIGURE, "setup_step", {"step": "complete"})
     after_project = await _data(
-        fresh, CONFIGURE, "setup_step", {"step": "first_project", "name": "Mossy Riddle", "aliases": ["pp"]}
+        fresh, CONFIGURE, "setup_step", {"step": "first_project", "name": PROJECT_NAMES[0], "aliases": ["pp"]}
     )
     assert after_project["state"] == fresh.get("/api/setup").json()
     assert after_project["state"]["project_id"] is not None
@@ -174,7 +175,7 @@ async def test_setup_steps_over_mcp_match_the_wizard(
         )
         panel_states = [
             _panel(panel, "/api/setup/mode", {"mode": "connect"}),
-            _panel(panel, "/api/setup/project", {"name": "Mossy Riddle", "aliases": ["pp"]}),
+            _panel(panel, "/api/setup/project", {"name": PROJECT_NAMES[0], "aliases": ["pp"]}),
             _panel(panel, "/api/setup/complete"),
         ]
     assert [_comparable(s) for s in mcp_states] == [_comparable(s) for s in panel_states]

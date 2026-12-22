@@ -37,12 +37,13 @@ from mcp.types import CallToolResult
 from mia import cli as cli_module
 from mia.app import create_app
 from mia.cli import main
+from mia.demo.identity import ADS_PROJECT_ID, PROJECT_NAMES
 from mia.mcp.read_tools import READ_TOOLS
 from mia.mcp.reader import Caller
 from mia.mcp.server import MCP_PATH
 
 FIRST_ANSWER_LIMIT_S = 300.0  # J-01: demo mode -> first MCP answer in < 5 min
-PUZZLE = "prj-mossy-riddle"
+PUZZLE = ADS_PROJECT_ID
 AD_TABLE = "core.ad_perf_campaign_country_daily"
 TOKEN_HEADER = "token (shown once, only its hash is stored):"  # noqa: S105 - a CLI label
 
@@ -132,7 +133,7 @@ async def test_clean_install_demo_mode_answers_every_read_tool_within_five_minut
         ids = {p["project_id"] for p in projects["projects"]}
         assert PUZZLE in ids
         assert len(ids) == 3
-        resolved = ok(await client.call_tool("project_resolve", {"text": "mossy riddle"}))
+        resolved = ok(await client.call_tool("project_resolve", {"text": PROJECT_NAMES[0].lower()}))
         assert resolved["candidates"][0]["project_id"] == PUZZLE
         ok(await client.call_tool("project_overview", {"project": PUZZLE}))
         tables = ok(await client.call_tool("catalog_list", {"layer": "core", "search": "ad_perf"}))

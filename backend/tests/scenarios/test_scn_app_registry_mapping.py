@@ -27,6 +27,7 @@ from mia.app import create_app
 from mia.connectors.google_ads.gaql import CAMPAIGNS_SCHEMA as GOOGLE_CAMPAIGNS
 from mia.connectors.meta_ads.entities import CAMPAIGNS_SCHEMA as META_CAMPAIGNS
 from mia.datadir import WAREHOUSE_FILE
+from mia.demo.identity import PROJECT_NAMES
 from mia.lake import LakeWriter, PullMeta
 from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
 from mia.state.generations import GenerationStore
@@ -121,7 +122,7 @@ def test_scn_app_registry_mapping_basic_path(data_dir: Path) -> None:
         assert edited.json()["project"]["aliases"] == ["notes", "sn", "snap"]
 
         # a second project from the Projects page reuses the account connection, never the first one's parts
-        second = _post(client, "/api/projects", {"name": "Cedar Ritual", "aliases": ["habits"]})
+        second = _post(client, "/api/projects", {"name": PROJECT_NAMES[1], "aliases": ["habits"]})
         assert second.status_code == 201
         other = second.json()["project"]["project_id"]
         offered = {c["connection_id"] for c in second.json()["connections"]}
@@ -144,7 +145,7 @@ def test_scn_app_registry_mapping_basic_path(data_dir: Path) -> None:
                 f"/api/projects/{other}/apps",
                 {
                     "platform": "android",
-                    "name": "Cedar Ritual",
+                    "name": PROJECT_NAMES[1],
                     "package_name": "com.example.habits",
                     "connection_id": "conn-play",
                 },
@@ -161,14 +162,14 @@ def test_scn_app_registry_mapping_basic_path(data_dir: Path) -> None:
     )
     with duckdb.connect(str(target), read_only=True) as conn:
         assert conn.execute("SELECT name, aliases FROM core.projects ORDER BY name").fetchall() == [
-            ("Cedar Ritual", ["habits"]),
+            (PROJECT_NAMES[1], ["habits"]),
             ("Snap Notes", ["notes", "sn", "snap"]),
         ]
         assert conn.execute(
             "SELECT p.name, a.platform, a.bundle_id, a.package_name FROM core.apps a"
             " JOIN core.projects p USING (project_id) ORDER BY 1, 2"
         ).fetchall() == [
-            ("Cedar Ritual", "android", None, "com.example.habits"),
+            (PROJECT_NAMES[1], "android", None, "com.example.habits"),
             ("Snap Notes", "android", None, "com.example.snapnotes"),
             ("Snap Notes", "ios", "com.example.snapnotes", None),
         ]
@@ -294,7 +295,7 @@ def test_scn_app_registry_mapping_full_path(data_dir: Path) -> None:
         assert _post(client, f"/api/projects/{notes}/bindings", part).status_code == 201
 
         # the second project reuses the same account connections: nothing is re-entered
-        second = _post(client, "/api/projects", {"name": "Cedar Ritual", "aliases": ["habits"]})
+        second = _post(client, "/api/projects", {"name": PROJECT_NAMES[1], "aliases": ["habits"]})
         assert second.status_code == 201
         habits = second.json()["project"]["project_id"]
         assert {c["connection_id"] for c in second.json()["connections"]} == {
@@ -304,7 +305,7 @@ def test_scn_app_registry_mapping_full_path(data_dir: Path) -> None:
         }
         app = {
             "platform": "android",
-            "name": "Cedar Ritual",
+            "name": PROJECT_NAMES[1],
             "package_name": PKG_HABITS,
             "connection_id": "conn-play",
         }

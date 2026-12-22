@@ -3,7 +3,7 @@
 """P18.16: the panel API of project memory under ``/api/projects/{id}/memory``, on the same ``MemoryService``
 as the memory tools.
 
-On the demo site (Mossy Riddle holds ``overview``, ``ads``, ``campaign-naming`` and a runlog):
+On the demo site (the puzzle game holds ``overview``, ``ads``, ``campaign-naming`` and a runlog):
 
 - every route needs a session (401 without one) and CSRF on the state-changing ones;
 - the reads give the brief, the index and the usage, a note with its linked notes, search hits and the
@@ -33,6 +33,7 @@ from sqlalchemy import Engine, func, select, text
 
 from mia.app import create_app
 from mia.demo.generator import write_demo
+from mia.demo.identity import ADS_PROJECT_ID, PROJECT_NAMES, REFUND_PROJECT_ID
 from mia.mcp.reader import Caller
 from mia.mcp.tools import TOOLS
 from mia.memory.service import MemoryService
@@ -43,15 +44,15 @@ from mia.state.schema import memory_proposals, memory_revisions
 from tests._admin_setup import setup_code
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
-PUZZLE = "prj-mossy-riddle"
-OTHER = "prj-cedar-ritual"
+PUZZLE = ADS_PROJECT_ID
+OTHER = REFUND_PROJECT_ID
 BASE = f"/api/projects/{PUZZLE}/memory"
 WRITER = Caller("tok-notes", ("read", "memory"), (PUZZLE,))
 BODY = "# ASO keywords\n\n- Daily puzzle and brain break lead the list.\n- See [[ads]] for paid search.\n"
 TOPIC: dict[str, Any] = {
     "kind": "topic",
     "title": "ASO keywords",
-    "summary": "Which store search keywords Mossy Riddle targets and why",
+    "summary": f"Which store search keywords {PROJECT_NAMES[0]} targets and why",
     "body": BODY,
 }
 
@@ -156,7 +157,7 @@ def test_the_reads_give_the_brief_index_notes_search_and_revisions(site: TestCli
     overview = _ok(site, "GET", BASE)
     assert overview["provenance"].startswith("provenance: ")
     assert overview["project_id"] == PUZZLE
-    assert "Mossy Riddle" in overview["brief"]
+    assert PROJECT_NAMES[0] in overview["brief"]
     assert [n["slug"] for n in overview["notes"]] == ["overview", "ads", "campaign-naming", "runlog"]
     assert overview["archived"] == []
     assert "unconfirmed" in overview["notes"][0]["flags"]
@@ -362,10 +363,10 @@ async def test_refusals_are_the_ones_the_memory_tools_give(site: TestClient) -> 
         ),
         (  # screen
             "memory_write",
-            {**agent, "body": "# ASO\n\n- Ask owner@mossyriddle.example.\n"},
+            {**agent, "body": "# ASO\n\n- Ask owner@puzzlestudio.example.\n"},
             "PUT",
             "notes/aso-keywords",
-            {**TOPIC, "body": "# ASO\n\n- Ask owner@mossyriddle.example.\n"},
+            {**TOPIC, "body": "# ASO\n\n- Ask owner@puzzlestudio.example.\n"},
         ),
         (  # link
             "memory_write",
@@ -468,7 +469,7 @@ async def test_refusals_are_the_ones_the_memory_tools_give(site: TestClient) -> 
         assert detail["code"] == code, (path, detail)
         assert code in detail["message"] or code in ("memory_budget",), detail
         if code == "memory_screen":
-            assert "owner@mossyriddle.example" not in response.text  # the match is never echoed
+            assert "owner@puzzlestudio.example" not in response.text  # the match is never echoed
     assert _snapshot(site) == before
 
 
@@ -521,7 +522,7 @@ async def test_memory_disabled_hides_brief_and_refuses_tools(site: TestClient) -
     assert limits["active notes per project (hubs, topics and the runlog)"] == "≤ 30"
     assert limits["overview body"] == "≤ 2,000 B (~667 tokens)"
     assert not any("`" in row["limit"] + row["value"] for row in shown["limits"])
-    assert (await _overview_memory(site))["brief"].startswith("project memory of Mossy Riddle")
+    assert (await _overview_memory(site))["brief"].startswith(f"project memory of {PROJECT_NAMES[0]}")
     before = _snapshot(site)
 
     off = _ok(site, "PATCH", SETTINGS, {"enabled": False})
@@ -549,7 +550,7 @@ async def test_memory_disabled_hides_brief_and_refuses_tools(site: TestClient) -
 
     on = _ok(site, "PATCH", SETTINGS, {"enabled": True})
     assert on["enabled"] is True
-    assert (await _overview_memory(site))["brief"].startswith("project memory of Mossy Riddle")
+    assert (await _overview_memory(site))["brief"].startswith(f"project memory of {PROJECT_NAMES[0]}")
     index = await _tool(site, OWNER, "memory_index", {"project": PUZZLE})
     assert [n["slug"] for n in index.structured_content["notes"]] == [
         "overview",
@@ -560,20 +561,20 @@ async def test_memory_disabled_hides_brief_and_refuses_tools(site: TestClient) -
 
 
 def test_the_support_email_is_allowed_in_notes_and_only_it(site: TestClient) -> None:
-    note = {**TOPIC, "body": BODY + "- Support replies come from Help@MossyRiddle.example.\n"}
+    note = {**TOPIC, "body": BODY + "- Support replies come from Help@PuzzleStudio.example.\n"}
     refused = _send(site, "PUT", f"{BASE}/notes/aso-keywords", note)
     assert refused.json()["detail"]["code"] == "memory_screen"
     bad = _send(site, "PATCH", SETTINGS, {"support_email": "not an address"})
     assert bad.status_code == 422
     assert bad.json()["detail"]["code"] == "memory_settings"
-    saved = _ok(site, "PATCH", SETTINGS, {"support_email": " Help@MossyRiddle.example "})
-    assert saved["support_email"] == "help@mossyriddle.example"
+    saved = _ok(site, "PATCH", SETTINGS, {"support_email": " Help@PuzzleStudio.example "})
+    assert saved["support_email"] == "help@puzzlestudio.example"
     assert saved["enabled"] is True  # a PATCH changes only what it names
     _ok(site, "PUT", f"{BASE}/notes/aso-keywords", note)
-    other = {**TOPIC, "body": BODY + "- Escalations go to owner@mossyriddle.example.\n", "base_revision": 1}
+    other = {**TOPIC, "body": BODY + "- Escalations go to owner@puzzlestudio.example.\n", "base_revision": 1}
     assert _send(site, "PUT", f"{BASE}/notes/aso-keywords", other).json()["detail"]["code"] == "memory_screen"
     # the address is allowed in this project only (U-09)
-    unlinked = {**note, "body": "# ASO keywords\n\n- Support replies come from help@mossyriddle.example.\n"}
+    unlinked = {**note, "body": "# ASO keywords\n\n- Support replies come from help@puzzlestudio.example.\n"}
     habit = _send(site, "PUT", f"/api/projects/{OTHER}/memory/notes/aso-keywords", unlinked)
     assert habit.json()["detail"]["code"] == "memory_screen"
     assert _ok(site, "PATCH", SETTINGS, {"support_email": None})["support_email"] is None
@@ -622,7 +623,7 @@ async def test_the_export_is_the_vault_the_tool_and_cli_serve(site: TestClient) 
     first = site.get(f"{BASE}/export")
     assert first.status_code == 200, first.text
     assert first.headers["content-type"] == "application/zip"
-    assert first.headers["content-disposition"] == 'attachment; filename="mia-memory-prj-mossy-riddle.zip"'
+    assert first.headers["content-disposition"] == f'attachment; filename="mia-memory-{ADS_PROJECT_ID}.zip"'
     assert site.get(f"{BASE}/export").content == first.content  # byte-identical
     with zipfile.ZipFile(io.BytesIO(first.content)) as archive:
         names = archive.namelist()
@@ -766,7 +767,7 @@ async def test_confirm_and_proposal_decisions(site: TestClient) -> None:
                 "slug": "decisions",
                 "kind": "decisions",
                 "title": "Decisions",
-                "summary": "Dated owner decisions about Mossy Riddle, newest first",
+                "summary": f"Dated owner decisions about {PROJECT_NAMES[0]}, newest first",
                 "body": "# Decisions\n\n- 2026-12-01: paused the worldwide campaign (owner said).\n",
                 "reason": "the owner decided",
                 "sources": ["conversation"],
@@ -782,7 +783,7 @@ async def test_confirm_and_proposal_decisions(site: TestClient) -> None:
         {
             "note": {
                 "title": "Decisions",
-                "summary": "Dated owner decisions about Mossy Riddle, newest first",
+                "summary": f"Dated owner decisions about {PROJECT_NAMES[0]}, newest first",
                 "body": body,
             }
         },
@@ -812,8 +813,8 @@ async def test_confirm_and_proposal_decisions(site: TestClient) -> None:
         {
             "note": {
                 "title": "Decisions",
-                "summary": "Dated owner decisions about Mossy Riddle, newest first",
-                "body": body + "- mail owner@mossyriddle.example\n",
+                "summary": f"Dated owner decisions about {PROJECT_NAMES[0]}, newest first",
+                "body": body + "- mail owner@puzzlestudio.example\n",
             }
         },
     )
@@ -863,7 +864,7 @@ async def test_edit_and_approve_keeps_as_of_and_supersedes(site: TestClient) -> 
                     "slug": "decisions",
                     "kind": "decisions",
                     "title": "Decisions",
-                    "summary": "Dated owner decisions about Mossy Riddle, newest first",
+                    "summary": f"Dated owner decisions about {PROJECT_NAMES[0]}, newest first",
                     "body": "# Decisions\n\n- 2026-12-01: paused the worldwide campaign (owner said).\n",
                     "reason": "the owner decided",
                     "sources": ["conversation"],
@@ -879,7 +880,7 @@ async def test_edit_and_approve_keeps_as_of_and_supersedes(site: TestClient) -> 
     typo = "# Decisions\n\n- 2026-12-01: paused the worldwide campaign (the owner said).\n"
     text = {
         "title": "Decisions",
-        "summary": "Dated owner decisions about Mossy Riddle, newest first",
+        "summary": f"Dated owner decisions about {PROJECT_NAMES[0]}, newest first",
         "body": typo,
     }
     kept = _ok(site, "POST", f"{BASE}/proposals/{await held()}/approve", {"note": text})
@@ -914,7 +915,7 @@ async def test_the_queue_shows_a_change_of_as_of_or_supersedes(site: TestClient)
         "slug": "decisions",
         "kind": "decisions",
         "title": "Decisions",
-        "summary": "Dated owner decisions about Mossy Riddle, newest first",
+        "summary": f"Dated owner decisions about {PROJECT_NAMES[0]}, newest first",
         "body": "# Decisions\n\n- 2026-12-01: paused the worldwide campaign (owner said).\n",
         "reason": "the owner decided",
         "sources": ["conversation"],
@@ -979,7 +980,7 @@ async def test_the_queue_shows_the_verification_a_held_update_applies(site: Test
         NoteContent(
             kind="topic",
             title="Store naming",
-            summary="How Mossy Riddle store listings are named",
+            summary=f"How {PROJECT_NAMES[0]} store listings are named",
             body="# Store naming\n\nScheme A.\n",
         ),
         owner,
@@ -1047,7 +1048,7 @@ async def test_edit_and_approve_shows_the_dates_the_owners_save_sets(site: TestC
         NoteContent(
             kind="topic",
             title="Store naming",
-            summary="How Mossy Riddle store listings are named",
+            summary=f"How {PROJECT_NAMES[0]} store listings are named",
             body="# Store naming\n\nScheme A.\n",
         ),
         owner,
@@ -1090,7 +1091,7 @@ async def test_edit_and_approve_shows_the_dates_the_owners_save_sets(site: TestC
         assert (shown["owner_verified_at"], shown["owner_review_by"]) == (saved_on, saved_due)
         text = {
             "title": "Store naming",
-            "summary": "How Mossy Riddle store listings are named",
+            "summary": f"How {PROJECT_NAMES[0]} store listings are named",
             "body": "# Store naming\n\nScheme A, checked.\n",
         }
         approved = _ok(site, "POST", f"{BASE}/proposals/{held['proposal_id']}/approve", {"note": text})

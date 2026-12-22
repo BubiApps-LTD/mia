@@ -37,6 +37,7 @@ import mia
 from mia.app import create_app
 from mia.cli import main
 from mia.demo.generator import write_demo
+from mia.demo.identity import ADS_PROJECT_ID, REFUND_PROJECT_ID
 from mia.mcp.audit import AuditLog
 from mia.mcp.bridge import BridgeError, check_url, encode_header_value
 from mia.mcp.mcpb import ENTRY_POINT, bridge_source, build_mcpb
@@ -48,8 +49,8 @@ from mia.state.projects import ProjectStore
 from mia.warehouse import catalog_dir, load_catalog, load_models, rebuild_warehouse
 from mia.warehouse.graph import models_dir
 
-PUZZLE = "prj-mossy-riddle"
-HABIT = "prj-cedar-ritual"
+PUZZLE = ADS_PROJECT_ID
+HABIT = REFUND_PROJECT_ID
 AD_TABLE = "core.ad_perf_campaign_country_daily"
 SRC_ROOT = Path(mia.__file__).resolve().parent.parent
 LEGACY = "2025-11-25"

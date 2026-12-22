@@ -19,13 +19,14 @@ from fastapi.testclient import TestClient
 from sqlalchemy import insert
 
 from mia.app import create_app
+from mia.demo.identity import ADS_PROJECT_ID
 from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
 from mia.panel_api.setup import load_demo
 from mia.state.schema import gaps
 from tests._admin_setup import setup_code
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
-PUZZLE = "prj-mossy-riddle"
+PUZZLE = ADS_PROJECT_ID
 
 
 def _csrf(client: TestClient) -> dict[str, str]:

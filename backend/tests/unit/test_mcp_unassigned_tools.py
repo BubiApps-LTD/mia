@@ -22,6 +22,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from mia.app import create_app
 from mia.datadir import WAREHOUSE_FILE
+from mia.demo.identity import ADS_PROJECT_ID, STORY_PROJECT_ID
 from mia.mcp.reader import Caller
 from mia.mcp.tools import FORBIDDEN_WORDS, TOOL_SCOPES, forbidden_tool_names
 from mia.panel_api.setup import load_demo
@@ -35,8 +36,8 @@ from mia.warehouse.raw import rebuild_warehouse
 from tests._admin_setup import setup_code
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
-PUZZLE = "prj-mossy-riddle"
-RECIPES = "prj-saffron-ladder"
+PUZZLE = ADS_PROJECT_ID
+RECIPES = STORY_PROJECT_ID
 CONFIGURE_ALL = Caller("tok-all", ("read", "configure"), None)
 READ_ALL = Caller("tok-read", ("read",), None)
 CONFIGURE_PUZZLE = Caller("tok-puzzle", ("read", "configure"), (PUZZLE,))

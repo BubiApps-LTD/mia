@@ -15,7 +15,7 @@ const TWO_SCREENS = 2 * VIEWPORT.height;
 const LONG_NAME = "a_sixty_character_column_name_that_must_never_be_cut_off_xyz";
 
 const PROJECTS = [
-  { project_id: "prj-puzzle", name: "Mossy Riddle" },
+  { project_id: "prj-puzzle", name: "Example Puzzle" },
   { project_id: "prj-cafe", name: "Caf\u00e9 \u00d6deme" },
 ];
 
@@ -243,7 +243,7 @@ test("every tab fits in two screens, the sidebar keeps its width, and axe finds 
   expect(await blockingFindings(page)).toEqual([]);
 
   await page.getByRole("tab", { name: "Freshness" }).click();
-  await expect(page.getByRole("region", { name: /^RevenueCat 0 · Mossy Riddle$/ })).toBeVisible();
+  await expect(page.getByRole("region", { name: /^RevenueCat 0 · Example Puzzle$/ })).toBeVisible();
   expect(await pageHeight(page)).toBeLessThanOrEqual(TWO_SCREENS);
   expect(await sidebarWidth(page)).toBe(projectsSidebar);
   expect(await blockingFindings(page)).toEqual([]);

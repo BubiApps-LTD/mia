@@ -28,6 +28,7 @@ from sqlalchemy import select
 
 from mia import cli
 from mia.app import create_app
+from mia.demo.identity import PROJECT_NAMES
 from mia.mcp import tokens
 from mia.mcp.tokens import (
     HELPER_TOKEN_TTL,
@@ -203,7 +204,7 @@ async def test_the_helper_mints_setup_tokens_that_expire_and_die_with_setup(
         assert live is not None
         mode = await _call(client, live, "setup_step", {"step": "mode", "mode": "connect"})
         assert not mode.is_error, mode.content
-        _panel(client, "/api/setup/project", {"name": "Mossy Riddle", "aliases": []})
+        _panel(client, "/api/setup/project", {"name": PROJECT_NAMES[0], "aliases": []})
         done = await _call(client, live, "setup_step", {"step": "complete"})
         assert not done.is_error, done.content
 

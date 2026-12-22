@@ -30,6 +30,7 @@ import pytest
 
 from mia import cli
 from mia.demo.generator import write_demo
+from mia.demo.identity import ADS_PROJECT_ID
 from mia.mcp.reader import Caller, ReadError, ReadService
 from mia.mcp.sandbox import SandboxRejected
 from mia.mcp.sandbox.compiler import Relations, Scope, compile_query
@@ -284,7 +285,7 @@ def test_tokens_keep_the_allowlist_and_the_switch(tmp_path: Path, capsys: pytest
 
 # --- the read service on the demo generation -------------------------------------------------------------
 
-PUZZLE = "prj-mossy-riddle"
+PUZZLE = ADS_PROJECT_ID
 EVENTS = "core.revenue_events"
 AD_TABLE = "core.ad_perf_campaign_country_daily"
 
@@ -360,7 +361,7 @@ def test_query_results_follow_the_catalog_exposure(service: tuple[ReadService, A
     assert keys
     assert all(isinstance(k, str) and len(k) == 64 for k in keys)
     plain = svc._run(
-        "SELECT user_key FROM core.revenue_events WHERE project_id = 'prj-mossy-riddle' "
+        f"SELECT user_key FROM core.revenue_events WHERE project_id = '{PUZZLE}' "  # noqa: S608 - a test constant
         "AND user_key IS NOT NULL ORDER BY occurred_at LIMIT 5"
     )[1]
     assert keys == [keyed(str(v), key) for (v,) in plain]

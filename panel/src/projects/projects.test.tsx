@@ -384,10 +384,10 @@ describe("projects", () => {
     const dialog = await screen.findByRole("dialog", { name: "New project" });
     expect(within(dialog).getByRole("form", { name: "New project" })).toBeInTheDocument();
 
-    type("Project name", "Cedar Ritual");
+    type("Project name", "Example Habits");
     type("Other project names (optional)", "habits, hh");
     click("Create project");
-    await screen.findByRole("heading", { level: 1, name: "Cedar Ritual" });
+    await screen.findByRole("heading", { level: 1, name: "Example Habits" });
     expect(screen.getByText("Also called: habits, hh")).toBeInTheDocument();
     await openTab("Apps");
     // no store account yet: the dialog says what connecting one brings and offers no dropdown (U-20)

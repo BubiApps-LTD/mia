@@ -322,6 +322,58 @@ def test_working_names_are_gone_from_living_files() -> None:
     assert offenders == []
 
 
+_CALLER_ROOTS = ("backend/tests/", "panel/src/", "panel/e2e/", "infra/smoke/")
+"""The tests and fixtures that use a demo project's name: they import or read the constants of
+``mia.demo.identity`` instead of spelling it, so a rename is ``_PROJECTS`` plus a fixture refresh (P22.01)."""
+_NAME_GOLDENS = {
+    "backend/tests/fixtures/memory/brief.md": "golden of test_memory_index, refreshed on a rename",
+    "backend/tests/fixtures/memory/index.md": "golden of test_memory_index, refreshed on a rename",
+    "backend/tests/fixtures/memory/export/index.md": "golden of test_memory_export, refreshed on a rename",
+}
+
+
+def _name_patterns() -> list[re.Pattern[str]]:
+    patterns = [
+        re.compile(r"[ _-]?".join(re.escape(w) for w in name.split()), re.IGNORECASE)
+        for name in PROJECT_NAMES
+    ]
+    prefixes = [product_prefix(pid) for pid in (ADS_PROJECT_ID, REFUND_PROJECT_ID, STORY_PROJECT_ID)]
+    return patterns + [re.compile(re.escape(prefix), re.IGNORECASE) for prefix in prefixes]
+
+
+def test_callers_use_the_name_constants() -> None:
+    patterns = _name_patterns()
+    git = shutil.which("git")
+    assert git is not None, "git is needed to list the tracked files"
+    files = (
+        subprocess.run(  # noqa: S603 - fixed argv, no shell
+            [git, "ls-files", "-z", *_CALLER_ROOTS], cwd=_REPO, check=True, capture_output=True
+        )
+        .stdout.decode()
+        .split("\0")
+    )
+    assert any(rel.endswith("test_demo_identity.py") for rel in files)
+    offenders: list[str] = []
+    for rel in files:
+        if not rel or rel in _NAME_GOLDENS:
+            continue
+        path = _REPO / rel
+        if not path.is_file():
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            continue
+        offenders.extend(f"{rel}: {p.pattern}" for p in patterns if p.search(text))
+    assert offenders == []
+
+
+def test_name_goldens_hold_the_current_names() -> None:
+    # The exempt goldens are rendered from the constants; a stale one fails its own test, and this one.
+    for rel in _NAME_GOLDENS:
+        assert PROJECT_NAMES[0] in (_REPO / rel).read_text(encoding="utf-8"), rel
+
+
 def test_retired_names_are_spelled_in_every_form() -> None:
     patterns = _retired_patterns()
     for pattern in patterns:
@@ -330,7 +382,7 @@ def test_retired_names_are_spelled_in_every_form() -> None:
             assert pattern.search(joiner.join(w.replace("\\", "").lower() for w in words))
 
 
-_GOOD = ("mossy-riddle", "Mossy Riddle", "mossy_premium", "USD", "UTC")
+_GOOD = ("quill-harbor", "Quill Harbor", "quill_premium", "USD", "UTC")
 
 
 @pytest.mark.parametrize(
@@ -342,7 +394,7 @@ _GOOD = ("mossy-riddle", "Mossy Riddle", "mossy_premium", "USD", "UTC")
         (("", "", "x_premium", "USD", "UTC"), "empty"),
         (("mia-recipes", "MIA Recipes", "mia_premium", "USD", "UTC"), "must not hold MIA"),
         (("official-tiles", "Official Tiles", "o_premium", "USD", "UTC"), "forbidden word"),
-        (("mossy-riddle", "Mossy Riddle", "other_premium", "EUR", "UTC"), "duplicate slug"),
+        (("quill-harbor", "Quill Harbor", "other_premium", "EUR", "UTC"), "duplicate slug"),
         (("pebble-tiles", "Pebble Tiles", "Pebble-Premium", "USD", "UTC"), "product prefix"),
         (("pebble-tile", "Pebble Tiles", "pebble_premium", "USD", "UTC"), "slug must be"),
     ],

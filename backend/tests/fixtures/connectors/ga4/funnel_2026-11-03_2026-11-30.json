@@ -42,7 +42,7 @@
      "account": "accounts/1000",
      "createTime": "2024-01-02T10:00:00Z",
      "currencyCode": "USD",
-     "displayName": "Mossy Riddle",
+     "displayName": "Example Puzzle Property",
      "name": "properties/312345678",
      "parent": "accounts/1000",
      "propertyType": "PROPERTY_TYPE_ORDINARY",

@@ -44,6 +44,7 @@ from mia.connectors.pulls import ConnectionPulls
 from mia.connectors.revenuecat.connector import RevenueCatConnector
 from mia.connectors.revenuecat.fake import FakeRevenueCatApi
 from mia.demo import generator
+from mia.demo.identity import ADS_PROJECT_ID
 from mia.mcp.tokens import GRANT_SCOPES, first_start_banner
 from mia.state.schema import mcp_calls
 from mia.vault import MASTER_KEY_PATH_ENV
@@ -64,7 +65,7 @@ POLL_PAUSES_S = (5.0, 10.0, *([20.0] * 60))  # the scripted agent's pauses betwe
 PASSWORD = "an admin password typed on the setup page"  # noqa: S105 - a test password
 RC_KEY = "sk_" + "Tq7Wd2Lm9Xc4Vb8Nr3Kh6Js1"  # synthetic
 RC_PROJECT = "proj1ab2c3d4"  # the fake RevenueCat API's project
-DEMO_PROJECT = "prj-mossy-riddle"
+DEMO_PROJECT = ADS_PROJECT_ID
 AD_TABLE = "core.ad_perf_campaign_country_daily"
 TOKEN_SHAPE = re.compile(r"mia_[A-Za-z0-9_-]{20,}")
 CLIENT_LINE = re.compile(r"^Claude Code, run:\n  (claude mcp add-json .+)$", re.MULTILINE)

@@ -59,6 +59,7 @@ from mia.connectors.ga4.fake import (
     docs_key,
     docs_sample,
 )
+from mia.demo.identity import PROJECT_NAMES
 from mia.lake.writer import LakeWriter
 from mia.mcp.ga4_tool import SOURCE_HINTS, TOOL, Ga4QueryService, refresh_warehouse
 from mia.mcp.reader import Caller, ReadError, ReadService, generation_path
@@ -138,7 +139,7 @@ class Site:
 def site(tmp_path: Path) -> Iterator[Site]:
     engine = open_state(state_path(tmp_path))
     store = ProjectStore(engine)
-    store.create_project("Mossy Riddle", project_id=PUZZLE)
+    store.create_project(PROJECT_NAMES[0], project_id=PUZZLE)
     store.create_project("Habit Hero", project_id=HABIT)
     store.add_connection(CONNECTION, source="ga4", level="account", display_name="GA4")
     store.bind(PUZZLE, CONNECTION, "ga4_property", DOCS_PROPERTY)

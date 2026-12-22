@@ -22,6 +22,7 @@ from typing import Protocol
 
 import pytest
 
+from mia.demo.identity import ADS_PROJECT_ID, REFUND_PROJECT_ID, STORY_PROJECT_ID
 from tests._admin_setup import setup_code
 from tests.gates._real import real_impl
 
@@ -1045,7 +1046,7 @@ async def test_the_setup_principal_is_refused_once_real_data_exists(data_dir: Pa
         listed = await call("projects_list", {})
         assert not listed.is_error, listed.content
         demo_projects = {p["project_id"] for p in listed.structured_content["projects"]}
-        assert demo_projects == {"prj-mossy-riddle", "prj-cedar-ritual", "prj-saffron-ladder"}
+        assert demo_projects == {ADS_PROJECT_ID, REFUND_PROJECT_ID, STORY_PROJECT_ID}
 
         # P21.11: every project is a demo project, so the portfolio answers; a fourth project the owner adds
         # (no connector, no credential: demo_only still holds) closes the portfolio, never the demo projects
@@ -1063,7 +1064,7 @@ async def test_the_setup_principal_is_refused_once_real_data_exists(data_dir: Pa
                 await call(name, args)
         listed = await call("projects_list", {})
         assert {p["project_id"] for p in listed.structured_content["projects"]} == demo_projects
-        assert not (await call("sync_status", {"project": "prj-mossy-riddle"})).is_error
+        assert not (await call("sync_status", {"project": ADS_PROJECT_ID})).is_error
 
         store.add_connection(
             "conn-own", source="revenuecat", level="project", display_name="Own", owner_project_id="prj-own"
@@ -1075,7 +1076,7 @@ async def test_the_setup_principal_is_refused_once_real_data_exists(data_dir: Pa
         for name, args in (
             ("projects_list", {}),
             ("sync_status", {"project": "prj-own"}),
-            ("sync_status", {"project": "prj-mossy-riddle"}),
+            ("sync_status", {"project": ADS_PROJECT_ID}),
             ("sql_query", {"project": "portfolio", "sql": "SELECT 1"}),
         ):
             with pytest.raises(ToolError, match="reads only the demo data"):

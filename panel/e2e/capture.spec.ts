@@ -522,11 +522,24 @@ async function walkDemo(page: Page): Promise<void> {
   const first = projects[0].project_id;
   await visit(page, `/projects/${first}/overview`, "demo-project-overview");
   await visit(page, `/projects/${first}/sources`, "demo-project-sources");
-  // P19.01: the demo seeds Mossy Riddle's memory; its index, then the ads hub in the reader
-  await visit(page, "/projects/prj-mossy-riddle/memory", "demo-project-memory");
-  await visit(page, "/projects/prj-mossy-riddle/memory?note=ads", "demo-project-memory-note");
+  // P19.01: the demo seeds one project's memory (DEMO_MEMORY_PROJECT); its index, then the ads hub in the
+  // reader. P22.01: the project is found through the API, so the demo names live only in mia.demo.identity.
+  let seeded: string | undefined;
+  for (const { project_id } of projects) {
+    const memory = (await (
+      await page.request.get(`/api/projects/${project_id}/memory`)
+    ).json()) as { notes: unknown[] };
+    if (memory.notes.length > 0) {
+      seeded = project_id;
+      break;
+    }
+  }
+  if (seeded === undefined) throw new Error("the demo load seeded no project memory");
+  const memoryPage = `/projects/${seeded}/memory`;
+  await visit(page, memoryPage, "demo-project-memory");
+  await visit(page, `${memoryPage}?note=ads`, "demo-project-memory-note");
   // P19.02: the editor of the ads hub, then a real conflict: a second tab saves the hub first
-  const editing = "/projects/prj-mossy-riddle/memory?note=ads&edit=true";
+  const editing = `${memoryPage}?note=ads&edit=true`;
   await visit(page, editing, "demo-project-memory-editor");
   const body = page.getByRole("textbox", { name: "Body" });
   await body.fill(
@@ -547,12 +560,12 @@ async function walkDemo(page: Page): Promise<void> {
   ).toBeVisible();
   await shoot(page, "demo-project-memory-conflict");
   // P19.03: the ads hub's history drawer, its newest change from the other tab diffed side by side
-  await page.goto("/projects/prj-mossy-riddle/memory?note=ads&history=true");
+  await page.goto(`${memoryPage}?note=ads&history=true`);
   await shoot(page, "demo-project-memory-history", "dialog", {
     ready: page.getByRole("list", { name: "Revisions" }),
   });
   // P19.04: the review queue (the demo's agent-written notes wait for a confirm)
-  await visit(page, "/projects/prj-mossy-riddle/memory?review=true", "demo-project-memory-review");
+  await visit(page, `${memoryPage}?review=true`, "demo-project-memory-review");
   await visit(page, "/connections", "demo-connections");
   // P20.05: the explorer's three tabs on the demo-loaded instance. Unlike the other captures, these
   // also assert the spec's acceptance on real demo data (data-explorer.spec.ts proves it on a fixture):

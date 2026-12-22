@@ -31,7 +31,7 @@ from mia.demo.generator import (
     register_projects,
     write_pulls,
 )
-from mia.demo.identity import AD_NETWORKS, DemoApp, DemoIdentity, build_identity
+from mia.demo.identity import AD_NETWORKS, PROJECT_NAMES, DemoApp, DemoIdentity, build_identity, project_slug
 from mia.demo.truths import KnownTruths, loads_known_truths
 from mia.demo.window import default_end, window_start
 from mia.lake import LakeWriter
@@ -356,7 +356,7 @@ def test_demo_connections_have_readable_names(demo: Demo) -> None:
     assert names["conn-app_store_connect"] == "Demo Studio · App Store Connect"
     assert names["conn-google_play"] == "Demo Studio · Google Play"
     assert names["conn-meta_ads"] == "Demo Studio · Meta Ads"
-    assert names["conn-revenuecat-cedar-ritual"] == "RevenueCat · Cedar Ritual"
+    assert names[f"conn-revenuecat-{project_slug(PROJECT_NAMES[1])}"] == f"RevenueCat · {PROJECT_NAMES[1]}"
     for c in connections:
         assert c.source not in c.display_name, c.display_name
         assert "prj-" not in c.display_name, c.display_name

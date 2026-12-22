@@ -3,7 +3,7 @@
 """P18.13: the memory write tools ``memory_write``, ``memory_edit``, ``memory_log``, ``memory_archive``,
 ``memory_restore``, ``memory_revert`` and ``memory_delete``.
 
-On the demo site (Mossy Riddle holds ``overview``, ``ads``, ``campaign-naming`` and a runlog, all
+On the demo site (the puzzle game holds ``overview``, ``ads``, ``campaign-naming`` and a runlog, all
 unconfirmed):
 
 - a ``read``-only token gets a scope error for every write tool; nothing else in MIA changes through them;
@@ -32,6 +32,7 @@ from sqlalchemy import Engine, select, update
 
 from mia.app import create_app
 from mia.demo.generator import write_demo
+from mia.demo.identity import ADS_PROJECT_ID, PROJECT_NAMES, REFUND_PROJECT_ID
 from mia.mcp.reader import Caller
 from mia.mcp.tools import FORBIDDEN_WORDS, TOOL_SCOPES, TOOLS, forbidden_tool_names
 from mia.mcp.untrusted import NOTICE
@@ -43,7 +44,7 @@ from mia.state.schema import mcp_calls, memory_notes
 from tests._admin_setup import setup_code
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
-PUZZLE = "prj-mossy-riddle"
+PUZZLE = ADS_PROJECT_ID
 WRITE_TOOLS = (
     "memory_write",
     "memory_edit",
@@ -65,7 +66,7 @@ TOPIC: dict[str, Any] = {
     "slug": "aso-keywords",
     "kind": "topic",
     "title": "ASO keywords",
-    "summary": "Which store search keywords Mossy Riddle targets and why",
+    "summary": f"Which store search keywords {PROJECT_NAMES[0]} targets and why",
     "body": BODY,
     "reason": "the owner listed the store keywords",
     "sources": ["conversation"],
@@ -288,10 +289,10 @@ async def test_a_refused_write_changes_nothing(site: TestClient) -> None:
         site,
         WRITER,
         "memory_write",
-        {**TOPIC, "body": "# ASO keywords\n\n- Ask owner@mossyriddle.example.\n"},
+        {**TOPIC, "body": "# ASO keywords\n\n- Ask owner@puzzlestudio.example.\n"},
     )
     assert "memory_screen" in screened
-    assert "owner@mossyriddle.example" not in screened  # the match is never echoed
+    assert "owner@puzzlestudio.example" not in screened  # the match is never echoed
     over = await _refusal(site, WRITER, "memory_write", {**TOPIC, "body": "# ASO\n\n" + "- word\n" * 800})
     assert "memory_budget" in over
     broken = await _refusal(site, WRITER, "memory_write", {**TOPIC, "body": "# ASO\n\n- See [[revenu]].\n"})
@@ -304,7 +305,7 @@ async def test_a_refused_write_changes_nothing(site: TestClient) -> None:
     assert "memory_source" in none
     portfolio = await _refusal(site, WRITER, "memory_write", {**TOPIC, "project": "portfolio"})
     assert "per project" in portfolio
-    other = await _refusal(site, WRITER, "memory_write", {**TOPIC, "project": "prj-cedar-ritual"})
+    other = await _refusal(site, WRITER, "memory_write", {**TOPIC, "project": REFUND_PROJECT_ID})
     assert "unknown project" in other
     assert _snapshot(site) == before
 
@@ -377,7 +378,7 @@ async def test_confirmed_notes_and_decisions_are_held_for_review(site: TestClien
             "slug": "decisions",
             "kind": "decisions",
             "title": "Decisions",
-            "summary": "Dated owner decisions about Mossy Riddle, newest first",
+            "summary": f"Dated owner decisions about {PROJECT_NAMES[0]}, newest first",
             "body": "# Decisions\n\n- 2026-12-01: paused the worldwide campaign (owner said).\n",
         },
     )
@@ -386,7 +387,7 @@ async def test_confirmed_notes_and_decisions_are_held_for_review(site: TestClien
     # a held write still runs the whole pipeline: a refused one stores no proposal
     count = len(_store(site).pending_proposals(PUZZLE))
     refused = await _refusal(
-        site, WRITER, "memory_edit", {**edit, "new_text": "write to owner@mossyriddle.example"}
+        site, WRITER, "memory_edit", {**edit, "new_text": "write to owner@puzzlestudio.example"}
     )
     assert "memory_screen" in refused
     assert len(_store(site).pending_proposals(PUZZLE)) == count

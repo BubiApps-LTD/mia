@@ -484,7 +484,7 @@ export function unassignedText(
 
 /**
  * The aliases worth showing under a project's name (P13.27, R-04): one that equals the name apart from
- * case and surrounding spaces ("cedar ritual" for "Cedar Ritual") is hidden, as are repeats.
+ * case and surrounding spaces ("example habits" for "Example Habits") is hidden, as are repeats.
  */
 export function shownAliases(name: string, aliases: readonly string[]): string[] {
   const seen = new Set([name.trim().toLowerCase()]);

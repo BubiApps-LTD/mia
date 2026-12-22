@@ -50,6 +50,7 @@ from mcp.shared._httpx_utils import create_mcp_http_client
 
 from mia.cli import main, version_rules
 from mia.demo.generator import write_demo
+from mia.demo.identity import ADS_PROJECT_ID
 from mia.lake.compaction import OPEN_MONTH_FILE_THRESHOLD, Compactor
 from mia.lake.manifest import LakeIndex
 from mia.mcp.server import MCP_PATH
@@ -71,7 +72,7 @@ MONTHS = 24
 END = date(2026, 9, 30)
 COMPACT_AT = datetime(2026, 12, 1, tzinfo=UTC)  # every month of the data is closed by then
 ROUNDS = 5
-PROJECT = "prj-mossy-riddle"
+PROJECT = ADS_PROJECT_ID
 UVICORN = (sys.executable, "-m", "uvicorn", "mia.app:create_app", "--factory", "--host", "127.0.0.1")
 TOKEN_HEADER = "token (shown once, only its hash is stored):"  # noqa: S105 - a CLI label
 

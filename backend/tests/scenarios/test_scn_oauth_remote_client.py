@@ -55,6 +55,7 @@ from mia.cli import main
 from mia.connectors.base.fetch import RestrictedFetcher
 from mia.connectors.base.http import Request as FetchRequest
 from mia.connectors.base.http import Response as FetchResponse
+from mia.demo.identity import ADS_PROJECT_ID, PROJECT_NAMES, project_slug
 from mia.mcp.server import MCP_PATH, apply_public_url
 from mia.mcp.tools import TOOL_SCOPES, forbidden_tool_names
 from mia.oauth.cimd import CimdResolver
@@ -68,7 +69,7 @@ from tests._admin_setup import setup_code_at
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
 ISSUER = "https://mia.example.test"
 RESOURCE = f"{ISSUER}{MCP_PATH}"
-PUZZLE = "prj-mossy-riddle"
+PUZZLE = ADS_PROJECT_ID
 AD_TABLE = "core.ad_perf_campaign_country_daily"
 
 AGENT_ID = "https://agent.example.test/oauth/client.json"
@@ -159,7 +160,7 @@ WRITE_CALLS: dict[str, dict[str, Any]] = {
         "rationale": "pause the campaign",
     },
     "actions_cancel": {"project": PUZZLE, "proposal_id": "prop_does_not_exist"},
-    "sync_request": {"project": PUZZLE, "repo": "bubiapps/mossy-riddle"},
+    "sync_request": {"project": PUZZLE, "repo": f"bubiapps/{project_slug(PROJECT_NAMES[0])}"},
     "connection_test": {"project": PUZZLE, "connection": "conn-does-not-exist"},  # P16.04
     "connection_credential_link": {"project": PUZZLE, "connection": "conn-does-not-exist"},  # P16.11
     "setup_step": {"step": "complete"},  # P16.13

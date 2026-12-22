@@ -28,6 +28,7 @@ import yaml
 from sqlalchemy import Engine
 
 from mia.cli import main
+from mia.demo.identity import ADS_PROJECT_ID, PROJECT_NAMES
 from mia.mcp.memory_tools import MemoryToolService, text_form
 from mia.mcp.reader import Caller, ReadError
 from mia.memory import settings as memory_settings
@@ -49,7 +50,7 @@ FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "memory" / "export
 REGENERATE = os.environ.get("MIA_REGENERATE_FIXTURES") == "1"
 NOW = datetime(2026, 12, 12, 9, 0, tzinfo=UTC)
 TODAY = date(2026, 12, 12)
-PROJECT = "prj-mossy-riddle"
+PROJECT = ADS_PROJECT_ID
 OTHER = "prj-other"
 OWNER = WriteMeta(author_kind="owner", actor="panel-session-1", sources=("panel",))
 AGENT = WriteMeta(
@@ -74,7 +75,7 @@ def _engine(tmp_path: Path) -> Engine:
     path = tmp_path / "state.sqlite"
     engine = open_state(path)
     with sqlite3.connect(path) as conn:
-        for project, name in ((PROJECT, "Mossy Riddle"), (OTHER, "Other")):
+        for project, name in ((PROJECT, PROJECT_NAMES[0]), (OTHER, "Other")):
             conn.execute(
                 "INSERT INTO projects (project_id, name, aliases, created_at) VALUES (?, ?, '[]', ?)",
                 (project, name, NOW.strftime("%Y-%m-%dT%H:%M:%SZ")),
@@ -150,7 +151,7 @@ def _seed(engine: Engine) -> None:
 
 
 def _vault(engine: Engine) -> list[VaultFile]:
-    return vault(MemoryStore(engine), PROJECT, "Mossy Riddle", today=TODAY)
+    return vault(MemoryStore(engine), PROJECT, PROJECT_NAMES[0], today=TODAY)
 
 
 def _frontmatter(content: str) -> dict[str, Any]:
@@ -178,7 +179,7 @@ def test_golden_file_list_and_two_golden_files(tmp_path: Path) -> None:
     _golden("ads.md", by_path["ads.md"])
     _golden("index.md", by_path["index.md"])
     assert by_path["rules.md"] == rules_page()
-    assert by_path["README.md"].startswith("# Project memory of Mossy Riddle\n")
+    assert by_path["README.md"].startswith(f"# Project memory of {PROJECT_NAMES[0]}\n")
     assert by_path["README.md"].endswith(rules_page())
     assert "Another project's" not in "".join(by_path.values())
     # the body follows the frontmatter exactly as stored
@@ -231,7 +232,7 @@ def test_the_zip_is_byte_identical_across_two_runs(tmp_path: Path) -> None:
         assert {i.date_time for i in infos} == {ZIP_TIME}
         assert {(i.external_attr >> 16) & 0o777 for i in infos} == {0o644}
         assert archive.read("ads.md").decode("utf-8") == {f.path: f.content for f in _vault(engine)}["ads.md"]
-    assert vault_file_name(PROJECT) == "mia-memory-prj-mossy-riddle.zip"
+    assert vault_file_name(PROJECT) == f"mia-memory-{PROJECT}.zip"
     assert vault_file_name("a/../b c") == "mia-memory-a-..-b-c.zip"
 
 
@@ -356,7 +357,7 @@ def test_cli_writes_the_same_zip(tmp_path: Path, capsys: pytest.CaptureFixture[s
         written = {name: archive.read(name).decode("utf-8") for name in archive.namelist()}
     today = datetime.now(UTC).date()
     assert written == {
-        f.path: f.content for f in vault(MemoryStore(engine), PROJECT, "Mossy Riddle", today=today)
+        f.path: f.content for f in vault(MemoryStore(engine), PROJECT, PROJECT_NAMES[0], today=today)
     }
     code = main(["memory", "export", "--project", "prj-nope", "--out", str(out), "--data-dir", str(tmp_path)])
     assert code == 1

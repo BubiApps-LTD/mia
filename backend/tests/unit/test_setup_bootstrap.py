@@ -25,6 +25,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from mia import cli
 from mia.app import create_app
+from mia.demo.identity import ADS_PROJECT_ID, PROJECT_NAMES, REFUND_PROJECT_ID, STORY_PROJECT_ID
 from mia.mcp import tokens
 from mia.mcp.tokens import (
     BOOTSTRAP_TOOLS,
@@ -180,7 +181,7 @@ async def test_bootstrap_token_reaches_only_setup_and_dies_after_setup(
         assert live is not None
         # the panel's step 2 takes the printed token as its one-time code (P16.15)
         assert client.post("/api/auth/setup", json={"password": PASSWORD, "code": third}).status_code == 201
-        _panel(client, "/api/setup/project", {"name": "Mossy Riddle", "aliases": []})
+        _panel(client, "/api/setup/project", {"name": PROJECT_NAMES[0], "aliases": []})
         done = await _call(client, live, "setup_step", {"step": "complete"})
         assert not done.is_error, done.content
         assert done.structured_content["state"]["completed"] is True
@@ -593,7 +594,7 @@ def _demo_install(folder: Path, *, status: str, publish: bool) -> str:
         engine.dispose()
 
 
-DEMO_PROJECTS = {"prj-mossy-riddle", "prj-cedar-ritual", "prj-saffron-ladder"}
+DEMO_PROJECTS = {ADS_PROJECT_ID, REFUND_PROJECT_ID, STORY_PROJECT_ID}
 DEMO_REFUSED = "the setup token reads only the demo data, and this MIA now holds your own data"
 CORE_TABLE = "core.ad_perf_campaign_country_daily"
 
@@ -635,22 +636,20 @@ async def test_setup_token_reads_the_demo_only_while_the_install_holds_only_demo
         assert not listed.is_error, listed.content
         assert {p["project_id"] for p in listed.structured_content["projects"]} == DEMO_PROJECTS
         sql = f"SELECT DISTINCT project_id FROM {CORE_TABLE}"  # noqa: S608 - a fixed name
-        rows = await _call(client, access, "sql_query", {"project": "prj-mossy-riddle", "sql": sql})
+        rows = await _call(client, access, "sql_query", {"project": ADS_PROJECT_ID, "sql": sql})
         assert not rows.is_error, rows.content
         assert next(iter(rows.structured_content)) == "provenance"  # U-03: provenance first
-        assert rows.structured_content["rows"] == [["prj-mossy-riddle"]]
-        note = await _call(
-            client, access, "memory_read", {"project": "prj-mossy-riddle", "slugs": ["overview"]}
-        )
+        assert rows.structured_content["rows"] == [[ADS_PROJECT_ID]]
+        note = await _call(client, access, "memory_read", {"project": ADS_PROJECT_ID, "slugs": ["overview"]})
         assert not note.is_error, note.content
         assert note.structured_content["notes"][0]["body"].startswith("# Overview")
 
         # never a sync, a proposal or a memory write, whatever the state
         async def never() -> None:
             for tool, args in (
-                ("sync_request", {"project": "prj-mossy-riddle"}),
-                ("actions_propose", {"project": "prj-mossy-riddle"}),
-                ("memory_write", {"project": "prj-mossy-riddle"}),
+                ("sync_request", {"project": ADS_PROJECT_ID}),
+                ("actions_propose", {"project": ADS_PROJECT_ID}),
+                ("memory_write", {"project": ADS_PROJECT_ID}),
                 ("tokens_list", {}),
             ):
                 await _refused(client, access, tool, args)
@@ -668,7 +667,7 @@ async def test_setup_token_reads_the_demo_only_while_the_install_holds_only_demo
         vault = Vault(MasterKey.generate(), SqliteRecordStore(engine))
         demo_conn = sorted(present)[0]
         vault.put(write_credential_record_id(demo_conn), "{}")
-        assert not (await _call(client, access, "sync_status", {"project": "prj-mossy-riddle"})).is_error
+        assert not (await _call(client, access, "sync_status", {"project": ADS_PROJECT_ID})).is_error
 
         # a non-demo connection with a sealed key closes them, also after the key and connection are gone
         store = ProjectStore(engine)
@@ -677,15 +676,15 @@ async def test_setup_token_reads_the_demo_only_while_the_install_holds_only_demo
             source="revenuecat",
             level="project",
             display_name="Own",
-            owner_project_id="prj-mossy-riddle",
+            owner_project_id=ADS_PROJECT_ID,
         )
         vault.put(credential_record_id("conn-own-rc"), '{"api_key": "fake"}')
-        for tool, args in (("projects_list", {}), ("sql_query", {"project": "prj-mossy-riddle", "sql": sql})):
+        for tool, args in (("projects_list", {}), ("sql_query", {"project": ADS_PROJECT_ID, "sql": sql})):
             assert DEMO_REFUSED in await _refused(client, access, tool, args)
         SqliteRecordStore(engine).delete(credential_record_id("conn-own-rc"))
         with engine.begin() as conn:
             conn.execute(delete(connections).where(connections.c.connection_id == "conn-own-rc"))
-        assert DEMO_REFUSED in await _refused(client, access, "memory_read", {"project": "prj-mossy-riddle"})
+        assert DEMO_REFUSED in await _refused(client, access, "memory_read", {"project": ADS_PROJECT_ID})
         await never()
 
         # a bound non-demo GitHub repository closes them too (the marker reset stands for a fresh install)
@@ -693,8 +692,8 @@ async def test_setup_token_reads_the_demo_only_while_the_install_holds_only_demo
             conn.execute(delete(settings).where(settings.c.key == "setup.real_data_seen"))
         assert not (await _call(client, access, "projects_list", {})).is_error
         store.add_connection("conn-own-gh", source="github", level="account", display_name="GitHub")
-        store.bind_repo("prj-mossy-riddle", "conn-own-gh", "acme/app", default_branch="main", role="app")
-        store.unbind_repo("prj-mossy-riddle", "acme/app")
+        store.bind_repo(ADS_PROJECT_ID, "conn-own-gh", "acme/app", default_branch="main", role="app")
+        store.unbind_repo(ADS_PROJECT_ID, "acme/app")
         with engine.begin() as conn:
             conn.execute(delete(connections).where(connections.c.connection_id == "conn-own-gh"))
         assert DEMO_REFUSED in await _refused(client, access, "projects_list", {})
@@ -731,7 +730,7 @@ async def test_setup_token_reads_the_demo_beside_the_built_in_ecb_connection(
         assert not listed.is_error, listed.content
         assert {p["project_id"] for p in listed.structured_content["projects"]} == DEMO_PROJECTS
         sql = f"SELECT DISTINCT project_id FROM {CORE_TABLE}"  # noqa: S608 - a fixed name
-        rows = await _call(client, access, "sql_query", {"project": "prj-mossy-riddle", "sql": sql})
+        rows = await _call(client, access, "sql_query", {"project": ADS_PROJECT_ID, "sql": sql})
         assert not rows.is_error, rows.content
         # an own connection, owned by a project, is not a built-in one whatever its id
         ProjectStore(engine).add_connection(
@@ -739,7 +738,7 @@ async def test_setup_token_reads_the_demo_beside_the_built_in_ecb_connection(
             source="revenuecat",
             level="project",
             display_name="Own",
-            owner_project_id="prj-mossy-riddle",
+            owner_project_id=ADS_PROJECT_ID,
         )
         assert DEMO_REFUSED in await _refused(client, access, "projects_list", {})
 
@@ -779,9 +778,7 @@ async def test_setup_token_demo_reads_reach_only_the_demo_projects(
         assert {p["project_id"] for p in listed.structured_content["projects"]} == DEMO_PROJECTS
         answer = await _refused(client, access, "memory_read", {"project": private, "slugs": ["overview"]})
         assert "secret plan" not in answer
-        note = await _call(
-            client, access, "memory_read", {"project": "prj-mossy-riddle", "slugs": ["overview"]}
-        )
+        note = await _call(client, access, "memory_read", {"project": ADS_PROJECT_ID, "slugs": ["overview"]})
         assert not note.is_error, note.content
 
 
@@ -826,9 +823,9 @@ async def test_setup_token_reads_the_portfolio_while_every_project_is_a_demo_pro
         answer = await _refused(client, access, "sql_query", {"project": "portfolio", "sql": sql})
         assert "portfolio scope needs a token for all projects" in answer
         assert private not in answer
-        one = await _call(client, access, "sql_query", {"project": "prj-mossy-riddle", "sql": sql})
+        one = await _call(client, access, "sql_query", {"project": ADS_PROJECT_ID, "sql": sql})
         assert not one.is_error, one.content
-        assert one.structured_content["rows"] == [["prj-mossy-riddle"]]
+        assert one.structured_content["rows"] == [[ADS_PROJECT_ID]]
         answer = await _refused(client, access, "memory_read", {"project": private, "slugs": ["overview"]})
         assert "secret plan" not in answer
         listed = await _call(client, access, "projects_list", {})
@@ -915,7 +912,7 @@ async def test_setup_token_portfolio_read_is_refused_when_a_project_appears_duri
         assert created[0] not in answer
         assert "secret plan" not in answer
         # the per-project demo reads go on
-        one = await _call(client, access, "sql_query", {"project": "prj-mossy-riddle", "sql": sql})
+        one = await _call(client, access, "sql_query", {"project": ADS_PROJECT_ID, "sql": sql})
         assert not one.is_error, one.content
 
 
@@ -927,7 +924,7 @@ async def test_setup_token_reads_answer_as_without_a_generation_while_the_demo_r
         access = await _verified(client, token)
         assert access is not None
         sql = f"SELECT 1 FROM {CORE_TABLE}"  # noqa: S608 - a fixed name
-        answer = await _refused(client, access, "sql_query", {"project": "prj-mossy-riddle", "sql": sql})
+        answer = await _refused(client, access, "sql_query", {"project": ADS_PROJECT_ID, "sql": sql})
         assert "no warehouse generation has been published yet" in answer
 
 
@@ -945,8 +942,8 @@ def test_setup_token_demo_reads_pass_the_http_step_up_check(data_dir: Path) -> N
         assert listed.get("isError") is not True, listed
         assert {p["project_id"] for p in listed["structuredContent"]["projects"]} == DEMO_PROJECTS
         sql = f"SELECT DISTINCT project_id FROM {CORE_TABLE}"  # noqa: S608 - a fixed name
-        rows = _tools_call(client, token, "sql_query", {"project": "prj-mossy-riddle", "sql": sql})
-        assert rows["structuredContent"]["rows"] == [["prj-mossy-riddle"]], rows
+        rows = _tools_call(client, token, "sql_query", {"project": ADS_PROJECT_ID, "sql": sql})
+        assert rows["structuredContent"]["rows"] == [[ADS_PROJECT_ID]], rows
 
         # a tool outside the demo reads keeps its step-up refusal
         refused = client.post(
@@ -968,7 +965,7 @@ def test_setup_token_demo_reads_pass_the_http_step_up_check(data_dir: Path) -> N
             source="revenuecat",
             level="project",
             display_name="Own",
-            owner_project_id="prj-mossy-riddle",
+            owner_project_id=ADS_PROJECT_ID,
         )
         Vault(MasterKey.generate(), SqliteRecordStore(engine)).put(
             credential_record_id("conn-own-rc"), '{"api_key": "fake"}'

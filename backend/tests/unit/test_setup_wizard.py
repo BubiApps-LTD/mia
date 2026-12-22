@@ -22,6 +22,7 @@ from fastapi.testclient import TestClient
 
 from mia.app import create_app
 from mia.datadir import init_data_dir
+from mia.demo.identity import ADS_PROJECT_ID, REFUND_PROJECT_ID, STORY_PROJECT_ID
 from mia.demo.window import window_start
 from mia.mcp.tokens import TokenStore
 from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token, totp_code
@@ -34,7 +35,7 @@ from mia.vault import read_key_file
 from tests._admin_setup import setup_code
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
-DEMO_PROJECTS = {"prj-mossy-riddle", "prj-saffron-ladder", "prj-cedar-ritual"}
+DEMO_PROJECTS = {ADS_PROJECT_ID, STORY_PROJECT_ID, REFUND_PROJECT_ID}
 
 
 def _csrf(client: TestClient) -> dict[str, str]:

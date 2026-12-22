@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 
 from mia.app import create_app
 from mia.datadir import WAREHOUSE_FILE
+from mia.demo.identity import ADS_PROJECT_ID, STORY_PROJECT_ID
 from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
 from mia.panel_api.setup import load_demo
 from mia.state.generations import GenerationStore
@@ -29,8 +30,8 @@ from mia.warehouse.raw import rebuild_warehouse
 from tests._admin_setup import setup_code
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
-PUZZLE = "prj-mossy-riddle"
-RECIPES = "prj-saffron-ladder"
+PUZZLE = ADS_PROJECT_ID
+RECIPES = STORY_PROJECT_ID
 
 
 def _csrf(client: TestClient) -> dict[str, str]:
