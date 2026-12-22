@@ -27,8 +27,8 @@ command -v curl >/dev/null 2>&1 || die "curl is not installed"
 busy() { if command -v nc >/dev/null 2>&1; then nc -z 127.0.0.1 "$1" >/dev/null 2>&1
   elif command -v ss >/dev/null 2>&1; then ss -Hltn "sport = :$1" | grep -q .; else return 1; fi; }
 
-# The host port compose publishes: MIA_PORT from the environment, else from $MIA_DIR/.env (compose reads it
-# on every run; read here as compose does: `export`, `KEY=` or `KEY:` (the first wins), blanks (also after it),
+# The host port compose publishes and the key file it mounts: MIA_PORT and MIA_MASTER_KEY_FILE from the
+# environment, else from $MIA_DIR/.env (compose reads it on every run; read here as compose does: `export`, `KEY=` or `KEY:` (the first wins), blanks (also after it),
 # CRLF, quotes, an inline ` #` comment, and a quoted value spanning lines is text, not assignments), else 8790 or, when that is taken and no `mia`
 # container holds it, the next free port (saved in .env so a re-run keeps it). The banner names it.
 # unq Q TEXT: TEXT holds a closing Q, one no backslash precedes (compose skips \' and \" in either quoting).
@@ -36,25 +36,24 @@ unq() {
   s=$2; while case $s in *"$1"*) true ;; *) false ;; esac; do
     case ${s%%"$1"*} in *\\) s=${s#*"$1"} ;; *) return 0 ;; esac; done; return 1
 }
-PORT=${MIA_PORT:-}; open=
-if [ -z "$PORT" ] && [ -f "$MIA_DIR/.env" ]; then
+EPORT='' EKEY='' open=''; setv() { case $1 in MIA_PORT) EPORT=$2 ;; MIA_MASTER_KEY_FILE) EKEY=$2 ;; esac; }
+if [ -f "$MIA_DIR/.env" ]; then
   while IFS= read -r line || [ -n "$line" ]; do
     if [ -n "$open" ]; then unq "$open" "$line" && open=; continue; fi
     line=${line%"$(printf '\r')"}; line=${line#"${line%%[![:space:]]*}"}; line=${line#export }
     case $line in \#*) continue ;; *[=:]*) ;; *) continue ;; esac
     k=${line%%[=:]*}; v=${line#"$k"?}; k=${k%"${k##*[![:space:]]}"}; v=${v#"${v%%[![:space:]]*}"}
     case $v in \"*|\'*) q=${v%"${v#?}"}
-      unq "$q" "${v#?}" || { open=$q; [ "$k" != MIA_PORT ] || PORT=$v; continue; } ;; esac
-    [ "$k" = MIA_PORT ] || continue
+      unq "$q" "${v#?}" || { open=$q; setv "$k" "$v"; continue; } ;; esac
     case $v in
       \"*) v=${v#\"}; v=${v%%\"*} ;;
       \'*) v=${v#\'}; v=${v%%\'*} ;;
       *) v=${v%%[[:space:]]#*}; v=${v%"${v##*[![:space:]]}"} ;;
     esac
-    PORT=$v
+    setv "$k" "$v"
   done <"$MIA_DIR/.env"
 fi
-PICKED=
+PORT=${MIA_PORT:-$EPORT} KF=${MIA_MASTER_KEY_FILE:-$EKEY} PICKED=
 if [ -z "$PORT" ]; then
   PORT=8790
   if ! docker container inspect mia >/dev/null 2>&1; then
@@ -76,8 +75,10 @@ mkdir -p "$MIA_DIR"
 say "installing into $MIA_DIR"
 [ -z "$PICKED" ] || { printf '\nMIA_PORT=%s\n' "$PORT" >>"$MIA_DIR/.env"; say "port 8790 is taken; using $PORT"; }
 
-# 3. The master key (the compose file secret, P21.09) encrypts every saved credential; made once, never replaced.
-KEY="$MIA_DIR/mia_master_key"
+# 3. The master key (the compose file secret, P21.09) encrypts every saved credential; made once, never replaced;
+# a set MIA_MASTER_KEY_FILE (relative to $MIA_DIR, as compose reads it) is that key: no second key (P21 review r1).
+case $KF in ''|mia_master_key|./mia_master_key) KEY="$MIA_DIR/mia_master_key" ;; /*) KEY=$KF ;; *) KEY="$MIA_DIR/${KF#./}" ;; esac
+[ -e "$KEY" ] || [ "$KEY" = "$MIA_DIR/mia_master_key" ] || die "MIA_MASTER_KEY_FILE names $KEY, which does not exist"
 if [ -e "$KEY" ]; then
   say "keeping the existing master key $KEY"
 else
@@ -100,8 +101,8 @@ dc() { docker compose --project-directory "$MIA_DIR" -f "$MIA_DIR/compose.yaml" 
 say "pulling $IMAGE"
 dc pull mia || { docker image inspect "$IMAGE" >/dev/null 2>&1 \
   && say "warning: pull failed; using the local image $IMAGE"; } || die "could not pull $IMAGE"
-docker run --rm --user 0:0 --network none --entrypoint chown -v "$MIA_DIR:/install" "$IMAGE" 10001:10001 \
-  /install/mia_master_key || say "warning: could not hand the key to uid 10001; run: sudo chown 10001:10001 $KEY"
+docker run --rm --user 0:0 --network none --entrypoint chown -v "$KEY:/install/mia_master_key" "$IMAGE" \
+  10001:10001 /install/mia_master_key || say "warning: could not hand the key to uid 10001; run: sudo chown 10001:10001 $KEY"
 START=$(date -u +%Y-%m-%dT%H:%M:%SZ); say "starting MIA"
 dc up -d --no-build --wait || die "MIA did not become healthy; see: docker logs mia"
 

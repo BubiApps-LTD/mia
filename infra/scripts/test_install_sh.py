@@ -400,6 +400,61 @@ def test_refreshing_a_backup_never_erases_the_existing_copy():
         assert sorted(os.listdir(work)) == ['mia_master_key.backup'], os.listdir(work)
 
 
+def test_a_configured_key_file_is_the_key_it_keeps_and_backs_up():
+    """P21 review r1 (P21-R2-3): MIA_MASTER_KEY_FILE (environment or $MIA_DIR/.env, absolute or relative to the
+    install folder, as compose resolves the secret) names the key compose mounts. The installer generates no
+    second key beside compose.yaml, hands that file to uid 10001 and prints the backup command for it; a
+    configured key that does not exist stops the installer before it writes a key."""
+    for where in ('env', 'dotenv', 'relative'):
+        with tempfile.TemporaryDirectory() as home:
+            d = os.path.join(home, 'mia')
+            os.makedirs(d)
+            keys = os.path.join(home, 'keys') if where != 'relative' else os.path.join(d, 'keys')
+            os.makedirs(keys)
+            external = os.path.join(keys, 'mia key')
+            first = os.urandom(32)
+            with open(external, 'wb') as f:
+                f.write(first)
+            os.chmod(external, 0o400)
+            extra = {}
+            if where == 'env':
+                extra['MIA_MASTER_KEY_FILE'] = external
+            else:
+                value = external if where == 'dotenv' else './keys/mia key'
+                with open(os.path.join(d, '.env'), 'w') as f:
+                    f.write(f'MIA_PORT=8790\nMIA_MASTER_KEY_FILE="{value}"\n')
+            r = run(home, env_extra=extra)
+            assert r.returncode == 0, (where, r.stdout + r.stderr)
+            assert not os.path.exists(os.path.join(d, 'mia_master_key')), (where, 'generated an unused local key')
+            assert open(external, 'rb').read() == first, where
+            assert 'existing master key' in r.stdout.lower(), (where, r.stdout)
+            cmd = backup_command(r.stdout)
+            assert external in cmd and os.path.join(d, 'mia_master_key') not in cmd, (where, cmd)
+            calls = docker_calls(home)
+            chown = [c for c in calls if c.startswith('run ') and '--entrypoint chown' in c]
+            assert len(chown) == 1 and f'-v {external}:/install/mia_master_key' in chown[0], (where, chown)
+            # the printed command copies the configured key
+            work = os.path.join(home, 'backups')
+            os.makedirs(work)
+            fakes = os.path.join(home, 'fakes')
+            os.makedirs(fakes)
+            with open(os.path.join(fakes, 'sudo'), 'w') as f:
+                f.write('#!/bin/sh\nexec "$@"\n')
+            os.chmod(os.path.join(fakes, 'sudo'), 0o755)
+            done = subprocess.run(['/bin/sh', '-c', cmd], cwd=work,
+                                  env={'PATH': fakes + os.pathsep + '/usr/bin:/bin', 'HOME': home},
+                                  capture_output=True, text=True)
+            assert done.returncode == 0, (where, done.stderr)
+            assert open(os.path.join(work, 'mia_master_key.backup'), 'rb').read() == first, where
+    with tempfile.TemporaryDirectory() as home:
+        missing = os.path.join(home, 'keys', 'mia_master_key')
+        r = run(home, env_extra={'MIA_MASTER_KEY_FILE': missing})
+        assert r.returncode != 0 and missing in r.stderr, (r.returncode, r.stderr)
+        assert not os.path.exists(missing), 'the installer wrote a key outside its folder'
+        assert not os.path.exists(os.path.join(home, 'mia', 'mia_master_key')), 'generated an unused local key'
+        assert not any(c.startswith('compose') and ' up ' in c + ' ' for c in docker_calls(home))
+
+
 def test_short_readable_and_documented():
     text = open(SCRIPT, encoding='utf-8').read()
     assert text.startswith('#!/bin/sh\n'), 'install.sh must be POSIX sh (curl ... | sh)'
