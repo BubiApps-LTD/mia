@@ -42,7 +42,7 @@ EXPECTED_STATUS: dict[str, str] = {
     "Q-04": "partial",  # no store page views or analytics split
     "Q-05": "unsupported",  # no Apple Ads keyword data
     "Q-06": "unsupported",  # no GA4 or Firebase events
-    "Q-07": "unsupported",  # no price/paywall/experiment history, no repo
+    "Q-07": "unsupported",  # offering history since P22.02, but no GA4/Firebase events and no repo
     "Q-08": "partial",  # no cross-source identity links
 }
 # A refusal must name at least these tables ...
@@ -50,7 +50,8 @@ EXPECTED_MISSING: dict[str, set[str]] = {
     "Q-03": {"core.ad_sets"},
     "Q-05": {"core.asa_keywords", "core.asa_search_terms_daily"},
     "Q-06": {"core.ga4_report_rows", "core.firebase_events"},
-    "Q-07": {"hist.product_prices", "core.project_repos"},
+    # P22.02: the demo fills hist.offerings, so the price/paywall group is met and only the repo is named
+    "Q-07": {"core.project_repos"},
 }
 # ... and may only name tables the demo world never fills (a refusal over existing data is a failure).
 DEMO_FILLED: frozenset[str] = frozenset(
@@ -65,6 +66,7 @@ DEMO_FILLED: frozenset[str] = frozenset(
         "core.subscriptions",
         "core.customer_attributes",
         "core.products",
+        "hist.offerings",
         "link.attribution_claims",
         "link.campaign_app",
     }

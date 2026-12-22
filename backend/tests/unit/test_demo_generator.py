@@ -10,6 +10,7 @@ that every deliberate trap of docs/connectors/testing.md is present. Rebuilds ar
 demo`` writes nothing, and an incremental run equals a rebuild over the same demo pulls.
 """
 
+import time
 from collections import Counter, defaultdict
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -315,10 +316,13 @@ def test_cohort_revenue_matches_truth_with_late_refunds(demo: Demo) -> None:
     assert missing_ids > 0
     assert any(c.amount < 0 for c in demo.truths.cohort_revenue)
     assert {c.currency for c in demo.truths.cohort_revenue} == {"USD", "EUR", "TRY", "BRL", "JPY"}
+    # late refunds of monthly plans; the habit app's annual plan is refunded within days on purpose (P22.02,
+    # story S4), so this trap is checked on the monthly products
     refund_gap = demo.rows(
         "SELECT min(r.occurred_at - p.first_seen_at) FROM core.revenue_events AS r"
-        " JOIN core.revenue_events AS p USING (provider, account_id)"
+        " JOIN core.revenue_events AS p USING (provider, account_id, product_id)"
         " WHERE r.event_type = 'refund' AND p.event_type = 'initial_purchase'"
+        " AND r.product_id LIKE '%monthly%'"
         " AND p.first_seen_at = r.first_seen_at"
         " AND p.store_app_ref = r.store_app_ref AND p.store = r.store"
     )[0][0]
@@ -506,3 +510,17 @@ def test_window_boundaries(end: date, start: date, last_month: tuple[date, date]
 def test_default_end_is_yesterday_in_utc(now: datetime, end: date) -> None:
     assert default_end(now) == end
     assert build_world(months=1, clock=lambda: now).end == end
+
+
+# --- P22.02: budgets ----------------------------------------------------------------------------------------
+
+
+def test_build_world_stays_within_its_budgets() -> None:
+    """public-readiness-demo-brand-tasks.md#story-dates: <= 5 s, <= 450 pulls, <= 250,000 rows."""
+    started = time.perf_counter()
+    world = build_world(end=date(2026, 9, 30))
+    elapsed = time.perf_counter() - started
+    assert elapsed <= 5.0, elapsed
+    assert len(world.pulls) <= 450
+    assert sum(len(p.rows) for p in world.pulls) <= 250_000
+    assert world.truths.stories  # the reference window holds the story

@@ -177,6 +177,20 @@ def _truths(identity: DemoIdentity) -> KnownTruths:
         paying_users=(
             PayingUsersTruth(project_id=identity.projects[0].project_id, users=5, users_with_attribution=3),
         ),
+        stories={
+            "recipe": {
+                "project_id": STORY_PROJECT_ID,
+                "rates": {"ios": {"trial_start_rate": "0.100"}},
+                "versions": [{"platform": "ios", "version": "4.10.0", "from_date": "2026-05-11"}],
+                "products": [
+                    {"plan": "annual", "store": "play_store", "store_identifier": "x_annual:annual-p1y"}
+                ],
+                "daily": [
+                    {"install_date": "2026-05-11", "platform": "ios", "installs": 3, "trial_starts": 1}
+                ],
+            },
+            "refunds": {"project_id": REFUND_PROJECT_ID, "offering_change_date": "2026-09-01"},
+        },
     )
 
 
@@ -224,6 +238,33 @@ def test_known_truths_format_doc_matches_writer(identity: DemoIdentity) -> None:
         (("cohort_revenue", 0, "currency"), "usd", "currency"),
         (("computed_by_mia",), True, "computed_by_mia"),
         (("version",), 99, "version"),
+        (("version",), 3, "version: expected 4"),
+        (
+            ("stories", "recipe", "rates", "ios", "trial_start_rate"),
+            0.1,
+            r"stories\.recipe\.rates\.ios\.trial_start_rate: expected a decimal string",
+        ),
+        (
+            ("stories", "recipe", "rates", "ios", "trial_start_rate"),
+            "1.2",
+            r"stories\.recipe\.rates\.ios\.trial_start_rate: .*\[0, 1\]",
+        ),
+        (
+            ("stories", "refunds", "offering_change_date"),
+            "2026-02-30",
+            r"stories\.refunds\.offering_change_date: not a YYYY-MM-DD date",
+        ),
+        (
+            ("stories", "recipe", "products", 0, "store_identifier"),
+            "",
+            r"stories\.recipe\.products\[0\]\.store_identifier: must not be empty",
+        ),
+        (
+            ("stories", "recipe", "daily", 0, "installs"),
+            -1,
+            r"stories\.recipe\.daily\[0\]\.installs: must be non-negative",
+        ),
+        (("stories",), [], r"stories: expected dict"),
         (("spend", 0, "installs_claimed"), -1, "non-negative"),
         (("spend", 0, "installs_claimed"), "3", "expected int"),
         (("paying_users", 0, "project_id"), "nope", "unknown project"),

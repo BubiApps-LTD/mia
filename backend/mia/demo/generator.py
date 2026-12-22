@@ -29,6 +29,16 @@ Streams (one schema per stream, the same columns for every ad network in v1):
   the RevenueCat ``core`` tables exist in demo mode.
 - ``ecb_fx/daily_rates``: synthetic euro reference rates for the demo's other currencies on weekdays, one
   pull per month in the ECB connector's raw format (P4.02), so ``core.fx_rates`` is built in demo mode too.
+- ``revenuecat/offerings`` (P22.02): one offerings snapshot per RevenueCat project at the window start in the
+  connector's raw format, a new one the day the habit app's current offering changes, and an unchanged
+  re-pull at the end that writes no file (V-08), so ``hist.offerings`` is built in demo mode.
+
+The demo story (P22.02, ``mia.demo.story``): when the window holds the story, the recipe app's revenue follows
+the seeded trial model (an annual plan with a 7-day trial, a monthly plan, Android trial starts falling with
+release 4.12.0) drawn from its own random stream ``mia-demo-story-rc``, and the habit app's iOS purchases
+take the annual plan at a seeded share that rises when its offering changes, with quick refunds (story S4,
+stream ``mia-demo-story-refunds``). The main stream still makes every draw it made before, so the other
+apps' figures do not move.
 
 Deliberate traps (docs/connectors/testing.md): late refunds (30-120 days after the purchase, negative
 amounts), missing IDs (events without ``app_user_id``), privacy suppression (Apple Ads claims below 3 are
@@ -48,7 +58,7 @@ into the same data folder writes nothing new.
 
 import random
 import uuid
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, time, timedelta
@@ -60,16 +70,22 @@ import pyarrow as pa
 
 from mia.connectors.ecb_fx import connector as ecb
 from mia.connectors.revenuecat import connector as rc
+from mia.connectors.revenuecat.offerings import OFFERINGS_SCHEMA, offering_key
+from mia.connectors.revenuecat.offerings import STREAM as OFFERINGS_STREAM
+from mia.demo import story
 from mia.demo.identity import (
     AD_NETWORKS,
     DEFAULT_PROJECTS,
     DEFAULT_SEED,
+    REFUND_PROJECT_ID,
+    STORY_PROJECT_ID,
     DemoApp,
     DemoCampaign,
     DemoIdentity,
     build_identity,
     demo_account_name,
     demo_project_connection_name,
+    product_prefix,
 )
 from mia.demo.memory import seed_memory
 from mia.demo.truths import (
@@ -140,6 +156,8 @@ VERSION_RULES: Final[dict[tuple[str, str], VersionRule]] = {
     (ecb.SOURCE, ecb.STREAM): VersionRule(
         "replace_scope", scope=("account_id", "source_date"), revision=False
     ),
+    # the offerings stream's declared rule (connector.yaml: append; hist.offerings dates each version)
+    (rc.SOURCE, OFFERINGS_STREAM): VersionRule("append"),
 }
 """The replacement rule of every demo stream as its ``core`` model applies it (``mia compact --versions``)."""
 
@@ -288,6 +306,39 @@ def _at(day: date, hour: int, minute: int = 0) -> datetime:
     return datetime.combine(day, time(hour, minute), tzinfo=UTC)
 
 
+def _product_base(app: DemoApp) -> str:
+    """The product-identifier stem of an app's flat-model plan: the project's prefix (P22.01), or for a
+    scaled ``perf:bench`` project the name's own spelling."""
+    try:
+        return product_prefix(app.project_id)
+    except ValueError:
+        return app.name.lower().replace(" ", "_")
+
+
+def _rc_product_id(store: str, product: str) -> str:
+    """RevenueCat's own product id of a store product in the demo (stable per store and identifier)."""
+    return f"prod_{uuid.uuid5(_NAMESPACE, f'{store}:{product}').hex[:12]}"
+
+
+def _rc_store(app: DemoApp) -> str:
+    return "app_store" if app.platform == "ios" else "play_store"
+
+
+def _days_of(duration: str) -> int:
+    return {"P1M": 30, "P1Y": 365, "P7D": 7}[duration]
+
+
+@dataclass(frozen=True)
+class _Product:
+    """A store product of the demo catalog: what the RevenueCat scan lists and the offerings attach."""
+
+    project_id: str
+    store: str
+    store_identifier: str
+    duration: str
+    trial: str | None
+
+
 class _World:
     def __init__(self, identity: DemoIdentity, end: date, months: int) -> None:
         self.identity = identity
@@ -328,6 +379,29 @@ class _World:
         # project_id -> users the RevenueCat scan gave attribution attributes
         self.attributed: dict[str, int] = {}
         self._n = 0
+        # P22.02: the story calendar of this window, or None when the window is shorter than the story
+        projects = {p.project_id for p in identity.projects}
+        has_story = {STORY_PROJECT_ID, REFUND_PROJECT_ID} <= projects
+        self.calendar = story.story_calendar(self.start, self.end) if has_story else None
+        # (store, store identifier) -> product: the catalog the RevenueCat scan lists (flat plans are added
+        # as their events name them)
+        self.catalog: dict[tuple[str, str], _Product] = {}
+        # (install day, platform, version) -> realised recipe counts; purchase day -> habit iOS counts
+        self.recipe_daily: dict[tuple[date, str, str], Counter[str]] = defaultdict(Counter)
+        self.refund_daily: dict[date, Counter[str]] = defaultdict(Counter)
+        if self.calendar is not None:
+            for project_id, plans in (
+                (STORY_PROJECT_ID, ("annual", "monthly")),
+                (REFUND_PROJECT_ID, ("annual",)),
+            ):
+                prefix = product_prefix(project_id)
+                for plan in plans:
+                    for store in story.STORES:
+                        sid = story.store_identifier(prefix, plan, store)
+                        trial = "P7D" if project_id == STORY_PROJECT_ID and plan == "annual" else None
+                        self.catalog[(store, sid)] = _Product(
+                            project_id, store, sid, story.DURATIONS[plan], trial
+                        )
 
     # --- ids and pulls ---------------------------------------------------------------------------------
 
@@ -368,6 +442,9 @@ class _World:
     def build(self) -> DemoWorld:
         self._seed_days()
         self._seed_revenue()
+        if self.calendar is not None:
+            self._seed_recipe_story()
+            self._offering_pulls()
         self._campaign_pulls()
         self._perf_pulls()
         self._conversion_pulls()
@@ -450,29 +527,240 @@ class _World:
         }
 
     def _seed_revenue(self) -> None:
+        """The flat model: 4 % of installs buy the monthly plan. With the story, the recipe app's draws are
+        still made on the main stream but recorded nowhere (its revenue is the trial model of
+        ``_seed_recipe_story``), and a habit-app iOS purchase may take the annual plan instead (story S4)."""
         rng = self.rng
         end_at = _at(self.end + timedelta(days=1), 0)
+        cal = self.calendar
+        refunds = random.Random(f"mia-demo-story-refunds:{self.identity.seed}")  # noqa: S311 - synthetic
+        share = {when: story.Sampler(refunds) for when in ("before", "after")}
+        refund = {group: story.Sampler(refunds) for group in ("before", "after_us_de", "after_other")}
         for (app_id, day, country), total in sorted(self.installs.items()):
             app = self.apps[app_id]
+            shadow = cal is not None and app.project_id == STORY_PROJECT_ID
+            habit_ios = cal is not None and app.project_id == REFUND_PROJECT_ID and app.platform == "ios"
             for _ in range(rng.binomialvariate(total, 0.04) if total else 0):
                 first_seen = _at(day, 0) + timedelta(seconds=rng.randint(0, 86399))
                 user = f"$RCAnonymousID:{self._hex()}" if rng.random() > 0.03 else None
                 price, currency = _PRICE[country]
-                product = f"{app.name.lower().replace(' ', '_')}_monthly"
+                product = f"{_product_base(app)}_monthly"
                 at = first_seen + timedelta(days=rng.randint(0, 6), seconds=rng.randint(60, 7200))
+                record = not shadow
+                if habit_ios and cal is not None and at < end_at:
+                    after = at.date() >= cal.offering_change
+                    rate = story.REFUND_RATES["annual_share_after" if after else "annual_share_before"]
+                    if share["after" if after else "before"].draw(rate):
+                        record = False  # the main stream's monthly draws still happen, unrecorded
+                        self._habit_annual(refunds, refund, app, user, at, country, first_seen, after)
+                    else:
+                        self.refund_daily[at.date()]["purchases"] += 1
                 kind = "initial_purchase"
                 while at < end_at:
-                    self._event(app, user, kind, at, price, currency, country, product, first_seen)
+                    self._event(
+                        app, user, kind, at, price, currency, country, product, first_seen, record=record
+                    )
                     if rng.random() < 0.06:
                         refund_at = at + timedelta(days=rng.randint(30, 120), seconds=rng.randint(0, 3600))
                         if refund_at < end_at:
                             self._event(
-                                app, user, "refund", refund_at, -price, currency, country, product, first_seen
+                                app,
+                                user,
+                                "refund",
+                                refund_at,
+                                -price,
+                                currency,
+                                country,
+                                product,
+                                first_seen,
+                                record=record,
                             )
                         break
                     if rng.random() < 0.35:
                         break
                     at += timedelta(days=30)
+                    kind = "renewal"
+
+    def _habit_annual(
+        self,
+        ids: random.Random,
+        refund: dict[str, story.Sampler],
+        app: DemoApp,
+        user: str | None,
+        at: datetime,
+        country: str,
+        first_seen: datetime,
+        after: bool,
+    ) -> None:
+        """Story S4: a habit-app iOS purchase of the annual plan, refunded within 1…10 days at the seeded
+        rate (higher after the offering change, mostly US and DE)."""
+        end_at = _at(self.end + timedelta(days=1), 0)
+        price, currency = story.HABIT_ANNUAL_PRICES[country]
+        product = story.store_identifier(product_prefix(app.project_id), "annual", "app_store")
+        self._event(app, user, "initial_purchase", at, price, currency, country, product, first_seen, ids=ids)
+        counts = self.refund_daily[at.date()]
+        counts["purchases"] += 1
+        counts["annual_purchases"] += 1
+        if not after:
+            group = "before"
+        else:
+            group = "after_us_de" if country in story.REFUND_HEAVY_COUNTRIES else "after_other"
+        if refund[group].draw(story.REFUND_RATES[f"refund_rate_{group}"]):
+            low, high = story.REFUND_DAYS
+            refund_at = at + timedelta(days=ids.randint(low, high - 1), seconds=ids.randint(0, 86399))
+            if refund_at < end_at:
+                self._event(
+                    app, user, "refund", refund_at, -price, currency, country, product, first_seen, ids=ids
+                )
+                counts["annual_refunds"] += 1
+
+    def _seed_recipe_story(self) -> None:
+        """G-01: the recipe app's trial model per install (demo-story §1.2), on its own random stream."""
+        cal = self.calendar
+        if cal is None:
+            return
+        rng = random.Random(f"mia-demo-story-rc:{self.identity.seed}")  # noqa: S311 - synthetic data
+        end_at = _at(self.end + timedelta(days=1), 0)
+        prefix = product_prefix(STORY_PROJECT_ID)
+        rollout = story.Sampler(rng)
+        missing = story.Sampler(rng)
+        groups = ("ios", "android", "android_4_12")
+        trial = {g: story.Sampler(rng) for g in groups}
+        monthly = {g: story.Sampler(rng) for g in groups}
+        convert = {g: story.Sampler(rng) for g in groups}
+        churn = story.RECIPE_COMMON["monthly_churn_rate"]
+        refund_rate = {
+            "annual": story.RECIPE_COMMON["annual_refund_rate"],
+            "monthly": story.RECIPE_COMMON["monthly_refund_rate"],
+        }
+        refund = {plan: story.Sampler(rng) for plan in refund_rate}
+        low, high = story.FIRST_MOMENT_SECONDS
+        for (app_id, day, country), total in sorted(self.installs.items()):
+            app = self.apps[app_id]
+            if app.project_id != STORY_PROJECT_ID:
+                continue
+            store = _rc_store(app)
+            annual = story.store_identifier(prefix, "annual", store)
+            month_id = story.store_identifier(prefix, "monthly", store)
+            annual_price, currency = story.RECIPE_PRICES["annual"][country]
+            month_price, _ = story.RECIPE_PRICES["monthly"][country]
+            for _ in range(total):
+                version = cal.version(app.platform, day, rollout)
+                counts = self.recipe_daily[(day, app.platform, version)]
+                counts["installs"] += 1
+                rates = story.recipe_rates(app.platform, version)
+                group = (
+                    "ios"
+                    if app.platform == "ios"
+                    else ("android_4_12" if version.startswith("4.12.") else "android")
+                )
+                installed = _at(day, 0) + timedelta(seconds=rng.randint(0, 86399))
+                first = installed + timedelta(seconds=rng.randint(low, high))
+                starts_trial = trial[group].draw(rates["trial_start_rate"])
+                p_monthly = rates["monthly_purchase_rate"] / (1 - rates["trial_start_rate"])
+                if not starts_trial and not monthly[group].draw(p_monthly):
+                    continue
+                user = (
+                    None
+                    if missing.draw(story.RECIPE_COMMON["missing_user_rate"])
+                    else f"$RCAnonymousID:{rng.getrandbits(64):016x}"
+                )
+                if first >= end_at:
+                    continue
+                if starts_trial:
+                    self._event(
+                        app,
+                        user,
+                        "trial_start",
+                        first,
+                        Decimal(0),
+                        currency,
+                        country,
+                        annual,
+                        installed,
+                        ids=rng,
+                    )
+                    counts["trial_starts"] += 1
+                    counts["trial_starts_without_user"] += user is None
+                    if convert[group].draw(rates["trial_convert_rate"]):
+                        at = first + timedelta(days=story.TRIAL_DAYS)
+                        if at < end_at:
+                            self._event(
+                                app,
+                                user,
+                                "trial_convert",
+                                at,
+                                annual_price,
+                                currency,
+                                country,
+                                annual,
+                                installed,
+                                ids=rng,
+                            )
+                            counts["trial_converts"] += 1
+                            if refund["annual"].draw(refund_rate["annual"]):
+                                a, b = story.ANNUAL_REFUND_DAYS
+                                back = at + timedelta(days=rng.randint(a, b), seconds=rng.randint(0, 3600))
+                                if back < end_at:
+                                    self._event(
+                                        app,
+                                        user,
+                                        "refund",
+                                        back,
+                                        -annual_price,
+                                        currency,
+                                        country,
+                                        annual,
+                                        installed,
+                                        ids=rng,
+                                    )
+                    else:
+                        a, b = story.CANCEL_DAYS
+                        cancel = first + timedelta(days=rng.randint(a, b), seconds=rng.randint(0, 3600))
+                        for kind, at in (
+                            (("cancellation", cancel)),
+                            ("expiration", first + timedelta(days=story.TRIAL_DAYS)),
+                        ):
+                            if at < end_at:
+                                self._event(
+                                    app,
+                                    user,
+                                    kind,
+                                    at,
+                                    Decimal(0),
+                                    currency,
+                                    country,
+                                    annual,
+                                    installed,
+                                    ids=rng,
+                                )
+                    continue
+                counts["monthly_purchases"] += 1
+                at, kind = first, "initial_purchase"
+                while at < end_at:
+                    self._event(
+                        app, user, kind, at, month_price, currency, country, month_id, installed, ids=rng
+                    )
+                    if refund["monthly"].draw(refund_rate["monthly"]):
+                        a, b = story.MONTHLY_REFUND_DAYS
+                        back = at + timedelta(days=rng.randint(a, b), seconds=rng.randint(0, 3600))
+                        if back < end_at:
+                            self._event(
+                                app,
+                                user,
+                                "refund",
+                                back,
+                                -month_price,
+                                currency,
+                                country,
+                                month_id,
+                                installed,
+                                ids=rng,
+                            )
+                        break
+                    if rng.random() < churn:
+                        break
+                    at += timedelta(days=story.MONTHLY_DAYS)
                     kind = "renewal"
 
     def _event(
@@ -486,16 +774,24 @@ class _World:
         country: str,
         product: str,
         first_seen: datetime,
+        *,
+        record: bool = True,
+        ids: random.Random | None = None,
     ) -> None:
+        """One RevenueCat lifecycle event and its cohort revenue. ``record=False`` makes only the main
+        stream's id draw (the story replaces the event); ``ids`` draws the id from a story stream instead."""
+        event_id = f"evt_{ids.getrandbits(64):016x}" if ids is not None else f"evt_{self._hex()}"
+        if not record:
+            return
         self.events.append(
             {
                 "source_date": at.date(),
-                "event_id": f"evt_{self._hex()}",
+                "event_id": event_id,
                 "event_type": kind,
                 "occurred_at": at,
                 "app_user_id": user,
                 "app_ref": app.bundle_id or app.play_package,
-                "store": "app_store" if app.platform == "ios" else "play_store",
+                "store": _rc_store(app),
                 "product_id": product,
                 "price": price,
                 "currency": currency,
@@ -752,24 +1048,16 @@ class _World:
             customers: dict[str, dict[str, Any]] = {}
             subscriptions: dict[tuple[str, str, str], dict[str, Any]] = {}
             products: dict[tuple[str, str], dict[str, Any]] = {}
+            for item in self.catalog.values():
+                if item.project_id == project.project_id:
+                    products[(item.store, item.store_identifier)] = self._product_row(item)
             for e in events:
                 user, store, product = str(e["app_user_id"]), str(e["store"]), str(e["product_id"])
-                rc_product = f"prod_{uuid.uuid5(_NAMESPACE, f'{store}:{product}').hex[:12]}"
-                products.setdefault(
-                    (store, product),
-                    {
-                        "product_id": rc_product,
-                        "store_identifier": product,
-                        "type": "subscription",
-                        "app_id": f"app_{store}",
-                        "app_type": store,
-                        "display_name": product,
-                        "subscription_duration": "P1M",
-                        "trial_duration": None,
-                        "grace_period_duration": None,
-                        "created_at": _at(self.start, 0),
-                    },
+                rc_product = _rc_product_id(store, product)
+                item = self.catalog.get((store, product)) or _Product(
+                    project.project_id, store, product, "P1M", None
                 )
+                products.setdefault((store, product), self._product_row(item))
                 c = customers.setdefault(user, {"customer_id": user, "first_seen_at": e["first_seen_at"]})
                 c.update(
                     last_seen_at=e["occurred_at"],
@@ -800,11 +1088,15 @@ class _World:
                         "_refunded": False,
                     },
                 )
-                if e["event_type"] == "refund":
+                kind = e["event_type"]
+                if kind == "refund":
                     sub["_refunded"] = True
-                else:
+                elif kind == "expiration":
+                    sub["current_period_ends_at"] = e["occurred_at"]
+                elif kind != "cancellation":
+                    period = item.trial if kind == "trial_start" and item.trial else item.duration
                     sub["current_period_starts_at"] = e["occurred_at"]
-                    sub["current_period_ends_at"] = e["occurred_at"] + timedelta(days=30)
+                    sub["current_period_ends_at"] = e["occurred_at"] + timedelta(days=_days_of(period))
             subs = []
             for sub in subscriptions.values():
                 ends = sub.get("current_period_ends_at") or sub["starts_at"]
@@ -858,6 +1150,205 @@ class _World:
                     rc.SCHEMAS[stream],
                     rc.with_read_markers(stream, scan[stream], customers),
                 )
+
+    def _product_row(self, item: _Product) -> dict[str, Any]:
+        return {
+            "product_id": _rc_product_id(item.store, item.store_identifier),
+            "store_identifier": item.store_identifier,
+            "type": "subscription",
+            "app_id": f"app_{item.store}",
+            "app_type": item.store,
+            "display_name": item.store_identifier,
+            "subscription_duration": item.duration,
+            "trial_duration": item.trial,
+            "grace_period_duration": None,
+            "created_at": _at(self.start, 0),
+        }
+
+    def _offerings(self, project_id: str, changed: bool) -> list[dict[str, Any]]:
+        """One project's offerings snapshot in the connector's raw schema (G-06); ``changed`` is the habit
+        app's state after its current offering became ``annual_first``."""
+        apps = [a for a in self.identity.apps if a.project_id == project_id]
+
+        def products(plan: str) -> list[str]:
+            out = []
+            for app in apps:
+                store = _rc_store(app)
+                if plan == "monthly" and project_id != STORY_PROJECT_ID:
+                    sid = f"{_product_base(app)}_monthly"  # the flat model's plan
+                else:
+                    sid = story.store_identifier(product_prefix(project_id), plan, store)
+                out.append(_rc_product_id(store, sid))
+            return sorted(out)
+
+        offerings: list[tuple[str, bool, tuple[tuple[str, str], ...]]]
+        if project_id == STORY_PROJECT_ID:
+            offerings = [("default", True, (("$rc_annual", "annual"), ("$rc_monthly", "monthly")))]
+        elif project_id == REFUND_PROJECT_ID:
+            default: tuple[tuple[str, str], ...] = (("$rc_monthly", "monthly"), ("$rc_annual", "annual"))
+            offerings = [("default", not changed, default)]
+            if changed:
+                offerings.append(("annual_first", True, (("$rc_annual", "annual"),)))
+        else:
+            offerings = [("default", True, (("$rc_monthly", "monthly"),))]
+        rows = []
+        for lookup, current, packages in offerings:
+            offering_id = "ofrng" + uuid.uuid5(_NAMESPACE, f"{project_id}:{lookup}").hex[:10]
+            for position, (package, plan) in enumerate(packages):
+                package_id = "pkge" + uuid.uuid5(_NAMESPACE, f"{project_id}:{lookup}:{package}").hex[:10]
+                for product_id in products(plan):
+                    rows.append(
+                        {
+                            "offering_id": offering_id,
+                            "offering_lookup_key": lookup,
+                            "offering_display_name": lookup.replace("_", " ").title(),
+                            "is_current": current,
+                            "package_id": package_id,
+                            "package_lookup_key": package,
+                            "package_position": position,
+                            "product_id": product_id,
+                            "metadata_json": None,
+                            "targeting_json": None,
+                        }
+                    )
+        return sorted(rows, key=offering_key)
+
+    def _offering_pulls(self) -> None:
+        """G-06: a snapshot per project at the window start, the habit app's change, and an unchanged
+        re-pull after the window that writes no file (V-08)."""
+        cal = self.calendar
+        if cal is None:
+            return
+        for n, project in enumerate(self.identity.projects):
+            account = self.rc_projects[project.project_id]
+            moments = [(_at(self.start, 6, n), False)]
+            if project.project_id == REFUND_PROJECT_ID:
+                moments.append((_at(cal.offering_change, 6, n), True))
+            moments.append((_at(self.end + timedelta(days=1), 14, n), moments[-1][1]))
+            for pulled_at, changed in moments:
+                self._add(
+                    pulled_at,
+                    rc.SOURCE,
+                    OFFERINGS_STREAM,
+                    account,
+                    OFFERINGS_SCHEMA,
+                    self._offerings(project.project_id, changed),
+                )
+
+    def _stories(self) -> dict[str, Any]:
+        """The ``stories`` section of the known truths: the seeded parameters and the realised counts."""
+        cal = self.calendar
+        if cal is None:
+            return {}
+
+        def rate(value: Decimal) -> str:
+            return str(value)
+
+        def prices(table: dict[str, tuple[Decimal, str]]) -> list[dict[str, str]]:
+            return [{"country": c, "price": str(p), "currency": cur} for c, (p, cur) in sorted(table.items())]
+
+        prefix = product_prefix(STORY_PROJECT_ID)
+        versions = [
+            {"platform": platform, "version": version, "from_date": day.isoformat()}
+            for platform, steps in sorted(cal.versions.items())
+            for version, day in steps
+        ]
+        complete = dict(cal.versions["android"])[story.ROLLOUT_VERSION]
+        recipe = {
+            "project_id": STORY_PROJECT_ID,
+            "trial_start_source": "revenuecat/events",
+            "install_denominator": (
+                "first-time installs the stores report: App Store Connect first_time_downloads and "
+                "Google Play daily_user_installs"
+            ),
+            "versions": versions,
+            "older_version": story.OLDER_VERSION,
+            "rollout": {
+                "platform": "android",
+                "version": story.ROLLOUT_VERSION,
+                "start_date": cal.rollout_from.isoformat(),
+                "complete_date": complete.isoformat(),
+                "rollout_share": rate(story.ROLLOUT_SHARE),
+            },
+            "products": [
+                {
+                    "plan": plan,
+                    "store": store,
+                    "store_identifier": story.store_identifier(prefix, plan, store),
+                    "duration": story.DURATIONS[plan],
+                    "trial_duration": "P7D" if plan == "annual" else None,
+                    "prices": prices(story.RECIPE_PRICES[plan]),
+                }
+                for plan in ("annual", "monthly")
+                for store in story.STORES
+            ],
+            "rates": {
+                **{g: {k: rate(v) for k, v in r.items()} for g, r in story.RECIPE_RATES.items()},
+                **{k: rate(v) for k, v in story.RECIPE_COMMON.items()},
+            },
+            "lags_days": {
+                "trial": story.TRIAL_DAYS,
+                "cancellation": list(story.CANCEL_DAYS),
+                "monthly_period": story.MONTHLY_DAYS,
+                "annual_refund": list(story.ANNUAL_REFUND_DAYS),
+                "monthly_refund": list(story.MONTHLY_REFUND_DAYS),
+            },
+            "first_moment_seconds": list(story.FIRST_MOMENT_SECONDS),
+            "offering": {
+                "offering_lookup_key": "default",
+                "packages": [
+                    {"package_lookup_key": "$rc_annual", "position": 0, "plan": "annual"},
+                    {"package_lookup_key": "$rc_monthly", "position": 1, "plan": "monthly"},
+                ],
+            },
+            "daily": [
+                {
+                    "install_date": day.isoformat(),
+                    "platform": platform,
+                    "app_version": version,
+                    **{
+                        k: counts[k]
+                        for k in (
+                            "installs",
+                            "trial_starts",
+                            "trial_starts_without_user",
+                            "trial_converts",
+                            "monthly_purchases",
+                        )
+                    },
+                }
+                for (day, platform, version), counts in sorted(self.recipe_daily.items())
+            ],
+        }
+        refunds = {
+            "project_id": REFUND_PROJECT_ID,
+            "platform": "ios",
+            "offering_change_date": cal.offering_change.isoformat(),
+            "offering_before": "default",
+            "offering_after": "annual_first",
+            **{k: rate(v) for k, v in story.REFUND_RATES.items()},
+            "refund_heavy_countries": sorted(story.REFUND_HEAVY_COUNTRIES),
+            "refund_days": list(story.REFUND_DAYS),
+            "annual_products": [
+                {
+                    "store": store,
+                    "store_identifier": story.store_identifier(
+                        product_prefix(REFUND_PROJECT_ID), "annual", store
+                    ),
+                    "duration": "P1Y",
+                    "prices": prices(story.HABIT_ANNUAL_PRICES),
+                }
+                for store in story.STORES
+            ],
+            "daily": [
+                {
+                    "purchase_date": day.isoformat(),
+                    **{k: counts[k] for k in ("purchases", "annual_purchases", "annual_refunds")},
+                }
+                for day, counts in sorted(self.refund_daily.items())
+            ],
+        }
+        return {"recipe": recipe, "refunds": refunds}
 
     # --- known truths ----------------------------------------------------------------------------------
 
@@ -913,6 +1404,7 @@ class _World:
             tuple(cohort),
             tuple(paying),
             (self.start, self.end),
+            self._stories(),
         )
 
 

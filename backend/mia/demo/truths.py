@@ -7,8 +7,8 @@ installs, cohort revenue, the networks' install claims and the paying users. MIA
 (U-01, ADR-0002); an external evaluator compares agent answers against this file (``eval_agent_pack``).
 The file is JSON:
 
-``{"format": "mia-demo-known-truths", "version": 3, "seed": <int>, "computed_by_mia": false,
-"spend": [...], "installs": [...], "cohort_revenue": [...], "paying_users": [...]}``
+``{"format": "mia-demo-known-truths", "version": 4, "seed": <int>, "computed_by_mia": false,
+"spend": [...], "installs": [...], "cohort_revenue": [...], "paying_users": [...], "stories": {...}}``
 
 - Money is a decimal string with at most 9 fraction digits plus an ISO 4217 code; never a float (V-04).
 - Dates are ``YYYY-MM-DD``; spend carries the account's ``source_tz`` (V-03).
@@ -20,12 +20,22 @@ The file is JSON:
   check the attribution-health figures (Q-08) against independent expectations.
 - ``window`` (``{"start", "end"}``, P20.06) records the dates the demo covers; a file without it (written
   before P20.06) still reads.
+- ``stories`` (version 4, P22.02) holds the demo story's **seeded parameters** and the event counts the
+  generator drew, so an evaluator never replays randomness: ``stories.recipe`` (the version schedule, the
+  product identifiers per store, the trial and conversion rates, the prices, the offering and the realised
+  counts per install day, platform and version) and ``stories.refunds`` (the offering change date, the annual
+  share and refund rates, the realised counts per purchase day). Later tasks add keys, never a new version.
+  ``{}`` when the window is shorter than the story. Within ``stories`` a key ending in ``_rate`` or
+  ``_share`` is a decimal string in ``[0, 1]``, a key ending in ``_date`` a ``YYYY-MM-DD`` date, ``price``
+  a non-negative decimal string, a key ending in ``_id`` or ``_identifier`` a non-empty string, an integer
+  never negative, and no value is a JSON float.
 - Every ID must exist in the demo identity the file belongs to.
 """
 
 import json
 import re
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
 from typing import Any
@@ -34,7 +44,7 @@ from zoneinfo import ZoneInfo
 from mia.demo.identity import DemoIdentity
 
 FORMAT = "mia-demo-known-truths"
-VERSION = 3
+VERSION = 4
 
 _DECIMAL = re.compile(r"^-?\d+(\.\d+)?$")
 _CURRENCY = re.compile(r"^[A-Z]{3}$")
@@ -96,6 +106,8 @@ class KnownTruths:
     paying_users: tuple[PayingUsersTruth, ...]
     window: tuple[date, date] | None = None
     """The first and last day the demo covers (P20.06)."""
+    stories: Mapping[str, Any] = field(default_factory=dict)
+    """The story's seeded parameters and realised counts (version 4, P22.02); ``{}`` without a story."""
 
 
 def _money(amount: Decimal) -> str:
@@ -152,6 +164,7 @@ def _to_doc(truths: KnownTruths) -> dict[str, Any]:
             }
             for u in truths.paying_users
         ],
+        "stories": truths.stories,
         **(
             {"window": {"start": truths.window[0].isoformat(), "end": truths.window[1].isoformat()}}
             if truths.window is not None
@@ -317,4 +330,47 @@ def loads_known_truths(text: str, identity: DemoIdentity) -> KnownTruths:
         window = (_date(span, "start", "window"), _date(span, "end", "window"))
         if window[0] > window[1]:
             raise KnownTruthsError("window: start is after end")
-    return KnownTruths(seed, tuple(spend), tuple(installs), tuple(cohort), tuple(paying), window)
+    stories = _get(doc, "stories", dict, "doc")
+    _check_story(stories, "stories", "")
+    return KnownTruths(seed, tuple(spend), tuple(installs), tuple(cohort), tuple(paying), window, stories)
+
+
+_RATE_SUFFIXES = ("_rate", "_share")
+_ID_SUFFIXES = ("_id", "_identifier")
+
+
+def _check_story(node: object, where: str, key: str) -> None:
+    """Validate the ``stories`` section by its key conventions; the error names the field."""
+    if isinstance(node, dict):
+        for k, v in node.items():
+            if not isinstance(k, str) or not k:
+                raise KnownTruthsError(f"{where}: keys must be non-empty text")
+            _check_story(v, f"{where}.{k}", k)
+        return
+    if isinstance(node, list):
+        for n, v in enumerate(node):
+            _check_story(v, f"{where}[{n}]", key)
+        return
+    if isinstance(node, float):
+        raise KnownTruthsError(f"{where}: expected a decimal string, not a JSON float")
+    if key.endswith(_RATE_SUFFIXES) or key == "price":
+        if not isinstance(node, str) or not _DECIMAL.match(node):
+            raise KnownTruthsError(f"{where}: expected a decimal string")
+        value = Decimal(node)
+        if key == "price":
+            if value < 0:
+                raise KnownTruthsError(f"{where}: must be non-negative")
+        elif not 0 <= value <= 1:
+            raise KnownTruthsError(f"{where}: a rate must lie in [0, 1]")
+    elif key.endswith("_date"):
+        if not isinstance(node, str):
+            raise KnownTruthsError(f"{where}: not a YYYY-MM-DD date")
+        try:
+            date.fromisoformat(node)
+        except ValueError as exc:
+            raise KnownTruthsError(f"{where}: not a YYYY-MM-DD date") from exc
+    elif key.endswith(_ID_SUFFIXES):
+        if not isinstance(node, str) or not node.strip():
+            raise KnownTruthsError(f"{where}: must not be empty")
+    elif isinstance(node, int) and not isinstance(node, bool) and node < 0:
+        raise KnownTruthsError(f"{where}: must be non-negative")
