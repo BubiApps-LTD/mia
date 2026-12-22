@@ -174,6 +174,12 @@ class FakeReview {
     competitors: view("competitors", { title: "Competitors", kind: "topic" }),
   };
   sent: Sent[] = [];
+  // every request to a note route in order ("GET competitors", "PUT competitors"), to see a read before a write
+  log: string[] = [];
+  // while set, a note read waits for it (to hold a newer revision off the screen)
+  hold: Promise<void> | null = null;
+  // a note read answers this error instead of the note
+  readFailure: { status: number; body: unknown } | null = null;
 
   client() {
     return createApiClient({
@@ -247,9 +253,32 @@ class FakeReview {
     const note = /^\/api\/projects\/p-1\/memory\/notes\/([^/]+)(\/[a-z]+)?$/.exec(path);
     if (note !== null) {
       const slug = note[1] ?? "";
+      this.log.push(`${request.method} ${slug}${note[2] ?? ""}`);
+      if (request.method === "GET") {
+        if (this.hold !== null) await this.hold;
+        if (this.readFailure !== null) return json(this.readFailure.body, this.readFailure.status);
+      }
       const found = this.notes[slug] ?? view(slug);
       if (request.method === "GET")
         return json({ provenance: "provenance: test", project_id: "p-1", notes: [found] });
+      // the server refuses a Still true on another revision than the note's (P19.25)
+      const sentBody = this.sent[this.sent.length - 1]?.body;
+      const base =
+        typeof sentBody === "object" && sentBody !== null && "base_revision" in sentBody
+          ? sentBody.base_revision
+          : undefined;
+      const guarded = request.method === "PUT" && note[2] === undefined;
+      if (guarded && slug in this.notes && base !== found.revision) {
+        return json(
+          {
+            detail: {
+              code: "memory_conflict",
+              message: `memory_conflict: note '${slug}' is at r${String(found.revision)}, not r${String(base)}`,
+            },
+          },
+          409,
+        );
+      }
       return json({
         provenance: "provenance: test",
         project_id: "p-1",
@@ -424,11 +453,56 @@ describe("Memory review queue", () => {
     });
   });
 
-  it("marks a stale note still true by saving it unchanged as verified today", async () => {
+  /** The note text the Facts to check card shows at a revision (P19.25). */
+  async function shownAt(stale: HTMLElement, revision: number): Promise<HTMLElement> {
+    return within(stale).findByRole("region", { name: `Note text at r${String(revision)}` });
+  }
+
+  /** The `base_revision` of every Still true the card sent, refused ones included. */
+  function stillTrueBases(fake: FakeReview): unknown[] {
+    return fake.sent
+      .filter((s) => s.method === "PUT")
+      .map((s) => (s.body as { base_revision: unknown }).base_revision);
+  }
+
+  function setStale(fake: FakeReview, revision: number, body: string) {
+    fake.notes.competitors = view("competitors", { title: "Competitors", revision, body });
+  }
+
+  function setIndexRevision(fake: FakeReview, revision: number) {
+    fake.overview = {
+      ...fake.overview,
+      notes: fake.overview.notes.map((n) => (n.slug === "competitors" ? { ...n, revision } : n)),
+    };
+  }
+
+  async function leaveQueue(router: ReturnType<typeof renderAt>) {
+    await act(async () => {
+      await router.navigate({ to: "/projects/$projectId/memory", params: { projectId: "p-1" } });
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole("article", { name: /^Competitors/ })).toBeNull();
+    });
+  }
+
+  async function openQueue(router: ReturnType<typeof renderAt>): Promise<HTMLElement> {
+    await act(async () => {
+      await router.navigate({
+        to: "/projects/$projectId/memory",
+        params: { projectId: "p-1" },
+        search: { review: true },
+      });
+    });
+    return card(/^Competitors/);
+  }
+
+  it("marks a stale note still true by saving the shown text unchanged as verified today", async () => {
     const fake = new FakeReview();
     renderAt(fake, "/projects/p-1/memory?review=true");
     const stale = await card(/^Competitors/);
     expect(within(stale).getByRole("button", { name: "Archive" })).toBeInTheDocument();
+    const text = await shownAt(stale, 4);
+    expect(within(text).getByText("Summary of competitors")).toBeInTheDocument();
     fireEvent.click(within(stale).getByRole("button", { name: "Still true" }));
     await waitFor(() => {
       expect(fake.sent).toContainEqual({
@@ -448,107 +522,209 @@ describe("Memory review queue", () => {
     });
   });
 
-  it("refuses Still true when the note changed since the owner read it (P19 review r1)", async () => {
-    const fake = new FakeReview();
-    // the queue shows r4; another session saved r5 before the owner clicked Still true
-    fake.notes.competitors = view("competitors", { title: "Competitors", revision: 5 });
-    renderAt(fake, "/projects/p-1/memory?review=true");
-    const stale = await card(/^Competitors/);
-    fireEvent.click(within(stale).getByRole("button", { name: "Still true" }));
-    expect(await within(stale).findByText(/changed since you read it/)).toBeInTheDocument();
-    expect(fake.sent.filter((s) => s.method === "PUT")).toEqual([]);
+  describe("Still true never sends a revision whose text is not on screen (P19.25)", () => {
+    it("(1) sends the shown revision r3 with no read before the write", async () => {
+      const fake = new FakeReview();
+      setIndexRevision(fake, 3);
+      setStale(fake, 3, "# competitors\n\nRival A raised its prices.\n");
+      renderAt(fake, "/projects/p-1/memory?review=true");
+      const stale = await card(/^Competitors/);
+      const text = await shownAt(stale, 3);
+      expect(within(text).getByText(/Rival A raised its prices/)).toBeInTheDocument();
+      const before = fake.log.length;
+      fireEvent.click(within(stale).getByRole("button", { name: "Still true" }));
+      await waitFor(() => {
+        expect(stillTrueBases(fake)).toEqual([3]);
+      });
+      // the click writes the text on screen: no GET of the note between the click and the PUT
+      expect(fake.log.slice(before)[0]).toBe("PUT competitors");
+      expect(fake.sent.find((s) => s.method === "PUT")?.body).toMatchObject({
+        body: "# competitors\n\nRival A raised its prices.\n",
+        base_revision: 3,
+      });
+    });
+
+    it("(2) a conflict shows r5; after leaving, r6 from another session is shown and sent", async () => {
+      const fake = new FakeReview();
+      const router = renderAt(fake, "/projects/p-1/memory?review=true");
+      let stale = await card(/^Competitors/);
+      await shownAt(stale, 4);
+      // another session saves r5 while the card shows r4
+      setStale(fake, 5, "# competitors\n\nRival B dropped its free tier.\n");
+      fireEvent.click(within(stale).getByRole("button", { name: "Still true" }));
+      expect(
+        await within(stale).findByText("The note changed (now r5); read it again."),
+      ).toBeInTheDocument();
+      const text5 = await shownAt(stale, 5);
+      expect(within(text5).getByText(/Rival B dropped its free tier/)).toBeInTheDocument();
+      expect(stillTrueBases(fake)).toEqual([4]);
+      // the owner leaves; another session writes r6 while the note stays stale
+      await leaveQueue(router);
+      setStale(fake, 6, "# competitors\n\nRival C left the market.\n");
+      setIndexRevision(fake, 6);
+      stale = await openQueue(router);
+      const text6 = await shownAt(stale, 6);
+      expect(within(text6).getByText(/Rival C left the market/)).toBeInTheDocument();
+      expect(within(stale).queryByText(/Rival B dropped its free tier/)).toBeNull();
+      fireEvent.click(within(stale).getByRole("button", { name: "Still true" }));
+      await waitFor(() => {
+        expect(stillTrueBases(fake)).toEqual([4, 6]);
+      });
+      expect(fake.sent.filter((s) => s.method === "PUT")[1]?.body).toMatchObject({
+        body: "# competitors\n\nRival C left the market.\n",
+      });
+    });
+
+    it("(3) an index refetch to r4 keeps Still true off until r4's text is rendered (P19.27)", async () => {
+      const fake = new FakeReview();
+      setIndexRevision(fake, 3);
+      setStale(fake, 3, "# competitors\n\nRival A raised its prices.\n");
+      renderAt(fake, "/projects/p-1/memory?review=true");
+      const stale = await card(/^Competitors/);
+      await shownAt(stale, 3);
+      expect(within(stale).getByRole("button", { name: "Still true" })).toBeEnabled();
+      // another session writes r4; its read is held while the index already names r4
+      let release = () => {};
+      fake.hold = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      setStale(fake, 4, "# competitors\n\nRival D opened in Japan.\n");
+      setIndexRevision(fake, 4);
+      // confirming another note refreshes the index the queue reads
+      const other = await card(/^ASO keywords/);
+      fireEvent.click(within(other).getByRole("button", { name: "Confirm" }));
+      await waitFor(() => {
+        expect(within(stale).getByText(/· r4 · updated/)).toBeInTheDocument();
+      });
+      expect(within(stale).getByRole("button", { name: "Still true" })).toBeDisabled();
+      expect(within(stale).queryByText(/Rival D opened in Japan/)).toBeNull();
+      fireEvent.click(within(stale).getByRole("button", { name: "Still true" }));
+      expect(stillTrueBases(fake)).toEqual([]);
+      fake.hold = null;
+      act(() => {
+        release();
+      });
+      const text4 = await shownAt(stale, 4);
+      expect(within(text4).getByText(/Rival D opened in Japan/)).toBeInTheDocument();
+      await waitFor(() => {
+        expect(within(stale).getByRole("button", { name: "Still true" })).toBeEnabled();
+      });
+      fireEvent.click(within(stale).getByRole("button", { name: "Still true" }));
+      await waitFor(() => {
+        expect(stillTrueBases(fake)).toEqual([4]);
+      });
+    });
+
+    it("(4) a failed read keeps Still true and Archive off and shows the error", async () => {
+      const fake = new FakeReview();
+      fake.readFailure = { status: 503, body: { detail: "The memory store is not available." } };
+      renderAt(fake, "/projects/p-1/memory?review=true");
+      const stale = await card(/^Competitors/);
+      expect(
+        await within(stale).findByText("The memory store is not available."),
+      ).toBeInTheDocument();
+      expect(within(stale).queryByRole("region", { name: /^Note text at/ })).toBeNull();
+      expect(within(stale).getByRole("button", { name: "Still true" })).toBeDisabled();
+      expect(within(stale).getByRole("button", { name: "Archive" })).toBeDisabled();
+      fireEvent.click(within(stale).getByRole("button", { name: "Still true" }));
+      expect(stillTrueBases(fake)).toEqual([]);
+    });
+
+    it("(5) renders a body with markup as text", async () => {
+      const fake = new FakeReview();
+      setStale(fake, 4, '# competitors\n\n<img src="x" onerror="alert(1)"> <b>Rival A</b>\n');
+      renderAt(fake, "/projects/p-1/memory?review=true");
+      const stale = await card(/^Competitors/);
+      const text = await shownAt(stale, 4);
+      expect(within(text).getByText(/<b>Rival A<\/b>/)).toBeInTheDocument();
+      expect(text.querySelector("img, b, script")).toBeNull();
+    });
   });
 
-  it("keeps Still true off a changed revision until the owner opened it (P19.21)", async () => {
+  it("archives the shown revision", async () => {
     const fake = new FakeReview();
-    // the queue shows r4; another session saved r5 with the same title and a changed body
-    fake.notes.competitors = view("competitors", {
-      title: "Competitors",
-      revision: 5,
-      body: "# competitors\n\nRival B dropped its free tier.\n",
-    });
     renderAt(fake, "/projects/p-1/memory?review=true");
     const stale = await card(/^Competitors/);
-    fake.overview = {
-      ...fake.overview,
-      notes: fake.overview.notes.map((n) => (n.slug === "competitors" ? { ...n, revision: 5 } : n)),
-    };
-    fireEvent.click(within(stale).getByRole("button", { name: "Still true" }));
-    expect(await within(stale).findByText(/changed since you read it/)).toBeInTheDocument();
-    // the refreshed card (now r5) does not verify text the owner has not opened
-    await waitFor(() => {
-      expect(within(stale).getByRole("button", { name: "Still true" })).toBeDisabled();
-    });
-    expect(within(stale).queryByText(/Rival B dropped its free tier/)).toBeNull();
-    fireEvent.click(within(stale).getByRole("button", { name: "Show r5" }));
-    expect(within(stale).getByText(/Rival B dropped its free tier/)).toBeInTheDocument();
-    expect(within(stale).getByRole("button", { name: "Still true" })).toBeEnabled();
-    fireEvent.click(within(stale).getByRole("button", { name: "Still true" }));
+    await shownAt(stale, 4);
+    fireEvent.click(within(stale).getByRole("button", { name: "Archive" }));
     await waitFor(() => {
       expect(fake.sent).toContainEqual({
-        method: "PUT",
-        path: "/api/projects/p-1/memory/notes/competitors",
-        body: {
-          kind: "topic",
-          title: "Competitors",
-          summary: "Summary of competitors",
-          body: "# competitors\n\nRival B dropped its free tier.\n",
-          base_revision: 5,
-          reason: "still true",
-          as_of: null,
-          supersedes: null,
-        },
+        method: "POST",
+        path: "/api/projects/p-1/memory/notes/competitors/archive",
+        body: { base_revision: 4, reason: "out of date" },
       });
     });
-    expect(fake.sent.filter((s) => s.method === "PUT")).toHaveLength(1);
   });
 
-  it("keeps the reread requirement when the owner leaves the queue and returns (P19.23)", async () => {
+  it("shows the server's newer text when the index is behind (P19 review r1)", async () => {
     const fake = new FakeReview();
-    // the queue shows r4; another session saved r5 with the same title and a changed body
-    fake.notes.competitors = view("competitors", {
-      title: "Competitors",
-      revision: 5,
-      body: "# competitors\n\nRival B dropped its free tier.\n",
+    // the index names r4; another session saved r5 before the queue opened
+    setStale(fake, 5, "# competitors\n\nRival B dropped its free tier.\n");
+    renderAt(fake, "/projects/p-1/memory?review=true");
+    const stale = await card(/^Competitors/);
+    const text = await shownAt(stale, 5);
+    expect(within(text).getByText(/Rival B dropped its free tier/)).toBeInTheDocument();
+    fireEvent.click(within(stale).getByRole("button", { name: "Still true" }));
+    await waitFor(() => {
+      expect(stillTrueBases(fake)).toEqual([5]);
     });
+  });
+
+  it("shows the changed body after a refused Still true before it applies to it (P19.21)", async () => {
+    const fake = new FakeReview();
+    renderAt(fake, "/projects/p-1/memory?review=true");
+    const stale = await card(/^Competitors/);
+    await shownAt(stale, 4);
+    // another session saved r5 with the same title and a changed body
+    setStale(fake, 5, "# competitors\n\nRival B dropped its free tier.\n");
+    fireEvent.click(within(stale).getByRole("button", { name: "Still true" }));
+    const text = await shownAt(stale, 5);
+    expect(within(text).getByText(/Rival B dropped its free tier/)).toBeInTheDocument();
+    expect(
+      within(stale).getByText("The note changed (now r5); read it again."),
+    ).toBeInTheDocument();
+    await waitFor(() => {
+      expect(within(stale).getByRole("button", { name: "Still true" })).toBeEnabled();
+    });
+    fireEvent.click(within(stale).getByRole("button", { name: "Still true" }));
+    await waitFor(() => {
+      expect(stillTrueBases(fake)).toEqual([4, 5]);
+    });
+    expect(fake.sent.filter((s) => s.method === "PUT")[1]).toEqual({
+      method: "PUT",
+      path: "/api/projects/p-1/memory/notes/competitors",
+      body: {
+        kind: "topic",
+        title: "Competitors",
+        summary: "Summary of competitors",
+        body: "# competitors\n\nRival B dropped its free tier.\n",
+        base_revision: 5,
+        reason: "still true",
+        as_of: null,
+        supersedes: null,
+      },
+    });
+  });
+
+  it("shows the current text after the owner leaves the queue and returns (P19.23)", async () => {
+    const fake = new FakeReview();
     const router = renderAt(fake, "/projects/p-1/memory?review=true");
     let stale = await card(/^Competitors/);
-    fake.overview = {
-      ...fake.overview,
-      notes: fake.overview.notes.map((n) => (n.slug === "competitors" ? { ...n, revision: 5 } : n)),
-    };
+    await shownAt(stale, 4);
+    setStale(fake, 5, "# competitors\n\nRival B dropped its free tier.\n");
     fireEvent.click(within(stale).getByRole("button", { name: "Still true" }));
-    expect(await within(stale).findByText(/changed since you read it/)).toBeInTheDocument();
-    // the owner leaves the queue and comes back: the card remounts from the refreshed index (r5)
-    await act(async () => {
-      await router.navigate({ to: "/projects/$projectId/memory", params: { projectId: "p-1" } });
-    });
-    await waitFor(() => {
-      expect(screen.queryByRole("article", { name: /^Competitors/ })).toBeNull();
-    });
-    await act(async () => {
-      await router.navigate({
-        to: "/projects/$projectId/memory",
-        params: { projectId: "p-1" },
-        search: { review: true },
-      });
-    });
-    stale = await card(/^Competitors/);
-    expect(within(stale).getByRole("button", { name: "Still true" })).toBeDisabled();
-    expect(within(stale).queryByText(/Rival B dropped its free tier/)).toBeNull();
-    fireEvent.click(within(stale).getByRole("button", { name: "Still true" }));
-    expect(fake.sent.filter((s) => s.method === "PUT")).toEqual([]);
-    fireEvent.click(within(stale).getByRole("button", { name: "Show r5" }));
-    // the remounted card reads r5 from the server instead of a copy kept across mounts (P19 review r1)
-    expect(await within(stale).findByText(/Rival B dropped its free tier/)).toBeInTheDocument();
-    expect(within(stale).getByRole("button", { name: "Still true" })).toBeEnabled();
+    expect(
+      await within(stale).findByText("The note changed (now r5); read it again."),
+    ).toBeInTheDocument();
+    setIndexRevision(fake, 5);
+    await leaveQueue(router);
+    stale = await openQueue(router);
+    // the remounted card reads the note from the server; nothing is remembered between mounts
+    const text = await shownAt(stale, 5);
+    expect(within(text).getByText(/Rival B dropped its free tier/)).toBeInTheDocument();
     fireEvent.click(within(stale).getByRole("button", { name: "Still true" }));
     await waitFor(() => {
-      expect(fake.sent.filter((s) => s.method === "PUT")).toHaveLength(1);
-    });
-    expect(fake.sent.find((s) => s.method === "PUT")?.body).toMatchObject({
-      body: "# competitors\n\nRival B dropped its free tier.\n",
-      base_revision: 5,
+      expect(stillTrueBases(fake)).toEqual([4, 5]);
     });
   });
 
@@ -570,47 +746,27 @@ describe("Memory review queue", () => {
     // the owner archives the note from its reader, deletes it permanently and imports a different stale
     // note under the same slug; the archive refreshes the index the queue reads
     const actions = await screen.findByRole("group", { name: "Note actions" });
-    fake.notes.competitors = view("competitors", {
-      title: "Competitors",
-      revision: replacement.revision,
-      body: "# competitors\n\nA new list from the import.\n",
-    });
-    fake.overview = {
-      ...fake.overview,
-      notes: fake.overview.notes.map((n) =>
-        n.slug === "competitors" ? { ...n, revision: replacement.revision } : n,
-      ),
-    };
+    setStale(fake, replacement.revision, "# competitors\n\nA new list from the import.\n");
+    setIndexRevision(fake, replacement.revision);
     fireEvent.click(within(actions).getByRole("button", { name: "Archive" }));
     await waitFor(() => {
       expect(fake.sent.map((s) => s.path)).toContain(
         "/api/projects/p-1/memory/notes/competitors/archive",
       );
     });
-    await act(async () => {
-      await router.navigate({
-        to: "/projects/$projectId/memory",
-        params: { projectId: "p-1" },
-        search: { review: true },
-      });
-    });
-    return card(/^Competitors/);
+    return openQueue(router);
   }
 
   async function detectNewerRevision(fake: FakeReview) {
-    fake.notes.competitors = view("competitors", {
-      title: "Competitors",
-      revision: 5,
-      body: "# competitors\n\nRival B dropped its free tier.\n",
-    });
     const router = renderAt(fake, "/projects/p-1/memory?review=true");
     const stale = await card(/^Competitors/);
-    fake.overview = {
-      ...fake.overview,
-      notes: fake.overview.notes.map((n) => (n.slug === "competitors" ? { ...n, revision: 5 } : n)),
-    };
+    await shownAt(stale, 4);
+    setStale(fake, 5, "# competitors\n\nRival B dropped its free tier.\n");
     fireEvent.click(within(stale).getByRole("button", { name: "Still true" }));
-    expect(await within(stale).findByText(/changed since you read it/)).toBeInTheDocument();
+    expect(
+      await within(stale).findByText("The note changed (now r5); read it again."),
+    ).toBeInTheDocument();
+    setIndexRevision(fake, 5);
     return router;
   }
 
@@ -618,27 +774,29 @@ describe("Memory review queue", () => {
     const fake = new FakeReview();
     const router = await detectNewerRevision(fake);
     const stale = await leaveAndReturnAfterDelete(fake, router, { revision: 1 });
-    // the card may mount from the cached index first; once the index shows r1 the flag is gone
-    await waitFor(() => {
-      expect(within(stale).queryByRole("button", { name: "Show r5" })).toBeNull();
-    });
+    const text = await shownAt(stale, 1);
+    expect(within(text).getByText(/A new list from the import/)).toBeInTheDocument();
     expect(within(stale).queryByText(/Rival B dropped its free tier/)).toBeNull();
-    expect(within(stale).getByRole("button", { name: "Still true" })).toBeEnabled();
+    expect(within(stale).queryByText(/The note changed/)).toBeNull();
+    fireEvent.click(within(stale).getByRole("button", { name: "Still true" }));
+    await waitFor(() => {
+      expect(stillTrueBases(fake)).toEqual([4, 1]);
+    });
   });
 
-  it("shows the server's text, never a deleted note's saved copy, after the queue remounts (P19 review r1)", async () => {
+  it("shows the server's text, never a deleted note's copy, after the queue remounts (P19 review r1)", async () => {
     const fake = new FakeReview();
     const router = await detectNewerRevision(fake);
     // the new note happens to reach the same revision number as the deleted one
     const stale = await leaveAndReturnAfterDelete(fake, router, { revision: 5 });
-    fireEvent.click(within(stale).getByRole("button", { name: "Show r5" }));
-    expect(await within(stale).findByText(/A new list from the import/)).toBeInTheDocument();
+    const text = await shownAt(stale, 5);
+    expect(within(text).getByText(/A new list from the import/)).toBeInTheDocument();
     expect(within(stale).queryByText(/Rival B dropped its free tier/)).toBeNull();
     fireEvent.click(within(stale).getByRole("button", { name: "Still true" }));
     await waitFor(() => {
-      expect(fake.sent.filter((s) => s.method === "PUT")).toHaveLength(1);
+      expect(stillTrueBases(fake)).toEqual([4, 5]);
     });
-    expect(fake.sent.find((s) => s.method === "PUT")?.body).toMatchObject({
+    expect(fake.sent.filter((s) => s.method === "PUT")[1]?.body).toMatchObject({
       body: "# competitors\n\nA new list from the import.\n",
       base_revision: 5,
     });

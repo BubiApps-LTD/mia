@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { type QueryClient, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { type ReactNode, type SyntheticEvent, useId, useState } from "react";
 
@@ -19,7 +19,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
-import type { NoteKind } from "@/projects/memory/editing";
+import { type NoteKind, refusalOf } from "@/projects/memory/editing";
 
 // P19.04 (docs/panel/panel.md#memory-tab): the review queue, the Memory tab's Review filter
 // (`?review=true`). Three groups from one place: the agent writes held for the owner (ADR-0052: a change to
@@ -530,146 +530,136 @@ function ConfirmNote({ projectId, note }: { projectId: string; note: MemoryIndex
   );
 }
 
-/** A newer revision Still true found and the owner has not opened yet, with the revision they had read. */
-interface UnreadRevision {
-  reviewed: number;
-  revision: number;
-}
-
-// Kept per panel session (its query client), not per card: leaving the queue and coming back remounts the
-// card from the refreshed index, which must not count as having read the newer revision (P19.23). It holds
-// revision numbers only, never note text: the slug may since name a different note (the old one deleted
-// and another imported), so a remounted card reads the text from the server when the owner opens it.
-const unreadRevisions = new WeakMap<QueryClient, Map<string, UnreadRevision>>();
-
-function useUnreadRevisions(): Map<string, UnreadRevision> {
-  const queryClient = useQueryClient();
-  let found = unreadRevisions.get(queryClient);
-  if (found === undefined) {
-    found = new Map();
-    unreadRevisions.set(queryClient, found);
-  }
-  return found;
-}
-
+// P19.25 (docs/product/project-memory-tasks.md#p1925-review): the card shows the text it verifies and
+// remembers nothing between mounts. It reads the note when it mounts, shows its summary and body, and Still
+// true sends exactly the shown revision as `base_revision` with the shown fields, with no read of its own.
+// A `memory_conflict`, or an index refetch naming a newer revision than the one on screen, reads the note
+// again and shows the new text before Still true applies to it.
 function StaleNote({ projectId, note }: { projectId: string; note: MemoryIndexNote }) {
   const client = useApi();
   const refresh = useRefresh(projectId);
-  const unreadStore = useUnreadRevisions();
-  const unreadKey = `${projectId}/${note.slug}`;
-  const pending = unreadStore.get(unreadKey);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const params = { path: { project_id: projectId, slug: note.slug } };
-  // The revision the owner has read: the queued one, or a newer one only once they opened it (P19.21).
-  const [reviewed, setReviewed] = useState(pending?.reviewed ?? note.revision);
-  // The newer revision found and not opened yet; its text is known only when found in this card.
-  const [changedRevision, setChangedRevision] = useState<number | null>(pending?.revision ?? null);
-  const [changed, setChanged] = useState<MemoryNoteView | null>(null);
-  const [opened, setOpened] = useState(false);
-  // A remembered revision only holds while the index still shows it: otherwise the slug now names another
-  // revision or another note (the old one deleted, a new one imported), and the entry is dropped (P19 review r1).
-  if (changed === null && changedRevision !== null && changedRevision !== note.revision) {
-    unreadStore.delete(unreadKey);
-    setChangedRevision(null);
-    setReviewed(note.revision);
-  }
-  const unread = changedRevision !== null && !opened;
+  // Read from the server when the card mounts (never a copy kept across mounts), again when the index names
+  // another revision (the key holds it) and after every refresh of the project's memory.
+  const read = useQuery({
+    queryKey: [...memoryQueryKey(projectId), "stale-check", note.slug, note.revision] as const,
+    gcTime: 0,
+    staleTime: 0,
+    refetchOnMount: "always",
+    retry: false,
+    queryFn: async (): Promise<MemoryNoteView> => {
+      const { data, error: failure } = await client.GET(
+        "/api/projects/{project_id}/memory/notes/{slug}",
+        { params },
+      );
+      const current = data?.notes[0];
+      if (current === undefined) throw new Error(errorMessage(failure, "The note was not read."));
+      return current;
+    },
+  });
+  // A text is on screen only once read for at least the revision the index names.
+  const shown =
+    read.data !== undefined && read.data.revision >= note.revision ? read.data : undefined;
+  // The first revision this card showed: a later one on screen means the note changed meanwhile.
+  const [first, setFirst] = useState<number | null>(null);
+  if (first === null && shown !== undefined) setFirst(shown.revision);
+  const changed = shown !== undefined && first !== null && shown.revision !== first;
 
-  // "Still true": the owner saves the note unchanged; a person's write sets verified today (P18.09).
+  const ready = shown !== undefined && !busy;
+
+  /** After a refused write: a conflict reads the note again and shows the new text; else the refusal. */
+  async function refused(failure: unknown, fallback: string) {
+    if (refusalOf(failure).code === "memory_conflict") {
+      await refresh();
+      setBusy(false);
+      return;
+    }
+    setBusy(false);
+    setError(errorMessage(failure, fallback));
+  }
+
+  // "Still true": the owner saves the shown text unchanged; a person's write sets verified today (P18.09).
   async function stillTrue() {
+    if (shown === undefined) return;
     setBusy(true);
     setError(null);
-    const read = await client.GET("/api/projects/{project_id}/memory/notes/{slug}", { params });
-    const current = read.data?.notes[0];
-    if (current === undefined) {
-      setBusy(false);
-      setError(errorMessage(read.error, "The note was not read."));
-      return;
-    }
-    // Still true verifies the revision the owner reviewed, never a newer one (P19 review r1)
-    if (current.revision !== reviewed) {
-      setBusy(false);
-      setChanged(current);
-      setChangedRevision(current.revision);
-      setOpened(false);
-      unreadStore.set(unreadKey, { reviewed, revision: current.revision });
-      setError(
-        `The note changed since you read it (now r${String(current.revision)}); read it again before marking it as still true.`,
-      );
-      await refresh();
-      return;
-    }
     const { data, error: failure } = await client.PUT(
       "/api/projects/{project_id}/memory/notes/{slug}",
       {
         params,
         body: {
-          kind: current.kind as NoteKind,
-          title: current.title,
-          summary: current.summary,
-          body: current.body,
-          base_revision: reviewed,
+          kind: shown.kind as NoteKind,
+          title: shown.title,
+          summary: shown.summary,
+          body: shown.body,
+          base_revision: shown.revision,
           reason: "still true",
-          as_of: current.as_of,
-          supersedes: current.supersedes,
+          as_of: shown.as_of,
+          supersedes: shown.supersedes,
         },
       },
     );
-    setBusy(false);
     if (data === undefined) {
-      setError(errorMessage(failure, "The note was not marked as still true."));
+      await refused(failure, "The note was not marked as still true.");
       return;
     }
+    setBusy(false);
     await refresh();
   }
 
   async function archive() {
+    if (shown === undefined) return;
     setBusy(true);
     setError(null);
     const { data, error: failure } = await client.POST(
       "/api/projects/{project_id}/memory/notes/{slug}/archive",
-      { params, body: { base_revision: note.revision, reason: "out of date" } },
+      { params, body: { base_revision: shown.revision, reason: "out of date" } },
     );
-    setBusy(false);
     if (data === undefined) {
-      setError(errorMessage(failure, "The note was not archived."));
+      await refused(failure, "The note was not archived.");
       return;
     }
-    unreadStore.delete(unreadKey);
+    setBusy(false);
     await refresh();
-  }
-
-  // Opens the newer revision: the copy found in this card, or the server's current text after a remount.
-  async function showChanged() {
-    let shown = changed;
-    if (shown === null) {
-      setBusy(true);
-      setError(null);
-      const read = await client.GET("/api/projects/{project_id}/memory/notes/{slug}", { params });
-      setBusy(false);
-      const current = read.data?.notes[0];
-      if (current === undefined) {
-        setError(errorMessage(read.error, "The note was not read."));
-        return;
-      }
-      shown = current;
-      setChanged(current);
-    }
-    setOpened(true);
-    setReviewed(shown.revision);
-    setError(null);
-    unreadStore.delete(unreadKey);
   }
 
   return (
     <Card title={note.title}>
       <NoteTitle projectId={projectId} note={note} />
       <Badge variant="warning">Needs review</Badge>
+      {changed ? (
+        <p className="text-sm font-medium">
+          {`The note changed (now r${String(shown.revision)}); read it again.`}
+        </p>
+      ) : null}
+      {shown === undefined ? (
+        read.isError ? null : (
+          <p className="text-sm text-muted-foreground">Reading the note…</p>
+        )
+      ) : (
+        <section
+          aria-label={`Note text at r${String(shown.revision)}`}
+          className="space-y-2 rounded-md bg-muted p-3"
+        >
+          <p className="text-xs font-medium text-muted-foreground">
+            {`${shown.title} · r${String(shown.revision)}`}
+          </p>
+          <p className="text-sm">{shown.summary}</p>
+          <pre
+            tabIndex={0}
+            aria-label={`Body at r${String(shown.revision)}`}
+            className="max-h-80 overflow-auto font-mono text-xs leading-5 whitespace-pre-wrap"
+          >
+            {shown.body}
+          </pre>
+        </section>
+      )}
       <div role="group" aria-label="Note review" className="flex flex-wrap gap-2">
         <Button
           size="sm"
-          disabled={busy || unread}
+          disabled={!ready}
           onClick={() => {
             void stillTrue();
           }}
@@ -680,36 +670,16 @@ function StaleNote({ projectId, note }: { projectId: string; note: MemoryIndexNo
         <Button
           size="sm"
           variant="outline"
-          disabled={busy}
+          disabled={!ready}
           onClick={() => {
             void archive();
           }}
         >
           Archive
         </Button>
-        {unread ? (
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={busy}
-            onClick={() => {
-              void showChanged();
-            }}
-          >
-            {`Show r${String(changedRevision)}`}
-          </Button>
-        ) : null}
       </div>
+      {read.isError && shown === undefined ? <ErrorText>{read.error.message}</ErrorText> : null}
       {error === null ? null : <ErrorText>{error}</ErrorText>}
-      {changed !== null && opened ? (
-        <pre
-          aria-label={`Note text at r${String(changed.revision)}`}
-          tabIndex={0}
-          className="max-h-80 overflow-auto rounded-md bg-muted p-3 font-mono text-xs leading-5 whitespace-pre-wrap"
-        >
-          {`${changed.title}\n${changed.summary}\n\n${changed.body}`}
-        </pre>
-      ) : null}
     </Card>
   );
 }
