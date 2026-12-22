@@ -33,7 +33,7 @@ Longer per-phase history: [status notes](docs/todo/status-notes.md).
 | P17 | DONE | MCP tools for every panel screen | — (phase review: no findings; P17.45 reveal page no-read table access done; P17.44 reveal page table access done; P17.33 strict `mcp:parity` done) ([notes](docs/todo/status-notes.md#p17)) |
 | P18 | DONE | Project memory: store, budgets and agent access | — (phase review: no open findings; P18.19–P18.25 done; P18.07 figure check built, ADR-0053) ([notes](docs/todo/status-notes.md#p18)) |
 | P19 | IN_PROGRESS | Project memory: panel, curation and portability | P19.25 (root cause of the Still true findings; P19.27 merged into it), P19.26 (phase review; P19.16–P19.24 done) ([notes](docs/todo/status-notes.md#p19)) |
-| P20 | IN_PROGRESS | Public-readiness UX blockers | — (phase review; P20.17 done: the installer takes the port from `docker compose config` and parses no `.env`; P20.01–P20.16 done) |
+| P20 | IN_PROGRESS | Public-readiness UX blockers | open P20.18 (phase review; P20.17 done: the installer takes the port from `docker compose config` and parses no `.env`; P20.01–P20.16 done) |
 | P21 | IN_PROGRESS | Agent-first setup | P21.12, P21.13 (phase review; P21.06 done with the smoke measurement; P21.09–P21.11 done) ([notes](docs/todo/status-notes.md#p21)) |
 | P22 | NOT_STARTED | Demo story | P22.01 (after P21, soft) |
 | P23 | NOT_STARTED | Brand system | P23.02 (after P22, soft) |
@@ -288,6 +288,7 @@ infra/scripts/gate verify:smoke
 - 7 closed tasks of the 2026-12-21 chain moved to [docs/todo/archive.md](docs/todo/archive.md#p16-p17-p18-p19-p20-chain-tasks-closed-moved-2026-12-21) for the TODO budget.
 - 7 closed tasks (P20.10–P20.16) moved to [docs/todo/archive.md](docs/todo/archive.md#p20-phase-review-follow-ups-closed-moved-2026-12-22) for the TODO budget.
 - [x] ⛓P20.09,P21.09 **P20.17 — The installer asks compose for the port and parses no `.env` (root cause of P20.14–P20.17).** Spec: [P20](docs/product/public-readiness-setup-tasks.md#p2017). Kaynak: P20 faz review.
+- [ ] ⛓P20.17 **P20.18 — An empty exported `MIA_PORT` must fall through to the free-port search.** `deploy/install.sh:50`: `MIA_PORT= sh install.sh` with 8790 taken dies with "port 8790 (MIA_PORT) is taken" because the guard `[ -z "${MIA_PORT+x}" ]` treats set-but-empty as given; use `[ -z "${MIA_PORT:-}" ]`. Kaynak: P20 faz review.
 
 ### Kabul kriterleri
 - No capture or test sends a request outside the machine; the capture tripwire was red once (RUNLOG) and both capture walks pass.
