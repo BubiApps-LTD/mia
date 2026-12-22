@@ -32,6 +32,12 @@ case "$1" in
   info) [ "${FAKE_NO_DAEMON:-}" = 1 ] && exit 1; exit 0 ;;
   compose)
     if [ "$2" = version ]; then [ "${FAKE_NO_COMPOSE:-}" = 1 ] && exit 1; echo "Docker Compose version v2.40.0"; fi
+    case " $* " in *" config "*)
+      # The real Compose when the test found one (it resolves the secret path from the environment and .env as a
+      # start does, P21 review r2); else the secret path from MIA_MASTER_KEY_FILE of the environment.
+      [ -n "${REAL_DOCKER:-}" ] && exec "$REAL_DOCKER" "$@"
+      k=${MIA_MASTER_KEY_FILE:-./mia_master_key}; case $k in /*) ;; *) k="$3/${k#./}" ;; esac
+      printf 'secrets:\n  mia_master_key:\n    file: %s\n' "$k"; exit 0 ;; esac
     case " $* " in *" up "*) echo "env MIA_PORT=${MIA_PORT:-} MIA_IMAGE=${MIA_IMAGE:-}" >> "$FAKE_DOCKER_LOG" ;; esac
     exit 0 ;;
   container) [ "$2" = inspect ] && [ "${FAKE_EXISTS:-}" != 1 ] && exit 1; exit 0 ;;
@@ -63,6 +69,17 @@ exit 1
 '''
 
 
+def real_docker():
+    """The real `docker` binary when it has Compose v2 (to resolve the secret path as compose does), else None."""
+    real = shutil.which('docker')
+    if real and subprocess.run([real, 'compose', 'version'], capture_output=True).returncode == 0:
+        return real
+    return None
+
+
+REAL_DOCKER = real_docker()
+
+
 def pyproject_version():
     text = open(os.path.join(REPO, 'backend', 'pyproject.toml'), encoding='utf-8').read()
     return re.search(r'^version = "([^"]+)"', text, flags=re.M).group(1)
@@ -87,7 +104,7 @@ def run(home, *, docker=True, env_extra=None):
         f.write(FAKE_NC)
     os.chmod(os.path.join(bindir, 'nc'), 0o755)
     env = {'HOME': home, 'PATH': bindir, 'FAKE_DOCKER_LOG': os.path.join(home, 'docker.log'),
-           'MIA_BASE_URL': 'file://' + os.path.join(REPO, 'deploy')}
+           'MIA_BASE_URL': 'file://' + os.path.join(REPO, 'deploy'), 'REAL_DOCKER': REAL_DOCKER or ''}
     env.update(env_extra or {})
     return subprocess.run(['/bin/sh', SCRIPT], env=env, capture_output=True, text=True, timeout=60)
 
@@ -353,7 +370,8 @@ def test_an_ambient_compose_file_never_redirects_the_installer():
         real = shutil.which('docker')
         if real and subprocess.run([real, 'compose', 'version'], capture_output=True).returncode == 0:
             # The real Compose with the script's own arguments resolves MIA's service, not the foreign one.
-            args = calls[0].split()[:-2]  # `compose --project-directory D -f D/compose.yaml` without `pull mia`
+            pull = next(c for c in calls if c.endswith(' pull mia'))
+            args = pull.split()[:-2]  # `compose --project-directory D -f D/compose.yaml` without `pull mia`
             cfg = subprocess.run([real, *args, 'config', '--services'], capture_output=True, text=True,
                                  env={**os.environ, 'COMPOSE_FILE': foreign})
             assert cfg.returncode == 0 and cfg.stdout.split() == ['mia'], (cfg.stdout, cfg.stderr)
@@ -405,7 +423,7 @@ def test_a_configured_key_file_is_the_key_it_keeps_and_backs_up():
     install folder, as compose resolves the secret) names the key compose mounts. The installer generates no
     second key beside compose.yaml, hands that file to uid 10001 and prints the backup command for it; a
     configured key that does not exist stops the installer before it writes a key."""
-    for where in ('env', 'dotenv', 'relative'):
+    for where in ('env', 'dotenv', 'relative') if REAL_DOCKER else ('env',):
         with tempfile.TemporaryDirectory() as home:
             d = os.path.join(home, 'mia')
             os.makedirs(d)
@@ -507,6 +525,51 @@ def test_concurrent_backup_refreshes_never_leave_an_empty_backup():
         assert first.returncode == 0, first.stderr
         assert open(backup, 'rb').read() == open(key, 'rb').read(), 'a concurrent refresh emptied the backup'
         assert sorted(os.listdir(work)) == ['mia_master_key.backup'], os.listdir(work)
+
+
+def test_the_key_file_is_the_one_compose_resolves():
+    """P21 review r2 (P21-R2-3): the installer takes the key path compose resolves for the secret, so the key it
+    keeps, chowns and backs up is the one a start mounts. A `.env` value that interpolates another variable
+    (`${KEY_HOME}/mia.key`) names that resolved file; an exported but empty MIA_MASTER_KEY_FILE overrides `.env`
+    and compose falls back to the default key beside compose.yaml."""
+    if not REAL_DOCKER:
+        print('SKIP test_the_key_file_is_the_one_compose_resolves: no real docker compose to resolve .env')
+        return
+    with tempfile.TemporaryDirectory() as home:
+        d = os.path.join(home, 'mia')
+        keys = os.path.join(home, 'operator keys')
+        os.makedirs(d)
+        os.makedirs(keys)
+        key = os.path.join(keys, 'mia.key')
+        first = os.urandom(32)
+        with open(key, 'wb') as f:
+            f.write(first)
+        with open(os.path.join(d, '.env'), 'w') as f:
+            f.write(f'KEY_HOME={keys}\nMIA_MASTER_KEY_FILE=${{KEY_HOME}}/mia.key\n')
+        r = run(home)
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert open(key, 'rb').read() == first
+        assert not os.path.exists(os.path.join(d, 'mia_master_key')), 'generated an unused local key'
+        cmd = backup_command(r.stdout)
+        assert key in cmd, cmd
+        chown = [c for c in docker_calls(home) if c.startswith('run ') and '--entrypoint chown' in c]
+        assert len(chown) == 1 and f'-v {key}:/install/mia_master_key' in chown[0], chown
+    with tempfile.TemporaryDirectory() as home:
+        d = os.path.join(home, 'mia')
+        os.makedirs(d)
+        other = os.path.join(home, 'other.key')
+        with open(other, 'wb') as f:
+            f.write(os.urandom(32))
+        with open(os.path.join(d, '.env'), 'w') as f:
+            f.write(f'MIA_MASTER_KEY_FILE={other}\n')
+        r = run(home, env_extra={'MIA_MASTER_KEY_FILE': ''})
+        assert r.returncode == 0, r.stdout + r.stderr
+        default = os.path.join(d, 'mia_master_key')
+        assert os.path.getsize(default) == 32, 'no key where compose mounts it'
+        cmd = backup_command(r.stdout)
+        assert default in cmd and other not in cmd, cmd
+        chown = [c for c in docker_calls(home) if c.startswith('run ') and '--entrypoint chown' in c]
+        assert len(chown) == 1 and f'-v {default}:/install/mia_master_key' in chown[0], chown
 
 
 def test_short_readable_and_documented():
