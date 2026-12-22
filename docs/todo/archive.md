@@ -746,3 +746,13 @@ Closed by the public-readiness chain of 2026-12-21 and moved here for the TODO b
 - [x] ⛓P21.04 **P21.05 — Server instructions open with the setup paragraph; a `setup` prompt.** Spec: [P21](../product/public-readiness-setup-tasks.md#p2105). Kritik yol.
 - [x] ⛓P20.03,P21.01,P21.02,P21.03 **P21.07 — Install paths: pinned one-liner, compose, throwaway demo, remote access, trust boundary (J-24, J-27, J-34).** Spec: [P21](../product/public-readiness-setup-tasks.md#p2107).
 - [x] ⛓P21.03,P16.15,P20.04 **P21.08 — "Allow this agent": the local agent grant on the admin setup page and its revoke.** Spec: [P21](../product/public-readiness-setup-tasks.md#p2108). Kritik yol.
+
+## P20 phase-review follow-ups closed (moved 2026-12-22)
+
+- [x] ⛓P20.05 **P20.10 — The schema tree says "first sync pending" for a connected source with no build yet.** `panel/src/data/data-page.tsx:243`: a connected RevenueCat with no table, no last pull and `in_generation` false shows "No source connected". Kaynak: P20 faz review.
+- [x] ⛓P20.05,P20.06 **P20.11 — The demo date range shows only under the demo project's scope.** `panel/src/data/data-page.tsx:909`: after demo data plus a real project, selecting the real project still shows the demo range in the Data header. Kaynak: P20 faz review.
+- [x] ⛓P20.05 **P20.12 — The preview says when its row limit hides data.** `backend/mia/panel_api/data.py:308`: since P20.08 the SQL limit hides row 51, so a table with 51 or more rows returns `truncated: false` and the panel shows only "50 rows." Kaynak: P20 faz review.
+- [x] ⛓P20.06 **P20.13 — A disconnected demo source keeps the Data header's date range.** `panel/src/data/data-page.tsx:119`: disconnect keeps bindings and rows but the connection summary derives `demo` from active status, so the retained demo rows lose their range. Kaynak: P20 faz review.
+- [x] ⛓P20.09 **P20.14 — The installer reads a quoted MIA_PORT after a space as compose does.** `deploy/install.sh:34`: `MIA_PORT= "8790" # note` makes compose publish 8790 but the installer keeps the quotes and aborts the upgrade. Kaynak: P20 faz review.
+- [x] ⛓P20.09 **P20.15 — The installer keeps an escaped apostrophe inside a multiline quoted .env value.** `deploy/install.sh:32`: `NOTE='it\'s a note` plus a `MIA_PORT=bogus` line is one value for compose but ends the quote for the installer, which aborts. Kaynak: P20 faz review.
+- [x] ⛓P20.09 **P20.16 — The installer tracks multiline values opened with a colon delimiter.** `deploy/install.sh:41`: `NOTE: 'a note` hides a following `MIA_PORT=` line from compose but not from the installer (abort, or a wrong printed port). Kaynak: P20 faz review.
