@@ -33,7 +33,7 @@ Longer per-phase history: [status notes](docs/todo/status-notes.md).
 | P17 | IN_PROGRESS | MCP tools for every panel screen | P17.45 open (reveal page table access without read scope); (P17.44 reveal page table access done; P17.33 strict `mcp:parity` done) ([notes](docs/todo/status-notes.md#p17)) |
 | P18 | IN_PROGRESS | Project memory: store, budgets and agent access | P18.23, P18.24, P18.25 (phase review: P18.23 known issue; P18.19–P18.22 done; P18.07 figure check built, ADR-0053) ([notes](docs/todo/status-notes.md#p18)) |
 | P19 | IN_PROGRESS | Project memory: panel, curation and portability | P19.22, P19.23, P19.24 (phase-review leftovers P19.16–P19.21 done) ([notes](docs/todo/status-notes.md#p19)) |
-| P20 | IN_PROGRESS | Public-readiness UX blockers | P20.16 (phase review follow-ups; P20.01–P20.15 done) |
+| P20 | IN_PROGRESS | Public-readiness UX blockers | — (phase review follow-ups done; P20.01–P20.16 done) |
 | P21 | IN_PROGRESS | Agent-first setup | P21.09 (root cause of the parked finding P21-R0-1), P21.10, P21.11, then P21.06 (reopened) ([notes](docs/todo/status-notes.md#p21)) |
 | P22 | NOT_STARTED | Demo story | P22.01 (after P21, soft) |
 | P23 | NOT_STARTED | Brand system | P23.02 (after P22, soft) |
@@ -338,7 +338,7 @@ infra/scripts/gate verify:smoke
 - [x] ⛓P20.06 **P20.13 — A disconnected demo source keeps the Data header's date range.** `panel/src/data/data-page.tsx:119`: disconnect keeps bindings and rows but the connection summary derives `demo` from active status, so the retained demo rows lose their range. Kaynak: P20 faz review.
 - [x] ⛓P20.09 **P20.14 — The installer reads a quoted MIA_PORT after a space as compose does.** `deploy/install.sh:34`: `MIA_PORT= "8790" # note` makes compose publish 8790 but the installer keeps the quotes and aborts the upgrade. Kaynak: P20 faz review.
 - [x] ⛓P20.09 **P20.15 — The installer keeps an escaped apostrophe inside a multiline quoted .env value.** `deploy/install.sh:32`: `NOTE='it\'s a note` plus a `MIA_PORT=bogus` line is one value for compose but ends the quote for the installer, which aborts. Kaynak: P20 faz review.
-- [ ] ⛓P20.09 **P20.16 — The installer tracks multiline values opened with a colon delimiter.** `deploy/install.sh:41`: `NOTE: 'a note` hides a following `MIA_PORT=` line from compose but not from the installer (abort, or a wrong printed port). Kaynak: P20 faz review.
+- [x] ⛓P20.09 **P20.16 — The installer tracks multiline values opened with a colon delimiter.** `deploy/install.sh:41`: `NOTE: 'a note` hides a following `MIA_PORT=` line from compose but not from the installer (abort, or a wrong printed port). Kaynak: P20 faz review.
 
 ### Kabul kriterleri
 - No capture or test sends a request outside the machine; the capture tripwire was red once (RUNLOG) and both capture walks pass.

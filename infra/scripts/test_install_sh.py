@@ -257,7 +257,8 @@ def test_reads_the_port_from_env_lines_compose_accepts():
 def test_ignores_port_lines_inside_a_multiline_value():
     """P20 review r2: compose keeps a quoted value open across lines, so a `MIA_PORT=` line inside it is text,
     not an assignment; the installer must not read it as the port (or stop on it) and must still see a real
-    assignment after the value closes; an escaped quote (`\\'`, `\\"`) does not close it (P20.15)."""
+    assignment after the value closes; an escaped quote (`\\'`, `\\"`) does not close it (P20.15); a value
+    after a `:` delimiter (`NOTE: 'a`) opens one as well (P20.16)."""
     cases = {
         "DESCRIPTION='notes\nexport MIA_PORT=bogus\nend'\n": '8790',
         'DESCRIPTION="notes\nMIA_PORT=bogus\nend"\n': '8790',
@@ -266,6 +267,11 @@ def test_ignores_port_lines_inside_a_multiline_value():
         # P20.15: compose skips a quote preceded by a backslash in either quoting, so `\'` keeps the value open.
         "NOTE='it\\'s a note\nMIA_PORT=bogus\nend'\n": '8790',
         "NOTE='one\nit\\'s\nMIA_PORT=bogus\n'\nMIA_PORT=9113\n": '9113',
+        # P20.16: compose also takes `KEY: value` (the first `=` or `:` ends the key), so a colon opens a value too.
+        "NOTE: 'a note\nMIA_PORT=bogus\nend'\n": '8790',
+        'NOTE:"one\nMIA_PORT=9999\n"\nMIA_PORT=9114\n': '9114',
+        "MIA_PORT: 9115 # yaml style\n": '9115',
+        "URL=http://x:1 'y\nMIA_PORT=9116\n": '9116',
     }
     for text, port in cases.items():
         with tempfile.TemporaryDirectory() as home:
