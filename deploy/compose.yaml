@@ -55,6 +55,9 @@ services:
       - mia-keys:/keys
     # Alternative: keep the key on the host as a file secret. Remove the mia-keys line above, uncomment
     # these lines and the top-level `secrets:` block below (docs/security/secrets.md).
+    # Upgrading an install whose key is the host file ./mia_master_key (made before P21.01): re-run
+    # install.sh, which writes compose.secret.yaml, or add `-f compose.secret.yaml`. Without the key MIA
+    # refuses to start over saved credentials and never generates a new key (docs/operations/upgrade-diagnostics.md).
     # secrets:
     #   - mia_master_key
 

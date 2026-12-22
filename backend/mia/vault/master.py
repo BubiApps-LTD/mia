@@ -22,6 +22,7 @@ import hmac
 import logging
 import os
 import secrets
+import sqlite3
 import stat
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -190,6 +191,26 @@ def _write_new(path: Path) -> MasterKey:
     return key
 
 
+def recorded_key_ids(state_file: Path) -> tuple[str, ...]:
+    """The master key ids the sealed vault records of a ``state.sqlite`` need; empty without the file.
+
+    Read-only and before any migration, so a start can refuse to generate a key that opens none of them.
+    """
+    if not state_file.is_file():
+        return ()
+    try:
+        conn = sqlite3.connect(f"file:{state_file}?mode=ro", uri=True)
+    except sqlite3.Error:
+        return ()
+    try:
+        rows = conn.execute("SELECT DISTINCT key_id FROM vault_records ORDER BY 1").fetchall()
+    except sqlite3.Error:
+        return ()
+    finally:
+        conn.close()
+    return tuple(str(r[0]) for r in rows)
+
+
 def _from_environment(value: str) -> MasterKey:
     try:
         raw = base64.b64decode(value.strip(), validate=True)
@@ -204,6 +225,16 @@ def _no_volume(keys_dir: Path) -> MasterKeyError:
     return MasterKeyError(
         f"no master key: mount a volume at {keys_dir} (docker run … -v mia-keys:{keys_dir}) "
         "or give the key as the Docker secret mia_master_key"
+    )
+
+
+def _key_needed(path: Path, key_ids: tuple[str, ...]) -> MasterKeyError:
+    return MasterKeyError(
+        f"no master key at {path}, but the data folder holds credentials sealed with {', '.join(key_ids)}; "
+        "a new key would open none of them, so none is generated. Give MIA the install's key: an "
+        "install whose key is the host file mia_master_key mounts it as the Docker secret (re-run "
+        "deploy/install.sh, which writes compose.secret.yaml, or add `-f compose.secret.yaml` to docker "
+        "compose), or copy the key into the key volume (docs/operations/upgrade-diagnostics.md)"
     )
 
 
@@ -224,11 +255,14 @@ def load_master_key(
     environ: Mapping[str, str] | None = None,
     create: bool = True,
     locations: KeyLocations = DEFAULT_LOCATIONS,
+    state_file: Path | None = None,
 ) -> LoadedMasterKey:
     """Load the master key; generate the key file on first start when ``create`` is set.
 
     ``path`` defaults to :func:`master_key_path`. On the key volume the key is generated only when the
-    keys directory is a mount point; elsewhere (an explicit path) as before.
+    keys directory is a mount point; elsewhere (an explicit path) as before. With ``state_file`` (the data
+    folder's ``state.sqlite``) a key is never generated while sealed vault records there need another key
+    (P21 review r1): a new key would open none of the saved credentials.
     """
     env = os.environ if environ is None else environ
     if path is None:
@@ -252,6 +286,9 @@ def load_master_key(
             "master key taken from the %s environment variable; a 0400 key file is safer", MASTER_KEY_ENV
         )
         return LoadedMasterKey(key, MasterKeySource.ENVIRONMENT, None, KeyLocation.ENVIRONMENT)
+    needed = recorded_key_ids(state_file) if create and state_file is not None else ()
+    if needed:
+        raise _key_needed(path, needed)
     if location is KeyLocation.VOLUME:
         if not locations.is_mount(locations.keys_dir):
             raise _no_volume(locations.keys_dir)
