@@ -20,7 +20,7 @@ On the demo site (Puzzle Pals holds ``overview``, ``ads``, ``campaign-naming`` a
 import io
 import zipfile
 from collections.abc import Iterator
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -35,7 +35,8 @@ from mia.app import create_app
 from mia.demo.generator import write_demo
 from mia.mcp.reader import Caller
 from mia.mcp.tools import TOOLS
-from mia.memory.store import MemoryNotFoundError, MemoryStore
+from mia.memory.service import MemoryService
+from mia.memory.store import MemoryNotFoundError, MemoryStore, NoteContent, WriteMeta
 from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
 from mia.state.projects import ProjectStore
 from mia.state.schema import memory_proposals, memory_revisions
@@ -961,6 +962,73 @@ async def test_the_queue_shows_a_change_of_as_of_or_supersedes(site: TestClient)
     # a held write that changes nothing at all still has an empty diff
     same = await held(base_revision=1, as_of="2026-12-01", supersedes="campaign-naming")
     assert same["diff"] == ""
+
+
+async def test_the_queue_shows_the_verification_a_held_update_applies(site: TestClient) -> None:
+    """P19.24: a held ``verified: true`` edit that leaves the text as it is still shows a change.
+
+    Approving it applies the verification date and review deadline it was held with (P19.17), so the
+    proposal view carries the held and the current dates and the diff lists both; an edit held without
+    ``verified`` keeps the note's dates and shows no date change."""
+    service = MemoryService(_engine(site))
+    owner = WriteMeta(author_kind="owner", actor="panel-session-1", sources=("panel",))
+    june = datetime(2026, 6, 1, 9, 0, tzinfo=UTC)
+    note = service.create(
+        PUZZLE,
+        "store-naming",
+        NoteContent(
+            kind="topic",
+            title="Store naming",
+            summary="How Puzzle Pals store listings are named",
+            body="# Store naming\n\nScheme A.\n",
+        ),
+        owner,
+        now=june,
+    )
+    note = service.confirm(PUZZLE, "store-naming", base_revision=note.current_revision, meta=owner)
+    assert (note.verified_at, note.review_by) == ("2026-06-01", "2026-08-30")
+
+    async def held(**fields: object) -> dict[str, Any]:
+        args = {
+            "project": PUZZLE,
+            "slug": "store-naming",
+            "old_text": "Scheme A.",
+            "new_text": "Scheme A.",
+            "base_revision": note.current_revision,
+            "reason": "checked the store listing",
+            **fields,
+        }
+        result = (await _tool(site, WRITER, "memory_edit", args)).structured_content
+        assert result["outcome"] == "pending_review"
+        found: list[dict[str, Any]] = [
+            p
+            for p in _ok(site, "GET", f"{BASE}/proposals")["proposals"]
+            if p["proposal_id"] == result["proposal_id"]
+        ]
+        [shown] = found
+        return shown
+
+    def changed(diff: str) -> list[str]:
+        return [line for line in diff.split("\n") if line[:1] in "+-" and not line.startswith(("+++", "---"))]
+
+    checked = await held(verified=True)
+    today = datetime.now(UTC).date()
+    due = (today + timedelta(days=90)).isoformat()
+    assert (checked["current_verified_at"], checked["verified_at"]) == ("2026-06-01", today.isoformat())
+    assert (checked["current_review_by"], checked["review_by"]) == ("2026-08-30", due)
+    assert changed(checked["diff"]) == [
+        "-verified_at: 2026-06-01",
+        "-review_by: 2026-08-30",
+        f"+verified_at: {today.isoformat()}",
+        f"+review_by: {due}",
+    ]
+    _ok(site, "POST", f"{BASE}/proposals/{checked['proposal_id']}/reject", {"reason": "not yet"})
+
+    # held without verified: the note keeps its dates, so nothing changes
+    plain = await held()
+    assert (plain["current_verified_at"], plain["verified_at"]) == ("2026-06-01", "2026-06-01")
+    assert (plain["current_review_by"], plain["review_by"]) == ("2026-08-30", "2026-08-30")
+    assert plain["diff"] == ""
 
 
 def test_no_memory_tool_confirms_or_decides() -> None:

@@ -323,9 +323,19 @@ class MemoryProposalView(_Body):
     """The note's fact date now; null when it has none or the note does not exist."""
     current_supersedes: str | None
     """The note the note supersedes now; null when none or the note does not exist."""
+    verified_at: str | None
+    """The verification date approving the held write leaves on the note (P19.24); null for a held create
+    (its approval verifies the note on the day it is approved) and a held delete."""
+    review_by: str | None
+    """The review deadline approving the held write leaves on the note; null as ``verified_at``."""
+    current_verified_at: str | None
+    """The note's verification date now; null when it has none or the note does not exist."""
+    current_review_by: str | None
+    """The note's review deadline now; null when it has none or the note does not exist."""
     diff: str
     """Unified diff from the note as it is now to the held write (title, summary, status, as_of,
-    supersedes, body); empty when the held write changes none of them."""
+    supersedes, and for an existing note verified_at and review_by, body); empty when the held write changes
+    none of them."""
     author_kind: str
     actor: str | None
     client_name: str | None
@@ -474,22 +484,43 @@ def _written(request: Request, engine: Engine, project_id: str, action: str, not
     )
 
 
-def _lines(item: Note | Proposal) -> list[str]:
-    # as_of and supersedes are part of the diff, so a change of only one of them is shown (P19.20)
+def _lines(item: Note | Proposal, dates: tuple[str | None, str | None] | None = None) -> list[str]:
+    # as_of and supersedes are part of the diff, so a change of only one of them is shown (P19.20); so are
+    # the verification date and review deadline an approval leaves on an existing note (P19.24)
+    verified = (
+        [] if dates is None else [f"verified_at: {dates[0] or 'none'}", f"review_by: {dates[1] or 'none'}"]
+    )
     return [
         f"title: {item.title}",
         f"summary: {item.summary}",
         f"status: {item.status}",
         f"as_of: {item.as_of or 'none'}",
         f"supersedes: {item.supersedes or 'none'}",
+        *verified,
         "",
         *item.body.split("\n"),
     ]
 
 
+def _applied_dates(proposal: Proposal, note: Note | None) -> tuple[str | None, str | None]:
+    """The verification date and review deadline approving ``proposal`` leaves on the existing ``note``: a
+    held write stores the note as it would leave it, dates included (P19.17); a proposal stored without
+    them keeps the note's own, as its approval does."""
+    if note is None or proposal.action in ("create", "delete"):
+        return None, None
+    if proposal.verified_at is None:
+        return note.verified_at, note.review_by
+    return proposal.verified_at, proposal.review_by
+
+
 def _proposal_view(proposal: Proposal, note: Note | None) -> MemoryProposalView:
-    before = [] if note is None else _lines(note)
-    after = [] if proposal.action == "delete" else _lines(proposal)
+    verified_at, review_by = _applied_dates(proposal, note)
+    before = [] if note is None else _lines(note, (note.verified_at, note.review_by))
+    after = (
+        []
+        if proposal.action == "delete"
+        else _lines(proposal, None if note is None else (verified_at, review_by))
+    )
     current = None if note is None else note.current_revision
     return MemoryProposalView(
         proposal_id=proposal.proposal_id,
@@ -508,6 +539,10 @@ def _proposal_view(proposal: Proposal, note: Note | None) -> MemoryProposalView:
         supersedes=proposal.supersedes,
         current_as_of=None if note is None else note.as_of,
         current_supersedes=None if note is None else note.supersedes,
+        verified_at=verified_at,
+        review_by=review_by,
+        current_verified_at=None if note is None else note.verified_at,
+        current_review_by=None if note is None else note.review_by,
         diff="\n".join(
             difflib.unified_diff(
                 before,

@@ -3856,10 +3856,14 @@ export interface components {
             created_at: string;
             /** Current As Of */
             current_as_of: string | null;
+            /** Current Review By */
+            current_review_by: string | null;
             /** Current Revision */
             current_revision: number | null;
             /** Current Supersedes */
             current_supersedes: string | null;
+            /** Current Verified At */
+            current_verified_at: string | null;
             /** Decided At */
             decided_at: string | null;
             /** Decision Note */
@@ -3879,6 +3883,8 @@ export interface components {
             reason: string | null;
             /** Reverted From */
             reverted_from: number | null;
+            /** Review By */
+            review_by: string | null;
             /** Slug */
             slug: string;
             /** Sources */
@@ -3894,6 +3900,8 @@ export interface components {
             supersedes: string | null;
             /** Title */
             title: string;
+            /** Verified At */
+            verified_at: string | null;
         };
         /** MemoryProposals */
         MemoryProposals: {

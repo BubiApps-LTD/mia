@@ -157,12 +157,15 @@ function Diff({ diff, label }: { diff: string; label: string }) {
   );
 }
 
-/** The fact fields a held write changes on an existing note, old and new value each (P19.20). */
+/** The fact fields a held write changes on an existing note, old and new value each (P19.20), and the
+ * verification date and review deadline its approval applies (P19.24). */
 function FactChanges({ proposal }: { proposal: MemoryProposalView }) {
   if (proposal.current_revision === null || proposal.action === "delete") return null;
   const rows = [
     { label: "Fact date", before: proposal.current_as_of, after: proposal.as_of },
     { label: "Supersedes", before: proposal.current_supersedes, after: proposal.supersedes },
+    { label: "Verified", before: proposal.current_verified_at, after: proposal.verified_at },
+    { label: "Review by", before: proposal.current_review_by, after: proposal.review_by },
   ].filter((row) => row.before !== row.after);
   if (rows.length === 0) return null;
   return (

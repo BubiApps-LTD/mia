@@ -4971,6 +4971,17 @@
             ],
             "title": "Current As Of"
           },
+          "current_review_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Review By"
+          },
           "current_revision": {
             "anyOf": [
               {
@@ -4992,6 +5003,17 @@
               }
             ],
             "title": "Current Supersedes"
+          },
+          "current_verified_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Verified At"
           },
           "decided_at": {
             "anyOf": [
@@ -5058,6 +5080,17 @@
             ],
             "title": "Reverted From"
           },
+          "review_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review By"
+          },
           "slug": {
             "title": "Slug",
             "type": "string"
@@ -5095,6 +5128,17 @@
           "title": {
             "title": "Title",
             "type": "string"
+          },
+          "verified_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verified At"
           }
         },
         "required": [
@@ -5114,6 +5158,10 @@
           "supersedes",
           "current_as_of",
           "current_supersedes",
+          "verified_at",
+          "review_by",
+          "current_verified_at",
+          "current_review_by",
           "diff",
           "author_kind",
           "actor",

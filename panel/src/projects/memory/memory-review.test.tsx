@@ -66,6 +66,10 @@ function proposal(id: string, extra: Partial<MemoryProposalView> = {}): MemoryPr
     supersedes: null,
     current_as_of: null,
     current_supersedes: null,
+    verified_at: null,
+    review_by: null,
+    current_verified_at: null,
+    current_review_by: null,
     diff: "--- r2\n+++ held write\n@@ -3 +3 @@\n-- Apple Ads for search on iOS.\n+- Apple Ads for search on iOS and iPadOS.",
     author_kind: "agent",
     actor: "tok-notes",
@@ -609,6 +613,26 @@ describe("Memory review queue", () => {
     const same = await card(/Change to Same/);
     expect(within(same).queryByRole("list", { name: "Fact changes" })).not.toBeInTheDocument();
     expect(same).toHaveTextContent("No changes.");
+    await expectAccessible(document.body);
+  });
+
+  it("shows the verification date and review deadline a held update applies (P19.24)", async () => {
+    const fake = new FakeReview();
+    fake.proposals = [
+      proposal("mem-7", {
+        verified_at: "2026-12-22",
+        current_verified_at: "2026-06-01",
+        review_by: "2027-03-22",
+        current_review_by: "2026-08-30",
+        diff: "--- r2\n+++ held write\n@@ -6,2 +6,2 @@\n-verified_at: 2026-06-01\n-review_by: 2026-08-30\n+verified_at: 2026-12-22\n+review_by: 2027-03-22",
+      }),
+    ];
+    renderAt(fake, "/projects/p-1/memory?review=true");
+    const held = await card(/Change to Ads/);
+    const facts = within(held).getByRole("list", { name: "Fact changes" });
+    expect(facts).toHaveTextContent("Verified: 2026-06-01 → 2026-12-22");
+    expect(facts).toHaveTextContent("Review by: 2026-08-30 → 2027-03-22");
+    expect(held).not.toHaveTextContent("No changes.");
     await expectAccessible(document.body);
   });
 
