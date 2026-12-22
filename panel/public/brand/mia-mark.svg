@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" role="img" aria-labelledby="t">
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- Lettering outlined from Archivo (Omnibus-Type), SIL Open Font License 1.1 (see NOTICE). Built by infra/scripts/brand_build.py; do not edit by hand. -->
+<title id="t">MIA (Mobile Intelligence Agent)</title>
+<path data-part="ground" fill="#0b1220" d="M0 0H64V64H0Z"/>
+<path data-rule="outer" fill="#f6f5f0" fill-rule="evenodd" d="M0 0H64V64H0ZM4 4H60V60H4Z"/>
+<path data-rule="inner" fill="#f6f5f0" fill-rule="evenodd" d="M8 8H56V56H8ZM12 12H52V52H12Z"/>
+<path data-set="mark" data-glyph="M" fill="#f6f5f0" d="M16 48V16H28L32 36L36 16H48V48H40V28L36 48H28L24 28V48Z"/>
+</svg>

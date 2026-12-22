@@ -160,7 +160,7 @@ function AppShell({ children }: { children: ReactNode }) {
             to="/"
             className="rounded-md px-1 py-1 focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:outline-none"
           >
-            <BrandLogo />
+            <BrandLogo variant="mark" />
           </Link>
           <ProjectSwitcher pathname={pathname} />
         </SidebarHeader>

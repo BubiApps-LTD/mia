@@ -49,7 +49,7 @@ export function ConnectPage({ linkId }: { linkId: string }) {
         data-connect-sign-in=""
       >
         <div className="flex flex-col items-center gap-4">
-          <BrandLogo variant="lockup" ground={theme} decorative className="h-10" />
+          <BrandLogo variant="plate" ground={theme} decorative className="h-10" />
           <h1 id="connect-sign-in" className="text-xl font-semibold">
             Sign in to enter the key
           </h1>

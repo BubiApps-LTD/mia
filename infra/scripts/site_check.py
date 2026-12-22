@@ -39,9 +39,10 @@ REQUIRED = ['index.html', 'install/index.html', 'install/vps/index.html', 'insta
 BRAND_COPIES = {
     'site/src/assets/mia-logo.svg': 'docs/assets/brand/mia-logo.svg',
     'site/src/assets/mia-logo-dark.svg': 'docs/assets/brand/mia-logo-dark.svg',
-    'site/public/favicon.svg': 'docs/assets/brand/mia-mark.svg',
+    'site/public/favicon.svg': 'docs/assets/brand/mia-favicon.svg',
     'site/src/styles/brand.css': 'docs/assets/brand/brand.css',
-    'panel/public/favicon.svg': 'docs/assets/brand/mia-mark.svg',
+    'panel/public/favicon.svg': 'docs/assets/brand/mia-favicon.svg',
+    'panel/public/brand/mia-mark.svg': 'docs/assets/brand/mia-mark.svg',
     'panel/public/brand/mia-logo.svg': 'docs/assets/brand/mia-logo.svg',
     'panel/public/brand/mia-logo-dark.svg': 'docs/assets/brand/mia-logo-dark.svg',
 }

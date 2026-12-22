@@ -95,7 +95,7 @@ export function AdminSetupPage({ linkId }: { linkId: string }) {
       className="mx-auto mt-8 w-full max-w-[560px] space-y-6 rounded-xl border border-border bg-card p-8 text-card-foreground shadow-sm"
     >
       <div className="flex flex-col items-center gap-4">
-        <BrandLogo variant="lockup" ground={theme} decorative className="h-10" />
+        <BrandLogo variant="plate" ground={theme} decorative className="h-10" />
         <h1 id="admin-setup-heading" className="text-xl font-semibold">
           Set up MIA&apos;s admin account
         </h1>

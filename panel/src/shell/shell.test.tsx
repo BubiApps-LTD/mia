@@ -241,11 +241,11 @@ describe("app shell (P13.04)", () => {
     expect(within(nav).queryByRole("link", { name: "Actions" })).toBeNull();
   });
 
-  it("shows logo C in the sidebar header", async () => {
+  it("shows the square mark in the sidebar header (P23.01)", async () => {
     renderAt(new FakePanel(), "/");
     await sidebarNav();
     const logo = screen.getByRole("img", { name: "MIA" });
-    expect(logo).toHaveAttribute("src", "/brand/mia-logo-dark.svg");
+    expect(logo).toHaveAttribute("src", "/brand/mia-mark.svg");
     expect(logo.closest("a")).toHaveAttribute("href", "/");
   });
 

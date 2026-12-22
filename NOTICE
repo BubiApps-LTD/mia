@@ -1,0 +1,16 @@
+MIA (Mobile Intelligence Agent)
+Copyright the MIA authors. Licensed under the GNU Affero General Public License v3.0 only (LICENSE).
+
+Third-party material in this repository
+---------------------------------------
+
+Archivo (nameplate lettering)
+  The letters of the MIA nameplate in docs/assets/brand/ (the M.I.A wordmark, its caption and the social
+  card line) are outlines drawn from the Archivo typeface by Omnibus-Type:
+  Copyright 2020 The Archivo Project Authors (https://github.com/Omnibus-Type/Archivo).
+  Archivo is licensed under the SIL Open Font License, Version 1.1 (https://openfontlicense.org).
+  The outlines were taken once with fontTools (infra/scripts/brand_glyphs.py) and are stored as path data in
+  docs/assets/brand/src/glyphs.json; no font file is included in or loaded by this repository. The square
+  mark's M is Archivo's M redrawn on a 64-unit grid.
+
+Provider marks shown by the panel are listed with their sources in panel/NOTICE.

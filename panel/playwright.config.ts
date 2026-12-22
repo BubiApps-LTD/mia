@@ -8,6 +8,7 @@ import { defineConfig, devices, type PlaywrightTestConfig } from "@playwright/te
 // - "shell": the static panel build under `vite preview` (no backend).
 // - "navigation" (P13.04): the app shell, every page and its navigation, axe in both themes, on the
 //   static build with a page.route API fixture, or on the smoke container when MIA_E2E_BASE_URL is set.
+// - "brand" (P23.01): the nameplate files as rendered pixels (e2e/brand.spec.ts), no server needed.
 // - "contrast" (P13.01): the rendered-contrast check (e2e/contrast-rendered.spec.ts) on the static
 //   build, or on the smoke container when MIA_E2E_BASE_URL is set; it sets its own DPR per test.
 // - "sources" (P13.07): the SourceCatalog fits one screen and opens one provider form per dialog, with
@@ -42,6 +43,12 @@ const DEFAULT_RUN: Run = {
       name: "shell",
       testMatch: "shell.spec.ts",
       use: { ...devices["Desktop Chrome"], baseURL: SHELL_URL },
+    },
+    {
+      // P23.01: the nameplate files from docs/assets/brand as rendered pixels (16 px favicon, 20 px plate,
+      // white edge, circular avatar crop); it draws them itself at DPR 1 and needs no server.
+      name: "brand",
+      testMatch: "brand.spec.ts",
     },
     {
       name: "contrast",

@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/mia-logo-dark.svg">
-    <img src="docs/assets/brand/mia-logo.svg" alt="MIA" width="186" height="64">
+    <img src="docs/assets/brand/mia-logo.svg" alt="MIA" width="205" height="120">
   </picture>
 </p>
 

@@ -17,7 +17,12 @@ and the lockups its logo component shows).
 
 P23.02 (ADR-0057): one token set, docs/assets/brand/tokens.json (primitives, light and dark roles, contrast
 pairs), drives brand.css, the panel's theme tokens and the site; violet is retired, so the mark's keyline is
-brass-text and its dots brass until the nameplate of P23.01 replaces the drawing. Run: python3 this file"""
+brass-text and its dots brass until the nameplate of P23.01 replaces the drawing.
+
+P23.01 (ADR-0057): the nameplate replaces logo C. Every file is built by brand_build.py from the outlined glyphs
+(src/glyphs.json) and the token set: outlines only, absolute path commands, token colours and no brass (the
+owner's all-bone pick), the wordmark M.I.A with two stops, the square mark (the M inside the double rule on the
+64-unit grid), the avatar inside its inscribed circle, the one-family social card. Run: python3 this file"""
 import os
 import re
 import sys
@@ -31,7 +36,6 @@ sys.path.insert(0, HERE)
 
 import site_check  # noqa: E402
 
-LOGOS = ['mia-mark.svg', 'mia-logo.svg', 'mia-logo-dark.svg']
 TOKENS_JSON = f'{BRAND}/tokens.json'
 # P23.02: the retired violet accent scale (--mia-accent-100...950 until P23.02, ADR-0057). History keeps it.
 RETIRED_VIOLET = ['#e6e3ff', '#b4abff', '#6d5efc', '#4c3fe0', '#241a7a', '#1c1650']
@@ -295,78 +299,264 @@ def test_no_violet_remains():
                          'panel/src/planted.css: violet oklch(0.588 0.226 281.2)'], found
 
 
-def test_logos_are_self_contained_and_on_palette():
+SVG_NS = '{http://www.w3.org/2000/svg}'
+TITLE = 'MIA (Mobile Intelligence Agent)'
+PLATES = ['mia-logo.svg', 'mia-logo-dark.svg', 'mia-logo-ink.svg', 'mia-logo-paper.svg']
+SQUARES = ['mia-mark.svg', 'mia-favicon.svg', 'mia-avatar.svg']
+# ADR-0057's forbidden elements and words (brand, file names, titles, alt text).
+FORBIDDEN_WORDS = ('agency', 'bureau', 'department', 'official', 'seal', 'eagle', 'shield', 'star', 'wreath',
+                   'crown', 'globe', 'compass', 'eye', 'crosshair', 'reticle', 'keyhole', 'badge', 'classified',
+                   'secret', 'confidential', 'stamp', 'insignia')
+BRASS = ('#d2aa55', '#7f5c12')  # the owner's pick (2026-12-21) is all bone: no logo file holds brass
+PATH_TOKEN = re.compile(r'[A-Za-z]|-?\d*\.?\d+')
+
+
+def svg_root(name):
+    return ET.fromstring(read(f'{BRAND}/{name}'))
+
+
+def paths(root, **match):
+    return [el for el in root.iter(f'{SVG_NS}path') if all(el.get(k) == v for k, v in match.items())]
+
+
+def points(d):
+    """Every point of an absolute path (end and control points; H and V keep the other coordinate)."""
+    out, x, y, cmd, vals = [], 0.0, 0.0, None, []
+
+    def flush():
+        nonlocal x, y
+        if cmd == 'H':
+            for v in vals:
+                x = v
+                out.append((x, y))
+        elif cmd == 'V':
+            for v in vals:
+                y = v
+                out.append((x, y))
+        elif cmd == 'A':
+            for i in range(0, len(vals), 7):
+                x, y = vals[i + 5], vals[i + 6]
+                out.append((x, y))
+        elif cmd in ('M', 'L', 'Q', 'C'):
+            for i in range(0, len(vals), 2):
+                x, y = vals[i], vals[i + 1]
+                out.append((x, y))
+    for tok in PATH_TOKEN.findall(d):
+        if tok.isalpha():
+            flush()
+            cmd, vals = tok, []
+        else:
+            vals.append(float(tok))
+    flush()
+    return out
+
+
+def box(els):
+    pts = [p for el in els for p in points(el.get('d'))]
+    xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def glyph_set():
+    import json
+    return json.loads(read(f'{BRAND}/src/glyphs.json'))
+
+
+def test_nameplate_files_are_outlines_on_the_token_set():
+    """P23.01: every nameplate file is outlined paths only, absolute commands, token colours, no brass."""
     colors = palette()
-    for name in LOGOS:
+    for name in PLATES + SQUARES + ['mia-social.svg']:
         text = read(f'{BRAND}/{name}')
         root = ET.fromstring(text)
-        assert root.tag.endswith('svg') and root.get('viewBox'), f'{name}: no viewBox'
-        assert root.get('role') == 'img' and root.find('{http://www.w3.org/2000/svg}title') is not None, \
-            f'{name}: needs role="img" and a <title>'
-        assert '<text' not in text, f'{name}: the wordmark must be paths, not font-dependent <text>'
-        assert not re.search(r'<script|href=|url\(', text), f'{name}: loads or runs something'
+        assert root.get('viewBox') and root.get('role') == 'img', f'{name}: needs a viewBox and role="img"'
+        title = root.find(f'{SVG_NS}title')
+        assert title is not None and title.text == TITLE, f'{name}: the title is {TITLE}'
+        assert 'SPDX-License-Identifier: AGPL-3.0-only' in text, f'{name}: no SPDX comment'
+        for bad in ('<text', '<font', '<image', 'href', '<filter', 'rotate', 'skew', 'transform=', '<script',
+                    'url(', 'gradient', '<style'):
+            assert bad not in text, f'{name}: holds {bad} (outlines only, no font, image, filter or transform)'
         for c in HEX.findall(text):
-            assert c.lower() in colors, f'{name}: {c} is not a brand color'
-    dark = read(f'{BRAND}/mia-logo-dark.svg')
-    assert tokens()['--mia-paper'] in dark, 'the dark-background logo draws the wordmark in paper'
+            assert c.lower() in colors, f'{name}: {c} is not a token colour'
+            assert c.lower() not in BRASS, f'{name}: holds brass {c} (the logo is all bone)'
+        for el in paths(root):
+            d = el.get('d')
+            assert not re.search(r'[a-z]', d), f'{name}: a relative path command in {d[:30]}'
+            kinds = [k for k in ('data-glyph', 'data-rule', 'data-part') if el.get(k) is not None]
+            assert len(kinds) == 1, f'{name}: every path is one glyph, one rule or the ground ({kinds})'
+        assert [el.tag for el in root if el.tag != f'{SVG_NS}title'] == \
+            [f'{SVG_NS}path'] * len(paths(root)), f'{name}: only <title> and <path> elements'
 
 
-def attr_of(root, tag, **match):
-    for el in root.iter(f'{{http://www.w3.org/2000/svg}}{tag}'):
-        if all(el.get(k) == v for k, v in match.items()):
-            return el
-    return None
+def test_wordmark_is_m_stop_i_stop_a():
+    """Two stops on the baseline, none trailing (ADR-0057 spelling), in every plate and on the social card."""
+    for name in PLATES + ['mia-social.svg']:
+        root = svg_root(name)
+        order = [el.get('data-glyph') for el in paths(root, **{'data-set': 'wordmark'})]
+        assert order == ['M', '.', 'I', '.', 'A'], f'{name}: wordmark is {order}'
+        caption = ''.join(el.get('data-glyph') for el in paths(root, **{'data-set': 'caption'}))
+        assert caption == 'MOBILE INTELLIGENCE AGENT'.replace(' ', ''), f'{name}: caption is {caption}'
+        assert len(paths(root, **{'data-rule': 'outer'})) == 1 and len(paths(root, **{'data-rule': 'inner'})) == 1
+        stops = paths(root, **{'data-set': 'wordmark', 'data-glyph': '.'})
+        a = paths(root, **{'data-set': 'wordmark', 'data-glyph': 'A'})[0]
+        assert box(stops)[3] <= box([a])[3] + 0.01, f'{name}: the stops sit on the baseline'
 
 
-def drawing(text):
-    """The mark's drawing: every element line between the <title> and the wordmark group."""
-    body = text.split('</title>', 1)[1]
-    return body.split('<g ', 1)[0].replace('</svg>', '').strip()
+def test_plate_keeps_the_draft_proportions():
+    """The built plate keeps the owner-approved draft's geometry within 1 % of the cap height
+    (docs/research/public-readiness-2026-12/logo-v3/README.md: plate 312.55 x 179.4 for a cap height of 100)."""
+    for name in PLATES:
+        root = svg_root(name)
+        vb = [float(v) for v in root.get('viewBox').split()]
+        outer = points(paths(root, **{'data-rule': 'outer'})[0].get('d'))
+        inner = points(paths(root, **{'data-rule': 'inner'})[0].get('d'))
+        ox, oy = outer[0]
+        assert abs(ox - 4.4) <= 1 and abs(oy - 4.4) <= 1 and abs(vb[2] - outer[2][0] - ox) <= 0.01, \
+            f'{name}: a margin of one rule gap around the outer rule'
+        assert abs(outer[2][0] - ox - 312.55) <= 1 and abs(outer[2][1] - oy - 179.4) <= 1, f'{name}: plate size'
+        assert abs(outer[4][0] - ox - 5.3) <= 1 and abs(inner[0][0] - ox - 9.7) <= 1 and \
+            abs(inner[4][0] - ox - 15) <= 1, f'{name}: rules of 5.3, 4.4 apart'
+        i = box(paths(root, **{'data-set': 'wordmark', 'data-glyph': 'I'}))
+        assert abs(i[3] - i[1] - 100) <= 1, f'{name}: cap height {i[3] - i[1]}'
+        letters = box(paths(root, **{'data-set': 'wordmark'}))
+        assert abs(letters[0] - ox - 30) <= 1 and abs(letters[3] - oy - 128) <= 1, f'{name}: letters at {letters}'
+        caption = box(paths(root, **{'data-set': 'caption'}))
+        assert abs(caption[0] - letters[0]) <= 0.1 and abs(caption[2] - letters[2]) <= 0.1, \
+            f'{name}: the caption is justified to the letters\' width'
+        cap_i = box(paths(root, **{'data-set': 'caption', 'data-glyph': 'I'}))
+        assert abs(cap_i[3] - cap_i[1] - 14) <= 1 and abs(cap_i[3] - oy - 151.4) <= 1, f'{name}: caption 14, 9.4 below'
+    m, stop = (box(paths(root, **{'data-set': 'wordmark', 'data-glyph': g})) for g in ('M', '.'))
+    assert abs(stop[0] - m[2] - 7.5) <= 1, 'stem to stop 7.5'
+    assert tracking_em(root, 'caption') >= 0.08, 'caption tracking >= 0.08 em'
 
 
-def test_logo_c_one_tile_for_light_and_dark_grounds():
-    t = tokens()
-    ink, paper = t['--mia-ink'], t['--mia-paper']
-    mark_text = read(f'{BRAND}/mia-mark.svg')
-    mark = ET.fromstring(mark_text)
-    assert mark.get('viewBox') == '0 0 64 64', 'the mark is the 64-unit square of ADR-0036'
-    tile = attr_of(mark, 'rect', width='64', height='64')
-    assert tile is not None and tile.get('rx') == '14' and tile.get('fill') == ink, 'ink tile, 14-unit radius'
-    keyline = attr_of(mark, 'rect', fill='none')
-    assert keyline is not None, 'one tile treatment: a keyline frames the ink tile on dark grounds'
-    edge = keyline.get('stroke')
-    assert edge == t['--mia-brass-text'], 'the keyline is brass-text (P23.02; violet retired)'
-    # The keyline is the tile's outer edge: it starts at 0 and is at least 1 px wide at 16 px (4 units of 64).
-    width = float(keyline.get('stroke-width'))
-    assert width >= 4 and float(keyline.get('x')) - width / 2 == 0, 'keyline must be >= 1 px at 16 px, flush'
-    for ground in (paper, ink):
-        ratio = contrast(edge, ground)
-        assert ratio >= 3, f'mark edge on {ground} is {ratio:.2f}:1, below 3:1 (WCAG 1.4.11)'
-    glyph = attr_of(mark, 'path')
-    assert glyph is not None and glyph.get('stroke') == paper and glyph.get('stroke-width') == '6'
-    assert contrast(paper, ink) >= 4.5, 'the paper m must stand out on the ink tile'
-    dot = attr_of(mark, 'circle')
-    assert dot is not None and dot.get('fill') == t['--mia-brass'], 'the dot is brass'
-    assert 'polyline' not in mark_text, 'the P12.06 placeholder (uppercase M on a violet tile) is gone'
-    # The lockups draw the very same mark (no dark-ground variant) and only the wordmark changes.
-    for name, word, i_dot in (('mia-logo.svg', ink, t['--mia-brass-text']),
-                              ('mia-logo-dark.svg', paper, t['--mia-brass'])):
-        text = read(f'{BRAND}/{name}')
-        assert drawing(text) == drawing(mark_text), f'{name}: draws a different mark than mia-mark.svg'
-        root = ET.fromstring(text)
-        group = root.find('{http://www.w3.org/2000/svg}g')
-        assert group is not None, f'{name}: no wordmark group'
-        assert {el.get('stroke') for el in group if el.get('stroke')} == {word}, f'{name}: wordmark colour'
-        assert attr_of(group, 'circle', fill=i_dot) is not None, f'{name}: the i-dot colour'
-    for name in LOGOS:
-        assert 'SPDX-License-Identifier: AGPL-3.0-only' in read(f'{BRAND}/{name}'), f'{name}: no SPDX comment'
+def tracking_em(root, set_name):
+    """The tracking (em) between the first two glyphs of a line, from their ink and glyphs.json's metrics."""
+    g = glyph_set()
+    els = paths(root, **{'data-set': set_name})
+    a, b = els[0], els[1]
+    ga, gb = (g['sets'][set_name]['glyphs'][el.get('data-glyph')] for el in (a, b))
+    ba, bb = box([a]), box([b])
+    s = (ba[2] - ba[0]) / (ga['box'][2] - ga['box'][0])
+    gap = bb[0] - ba[2]
+    natural = (ga['advance'] - ga['box'][2] + gb['box'][0]) * s
+    return (gap - natural) / (g['unitsPerEm'] * s)
+
+
+def test_square_mark_favicon_and_avatar():
+    """The owner's square pick: the M alone inside the double rule, on the 64-unit grid; at 16 px each rule is
+    one pixel and each stem two; the avatar keeps every drawn part inside the inscribed circle (J-01)."""
+    assert read(f'{BRAND}/mia-favicon.svg') == read(f'{BRAND}/mia-mark.svg'), 'the favicon is the mark drawing'
+    for name in SQUARES:
+        root = svg_root(name)
+        assert root.get('viewBox') == '0 0 64 64', f'{name}: the 64-unit grid'
+        glyphs = [el.get('data-glyph') for el in paths(root) if el.get('data-glyph')]
+        assert glyphs == ['M'], f'{name}: exactly one M and no stop ({glyphs})'
+        assert sorted(el.get('data-rule') for el in paths(root) if el.get('data-rule')) == ['inner', 'outer']
+    for name in ('mia-mark.svg', 'mia-favicon.svg'):
+        root = svg_root(name)
+        for el in paths(root):
+            for x, y in points(el.get('d')):
+                assert x == int(x) and y == int(y), f'{name}: ({x}, {y}) is not on the 64-unit grid'
+        outer = points(paths(root, **{'data-rule': 'outer'})[0].get('d'))
+        inner = points(paths(root, **{'data-rule': 'inner'})[0].get('d'))
+        assert outer[0] == (0, 0) and outer[4] == (4, 4) and inner[0] == (8, 8) and inner[4] == (12, 12), \
+            f'{name}: rules of 4 units, 4 apart (1 px each at 16 px)'
+        xs = sorted({x for x, _ in points(paths(root, **{'data-glyph': 'M'})[0].get('d'))})
+        assert xs[0] == 16 and xs[-1] == 48 and 24 in xs and 40 in xs, f'{name}: M stems are 8 units (2 px)'
+    root = svg_root('mia-avatar.svg')
+    limit = 32 - 0.04 * 64
+    for el in paths(root):
+        if el.get('data-part') == 'ground':
+            continue
+        for x, y in points(el.get('d')):
+            r = ((x - 32) ** 2 + (y - 32) ** 2) ** 0.5
+            assert r <= limit, f'avatar: ({x}, {y}) is {r:.2f} from the centre, beyond {limit:.2f}'
+    m = box(paths(root, **{'data-glyph': 'M'}))
+    assert m[3] - m[1] >= 0.3 * 64, 'the avatar M is >= 30 % of the side (>= 6 px in a 20 px circle)'
+
+
+def test_plate_edge_holds_on_white():
+    """J-02 re-read: on white the plate's outermost drawn part reaches >= 3:1 (an ink plate or ink rules)."""
+    for name, part in (('mia-logo-dark.svg', {'data-part': 'plate'}), ('mia-logo.svg', {'data-rule': 'outer'}),
+                       ('mia-logo-ink.svg', {'data-rule': 'outer'})):
+        fill = paths(svg_root(name), **part)[0].get('fill')
+        assert contrast(fill, '#ffffff') >= 3, f'{name}: edge {fill} on white below 3:1'
+    dark = svg_root('mia-logo-dark.svg')
+    vb = [float(v) for v in dark.get('viewBox').split()]
+    plate_box = box(paths(dark, **{'data-part': 'plate'}))
+    rule_box = box(paths(dark, **{'data-rule': 'outer'}))
+    assert plate_box == (0, 0, vb[2], vb[3]) and rule_box[0] > 0 and rule_box[2] < vb[2], \
+        'the ink plate reaches past the outer rule, so its outermost pixels are ink, not the paper rule'
+    dark = svg_root('mia-logo-dark.svg')
+    assert contrast(paths(dark, **{'data-glyph': 'M'})[0].get('fill'), paths(dark, **{'data-part': 'plate'})[0]
+                    .get('fill')) >= 4.5, 'paper letters stand out on the ink plate'
+
+
+def test_social_card_one_family_and_legible_caption():
+    """J-03 and J-38: 1280x640, the plate and one line, one type family, caption cap >= 22.4 px (7 px at a
+    400 px card), tagline tracking no tighter than the caption's, no trailing stop; PNG <= 1 MB."""
+    g = glyph_set()
+    assert g['family'] == 'Archivo' and set(g['sets']) == {'wordmark', 'caption', 'tagline'}, 'one family'
+    root = svg_root('mia-social.svg')
+    assert root.get('viewBox') == '0 0 1280 640'
+    sets = {el.get('data-set') for el in paths(root) if el.get('data-glyph')}
+    assert sets == {'wordmark', 'caption', 'tagline'}, sets
+    cap_i = box(paths(root, **{'data-set': 'caption', 'data-glyph': 'I'}))
+    assert cap_i[3] - cap_i[1] >= 22.4, f'caption cap height {cap_i[3] - cap_i[1]:.2f} px'
+    tagline = [el.get('data-glyph') for el in paths(root, **{'data-set': 'tagline'})]
+    assert ''.join(tagline) == 'Talktoyourappdata' and tagline[-1] != '.', f'tagline {tagline}'
+    assert tracking_em(root, 'tagline') >= tracking_em(root, 'caption') - 0.001, 'tagline tracks tighter'
+    size = os.path.getsize(os.path.join(REPO, BRAND, 'mia-social.png'))
+    assert size <= 1_000_000, f'mia-social.png is {size} bytes'
+
+
+def test_brand_names_hold_no_forbidden_word():
+    """ADR-0057: titles, descriptions, IDs and file names of the brand files hold no forbidden word."""
+    names = os.listdir(os.path.join(REPO, BRAND)) + os.listdir(os.path.join(REPO, BRAND, 'src'))
+    texts = list(names)
+    for name in names:
+        if name.endswith('.svg'):
+            root = svg_root(name)
+            texts += [el.text or '' for el in root.iter() if el.tag in (f'{SVG_NS}title', f'{SVG_NS}desc')]
+            texts += [el.get('id') or '' for el in root.iter()]
+    for text in texts:
+        for word in FORBIDDEN_WORDS:
+            assert not re.search(rf'\b{word}s?\b', text, re.I), f'{text!r} holds the forbidden word {word}'
+
+
+def test_brand_build_check_passes():
+    import brand_build
+    assert brand_build.problems() == [], brand_build.problems()
+
+
+def test_brand_build_refuses_malformed_input():
+    import copy
+
+    import brand_build
+    glyphs, tokens_json = brand_build.load()
+
+    def refused(fn, *args, **kw):
+        try:
+            fn(*args, **kw)
+        except brand_build.BuildError as e:
+            return str(e)
+        raise AssertionError(f'{fn.__name__} accepted malformed input')
+    no_g = copy.deepcopy(glyphs)
+    del no_g['sets']['caption']['glyphs']['G']
+    assert "'G' (U+0047)" in refused(brand_build.build, no_g, tokens_json)
+    assert '#123456' in refused(brand_build.colour, tokens_json, '#123456')
+    assert 'U+00C9' in refused(brand_build.build, glyphs, tokens_json, caption='MOBILE INTELLIGENCE AGENT \u00c9')
+    assert 'U+30EC' in refused(brand_build.build, glyphs, tokens_json, caption='MIA \u30ec\u30b7\u30d4')
+    assert brand_build.colour(tokens_json, 'ink') == '#0b1220'
 
 
 def test_panel_uses_the_shared_assets():
-    for copy in ('panel/public/favicon.svg', 'panel/public/brand/mia-logo.svg',
+    for copy in ('panel/public/favicon.svg', 'panel/public/brand/mia-mark.svg', 'panel/public/brand/mia-logo.svg',
                  'panel/public/brand/mia-logo-dark.svg'):
         assert copy in site_check.BRAND_COPIES, f'{copy} is not a checked brand copy'
-    assert site_check.BRAND_COPIES['panel/public/favicon.svg'] == f'{BRAND}/mia-mark.svg'
+    assert site_check.BRAND_COPIES['panel/public/favicon.svg'] == f'{BRAND}/mia-favicon.svg'
+    assert site_check.BRAND_COPIES['site/public/favicon.svg'] == f'{BRAND}/mia-favicon.svg'
+    assert site_check.BRAND_COPIES['panel/public/brand/mia-mark.svg'] == f'{BRAND}/mia-mark.svg'
     index = read('panel/index.html')
     assert '<link rel="icon" type="image/svg+xml" href="/favicon.svg" />' in index, 'panel favicon not linked'
 
@@ -394,6 +584,10 @@ def test_readme_shows_the_logo_and_uses_the_palette():
     assert '<picture>' in head, 'README starts with the logo'
     assert f'media="(prefers-color-scheme: dark)" srcset="{BRAND}/mia-logo-dark.svg"' in head
     assert f'src="{BRAND}/mia-logo.svg"' in head and 'alt="MIA"' in head
+    size = re.search(r'<img src="[^"]+" alt="MIA" width="(\d+)" height="(\d+)">', head)
+    vb = [float(v) for v in svg_root('mia-logo.svg').get('viewBox').split()]
+    assert size and abs(int(size.group(1)) / int(size.group(2)) - vb[2] / vb[3]) < 0.01, \
+        'the README logo gets the plate\'s width and height'
     anim = read('docs/assets/readme-install.svg')
     colors = palette()
     for c in HEX.findall(anim):
