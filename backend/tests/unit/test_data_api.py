@@ -130,8 +130,8 @@ def test_preview_is_project_scoped(demo: TestClient) -> None:
 def test_preview_runs_the_statement_the_panel_shows(demo: TestClient) -> None:
     """J-19 (a), P20.08: the preview is ``SELECT * FROM <table> LIMIT <limit>``, nothing else.
 
-    "Open in SQL" opens that statement on the console; both give the same rows and the same truncation flag,
-    so the preview never runs a hidden ``LIMIT limit + 1``.
+    "Open in SQL" opens that statement on the console; both give the same rows, so the preview never runs a
+    hidden ``LIMIT limit + 1``. Its ``truncated`` flag is the table's own (P20.12, below).
     """
     for project, limit in ((PUZZLE, 2), ("portfolio", 3), (PUZZLE, 1000)):
         preview = demo.get(
@@ -139,9 +139,26 @@ def test_preview_runs_the_statement_the_panel_shows(demo: TestClient) -> None:
         ).json()
         statement = f"SELECT * FROM core.ad_campaigns LIMIT {limit}"  # noqa: S608 - a fixed table, an int
         console = _sql(demo, project, statement, max_rows=1000).json()
-        for key in ("columns", "rows", "row_count", "truncated", "scope"):
+        for key in ("columns", "rows", "row_count", "scope"):
             assert preview[key] == console[key], (project, limit, key)
         assert preview["row_count"] <= limit
+
+
+def test_preview_says_when_its_row_limit_hides_rows(demo: TestClient) -> None:
+    """P20.12: the statement's own ``LIMIT`` hides row ``limit + 1``, yet the preview still says "more rows".
+
+    ``truncated`` is true exactly when the table holds more rows in the scope than the preview shows: at the
+    limit, one below, one above, and well above it, per scope (U-09).
+    """
+    for project in (PUZZLE, "portfolio"):
+        total = _sql(demo, project, "SELECT count(*) FROM core.ad_campaigns").json()["rows"][0][0]
+        assert total >= 3, project
+        for limit in (1, total - 1, total, total + 1, 1000):
+            preview = demo.get(
+                "/api/data/tables/core.ad_campaigns/preview", params={"project": project, "limit": limit}
+            ).json()
+            assert preview["row_count"] == min(limit, total), (project, limit)
+            assert preview["truncated"] is (total > limit), (project, limit, total)
 
 
 def test_sql_console_runs_through_the_mcp_sandbox(demo: TestClient) -> None:

@@ -298,7 +298,8 @@ def table_preview(
 ) -> QueryRows:
     """The first rows of a table in a project (or the portfolio), through the sandbox."""
     # Exactly the statement the panel shows and "Open in SQL" opens (J-19 a, P20.08), run the way the
-    # console runs it: the same rows and the same ``truncated`` flag, never a hidden ``LIMIT limit + 1``.
+    # console runs it: the same rows, never a hidden ``LIMIT limit + 1``. Its ``LIMIT`` hides row
+    # ``limit + 1``, so a full page asks the sandbox, in the same scope, whether that row exists (P20.12).
     name = _check_table(table)
     reader = _reader(request)
     meta = reader.generation_meta()
@@ -307,9 +308,13 @@ def table_preview(
     try:
         sql = f"SELECT * FROM {name} LIMIT {limit}"  # noqa: S608 - a checked catalog name
         result = reader.query(PANEL_CALLER, project, sql, max_rows=limit + 1)
+        rows = _rows(project, result, limit)
+        if not rows.truncated and rows.row_count == limit:
+            probe = f"SELECT 1 FROM {name} LIMIT 1 OFFSET {limit}"  # noqa: S608 - a checked catalog name
+            rows.truncated = bool(reader.query(PANEL_CALLER, project, probe, max_rows=1).rows)
     except ReadError as exc:
         raise _refused(exc) from None
-    return _rows(project, result, limit)
+    return rows
 
 
 @router.get("/freshness", operation_id="getDataFreshness")
