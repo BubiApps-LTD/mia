@@ -260,6 +260,16 @@ def _us_android_as_ios(v: dict[Any, Any]) -> dict[Any, Any]:
     return {**v, ("android", "US"): android}
 
 
+def _flat_installs(v: dict[str, Any]) -> dict[str, Any]:
+    """S6: the stepped campaign's installs stay flat while its spend doubles."""
+    return dict(v, step=[dict(r, claims=v["step"][0].get("claims", 0)) for r in v["step"]])
+
+
+def _low_refunds(v: dict[str, Any]) -> dict[str, Any]:
+    """S6: no annual purchase of the last week is refunded quickly."""
+    return dict(v, last_week=[dict(r, quick_refunds=0) for r in v.get("last_week", [{}])])
+
+
 @pytest.mark.parametrize(
     ("claim_id", "tamper"),
     [
@@ -268,6 +278,8 @@ def _us_android_as_ios(v: dict[Any, Any]) -> dict[Any, Any]:
         ("S4", lambda v: dict(v, current=list(reversed(v["current"])))),
         ("S2a", _play_doubled),
         ("S3", _us_android_as_ios),
+        ("S6", _flat_installs),
+        ("S6", _low_refunds),
         (
             "M1",
             lambda v: dict(v, brief=dict(v["brief"], brief=v["brief"]["brief"].replace("unconfirmed", ""))),

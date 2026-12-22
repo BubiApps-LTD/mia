@@ -132,8 +132,9 @@ CLAIMS: Final[tuple[Claim, ...]] = (
     Claim(
         "S6",
         "S6",
-        "Last week: a restatement, a release and a spend step",
-        "sql_query with and without as_of; hist.app_builds -> ads.restatement, ads.spend_step, releases",
+        "Last week: a restatement, a release, a spend step with a 10 % install rise, refunds still high",
+        "sql_query with and without as_of; hist.app_builds; refunds by purchase week -> ads.restatement,"
+        " ads.spend_step, releases, refunds.daily",
     ),
     Claim(
         "M1",
@@ -338,6 +339,29 @@ def _dec(value: object) -> Decimal:
 def _ratio(a: object, b: object) -> Decimal:
     den = _dec(b)
     return _dec(a) / den if den else Decimal(0)
+
+
+def _refund_sql(annual: str, refund_days: int, first: date, last: date) -> str:
+    """App Store purchases bought ``first``..``last``: all, the annual plan's, those with a user, and the
+    annual ones refunded within ``refund_days`` (S4, S6)."""
+    return (
+        "WITH p AS (SELECT user_key, product_id, occurred_at FROM core.revenue_events"
+        " WHERE store = 'app_store' AND event_type = 'initial_purchase'"
+        " AND " + _DAY.format(col="occurred_at") + f" BETWEEN DATE '{first}' AND DATE '{last}'),"
+        " r AS (SELECT user_key, product_id, occurred_at FROM core.revenue_events"
+        " WHERE event_type = 'refund')"
+        f" SELECT count(*) AS purchases, count(*) FILTER (WHERE p.product_id = '{annual}') AS annual,"
+        f" count(*) FILTER (WHERE p.product_id = '{annual}' AND p.user_key IS NOT NULL) AS annual_known,"
+        f" count(*) FILTER (WHERE p.product_id = '{annual}' AND EXISTS (SELECT 1 FROM r"
+        " WHERE r.user_key = p.user_key AND r.product_id = p.product_id AND r.occurred_at > p.occurred_at"
+        f" AND r.occurred_at <= p.occurred_at + INTERVAL {refund_days} DAY)) AS quick_refunds FROM p"
+    )
+
+
+def last_week(end: date) -> tuple[date, date]:
+    """The window's last full Monday-to-Sunday week (S6: 2026-09-21…27 for an end of 2026-09-30)."""
+    sunday = end - timedelta(days=(end.weekday() + 1) % 7)
+    return sunday - timedelta(days=6), sunday
 
 
 # SQL fragments: the ECB rates (EUR based) convert any currency to USD on the day (the client's conversion).
@@ -581,19 +605,7 @@ async def run_stories(
     windows = refund_windows(refunds)
     s4: dict[str, Seen[Any]] = {}
     for name, (first, last) in windows.items():
-        s4[name] = await c.rows(
-            p.habit,
-            "WITH p AS (SELECT user_key, product_id, occurred_at FROM core.revenue_events"
-            " WHERE store = 'app_store' AND event_type = 'initial_purchase'"
-            " AND " + _DAY.format(col="occurred_at") + f" BETWEEN DATE '{first}' AND DATE '{last}'),"
-            " r AS (SELECT user_key, product_id, occurred_at FROM core.revenue_events"
-            " WHERE event_type = 'refund')"
-            f" SELECT count(*) AS purchases, count(*) FILTER (WHERE p.product_id = '{annual}') AS annual,"
-            f" count(*) FILTER (WHERE p.product_id = '{annual}' AND p.user_key IS NOT NULL) AS annual_known,"
-            f" count(*) FILTER (WHERE p.product_id = '{annual}' AND EXISTS (SELECT 1 FROM r"
-            " WHERE r.user_key = p.user_key AND r.product_id = p.product_id AND r.occurred_at > p.occurred_at"
-            f" AND r.occurred_at <= p.occurred_at + INTERVAL {refund_days} DAY)) AS quick_refunds FROM p",
-        )
+        s4[name] = await c.rows(p.habit, _refund_sql(annual, refund_days, first, last))
     current = await c.rows(
         p.habit,
         "SELECT offering_lookup_key, CAST(" + _DAY.format(col="valid_from") + " AS VARCHAR) AS since,"
@@ -659,6 +671,7 @@ async def run_stories(
     step_rows = await c.rows(
         p.habit,
         f"SELECT source_date >= DATE '{step_from}' AS stepped, sum(spend) AS spend,"
+        " sum(installs_reported) AS claims,"
         " count(DISTINCT source_date) AS n_days FROM core.ad_perf_campaign_country_daily"
         f" WHERE campaign_id = '{step['campaign_id']}'"
         f" AND source_date BETWEEN DATE '{step_from - timedelta(days=7)}'"
@@ -670,6 +683,8 @@ async def run_stories(
         "SELECT platform, version, CAST(min(" + _DAY.format(col="valid_from") + ") AS VARCHAR) AS first_seen"
         " FROM hist.app_builds WHERE release_state = 'READY_FOR_SALE' GROUP BY ALL ORDER BY ALL",
     )
+    week_first, week_last = last_week(_d(ads["periods"]["s2"]["to_date"]))
+    week_refunds = await c.rows(p.habit, _refund_sql(annual, refund_days, week_first, week_last))
     obs["S6"] = joined(
         {
             "now": now,
@@ -678,6 +693,8 @@ async def run_stories(
             "early_then": early_then,
             "step": step_rows,
             "builds": habit_builds,
+            "last_week": week_refunds,
+            "refunds_before": s4["before"],
         }
     )
 
@@ -1299,6 +1316,39 @@ def _s6(seen: Seen[Any], s: Mapping[str, Any]) -> None:
         expected,
         Decimal("0.15"),
         "TikTok Android daily spend after / before the step",
+    )
+    # its installs (its own claims, which around the step are the installs it bought) rise about 10 %; 21
+    # draws a side leave the realised rise within about 8 points of the seeded one
+    within(
+        seen.map(
+            lambda v: (
+                (_dec(v["step"][1]["claims"]) / _dec(v["step"][1]["n_days"]))
+                / (_dec(v["step"][0]["claims"]) / _dec(v["step"][0]["n_days"]))
+            )
+        ),
+        Decimal(hi[0] + hi[1]) / Decimal(lo[0] + lo[1]),
+        Decimal("0.08"),
+        "TikTok Android daily installs after / before the step",
+    )
+    # refunds stayed high in the last full week: its annual purchases are refunded quickly as the truths say,
+    # at least 3 x the rate before the offering change
+    first, last = last_week(_d(s["ads"]["periods"]["s2"]["to_date"]))
+    days = [d for d in s["refunds"]["daily"] if str(first) <= d["purchase_date"] <= str(last)]
+    annual = sum(d["annual_purchases"] for d in days)
+    refunds = sum(d["annual_refunds"] for d in days)
+    week = seen.map(lambda v: v["last_week"][0])
+    equal(week.map(lambda x: int(x["annual"])), annual, f"annual purchases {first}…{last}")
+    rate = week.map(lambda x: _ratio(x["quick_refunds"], x["annual_known"]))
+    within(rate, Decimal(refunds) / annual, Decimal("0.05"), f"annual refunds within 10 days, {first}…{last}")
+    equal(
+        seen.map(
+            lambda v: (
+                _ratio(v["last_week"][0]["quick_refunds"], v["last_week"][0]["annual_known"])
+                >= 3 * _ratio(v["refunds_before"][0]["quick_refunds"], v["refunds_before"][0]["annual_known"])
+            )
+        ),
+        True,
+        "last week's quick refunds at least 3 x the rate before the offering change",
     )
     project = s["refunds"]["project_id"]
     [ios] = [

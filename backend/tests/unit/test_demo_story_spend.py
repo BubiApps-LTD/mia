@@ -424,6 +424,25 @@ def test_g07_habit_tiktok_android_spend_doubles(truths: KnownTruths, ads: dict[s
     assert abs(ratio - 2) <= Decimal("0.2"), ratio
 
 
+def test_g07_habit_tiktok_android_installs_rise_about_10_percent(
+    truths: KnownTruths, ads: dict[str, Any]
+) -> None:
+    # demo-story §2 S6: "spend doubled from Sep 22 while installs rose about 10 %"; the campaign's own install
+    # claims are what an agent reads, so in the week before the step and from it they are its bought installs
+    step = ads["spend_step"]
+    since = _d(step["from_date"])
+    daily: dict[date, int] = defaultdict(int)
+    for s in truths.spend:
+        if (s.source, s.campaign_id) == (step["source"], step["campaign_id"]):
+            daily[s.source_date] += s.installs_claimed or 0
+    after = [daily[d] for d in daily if since <= d <= since + timedelta(days=6)]
+    week = [daily[d] for d in daily if since - timedelta(days=7) <= d < since]
+    ratio = Decimal(sum(after) * len(week)) / (sum(week) * len(after))
+    # 21 draws a side (3 countries x 7 days) of 4…6 and 5…6 installs: the realised rise is 10 % ± about 4.5
+    # points (one standard deviation); the band keeps flat installs (1.0) and a doubling out
+    assert abs(ratio - Decimal("1.1")) <= Decimal("0.08"), ratio
+
+
 # --- J-37 and the malformed / boundary cases ----------------------------------------------------------------
 
 

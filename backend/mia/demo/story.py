@@ -382,6 +382,9 @@ SPEND_STEP_PAID: Final = (5, 6)
 """From ``SPEND_STEP_FROM`` the stepped campaign buys 5…6 installs a day per country (mean 5.5, +10 %) ..."""
 SPEND_STEP_COST_FACTOR: Final = Decimal("1.82")
 """... at 1.82 x its cost per install, so its daily spend doubles (1.1 x 1.82 = 2.0)."""
+SPEND_STEP_OWN_DAYS: Final = 7
+"""From this many days before ``SPEND_STEP_FROM`` the stepped campaign claims exactly its bought installs (no
+organic overlap), so its claims rise about 10 % at the step while its spend doubles (S6)."""
 SPEND_NOISE: Final = (Decimal("0.85"), Decimal("1.15"))
 WEBSITE_DAILY_USD: Final = Decimal(40)
 """A website-traffic campaign (no app, no installs) spends a seeded daily budget x the noise factor."""

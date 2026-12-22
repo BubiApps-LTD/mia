@@ -618,6 +618,7 @@ class _World:
         promoting = {a.app_id: self._promoting(a) for a in self.identity.apps}
         websites = [c for c in self.identity.campaigns if c.promoted_key is None]
         step_from = None if cal is None else cal.at(story.SPEND_STEP_FROM)
+        own_from = None if step_from is None else step_from - timedelta(days=story.SPEND_STEP_OWN_DAYS)
         s2_from = None if cal is None else cal.at(story.S2_FROM)
         s5 = None if cal is None else (cal.at(story.S5_MONTH[0]), cal.at(story.S5_MONTH[1]))
         for day in _days(self.start, self.end):
@@ -646,6 +647,10 @@ class _World:
                         else:
                             # a network claims its own installs plus some organic ones: claims overlap
                             claim = paid + rng.randint(0, organic)
+                            if own_from is not None and key == story.SPEND_STEP and day >= own_from:
+                                # S6: around the step the campaign claims only the installs it bought, so its
+                                # claims show the installs' rise (the draw above keeps the random stream)
+                                claim = paid
                         self.paid[(campaign.source, campaign.campaign_id, day, country)] = paid
                         self.perf[(campaign.source, campaign.campaign_id, day)].append(
                             self._perf_row(campaign, day, country, claim, paid)
