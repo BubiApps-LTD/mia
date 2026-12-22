@@ -1,6 +1,6 @@
 # Documentation map
 
-> Last updated: 2026-12-22 — P21 root cause (ADR-0062); 2026-12-21 — public-readiness plan (ADR range 0001–0061; P20–P25 specs, research pack, TODO status notes); 2026-12-12 — P18.04 (project memory doc); 2026-12-09 — P16 plan (ADR range 0001–0047); 2026-12-09 — P18 plan (project memory); 2026-11-05 — P13 registration
+> Last updated: 2026-12-22 — P21.09 (ADR-0062 rewritten); 2026-12-22 — P21 root cause (ADR-0062); 2026-12-21 — public-readiness plan (ADR range 0001–0061; P20–P25 specs, research pack, TODO status notes); 2026-12-12 — P18.04 (project memory doc); 2026-12-09 — P16 plan (ADR range 0001–0047); 2026-12-09 — P18 plan (project memory); 2026-11-05 — P13 registration
 
 If you are asking …, read … . Every file traces back to a section of the frozen blueprint ([blueprint map](reference/blueprint-map.md)).
 

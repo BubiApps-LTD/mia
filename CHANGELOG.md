@@ -19,7 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
-- The master key of a new install lives in the key volume `mia-keys` (`-v mia-keys:/keys`, or `deploy/compose.yaml`). An install whose key is the host file `mia_master_key` beside `deploy/compose.yaml` keeps it after `git pull` and the same `docker compose up`: the compose file mounts its folder read-only and MIA reads the key there ([ADR-0062](docs/architecture/adr/0062-compose-folder-secret-keeps-the-host-master-key.md)). MIA never generates a new key over saved credentials.
+- The one-line `docker run` keeps the master key in the key volume `mia-keys` (`-v mia-keys:/keys`); MIA creates it on the first start. A compose install keeps the file secret `mia_master_key` beside `deploy/compose.yaml` as before, so it upgrades with the same command and the same key: `deploy/install.sh` creates that file, a source checkout creates it by hand ([ADR-0062](docs/architecture/adr/0062-compose-keeps-the-file-secret-key-volume-is-the-docker-run-path.md)). MIA never generates a new key over saved credentials.
 
 ### Security
 

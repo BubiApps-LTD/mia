@@ -379,7 +379,12 @@ case " $* " in
       *"MIA_SMOKE_TOKEN"*) [ "$FAKE_FAIL" = mcp ] && { echo "read tools FAIL: sql_query"; exit 1; }
                            echo "read tools ok: 10 tools"; exit 0 ;;
       *" mia doctor "*) [ "$FAKE_FAIL" = disk ] && { echo "[warn] disk: 9 GiB free; missing folders: repos"; exit 0; }
-                        echo "[  ok] disk: 9 GiB free"; exit 0 ;;
+                        echo "[  ok] disk: 9 GiB free"
+                        # P21.09: the compose stack's key comes from the file secret; keysrc names the key volume.
+                        src="secret file /run/secrets/mia_master_key"
+                        [ "$FAKE_FAIL" = keysrc ] && src="key volume /keys/mia_master_key"
+                        echo "[warn] master key: key mk_00112233445566aa from the $src; stored credentials not checked"
+                        exit 0 ;;
     esac
     echo "runtime ok"; exit 0 ;;
 esac
@@ -483,7 +488,9 @@ def test_smoke(root):
         assert calls.index(tries[0]) < header < stop, calls
         assert all(calls.index(f'volume inspect {v}') > stop for v in ('anonvol1', 'anonvol2')), calls
         assert 'throwaway demo' in out, out
-        for fail in ('up', 'exec', 'e2e', 'setup', 'token', 'mcp', 'disk', 'run', 'oneline', 'keyid',
+        # P21.09: the compose stack takes its key from the file secret.
+        assert 'compose master key from the file secret' in out, out
+        for fail in ('up', 'exec', 'e2e', 'setup', 'token', 'mcp', 'disk', 'keysrc', 'run', 'oneline', 'keyid',
                      'tryrun', 'header', 'trybanner', 'tryvol'):
             code, out, calls = _smoke(root, fail, port)
             assert code == 1 and 'verify:smoke FAIL' in out, (fail, code, out)

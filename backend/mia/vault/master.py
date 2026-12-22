@@ -4,13 +4,13 @@
 
 - The key is 32 random bytes in a file separate from the data folder. Its path (P21.01):
   ``MIA_MASTER_KEY_PATH`` when set; else the Docker secret ``/run/secrets/mia_master_key`` when it exists;
-  else ``/keys/mia_master_key`` on the key volume. ``deploy/compose.yaml`` mounts its own folder as that
-  secret (ADR-0062), so the secret may be a directory: then its ``mia_master_key`` file (the host key of an
-  install made before P21.01) is the key, and without that file, or when uid 10001 cannot enter the
-  folder, the key volume is. A missing file is created with mode ``0400`` (exclusive
-  create, no symlink follow); the result says so, so the panel can show the one-time backup warning. On the
-  key volume a key is generated only when ``/keys`` is a mount point, so a key never lands silently in the
-  container's own layer (lost with ``docker rm``); a key file there that is a symbolic link is refused.
+  else ``/keys/mia_master_key`` on the key volume. ``deploy/compose.yaml`` and ``install.sh`` keep the file
+  secret; the key volume is the one-line ``docker run`` path (P21.09, ADR-0062). A secret path that is a
+  directory stops the start ("not a regular file"); MIA never falls through to the key volume then. A
+  missing file is created with mode ``0400`` (exclusive create, no symlink follow); the result says so, so
+  the panel can show the one-time backup warning. On the key volume a key is generated only when
+  ``/keys`` is a mount point, so a key never lands silently in the container's own layer (lost with
+  ``docker rm``); a key file there that is a symbolic link is refused.
 - ``MIA_MASTER_KEY`` (base64 of the 32 bytes) is accepted only when no key file exists, and always
   with a warning. The key file wins when both are present.
 - ``key_id`` is derived from the key, so a wrapped data key names the master key that opened it
@@ -83,13 +83,8 @@ class KeyLocations:
     def volume_path(self) -> Path:
         return self.keys_dir / KEY_FILE_NAME
 
-    @property
-    def folder_key_path(self) -> Path:
-        """The host key inside the secret when the secret is the mounted compose folder (ADR-0062)."""
-        return self.secret_path / KEY_FILE_NAME
-
     def location_of(self, path: Path) -> KeyLocation:
-        if path in (self.secret_path, self.folder_key_path):
+        if path == self.secret_path:
             return KeyLocation.SECRET_FILE
         if path == self.volume_path:
             return KeyLocation.VOLUME
@@ -158,12 +153,8 @@ def master_key_path(
     if explicit:
         return Path(explicit)
     secret = locations.secret_path
-    if secret.is_dir() and not secret.is_symlink():
-        # The compose folder (ADR-0062): its host key file when there is one and uid 10001 may look inside.
-        inner = locations.folder_key_path
-        if os.access(secret, os.X_OK) and (inner.exists() or inner.is_symlink()):
-            return inner
-        return locations.volume_path
+    # Any secret that exists is the key, a directory too: reading it then stops the start (not a regular
+    # file), so a wrong mount never falls through to the key volume (P21.09).
     if secret.exists() or secret.is_symlink():
         return secret
     return locations.volume_path
@@ -172,11 +163,14 @@ def master_key_path(
 def read_key_file(path: Path) -> MasterKey:
     try:
         mode = path.stat().st_mode
-        data = path.read_bytes()
     except OSError as exc:
         raise MasterKeyError(f"cannot read the master key file {path}: {exc.strerror}") from None
     if not stat.S_ISREG(mode):
         raise MasterKeyError(f"the master key path {path} is not a regular file")
+    try:
+        data = path.read_bytes()
+    except OSError as exc:
+        raise MasterKeyError(f"cannot read the master key file {path}: {exc.strerror}") from None
     if stat.S_IMODE(mode) & 0o077:
         log.warning("master key file %s is accessible to group or others; use mode 0400", path)
     if len(data) != KEY_BYTES:
@@ -245,10 +239,9 @@ def _no_volume(keys_dir: Path) -> MasterKeyError:
 def _key_needed(path: Path, key_ids: tuple[str, ...]) -> MasterKeyError:
     return MasterKeyError(
         f"no master key at {path}, but the data folder holds credentials sealed with {', '.join(key_ids)}; "
-        "a new key would open none of them, so none is generated. Give MIA the install's key: "
-        "deploy/compose.yaml reads the host file mia_master_key beside it when uid 10001 may enter that "
-        "folder; else set MIA_MASTER_KEY_FILE to the key file, or re-run deploy/install.sh, which writes "
-        "compose.override.yaml next to compose.yaml, the override a plain `docker compose up` loads "
+        "a new key would open none of them, so none is generated. Give MIA the install's key: for "
+        "deploy/compose.yaml the file mia_master_key beside compose.yaml (or the file MIA_MASTER_KEY_FILE "
+        "names); for the one-line install the key volume, -v mia-keys:/keys "
         "(docs/operations/upgrade-diagnostics.md)"
     )
 

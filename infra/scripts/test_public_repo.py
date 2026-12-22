@@ -52,9 +52,12 @@ def test_readme():
     steps = re.findall(r'^### (\d)\. ', install, flags=re.M)
     assert steps == ['1', '2', '3'], f'install must have exactly three numbered steps, got {steps}'
     compose = yaml.safe_load(read('deploy/compose.yaml'))
-    # P21.01: the master key lives in the key volume mia-keys at /keys; the README says how to back it up
-    assert 'mia-keys:/keys' in compose['services']['mia']['volumes'], 'compose lost the key volume'
-    assert 'mia-keys' in compose['volumes'], 'compose does not declare the key volume'
+    # P21.09: compose keeps the file secret (the README makes the key file by hand); the key volume mia-keys
+    # is the one-line `docker run` path, and the README says how to back that key up
+    assert compose['services']['mia'].get('secrets') == ['mia_master_key'], 'compose lost the key secret'
+    assert compose['secrets']['mia_master_key']['file'] == '${MIA_MASTER_KEY_FILE:-./mia_master_key}'
+    assert 'mia-keys:/keys' not in compose['services']['mia']['volumes'], 'compose mounts the key volume'
+    assert 'head -c 32 /dev/urandom > mia_master_key' in install, 'install section does not make the key file'
     assert '/keys/mia_master_key' in install and 'mia-keys' in install, 'install section lacks the key backup line'
     for needle in ('mia_master_key', 'docker compose up', '127.0.0.1:8790', 'claude mcp add --transport http mia'):
         assert needle in install, f'install section lacks {needle!r}'

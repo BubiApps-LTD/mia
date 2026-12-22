@@ -34,7 +34,7 @@ Longer per-phase history: [status notes](docs/todo/status-notes.md).
 | P18 | IN_PROGRESS | Project memory: store, budgets and agent access | P18.23, P18.24, P18.25 (phase review: P18.23 known issue; P18.19–P18.22 done; P18.07 figure check built, ADR-0053) ([notes](docs/todo/status-notes.md#p18)) |
 | P19 | IN_PROGRESS | Project memory: panel, curation and portability | P19.22, P19.23, P19.24 (phase-review leftovers P19.16–P19.21 done) ([notes](docs/todo/status-notes.md#p19)) |
 | P20 | IN_PROGRESS | Public-readiness UX blockers | P20.17 (phase review: escaped backslash before a closing quote; P20.01–P20.16 done) |
-| P21 | IN_PROGRESS | Agent-first setup | P21.09 (root cause of the parked finding P21-R0-1), P21.10, P21.11, then P21.06 (reopened) ([notes](docs/todo/status-notes.md#p21)) |
+| P21 | IN_PROGRESS | Agent-first setup | P21.10, P21.11, then P21.06 (reopened) ([notes](docs/todo/status-notes.md#p21)) |
 | P22 | NOT_STARTED | Demo story | P22.01 (after P21, soft) |
 | P23 | NOT_STARTED | Brand system | P23.02 (after P22, soft) |
 | P24 | NOT_STARTED | Panel console | P24.01 (after P23, soft) |
@@ -361,7 +361,7 @@ cd panel && pnpm capture
 ### Tasks
 - 7 closed tasks (P21.01–P21.05, P21.07, P21.08) moved to [docs/todo/archive.md](docs/todo/archive.md#p21-tasks-closed-before-the-root-cause-task-moved-2026-12-22) for the TODO budget.
 
-- [ ] **P21.09 — Compose keeps the file secret; the key volume is the `docker run` path (P21-R0-1, P21-FIX-1, P21-FIX-3).** Spec: [P21](docs/product/public-readiness-setup-tasks.md#p2109). Kritik yol.
+- [x] **P21.09 — Compose keeps the file secret; the key volume is the `docker run` path (P21-R0-1, P21-FIX-1, P21-FIX-3).** Spec: [P21](docs/product/public-readiness-setup-tasks.md#p2109). Kritik yol.
 - [ ] ⛓P21.09 **P21.10 — The panel's key backup line works for every install path (P21-R0-6).** Spec: [P21](docs/product/public-readiness-setup-tasks.md#p2110). Kaynak: P21 faz review.
 - [ ] **P21.11 — The setup principal reads `portfolio` when every project is a demo project (P21-R1-1).** Spec: [P21](docs/product/public-readiness-setup-tasks.md#p2111). Kaynak: P21 faz review. Kritik yol.
 - [ ] ⛓P21.03,P21.04,P21.05,P21.08,P17.32,P21.09 **P21.06 — Scenario `scn_time_to_first_answer` and the `tools/list` size (J-28).** Spec: [P21](docs/product/public-readiness-setup-tasks.md#p2106). Kritik yol.

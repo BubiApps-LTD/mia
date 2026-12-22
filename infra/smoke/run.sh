@@ -7,7 +7,7 @@
 # end to end in demo mode with Playwright on the host (P2.11) → `mia init` and
 # `mia doctor` through `docker exec` (P1.14) → `mia demo` + `mia rebuild-warehouse` with no waiting model (P1.13)
 # → `mia mcp-token create` and every MCP read tool called on the demo data (infra/smoke/mcp_read_tools.py, P3.14)
-# → the one-line `docker run` with two named volumes: healthy without a hand-made key, and after `docker rm -f`
+# → the compose key from the file secret (P21.09) → the one-line `docker run` with two named volumes: healthy without a hand-made key, and after `docker rm -f`
 # the same line reuses the key (P21.01) → the throwaway demo line (`--rm`, anonymous /data and /keys,
 # MIA_TRY=demo): healthy, the banner suggests the demo sentence, `agent-header` prints one Authorization
 # header, and `docker stop` removes the container and both anonymous volumes (P21.07).
@@ -26,8 +26,13 @@ fi
 # One compose project per worktree, so parallel worktrees never share containers, networks or volumes.
 project="mia-smoke-$(printf '%s' "$root" | sha256sum | cut -c1-12)"
 tmp=$(mktemp -d)
-# P21.01: no hand-made key; the compose stack keeps its key in the mia-keys volume (removed by `down -v`).
-export MIA_IMAGE=${MIA_IMAGE:-mia:dev}
+# P21.09: the compose path keeps the file secret, as an install made by deploy/install.sh does. The app reads
+# the key on startup as uid 10001; a compose file secret keeps the host owner, so this throwaway key is
+# world-readable (the loader warns). A real install chowns a 0400 key to 10001. The one-line `docker run`
+# path below keeps its key in a key volume (P21.01).
+head -c 32 /dev/urandom >"$tmp/mia_master_key"
+chmod 0444 "$tmp/mia_master_key"
+export MIA_IMAGE=${MIA_IMAGE:-mia:dev} MIA_MASTER_KEY_FILE="$tmp/mia_master_key"
 # The one-line path's container and named volumes, per worktree like the compose project.
 oneline="$project-oneline" oneline_data="$project-oneline-data" oneline_keys="$project-oneline-keys"
 demo="$project-try"
@@ -122,6 +127,10 @@ printf '%s\n' "$out" | sed 's/^/    /'
 printf '%s\n' "$out" | grep -Eq '^\[ *ok\] disk:' \
   || fail "mia doctor's disk check is not OK after a compose start alone (layout folders missing?)"
 ok "docker exec mia mia doctor (disk check OK without mia init)"
+# P21.09: the compose stack takes its key from the file secret, never from a key volume.
+printf '%s\n' "$out" | grep -Eq 'master key: key mk_[0-9a-f]{16} from the secret file /run/secrets/mia_master_key' \
+  || fail "mia doctor does not name the compose file secret as the master key source"
+ok "compose master key from the file secret /run/secrets/mia_master_key"
 out=$(dc exec -T mia mia init 2>&1) || fail "docker exec mia mia init: ${out:-failed}"
 ok "docker exec mia mia init"
 out=$(dc exec -T mia mia demo 2>&1) || fail "docker exec mia mia demo: ${out:-failed}"

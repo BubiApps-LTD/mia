@@ -1,8 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-only
 # MIA installer: curl -fsSL https://getmia.download/install.sh | sh  (read it first; it is short on purpose).
-# 1. checks Docker and Compose v2, picks the host port  2. creates ~/mia (or $MIA_DIR)  3. the master key
-# 4. fetches compose.yaml and Caddyfile  5. pulls the pinned image and starts it  6. prints MIA's banner.
+# 1. checks Docker and Compose v2, picks the host port  2. creates ~/mia (or $MIA_DIR)  3. generates the master
+# key once  4. fetches compose.yaml and Caddyfile  5. pulls the pinned image and starts it  6. prints the banner.
 # Nothing is sent anywhere else; MIA has no telemetry. Re-running it updates the compose file and the image
 # and keeps the key, the data and the port. Docs: docs/operations/deployment.md
 set -eu
@@ -70,41 +70,42 @@ URL=http://127.0.0.1:$PORT
 # compose publishes MIA_PORT and derives MIA_LOCAL_URL from it, so links and client lines name this port.
 export MIA_PORT="$PORT" MIA_IMAGE="$IMAGE"
 
-# 2. One folder holds the compose file; the data lives in the Docker volume mia-data.
+# 2. One folder holds the compose file and the key; the data lives in the Docker volume mia-data.
 umask 077
 mkdir -p "$MIA_DIR"
 say "installing into $MIA_DIR"
 [ -z "$PICKED" ] || { printf '\nMIA_PORT=%s\n' "$PORT" >>"$MIA_DIR/.env"; say "port 8790 is taken; using $PORT"; }
 
-# 3. MIA creates its key in the volume mia-keys. A host key (mia_master_key, made by an earlier script in this
-#    0700 folder, which uid 10001 cannot enter) stays the Docker secret through compose.override.yaml, which
-#    a plain `docker compose up` loads too; an operator's own override is kept.
-SECRET=; OVR="$MIA_DIR/compose.override.yaml"
-if [ -e "$MIA_DIR/mia_master_key" ]; then
-  SECRET=1; say "keeping the existing master key $MIA_DIR/mia_master_key"
-  if [ ! -e "$OVR" ]; then printf 'services:\n  mia:\n    secrets:\n      - %s\nsecrets:\n  %s:\n    file: %s\n' \
-    mia_master_key mia_master_key "\${MIA_MASTER_KEY_FILE:-./mia_master_key}" >"$OVR"
-  elif ! grep -q mia_master_key "$OVR"; then die "add the secret mia_master_key to $OVR (docs/operations/upgrade-diagnostics.md)"; fi
+# 3. The master key (the compose file secret, P21.09) encrypts every saved credential; made once, never replaced.
+KEY="$MIA_DIR/mia_master_key"
+if [ -e "$KEY" ]; then
+  say "keeping the existing master key $KEY"
+else
+  head -c 32 /dev/urandom >"$KEY.tmp"
+  [ "$(wc -c <"$KEY.tmp" | tr -d ' ')" = 32 ] || die "could not read 32 random bytes"
+  chmod 0400 "$KEY.tmp"; mv "$KEY.tmp" "$KEY"
+  say "generated a new master key $KEY"
 fi
 
-# 4. The compose file (one service, the data and key volumes) and the Caddyfile of the optional HTTPS profile.
+# 4. The compose file (one service, one volume, one secret) and the Caddyfile of the optional HTTPS profile.
 for f in compose.yaml Caddyfile; do
   curl -fsSL "$MIA_BASE_URL/$f" -o "$MIA_DIR/$f.tmp" || die "could not download $MIA_BASE_URL/$f"
   mv "$MIA_DIR/$f.tmp" "$MIA_DIR/$f"
 done
 
-# Every call names its files: COMPOSE_FILE (environment or .env) never picks another stack (P21 root cause).
-dc() { o="$MIA_DIR/compose.override.yaml"; [ ! -e "$o" ] || set -- -f "$o" "$@"; docker compose --project-directory "$MIA_DIR" -f "$MIA_DIR/compose.yaml" "$@"; }
+# Every call names its one file: COMPOSE_FILE (environment or .env) never picks another stack (P21-R2-1).
+dc() { docker compose --project-directory "$MIA_DIR" -f "$MIA_DIR/compose.yaml" "$@"; }
 
-# 5. Pull the image, then start and wait for the health check.
+# 5. Pull the image, give the key to uid 10001 (a file secret keeps the host owner), start, wait for health.
 say "pulling $IMAGE"
 dc pull mia || { docker image inspect "$IMAGE" >/dev/null 2>&1 \
   && say "warning: pull failed; using the local image $IMAGE"; } || die "could not pull $IMAGE"
+docker run --rm --user 0:0 --network none --entrypoint chown -v "$MIA_DIR:/install" "$IMAGE" 10001:10001 \
+  /install/mia_master_key || say "warning: could not hand the key to uid 10001; run: sudo chown 10001:10001 $KEY"
 START=$(date -u +%Y-%m-%dT%H:%M:%SZ); say "starting MIA"
 dc up -d --no-build --wait || die "MIA did not become healthy; see: docker logs mia"
 
-# 6. MIA's first-start banner (P21.02) of this start from its log: the panel, one line per client, no token.
-#    With setup complete (or an unchanged running container) there is none; then the panel URL and tunnel.
+# 6. This start's banner (P21.02) from MIA's log; none after setup (or unchanged container): the panel URL.
 banner='' i=0
 while [ -z "$banner" ] && [ "$i" -lt 10 ]; do
   banner=$(docker logs --since "$START" mia 2>&1 | awk '/mia\.banner: /{sub(/.*mia\.banner: /, ""); b=""; on=1}
@@ -113,5 +114,6 @@ while [ -z "$banner" ] && [ "$i" -lt 10 ]; do
 done
 if [ -n "$banner" ]; then printf '\n%s\n\n' "$banner"
 else say "MIA is running. Panel: $URL (on a remote server: ssh -L $PORT:127.0.0.1:$PORT <server>)"; fi
-[ -n "$SECRET" ] || say "Back up the key volume mia-keys apart from the data: docs/operations/backup-restore.md"
+say "Back up the master key $KEY somewhere other than this server; without it the saved credentials"
+say "cannot be opened: (umask 077 && sudo cat $KEY > mia_master_key.backup)"
 say "Update later: re-run this script. Stop: docker compose --project-directory $MIA_DIR down"
