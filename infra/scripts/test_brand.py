@@ -713,6 +713,66 @@ def test_source_marks_flag_and_footnote():
     assert not claim_problems('the official docs say that, and much later on, after more words, Google Ads', names)
 
 
+
+SITE_GRID = 'site/src/data/source-grid.json'
+SITE_GRID_COMPONENT = 'site/src/components/SourceGrid.astro'
+
+
+def panel_registry():
+    """{provider id: (kind, file or None)} of the panel's mark registry (provider-marks.ts)."""
+    text = read('panel/src/sources/provider-marks.ts')
+    body = text[text.index('export const PROVIDER_MARKS'):text.index('\n};', text.index('export const PROVIDER_MARKS'))]
+    parts = re.split(r'^  (\w+): \{', body, flags=re.M)
+    out = {}
+    for pid, chunk in zip(parts[1::2], parts[2::2]):
+        kind = re.search(r'kind: "(\w+)"', chunk).group(1)
+        file = re.search(r'file: "([^"]+)"', chunk)
+        out[pid] = (kind, file.group(1) if file else None)
+    return out
+
+
+def test_site_source_grid_follows_the_flag():
+    """P23.03 review r1: the site's Sources section is one tile per source and reads the flag copy, so text
+    mode turns every tile into a text tile and logos mode shows the vendor files; Apple is always text."""
+    import json
+    registry = panel_registry()
+    assert len(registry) == 18 and registry['apple_ads'] == ('text', None), registry
+    index = read('site/src/content/docs/index.mdx')
+    sources = index.split('\n## Sources\n', 1)[1].split('\n## ', 1)[0]
+    assert '<SourceGrid' in sources and '<Card ' not in sources, 'the Sources section is not the per-source grid'
+    assert re.search(r'^import SourceGrid from "\.\./\.\./components/SourceGrid\.astro";$', index, re.M)
+    component = read(SITE_GRID_COMPONENT)
+    assert '../data/source-marks.json' in component and '../data/source-grid.json' in component, \
+        'the site grid does not read the flag copy and its grid file'
+    assert not re.search(r'(?:src|href)=["\'](?:https?:)?//', component), 'the grid loads a third-party asset'
+    grid = json.loads(read(SITE_GRID))
+    entries = [e for c in grid['categories'] for e in c['sources']]
+    ids = [e['id'] for e in entries]
+    assert len(ids) == len(set(ids)) and {'app_store_connect', 'apple_ads'} <= set(ids), ids
+    for e in entries:
+        kind, file = registry[e['id']]
+        assert e.get('file') == file, f'{SITE_GRID}: {e["id"]} file {e.get("file")!r}, the panel registry has {file!r}'
+        if file:
+            assert os.path.isfile(os.path.join(REPO, 'panel/src/sources/marks', file))
+    # the built page check of site:check
+    def page(tiles):
+        return ''.join(f'<li class="mia-source" data-source="{i}" data-tile="{t}"></li>' for i, t in tiles)
+    vendor = [e['id'] for e in entries if e.get('file')]
+    text_ids = [e['id'] for e in entries if not e.get('file')]
+    logos = page([(i, 'logo') for i in vendor] + [(i, 'text') for i in text_ids])
+    text = page([(i, 'text') for i in ids])
+    assert site_check.source_grid_problems(logos, 'logos', grid) == []
+    assert site_check.source_grid_problems(text, 'text', grid) == []
+    assert site_check.source_grid_problems(logos, 'text', grid), 'a logo tile passed in text mode'
+    assert site_check.source_grid_problems(text, 'logos', grid), 'logos mode showed no vendor file'
+    apple = page([(i, 'logo') for i in vendor + ['apple_ads']] + [(i, 'text') for i in text_ids if i != 'apple_ads'])
+    assert site_check.source_grid_problems(apple, 'logos', grid), 'an Apple logo tile passed'
+    assert site_check.source_grid_problems(page([(i, 'text') for i in ids[1:]]), 'text', grid), 'a missing tile passed'
+    assert site_check.source_grid_problems('', 'logos', grid), 'a page without the grid passed'
+    assert 'source_grid_problems(' in read('infra/scripts/site_check.py').split('def main')[1], \
+        'site:check does not check the built grid'
+
+
 if __name__ == '__main__':
     tests = [v for k, v in sorted(globals().items()) if k.startswith('test_') and callable(v)]
     failed = 0

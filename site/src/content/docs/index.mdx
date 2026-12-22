@@ -15,6 +15,7 @@ hero:
 ---
 
 import { Badge, Card, CardGrid, Steps } from "@astrojs/starlight/components";
+import SourceGrid from "../../components/SourceGrid.astro";
 
 <div class="badges">
   <Badge text="self-hosted" variant="success" size="large" />
@@ -63,14 +64,7 @@ The agent does the comparison itself; MIA serves the rows and says where they ca
 
 ## Sources
 
-<CardGrid>
-  <Card title="Ads" icon="rocket">Google Ads, Meta Ads, Apple Ads, TikTok Ads</Card>
-  <Card title="Revenue" icon="star">RevenueCat, Adapty, Superwall</Card>
-  <Card title="Stores" icon="laptop">App Store Connect, Google Play</Card>
-  <Card title="Analytics" icon="information">Firebase / GA4, Firebase / BigQuery export</Card>
-  <Card title="Ad revenue" icon="approve-check">AdMob, AppLovin MAX</Card>
-  <Card title="Attribution (MMPs)" icon="puzzle">AppsFlyer, Adjust, Tenjin</Card>
-</CardGrid>
+<SourceGrid />
 
 Plus ECB exchange rates and your GitHub repositories. Each source has a [credential guide](/sources/).
 

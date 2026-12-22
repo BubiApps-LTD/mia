@@ -1,0 +1,50 @@
+{
+  "categories": [
+    {
+      "title": "Ads",
+      "sources": [
+        { "id": "google_ads", "name": "Google Ads", "file": "google_ads.svg" },
+        { "id": "meta_ads", "name": "Meta Ads", "file": "meta_ads.svg" },
+        { "id": "apple_ads", "name": "Apple Ads" },
+        { "id": "tiktok_ads", "name": "TikTok Ads", "file": "tiktok_ads.png" }
+      ]
+    },
+    {
+      "title": "Revenue",
+      "sources": [
+        { "id": "revenuecat", "name": "RevenueCat", "file": "revenuecat.svg" },
+        { "id": "adapty", "name": "Adapty", "file": "adapty.svg" },
+        { "id": "superwall", "name": "Superwall", "file": "superwall.svg" }
+      ]
+    },
+    {
+      "title": "Stores",
+      "sources": [
+        { "id": "app_store_connect", "name": "App Store Connect" },
+        { "id": "google_play", "name": "Google Play", "file": "google_play.svg" }
+      ]
+    },
+    {
+      "title": "Analytics",
+      "sources": [
+        { "id": "ga4", "name": "Firebase / GA4", "file": "ga4.svg" },
+        { "id": "bigquery_bridge", "name": "Firebase / BigQuery export", "file": "bigquery_bridge.svg" }
+      ]
+    },
+    {
+      "title": "Ad revenue",
+      "sources": [
+        { "id": "admob", "name": "AdMob", "file": "admob.svg" },
+        { "id": "applovin_max", "name": "AppLovin MAX", "file": "applovin_max.svg" }
+      ]
+    },
+    {
+      "title": "Attribution (MMPs)",
+      "sources": [
+        { "id": "appsflyer", "name": "AppsFlyer", "file": "appsflyer.svg" },
+        { "id": "adjust", "name": "Adjust" },
+        { "id": "tenjin", "name": "Tenjin" }
+      ]
+    }
+  ]
+}

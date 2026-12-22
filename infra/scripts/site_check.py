@@ -11,12 +11,14 @@
    docs/assets/brand/.
 4. The session recording (P12.13): the landing's SVG equals a render of its committed transcript, is small and
    self-contained (session_recording.py).
-5. The built site: every required page exists, no script or stylesheet is loaded from another host (no
-   analytics, U-05; the site counter is M-02) and dist/install.sh equals deploy/install.sh.
+5. The built site: every required page exists, the landing's source grid follows the source-marks flag
+   (P23.03), no script or stylesheet is loaded from another host (no analytics, U-05; the site counter is M-02)
+   and dist/install.sh equals deploy/install.sh.
 
 Usage: site_check.py [--no-build]   Exit: 0 clean · 1 problem
 """
 import argparse
+import json
 import os
 import re
 import shutil
@@ -81,6 +83,28 @@ def dist_problems(dist):
     return problems
 
 
+SOURCE_TILE = re.compile(r'<li\b[^>]*\bdata-source="(\w+)"[^>]*\bdata-tile="(logo|text)"')
+
+
+def source_grid_problems(html, mode, grid):
+    """P23.03 (ADR-0057): the landing's source grid follows the source-marks flag. One tile per source of
+    src/data/source-grid.json; in text mode every tile is a text tile; in logos mode a source with a vendor
+    file shows it and a source without one (always App Store Connect and Apple Ads) is a text tile."""
+    files = {e['id']: e.get('file') for c in grid['categories'] for e in c['sources']}
+    tiles = SOURCE_TILE.findall(html)
+    if not tiles:
+        return ['index.html: no source grid tile (site/src/components/SourceGrid.astro)']
+    problems = []
+    seen = [pid for pid, _ in tiles]
+    if sorted(seen) != sorted(files):
+        problems.append(f'index.html: source tiles {sorted(seen)} differ from the grid {sorted(files)}')
+    for pid, tile in tiles:
+        want = 'logo' if mode == 'logos' and files.get(pid) else 'text'
+        if tile != want:
+            problems.append(f'index.html: {pid} is a {tile} tile, the flag ({mode}) asks for a {want} tile')
+    return problems
+
+
 def run(cmd, cwd, env=None):
     r = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True)
     if r.returncode != 0:
@@ -118,6 +142,14 @@ def main():
         print('FAIL site build')
         return 1
     problems = dist_problems(os.path.join(SITE, 'dist'))
+    with open(os.path.join(SITE, 'src/data/source-marks.json'), encoding='utf-8') as f:
+        mode = json.load(f)['mode']
+    with open(os.path.join(SITE, 'src/data/source-grid.json'), encoding='utf-8') as f:
+        grid = json.load(f)
+    index = os.path.join(SITE, 'dist', 'index.html')
+    if os.path.isfile(index):
+        with open(index, encoding='utf-8') as f:
+            problems += source_grid_problems(f.read(), mode, grid)
     for p in problems:
         print(f'FAIL {p}')
     if not problems:
