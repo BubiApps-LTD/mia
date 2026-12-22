@@ -19,6 +19,7 @@ Run: python3 brand_build.py                write the SVG files
      python3 brand_build.py --check        rebuild in memory, fail on any difference (and check the PNG renders)
      python3 brand_build.py marks --check  validate the source-marks flag (P23.03): docs/assets/brand/source-marks.json
                                            is exactly {"mode": "logos"} or {"mode": "text"}; site:check holds its copies
+     python3 brand_build.py tokens-table   print the colour tables of docs/product/brand.md (P23.04) from tokens.json
 The PNG renders (mia-avatar.png, mia-social.png) come from panel/scripts/brand-png.mjs (Chromium)."""
 import json
 import os
@@ -314,7 +315,22 @@ def marks_problems(root=REPO):
         return marks_flag_problems(f.read())
 
 
+def colour_table(tokens):
+    """The colour section of docs/product/brand.md (P23.04), generated from tokens.json."""
+    out = ['| Primitive | Hex |', '|---|---|']
+    out += [f'| `{k}` | `{v}` |' for k, v in tokens['primitive'].items()]
+    out += ['', '| Role | Light | Dark |', '|---|---|---|']
+    roles = list(tokens['light']) + [k for k in tokens['dark'] if k not in tokens['light']]
+    for k in roles:
+        light, dark = tokens['light'].get(k), tokens['dark'].get(k)
+        out.append(f"| `{k}` | {f'`{light}`' if light else '—'} | {f'`{dark}`' if dark else '—'} |")
+    return '\n'.join(out) + '\n'
+
+
 def main(argv):
+    if argv[:1] == ['tokens-table']:
+        print(colour_table(load()[1]), end='')
+        return 0
     if argv[:1] == ['marks']:
         if argv[1:] != ['--check']:
             print('usage: brand_build.py marks --check', file=sys.stderr)

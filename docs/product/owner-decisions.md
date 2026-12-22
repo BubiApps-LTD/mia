@@ -1,6 +1,6 @@
 # Owner decisions and how the blueprint was produced
 
-> Last updated: 2026-12-21 — public-readiness plan (section "2026-12-21 — public-readiness round"); 2026-10-30 — P0.01 · Source: blueprint §0.5 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-12-23 — P23.04 (service initials removed, [ADR-0057](../architecture/adr/0057-brand-system-nameplate-and-source-marks.md)); 2026-12-21 — public-readiness plan (section "2026-12-21 — public-readiness round"); 2026-10-30 — P0.01 · Source: blueprint §0.5 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 The following were done, in order, in the conversation thread:
 
@@ -14,7 +14,7 @@ The product owner's decisions:
 
 | Topic | Decision |
 |---|---|
-| Name | MIA (Mobile Intelligence Agent). the initials of a national intelligence service are not used (US 50 U.S.C. §3513, trademark registration, platform reviews, trust message). |
+| Name | MIA (Mobile Intelligence Agent). The initials of a national intelligence service are not used (US 50 U.S.C. §3513, trademark registration, platform reviews, trust message). |
 | Publishing | Open source, under `BubiApps-LTD`. Private repo first; it becomes public once v1 runs on our own apps. |
 | License | AGPL-3.0 + CLA (the door to a future paid hosted/enterprise edition stays open) |
 | Data location | A local database in the user's own installation. BigQuery is not required; it is only an optional bridge. |

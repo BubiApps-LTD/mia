@@ -12,6 +12,10 @@ PANEL_UI (panel source, e2e specs, the HTML shell) may not contain any accented 
 letter at all (c-cedilla, o/u-umlaut, a-circumflex and the like), since a Turkish UI string can be
 written without the four Turkish-only letters.
 
+The same run applies the hashed forbidden-name scan and the brand vocabulary lint of forbidden_names.py
+(P23.04, ADR-0057) to the same files, with no path exemption for the name scan: K1 passes the changed files,
+K2 (invariants:check) the whole repository.
+
 Usage: lang_check.py [--root .] [paths...]   Exit: 0 clean · 1 violation
 """
 import argparse
@@ -20,6 +24,9 @@ import os
 import re
 import subprocess
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import forbidden_names  # noqa: E402
 
 TURKISH = re.compile('[\u011f\u011e\u0131\u0130\u015f\u015e]')
 ALLOW = 'lang-check: allow'
@@ -80,12 +87,17 @@ def main():
     root = os.path.abspath(a.root)
     files = a.paths or repo_files(root)
     hits = scan(root, files)
+    brand = forbidden_names.check(root, files)
     if hits:
         print(f'lang:check FAIL — {len(hits)} line(s) with Turkish text (U-07):')
         for rel, n, line in hits[:40]:
             print(f'  {rel}:{n}: {line}')
+    if brand:
+        print('lang:check FAIL — ADR-0057 brand checks:')
+        print('\n'.join(brand[:60]))
+    if hits or brand:
         return 1
-    print(f'lang:check PASS ({len(files)} files)')
+    print(f'lang:check PASS ({len(files)} files; Turkish text, forbidden names, brand vocabulary)')
     return 0
 
 

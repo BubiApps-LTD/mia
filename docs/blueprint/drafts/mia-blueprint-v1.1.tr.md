@@ -73,7 +73,7 @@ Konuşma dizisinde sırasıyla şunlar yapıldı:
 
 | Konu | Karar |
 |---|---|
-| Ad | MIA (Mobile Intelligence Agent). ulusal bir istihbarat servisinin baş harfleri kullanılmaz (ABD 50 U.S.C. §3513, marka tescili, platform incelemeleri, güven mesajı). |
+| Ad | MIA (Mobile Intelligence Agent). Bir ulusal istihbarat servisinin baş harfleri kullanılmaz (ABD 50 U.S.C. §3513, marka tescili, platform incelemeleri, güven mesajı). |
 | Yayın | Açık kaynak, `BubiApps-LTD` altında. Önce özel repo; v1 kendi uygulamalarımızda çalışınca herkese açılır. |
 | Lisans | AGPL-3.0 + CLA (ileride ücretli hosted/kurumsal sürüm kapısı açık) |
 | Veri yeri | Kullanıcının kendi kurulumundaki yerel veritabanı. BigQuery zorunlu değil; yalnızca isteğe bağlı bir köprü. |
@@ -1597,7 +1597,7 @@ Her kapı oluşturulduğunda **bir kez** kasıtlı ihlalle kırmızı yandığı
 
 | # | Karar | Gerekçe | Alternatif (reddedildi) |
 |---|---|---|---|
-| D-01 | Ürün adı MIA (Mobile Intelligence Agent); ulusal bir istihbarat servisinin baş harfleri kullanılmaz | 50 U.S.C. §3513, marka tescili, OAuth/App Review taklit riski, "verin sende" güven mesajıyla çelişki, aranabilirlik | an earlier three-letter working name, AppSigint, AppDossier |
+| D-01 | Ürün adı MIA (Mobile Intelligence Agent); bir ulusal istihbarat servisinin baş harfleri kullanılmaz | 50 U.S.C. §3513, marka tescili, OAuth/App Review taklit riski, "verin sende" güven mesajıyla çelişki, aranabilirlik | Daha önceki üç harfli bir çalışma adı, AppSigint, AppDossier |
 | D-02 | MIA hesaplama yapmaz; veri ambarı ve giriş-çıkış noktasıdır | Ürün sahibi kararı; tutarlılık ajanda; kapsam küçük kalır; ajanlar geliştikçe ürün eskimez | Metrik + sinyal katmanı, LTV projeksiyonu |
 | D-03 | Depolama: DuckDB + hive Parquet lake + SQLite | §8.1 | Postgres, ClickHouse, NoSQL, BigQuery zorunlu, DuckLake (v1) |
 | D-04 | Süreç içi zamanlayıcı; dış kuyruk yok | U-06 | Celery/Redis, Temporal |
