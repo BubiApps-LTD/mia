@@ -11,8 +11,9 @@ calendar date, P18.20) and a source (``sql:<query_id>`` with a non-empty id, ``o
 versions, IDs and plain counts of things ("3 campaigns paused") are not figures; neither are IDs joined by
 ``-`` or ``_`` (``meta-us-installs-2025-10``), nor the number of an ordered Markdown list item
 (``1. Revenue comes from RevenueCat.``, P18.19). Inline code is read as plain text: backticks do not hide a
-figure (P18.21), and an ID in code is still one ID; a code span of bare digits (`` `123456789` ``, an
-app or account id) is an ID, while a formatted value in code (`` `1,200` ``, `` `1.4` ``) is still read.
+figure (P18.21), and an ID in code is still one ID; a code span of bare digits right after the noun it
+identifies (``app `123456789` ``, an app or account id) is an ID, while bare digits after no such noun
+(``Installs yesterday: `1200` ``, P18.23) and a formatted value in code (`` `1,200` ``) are still read.
 MIA checks that a figure is dated and sourced, never its value (U-01): memory explains, SQL answers.
 
 The check runs after content screening, so a quoted line never holds a credential.
@@ -85,10 +86,20 @@ _DATE: Final = re.compile(r"(?<![\w.])\d{4}-\d{2}-\d{2}(?![\w.])")
 _VERSION: Final = re.compile(r"(?<![\w.])v?\d+(?:\.\d+){2,}(?![\w.])", re.IGNORECASE)
 _BACKTICK: Final = "`"
 """Inline code delimiters are dropped, never the span: a figure in code is still a figure (P18.21)."""
-_CODE_ID: Final = re.compile(r"(?<!`)(`+)[ \t]*\d+[ \t]*\1(?!`)")
-"""A code span of bare digits (`` `123456789` ``) is an ID, such as an app or account id (P18 review r1).
+_ID_NOUNS: Final = (
+    "app account customer campaign adgroup ad group keyword creative project product property org"
+    " organization team client advertiser publisher developer merchant unit build id"
+)
+"""Words that name what a bare-digit code span identifies ("app `123456789`", "account #`555`")."""
+_CODE_ID: Final = re.compile(
+    rf"(?P<noun>\b(?:{'|'.join(_ID_NOUNS.split())})s?(?:[ \t]+id)?)[ \t]*[:#]?[ \t]*"
+    r"(?P<tick>`+)[ \t]*\d+[ \t]*(?P=tick)(?!`)",
+    re.IGNORECASE,
+)
+"""A code span of bare digits right after the noun it identifies (``app `123456789` ``) is an ID (P18 r1).
 
-It is read as the word ``id``, so the words around it keep their distance to a metric word."""
+It is read as the words ``<noun> id``, so the words around it keep their distance to a metric word. Without
+such a noun the digits are a number like any other: ``Installs yesterday: `1200` `` is a figure (P18.23)."""
 _LIST_NUMBER: Final = re.compile(r"^[ \t]*(?:>[ \t]*)*(?:[-*+][ \t]+)?\d{1,9}[.)](?=\s|$)")
 """An ordered Markdown list number ("1. ", "2) ", also quoted or nested) holds no value (P18.19)."""
 _NUMBER: Final = rf"[{re.escape(_CURRENCY_SIGNS)}]?(?:\d[\d.,]*\d|\d)%?[kmb]?"
@@ -137,7 +148,7 @@ def _is_metric(token: str) -> bool:
 
 
 def _is_figure(line: str) -> bool:
-    unlisted = _CODE_ID.sub(" id ", _LIST_NUMBER.sub(" ", line))
+    unlisted = _CODE_ID.sub(r" \g<noun> id ", _LIST_NUMBER.sub(" ", line))
     plain = _VERSION.sub(" ", _DATE.sub(" ", unlisted.replace(_BACKTICK, " ")))
     tokens = _TOKEN.findall(plain)
     numbers = [i for i, t in enumerate(tokens) if _is_number(t)]
