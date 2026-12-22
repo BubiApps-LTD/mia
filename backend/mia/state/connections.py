@@ -67,7 +67,7 @@ from mia.scheduler.model import (
     from_text,
     to_text,
 )
-from mia.state.demo import note_connection_data_in
+from mia.state.demo import note_pull_in
 from mia.state.holds import StreamHoldStore
 from mia.state.projects import (
     CREDENTIAL_ERRORS,
@@ -165,7 +165,7 @@ def record_lake_account(engine: Engine, connection_id: str, source: str, account
         )
         found = conn.execute(select(c.connection_id).where(c.connection_id == connection_id)).first()
         if found is not None:
-            note_connection_data_in(conn, connection_id)  # P21.04: a non-demo pull is real data
+            note_pull_in(conn, connection_id)  # P21.04: a non-demo pull is real data (not a built-in one)
         return found is not None
 
 

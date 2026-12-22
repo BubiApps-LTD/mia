@@ -700,6 +700,50 @@ async def test_setup_token_reads_the_demo_only_while_the_install_holds_only_demo
         assert DEMO_REFUSED in await _refused(client, access, "projects_list", {})
 
 
+async def test_setup_token_reads_the_demo_beside_the_built_in_ecb_connection(
+    data_dir: Path, captured: pytest.LogCaptureFixture
+) -> None:
+    """P21 review r1: a persistent start adds ``builtin-ecb-fx`` (P14.06) before the agent picks the demo.
+    That public reference connection, owned by no project, kept ``demo_only`` false and refused every demo
+    read; its pulls marked real data. A connection the owner adds still closes the reads."""
+    from mia.state import open_state
+    from mia.state.builtin import BUILTIN_ECB_FX
+    from mia.state.connections import record_lake_account
+    from mia.state.demo import holds_non_demo_data, real_data_seen
+    from mia.state.projects import ProjectStore
+
+    engine = open_state(state_path(data_dir))
+    try:
+        ProjectStore(engine).add_connection(
+            BUILTIN_ECB_FX, source="ecb_fx", level="account", display_name="ECB", status="active"
+        )
+        assert record_lake_account(engine, BUILTIN_ECB_FX, "ecb_fx", "ecb")  # its first pull
+        assert not real_data_seen(engine)
+    finally:
+        engine.dispose()
+    token = _demo_install(data_dir, status="done", publish=True)
+    with TestClient(create_app(), base_url="http://127.0.0.1:8790") as client:
+        engine = client.app.state.state_engine  # type: ignore[attr-defined]
+        access = await _verified(client, token)
+        assert access is not None
+        assert not holds_non_demo_data(engine)
+        listed = await _call(client, access, "projects_list", {})
+        assert not listed.is_error, listed.content
+        assert {p["project_id"] for p in listed.structured_content["projects"]} == DEMO_PROJECTS
+        sql = f"SELECT DISTINCT project_id FROM {CORE_TABLE}"  # noqa: S608 - a fixed name
+        rows = await _call(client, access, "sql_query", {"project": "prj-puzzle-pals", "sql": sql})
+        assert not rows.is_error, rows.content
+        # an own connection, owned by a project, is not a built-in one whatever its id
+        ProjectStore(engine).add_connection(
+            "builtin-own",
+            source="revenuecat",
+            level="project",
+            display_name="Own",
+            owner_project_id="prj-puzzle-pals",
+        )
+        assert DEMO_REFUSED in await _refused(client, access, "projects_list", {})
+
+
 async def test_setup_token_reads_answer_as_without_a_generation_while_the_demo_runs(
     data_dir: Path, captured: pytest.LogCaptureFixture
 ) -> None:

@@ -13,6 +13,11 @@ Settings keys in ``state.sqlite`` (no migration):
   first pull of a connection outside ``demo.connections`` is recorded. A key saved and then removed still
   counts. Records that ``mia demo`` writes itself never set it.
 
+Built-in connections (P14.06: ``builtin-<connector>``, owned by no project, no credential: today the public
+ECB rates) hold public reference data, never the owner's. A persistent start adds them before the agent picks
+the demo, so ``demo_only`` and ``holds_non_demo_data`` leave them out and their pulls set no marker (P21
+review r1). A credential sealed for one still sets it.
+
 ``demo_only`` is the one condition the setup principal's demo reads are admitted under (checked on every
 call): setup mode ``demo``, the demo load ``done`` (or still ``running``, when a read answers as on any
 install without a generation), no connection outside the demo set and the marker unset.
@@ -33,6 +38,7 @@ DEMO_REPOSITORIES_KEY: Final = "demo.repositories"
 REAL_DATA_KEY: Final = "setup.real_data_seen"
 _MODE_KEY: Final = "setup.mode"  # mia.state.setup.MODE_KEY (not imported: records.py imports this module)
 _DEMO_KEY: Final = "setup.demo"  # mia.state.setup.DEMO_KEY
+_BUILTIN_PREFIX: Final = "builtin-"  # mia.state.builtin.BUILTIN_PREFIX (not imported: an import cycle)
 DEMO_READ_STATUSES: Final = ("running", "done")
 """Demo load states under which the demo reads are admitted; ``failed`` or no load refuses them."""
 
@@ -102,6 +108,28 @@ def note_connection_data_in(conn: Connection, connection_id: str) -> None:
         mark_real_data_in(conn)
 
 
+def note_pull_in(conn: Connection, connection_id: str) -> None:
+    """A pull for ``connection_id``: real data unless ``mia demo`` created it or it is a built-in one."""
+    if connection_id not in _reference_connections(conn):
+        note_connection_data_in(conn, connection_id)
+
+
+def _reference_connections(conn: Connection) -> frozenset[str]:
+    """The built-in connections: a ``builtin-`` id and no owner project (public reference data)."""
+    c = connections.c
+    rows = conn.execute(
+        select(c.connection_id).where(
+            c.connection_id.startswith(_BUILTIN_PREFIX, autoescape=True), c.owner_project_id.is_(None)
+        )
+    ).scalars()
+    return frozenset(rows)
+
+
+def _non_demo_connections(conn: Connection) -> set[str]:
+    present = set(conn.execute(select(connections.c.connection_id)).scalars())
+    return present - _ids(conn, DEMO_CONNECTIONS_KEY) - _reference_connections(conn)
+
+
 def note_repository_in(conn: Connection, repo: str) -> None:
     """A repository binding: real data unless it is the demo's own repository."""
     demo = {r.lower() for r in _ids(conn, DEMO_REPOSITORIES_KEY)}
@@ -119,9 +147,7 @@ def holds_non_demo_data(engine: Engine) -> bool:
     with engine.connect() as conn:
         if _read(conn, REAL_DATA_KEY) is not None:
             return True
-        demo = _ids(conn, DEMO_CONNECTIONS_KEY)
-        present = set(conn.execute(select(connections.c.connection_id)).scalars())
-    return bool(present - demo)
+        return bool(_non_demo_connections(conn))
 
 
 def demo_only(engine: Engine) -> bool:
@@ -135,6 +161,4 @@ def demo_only(engine: Engine) -> bool:
             return False
         if _read(conn, REAL_DATA_KEY) is not None:
             return False
-        demo = _ids(conn, DEMO_CONNECTIONS_KEY)
-        present = set(conn.execute(select(connections.c.connection_id)).scalars())
-    return present <= demo
+        return not _non_demo_connections(conn)
