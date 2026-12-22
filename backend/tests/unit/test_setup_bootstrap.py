@@ -835,6 +835,90 @@ async def test_setup_token_reads_the_portfolio_while_every_project_is_a_demo_pro
         assert {p["project_id"] for p in listed.structured_content["projects"]} == DEMO_PROJECTS
 
 
+async def test_setup_token_demo_reads_never_list_a_project_created_during_the_call(
+    data_dir: Path, captured: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P21 review r1 (P21-R2-1): a project the owner creates after the demo state was checked and
+    before the tool reads its own snapshot is never in a setup-principal result. A read that does not ask for
+    the portfolio keeps the explicit demo allowlist; a ``portfolio`` read is re-checked after the call and
+    refused when a non-demo project appeared meanwhile (U-09)."""
+    from mia.mcp import server as mcp_server
+    from mia.state.projects import ProjectStore
+
+    token = _demo_install(data_dir, status="done", publish=True)
+    with TestClient(create_app(), base_url="http://127.0.0.1:8790") as client:
+        engine = client.app.state.state_engine  # type: ignore[attr-defined]
+        access = await _verified(client, token)
+        assert access is not None
+        created: list[str] = []
+
+        def racing(real: Any) -> Any:
+            def check(eng: Any) -> Any:
+                # the check answers for the state before the owner's create, which lands right after it
+                answer = real(eng)
+                if not created:
+                    created.append(ProjectStore(eng).create_project("Secret Launch", aliases=["stealth-app"]))
+                return answer
+
+            return check
+
+        # the last project check before the tool runs: whichever of the two the server makes
+        for check in ("only_demo_projects", "demo_projects"):
+            monkeypatch.setattr(mcp_server, check, racing(getattr(mcp_server, check)))
+        listed = await _call(client, access, "projects_list", {})
+        assert not listed.is_error, listed.content
+        assert created
+        assert {p["project_id"] for p in listed.structured_content["projects"]} == DEMO_PROJECTS
+        text = json.dumps(listed.structured_content)
+        assert "Secret Launch" not in text
+        assert "stealth-app" not in text
+        assert engine is not None
+
+
+async def test_setup_token_portfolio_read_is_refused_when_a_project_appears_during_the_call(
+    data_dir: Path, captured: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P21 review r1 (P21-R2-1): a ``portfolio`` read admitted while every project was a demo project is
+    re-checked after the call; a project created meanwhile drops the result and refuses the call (U-09)."""
+    from mia.memory.service import MemoryService
+    from mia.memory.store import NoteContent, WriteMeta
+    from mia.state.demo import only_demo_projects as real
+
+    token = _demo_install(data_dir, status="done", publish=True)
+    with TestClient(create_app(), base_url="http://127.0.0.1:8790") as client:
+        access = await _verified(client, token)
+        assert access is not None
+        created: list[str] = []
+
+        def racing(eng: Any) -> bool:
+            answer = real(eng)
+            if not created:
+                from mia.state.projects import ProjectStore
+
+                private = ProjectStore(eng).create_project("Secret Launch")
+                meta = WriteMeta(author_kind="owner", client_name="panel", reason="note", sources=("owner",))
+                content = NoteContent(
+                    kind="overview",
+                    title="Overview",
+                    summary="The private launch plans of the owner",
+                    body="# Overview\n\n- secret plan\n",
+                )
+                MemoryService(eng).create(private, "overview", content, meta, now=datetime.now(UTC))
+                created.append(private)
+            return answer
+
+        monkeypatch.setattr("mia.mcp.server.only_demo_projects", racing)
+        sql = f"SELECT DISTINCT project_id FROM {CORE_TABLE} WHERE project_id IS NOT NULL"  # noqa: S608
+        answer = await _refused(client, access, "sql_query", {"project": "portfolio", "sql": sql})
+        assert created
+        assert "portfolio" in answer
+        assert created[0] not in answer
+        assert "secret plan" not in answer
+        # the per-project demo reads go on
+        one = await _call(client, access, "sql_query", {"project": "prj-puzzle-pals", "sql": sql})
+        assert not one.is_error, one.content
+
+
 async def test_setup_token_reads_answer_as_without_a_generation_while_the_demo_runs(
     data_dir: Path, captured: pytest.LogCaptureFixture
 ) -> None:

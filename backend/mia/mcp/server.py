@@ -73,7 +73,7 @@ import time
 from collections.abc import Callable
 from functools import cache, partial
 from importlib.resources import files
-from typing import Any
+from typing import Any, Final
 
 import anyio.to_thread
 from mcp.server.auth.middleware.auth_context import auth_context_var, get_access_token
@@ -124,7 +124,7 @@ from mia.mcp.memory_tools import MemoryToolService, register_memory_tools
 from mia.mcp.memory_write_tools import MemoryWriteToolService, register_memory_write_tools
 from mia.mcp.project_tools import ProjectToolService, register_project_tools
 from mia.mcp.read_tools import register_read_tools
-from mia.mcp.reader import Caller, ReadError, ReadService
+from mia.mcp.reader import PORTFOLIO, Caller, ReadError, ReadService
 from mia.mcp.repo_tools import RepoToolService, register_repo_tools
 from mia.mcp.resources import register_prompts, register_resources
 from mia.mcp.secret_guard import SECRET_REFUSAL, mask_personal, redact_arguments
@@ -146,6 +146,7 @@ from mia.mcp.unassigned_tools import UnassignedToolService, register_unassigned_
 from mia.state.demo import demo_only, demo_projects, holds_non_demo_data, only_demo_projects
 
 MCP_PATH = "/mcp"
+DEMO_PORTFOLIO_REFUSAL: Final = "the portfolio scope needs a token for all projects"
 SERVER_NAME = "mia"
 LOCAL_ISSUER_URL = "http://127.0.0.1"
 LOCAL_HOSTS = ("127.0.0.1:*", "localhost:*", "[::1]:*")
@@ -244,7 +245,7 @@ class MiaMCPServer(MCPServer):
         if getattr(token, "bootstrap", False) and name not in BOOTSTRAP_TOOLS:
             # P16.14: the setup token reaches only the setup tools, refused before dispatch; P21.04: plus the
             # demo reads while the install holds only demo data, checked on every call
-            demo_read, denied = await self._demo_read(name, token)
+            demo_read, denied = await self._demo_read(name, token, arguments)
             if demo_read is None:
                 await self._audit(name, audited, token_id, started, None, denied)
                 raise ToolError(denied)
@@ -257,17 +258,36 @@ class MiaMCPServer(MCPServer):
         finally:
             if marker is not None:
                 auth_context_var.reset(marker)
+        if demo_read is not None and demo_read.projects is None and not await self._still_demo_portfolio():
+            # P21 review r1 (P21-R2-1): a project the owner created while the portfolio read ran may be in
+            # the result; drop it, refuse as for any token restricted to projects (U-09)
+            await self._audit(name, audited, token_id, started, None, DEMO_PORTFOLIO_REFUSAL)
+            raise ToolError(DEMO_PORTFOLIO_REFUSAL)
         await self._audit(name, audited, token_id, started, _row_count(result), _error_text(result))
         return result
 
-    async def _demo_read(self, name: str, token: AccessToken | None) -> tuple[MiaAccessToken | None, str]:
+    async def _still_demo_portfolio(self) -> bool:
+        """After a setup-principal ``portfolio`` read: the install still holds only demo data and projects."""
+        engine = self.state_engine() if self.state_engine is not None else None
+        if engine is None:
+            return False
+        if not await anyio.to_thread.run_sync(demo_only, engine):
+            return False
+        return bool(await anyio.to_thread.run_sync(only_demo_projects, engine))
+
+    async def _demo_read(
+        self, name: str, token: AccessToken | None, arguments: dict[str, Any]
+    ) -> tuple[MiaAccessToken | None, str]:
         """The setup principal's token for one demo read (P21.04), or ``None`` and the refusal text.
 
         Admitted only for a ``BOOTSTRAP_DEMO_READS`` tool while ``demo_only`` holds; the copy carries the
         ``read`` and ``memory`` scopes and ``demo_reads`` for this call only, restricted to the projects in
         ``demo.projects``, or for all projects (``portfolio`` included) while every project is a demo
-        project (P21.11, ``only_demo_projects``). A demo read refused once real data could exist names the
-        way on (``DEMO_REFUSAL``); any other refusal is the setup token's usual.
+        project (P21.11, ``only_demo_projects``) and the call asks for ``project="portfolio"``; ``call_tool``
+        re-checks that after such a call and drops its result when a project appeared meanwhile (P21 review
+        r1). Every other call keeps the explicit demo allowlist, so a project created while it runs is never
+        listed. A demo read refused once real data could exist names the way on (``DEMO_REFUSAL``); any other
+        refusal is the setup token's usual.
         """
         engine = self.state_engine() if self.state_engine is not None else None
         if engine is None or not isinstance(token, MiaAccessToken):
@@ -278,8 +298,10 @@ class MiaMCPServer(MCPServer):
             # P21 review r1: only the projects mia demo created; a project the owner added (a private note,
             # no connector) stays out of reach (U-09). P21.11: while every project is a demo project the copy
             # keeps all-projects access, so ``portfolio`` reads the demo; one more project lists it again
+            # P21 review r1 (P21-R2-1): only a portfolio read drops the allowlist, and call_tool re-checks it
             allowed: list[str] | None = None
-            if token.projects is not None or not await anyio.to_thread.run_sync(only_demo_projects, engine):
+            portfolio = arguments.get("project") == PORTFOLIO and token.projects is None
+            if not portfolio or not await anyio.to_thread.run_sync(only_demo_projects, engine):
                 demo = await anyio.to_thread.run_sync(demo_projects, engine)
                 allowed = sorted(demo if token.projects is None else demo & set(token.projects))
             update = {"scopes": list(DEMO_READ_SCOPES), "demo_reads": True, "projects": allowed}
