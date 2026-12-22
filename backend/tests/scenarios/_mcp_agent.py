@@ -29,7 +29,12 @@ then retries with the returned ``requestState``.
   (``PUT /api/mcp/agent-grant``, P21.08); the reveal page (``/reveal/<link>``, P17.21) confirms the scopes and
   projects it shows and keeps the token it reveals in ``revealed``, which the test hands to a second agent's
   configuration, as a person pastes it into the client, never into chat.
-- ``McpAgent.read_resource`` reads a resource (``resources/read``) such as ``mia://guide/setup``.
+- ``McpAgent.read_resource`` reads a resource (``resources/read``) such as ``mia://guide/setup``;
+  ``McpAgent.get_prompt`` reads a prompt's text (``prompts/get``) such as ``setup``.
+- ``HumanLedger`` (P21.06, J-28) counts what the human does: one line typed or pasted in a terminal, one
+  sentence to the agent, or one completed MIA page (opening and submitting counts once; a page opened but not
+  submitted counts nothing, a page submitted twice counts once). A ``HumanBrowser`` with a ``ledger`` records
+  every page it opens and completes there.
 """
 
 from collections.abc import Callable, Mapping
@@ -42,7 +47,16 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from mia.panel_api.security import CSRF_HEADER
 
-__all__ = ["AGENT", "BROWSER", "CLIENT_HEADER", "HumanBrowser", "McpAgent", "PageScript", "Recorder"]
+__all__ = [
+    "AGENT",
+    "BROWSER",
+    "CLIENT_HEADER",
+    "HumanBrowser",
+    "HumanLedger",
+    "McpAgent",
+    "PageScript",
+    "Recorder",
+]
 
 CLIENT_HEADER: Final = "x-harness-client"
 AGENT: Final = "agent"
@@ -78,6 +92,41 @@ class PageScript:
 
 
 @dataclass
+class HumanLedger:
+    """The human actions of a scenario (P21.06): terminal lines, sentences to the agent, completed pages.
+
+    Installing Docker is not counted. A page is keyed by its link, so a second submit of the same page adds
+    nothing, and a page that was only opened adds nothing.
+    """
+
+    lines: list[str] = field(default_factory=list)
+    sentences: list[str] = field(default_factory=list)
+    pages: dict[str, bool] = field(default_factory=dict)
+
+    def type_line(self, line: str) -> None:
+        """One line typed or pasted in a terminal."""
+        assert line.strip(), "an empty terminal line"
+        assert "\n" not in line.strip(), f"one terminal line, not {line!r}"
+        self.lines.append(line)
+
+    def say(self, sentence: str) -> None:
+        """One sentence the human tells the agent (any language)."""
+        assert sentence.strip(), "an empty sentence"
+        assert "\n" not in sentence.strip(), f"one sentence, not {sentence!r}"
+        self.sentences.append(sentence)
+
+    def open_page(self, url: str) -> None:
+        self.pages.setdefault(url, False)
+
+    def submit_page(self, url: str) -> None:
+        self.pages[url] = True
+
+    @property
+    def count(self) -> int:
+        return len(self.lines) + len(self.sentences) + sum(self.pages.values())
+
+
+@dataclass
 class HumanBrowser:
     """A person with a browser: its own cookie jar on MIA's origin, the panel password and a script."""
 
@@ -89,6 +138,7 @@ class HumanBrowser:
     submitted: list[tuple[str, int]] = field(default_factory=list)
     revealed: list[str] = field(default_factory=list)
     key_backup: list[bytes] = field(default_factory=list)
+    ledger: HumanLedger | None = None
 
     def __post_init__(self) -> None:
         origin = str(self.client.base_url).rstrip("/")
@@ -113,12 +163,19 @@ class HumanBrowser:
         """Open a URL request's page, sign in when asked, fill it from the script and submit it once."""
         parts = urlsplit(url)
         assert f"{parts.scheme}://{parts.netloc}" == self.origin, f"not MIA's origin: {url}"
+        if self.ledger is not None:
+            self.ledger.open_page(url)
         if parts.path.startswith("/admin-setup/"):
             self._admin_setup(url)
-            return
-        if parts.path.startswith("/reveal/"):
+        elif parts.path.startswith("/reveal/"):
             self._reveal(url)
-            return
+        else:
+            self._fill(key, url)
+        if self.ledger is not None:
+            self.ledger.submit_page(url)
+
+    def _fill(self, key: str, url: str) -> None:
+        parts = urlsplit(url)
         page = self.script[key]
         self.opened.append(url)
         shell = self._http.get(parts.path)
@@ -328,6 +385,30 @@ class McpAgent:
         assert "error" not in body, body
         self.rounds.append(body["result"])
         return "".join(str(c.get("text", "")) for c in body["result"]["contents"])
+
+    def get_prompt(self, name: str) -> str:
+        """``prompts/get`` of one prompt; the text of its messages."""
+        reply = self.client.post(
+            "/mcp",
+            json={
+                "jsonrpc": "2.0",
+                "id": len(self.rounds) + 1,
+                "method": "prompts/get",
+                "params": {"name": name, "_meta": self._meta()},
+            },
+            headers={
+                CLIENT_HEADER: AGENT,
+                "Accept": "application/json, text/event-stream",
+                "Authorization": f"Bearer {self.token}",
+                "MCP-Protocol-Version": PROTOCOL,
+                "Mcp-Method": "prompts/get",
+                "Mcp-Name": name,
+            },
+        )
+        body: dict[str, Any] = reply.json()
+        assert "error" not in body, body
+        self.rounds.append(body["result"])
+        return "".join(str(m["content"].get("text", "")) for m in body["result"]["messages"])
 
     def call(self, name: str, arguments: Mapping[str, Any]) -> dict[str, Any]:
         """Call ``name``; hand every input request to the browser and retry until a final result."""

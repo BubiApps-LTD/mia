@@ -35,7 +35,8 @@
   HTTP 403 ``WWW-Authenticate: Bearer error="insufficient_scope", scope="<needed>"`` when the token lacks
   the tool's scope (``mia.mcp.tools.TOOL_SCOPES``); ``mia.oauth.server.protect_mcp`` adds
   ``resource_metadata`` when OAuth is on. A call without the headers (2025 era) is not classified from its
-  body: the tool's own ``Caller.require`` answers with the same text as a tool error.
+  body: the tool's own ``Caller.require`` answers with the same text as a tool error. A demo read of the
+  setup principal (``BOOTSTRAP_DEMO_READS``, P21.04) passes through: ``call_tool`` decides it on every call.
 - The guide resources ``mia://guide/setup``, ``mia://guide/tools``, ``mia://guide/source/{source_id}`` and
   the setup prompts ``setup`` (P21.05), ``connect_source`` and ``first_question`` (P16.16,
   ``mia.mcp.guide``) are always registered; their text is generated from the live tool registry,
@@ -545,6 +546,8 @@ class ScopeStepUp:
         user = scope.get("user")
         if tool is None or needed is None or not isinstance(user, AuthenticatedUser):
             return None
+        if getattr(user.access_token, "bootstrap", False) and tool in BOOTSTRAP_DEMO_READS:
+            return None  # P21.06: a demo read of the setup principal is decided per call (P21.04, call_tool)
         settings = self._server.session_manager.security_settings
         if await TransportSecurityMiddleware(settings).validate_request(Request(scope), is_post=True):
             return None  # the transport answers it (421/403/400) as before

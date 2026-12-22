@@ -211,4 +211,12 @@ done
 demo_started=
 ok "throwaway demo docker run (--rm, MIA_TRY=demo): healthy, demo banner, agent-header header, both anonymous volumes gone after docker stop"
 
+# P21.06 (J-28): scn_time_to_first_answer with the real demo load (the `slow` marker K1 and K2 deselect): three
+# human actions to the first demo answer; it fails above 180 s and prints the measured seconds for RUNLOG.
+out=$(cd backend && uv run pytest -q -m slow --show-capture=no tests/scenarios/test_scn_time_to_first_answer.py 2>&1) \
+  || { printf '%s\n' "$out" | tail -40 | sed 's/^/    /'; fail "scn_time_to_first_answer with the real demo load failed (or took over 180 s)"; }
+secs=$(printf '%s\n' "$out" | sed -n 's/^scn_time_to_first_answer: real demo load, first answer after \([0-9]*\) s$/\1/p')
+[ -n "$secs" ] || fail "scn_time_to_first_answer printed no measured seconds"
+ok "scn_time_to_first_answer (real demo load): 3 human actions, first demo answer after ${secs} s (target 180 s)"
+
 echo "verify:smoke PASS"

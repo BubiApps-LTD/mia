@@ -9,6 +9,7 @@ or when setup completes. The verifier admits it as the bootstrap principal, whic
 ``BOOTSTRAP_TOOLS`` (never ``sql_query``, a read of synced data, an action tool or another admin tool).
 """
 
+import json
 import logging
 import re
 from collections.abc import Iterator
@@ -709,3 +710,50 @@ async def test_setup_token_reads_answer_as_without_a_generation_while_the_demo_r
         sql = f"SELECT 1 FROM {CORE_TABLE}"  # noqa: S608 - a fixed name
         answer = await _refused(client, access, "sql_query", {"project": "prj-puzzle-pals", "sql": sql})
         assert "no warehouse generation has been published yet" in answer
+
+
+def test_setup_token_demo_reads_pass_the_http_step_up_check(data_dir: Path) -> None:
+    """P21.06: over ``/mcp`` with the 2026-07-28 ``Mcp-Name`` header the pre-dispatch step-up (P16.07) let
+    no demo read of the setup principal through (403 insufficient_scope); the call's own check decides."""
+    from mia.state.projects import ProjectStore
+    from mia.state.records import SqliteRecordStore, credential_record_id
+    from mia.vault import MasterKey, Vault
+
+    token = _demo_install(data_dir, status="done", publish=True)
+    with TestClient(create_app(), base_url="http://127.0.0.1:8790") as client:
+        engine = client.app.state.state_engine  # type: ignore[attr-defined]
+        listed = _tools_call(client, token, "projects_list", {})
+        assert listed.get("isError") is not True, listed
+        assert {p["project_id"] for p in listed["structuredContent"]["projects"]} == DEMO_PROJECTS
+        sql = f"SELECT DISTINCT project_id FROM {CORE_TABLE}"  # noqa: S608 - a fixed name
+        rows = _tools_call(client, token, "sql_query", {"project": "prj-puzzle-pals", "sql": sql})
+        assert rows["structuredContent"]["rows"] == [["prj-puzzle-pals"]], rows
+
+        # a tool outside the demo reads keeps its step-up refusal
+        refused = client.post(
+            "/mcp",
+            json={"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "tokens_list"}},
+            headers={
+                "Accept": "application/json, text/event-stream",
+                "Authorization": f"Bearer {token}",
+                "MCP-Protocol-Version": "2026-07-28",
+                "Mcp-Method": "tools/call",
+                "Mcp-Name": "tokens_list",
+            },
+        )
+        assert refused.status_code == 403, refused.text
+
+        # once real data could exist the demo read is refused by the call, naming the way on
+        ProjectStore(engine).add_connection(
+            "conn-own-rc",
+            source="revenuecat",
+            level="project",
+            display_name="Own",
+            owner_project_id="prj-puzzle-pals",
+        )
+        Vault(MasterKey.generate(), SqliteRecordStore(engine)).put(
+            credential_record_id("conn-own-rc"), '{"api_key": "fake"}'
+        )
+        closed = _tools_call(client, token, "projects_list", {})
+        assert closed.get("isError") is True, closed
+        assert DEMO_REFUSED in json.dumps(closed)

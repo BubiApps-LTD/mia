@@ -368,7 +368,7 @@ cd panel && pnpm capture
 - [x] ⛓P16.14 **P21.03 — `agent-header`: the client's helper gets a short-lived token without copying one (J-33).** Spec: [P21](docs/product/public-readiness-setup-tasks.md#p2103). Kritik yol.
 - [x] ⛓P16.14,P20.06 **P21.04 — The setup principal reads the demo while the install holds only demo data.** Spec: [P21](docs/product/public-readiness-setup-tasks.md#p2104). Kritik yol.
 - [x] ⛓P21.04 **P21.05 — Server instructions open with the setup paragraph; a `setup` prompt.** Spec: [P21](docs/product/public-readiness-setup-tasks.md#p2105). Kritik yol.
-- [ ] ⛓P21.03,P21.04,P21.05,P21.08,P17.32 **P21.06 — Scenario `scn_time_to_first_answer` and the `tools/list` size (J-28).** Spec: [P21](docs/product/public-readiness-setup-tasks.md#p2106). Kritik yol.
+- [x] ⛓P21.03,P21.04,P21.05,P21.08,P17.32 **P21.06 — Scenario `scn_time_to_first_answer` and the `tools/list` size (J-28).** Spec: [P21](docs/product/public-readiness-setup-tasks.md#p2106). Kritik yol.
 - [x] ⛓P20.03,P21.01,P21.02,P21.03 **P21.07 — Install paths: pinned one-liner, compose, throwaway demo, remote access, trust boundary (J-24, J-27, J-34).** Spec: [P21](docs/product/public-readiness-setup-tasks.md#p2107).
 - [x] ⛓P21.03,P16.15,P20.04 **P21.08 — "Allow this agent": the local agent grant on the admin setup page and its revoke.** Spec: [P21](docs/product/public-readiness-setup-tasks.md#p2108). Kritik yol.
 
@@ -583,6 +583,7 @@ infra/scripts/gate docs:check
 | MV-10 | P11.05 | Judge the Q-07 answer: correct, provenance enough, unsupported parts right? ([Q sessions](docs/product/pilot-apps.md#q-sessions), transcript `Q-07.md`) | desktop | OPEN |
 | MV-11 | P11.05 | Judge the Q-08 answer: correct, provenance enough, unsupported parts right? ([Q sessions](docs/product/pilot-apps.md#q-sessions), transcript `Q-08.md`) | desktop | OPEN |
 | MV-12 | P21.03 | Claude Code and Codex reach a clean install via `agent-header`, no copied token; recover after 401 | desktop | OPEN |
+| MV-13 | P21.06 | Clean VM: time demo `docker run` to answer | desktop | OPEN |
 
 ## Release blockers above phases
 - A `metrics:guard`, `writes:guard`, `sandbox:test`, `isolation:test` or `secrets:test` violation on the main branch.

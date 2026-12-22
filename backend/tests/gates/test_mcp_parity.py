@@ -25,6 +25,7 @@ its MCP tool, a planned task or a documented exception. This suite fails when:
 
 import argparse
 import json
+import math
 import re
 from collections import Counter
 from collections.abc import Iterator
@@ -288,7 +289,8 @@ def check_registry(live: list[Tool]) -> list[str]:
 
 
 def check_tool_schemas(live: list[Tool], committed: str) -> list[str]:
-    rendered = docgen.render(live)
+    # P21.06: rendered with the committed size line's date, so only a changed size or schema differs
+    rendered = docgen.render(live, docgen.measured_on(committed))
     if committed == rendered:
         return []
     old, new = committed.splitlines(), rendered.splitlines()
@@ -453,6 +455,26 @@ def test_a_new_input_field_makes_the_schema_docs_stale(facts: dict[str, Any]) ->
     assert len(problems) == 1, problems
     assert "docs/mcp/tool-schemas.md differs" in problems[0]
     assert check_tool_schemas(drifted, docgen.render(drifted)) == []
+
+
+def test_a_new_tool_changes_the_measured_size_and_makes_the_schema_docs_stale(facts: dict[str, Any]) -> None:
+    """P21.06 (J-28): the header's `tools/list` size follows the live list; a stale number fails the check."""
+    tools: list[Tool] = facts["tools"]
+    committed: str = facts["tree"].tool_schemas
+    measured = docgen.measured_on(committed)
+    assert measured is not None, "docs/mcp/tool-schemas.md has no `tools/list` size line"
+    size = docgen.tools_list_bytes(tools)
+    assert f"`tools/list`: {size:,} bytes, about {math.ceil(size / 3):,} tokens" in committed
+    stub = Tool(name="zz_stub_tool", description="test only", input_schema={"type": "object"})
+    grown = [*tools, stub]
+    assert docgen.tools_list_bytes(grown) > size
+    planted = committed + f"\n## {stub.name}\n"  # even with the tool's own section, the size line is stale
+    assert check_tool_schemas(grown, planted) != []
+    rewritten = docgen.render(grown, measured)
+    assert check_tool_schemas(grown, rewritten) == []
+    assert docgen.size_line(grown, measured) in rewritten
+    # the committed page does not change from one day to the next
+    assert docgen.render(tools, measured) == committed
 
 
 def test_no_planned_rows_remain(facts: dict[str, Any]) -> None:

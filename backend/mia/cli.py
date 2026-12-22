@@ -908,11 +908,12 @@ def _dev_instructions(args: argparse.Namespace) -> int:
 def _dev_mcp_docs(args: argparse.Namespace) -> int:
     from mia.mcp import docgen
 
-    text = docgen.render(docgen.list_tools())
+    tools = docgen.list_tools()
+    text = docgen.render(tools)
     target = Path(args.out) if args.out else docgen.TOOL_SCHEMAS_DOC
-    if args.check:
+    if args.check:  # P21.06: the committed size line keeps its measured date; a changed size still differs
         current = target.read_text(encoding="utf-8") if target.is_file() else None
-        if current != text:
+        if current is None or current != docgen.render(tools, docgen.measured_on(current)):
             print(
                 f"mcp-docs: {target} is out of date; run `uv run mia dev mcp-docs --write`", file=sys.stderr
             )
