@@ -31,7 +31,7 @@ Longer per-phase history: [status notes](docs/todo/status-notes.md).
 | P15 | DONE | Chat readiness leftovers | — ([notes](docs/todo/status-notes.md#p15)) |
 | P16 | IN_PROGRESS | MCP parity infrastructure and agent-first setup | — (P16.29, P16.30 open; P16.28 done: unused links from before revision 0040 count as elicited; P16.27 done: the setup token reads the guides; P16.26 done; P16.01–P16.03 decided; P16.10 printed link; P16.14 `mia setup-token`; P16.15 admin setup page) ([notes](docs/todo/status-notes.md#p16)) |
 | P17 | DONE | MCP tools for every panel screen | — (phase review: no findings; P17.45 reveal page no-read table access done; P17.44 reveal page table access done; P17.33 strict `mcp:parity` done) ([notes](docs/todo/status-notes.md#p17)) |
-| P18 | IN_PROGRESS | Project memory: store, budgets and agent access | — (phase review: P18.19–P18.25 done; P18.07 figure check built, ADR-0053) ([notes](docs/todo/status-notes.md#p18)) |
+| P18 | DONE | Project memory: store, budgets and agent access | — (phase review: no open findings; P18.19–P18.25 done; P18.07 figure check built, ADR-0053) ([notes](docs/todo/status-notes.md#p18)) |
 | P19 | IN_PROGRESS | Project memory: panel, curation and portability | P19.22, P19.23, P19.24 (phase-review leftovers P19.16–P19.21 done) ([notes](docs/todo/status-notes.md#p19)) |
 | P20 | IN_PROGRESS | Public-readiness UX blockers | P20.17 (phase review: escaped backslash before a closing quote; P20.01–P20.16 done) |
 | P21 | IN_PROGRESS | Agent-first setup | P21.06 (reopened), P21.12, P21.13 (phase review) ([notes](docs/todo/status-notes.md#p21)) |
@@ -271,7 +271,7 @@ infra/scripts/gate verify:smoke
 
 ## P18 — Project memory: store, budgets and agent access
 
-- **Durum:** IN_PROGRESS
+- **Durum:** DONE
 - **Bağımlılık:** P14, P16.06, P16.18 (the scopes and the `mcp:parity` gate that memory builds on; the setup tasks released on 2026-12-21 do not hold memory back)
 - **Amaç:** Every project keeps a small, curated, versioned Markdown memory (overview, product, ads, revenue, data notes, decisions, glossary, conventions, topics, runlog) that agents write from conversations and read at the start of the next one; limits are refused at write time ([specs](docs/product/project-memory-tasks.md), [research](docs/research/project-memory-2026-12/README.md), ADR-0050…0054). Every operation also exists in the panel (P16 parity).
 
