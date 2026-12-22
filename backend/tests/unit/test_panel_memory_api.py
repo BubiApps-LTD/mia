@@ -1108,3 +1108,57 @@ def test_no_memory_tool_confirms_or_decides() -> None:
     assert not any(
         w in name for name in memory for w in ("confirm", "approve", "reject", "proposal", "decide")
     )
+
+
+def test_a_write_naming_the_note_it_read_refuses_a_replacement_under_the_slug(site: TestClient) -> None:
+    """P19 review r1: a deleted note and the note created again under its slug both start at r1, so the
+    revision alone does not tell them apart. A write that names the ``created_at`` of the note it read
+    (``base_created_at``) is refused as ``memory_conflict`` when the slug now holds another note."""
+    first_at = datetime(2026, 12, 20, 9, 0, tzinfo=UTC)
+    site.app.state.clock = lambda: first_at  # type: ignore[attr-defined]
+    try:
+        old = _ok(site, "PUT", f"{BASE}/notes/aso-keywords", TOPIC)["note"]
+        assert old["created_at"] == first_at.isoformat()
+        _ok(site, "POST", f"{BASE}/notes/aso-keywords/archive", {"base_revision": 1})
+        assert _send(site, "DELETE", f"{BASE}/notes/aso-keywords", base_revision=2).status_code == 204
+        site.app.state.clock = lambda: first_at + timedelta(hours=1)  # type: ignore[attr-defined]
+        replacement = {**TOPIC, "summary": "A different topic under the same slug", "body": "# Other\n"}
+        new = _ok(site, "PUT", f"{BASE}/notes/aso-keywords", replacement)["note"]
+        assert new["revision"] == old["revision"] == 1
+        assert new["created_at"] != old["created_at"]
+        before = _snapshot(site)
+        # "Still true" on the deleted note's card: its text, its revision, its creation time
+        stale_put = _send(
+            site,
+            "PUT",
+            f"{BASE}/notes/aso-keywords",
+            {**TOPIC, "base_revision": 1, "base_created_at": old["created_at"], "reason": "still true"},
+        )
+        assert stale_put.status_code == 409, stale_put.text
+        assert stale_put.json()["detail"]["code"] == "memory_conflict"
+        stale_archive = _send(
+            site,
+            "POST",
+            f"{BASE}/notes/aso-keywords/archive",
+            {"base_revision": 1, "base_created_at": old["created_at"]},
+        )
+        assert stale_archive.status_code == 409, stale_archive.text
+        assert stale_archive.json()["detail"]["code"] == "memory_conflict"
+        assert _snapshot(site) == before
+        # the replacement's own card writes on it
+        kept = _ok(
+            site,
+            "PUT",
+            f"{BASE}/notes/aso-keywords",
+            {**replacement, "base_revision": 1, "base_created_at": new["created_at"], "reason": "still true"},
+        )["note"]
+        assert (kept["revision"], kept["summary"]) == (2, replacement["summary"])
+        archived = _ok(
+            site,
+            "POST",
+            f"{BASE}/notes/aso-keywords/archive",
+            {"base_revision": 2, "base_created_at": new["created_at"]},
+        )["note"]
+        assert archived["status"] == "archived"
+    finally:
+        del site.app.state.clock  # type: ignore[attr-defined]

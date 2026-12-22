@@ -152,6 +152,9 @@ class MemoryNoteView(_Body):
     confirmed: bool
     """A person confirmed the current revision."""
     updated_at: str
+    created_at: str
+    """When the note was created; a note deleted and created again under the slug has another one, so a
+    write names it as ``base_created_at`` to write on the very note it read."""
     author_kind: str
     """agent, owner, import or system: who wrote the current revision."""
     client_name: str | None
@@ -228,6 +231,9 @@ class MemoryNoteWrite(_Body):
     body: str = Field(max_length=20_000)
     base_revision: int | None = Field(default=None, ge=1)
     """Absent to create; the current revision to replace the note whole."""
+    base_created_at: str | None = Field(default=None, max_length=64)
+    """The ``created_at`` of the note read; another note under the slug (deleted and created again) is
+    ``memory_conflict`` even at the same revision."""
     reason: str | None = Field(default=None, max_length=500)
     sources: list[str] = Field(default_factory=list, max_length=20)
     as_of: str | None = Field(default=None, max_length=10)
@@ -251,6 +257,8 @@ class MemoryRunlogEntry(_Body):
 
 class MemoryStatusChange(_Body):
     base_revision: int = Field(ge=1)
+    base_created_at: str | None = Field(default=None, max_length=64)
+    """As on ``MemoryNoteWrite``: the ``created_at`` of the note read."""
     reason: str | None = Field(default=None, max_length=500)
 
 
@@ -462,6 +470,7 @@ def _view(
         confirmed_revision=note.confirmed_revision,
         confirmed=note.confirmed_revision is not None and note.confirmed_revision == note.current_revision,
         updated_at=note.updated_at,
+        created_at=note.created_at,
         author_kind=author_kind,
         client_name=client_name,
         stale=is_stale(note, today=today),
@@ -792,8 +801,12 @@ async def put_memory_note(
             lambda: service.create(project_id, slug, content, meta, now=now, distinct_from=body.distinct_from)
         )
         return _written(request, engine, project_id, "create", note)
-    base = body.base_revision
-    note = _run(lambda: service.update(project_id, slug, content, base_revision=base, meta=meta, now=now))
+    base, created = body.base_revision, body.base_created_at
+    note = _run(
+        lambda: service.update(
+            project_id, slug, content, base_revision=base, meta=meta, now=now, base_created_at=created
+        )
+    )
     return _written(request, engine, project_id, "update", note)
 
 
@@ -852,7 +865,16 @@ def _set_status(
     meta = _owner(session, body.reason)
     _at_text, now = _at(request)
     write = service.archive if action == "archive" else service.restore
-    note = _run(lambda: write(project_id, slug, base_revision=body.base_revision, meta=meta, now=now))
+    note = _run(
+        lambda: write(
+            project_id,
+            slug,
+            base_revision=body.base_revision,
+            meta=meta,
+            now=now,
+            base_created_at=body.base_created_at,
+        )
+    )
     return _written(request, engine, project_id, action, note)
 
 

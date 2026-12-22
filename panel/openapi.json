@@ -4583,6 +4583,10 @@
             ],
             "title": "Confirmed Revision"
           },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
           "flags": {
             "items": {
               "type": "string"
@@ -4695,6 +4699,7 @@
           "confirmed_revision",
           "confirmed",
           "updated_at",
+          "created_at",
           "author_kind",
           "client_name",
           "stale",
@@ -4718,6 +4723,18 @@
               }
             ],
             "title": "As Of"
+          },
+          "base_created_at": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Created At"
           },
           "base_revision": {
             "anyOf": [
@@ -5596,6 +5613,18 @@
       "MemoryStatusChange": {
         "additionalProperties": false,
         "properties": {
+          "base_created_at": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Created At"
+          },
           "base_revision": {
             "minimum": 1.0,
             "title": "Base Revision",

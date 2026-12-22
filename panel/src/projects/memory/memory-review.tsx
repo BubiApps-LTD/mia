@@ -566,10 +566,15 @@ function StaleNote({ projectId, note }: { projectId: string; note: MemoryIndexNo
   // A text is on screen only once read for at least the revision the index names.
   const shown =
     read.data !== undefined && read.data.revision >= note.revision ? read.data : undefined;
-  // The first revision this card showed: a later one on screen means the note changed meanwhile.
-  const [first, setFirst] = useState<number | null>(null);
-  if (first === null && shown !== undefined) setFirst(shown.revision);
-  const changed = shown !== undefined && first !== null && shown.revision !== first;
+  // The first note this card showed (its creation time and revision): another revision on screen, or another
+  // note created under the slug since (P19 review r1), means the note changed meanwhile.
+  const [first, setFirst] = useState<{ createdAt: string; revision: number } | null>(null);
+  if (first === null && shown !== undefined)
+    setFirst({ createdAt: shown.created_at, revision: shown.revision });
+  const changed =
+    shown !== undefined &&
+    first !== null &&
+    (shown.revision !== first.revision || shown.created_at !== first.createdAt);
 
   const ready = shown !== undefined && !busy;
 
@@ -599,6 +604,8 @@ function StaleNote({ projectId, note }: { projectId: string; note: MemoryIndexNo
           summary: shown.summary,
           body: shown.body,
           base_revision: shown.revision,
+          // names the very note shown: one deleted and created again under the slug also starts at r1
+          base_created_at: shown.created_at,
           reason: "still true",
           as_of: shown.as_of,
           supersedes: shown.supersedes,
@@ -619,7 +626,14 @@ function StaleNote({ projectId, note }: { projectId: string; note: MemoryIndexNo
     setError(null);
     const { data, error: failure } = await client.POST(
       "/api/projects/{project_id}/memory/notes/{slug}/archive",
-      { params, body: { base_revision: shown.revision, reason: "out of date" } },
+      {
+        params,
+        body: {
+          base_revision: shown.revision,
+          base_created_at: shown.created_at,
+          reason: "out of date",
+        },
+      },
     );
     if (data === undefined) {
       await refused(failure, "The note was not archived.");

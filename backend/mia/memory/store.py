@@ -102,11 +102,26 @@ class MemoryConflictError(MemoryStoreError):
 
     code = "memory_conflict"
 
-    def __init__(self, slug: str, base_revision: int | None, current_revision: int, author: str) -> None:
-        super().__init__(
-            f"memory_conflict: note {slug!r} is at revision {current_revision} (by {author}), not at revision"
-            f" {base_revision}; read it again and write on top of revision {current_revision}"
-        )
+    def __init__(
+        self,
+        slug: str,
+        base_revision: int | None,
+        current_revision: int,
+        author: str,
+        *,
+        replaced: bool = False,
+    ) -> None:
+        if replaced:
+            message = (
+                f"memory_conflict: note {slug!r} is another note than the one read (it was deleted and"
+                f" created again, now at revision {current_revision} by {author}); read it again"
+            )
+        else:
+            message = (
+                f"memory_conflict: note {slug!r} is at revision {current_revision} (by {author}), not at"
+                f" revision {base_revision}; read it again and write on top of revision {current_revision}"
+            )
+        super().__init__(message)
         self.current_revision = current_revision
         self.author = author
 
@@ -626,9 +641,11 @@ class MemoryStore:
         meta: WriteMeta,
         now: datetime,
         guard: Guard | None = None,
+        base_created_at: str | None = None,
     ) -> Note:
-        """``update`` on ``conn`` (inside an open write transaction)."""
-        note = self._checked(conn, project_id, slug, base_revision)
+        """``update`` on ``conn`` (inside an open write transaction). ``base_created_at``, when given, is the
+        ``created_at`` of the note the writer read: another note under the slug is ``memory_conflict``."""
+        note = self._checked(conn, project_id, slug, base_revision, base_created_at)
         values = _content_values(content, note.status)
         return self._write(conn, note, "update", values, meta, now, guard=guard)
 
@@ -671,10 +688,12 @@ class MemoryStore:
         meta: WriteMeta,
         now: datetime,
         guard: Guard | None = None,
+        base_created_at: str | None = None,
     ) -> Note:
-        """``archive`` or ``restore`` (``action``) on ``conn`` (inside an open write transaction)."""
+        """``archive`` or ``restore`` (``action``) on ``conn`` (inside an open write transaction);
+        ``base_created_at`` as in ``update_in``."""
         status = {"archive": "archived", "restore": "active"}[action]
-        note = self._checked(conn, project_id, slug, base_revision)
+        note = self._checked(conn, project_id, slug, base_revision, base_created_at)
         if note.status == status:
             raise MemoryStateError(f"memory_state: note {slug!r} is already {status}")
         values = {k: getattr(note, k) for k in _SNAPSHOT}
@@ -789,9 +808,19 @@ class MemoryStore:
             raise MemoryNotFoundError(f"memory_not_found: no note {slug!r} in project {project_id}")
         return _note(row)
 
-    def _checked(self, conn: Connection, project_id: str, slug: str, base_revision: int | None) -> Note:
+    def _checked(
+        self,
+        conn: Connection,
+        project_id: str,
+        slug: str,
+        base_revision: int | None,
+        base_created_at: str | None = None,
+    ) -> Note:
+        """The note at ``base_revision``; with ``base_created_at`` also the very note created then: a note
+        deleted and created again under the slug starts at revision 1 too (P19 review r1)."""
         note = self._current(conn, project_id, slug)
-        if note.current_revision != base_revision:
+        replaced = base_created_at is not None and note.created_at != base_created_at
+        if replaced or note.current_revision != base_revision:
             last = conn.execute(
                 select(memory_revisions.c.author_kind, memory_revisions.c.client_name).where(
                     memory_revisions.c.note_id == note.note_id,
@@ -799,7 +828,7 @@ class MemoryStore:
                 )
             ).one()
             author = f"{last.author_kind} ({last.client_name})" if last.client_name else last.author_kind
-            raise MemoryConflictError(slug, base_revision, note.current_revision, author)
+            raise MemoryConflictError(slug, base_revision, note.current_revision, author, replaced=replaced)
         return note
 
     def _write(

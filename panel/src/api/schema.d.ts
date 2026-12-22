@@ -3750,6 +3750,8 @@ export interface components {
             confirmed: boolean;
             /** Confirmed Revision */
             confirmed_revision: number | null;
+            /** Created At */
+            created_at: string;
             /** Flags */
             flags: string[];
             /** Kind */
@@ -3786,6 +3788,8 @@ export interface components {
         MemoryNoteWrite: {
             /** As Of */
             as_of?: string | null;
+            /** Base Created At */
+            base_created_at?: string | null;
             /** Base Revision */
             base_revision?: number | null;
             /** Body */
@@ -4032,6 +4036,8 @@ export interface components {
         };
         /** MemoryStatusChange */
         MemoryStatusChange: {
+            /** Base Created At */
+            base_created_at?: string | null;
             /** Base Revision */
             base_revision: number;
             /** Reason */

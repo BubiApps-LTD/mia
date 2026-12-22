@@ -427,6 +427,7 @@ class MemoryService:
         *,
         rated: bool = True,
         held: bool = False,
+        base_created_at: str | None = None,
     ) -> _Op:
         notes = self.store.list(project_id, include_archived=True)
         _check_sources(meta, notes)
@@ -435,7 +436,15 @@ class MemoryService:
         checked = check_note(notes, slug, content, creating=False)
         guard = self._guard(project_id, slug, "update", meta, now, rated=rated)
         return lambda conn: self.store.update_in(
-            conn, project_id, slug, checked, base_revision=base_revision, meta=meta, now=now, guard=guard
+            conn,
+            project_id,
+            slug,
+            checked,
+            base_revision=base_revision,
+            meta=meta,
+            now=now,
+            guard=guard,
+            base_created_at=base_created_at,
         )
 
     def _status_op(
@@ -448,10 +457,19 @@ class MemoryService:
         now: datetime,
         *,
         rated: bool = True,
+        base_created_at: str | None = None,
     ) -> _Op:
         guard = self._guard(project_id, slug, action, meta, now, rated=rated)
         return lambda conn: self.store.set_status_in(
-            conn, project_id, slug, action, base_revision=base_revision, meta=meta, now=now, guard=guard
+            conn,
+            project_id,
+            slug,
+            action,
+            base_revision=base_revision,
+            meta=meta,
+            now=now,
+            guard=guard,
+            base_created_at=base_created_at,
         )
 
     def _revert_op(
@@ -507,23 +525,51 @@ class MemoryService:
         meta: WriteMeta,
         now: datetime,
         verified: bool = False,
+        base_created_at: str | None = None,
     ) -> Note:
         """Replace a note's content. ``verified`` (``memory_edit``'s ``verified: true``) moves ``verified_at``
-        to today."""
+        to today. ``base_created_at``, when given, names the note read by its ``created_at``: a note deleted
+        and created again under the slug is ``memory_conflict`` even at the same revision (P19 review r1)."""
         now = now.astimezone(UTC)
-        return self._apply(self._update_op(project_id, slug, content, base_revision, meta, now, verified))
+        return self._apply(
+            self._update_op(
+                project_id, slug, content, base_revision, meta, now, verified, base_created_at=base_created_at
+            )
+        )
 
     def archive(
-        self, project_id: str, slug: str, *, base_revision: int, meta: WriteMeta, now: datetime
+        self,
+        project_id: str,
+        slug: str,
+        *,
+        base_revision: int,
+        meta: WriteMeta,
+        now: datetime,
+        base_created_at: str | None = None,
     ) -> Note:
         now = now.astimezone(UTC)
-        return self._apply(self._status_op(project_id, slug, "archive", base_revision, meta, now))
+        return self._apply(
+            self._status_op(
+                project_id, slug, "archive", base_revision, meta, now, base_created_at=base_created_at
+            )
+        )
 
     def restore(
-        self, project_id: str, slug: str, *, base_revision: int, meta: WriteMeta, now: datetime
+        self,
+        project_id: str,
+        slug: str,
+        *,
+        base_revision: int,
+        meta: WriteMeta,
+        now: datetime,
+        base_created_at: str | None = None,
     ) -> Note:
         now = now.astimezone(UTC)
-        return self._apply(self._status_op(project_id, slug, "restore", base_revision, meta, now))
+        return self._apply(
+            self._status_op(
+                project_id, slug, "restore", base_revision, meta, now, base_created_at=base_created_at
+            )
+        )
 
     def revert(
         self,

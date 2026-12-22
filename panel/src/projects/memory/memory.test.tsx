@@ -82,6 +82,7 @@ function view(slug: string, extra: Partial<MemoryNoteView> = {}): MemoryNoteView
     confirmed_revision: 1,
     confirmed: true,
     updated_at: "2026-12-10T09:00:00Z",
+    created_at: "2026-12-01T09:00:00+00:00",
     author_kind: "owner",
     client_name: null,
     stale: false,

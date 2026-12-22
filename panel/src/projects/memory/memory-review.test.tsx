@@ -86,6 +86,9 @@ function proposal(id: string, extra: Partial<MemoryProposalView> = {}): MemoryPr
   };
 }
 
+// when the fake's notes were created; a note deleted and created again under its slug has another time
+const CREATED = "2026-05-01T09:00:00+00:00";
+
 function view(slug: string, extra: Partial<MemoryNoteView> = {}): MemoryNoteView {
   return {
     slug,
@@ -104,6 +107,7 @@ function view(slug: string, extra: Partial<MemoryNoteView> = {}): MemoryNoteView
     confirmed_revision: 4,
     confirmed: true,
     updated_at: "2026-06-01T09:00:00Z",
+    created_at: CREATED,
     author_kind: "owner",
     client_name: null,
     stale: true,
@@ -269,8 +273,18 @@ class FakeReview {
         typeof sentBody === "object" && sentBody !== null && "base_revision" in sentBody
           ? sentBody.base_revision
           : undefined;
+      const createdAt =
+        typeof sentBody === "object" && sentBody !== null && "base_created_at" in sentBody
+          ? sentBody.base_created_at
+          : undefined;
       const guarded = request.method === "PUT" && note[2] === undefined;
-      if (guarded && slug in this.notes && base !== found.revision) {
+      // the server refuses a write naming another note than the one under the slug (P19 review r1)
+      const replaced =
+        (guarded || note[2] === "/archive") &&
+        slug in this.notes &&
+        createdAt !== undefined &&
+        createdAt !== found.created_at;
+      if (replaced || (guarded && slug in this.notes && base !== found.revision)) {
         return json(
           {
             detail: {
@@ -467,8 +481,13 @@ describe("Memory review queue", () => {
       .map((s) => (s.body as { base_revision: unknown }).base_revision);
   }
 
-  function setStale(fake: FakeReview, revision: number, body: string) {
-    fake.notes.competitors = view("competitors", { title: "Competitors", revision, body });
+  function setStale(fake: FakeReview, revision: number, body: string, createdAt = CREATED) {
+    fake.notes.competitors = view("competitors", {
+      title: "Competitors",
+      revision,
+      body,
+      created_at: createdAt,
+    });
   }
 
   function setIndexRevision(fake: FakeReview, revision: number) {
@@ -516,6 +535,7 @@ describe("Memory review queue", () => {
           summary: "Summary of competitors",
           body: "# competitors\n\nPlain text.\n",
           base_revision: 4,
+          base_created_at: CREATED,
           reason: "still true",
           as_of: null,
           supersedes: null,
@@ -653,7 +673,7 @@ describe("Memory review queue", () => {
       expect(fake.sent).toContainEqual({
         method: "POST",
         path: "/api/projects/p-1/memory/notes/competitors/archive",
-        body: { base_revision: 4, reason: "out of date" },
+        body: { base_revision: 4, base_created_at: CREATED, reason: "out of date" },
       });
     });
   });
@@ -701,6 +721,7 @@ describe("Memory review queue", () => {
         summary: "Summary of competitors",
         body: "# competitors\n\nRival B dropped its free tier.\n",
         base_revision: 5,
+        base_created_at: CREATED,
         reason: "still true",
         as_of: null,
         supersedes: null,
@@ -748,7 +769,12 @@ describe("Memory review queue", () => {
     // the owner archives the note from its reader, deletes it permanently and imports a different stale
     // note under the same slug; the archive refreshes the index the queue reads
     const actions = await screen.findByRole("group", { name: "Note actions" });
-    setStale(fake, replacement.revision, "# competitors\n\nA new list from the import.\n");
+    setStale(
+      fake,
+      replacement.revision,
+      "# competitors\n\nA new list from the import.\n",
+      "2026-06-02T10:00:00+00:00",
+    );
     setIndexRevision(fake, replacement.revision);
     fireEvent.click(within(actions).getByRole("button", { name: "Archive" }));
     await waitFor(() => {
@@ -802,6 +828,63 @@ describe("Memory review queue", () => {
       body: "# competitors\n\nA new list from the import.\n",
       base_revision: 5,
     });
+  });
+
+  it("Still true and Archive never write a replacement created under the same slug at the same revision (P19 review r1)", async () => {
+    const fake = new FakeReview();
+    setIndexRevision(fake, 1);
+    setStale(fake, 1, "# competitors\n\nRival A raised its prices.\n");
+    renderAt(fake, "/projects/p-1/memory?review=true");
+    const stale = await card(/^Competitors/);
+    await shownAt(stale, 1);
+    // another session archives and deletes the note and creates a different one under its slug: it starts
+    // at r1 too, and the index still names r1
+    const replacedAt = "2026-06-02T10:00:00+00:00";
+    setStale(fake, 1, "# competitors\n\nA different note.\n", replacedAt);
+    fireEvent.click(within(stale).getByRole("button", { name: "Still true" }));
+    await waitFor(() => {
+      expect(stillTrueBases(fake)).toEqual([1]);
+    });
+    // the write names the note the card showed, so the server refuses it; nothing was written
+    expect(fake.sent.filter((s) => s.method === "PUT")[0]?.body).toMatchObject({
+      body: "# competitors\n\nRival A raised its prices.\n",
+      base_revision: 1,
+      base_created_at: CREATED,
+    });
+    // the card reads again, shows the replacement's text and says the note changed
+    expect(await within(stale).findByText(/A different note/)).toBeInTheDocument();
+    expect(within(stale).queryByText(/Rival A raised its prices/)).toBeNull();
+    expect(
+      within(stale).getByText("The note changed (now r1); read it again."),
+    ).toBeInTheDocument();
+    await waitFor(() => {
+      expect(within(stale).getByRole("button", { name: "Archive" })).toBeEnabled();
+    });
+    fireEvent.click(within(stale).getByRole("button", { name: "Archive" }));
+    await waitFor(() => {
+      expect(fake.sent).toContainEqual({
+        method: "POST",
+        path: "/api/projects/p-1/memory/notes/competitors/archive",
+        body: { base_revision: 1, base_created_at: replacedAt, reason: "out of date" },
+      });
+    });
+  });
+
+  it("Archive on a card whose note was replaced under its slug is refused (P19 review r1)", async () => {
+    const fake = new FakeReview();
+    renderAt(fake, "/projects/p-1/memory?review=true");
+    const stale = await card(/^Competitors/);
+    await shownAt(stale, 4);
+    setStale(fake, 4, "# competitors\n\nA different note.\n", "2026-06-02T10:00:00+00:00");
+    fireEvent.click(within(stale).getByRole("button", { name: "Archive" }));
+    await waitFor(() => {
+      expect(fake.sent).toContainEqual({
+        method: "POST",
+        path: "/api/projects/p-1/memory/notes/competitors/archive",
+        body: { base_revision: 4, base_created_at: CREATED, reason: "out of date" },
+      });
+    });
+    expect(await within(stale).findByText(/A different note/)).toBeInTheDocument();
   });
 
   it("opens the queue for a first held write in an empty memory (P19 review r1)", async () => {
