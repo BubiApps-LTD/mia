@@ -5,14 +5,14 @@
   panel, connect Claude Code with the MCP command and ask a first question.</desc>
   <!-- Colors and the monospace stack are the brand tokens (docs/assets/brand/brand.css, P12.06). -->
   <style>
-    .bg { fill: #0f172a; }
-    .bar { fill: #1e293b; }
-    .dot1 { fill: #ef4444; } .dot2 { fill: #f59e0b; } .dot3 { fill: #22c55e; }
-    text { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; font-size: 14px; fill: #e2e8f0; }
-    .c { fill: #94a3b8; }
-    .p { fill: #b4abff; }
-    .ok { fill: #22c55e; }
-    .hd { fill: #94a3b8; font-size: 13px; }
+    .bg { fill: #0b1220; }
+    .bar { fill: #18233a; }
+    .dot1 { fill: #f47171; } .dot2 { fill: #f2793a; } .dot3 { fill: #5bc58f; }
+    text { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; font-size: 14px; fill: #dcd9cf; }
+    .c { fill: #97a2b4; }
+    .p { fill: #d2aa55; }
+    .ok { fill: #5bc58f; }
+    .hd { fill: #97a2b4; font-size: 13px; }
     .l { opacity: 0; animation-duration: 16s; animation-iteration-count: infinite; }
     .l1 { animation-name: s1; } .l2 { animation-name: s2; } .l3 { animation-name: s3; } .l4 { animation-name: s4; }
     .l5 { animation-name: s5; } .l6 { animation-name: s6; } .l7 { animation-name: s7; } .l8 { animation-name: s8; }

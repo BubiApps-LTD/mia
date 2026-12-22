@@ -36,7 +36,7 @@ Longer per-phase history: [status notes](docs/todo/status-notes.md).
 | P20 | IN_PROGRESS | Public-readiness UX blockers | open P20.18 (phase review; P20.17 done: the installer takes the port from `docker compose config` and parses no `.env`; P20.01–P20.16 done) |
 | P21 | IN_PROGRESS | Agent-first setup | open P21.14 (phase review; P21.06 done with the smoke measurement; P21.09–P21.13 done) ([notes](docs/todo/status-notes.md#p21)) |
 | P22 | DONE | Demo story | — (P22.01–P22.08 done; phase review r0–r2 fixed; the r2 K2 red `test_callers_use_the_name_constants` fixed in 654ee9f5) ([notes](docs/todo/status-notes.md#p22)) |
-| P23 | NOT_STARTED | Brand system | P23.02 (after P22, soft) |
+| P23 | IN_PROGRESS | Brand system | P23.01 (P23.02 done: one token set, violet retired) |
 | P24 | NOT_STARTED | Panel console | P24.01 (after P23, soft) |
 | P25 | NOT_STARTED | README, media, docs and discoverability | P25.01 (after P24, soft); P25.06 is the last README change; P25.09 and P25.10 (⏸M43) follow it |
 
@@ -385,7 +385,7 @@ infra/scripts/gate perf:bench
 
 ### Tasks
 - [ ] ⛓P23.02 **P23.01 — Nameplate logo files from the owner's concept (J-01, J-02, J-03, J-38 re-read for the nameplate).** Spec: [P23](docs/product/public-readiness-demo-brand-tasks.md#p2301).
-- [ ] **P23.02 — One token set across panel and site; violet removed.** Spec: [P23](docs/product/public-readiness-demo-brand-tasks.md#p2302).
+- [x] **P23.02 — One token set across panel and site; violet removed.** Spec: [P23](docs/product/public-readiness-demo-brand-tasks.md#p2302).
 - [ ] ⛓P23.02 **P23.03 — Source marks policy, `NOTICE`, trademark footnote and the one-flag fallback (J-10).** Spec: [P23](docs/product/public-readiness-demo-brand-tasks.md#p2303).
 - [ ] ⛓P23.01,P23.03 **P23.04 — Brand guidelines page and the forbidden-name test.** Spec: [P23](docs/product/public-readiness-demo-brand-tasks.md#p2304).
 

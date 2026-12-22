@@ -43,8 +43,9 @@ LINE_STEP = 0.08  # display pacing of the answer's lines
 HOLD = 8.0  # seconds the finished session stays on screen before the loop restarts
 TOKEN = re.compile(r'mia_[A-Za-z0-9_-]{20,}')
 MCP_PREFIX = 'mcp__mia__'
-COLORS = {'bg': '#0f172a', 'bar': '#1e293b', 'fg': '#e2e8f0', 'dim': '#94a3b8', 'accent': '#b4abff',
-          'ok': '#4ade80'}
+# Dark-theme roles of docs/assets/brand/tokens.json (P23.02): ink ground, soft paper text, brass prompt.
+COLORS = {'bg': '#0b1220', 'bar': '#18233a', 'fg': '#dcd9cf', 'dim': '#97a2b4', 'accent': '#d2aa55',
+          'ok': '#5bc58f'}
 
 
 def _args_summary(args):
