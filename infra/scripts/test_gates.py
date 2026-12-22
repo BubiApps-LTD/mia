@@ -694,6 +694,24 @@ def test_verify_task_dead_lane(root):
     ], summary
 
 
+
+def test_verify_task_demo_names(root):
+    # P22 root cause (P22-K2): tests and fixtures that spelled the demo app names (P22.07, P22.08) passed K1, which
+    # ran only the task's own test files, and turned K2 red at test_demo_identity.py's caller guard. A change under
+    # the guard's caller roots, or to the name constants, queues that guard in K1; other changes do not (K1_ORDER).
+    _k1_repo(root)
+    for rel in ('backend/tests/eval/fixtures/story-notes/decisions.md', 'backend/mia/demo/identity.py',
+                'panel/src/setup/wizard.test.tsx', 'panel/e2e/a.spec.ts', 'infra/smoke/a.py'):
+        write(root, rel, 'x\n')
+        code, out, summary, spans = _k1(root, 4)
+        os.remove(os.path.join(root, rel))
+        assert code == 0, out
+        assert 'PASS demo:names' in [ln.rsplit(' (', 1)[0] for ln in summary], (rel, summary)
+        assert any('pytest' in k and 'tests/unit/test_demo_identity.py' in k for k in spans), (rel, sorted(spans))
+    write(root, 'backend/tests/unit/test_x.py', 'x\n')
+    code, out, summary, _spans = _k1(root, 4, fail='test_demo_identity')
+    assert code == 1 and 'FAIL demo:names' in [ln.rsplit(' (', 1)[0] for ln in summary], summary
+
 # An `echo` that writes multi-line text as two writes with a pause between them, as a loaded machine can: a reader
 # that stops at the first line (`grep -q`) has exited by the second write, which then dies of SIGPIPE.
 SPLIT_ECHO_SHIM = """echo() { local s="$*"
@@ -785,6 +803,7 @@ def main():
                  test_commands, test_triggers,
                  test_container, test_image_size, test_smoke, test_verify_task_lanes, test_verify_task_bash32,
                  test_verify_task_dead_lane, test_verify_task_changed_list_sigpipe, test_verify_task_empty_result,
+                 test_verify_task_demo_names,
                  test_verify_batch_lanes):
         with tempfile.TemporaryDirectory() as root:
             test(root)

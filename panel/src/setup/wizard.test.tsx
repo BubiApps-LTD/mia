@@ -29,10 +29,14 @@ const PASSWORD = "correct horse battery staple";
 /** The code `mia setup-token` printed (P16.15): step 2 sends it with the password. */
 const SETUP_CODE = "mia_setup_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 const KEY_BYTES = new Uint8Array(32).fill(7);
-/** P22.08: the starter questions the backend returns after a done demo load (`mia.demo.questions`). */
+/**
+ * P22.08: starter questions as the backend returns them after a done demo load. The panel shows the texts it
+ * gets, so these stand in with made-up app names; the real ones are built from the demo name constants in
+ * `mia.demo.questions` and tested there (P22 root cause: no test spells a demo name).
+ */
 const DEMO_QUESTIONS: SetupState["starter_questions"] = [
-  { text: "Why is Saffron Ladder earning less than my other apps?", needs: "all_projects" },
-  { text: "Which Mossy Riddle campaign should I pause?", needs: "project" },
+  { text: "Why is Quill Harbor earning less than my other apps?", needs: "all_projects" },
+  { text: "Which Pebble Tiles campaign should I pause?", needs: "project" },
 ];
 
 /** An in-memory stand-in for the panel API of P2.02/P2.03, enough to drive the wizard. */

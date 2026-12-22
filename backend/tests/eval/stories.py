@@ -4,8 +4,8 @@
 """The story eval (P22.07, G-12): one scripted MCP client proves every README claim of the demo story.
 
 A deterministic client on the pattern of ``tests/eval/agent.py``: it knows nothing but the MCP tools and the
-known-truths file, and it never imports ``mia``. It runs the main story S0 ("Why is Saffron Ladder earning
-less than my other apps?"), the six secondary stories S1-S6 of
+known-truths file, and it never imports ``mia``. It runs the main story S0 (why the recipe app earns less than
+the other demo apps), the six secondary stories S1-S6 of
 ``docs/research/public-readiness-2026-12/demo-story.md`` §2 and the two-conversation memory beat (§3) against
 a published demo generation (``--end 2026-09-30``) over a real socket. Every assertion compares a value read
 from a tool result with the truths' ``stories`` section (version 4); the arithmetic (sums, currency
@@ -30,12 +30,17 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
+from string import Template
 from typing import Any, Final, Protocol
 
 from mcp.types import CallToolResult
 
 TRUTHS_VERSION: Final = 4
 FIXTURES: Final = Path(__file__).resolve().parent / "fixtures" / "story-notes"
+"""The memory beat's note texts. They spell no demo name: ``$app``, ``$repo``, ``$annual_ios`` and
+``$annual_android`` are filled in by ``render_note`` (P22 root cause: a rename is ``mia.demo.identity``
+alone)."""
+NOTE_FIELDS: Final = ("app", "repo", "annual_ios", "annual_android")
 BRIEF_LIMIT: Final = 8_500
 """The brief conversation 2 gets stays at most this many bytes (task spec P22.07)."""
 
@@ -746,7 +751,9 @@ async def run_stories(
     )
 
     # M1: the memory beat
-    obs["M1"] = await _memory_beat(memory_writer, memory_reader_factory, human, p.recipe)
+    obs["M1"] = await _memory_beat(
+        memory_writer, memory_reader_factory, human, p.recipe, note_values(overview.value["name"], recipe)
+    )
     return run
 
 
@@ -820,12 +827,32 @@ async def _approval_loop(c: StoryClient, human: Human, project: str, source: str
     )
 
 
-def _fixture(name: str) -> str:
-    return (FIXTURES / name).read_text(encoding="utf-8")
+def note_values(app: str, recipe: Mapping[str, Any]) -> dict[str, str]:
+    """What ``render_note`` fills in: the recipe app's name (``project_overview``), its repository and its
+    annual product identifiers per store (the truths' ``stories.recipe``)."""
+    annual = {p["store"]: p["store_identifier"] for p in recipe["products"] if p["plan"] == "annual"}
+    return {
+        "app": app,
+        "repo": recipe["repository"]["repo"],
+        "annual_ios": annual["app_store"],
+        "annual_android": annual["play_store"],
+    }
+
+
+def render_note(name: str, values: Mapping[str, str]) -> str:
+    """The fixture ``name`` with ``values`` filled in; a missing or unknown field fails."""
+    unknown = sorted(set(values) - set(NOTE_FIELDS))
+    if unknown:
+        raise HarnessError(f"M1: unknown note fields {unknown}")
+    return Template((FIXTURES / name).read_text(encoding="utf-8")).substitute(values)
 
 
 async def _memory_beat(
-    writer: McpClient, open_reader: Callable[[], Awaitable[Any]], human: Human, project: str
+    writer: McpClient,
+    open_reader: Callable[[], Awaitable[Any]],
+    human: Human,
+    project: str,
+    values: Mapping[str, str],
 ) -> Seen[Any]:
     """Conversation 1 writes the topic note, ``product`` and ``decisions`` and logs one runlog entry (the
     texts of demo-story §3, fixtures); conversation 2, a fresh client, reads the brief.
@@ -833,12 +860,14 @@ async def _memory_beat(
     A ``decisions`` note is an owner decision: under the review policy (M40, ADR-0052) an agent's write of it
     is held, so the owner approves it in the panel before conversation 2; the other two notes are written at
     once and stay ``unconfirmed`` until a person confirms them."""
-    plan = json.loads(_fixture("notes.json"))
+    plan = json.loads(render_note("notes.json", values))
     c1 = StoryClient(writer)
     written: dict[str, Seen[Any]] = {}
     for note in plan["conversation_1"]:
         args = {k: note[k] for k in ("slug", "kind", "title", "summary", "reason", "sources")}
-        result = await c1.call("memory_write", {"project": project, **args, "body": _fixture(note["body"])})
+        result = await c1.call(
+            "memory_write", {"project": project, **args, "body": render_note(note["body"], values)}
+        )
         if result.value["outcome"] == "pending_review":
             approved = human.approve_memory(project, result.value["proposal_id"])
             result = joined({"write": result, "approved": Seen(dict(approved), ("panel",))}).map(
@@ -847,7 +876,8 @@ async def _memory_beat(
         written[note["slug"]] = result
     log = plan["runlog"]
     logged = await c1.call(
-        "memory_log", {"project": project, "text": _fixture(log["text"]).strip(), "refs": log["refs"]}
+        "memory_log",
+        {"project": project, "text": render_note(log["text"], values).strip(), "refs": log["refs"]},
     )
     reader, closer = await open_reader()
     try:

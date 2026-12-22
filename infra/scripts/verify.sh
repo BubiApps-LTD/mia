@@ -207,6 +207,10 @@ case "$mode" in
     # P12.05: the site's generated pages follow the catalog, the MCP tools and connector.yaml; P12.06: brand copies.
     changed_has '^(site/|docs/assets/brand/|warehouse/catalog/|deploy/install\.sh|backend/mia/(sitegen|cli|mcp/|connectors/[^/]+/connector\.yaml|connectors/registry|warehouse/catalog))' \
       && run "site:check" $G site:check
+    # P22 root cause: a test or fixture that spells a demo app name passed K1 (the task's own tests only) and turned
+    # K2 red; a change under the name guard's caller roots, or to the name constants, runs that guard in K1.
+    [ -f backend/pyproject.toml ] && changed_has '^(backend/(tests/|mia/demo/identity\.py)|panel/(src|e2e)/|infra/smoke/)' \
+      && run "demo:names" bash -c "cd backend && uv run pytest -q tests/unit/test_demo_identity.py -k 'name_constants or name_goldens or working_names'"
     if [ -f backend/pyproject.toml ] && changed_has '^backend/'; then
       run "ruff" bash -c "cd backend && uv run ruff check . && uv run ruff format --check ."
       run "mypy" bash -c "cd backend && uv run mypy"

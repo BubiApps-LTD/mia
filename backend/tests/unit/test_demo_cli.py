@@ -19,6 +19,7 @@ import pytest
 from mia import cli
 from mia.demo.identity import PROJECT_NAMES
 from mia.demo.questions import starter_questions
+from mia.demo.repo import DEMO_REPO
 from mia.demo.window import window_start
 
 GOLDEN = Path(__file__).resolve().parents[1] / "fixtures" / "demo_cli" / "end-2026-09-30.txt"
@@ -47,7 +48,7 @@ def test_demo_output_equals_the_golden_file(tmp_path: Path, capsys: pytest.Captu
     assert lines[0] == (
         "MIA demo: synthetic data for 3 apps (iOS + Android), 2025-10-01 to 2026-09-30 (UTC), seed 20260101"
     )
-    assert "repository demo-studio/saffron-ladder (local copy)" in out
+    assert f"repository {DEMO_REPO} (local copy)" in out
     assert "GA4" in next(line for line in lines if line.startswith(f"  {RECIPE}"))
     assert re.search(r"^pulls written: [1-9]\d*, already in the lake: 0$", out, re.M)
     assert f"project memory: {PUZZLE} 4 notes, {RECIPE} 1 note" in lines

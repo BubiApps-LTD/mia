@@ -370,6 +370,9 @@ _NAME_GOLDENS = {
     "backend/tests/fixtures/memory/brief.md": "golden of test_memory_index, refreshed on a rename",
     "backend/tests/fixtures/memory/index.md": "golden of test_memory_index, refreshed on a rename",
     "backend/tests/fixtures/memory/export/index.md": "golden of test_memory_export, refreshed on a rename",
+    "backend/tests/fixtures/demo_cli/end-2026-09-30.txt": (
+        "golden of test_demo_cli (what `mia demo` prints), refreshed on a rename with MIA_REGENERATE_GOLDEN=1"
+    ),
 }
 
 

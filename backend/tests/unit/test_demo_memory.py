@@ -29,9 +29,11 @@ from mia.demo.identity import (
     REFUND_PROJECT_ID,
     STORY_PROJECT_ID,
     build_identity,
-    repository_name,
+    product_prefix,
 )
 from mia.demo.memory import seed_memory
+from mia.demo.repo import DEMO_REPO
+from mia.demo.story import store_identifier
 from mia.mcp.reader import Caller
 from mia.memory.budget import MAX_OVERVIEW_BODY_BYTES, size
 from mia.memory.figures import find_figures
@@ -40,6 +42,7 @@ from mia.state import open_state, state_path
 from mia.state.projects import ProjectStore
 from mia.state.schema import memory_revisions
 from tests._admin_setup import setup_code
+from tests.eval.stories import NOTE_FIELDS, render_note
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
 NOW = datetime(2026, 12, 22, 9, 0, tzinfo=UTC)
@@ -87,14 +90,14 @@ async def test_the_recipe_apps_brief_holds_the_seeded_overview(site: TestClient)
     body = overview.body
     for fact in ("Turkey", "United States", "Germany", "Brazil", "Japan", "annual", "monthly", "7-day"):
         assert fact in body, fact
-    assert f"repository {repository_name('saffron-ladder')}" in body
+    assert f"repository {DEMO_REPO}" in body
     assert "React Native" in body
     assert size(body) <= MAX_OVERVIEW_BODY_BYTES
     assert 300 <= size(body) <= 700  # about 490 B (task spec P22.07)
     data = await _overview(site, STORY_PROJECT_ID)
     brief = data["memory"]["brief"]
     assert "React Native" in brief
-    assert repository_name("saffron-ladder") in brief
+    assert DEMO_REPO in brief
     assert data["memory"]["notes"] == 1
     # the habit tracker stays empty: the memory beat of scn_project_memory starts there
     assert MemoryStore(_engine(site)).list(REFUND_PROJECT_ID) == []
@@ -141,7 +144,38 @@ def _note_texts(site: TestClient) -> list[tuple[str, str]]:
     ]
     fixtures = sorted(STORY_NOTES.glob("*.md")) + sorted(STORY_NOTES.glob("*.txt"))
     assert {f.stem for f in fixtures} >= {"topic", "product", "decisions", "runlog"}
-    return seeded + [(f.name, f.read_text(encoding="utf-8")) for f in fixtures]
+    values = _note_values()
+    return seeded + [(f.name, render_note(f.name, values)) for f in fixtures]
+
+
+def _note_values() -> dict[str, str]:
+    """The memory beat's fields from the name constants (the story eval reads them from tools and truths)."""
+    [recipe] = [p for p in build_identity().projects if p.project_id == STORY_PROJECT_ID]
+    annual = {
+        s: store_identifier(product_prefix(STORY_PROJECT_ID), "annual", s)
+        for s in ("app_store", "play_store")
+    }
+    values = {
+        "app": recipe.name,
+        "repo": DEMO_REPO,
+        "annual_ios": annual["app_store"],
+        "annual_android": annual["play_store"],
+    }
+    assert tuple(values) == NOTE_FIELDS
+    return values
+
+
+def test_the_story_notes_spell_no_demo_name_and_render_from_the_constants() -> None:
+    # P22 root cause: the fixtures hold placeholders, so a rename is ``mia.demo.identity`` alone
+    values = _note_values()
+    rendered = {f.name: render_note(f.name, values) for f in sorted(STORY_NOTES.iterdir())}
+    for name, text in rendered.items():
+        raw = (STORY_NOTES / name).read_text(encoding="utf-8")
+        assert not [v for v in values.values() if v in raw], name
+        assert "$" not in text, name
+    assert f'Meta "{values["app"]} android main"' in rendered["decisions.md"]
+    assert f"`{values['annual_android']}` in core.products" in rendered["topic.md"]
+    assert f"repo:{DEMO_REPO}:app.json" in rendered["notes.json"]
 
 
 def test_no_seeded_or_fixture_note_holds_an_undated_figure(site: TestClient) -> None:
