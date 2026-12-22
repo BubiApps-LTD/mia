@@ -13,6 +13,7 @@ its key in the volume mia-keys, P21.01) while an install that already has a host
 image is pinned to the pyproject version; with 8790 taken it picks the next free loopback port and passes it
 as MIA_PORT (compose derives MIA_LOCAL_URL from it); it ends with the first-start banner read from
 `docker logs mia` (P21.02). Run: python3 this file"""
+import json
 import re
 import os
 import shutil
@@ -71,7 +72,7 @@ def run(home, *, docker=True, env_extra=None):
     bindir = os.path.join(home, 'bin')
     os.makedirs(bindir, exist_ok=True)
     for tool in ('curl', 'head', 'chmod', 'mkdir', 'cat', 'mv', 'rm', 'dirname', 'wc', 'tr', 'id', 'cmp', 'awk',
-                 'sleep', 'date'):
+                 'sleep', 'date', 'grep'):
         path = shutil.which(tool)
         if path and not os.path.exists(os.path.join(bindir, tool)):
             os.symlink(path, os.path.join(bindir, tool))
@@ -117,7 +118,7 @@ def test_installs_compose_and_starts_without_a_host_key():
         assert r.returncode == 0, r.stdout + r.stderr
         d = os.path.join(home, 'mia')
         assert not os.path.exists(os.path.join(d, 'mia_master_key')), 'the installer made a host key file'
-        assert not os.path.exists(os.path.join(d, 'compose.secret.yaml')), 'a fresh install got the secret path'
+        assert not os.path.exists(os.path.join(d, 'compose.override.yaml')), 'a fresh install got the secret path'
         for name in ('compose.yaml', 'Caddyfile'):
             want = open(os.path.join(REPO, 'deploy', name), 'rb').read()
             assert open(os.path.join(d, name), 'rb').read() == want, f'{name} differs from deploy/{name}'
@@ -272,7 +273,10 @@ def test_ignores_port_lines_inside_a_multiline_value():
 
 def test_rerun_with_a_host_key_keeps_the_secret_path_and_honours_mia_dir():
     """An install made by the earlier script keeps its host key file as the Docker secret: the script adds a
-    compose override that mounts it (the secret wins over the mia-keys volume, P21.01) and never touches it."""
+    compose override that mounts it (the secret wins over the mia-keys volume, P21.01) and never touches it.
+    P21 review r2: the override is `compose.override.yaml`, the file a plain `docker compose up` in the folder
+    loads by itself, so a later start without the script or `-f` still mounts the key; the script starts MIA
+    with exactly that plain command."""
     with tempfile.TemporaryDirectory() as home:
         target = os.path.join(home, 'srv', 'mia')
         os.makedirs(target)
@@ -286,14 +290,44 @@ def test_rerun_with_a_host_key_keeps_the_secret_path_and_honours_mia_dir():
         assert open(key, 'rb').read() == first, 'the run replaced the master key'
         assert stat.S_IMODE(os.stat(key).st_mode) == 0o400
         assert 'existing master key' in r.stdout.lower(), r.stdout
-        override = os.path.join(target, 'compose.secret.yaml')
+        assert not os.path.exists(os.path.join(target, 'compose.secret.yaml')), 'a plain compose up skips it'
+        override = os.path.join(target, 'compose.override.yaml')
         text = open(override).read()
-        assert 'secrets:' in text and '- mia_master_key' in text and 'file: ./mia_master_key' in text, text
+        assert 'secrets:' in text and '- mia_master_key' in text and 'mia_master_key}' in text, text
         calls = docker_calls(home)
         up = [c for c in calls if c.startswith('compose') and ' up ' in c + ' ']
-        assert len(up) == 1 and f'-f {target}/compose.yaml -f {override}' in up[0], up
+        assert len(up) == 1 and f'--project-directory {target} up' in up[0] and ' -f ' not in up[0], up
         assert not any('chown' in c for c in calls), calls
         assert not os.path.exists(os.path.join(home, 'mia')), 'MIA_DIR was ignored'
+        # A second run keeps the override it wrote.
+        r = run(home, env_extra={'MIA_DIR': target})
+        assert r.returncode == 0 and open(override).read() == text, r.stdout + r.stderr
+        real = shutil.which('docker')
+        if real and subprocess.run([real, 'compose', 'version'], capture_output=True).returncode == 0:
+            # The real Compose: the plain command of a later start mounts the host key as the secret.
+            cfg = subprocess.run([real, 'compose', '--project-directory', target, 'config', '--format', 'json'],
+                                 capture_output=True, text=True, env={**os.environ, 'MIA_MASTER_KEY_FILE': ''})
+            assert cfg.returncode == 0, cfg.stderr
+            conf = json.loads(cfg.stdout)
+            assert [s['source'] for s in conf['services']['mia']['secrets']] == ['mia_master_key'], conf
+            assert conf['secrets']['mia_master_key']['file'] == key, conf['secrets']
+
+
+def test_a_foreign_compose_override_without_the_key_stops_the_upgrade():
+    """P21 review r2: an operator's own compose.override.yaml is never overwritten. Without the key secret in
+    it, a plain `docker compose up` would start without the host key, so the script stops before any start."""
+    with tempfile.TemporaryDirectory() as home:
+        target = os.path.join(home, 'mia')
+        os.makedirs(target)
+        with open(os.path.join(target, 'mia_master_key'), 'wb') as f:
+            f.write(os.urandom(32))
+        own = 'services:\n  mia:\n    environment:\n      TZ: UTC\n'
+        with open(os.path.join(target, 'compose.override.yaml'), 'w') as f:
+            f.write(own)
+        r = run(home)
+        assert r.returncode != 0 and 'compose.override.yaml' in r.stderr, r.stdout + r.stderr
+        assert open(os.path.join(target, 'compose.override.yaml')).read() == own
+        assert not any(' up ' in c + ' ' for c in docker_calls(home)), docker_calls(home)
 
 
 def test_short_readable_and_documented():

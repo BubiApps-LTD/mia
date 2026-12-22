@@ -79,12 +79,14 @@ say "installing into $MIA_DIR"
 [ -z "$PICKED" ] || { printf '\nMIA_PORT=%s\n' "$PORT" >>"$MIA_DIR/.env"; say "port 8790 is taken; using $PORT"; }
 
 # 3. MIA creates the master key on its first start in the volume mia-keys. An install whose key is a host
-#    file (mia_master_key, made by an earlier version of this script) keeps that file as the Docker secret.
-SECRET=
+#    file (mia_master_key, made by an earlier version of this script) keeps it as the Docker secret through
+#    compose.override.yaml, which a plain `docker compose up` loads too; an operator's own override is kept.
+SECRET=; OVR="$MIA_DIR/compose.override.yaml"
 if [ -e "$MIA_DIR/mia_master_key" ]; then
-  SECRET="$MIA_DIR/compose.secret.yaml"; printf 'services:\n  mia:\n    secrets:\n      - %s\nsecrets:\n  %s:\n    file: ./%s\n' \
-    mia_master_key mia_master_key mia_master_key >"$SECRET"
-  say "keeping the existing master key $MIA_DIR/mia_master_key"
+  SECRET=1; say "keeping the existing master key $MIA_DIR/mia_master_key"
+  if [ ! -e "$OVR" ]; then printf 'services:\n  mia:\n    secrets:\n      - %s\nsecrets:\n  %s:\n    file: %s\n' \
+    mia_master_key mia_master_key "\${MIA_MASTER_KEY_FILE:-./mia_master_key}" >"$OVR"
+  elif ! grep -q mia_master_key "$OVR"; then die "add the secret mia_master_key to $OVR (docs/operations/upgrade-diagnostics.md)"; fi
 fi
 
 # 4. The compose file (one service, the data and key volumes) and the Caddyfile of the optional HTTPS profile.
@@ -93,10 +95,7 @@ for f in compose.yaml Caddyfile; do
   mv "$MIA_DIR/$f.tmp" "$MIA_DIR/$f"
 done
 
-dc() {
-  if [ -n "$SECRET" ]; then docker compose --project-directory "$MIA_DIR" -f "$MIA_DIR/compose.yaml" -f "$SECRET" "$@"
-  else docker compose --project-directory "$MIA_DIR" -f "$MIA_DIR/compose.yaml" "$@"; fi
-}
+dc() { docker compose --project-directory "$MIA_DIR" "$@"; }
 
 # 5. Pull the image, then start and wait for the health check.
 say "pulling $IMAGE"

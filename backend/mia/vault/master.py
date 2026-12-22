@@ -233,8 +233,8 @@ def _key_needed(path: Path, key_ids: tuple[str, ...]) -> MasterKeyError:
         f"no master key at {path}, but the data folder holds credentials sealed with {', '.join(key_ids)}; "
         "a new key would open none of them, so none is generated. Give MIA the install's key: an "
         "install whose key is the host file mia_master_key mounts it as the Docker secret (re-run "
-        "deploy/install.sh, which writes compose.secret.yaml, or add `-f compose.secret.yaml` to docker "
-        "compose), or copy the key into the key volume (docs/operations/upgrade-diagnostics.md)"
+        "deploy/install.sh, which writes compose.override.yaml next to compose.yaml, the override a plain "
+        "`docker compose up` loads; docs/operations/upgrade-diagnostics.md shows that file)"
     )
 
 

@@ -45,7 +45,8 @@ def test_service_start_refuses_a_new_key_over_saved_credentials(tmp_path: Path) 
     with pytest.raises(MasterKeyError) as caught, TestClient(app):
         pass
     assert key_id in str(caught.value)
-    assert "compose.secret.yaml" in str(caught.value)
+    # P21 review r2: the override a plain `docker compose up` loads by itself.
+    assert "compose.override.yaml" in str(caught.value)
     assert not new_key.exists()
 
 
