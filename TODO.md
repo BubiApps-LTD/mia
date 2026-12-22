@@ -32,7 +32,7 @@ Longer per-phase history: [status notes](docs/todo/status-notes.md).
 | P16 | IN_PROGRESS | MCP parity infrastructure and agent-first setup | P16.28 (P16.27 done: the setup token reads the guides; P16.26 done; P16.01–P16.03 decided; P16.10 printed link; P16.14 `mia setup-token`; P16.15 admin setup page) ([notes](docs/todo/status-notes.md#p16)) |
 | P17 | IN_PROGRESS | MCP tools for every panel screen | P17.45 open (reveal page table access without read scope); (P17.44 reveal page table access done; P17.33 strict `mcp:parity` done) ([notes](docs/todo/status-notes.md#p17)) |
 | P18 | IN_PROGRESS | Project memory: store, budgets and agent access | P18.23, P18.24, P18.25 (phase review: P18.23 known issue; P18.19–P18.22 done; P18.07 figure check built, ADR-0053) ([notes](docs/todo/status-notes.md#p18)) |
-| P19 | IN_PROGRESS | Project memory: panel, curation and portability | P19.21 (phase-review leftover) ([notes](docs/todo/status-notes.md#p19)) |
+| P19 | IN_PROGRESS | Project memory: panel, curation and portability | — (phase-review leftovers P19.16–P19.21 done) ([notes](docs/todo/status-notes.md#p19)) |
 | P20 | IN_PROGRESS | Public-readiness UX blockers | P20.12, P20.13, P20.14, P20.15, P20.16 (phase review follow-ups; P20.01–P20.11 done) |
 | P21 | NOT_STARTED | Agent-first setup | P21.01 (after P20 and P16, soft) |
 | P22 | NOT_STARTED | Demo story | P22.01 (after P21, soft) |
@@ -309,7 +309,7 @@ infra/scripts/gate memory:budget
 - [x] ⛓P19.16 **P19.18 — An approved held write counts once against the agent's write rate.** `backend/mia/memory/service.py:619`, [scenario](docs/product/project-memory-tasks.md#p1918-review). Kaynak: P19 faz review. Kritik yol.
 - [x] ⛓P19.16 **P19.19 — Edit and approve keeps `as_of` and `supersedes`.** `panel/src/projects/memory/memory-review.tsx:289`, [scenario](docs/product/project-memory-tasks.md#p1919-review). Kaynak: P19 faz review.
 - [x] ⛓P19.19 **P19.20 — The approval diff shows a change of `as_of` or `supersedes`.** `backend/mia/panel_api/memory.py:466`, [scenario](docs/product/project-memory-tasks.md#p1920-review). Kaynak: P19 faz review. Kritik yol.
-- [ ] ⛓P19.20 **P19.21 — Still true never verifies a revision the owner has not seen.** `panel/src/projects/memory/memory-review.tsx:528`, [scenario](docs/product/project-memory-tasks.md#p1921-review). Kaynak: P19 faz review.
+- [x] ⛓P19.20 **P19.21 — Still true never verifies a revision the owner has not seen.** `panel/src/projects/memory/memory-review.tsx:528`, [scenario](docs/product/project-memory-tasks.md#p1921-review). Kaynak: P19 faz review.
 
 ### Kabul kriterleri
 - `scn_project_memory` passes on the demo site; `mcp:parity` lists every memory tool with its panel route or a reasoned exemption.

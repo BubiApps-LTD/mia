@@ -455,6 +455,50 @@ describe("Memory review queue", () => {
     expect(fake.sent.filter((s) => s.method === "PUT")).toEqual([]);
   });
 
+  it("keeps Still true off a changed revision until the owner opened it (P19.21)", async () => {
+    const fake = new FakeReview();
+    // the queue shows r4; another session saved r5 with the same title and a changed body
+    fake.notes.competitors = view("competitors", {
+      title: "Competitors",
+      revision: 5,
+      body: "# competitors\n\nRival B dropped its free tier.\n",
+    });
+    renderAt(fake, "/projects/p-1/memory?review=true");
+    const stale = await card(/^Competitors/);
+    fake.overview = {
+      ...fake.overview,
+      notes: fake.overview.notes.map((n) => (n.slug === "competitors" ? { ...n, revision: 5 } : n)),
+    };
+    fireEvent.click(within(stale).getByRole("button", { name: "Still true" }));
+    expect(await within(stale).findByText(/changed since you read it/)).toBeInTheDocument();
+    // the refreshed card (now r5) does not verify text the owner has not opened
+    await waitFor(() => {
+      expect(within(stale).getByRole("button", { name: "Still true" })).toBeDisabled();
+    });
+    expect(within(stale).queryByText(/Rival B dropped its free tier/)).toBeNull();
+    fireEvent.click(within(stale).getByRole("button", { name: "Show r5" }));
+    expect(within(stale).getByText(/Rival B dropped its free tier/)).toBeInTheDocument();
+    expect(within(stale).getByRole("button", { name: "Still true" })).toBeEnabled();
+    fireEvent.click(within(stale).getByRole("button", { name: "Still true" }));
+    await waitFor(() => {
+      expect(fake.sent).toContainEqual({
+        method: "PUT",
+        path: "/api/projects/p-1/memory/notes/competitors",
+        body: {
+          kind: "topic",
+          title: "Competitors",
+          summary: "Summary of competitors",
+          body: "# competitors\n\nRival B dropped its free tier.\n",
+          base_revision: 5,
+          reason: "still true",
+          as_of: null,
+          supersedes: null,
+        },
+      });
+    });
+    expect(fake.sent.filter((s) => s.method === "PUT")).toHaveLength(1);
+  });
+
   it("opens the queue for a first held write in an empty memory (P19 review r1)", async () => {
     const fake = new FakeReview();
     fake.overview = {

@@ -4,7 +4,12 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { type ReactNode, type SyntheticEvent, useId, useState } from "react";
 
-import type { MemoryIndexNote, MemoryOverview, MemoryProposalView } from "@/api/client";
+import type {
+  MemoryIndexNote,
+  MemoryNoteView,
+  MemoryOverview,
+  MemoryProposalView,
+} from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
 import { memoryQueryKey, useMemoryProposals } from "@/api/queries";
 import { ErrorText, Field } from "@/components/form";
@@ -528,6 +533,11 @@ function StaleNote({ projectId, note }: { projectId: string; note: MemoryIndexNo
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const params = { path: { project_id: projectId, slug: note.slug } };
+  // The revision the owner has read: the queued one, or a newer one only once they opened it (P19.21).
+  const [reviewed, setReviewed] = useState(note.revision);
+  const [changed, setChanged] = useState<MemoryNoteView | null>(null);
+  const [opened, setOpened] = useState(false);
+  const unread = changed !== null && !opened;
 
   // "Still true": the owner saves the note unchanged; a person's write sets verified today (P18.09).
   async function stillTrue() {
@@ -541,8 +551,10 @@ function StaleNote({ projectId, note }: { projectId: string; note: MemoryIndexNo
       return;
     }
     // Still true verifies the revision the owner reviewed, never a newer one (P19 review r1)
-    if (current.revision !== note.revision) {
+    if (current.revision !== reviewed) {
       setBusy(false);
+      setChanged(current);
+      setOpened(false);
       setError(
         `The note changed since you read it (now r${String(current.revision)}); read it again before marking it as still true.`,
       );
@@ -558,7 +570,7 @@ function StaleNote({ projectId, note }: { projectId: string; note: MemoryIndexNo
           title: current.title,
           summary: current.summary,
           body: current.body,
-          base_revision: note.revision,
+          base_revision: reviewed,
           reason: "still true",
           as_of: current.as_of,
           supersedes: current.supersedes,
@@ -595,7 +607,7 @@ function StaleNote({ projectId, note }: { projectId: string; note: MemoryIndexNo
       <div role="group" aria-label="Note review" className="flex flex-wrap gap-2">
         <Button
           size="sm"
-          disabled={busy}
+          disabled={busy || unread}
           onClick={() => {
             void stillTrue();
           }}
@@ -613,8 +625,30 @@ function StaleNote({ projectId, note }: { projectId: string; note: MemoryIndexNo
         >
           Archive
         </Button>
+        {unread ? (
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              setOpened(true);
+              setReviewed(changed.revision);
+              setError(null);
+            }}
+          >
+            {`Show r${String(changed.revision)}`}
+          </Button>
+        ) : null}
       </div>
       {error === null ? null : <ErrorText>{error}</ErrorText>}
+      {changed !== null && opened ? (
+        <pre
+          aria-label={`Note text at r${String(changed.revision)}`}
+          tabIndex={0}
+          className="max-h-80 overflow-auto rounded-md bg-muted p-3 font-mono text-xs leading-5 whitespace-pre-wrap"
+        >
+          {`${changed.title}\n${changed.summary}\n\n${changed.body}`}
+        </pre>
+      ) : null}
     </Card>
   );
 }
