@@ -31,12 +31,10 @@ busy() { if command -v nc >/dev/null 2>&1; then nc -z 127.0.0.1 "$1" >/dev/null 
 # on every run; read here as compose does: `export`, blanks (also after `=`), CRLF, quotes, an inline ` #`
 # comment, and a quoted value spanning lines is text, not assignments), else 8790 or, when that is taken and no `mia`
 # container holds it, the next free port (saved in .env so a re-run keeps it). The banner names it.
-# unq Q TEXT: TEXT holds a closing Q (a double-quoted value skips backslash escapes).
+# unq Q TEXT: TEXT holds a closing Q, one no backslash precedes (compose skips \' and \" in either quoting).
 unq() {
-  s=$2; r=
-  if [ "$1" = '"' ]; then while case $s in *\\*) true ;; *) false ;; esac; do
-    r=$r${s%%\\*}; s=${s#*\\}; s=${s#?}; done; fi
-  case $r$s in *"$1"*) return 0 ;; *) return 1 ;; esac
+  s=$2; while case $s in *"$1"*) true ;; *) false ;; esac; do
+    case ${s%%"$1"*} in *\\) s=${s#*"$1"} ;; *) return 0 ;; esac; done; return 1
 }
 PORT=${MIA_PORT:-}; open=
 if [ -z "$PORT" ] && [ -f "$MIA_DIR/.env" ]; then
