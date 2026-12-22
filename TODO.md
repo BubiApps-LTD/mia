@@ -36,7 +36,7 @@ Longer per-phase history: [status notes](docs/todo/status-notes.md).
 | P20 | IN_PROGRESS | Public-readiness UX blockers | open P20.18 (phase review; P20.17 done: the installer takes the port from `docker compose config` and parses no `.env`; P20.01–P20.16 done) |
 | P21 | IN_PROGRESS | Agent-first setup | open P21.14 (phase review; P21.06 done with the smoke measurement; P21.09–P21.13 done) ([notes](docs/todo/status-notes.md#p21)) |
 | P22 | DONE | Demo story | — (P22.01–P22.08 done; phase review r0–r2 fixed; the r2 K2 red `test_callers_use_the_name_constants` fixed in 654ee9f5) ([notes](docs/todo/status-notes.md#p22)) |
-| P23 | IN_PROGRESS | Brand system | — (P23.01–P23.04 done: the nameplate files, one token set, vendor files or text tiles behind one flag, the brand page and the hashed forbidden-name scan) |
+| P23 | IN_PROGRESS | Brand system | open P23.05, P23.06, P23.07 (phase review; P23.01–P23.04 done: the nameplate files, one token set, vendor files or text tiles behind one flag, the brand page and the hashed forbidden-name scan) |
 | P24 | NOT_STARTED | Panel console | P24.01 (after P23, soft) |
 | P25 | NOT_STARTED | README, media, docs and discoverability | P25.01 (after P24, soft); P25.06 is the last README change; P25.09 and P25.10 (⏸M43) follow it |
 
@@ -388,6 +388,9 @@ infra/scripts/gate perf:bench
 - [x] **P23.02 — One token set across panel and site; violet removed.** Spec: [P23](docs/product/public-readiness-demo-brand-tasks.md#p2302).
 - [x] ⛓P23.02 **P23.03 — Source marks policy, `NOTICE`, trademark footnote and the one-flag fallback (J-10).** Spec: [P23](docs/product/public-readiness-demo-brand-tasks.md#p2303).
 - [x] ⛓P23.01,P23.03 **P23.04 — Brand guidelines page and the forbidden-name test.** Spec: [P23](docs/product/public-readiness-demo-brand-tasks.md#p2304).
+- [ ] **P23.05 — The forbidden-name scan finds a dotted abbreviation before a file extension.** `infra/scripts/forbidden_names.py:47`: the pattern takes the extension's first letter into the match, so `X.Q.Z.md` is dropped by the boundary check and the abbreviation is never tried alone. Kaynak: P23 faz review.
+- [ ] **P23.06 — Source marks that fill their box stay under the MIA mark in the panel.** `panel/src/sources/provider-mark.tsx:45`: in logos mode the TikTok Ads image fills the 40 px box (border included) and is larger than the 32 px sidebar MIA mark, against the P23.03 size rule. Kaynak: P23 faz review.
+- [ ] **P23.07 — ECB and GitHub cards follow the source-marks flag on the site home page.** `site/src/content/docs/index.mdx:67`: both sources stay plain text under the grid in `logos` mode and are no text cards in `text` mode, and `site:check` builds its expected cards from the same grid, so it misses them. Kaynak: P23 faz review.
 
 ### Kabul kriterleri
 - Every task's red-first test was red before its code and is green; `gates:test` (`test_brand.py`, `test_forbidden_names.py`), `site:check`, `lang:check`, `invariants:check`, `docs:check` and the panel tests, budget and rendered-contrast e2e are green.
