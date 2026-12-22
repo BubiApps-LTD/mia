@@ -455,6 +455,60 @@ def test_a_configured_key_file_is_the_key_it_keeps_and_backs_up():
         assert not any(c.startswith('compose') and ' up ' in c + ' ' for c in docker_calls(home))
 
 
+def write_fake_sudo_and_mv(fakes):
+    """A `sudo` and an `mv` that run a second refresh while the first is between its read and its rename: the
+    first `mv` starts the second refresh and waits until its `sudo` runs (its redirection has opened its output
+    file by then); that `sudo` waits for RELEASE and then fails, as a canceled password prompt does."""
+    os.makedirs(fakes, exist_ok=True)
+    with open(os.path.join(fakes, 'sudo'), 'w') as f:
+        f.write('#!/bin/sh\nif [ -n "${SECOND:-}" ]; then : >"$FLAG"\n'
+                '  while [ ! -e "$RELEASE" ]; do sleep 0.05; done; echo "sudo: canceled" >&2; exit 1; fi\n'
+                'exec "$@"\n')
+    with open(os.path.join(fakes, 'mv'), 'w') as f:
+        f.write('#!/bin/sh\nif [ -z "${SECOND:-}" ] && [ ! -e "$MARK" ]; then : >"$MARK"\n'
+                '  (SECOND=1 /bin/sh -c "$CMD"; : >"$DONE") >/dev/null 2>&1 &\n'
+                '  i=0; while [ ! -e "$FLAG" ] && [ $i -lt 200 ]; do sleep 0.05; i=$((i + 1)); done\n'
+                'fi\nexec /bin/mv "$@"\n')
+    for name in ('sudo', 'mv'):
+        os.chmod(os.path.join(fakes, name), 0o755)
+
+
+def test_concurrent_backup_refreshes_never_leave_an_empty_backup():
+    """P21 review r2 (P21-R2-2): two refreshes of the printed backup command in one folder. The second opens its
+    output while the first has read the key but not yet renamed its copy, then its sudo prompt is canceled. The
+    backup still holds the key byte for byte and no temporary file stays behind."""
+    with tempfile.TemporaryDirectory() as home:
+        r = run(home)
+        assert r.returncode == 0, r.stdout + r.stderr
+        key = os.path.join(home, 'mia', 'mia_master_key')
+        cmd = backup_command(r.stdout)
+        work = os.path.join(home, 'backups')
+        os.makedirs(work)
+        backup = os.path.join(work, 'mia_master_key.backup')
+        with open(backup, 'wb') as f:
+            f.write(os.urandom(32))
+        fakes = os.path.join(home, 'fakes')
+        write_fake_sudo_and_mv(fakes)
+        sig = os.path.join(home, 'sig')
+        os.makedirs(sig)
+        names = ('MARK', 'FLAG', 'RELEASE', 'DONE')
+        env = {'PATH': fakes + os.pathsep + '/usr/bin:/bin', 'HOME': home, 'CMD': cmd,
+               **{n: os.path.join(sig, n.lower()) for n in names}}
+        first = subprocess.run(['/bin/sh', '-c', cmd], cwd=work, env=env, capture_output=True, text=True,
+                               timeout=30)
+        assert os.path.exists(env['FLAG']), 'the second refresh never reached its sudo prompt'
+        with open(env['RELEASE'], 'w'):
+            pass
+        for _ in range(200):
+            if os.path.exists(env['DONE']):
+                break
+            subprocess.run(['sleep', '0.05'])
+        assert os.path.exists(env['DONE']), 'the second refresh did not end'
+        assert first.returncode == 0, first.stderr
+        assert open(backup, 'rb').read() == open(key, 'rb').read(), 'a concurrent refresh emptied the backup'
+        assert sorted(os.listdir(work)) == ['mia_master_key.backup'], os.listdir(work)
+
+
 def test_short_readable_and_documented():
     text = open(SCRIPT, encoding='utf-8').read()
     assert text.startswith('#!/bin/sh\n'), 'install.sh must be POSIX sh (curl ... | sh)'
