@@ -785,6 +785,56 @@ async def test_setup_token_demo_reads_reach_only_the_demo_projects(
         assert not note.is_error, note.content
 
 
+async def test_setup_token_reads_the_portfolio_while_every_project_is_a_demo_project(
+    data_dir: Path, captured: pytest.LogCaptureFixture
+) -> None:
+    """P21.11 (P21-R1-1): the setup agent's ``portfolio`` read works on a fresh demo install, as P21.04
+    promises, and is refused for the setup principal as soon as one project outside the demo set exists
+    (even one with only a private note); the per-project demo reads go on (U-09)."""
+    from datetime import UTC, datetime
+
+    from mia.memory.service import MemoryService
+    from mia.memory.store import NoteContent, WriteMeta
+    from mia.state.demo import demo_only
+    from mia.state.projects import ProjectStore
+
+    token = _demo_install(data_dir, status="done", publish=True)
+    with TestClient(create_app(), base_url="http://127.0.0.1:8790") as client:
+        engine = client.app.state.state_engine  # type: ignore[attr-defined]
+        access = await _verified(client, token)
+        assert access is not None
+        # the demo also holds unassigned (project_id NULL) rows of its own connections; they are synthetic too
+        sql = f"SELECT DISTINCT project_id FROM {CORE_TABLE} WHERE project_id IS NOT NULL ORDER BY 1"  # noqa: S608
+
+        # three demo projects, nothing else: the portfolio answers (red before P21.11: refused)
+        rows = await _call(client, access, "sql_query", {"project": "portfolio", "sql": sql})
+        assert not rows.is_error, rows.content
+        assert next(iter(rows.structured_content)) == "provenance"  # U-03: provenance first
+        assert rows.structured_content["rows"] == [[p] for p in sorted(DEMO_PROJECTS)]
+
+        # the owner adds a fourth project with a note: portfolio refused, the demo projects still answer
+        private = ProjectStore(engine).create_project("Private Diary")
+        meta = WriteMeta(author_kind="owner", client_name="panel", reason="note", sources=("owner",))
+        content = NoteContent(
+            kind="overview",
+            title="Overview",
+            summary="The private launch plans of the owner",
+            body="# Overview\n\n- secret plan\n",
+        )
+        MemoryService(engine).create(private, "overview", content, meta, now=datetime.now(UTC))
+        assert demo_only(engine)
+        answer = await _refused(client, access, "sql_query", {"project": "portfolio", "sql": sql})
+        assert "portfolio scope needs a token for all projects" in answer
+        assert private not in answer
+        one = await _call(client, access, "sql_query", {"project": "prj-puzzle-pals", "sql": sql})
+        assert not one.is_error, one.content
+        assert one.structured_content["rows"] == [["prj-puzzle-pals"]]
+        answer = await _refused(client, access, "memory_read", {"project": private, "slugs": ["overview"]})
+        assert "secret plan" not in answer
+        listed = await _call(client, access, "projects_list", {})
+        assert {p["project_id"] for p in listed.structured_content["projects"]} == DEMO_PROJECTS
+
+
 async def test_setup_token_reads_answer_as_without_a_generation_while_the_demo_runs(
     data_dir: Path, captured: pytest.LogCaptureFixture
 ) -> None:

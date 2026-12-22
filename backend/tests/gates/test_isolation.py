@@ -1047,8 +1047,24 @@ async def test_the_setup_principal_is_refused_once_real_data_exists(data_dir: Pa
         demo_projects = {p["project_id"] for p in listed.structured_content["projects"]}
         assert demo_projects == {"prj-puzzle-pals", "prj-habit-harbor", "prj-snap-recipes"}
 
+        # P21.11: every project is a demo project, so the portfolio answers; a fourth project the owner adds
+        # (no connector, no credential: demo_only still holds) closes the portfolio, never the demo projects
+        # (no warehouse is published here, so sync_status stands for the reads: it takes 'portfolio' too)
+        assert not (await call("sync_status", {"project": "portfolio"})).is_error
         store = ProjectStore(engine)
         store.create_project("Own app", project_id="prj-own")
+        with pytest.raises(ToolError, match="portfolio scope needs a token for all projects"):
+            await call("sync_status", {"project": "portfolio"})
+        for name, args in (
+            ("sync_status", {"project": "prj-own"}),
+            ("memory_read", {"project": "prj-own", "slugs": ["overview"]}),
+        ):
+            with pytest.raises(ToolError):
+                await call(name, args)
+        listed = await call("projects_list", {})
+        assert {p["project_id"] for p in listed.structured_content["projects"]} == demo_projects
+        assert not (await call("sync_status", {"project": "prj-puzzle-pals"})).is_error
+
         store.add_connection(
             "conn-own", source="revenuecat", level="project", display_name="Own", owner_project_id="prj-own"
         )

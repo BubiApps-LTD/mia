@@ -143,7 +143,7 @@ from mia.mcp.tokens import (
 )
 from mia.mcp.tools import TOOL_SCOPES
 from mia.mcp.unassigned_tools import UnassignedToolService, register_unassigned_tools
-from mia.state.demo import demo_only, demo_projects, holds_non_demo_data
+from mia.state.demo import demo_only, demo_projects, holds_non_demo_data, only_demo_projects
 
 MCP_PATH = "/mcp"
 SERVER_NAME = "mia"
@@ -265,8 +265,9 @@ class MiaMCPServer(MCPServer):
 
         Admitted only for a ``BOOTSTRAP_DEMO_READS`` tool while ``demo_only`` holds; the copy carries the
         ``read`` and ``memory`` scopes and ``demo_reads`` for this call only, restricted to the projects in
-        ``demo.projects``. A demo read refused once real data could exist names the way on
-        (``DEMO_REFUSAL``); any other refusal is the setup token's usual.
+        ``demo.projects``, or for all projects (``portfolio`` included) while every project is a demo
+        project (P21.11, ``only_demo_projects``). A demo read refused once real data could exist names the
+        way on (``DEMO_REFUSAL``); any other refusal is the setup token's usual.
         """
         engine = self.state_engine() if self.state_engine is not None else None
         if engine is None or not isinstance(token, MiaAccessToken):
@@ -275,9 +276,12 @@ class MiaMCPServer(MCPServer):
             return None, BOOTSTRAP_REFUSAL
         if await anyio.to_thread.run_sync(demo_only, engine):
             # P21 review r1: only the projects mia demo created; a project the owner added (a private note,
-            # no connector) stays out of reach, and with a project list no portfolio read is possible (U-09)
-            demo = await anyio.to_thread.run_sync(demo_projects, engine)
-            allowed = sorted(demo if token.projects is None else demo & set(token.projects))
+            # no connector) stays out of reach (U-09). P21.11: while every project is a demo project the copy
+            # keeps all-projects access, so ``portfolio`` reads the demo; one more project lists it again
+            allowed: list[str] | None = None
+            if token.projects is not None or not await anyio.to_thread.run_sync(only_demo_projects, engine):
+                demo = await anyio.to_thread.run_sync(demo_projects, engine)
+                allowed = sorted(demo if token.projects is None else demo & set(token.projects))
             update = {"scopes": list(DEMO_READ_SCOPES), "demo_reads": True, "projects": allowed}
             return token.model_copy(update=update), ""
         if await anyio.to_thread.run_sync(holds_non_demo_data, engine):

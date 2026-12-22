@@ -22,7 +22,8 @@ review r1). A credential sealed for one still sets it.
 
 ``demo_only`` is the one condition the setup principal's demo reads are admitted under (checked on every
 call): setup mode ``demo``, the demo load ``done`` (or still ``running``, when a read answers as on any
-install without a generation), no connection outside the demo set and the marker unset.
+install without a generation), no connection outside the demo set and the marker unset. Under it the reads
+reach only ``demo.projects``, and ``portfolio`` only while ``only_demo_projects`` holds (P21.11).
 """
 
 import json
@@ -34,7 +35,7 @@ from sqlalchemy import Connection, Engine, select
 from sqlalchemy.dialects.sqlite import insert
 
 from mia.state.db import immediate
-from mia.state.schema import connections, settings
+from mia.state.schema import connections, projects, settings
 
 DEMO_CONNECTIONS_KEY: Final = "demo.connections"
 DEMO_REPOSITORIES_KEY: Final = "demo.repositories"
@@ -73,6 +74,14 @@ def demo_projects(engine: Engine) -> frozenset[str]:
     """The project IDs ``mia demo`` created itself: the only projects a demo read reaches."""
     with engine.connect() as conn:
         return _ids(conn, DEMO_PROJECTS_KEY)
+
+
+def only_demo_projects(engine: Engine) -> bool:
+    """Every project on this install is one ``mia demo`` created (P21.11): the setup principal may then read
+    ``portfolio``. One project outside ``demo.projects`` (even one with only a note) makes this false."""
+    with engine.connect() as conn:
+        present = set(conn.execute(select(projects.c.project_id)).scalars())
+        return present <= _ids(conn, DEMO_PROJECTS_KEY)
 
 
 def demo_repositories(engine: Engine) -> frozenset[str]:
