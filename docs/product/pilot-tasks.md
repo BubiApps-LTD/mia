@@ -1,6 +1,6 @@
-# P11 pilot task specs (P11.10–P11.74)
+# P11 pilot task specs (P11.10–P11.80)
 
-> Last updated: 2026-12-07 — P11.77 outcome; 2026-12-05 — P11.31 outcome; 2026-12-04 — P11.73, P11.72 and P11.59 outcomes; 2026-12-03 — P11.05 review (P11.74 folded back into P11.05; P11.61, P11.62, P11.68–P11.70 moved from TODO; P11.73, P11.74 added in P11.05)
+> Last updated: 2026-12-22 — P11.80 added; 2026-12-07 — P11.77 outcome; 2026-12-05 — P11.31 outcome; 2026-12-04 — P11.73, P11.72 and P11.59 outcomes; 2026-12-03 — P11.05 review (P11.74 folded back into P11.05; P11.61, P11.62, P11.68–P11.70 moved from TODO; P11.73, P11.74 added in P11.05)
 > Source: P11 tasks in [TODO](../../TODO.md); kept here so TODO stays within its budget.
 
 ## P11.10 — eval_agent_pack checks app and country breakdowns on their own.
@@ -691,3 +691,23 @@ Review round 0 found the pilot's real App Store Connect vendor number in the zip
 ## P11.68 — The write catalog describes the read-back verdict the code returns.
 
 `docs/writes/action-catalog.md:23` says a field kept only for the request (Google `budget_resource`) never decides the outcome, but `ApprovalService._verdict` derives unchanged fields from the match count only: a Google Ads daily budget change 100 → 110 whose read-back shows `daily_budget: 110` and a different `budget_resource` (the campaign moved to another budget of the same amount) returns `partially_applied`, not the documented `applied` (checked directly against `_verdict`). Make the doc and `_verdict` agree (decide from fields whose proposed value differs from before, as P9.13 does for reconciliation, or document the stricter rule); regression test for this read-back. Source: P11 phase review.
+
+## P11.80 — Phase gate within 15 minutes.
+
+`infra/scripts/verify.sh batch` runs every step on every phase end; it only spreads them over parallel lanes. It has no scope option and never reads its arguments, so `verify:batch --since <base>` silently runs the full suite today. Measured on 39 gate runs of 8–22 December: median 19 min, backend pytest about 14 min, `erasure:test` about 5.5 min.
+
+- **Change, in this order:**
+  1. **Scope.** `infra/scripts/gate verify:batch --since <base>` maps the files changed since `<base>` to steps and test files with a new `infra/scripts/affected.py`.
+     - Changed files are `git diff --name-only --no-renames <base>...HEAD` plus uncommitted and untracked files, so a moved or deleted file counts under its old path too.
+     - Full suite, with the reason printed: a path without a mapping, a git error or an unknown base, an `affected.py` error, or a change to the gate itself (`gate`, `verify.sh`, `affected.py`), `backend/tests/conftest.py`, `backend/pyproject.toml` or `backend/uv.lock`. An unknown argument is a usage error.
+     - Every step outside the scope prints `SKIP <step> untouched since <sha>`. The cheap static checks (`docs:check`, `blueprint:check`, `invariants:check`) always run.
+     - Backend tests are chosen by what they import, directly or through other `mia` modules, including imports inside functions, and by the non-Python files they read (`warehouse/`, `connector.yaml`, fixtures, docs). `conftest.py` imports `mia.app`, so following it would select every test: leave that edge out.
+     - The `changed_has` rules of `verify.sh task` are a lower bound, not the K2 mapping: they start `erasure:test` only for `mia/lake/`, but `test_erasure.py` also drives `mia.app`, `mia.mcp`, `mia.panel_api` and `mia.state`.
+     - Without `--since` the full suite runs as today: by hand, in CI (K3), and when the mapping changes.
+  2. **Slowest files.** Measure with `pytest --durations=0`, starting with the backend suite and `test_erasure.py`; split or speed up the slowest files. No test or assertion is dropped, skipped or moved out of the gate.
+  3. **Docs.** `AGENTS.md`, `commands.md`, `verification.md` and `workflow.md` name `infra/scripts/gate verify:batch --since <base>` as the phase-end command; `/faz` takes its gate command from there and fills in the base.
+- **Acceptance:**
+  - `gates:test` cases, red first: a change in one module selects its tests and the tests of its importers and skips the rest with a SKIP line; a change only in Markdown that no test reads starts no heavy step; an unmapped path, a bad base and a changed `verify.sh` each run the full suite; a deleted module still selects the tests that used it.
+  - The test ids collected by the full suite after the task include every id collected before it (a split file maps old id to new id); both counts are in RUNLOG.
+  - Three phase gate runs in a row that change `backend/mia/` have a median ≤ 15 min; RUNLOG has the three times and the time of one full run.
+- Source: gate time measurement 2026-12-22 (owner decision).
