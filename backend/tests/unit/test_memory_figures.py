@@ -111,6 +111,36 @@ def test_markdown_list_numbering_is_not_a_figure(line: str) -> None:
 @pytest.mark.parametrize(
     "line",
     [
+        "- > 1. Revenue comes from RevenueCat.",
+        "* > 2) Installs are reported by the store consoles.",
+        "> - > 3. Spend lives in the Meta connector.",
+        "  - >> 4. Retention is read from Firebase.",
+        "+ > - 5. Churn is read from RevenueCat.",
+    ],
+)
+def test_ordered_list_numbers_inside_quoted_bullets_are_not_figures(line: str) -> None:
+    """P18.25 (P18 review P18-R0-3): a bullet before the quote marker still leaves a list number."""
+    assert find_figures(f"Context line.\n{line}") == [], line
+    check_figures(_topic(f"Context line.\n{line}"))
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "- > 1. Revenue was 1200 yesterday.",
+        "- > Revenue 1200 yesterday.",
+        "-1. Revenue grew.",
+        "- > 1.5 Revenue grew.",
+    ],
+)
+def test_a_quoted_bullet_still_checks_the_rest_of_the_line(line: str) -> None:
+    """P18.25: only the list number is dropped; a value after it, or a signed number, is still read."""
+    assert find_figures(line) == [(1, line)]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
         "ROAS 1.4 (as of 2026-02-30, sql:q_81f2)",
         "ROAS 1.4 (as of 2026-13-01, owner said)",
         "ROAS 1.4 (as of 0000-00-00, Meta UI)",

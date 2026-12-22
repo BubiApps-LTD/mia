@@ -10,9 +10,10 @@ calendar date, P18.20) and a source (``sql:<query_id>`` with a non-empty id, ``o
 ``repo:``); otherwise ``MemoryService`` refuses the write with ``memory_figure``, quoting the line. Dates,
 versions, IDs and plain counts of things ("3 campaigns paused") are not figures; neither are IDs joined by
 ``-`` or ``_`` (``meta-us-installs-2025-10``), nor the number of an ordered Markdown list item
-(``1. Revenue comes from RevenueCat.``, P18.19). Inline code is read as plain text: backticks do not hide a
-figure (P18.21), and an ID in code is still one ID; a code span of bare digits right after the noun it
-identifies (``app `123456789` ``, an app or account id) is an ID, while bare digits after no such noun
+(``1. Revenue comes from RevenueCat.``, P18.19), also inside quoted bullets (``- > 1. ``, P18.25).
+Inline code is read as plain text: backticks do not hide a figure (P18.21), and an ID in code is still
+one ID; a code span of bare digits right after the noun it identifies (``app `123456789` ``, an app or
+account id) is an ID, while bare digits after no such noun
 (``Installs yesterday: `1200` ``, P18.23) and a formatted value in code (`` `1,200` ``) are still read.
 MIA checks that a figure is dated and sourced, never its value (U-01): memory explains, SQL answers.
 
@@ -100,8 +101,11 @@ _CODE_ID: Final = re.compile(
 
 It is read as the words ``<noun> id``, so the words around it keep their distance to a metric word. Without
 such a noun the digits are a number like any other: ``Installs yesterday: `1200` `` is a figure (P18.23)."""
-_LIST_NUMBER: Final = re.compile(r"^[ \t]*(?:>[ \t]*)*(?:[-*+][ \t]+)?\d{1,9}[.)](?=\s|$)")
-"""An ordered Markdown list number ("1. ", "2) ", also quoted or nested) holds no value (P18.19)."""
+_LIST_NUMBER: Final = re.compile(r"^(?:[ \t]*(?:>|[-*+](?=[ \t])))*[ \t]*\d{1,9}[.)](?=\s|$)")
+"""An ordered Markdown list number ("1. ", "2) ", also quoted or nested) holds no value (P18.19).
+
+Quote markers and bullets come in any order before it ("- > 1. ", "> - > 3. ", P18.25); a bullet is
+followed by a space, so "-1." stays a signed number."""
 _NUMBER: Final = rf"[{re.escape(_CURRENCY_SIGNS)}]?(?:\d[\d.,]*\d|\d)%?[kmb]?"
 _IS_NUMBER: Final = re.compile(_NUMBER, re.IGNORECASE)
 _SIGN: Final = rf"[{re.escape(_CURRENCY_SIGNS)}]"
