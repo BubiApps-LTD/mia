@@ -158,14 +158,17 @@ function Diff({ diff, label }: { diff: string; label: string }) {
 }
 
 /** The fact fields a held write changes on an existing note, old and new value each (P19.20), and the
- * verification date and review deadline its approval applies (P19.24). */
-function FactChanges({ proposal }: { proposal: MemoryProposalView }) {
+ * verification date and review deadline its approval applies (P19.24). While the owner edits it (`owned`),
+ * the dates are the ones the owner's own revision gets: verified on the day it is saved (P19.26). */
+function FactChanges({ proposal, owned }: { proposal: MemoryProposalView; owned: boolean }) {
   if (proposal.current_revision === null || proposal.action === "delete") return null;
+  const verified = owned ? proposal.owner_verified_at : proposal.verified_at;
+  const due = owned ? proposal.owner_review_by : proposal.review_by;
   const rows = [
     { label: "Fact date", before: proposal.current_as_of, after: proposal.as_of },
     { label: "Supersedes", before: proposal.current_supersedes, after: proposal.supersedes },
-    { label: "Verified", before: proposal.current_verified_at, after: proposal.verified_at },
-    { label: "Review by", before: proposal.current_review_by, after: proposal.review_by },
+    { label: "Verified", before: proposal.current_verified_at, after: verified },
+    { label: "Review by", before: proposal.current_review_by, after: due },
   ].filter((row) => row.before !== row.after);
   if (rows.length === 0) return null;
   return (
@@ -242,8 +245,9 @@ function HeldWrite({ projectId, proposal }: { projectId: string; proposal: Memor
             : `The note changed since this was written (now r${String(proposal.current_revision)}). Approving it will be refused; reject it or edit the note itself.`}
         </p>
       ) : null}
-      <FactChanges proposal={proposal} />
-      <Diff diff={proposal.diff} label="Changes against the note now" />
+      <FactChanges proposal={proposal} owned={mode === "edit"} />
+      {/* the held diff is what plain approval applies; while the owner edits, the form is the new text */}
+      {mode === "edit" ? null : <Diff diff={proposal.diff} label="Changes against the note now" />}
       {mode === "edit" ? (
         <EditForm
           proposal={proposal}

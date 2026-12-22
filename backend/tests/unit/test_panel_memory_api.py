@@ -1031,6 +1031,76 @@ async def test_the_queue_shows_the_verification_a_held_update_applies(site: Test
     assert plain["diff"] == ""
 
 
+async def test_edit_and_approve_shows_the_dates_the_owners_save_sets(site: TestClient) -> None:
+    """P19.26: the proposal view carries the dates Edit and approve sets, not the held update's.
+
+    An agent's ``verified: true`` edit is held today; two days later the owner edits and approves it. The
+    owner's revision is verified on the day it is saved with a review deadline from that day, so the queue
+    read that day shows those dates as ``owner_verified_at`` and ``owner_review_by``, and the approval
+    leaves exactly them on the note. Plain approval still applies the held dates."""
+    service = MemoryService(_engine(site))
+    owner = WriteMeta(author_kind="owner", actor="panel-session-1", sources=("panel",))
+    june = datetime(2026, 6, 1, 9, 0, tzinfo=UTC)
+    note = service.create(
+        PUZZLE,
+        "store-naming",
+        NoteContent(
+            kind="topic",
+            title="Store naming",
+            summary="How Puzzle Pals store listings are named",
+            body="# Store naming\n\nScheme A.\n",
+        ),
+        owner,
+        now=june,
+    )
+    note = service.confirm(PUZZLE, "store-naming", base_revision=note.current_revision, meta=owner)
+    held = (
+        await _tool(
+            site,
+            WRITER,
+            "memory_edit",
+            {
+                "project": PUZZLE,
+                "slug": "store-naming",
+                "old_text": "Scheme A.",
+                "new_text": "Scheme A.",
+                "base_revision": note.current_revision,
+                "reason": "checked the store listing",
+                "verified": True,
+            },
+        )
+    ).structured_content
+    assert held["outcome"] == "pending_review"
+    today = datetime.now(UTC).date()
+    later = datetime.combine(today + timedelta(days=2), datetime.min.time(), tzinfo=UTC) + timedelta(hours=9)
+    saved_on = later.date().isoformat()
+    saved_due = (later.date() + timedelta(days=90)).isoformat()
+    site.app.state.clock = lambda: later  # type: ignore[attr-defined]
+    try:
+        [shown] = [
+            p
+            for p in _ok(site, "GET", f"{BASE}/proposals")["proposals"]
+            if p["proposal_id"] == held["proposal_id"]
+        ]
+        # plain approval applies the held dates; the owner's own version is verified on the day it is saved
+        assert (shown["verified_at"], shown["review_by"]) == (
+            today.isoformat(),
+            (today + timedelta(days=90)).isoformat(),
+        )
+        assert (shown["owner_verified_at"], shown["owner_review_by"]) == (saved_on, saved_due)
+        text = {
+            "title": "Store naming",
+            "summary": "How Puzzle Pals store listings are named",
+            "body": "# Store naming\n\nScheme A, checked.\n",
+        }
+        approved = _ok(site, "POST", f"{BASE}/proposals/{held['proposal_id']}/approve", {"note": text})
+    finally:
+        del site.app.state.clock  # type: ignore[attr-defined]
+    stored = _store(site).get(PUZZLE, "store-naming")
+    assert (stored.verified_at, stored.review_by) == (saved_on, saved_due)
+    assert approved["note"]["author_kind"] == "owner"
+
+
 def test_no_memory_tool_confirms_or_decides() -> None:
     """Confirm and the decisions on held writes are panel-only (ADR-0052): no memory tool does them."""
     memory = [name for name in TOOLS if name.startswith("memory_")]

@@ -42,7 +42,7 @@ unknown project is 404 (U-09).
 import difflib
 import re
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Annotated, Final, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response, status
@@ -54,7 +54,7 @@ from mia.mcp.resources import load_memory_rules
 from mia.memory import settings as memory_settings
 from mia.memory.budget import MAX_ACTIVE_BODY_BYTES, MAX_ACTIVE_NOTES, plain_limit_rows, size
 from mia.memory.export import vault, vault_file_name, vault_zip
-from mia.memory.freshness import is_stale, superseded_by
+from mia.memory.freshness import is_stale, review_by, superseded_by
 from mia.memory.importer import MAX_ZIP_BYTES, MemoryImportError, files_from_zip, import_files
 from mia.memory.index import entries, note_flags, render_brief
 from mia.memory.kinds import GENERATED_PAGES, backlinks
@@ -332,6 +332,13 @@ class MemoryProposalView(_Body):
     """The note's verification date now; null when it has none or the note does not exist."""
     current_review_by: str | None
     """The note's review deadline now; null when it has none or the note does not exist."""
+    owner_verified_at: str | None
+    """The verification date "Edit and approve" leaves on the note (P19.26): the owner's own revision is
+    verified on the day it is saved, today on the panel's clock; null for a held create (it has no note
+    yet), delete, archive, restore or revert."""
+    owner_review_by: str | None
+    """The review deadline "Edit and approve" leaves on the note, calculated from ``owner_verified_at``;
+    null as ``owner_verified_at``."""
     diff: str
     """Unified diff from the note as it is now to the held write (title, summary, status, as_of,
     supersedes, and for an existing note verified_at and review_by, body); empty when the held write changes
@@ -513,13 +520,22 @@ def _applied_dates(proposal: Proposal, note: Note | None) -> tuple[str | None, s
     return proposal.verified_at, proposal.review_by
 
 
-def _proposal_view(proposal: Proposal, note: Note | None) -> MemoryProposalView:
-    verified_at, review_by = _applied_dates(proposal, note)
+def _owner_dates(proposal: Proposal, note: Note | None, today: date) -> tuple[str | None, str | None]:
+    """The verification date and review deadline "Edit and approve" leaves on the existing ``note``: the
+    owner's revision is verified on the day it is saved (``MemoryService`` dates a person's write today)."""
+    if note is None or proposal.action != "update":
+        return None, None
+    return today.isoformat(), review_by(proposal.kind, today).isoformat()
+
+
+def _proposal_view(proposal: Proposal, note: Note | None, now: datetime) -> MemoryProposalView:
+    applied_verified_at, applied_review_by = _applied_dates(proposal, note)
+    owner_verified_at, owner_review_by = _owner_dates(proposal, note, now.date())
     before = [] if note is None else _lines(note, (note.verified_at, note.review_by))
     after = (
         []
         if proposal.action == "delete"
-        else _lines(proposal, None if note is None else (verified_at, review_by))
+        else _lines(proposal, None if note is None else (applied_verified_at, applied_review_by))
     )
     current = None if note is None else note.current_revision
     return MemoryProposalView(
@@ -539,10 +555,12 @@ def _proposal_view(proposal: Proposal, note: Note | None) -> MemoryProposalView:
         supersedes=proposal.supersedes,
         current_as_of=None if note is None else note.as_of,
         current_supersedes=None if note is None else note.supersedes,
-        verified_at=verified_at,
-        review_by=review_by,
+        verified_at=applied_verified_at,
+        review_by=applied_review_by,
         current_verified_at=None if note is None else note.verified_at,
         current_review_by=None if note is None else note.review_by,
+        owner_verified_at=owner_verified_at,
+        owner_review_by=owner_review_by,
         diff="\n".join(
             difflib.unified_diff(
                 before,
@@ -920,7 +938,7 @@ async def confirm_memory_note(
 async def list_memory_proposals(project_id: ProjectId, request: Request) -> MemoryProposals:
     """The agent writes held for your review, oldest first, each with its diff against the note now."""
     engine, _name = _project(request, project_id)
-    at, _now = _at(request)
+    at, now = _at(request)
     store = MemoryStore(engine)
     notes = {n.slug: n for n in store.list(project_id, include_archived=True)}
     pending = store.pending_proposals(project_id)
@@ -930,7 +948,7 @@ async def list_memory_proposals(project_id: ProjectId, request: Request) -> Memo
             f" review, read by MIA at {at}"
         ),
         project_id=project_id,
-        proposals=[_proposal_view(p, notes.get(p.slug)) for p in pending],
+        proposals=[_proposal_view(p, notes.get(p.slug), now) for p in pending],
     )
 
 
@@ -948,7 +966,7 @@ def _decided(
             f" {what} by the owner in the panel at {at}"
         ),
         project_id=project_id,
-        proposal=_proposal_view(proposal, current),
+        proposal=_proposal_view(proposal, current, now),
         note=None if current is None else _view(store, notes, current, now),
     )
 

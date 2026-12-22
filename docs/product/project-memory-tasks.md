@@ -409,6 +409,8 @@ Done: `StaleNote` reads the note with a query keyed by slug and index revision (
 
 Edit and approve shows the dates for plain approval. `panel/src/projects/memory/memory-review.tsx:247`: an agent's verified update is held on December 22; on December 24 the owner opens Edit and approve and the card still shows December 22 and its review deadline, but Approve my version saves an owner revision verified on December 24 with a deadline calculated from that date.
 
+Done: the proposal view carries `owner_verified_at` and `owner_review_by`, the dates Edit and approve leaves on an existing note (today on the panel's clock and the review deadline from it; null for anything but a held update); while the edit form is open the card's **Fact changes** list shows them in place of the held dates and the held diff is hidden; `test_panel_memory_api.py` (the shown dates are the ones the approval saves) and `memory-review.test.tsx`.
+
 ### P19.27 review
 
 Dropping a remembered unread revision resets `reviewed` to a revision the owner never read. `panel/src/projects/memory/memory-review.tsx:572`: a remounted card holds {reviewed: 1, revision: 3} and the index shows r3, so Still true is disabled; another session writes r4 and the index refetches; the render-time guard deletes the entry and sets reviewed to 4, so Still true is enabled and verifies r4 unread. The reset is right only for a different slug; for the same slug at a newer revision, keep `reviewed` and clear only the flag.

@@ -5045,6 +5045,28 @@
             "title": "Kind",
             "type": "string"
           },
+          "owner_review_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Review By"
+          },
+          "owner_verified_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Verified At"
+          },
           "proposal_id": {
             "title": "Proposal Id",
             "type": "string"
@@ -5162,6 +5184,8 @@
           "review_by",
           "current_verified_at",
           "current_review_by",
+          "owner_verified_at",
+          "owner_review_by",
           "diff",
           "author_kind",
           "actor",

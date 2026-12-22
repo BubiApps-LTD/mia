@@ -3872,6 +3872,10 @@ export interface components {
             diff: string;
             /** Kind */
             kind: string;
+            /** Owner Review By */
+            owner_review_by: string | null;
+            /** Owner Verified At */
+            owner_verified_at: string | null;
             /** Proposal Id */
             proposal_id: string;
             /**

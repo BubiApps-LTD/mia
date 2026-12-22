@@ -70,6 +70,8 @@ function proposal(id: string, extra: Partial<MemoryProposalView> = {}): MemoryPr
     review_by: null,
     current_verified_at: null,
     current_review_by: null,
+    owner_verified_at: null,
+    owner_review_by: null,
     diff: "--- r2\n+++ held write\n@@ -3 +3 @@\n-- Apple Ads for search on iOS.\n+- Apple Ads for search on iOS and iPadOS.",
     author_kind: "agent",
     actor: "tok-notes",
@@ -884,6 +886,42 @@ describe("Memory review queue", () => {
     expect(facts).toHaveTextContent("Verified: 2026-06-01 → 2026-12-22");
     expect(facts).toHaveTextContent("Review by: 2026-08-30 → 2027-03-22");
     expect(held).not.toHaveTextContent("No changes.");
+    await expectAccessible(document.body);
+  });
+
+  it("Edit and approve shows the dates the owner's own save sets, not the held update's (P19.26)", async () => {
+    // an agent's verified update held on 2026-12-22; the owner edits and approves it on 2026-12-24, which
+    // saves an owner revision verified that day with a deadline from that day
+    const fake = new FakeReview();
+    fake.proposals = [
+      proposal("mem-7", {
+        verified_at: "2026-12-22",
+        current_verified_at: "2026-06-01",
+        review_by: "2027-03-22",
+        current_review_by: "2026-08-30",
+        owner_verified_at: "2026-12-24",
+        owner_review_by: "2027-03-24",
+        diff: "--- r2\n+++ held write\n@@ -6,2 +6,2 @@\n-verified_at: 2026-06-01\n-review_by: 2026-08-30\n+verified_at: 2026-12-22\n+review_by: 2027-03-22",
+      }),
+    ];
+    renderAt(fake, "/projects/p-1/memory?review=true");
+    const held = await card(/Change to Ads/);
+    // plain approval applies the held dates
+    expect(within(held).getByRole("list", { name: "Fact changes" })).toHaveTextContent(
+      "Verified: 2026-06-01 → 2026-12-22",
+    );
+    fireEvent.click(within(held).getByRole("button", { name: "Edit and approve" }));
+    const facts = within(held).getByRole("list", { name: "Fact changes" });
+    expect(facts).toHaveTextContent("Verified: 2026-06-01 → 2026-12-24");
+    expect(facts).toHaveTextContent("Review by: 2026-08-30 → 2027-03-24");
+    expect(facts).not.toHaveTextContent("2026-12-22");
+    expect(facts).not.toHaveTextContent("2027-03-22");
+    // the held diff is what plain approval applies: it is not shown beside the owner's version
+    expect(within(held).queryByLabelText("Changes against the note now")).not.toBeInTheDocument();
+    fireEvent.click(within(held).getByRole("button", { name: "Cancel" }));
+    expect(within(held).getByRole("list", { name: "Fact changes" })).toHaveTextContent(
+      "Verified: 2026-06-01 → 2026-12-22",
+    );
     await expectAccessible(document.body);
   });
 
