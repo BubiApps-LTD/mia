@@ -32,7 +32,7 @@ Connect it on the Apple Ads card of the project's **Sources** tab (or the setup 
 3. Signed in as that API user, open Account Settings → API, upload public-key.pem and copy the client ID, team ID and key ID. ([open](https://app-ads.apple.com/cm/app/settings/apicertificates))
 4. Paste them, the content of private-key.pem and the ad account ID here.
 
-## Official setup guides
+## The vendor's setup guides
 
 - [Apple docs: Apple Ads API](https://developer.apple.com/documentation/apple_ads)
 - [Apple Ads Help: Campaign Management API access](https://ads.apple.com/help/campaigns/0022-use-the-campaign-management-api)

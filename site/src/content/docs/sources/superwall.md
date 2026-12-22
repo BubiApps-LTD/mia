@@ -28,7 +28,7 @@ Connect it on the Superwall card of the project's **Sources** tab (or the setup 
 1. In the Superwall dashboard, open the organization settings and create an organization API key with the data:read scope. Add campaigns:read and paywalls:read if MIA should keep the history of your campaigns and paywalls (optional). Copy the key and the organization ID. ([open](https://superwall.com/docs/dashboard/guides/query-clickhouse))
 2. Note the application ID of each app of this project (iOS and Android separately) and enter them below, separated by commas.
 
-## Official setup guides
+## The vendor's setup guides
 
 - [Superwall docs: query your data](https://superwall.com/docs/dashboard/guides/query-clickhouse)
 

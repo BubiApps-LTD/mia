@@ -31,6 +31,8 @@ export default defineConfig({
         "Self-hosted, open source data layer that gives your AI agent all your app growth data through one MCP server.",
       social: [{ icon: "github", label: "GitHub", href: REPO }],
       editLink: { baseUrl: `${REPO}/edit/main/site/` },
+      // P23.03: the default footer plus the trademark footnote (docs/assets/brand/trademarks.md)
+      components: { Footer: "./src/components/Footer.astro" },
       customCss: ["./src/styles/brand.css", "./src/styles/custom.css"],
       plugins: [starlightLinksValidator()],
       sidebar: [

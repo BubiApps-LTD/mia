@@ -34,7 +34,7 @@ Connect it on the TikTok Ads card of the project's **Sources** tab (or the setup
 2. Create a developer app with the Ads Management read scopes (Ad Account, Campaign, Ad Group, Ad, App Management, Reporting) and set its advertiser redirect URL to &lt;panel address&gt;/oauth/callback; wait for the review. ([open](https://business-api.tiktok.com/portal/apps))
 3. Enter the app ID, the secret and the advertiser ID here and save, then use "Sign in with TikTok" with a TikTok for Business user who can read the ad account.
 
-## Official setup guides
+## The vendor's setup guides
 
 - [TikTok docs: Marketing API](https://business-api.tiktok.com/portal/docs/marketing-api/v1.3)
 - [TikTok docs: rate limits](https://business-api.tiktok.com/portal/docs/rate-limits/v1.3)

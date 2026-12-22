@@ -31,7 +31,7 @@ Connect it on the App Store Connect card of the project's **Sources** tab (or th
 3. Download the .p8 file and paste its whole content here.
 4. Copy the vendor number from Payments and Financial Reports. ([open](https://appstoreconnect.apple.com/itc/payments_and_financial_reports))
 
-## Official setup guides
+## The vendor's setup guides
 
 - [Apple docs: create App Store Connect API keys](https://developer.apple.com/documentation/appstoreconnectapi/creating-api-keys-for-app-store-connect-api)
 - [Apple docs: Sales and Trends reports](https://developer.apple.com/documentation/appstoreconnectapi/download-sales-and-trends-reports)

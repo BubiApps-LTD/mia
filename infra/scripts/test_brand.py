@@ -612,6 +612,107 @@ def test_brand_check_catches_drift():
     assert 'brand_problems(REPO)' in verify, 'site:check does not run the brand drift check'
 
 
+# P23.03 (ADR-0057): the one source-marks flag, its copies, and the trademark footnote.
+SOURCE_MARKS = f'{BRAND}/source-marks.json'
+TRADEMARKS = f'{BRAND}/trademarks.md'
+CLAIM_WORDS = ('official', 'certified', 'partner', 'powered by')
+SITE_FOOTER = 'site/src/components/Footer.astro'
+
+
+def footnote():
+    """The canonical trademark text: the one paragraph between the markers of trademarks.md."""
+    m = re.search(r'<!-- footnote:start -->\n(.+?)\n<!-- footnote:end -->', read(TRADEMARKS), flags=re.S)
+    assert m, f'{TRADEMARKS} has no footnote between its markers'
+    text = m.group(1).strip()
+    assert '\n' not in text, 'the footnote is one paragraph on one line, so every surface can carry it verbatim'
+    return text
+
+
+def vendor_names(text):
+    """The product and company names the footnote attributes (Apple's, Google's and the others')."""
+    names = set()
+    for m in re.finditer(r'([A-Z][^.]*?) (?:is a trademark|are trademarks) of', text):
+        for part in re.split(r',\s*|\s+and\s+', m.group(1)):
+            if part.strip():
+                names.add(part.strip())
+    return sorted(names, key=len, reverse=True)
+
+
+def claim_text_files():
+    files = ['README.md']
+    for top in ('site/src', 'panel/src'):
+        for base, _, names in os.walk(os.path.join(REPO, top)):
+            for n in names:
+                if n.endswith(('.md', '.mdx', '.astro', '.ts', '.tsx')) and '.test.' not in n:
+                    files.append(os.path.relpath(os.path.join(base, n), REPO))
+    return files
+
+
+def claim_problems(text, names, rel='text'):
+    """A claim word ("official", "certified", "partner", "powered by") within three words of a vendor name."""
+    words = re.findall(r"[\w'’.-]+", text)
+    lowered = [w.lower().strip('.') for w in words]
+    hits = []
+    for name in names:
+        parts = name.lower().split()
+        for i in range(len(lowered) - len(parts) + 1):
+            if lowered[i:i + len(parts)] != parts:
+                continue
+            near = ' '.join(lowered[max(0, i - 3):i]) + ' | ' + ' '.join(lowered[i + len(parts):i + len(parts) + 3])
+            for claim in CLAIM_WORDS:
+                if re.search(rf'\b{claim}\b', near):
+                    hits.append(f'{rel}: "{claim}" next to {name}')
+    return hits
+
+
+def test_source_marks_flag_and_footnote():
+    import json
+    import brand_build
+    # the flag: exactly one key "mode", "logos" or "text"; the validator refuses everything else
+    assert brand_build.marks_problems() == [], brand_build.marks_problems()
+    assert brand_build.marks_flag_problems(read(SOURCE_MARKS)) == []
+    assert json.loads(read(SOURCE_MARKS)) in ({'mode': 'logos'}, {'mode': 'text'})
+    for bad in ('{"mode": "Logos"}', '{}', '{"mode": "text", "extra": 1}', '{"mode": ', '["logos"]',
+                '{"mode": true}'):
+        assert brand_build.marks_flag_problems(bad), f'the flag validator accepted {bad!r}'
+    assert brand_build.main(['marks', '--check']) == 0
+    # the copies: panel and site read byte-identical copies, held by the brand drift check
+    for copy in ('panel/src/sources/source-marks.json', 'site/src/data/source-marks.json'):
+        assert site_check.BRAND_COPIES.get(copy) == SOURCE_MARKS, f'{copy} is not a checked copy of the flag'
+        assert read(copy) == read(SOURCE_MARKS), f'{copy} differs from {SOURCE_MARKS}'
+    # the footnote: verbatim at the end of the README, in the site footer and in NOTICE
+    text = footnote()
+    assert 'App Store and Apple Ads are trademarks of Apple Inc., registered in the U.S. and other countries ' \
+           'and regions.' in text, "Apple's own formula is missing"
+    assert 'trademarks of Google LLC' in text, 'the notice naming Google LLC is missing'
+    assert 'not affiliated with, endorsed by, or sponsored by' in text
+    readme = read('README.md')
+    section = readme.rsplit('\n## ', 1)[-1]
+    assert section.startswith('Trademarks\n'), 'README does not end with a Trademarks section'
+    assert section.rstrip().endswith(text), 'the README Trademarks section does not end with the footnote'
+    assert text in read(SITE_FOOTER), 'the site footer does not carry the footnote'
+    assert re.search(r'components:\s*{[^}]*Footer:\s*"\./src/components/Footer\.astro"', read('site/astro.config.mjs')), \
+        'the site footer override is not registered'
+    assert not re.search(r'(?:src|href)=["\'](?:https?:)?//', read(SITE_FOOTER)), 'the footer loads a third-party asset'
+    assert text in read('NOTICE'), 'NOTICE does not carry the footnote'
+    # no ™ or ® after a product name, and no claim word next to a vendor name
+    names = vendor_names(text)
+    assert {'App Store', 'Apple Ads', 'Google Ads', 'Google Play', 'Meta', 'GitHub', 'RevenueCat'} <= set(names)
+    found = []
+    for rel in claim_text_files():
+        body = read(rel)
+        for name in names:
+            if re.search(re.escape(name) + r'\s*[™®]|' + re.escape(name) + r'\s*&(?:trade|reg);', body):
+                found.append(f'{rel}: ™ or ® after {name}')
+        found += claim_problems(body, names, rel)
+    assert found == [], found
+    # the scanner catches what it looks for
+    assert claim_problems('MIA is an official Google Ads tool', names)
+    assert claim_problems('works as a RevenueCat partner today', names)
+    assert claim_problems('powered by GitHub', names)
+    assert not claim_problems('the official docs say that, and much later on, after more words, Google Ads', names)
+
+
 if __name__ == '__main__':
     tests = [v for k, v in sorted(globals().items()) if k.startswith('test_') and callable(v)]
     failed = 0

@@ -32,7 +32,7 @@ Connect it on the Meta Ads card of the project's **Sources** tab (or the setup w
 2. In Business settings → Users → System users, add a system user and assign it your ad account with view access. ([open](https://business.facebook.com/settings/system-users))
 3. Generate a token for the system user with the ads_read permission (no expiry), then paste it and the ad account ID here.
 
-## Official setup guides
+## The vendor's setup guides
 
 - [Meta docs: system users](https://developers.facebook.com/docs/marketing-api/system-users/overview)
 - [Meta docs: Insights API best practices](https://developers.facebook.com/docs/marketing-api/insights/best-practices)

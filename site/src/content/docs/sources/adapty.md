@@ -35,7 +35,7 @@ Connect it on the Adapty card of the project's **Sources** tab (or the setup wiz
 3. For history: take a manual date-range export in Adapty into the same bucket. MIA reads every file it finds there and drops duplicate events.
 4. Optional: copy the app's secret API key from App settings → General → API keys for the Analytics Export API and the paywall configuration history (server-side API). MIA only reads with it. ([open](https://adapty.io/docs/export-analytics-api-authorization))
 
-## Official setup guides
+## The vendor's setup guides
 
 - [Adapty docs: S3 export](https://adapty.io/docs/s3-exports)
 - [Adapty docs: Google Cloud Storage export](https://adapty.io/docs/google-cloud-storage)

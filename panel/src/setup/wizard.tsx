@@ -58,7 +58,7 @@ import {
   type StepNumber,
   TOTP_HEADING,
 } from "@/setup/steps";
-import { SourceCatalog } from "@/sources/source-catalog";
+import { SourceCatalog, TrademarkLine } from "@/sources/source-catalog";
 import { connectedOf } from "@/sources/shared";
 
 export const PASSWORD_MIN = 8;
@@ -729,6 +729,7 @@ function SourcesStep({ projectId, onNext }: { projectId: string | null; onNext: 
             </p>
           </>
         )}
+        {projectId === null ? null : <TrademarkLine className="ml-auto" />}
       </StepActions>
     </>
   );

@@ -24,6 +24,7 @@ import { STATUS_PULSE_CLASS, useJustChanged } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 import { NOT_SYNCING, ProviderDialog } from "@/sources/provider-dialog";
 import { ProviderMark } from "@/sources/provider-mark";
+import { SOURCE_MARKS_MODE } from "@/sources/provider-marks";
 import {
   CARD_CATEGORIES,
   categoryLabel,
@@ -53,6 +54,20 @@ function isTyping(target: EventTarget | null): boolean {
     target instanceof HTMLInputElement ||
     target instanceof HTMLTextAreaElement ||
     target instanceof HTMLSelectElement
+  );
+}
+
+/**
+ * P23.03 (ADR-0057): the one line under the tiles while vendor logos show; nothing when the
+ * source-marks flag says text. The wizard puts it in its step actions, below the catalog, so the step
+ * still fits one screen.
+ */
+export function TrademarkLine({ className }: { className?: string }) {
+  if (SOURCE_MARKS_MODE !== "logos") return null;
+  return (
+    <p className={cn("text-xs text-muted-foreground", className)}>
+      Logos are trademarks of their owners and show compatibility only.
+    </p>
   );
 }
 
@@ -243,6 +258,7 @@ export function SourceCatalog({
           ) : null}
         </ul>
       )}
+      {inWizard ? null : <TrademarkLine />}
       {selected === undefined ? null : (
         <ProviderDialog
           key={selected.source}

@@ -31,7 +31,7 @@ Connect it on the Tenjin card of the project's **Sources** tab (or the setup wiz
 1. In Tenjin open Access Tokens and create a token with the "Reporting Metrics API" permission. ([open](https://api-docs.tenjin.com/reporting-metrics-api))
 2. Enter the token and the Tenjin app IDs of this project's apps.
 
-## Official setup guides
+## The vendor's setup guides
 
 - [Tenjin docs: Reporting Metrics API](https://api-docs.tenjin.com/reporting-metrics-api)
 - [Tenjin docs: metric definitions](https://api-docs.tenjin.com/metric_definitions)

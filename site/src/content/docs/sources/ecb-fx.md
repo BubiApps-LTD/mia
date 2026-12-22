@@ -15,7 +15,7 @@ MIA pulls this public source on its own; there is nothing to connect and no card
 
 None: this source is public and needs no account.
 
-## Official setup guides
+## The vendor's setup guides
 
 - [ECB Data Portal: API overview](https://data.ecb.europa.eu/help/api/overview)
 

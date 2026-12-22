@@ -34,7 +34,7 @@ Connect it on the Firebase raw events (BigQuery) card of the project's **Sources
 3. Grant it BigQuery Data Viewer on the analytics_&lt;property id&gt; dataset and BigQuery Read Session User on the project; add its e-mail as a Viewer of the GA4 property (for the time zone). ([open](https://console.cloud.google.com/bigquery))
 4. Paste the whole JSON key file here; MIA lists the export datasets it can read.
 
-## Official setup guides
+## The vendor's setup guides
 
 - [Analytics Help: BigQuery export](https://support.google.com/analytics/answer/9358801)
 - [Firebase Help: link Firebase to BigQuery](https://support.google.com/firebase/answer/6318765)

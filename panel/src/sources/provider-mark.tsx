@@ -2,7 +2,7 @@
 
 import { cn } from "@/lib/utils";
 
-import { markUrl, PROVIDER_MARKS, type ProviderId } from "./provider-marks";
+import { type ProviderId, resolveMark } from "./provider-marks";
 
 interface ProviderMarkProps {
   provider: ProviderId;
@@ -13,58 +13,37 @@ interface ProviderMarkProps {
   title?: string | null;
 }
 
-/** The one tile every mark sits on (V-27, P13.23): theme-neutral, the same in light and dark. */
+/** The one tile every source sits on (J-10, V-27): theme-neutral, the same in light and dark. */
 const TILE =
   "inline-flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-border bg-mark-tile";
 
 /**
- * A provider's mark on a 40 px tile with the mark at 20 px (ADR-0035; AppLovin's half-width clear
- * space holds). Every mark, monochrome or multi-colour, sits on the same theme-neutral `--mark-tile`
- * in both themes (V-27), so a row of marks reads as one set. Monochrome marks are the delivered file
- * used as a mask over the `--mark-ink` token (exactly black), so the vendor's shape is drawn
- * unchanged in an ink its guidelines allow; multi-colour marks are shown as delivered. A mark whose
- * file already carries its clear space (an app icon) fills the tile. A provider without a vector
- * file gets its monogram on the same tile.
+ * A source on the one 40 px tile (P23.03, ADR-0057). A vendor file is an `<img>` of the delivered
+ * file, never masked, tinted, filtered, transformed or animated: a mark at 20 px, or the whole tile
+ * for an app icon or a file that carries its own clear space. A text tile has the same size and
+ * border and shows the short form (two letters at 14 px) in MIA's type, with the full name as its
+ * accessible name; App Store Connect and Apple Ads are always text tiles, and every source is one
+ * when the source-marks flag says text. A 40 px tile is never larger than MIA's own mark.
  */
 export function ProviderMark({ provider, label = false, className, title }: ProviderMarkProps) {
-  const entry = PROVIDER_MARKS[provider];
-  const hover = title === undefined ? entry.name : (title ?? undefined);
-  const url = markUrl(provider);
-  const named = label ? { role: "img", "aria-label": entry.name } : { "aria-hidden": true };
+  const mark = resolveMark(provider);
+  const hover = title === undefined ? mark.name : (title ?? undefined);
+  const named = label ? { role: "img", "aria-label": mark.name } : { "aria-hidden": true };
 
-  if (entry.kind === "monogram" || url === undefined) {
+  if (mark.kind === "text") {
     return (
-      <span
-        {...named}
-        title={hover}
-        className={cn(TILE, "text-sm font-semibold text-mark-ink", className)}
-        data-mark-tone="monogram"
-      >
-        {entry.kind === "monogram" ? entry.initials : entry.name.slice(0, 2)}
-      </span>
-    );
-  }
-
-  const size = entry.clearspace === true ? "size-10" : "size-5";
-  if (entry.tone === "mono") {
-    return (
-      <span {...named} title={hover} className={cn(TILE, className)}>
-        <span
-          className={cn("block bg-mark-ink", size)}
-          data-mark-tone="mono"
-          style={{
-            maskImage: `url("${url}")`,
-            maskSize: "contain",
-            maskRepeat: "no-repeat",
-            maskPosition: "center",
-          }}
-        />
+      <span {...named} title={hover} className={cn(TILE, className)} data-mark-tone="text">
+        <span className="text-sm font-semibold text-mark-ink">{mark.short}</span>
       </span>
     );
   }
   return (
-    <span {...named} title={hover} className={cn(TILE, className)}>
-      <img src={url} alt="" className={cn("object-contain", size)} data-mark-tone="colour" />
+    <span {...named} title={hover} className={cn(TILE, className)} data-mark-tone="vendor">
+      <img
+        src={mark.url}
+        alt=""
+        className={cn("object-contain", mark.fill ? "size-10" : "size-5")}
+      />
     </span>
   );
 }

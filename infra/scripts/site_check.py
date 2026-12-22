@@ -45,6 +45,9 @@ BRAND_COPIES = {
     'panel/public/brand/mia-mark.svg': 'docs/assets/brand/mia-mark.svg',
     'panel/public/brand/mia-logo.svg': 'docs/assets/brand/mia-logo.svg',
     'panel/public/brand/mia-logo-dark.svg': 'docs/assets/brand/mia-logo-dark.svg',
+    # P23.03: the one source-marks flag (logos | text), read by the panel and site builds
+    'panel/src/sources/source-marks.json': 'docs/assets/brand/source-marks.json',
+    'site/src/data/source-marks.json': 'docs/assets/brand/source-marks.json',
 }
 EXTERNAL = re.compile(r'<(?:script|link|iframe|img)\b[^>]*\b(?:src|href)=["\'](?:https?:)?//', re.I)
 

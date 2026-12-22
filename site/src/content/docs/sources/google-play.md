@@ -29,7 +29,7 @@ Connect it on the Google Play card of the project's **Sources** tab (or the setu
 3. In Play Console open Download reports → Statistics and copy the Cloud Storage URI of the report bucket. ([open](https://play.google.com/console/developers/download-reports/statistics))
 4. Paste the whole JSON key file and the bucket URI here.
 
-## Official setup guides
+## The vendor's setup guides
 
 - [Play Console Help: download reports](https://support.google.com/googleplay/android-developer/answer/6135870)
 - [Play Developer Reporting API: quickstart](https://developers.google.com/play/developer/reporting/quickstart)

@@ -103,6 +103,10 @@ describe("source catalog", () => {
     // ECB is built in: a tile without a dialog
     expect(screen.getByText("ECB exchange rates")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /ECB/ })).toBeNull();
+    // P23.03: one line under the tiles while the source-marks flag shows logos
+    expect(
+      screen.getByText("Logos are trademarks of their owners and show compatibility only."),
+    ).toBeInTheDocument();
   });
 
   it("filters by search and category and offers to search all categories", async () => {

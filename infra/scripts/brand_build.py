@@ -15,8 +15,10 @@ The files hold absolute path commands only, one data-glyph per glyph path, role=
 "MIA (Mobile Intelligence Agent)" and the SPDX comment. The builder refuses a glyph missing from glyphs.json, a
 colour that is not in the token set and a requested character outside the glyph set, each named.
 
-Run: python3 brand_build.py            write the SVG files
-     python3 brand_build.py --check    rebuild in memory, fail on any difference (and check the PNG renders)
+Run: python3 brand_build.py                write the SVG files
+     python3 brand_build.py --check        rebuild in memory, fail on any difference (and check the PNG renders)
+     python3 brand_build.py marks --check  validate the source-marks flag (P23.03): docs/assets/brand/source-marks.json
+                                           is exactly {"mode": "logos"} or {"mode": "text"}; site:check holds its copies
 The PNG renders (mia-avatar.png, mia-social.png) come from panel/scripts/brand-png.mjs (Chromium)."""
 import json
 import os
@@ -285,7 +287,43 @@ def problems(root=REPO):
     return out
 
 
+SOURCE_MARKS = f'{BRAND}/source-marks.json'
+SOURCE_MARKS_MODES = ('logos', 'text')
+
+
+def marks_flag_problems(text):
+    """Problems of a source-marks flag file's text: exactly one key "mode", whose value is "logos" or "text"."""
+    try:
+        data = json.loads(text)
+    except ValueError as e:
+        return [f'{SOURCE_MARKS}: not valid JSON ({e})']
+    if not isinstance(data, dict):
+        return [f'{SOURCE_MARKS}: not a JSON object']
+    if sorted(data) != ['mode']:
+        return [f'{SOURCE_MARKS}: needs exactly one key "mode", has {sorted(data)}']
+    if data['mode'] not in SOURCE_MARKS_MODES:
+        return [f'{SOURCE_MARKS}: mode is {data["mode"]!r}, not "logos" or "text"']
+    return []
+
+
+def marks_problems(root=REPO):
+    path = os.path.join(root, SOURCE_MARKS)
+    if not os.path.isfile(path):
+        return [f'{SOURCE_MARKS}: missing']
+    with open(path, encoding='utf-8') as f:
+        return marks_flag_problems(f.read())
+
+
 def main(argv):
+    if argv[:1] == ['marks']:
+        if argv[1:] != ['--check']:
+            print('usage: brand_build.py marks --check', file=sys.stderr)
+            return 2
+        found = marks_problems()
+        for p in found:
+            print(p)
+        print('brand_build marks: ' + ('FAIL' if found else 'PASS'))
+        return 1 if found else 0
     if '--check' in argv:
         found = problems()
         for p in found:

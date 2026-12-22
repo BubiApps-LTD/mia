@@ -38,7 +38,7 @@ Connect it on the Adjust card of the project's **Sources** tab (or the setup wiz
 2. Enter the token and the app tokens of this project's apps.
 3. Optional, for raw installs and events: in Adjust set up the cloud storage upload into your own S3 or GCS bucket. Its CSV definition must include {activity_kind} and {created_at}; add {adid}, {network_name}, {campaign_name}, {event_name}, {revenue_float} and {currency} for useful rows. Then enter a key that can only list and read that bucket. ([open](https://help.adjust.com/en/article/cloud-storage-uploads))
 
-## Official setup guides
+## The vendor's setup guides
 
 - [Adjust docs: Parquet report export](https://dev.adjust.com/en/api/rs-api/parquet)
 - [Adjust Help: cloud storage uploads](https://help.adjust.com/en/article/cloud-storage-uploads)

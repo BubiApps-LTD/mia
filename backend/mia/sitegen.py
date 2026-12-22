@@ -11,7 +11,7 @@ page differs from what the sources give, so the site never drifts from the code:
   registered (the services are never called), with each tool's arguments, result fields, annotations and
   full JSON schemas, plus the prompts and resources.
 - **Source credential guides** (``sources/``): one page per shipped connector from its ``connector.yaml``:
-  the credential fields, the step-by-step console guide, the official setup guides and the streams.
+  the credential fields, the step-by-step console guide, the vendor's setup guides and the streams.
 - **Connecting agents** (``connect-agents.md``): the client snippets the panel prints
   (``mia.mcp.tokens.client_snippets``) with a placeholder token.
 
@@ -392,7 +392,8 @@ def _source(spec: ConnectorSpec) -> list[str]:
             out.append(f"{n}. {_text(step.text)}{link}")
         out.append("")
     if auth.guides:
-        out += ["## Official setup guides", "", *(f"- [{_text(g.title)}]({g.url})" for g in auth.guides), ""]
+        out += ["## The vendor's setup guides", ""]
+        out += [*(f"- [{_text(g.title)}]({g.url})" for g in auth.guides), ""]
     out += [
         "## Streams",
         "",
