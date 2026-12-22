@@ -730,9 +730,19 @@ Closed by the public-readiness chain of 2026-12-21 and moved here for the TODO b
 
 ## P19 phase-review leftovers closed (moved 2026-12-22)
 
-- [x] **P19.16 — Every runlog entry is screened itself, also when it rotates out in the same write (P19-R3-1).** Spec: [P19](docs/product/project-memory-tasks.md#p1916). Kritik yol.
-- [x] ⛓P19.16 **P19.17 — Approving a held edit keeps its verification date.** `backend/mia/memory/service.py:600`, [scenario](docs/product/project-memory-tasks.md#p1917-review). Kaynak: P19 faz review. Kritik yol.
-- [x] ⛓P19.16 **P19.18 — An approved held write counts once against the agent's write rate.** `backend/mia/memory/service.py:619`, [scenario](docs/product/project-memory-tasks.md#p1918-review). Kaynak: P19 faz review. Kritik yol.
-- [x] ⛓P19.16 **P19.19 — Edit and approve keeps `as_of` and `supersedes`.** `panel/src/projects/memory/memory-review.tsx:289`, [scenario](docs/product/project-memory-tasks.md#p1919-review). Kaynak: P19 faz review.
-- [x] ⛓P19.19 **P19.20 — The approval diff shows a change of `as_of` or `supersedes`.** `backend/mia/panel_api/memory.py:466`, [scenario](docs/product/project-memory-tasks.md#p1920-review). Kaynak: P19 faz review. Kritik yol.
-- [x] ⛓P19.20 **P19.21 — Still true never verifies a revision the owner has not seen.** `panel/src/projects/memory/memory-review.tsx:528`, [scenario](docs/product/project-memory-tasks.md#p1921-review). Kaynak: P19 faz review.
+- [x] **P19.16 — Every runlog entry is screened itself, also when it rotates out in the same write (P19-R3-1).** Spec: [P19](../product/project-memory-tasks.md#p1916). Kritik yol.
+- [x] ⛓P19.16 **P19.17 — Approving a held edit keeps its verification date.** `backend/mia/memory/service.py:600`, [scenario](../product/project-memory-tasks.md#p1917-review). Kaynak: P19 faz review. Kritik yol.
+- [x] ⛓P19.16 **P19.18 — An approved held write counts once against the agent's write rate.** `backend/mia/memory/service.py:619`, [scenario](../product/project-memory-tasks.md#p1918-review). Kaynak: P19 faz review. Kritik yol.
+- [x] ⛓P19.16 **P19.19 — Edit and approve keeps `as_of` and `supersedes`.** `panel/src/projects/memory/memory-review.tsx:289`, [scenario](../product/project-memory-tasks.md#p1919-review). Kaynak: P19 faz review.
+- [x] ⛓P19.19 **P19.20 — The approval diff shows a change of `as_of` or `supersedes`.** `backend/mia/panel_api/memory.py:466`, [scenario](../product/project-memory-tasks.md#p1920-review). Kaynak: P19 faz review. Kritik yol.
+- [x] ⛓P19.20 **P19.21 — Still true never verifies a revision the owner has not seen.** `panel/src/projects/memory/memory-review.tsx:528`, [scenario](../product/project-memory-tasks.md#p1921-review). Kaynak: P19 faz review.
+
+## P21 tasks closed before the root-cause task (moved 2026-12-22)
+
+- [x] **P21.01 — The master key lives in a key volume when no secret file is given.** Spec: [P21](../product/public-readiness-setup-tasks.md#p2101). Kritik yol.
+- [x] ⛓P20.03,P21.03 **P21.02 — The first start prints a banner with the client lines and no secret.** Spec: [P21](../product/public-readiness-setup-tasks.md#p2102). Kritik yol.
+- [x] ⛓P16.14 **P21.03 — `agent-header`: the client's helper gets a short-lived token without copying one (J-33).** Spec: [P21](../product/public-readiness-setup-tasks.md#p2103). Kritik yol.
+- [x] ⛓P16.14,P20.06 **P21.04 — The setup principal reads the demo while the install holds only demo data.** Spec: [P21](../product/public-readiness-setup-tasks.md#p2104). Kritik yol.
+- [x] ⛓P21.04 **P21.05 — Server instructions open with the setup paragraph; a `setup` prompt.** Spec: [P21](../product/public-readiness-setup-tasks.md#p2105). Kritik yol.
+- [x] ⛓P20.03,P21.01,P21.02,P21.03 **P21.07 — Install paths: pinned one-liner, compose, throwaway demo, remote access, trust boundary (J-24, J-27, J-34).** Spec: [P21](../product/public-readiness-setup-tasks.md#p2107).
+- [x] ⛓P21.03,P16.15,P20.04 **P21.08 — "Allow this agent": the local agent grant on the admin setup page and its revoke.** Spec: [P21](../product/public-readiness-setup-tasks.md#p2108). Kritik yol.

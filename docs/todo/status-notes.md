@@ -1,6 +1,6 @@
 # TODO status notes
 
-> Last updated: 2026-12-21 — P19.08; 2026-12-21 — P19.04; 2026-12-21 — P17.27; 2026-12-21 — P16.15; 2026-12-21 — public-readiness plan · Source: the "Next open task" cells of the [TODO.md](../../TODO.md#status-summary) status summary as they stood before the public-readiness registration of 2026-12-21
+> Last updated: 2026-12-22 — P21 root-cause plan; 2026-12-21 — P19.08; 2026-12-21 — P19.04; 2026-12-21 — P17.27; 2026-12-21 — P16.15; 2026-12-21 — public-readiness plan · Source: the "Next open task" cells of the [TODO.md](../../TODO.md#status-summary) status summary as they stood before the public-readiness registration of 2026-12-21
 
 The status summary in `TODO.md` keeps one short cell per phase for the TODO budget; the longer history of a phase's cell lives here, word for word as it stood on 2026-12-21 before the cells were shortened. The task boxes in `TODO.md` and [archive.md](archive.md) stay the source of truth; these notes are a record and are not updated per task.
 
@@ -71,3 +71,7 @@ P18 — Project memory: store, budgets and agent access, IN_PROGRESS on 2026-12-
 - 2026-12-22: the P19 phase review (r0, codex) deferred three findings: P19.22 (approving an older held runlog entry publishes unscreened `rotated` text, major, preexisting), P19.23 (reopening the queue clears the Still true reread requirement), P19.24 (the approval diff hides the verification date a held update applies); the phase stays IN_PROGRESS for them.
 
 P19 — Project memory: panel, curation and portability, IN_PROGRESS on 2026-12-21: — (P19.01–P19.07, P19.09–P19.15 done, phase recorded, re-review r0 clean; P19.04 review queue done 2026-12-21 after M40; P19.08 `scn_project_memory` done 2026-12-21; every P19 task done)
+
+## P21
+
+- 2026-12-22: the chain parked P21 on P21-R0-1 (a plain `docker compose up` upgrade of an existing install no longer mounted its key) and P21-FIX-3 (an upgrade test read git history and failed in a shallow checkout). The eight tasks' work was restored on the branch. P21.09 removes the cause: the compose file keeps the file secret as on `main`, and the key volume serves only the one-line `docker run`. P21.10 (the panel's backup line on a one-line install) and P21.11 (the `portfolio` read of the setup principal) carry the two deferred review findings. P21.06 stays reopened until `verify:smoke` reports its seconds.
