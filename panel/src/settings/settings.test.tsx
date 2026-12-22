@@ -265,13 +265,14 @@ describe("settings sub-pages (P13.12)", () => {
     // belongs to the container user, so a scp of the in-container path fails on the host
     const command = copyKeyCommand("/run/secrets/mia_master_key");
     expect(command).toBe(
-      'mia_tmp=$(mktemp ./.mia_master_key.XXXXXX) && ssh you@your-server \'docker compose -p mia exec -T mia cat /run/secrets/mia_master_key\' > "$mia_tmp" && mv -f "$mia_tmp" ./mia_master_key || { rm -f "$mia_tmp"; false; }',
+      'mia_tmp=$(mktemp ./.mia_master_key.XXXXXX) && ssh you@your-server \'docker exec mia cat /run/secrets/mia_master_key\' > "$mia_tmp" && mv -f "$mia_tmp" ./mia_master_key || { rm -f "$mia_tmp"; false; }',
     );
     expect(command).not.toMatch(/^scp /);
-    // P13 review r1: Compose names the container <project>-mia-1, so `docker exec mia` finds nothing
-    expect(command).not.toContain("docker exec mia");
+    // P21.10: compose fixes container_name: mia (P20.03) and the one-liner uses --name mia, so one
+    // `docker exec mia` line serves both install paths; `docker compose -p` misses the one-liner
+    expect(command).not.toContain("docker compose");
     expect(copyKeyCommand("/run/secrets/my key")).toBe(
-      "mia_tmp=$(mktemp './.my key.XXXXXX') && ssh you@your-server 'docker compose -p mia exec -T mia cat '\\''/run/secrets/my key'\\''' > \"$mia_tmp\" && mv -f \"$mia_tmp\" './my key' || { rm -f \"$mia_tmp\"; false; }",
+      "mia_tmp=$(mktemp './.my key.XXXXXX') && ssh you@your-server 'docker exec mia cat '\\''/run/secrets/my key'\\''' > \"$mia_tmp\" && mv -f \"$mia_tmp\" './my key' || { rm -f \"$mia_tmp\"; false; }",
     );
   });
 
@@ -284,14 +285,14 @@ describe("settings sub-pages (P13.12)", () => {
     ).toBeInTheDocument();
     // P13.32/P13.33: the copy command uses the path shown above it, read through the container
     expect(key).toHaveTextContent(
-      'mia_tmp=$(mktemp ./.mia_master_key.XXXXXX) && ssh you@your-server \'docker compose -p mia exec -T mia cat /run/secrets/mia_master_key\' > "$mia_tmp" && mv -f "$mia_tmp" ./mia_master_key || { rm -f "$mia_tmp"; false; }',
+      'mia_tmp=$(mktemp ./.mia_master_key.XXXXXX) && ssh you@your-server \'docker exec mia cat /run/secrets/mia_master_key\' > "$mia_tmp" && mv -f "$mia_tmp" ./mia_master_key || { rm -f "$mia_tmp"; false; }',
     );
     expect(key).not.toHaveTextContent("scp you@your-server:/run/secrets/");
     expect(key).not.toHaveTextContent("/path/to/");
     // P13.28 (R-21): plain words for where the key lives and how to copy it
     expect(key).toHaveTextContent("Kept inA key file on this server");
     expect(key).toHaveTextContent(
-      "This path is inside the MIA container. On the server the file sits next to compose.yaml (or where MIA_MASTER_KEY_FILE points). Run this on your computer to copy it (-p mia is the project name in compose.yaml; use yours if you started MIA with another -p):",
+      "This path is inside the MIA container. On the server the file sits next to compose.yaml (or where MIA_MASTER_KEY_FILE points). Run this on your computer to copy it (mia is the container name; if you named the container differently, use that name):",
     );
     expect(key).not.toHaveTextContent(/The path is where|SourceKey file/);
     // P13.22 (V-09): the one key-loss line, the same as the wizard's key step; a restore needs no key
@@ -311,7 +312,9 @@ describe("settings sub-pages (P13.12)", () => {
     expect(key).toHaveTextContent(
       "This path is inside the MIA container. On the server the file lives in the Docker volume mia-keys, so read it through the container. Run this on your computer to copy it",
     );
-    expect(key).toHaveTextContent("docker compose -p mia exec -T mia cat /keys/mia_master_key");
+    expect(key).toHaveTextContent("docker exec mia cat /keys/mia_master_key");
+    expect(key).not.toHaveTextContent("docker compose");
+    expect(key).toHaveTextContent("if you named the container differently, use that name");
     expect(key).not.toHaveTextContent("scp you@your-server:/keys/");
     expect(key).not.toHaveTextContent("next to compose.yaml");
   });

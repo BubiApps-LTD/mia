@@ -25,7 +25,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { CopyCommand } from "@/components/copy-command";
 import {
-  COMPOSE_PROJECT,
+  CONTAINER_NAME,
   copyKeyCommand,
   isContainerKeyPath,
   isKeyVolumePath,
@@ -457,9 +457,8 @@ function MasterKeySection({ state }: { state: SettingsState }) {
                 </>
               )}{" "}
               Run this on your computer to copy it (
-              <code className="font-mono">-p {COMPOSE_PROJECT}</code> is the project name in{" "}
-              <code className="font-mono">compose.yaml</code>; use yours if you started MIA with
-              another <code className="font-mono">-p</code>):
+              <code className="font-mono">{CONTAINER_NAME}</code> is the container name; if you
+              named the container differently, use that name):
             </p>
           ) : (
             <p data-copy-key-line="">Run this on your computer to copy the key file:</p>
