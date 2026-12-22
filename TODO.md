@@ -35,7 +35,7 @@ Longer per-phase history: [status notes](docs/todo/status-notes.md).
 | P19 | IN_PROGRESS | Project memory: panel, curation and portability | — (phase review: P19.16–P19.26 done, P19.27 covered by P19.25; P19.28–P19.30 open) ([notes](docs/todo/status-notes.md#p19)) |
 | P20 | IN_PROGRESS | Public-readiness UX blockers | open P20.18 (phase review; P20.17 done: the installer takes the port from `docker compose config` and parses no `.env`; P20.01–P20.16 done) |
 | P21 | IN_PROGRESS | Agent-first setup | open P21.14 (phase review; P21.06 done with the smoke measurement; P21.09–P21.13 done) ([notes](docs/todo/status-notes.md#p21)) |
-| P22 | IN_PROGRESS | Demo story | P22.08 (P22.01–P22.07 done; phase review r0 and r1 fixed; P22.09 and P22.10 were duplicates of P22.08 and P22.07 and are removed) ([notes](docs/todo/status-notes.md#p22)) |
+| P22 | IN_PROGRESS | Demo story | — (P22.01–P22.08 done; phase review r0 and r1 fixed; P22.09 and P22.10 were duplicates of P22.08 and P22.07 and are removed) ([notes](docs/todo/status-notes.md#p22)) |
 | P23 | NOT_STARTED | Brand system | P23.02 (after P22, soft) |
 | P24 | NOT_STARTED | Panel console | P24.01 (after P23, soft) |
 | P25 | NOT_STARTED | README, media, docs and discoverability | P25.01 (after P24, soft); P25.06 is the last README change; P25.09 and P25.10 (⏸M43) follow it |
