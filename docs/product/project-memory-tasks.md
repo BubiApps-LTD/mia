@@ -388,3 +388,15 @@ Reopening the review queue clears the reread requirement. `panel/src/projects/me
 ### P19.24 review
 
 The approval card says "No changes" when approval refreshes a stale note. `backend/mia/panel_api/memory.py:477`: an agent submits a held update with `verified: true` on a stale confirmed note and leaves text and other fields unchanged; approval applies the held verification date and review deadline (P19.17) but the proposal diff omits both, so the card says "No changes" while approving removes the note from Facts to check. Test: the proposal view and diff show the verification date and review deadline change. Done: the proposal view carries `verified_at`, `review_by`, `current_verified_at` and `current_review_by` (the dates approving leaves on an existing note; null for a held create or delete); the diff lists `verified_at` and `review_by` lines for an existing note; the card's **Fact changes** list shows Verified and Review by.
+
+### P19.25 review
+
+Still true can count an unseen revision as read. `panel/src/projects/memory/memory-review.tsx:563`: Still true detects r5 and the owner clicks Show r5, which deletes the stored review state; the owner leaves the queue and another session writes r6 while the note stays stale; on reopening, the card initializes its reviewed revision to r6, so Still true verifies r6 without its changed text being shown.
+
+### P19.26 review
+
+Edit and approve shows the dates for plain approval. `panel/src/projects/memory/memory-review.tsx:247`: an agent's verified update is held on December 22; on December 24 the owner opens Edit and approve and the card still shows December 22 and its review deadline, but Approve my version saves an owner revision verified on December 24 with a deadline calculated from that date.
+
+### P19.27 review
+
+Dropping a remembered unread revision resets `reviewed` to a revision the owner never read. `panel/src/projects/memory/memory-review.tsx:572`: a remounted card holds {reviewed: 1, revision: 3} and the index shows r3, so Still true is disabled; another session writes r4 and the index refetches; the render-time guard deletes the entry and sets reviewed to 4, so Still true is enabled and verifies r4 unread. The reset is right only for a different slug; for the same slug at a newer revision, keep `reviewed` and clear only the flag.
