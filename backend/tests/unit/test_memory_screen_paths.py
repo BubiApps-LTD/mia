@@ -221,3 +221,40 @@ def test_an_owner_edit_that_adds_a_canary_to_a_held_append_is_refused_at_approva
         )
     assert caught.value.code == "memory_screen"
     assert value not in _stored_text(service)
+
+
+@pytest.mark.parametrize("canary", list(CANARIES))
+def test_approving_an_older_held_append_screens_its_rotated_entries(
+    make_service: Callable[[], MemoryService], canary: str
+) -> None:
+    """P19.22: a proposal held before P19.16 may carry an unscreened entry in ``rotated``; approval screens
+    every rotated entry before it reaches a month page, refuses with ``memory_screen`` and changes nothing."""
+    service = make_service()
+    _prepare(service, "prose")
+    service.flag["on"] = True  # type: ignore[attr-defined]
+    outcome = service.route_log("proj-a", "a clean entry about the release", [], AGENT, now=LATER)
+    assert outcome.proposal is not None
+    value = CANARIES[canary]
+    legacy = [f"- 2026-12-12 Claude Desktop: release note {value} for the team"]
+    with sqlite3.connect(service.path) as conn:  # type: ignore[attr-defined]  # a database from the base
+        conn.execute(
+            "UPDATE memory_proposals SET rotated = ? WHERE proposal_id = ?",
+            (json.dumps(legacy), outcome.proposal.proposal_id),
+        )
+    runlog_before = service.store.get("proj-a", "runlog")
+    with pytest.raises(MemoryScreenError) as caught:
+        service.approve("proj-a", outcome.proposal.proposal_id, OWNER, now=LATER + timedelta(minutes=1))
+    assert caught.value.code == "memory_screen"
+    assert value not in str(caught.value)
+    assert "rotated" in str(caught.value)
+    assert value not in _month_page(service)
+    with sqlite3.connect(service.path) as conn:  # type: ignore[attr-defined]
+        for table in ("memory_notes", "memory_revisions", "memory_fts"):
+            rows = [repr(r) for r in conn.execute(f'SELECT * FROM "{table}"')]  # noqa: S608
+            assert value not in "\n".join(rows), table
+        (status,) = conn.execute(
+            "SELECT proposal_status FROM memory_proposals WHERE proposal_id = ?",
+            (outcome.proposal.proposal_id,),
+        ).fetchone()
+    assert status == "pending"
+    assert service.store.get("proj-a", "runlog").current_revision == runlog_before.current_revision

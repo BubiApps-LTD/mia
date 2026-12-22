@@ -621,6 +621,17 @@ class MemoryService:
         now = now.astimezone(UTC)
         with self.store.begin() as conn:
             proposal = self._pending_in(conn, project_id, proposal_id)
+        if proposal.rotated:
+            # A proposal held before P19.16 may carry an entry that rotated out unscreened: every rotated
+            # entry is screened on its own before it can reach a month page (P19.22), with the matchers and
+            # allowed addresses of today; a finding refuses the approval and the proposal stays pending.
+            findings = find(
+                NoteContent(kind="runlog", title="", summary="", body="\n".join(proposal.rotated)),
+                matchers=self._matchers(),
+                allowed_addresses=self._allowed(project_id),
+            )
+            if findings:
+                raise MemoryScreenError([Finding("rotated", f.line, f.rule) for f in findings])
         agent = WriteMeta(
             author_kind=proposal.author_kind,
             actor=proposal.actor,
