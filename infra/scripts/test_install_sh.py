@@ -359,6 +359,47 @@ def test_an_ambient_compose_file_never_redirects_the_installer():
             assert cfg.returncode == 0 and cfg.stdout.split() == ['mia'], (cfg.stdout, cfg.stderr)
 
 
+def backup_command(stdout):
+    """The key backup command the installer printed (one line)."""
+    m = re.search(r'(\(\S*\s*umask 077 .*\))\s*$', stdout, flags=re.M)
+    assert m, stdout
+    return m.group(1)
+
+
+def test_refreshing_a_backup_never_erases_the_existing_copy():
+    """P21 review r1 (P21-R2-2): the printed backup command reads the key before it replaces the backup, so a
+    failed read (sudo denied) leaves the existing backup byte for byte; a working read refreshes it."""
+    with tempfile.TemporaryDirectory() as home:
+        r = run(home)
+        assert r.returncode == 0, r.stdout + r.stderr
+        key = os.path.join(home, 'mia', 'mia_master_key')
+        cmd = backup_command(r.stdout)
+        work = os.path.join(home, 'backups')
+        os.makedirs(work)
+        backup = os.path.join(work, 'mia_master_key.backup')
+        old = os.urandom(32)
+        with open(backup, 'wb') as f:
+            f.write(old)
+        os.chmod(backup, 0o600)  # the mode the command's own umask 077 gave the earlier copy
+        fakes = os.path.join(home, 'fakes')
+        os.makedirs(fakes)
+        sudo = os.path.join(fakes, 'sudo')
+        with open(sudo, 'w') as f:
+            f.write('#!/bin/sh\n[ "${FAKE_SUDO_DENY:-}" = 1 ] && { echo "sudo: denied" >&2; exit 1; }\nexec "$@"\n')
+        os.chmod(sudo, 0o755)
+        env = {'PATH': fakes + os.pathsep + '/usr/bin:/bin', 'HOME': home}
+        denied = subprocess.run(['/bin/sh', '-c', cmd], cwd=work, env={**env, 'FAKE_SUDO_DENY': '1'},
+                                capture_output=True, text=True)
+        assert denied.returncode != 0, denied
+        assert open(backup, 'rb').read() == old, 'a failed read erased the existing backup'
+        assert sorted(os.listdir(work)) == ['mia_master_key.backup'], os.listdir(work)
+        done = subprocess.run(['/bin/sh', '-c', cmd], cwd=work, env=env, capture_output=True, text=True)
+        assert done.returncode == 0, done.stderr
+        assert open(backup, 'rb').read() == open(key, 'rb').read(), 'the backup was not refreshed'
+        assert stat.S_IMODE(os.stat(backup).st_mode) & 0o077 == 0, oct(os.stat(backup).st_mode)
+        assert sorted(os.listdir(work)) == ['mia_master_key.backup'], os.listdir(work)
+
+
 def test_short_readable_and_documented():
     text = open(SCRIPT, encoding='utf-8').read()
     assert text.startswith('#!/bin/sh\n'), 'install.sh must be POSIX sh (curl ... | sh)'
