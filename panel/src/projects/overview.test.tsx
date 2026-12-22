@@ -515,7 +515,7 @@ describe("overview state", () => {
   // Regression (P13.27, R-04): the demo's connections have no credential, so every demo project said
   // "No source connected", the checklist asked to connect a source and nothing said what was unassigned.
   it("counts demo connections as connected with a Demo data state", () => {
-    const projects = [project("p-1", "Habit Harbor", [app("a1", "Habit Harbor", "ios")])];
+    const projects = [project("p-1", "Cedar Ritual", [app("a1", "Cedar Ritual", "ios")])];
     const connections = [
       demoConnection({ connection_id: "rc", owner_project_id: "p-1" }),
       demoConnection({
@@ -523,7 +523,7 @@ describe("overview state", () => {
         source: "google_ads",
         display_name: "Google Ads",
         level: "account",
-        projects: [{ project_id: "p-1", name: "Habit Harbor", parts: 2 }],
+        projects: [{ project_id: "p-1", name: "Cedar Ritual", parts: 2 }],
       }),
     ];
     const sources = projectSources("p-1", connections, NOW);
@@ -577,9 +577,9 @@ describe("overview state", () => {
 
   it("hides an alias that only repeats the name (P13.27, R-04)", () => {
     expect(
-      shownAliases("Habit Harbor", ["habit harbor", " HABIT HARBOR ", "hh", "HH", ""]),
+      shownAliases("Cedar Ritual", ["cedar ritual", " CEDAR RITUAL ", "hh", "HH", ""]),
     ).toEqual(["hh"]);
-    expect(shownAliases("Habit Harbor", [])).toEqual([]);
+    expect(shownAliases("Cedar Ritual", [])).toEqual([]);
   });
 
   it("states the project status in words", () => {
@@ -793,8 +793,8 @@ describe("Projects page", () => {
     };
     server.projects = [
       {
-        ...project("p-habit", "Habit Harbor", [app("a1", "Habit Harbor", "ios")]),
-        aliases: ["habit harbor", "habits"],
+        ...project("p-habit", "Cedar Ritual", [app("a1", "Cedar Ritual", "ios")]),
+        aliases: ["cedar ritual", "habits"],
       },
     ];
     server.connections = [
@@ -804,7 +804,7 @@ describe("Projects page", () => {
         source: "google_ads",
         display_name: "Google Ads",
         level: "account",
-        projects: [{ project_id: "p-habit", name: "Habit Harbor", parts: 1 }],
+        projects: [{ project_id: "p-habit", name: "Cedar Ritual", parts: 1 }],
       }),
     ];
     server.unassigned = {
@@ -813,7 +813,7 @@ describe("Projects page", () => {
     };
     renderPanel(server, "/");
     const cards = await screen.findByRole("list", { name: "Projects" });
-    const habit = within(cards).getByRole("link", { name: "Habit Harbor" }).closest("li");
+    const habit = within(cards).getByRole("link", { name: "Cedar Ritual" }).closest("li");
     if (habit === null) throw new Error("no card");
     const card = within(habit);
     await waitFor(() => {

@@ -2,7 +2,7 @@
 
 """scn_agent_troas_data_path (J-04, P7.08): an MCP client finds, queries and cites the data Q-01 needs.
 
-"What is the tROAS in my Habit Harbor project?" On a clean data folder the owner's path runs (``mia init``
+"What is the tROAS in my Cedar Ritual project?" On a clean data folder the owner's path runs (``mia init``
 → ``mia demo`` → ``mia rebuild-warehouse`` → ``mia mcp-token create --project``) and the service answers
 MCP over a real socket with the project-restricted token. The client walks J-04 with MCP tools only:
 
@@ -42,8 +42,8 @@ from mia.app import create_app
 from mia.cli import main
 from mia.mcp.server import MCP_PATH
 
-PROJECT, OTHER = "prj-habit-harbor", "prj-puzzle-pals"
-QUESTION_TEXT = "habit harbor"
+PROJECT, OTHER = "prj-cedar-ritual", "prj-mossy-riddle"
+QUESTION_TEXT = "cedar ritual"
 TOKEN_HEADER = "token (shown once, only its hash is stored):"  # noqa: S105 - a CLI label
 CORE_QUESTIONS = Path(__file__).resolve().parents[3] / "docs" / "product" / "core-questions.md"
 PERF, REVENUE, CLAIMS, FX = (

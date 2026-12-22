@@ -35,8 +35,8 @@ from mia.warehouse.raw import rebuild_warehouse
 from tests._admin_setup import setup_code
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
-PUZZLE = "prj-puzzle-pals"
-RECIPES = "prj-snap-recipes"
+PUZZLE = "prj-mossy-riddle"
+RECIPES = "prj-saffron-ladder"
 CONFIGURE_ALL = Caller("tok-all", ("read", "configure"), None)
 READ_ALL = Caller("tok-read", ("read",), None)
 CONFIGURE_PUZZLE = Caller("tok-puzzle", ("read", "configure"), (PUZZLE,))

@@ -1,0 +1,4 @@
+{
+  "reason": "The working names of the three demo projects before P22.01. They are the input of test_working_names_are_gone_from_living_files, so they live only here; this file is exempt from that test by path.",
+  "names": ["Puzzle Pals", "Habit Harbor", "Snap Recipes"]
+}

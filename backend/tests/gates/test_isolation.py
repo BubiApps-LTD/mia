@@ -1045,7 +1045,7 @@ async def test_the_setup_principal_is_refused_once_real_data_exists(data_dir: Pa
         listed = await call("projects_list", {})
         assert not listed.is_error, listed.content
         demo_projects = {p["project_id"] for p in listed.structured_content["projects"]}
-        assert demo_projects == {"prj-puzzle-pals", "prj-habit-harbor", "prj-snap-recipes"}
+        assert demo_projects == {"prj-mossy-riddle", "prj-cedar-ritual", "prj-saffron-ladder"}
 
         # P21.11: every project is a demo project, so the portfolio answers; a fourth project the owner adds
         # (no connector, no credential: demo_only still holds) closes the portfolio, never the demo projects
@@ -1063,7 +1063,7 @@ async def test_the_setup_principal_is_refused_once_real_data_exists(data_dir: Pa
                 await call(name, args)
         listed = await call("projects_list", {})
         assert {p["project_id"] for p in listed.structured_content["projects"]} == demo_projects
-        assert not (await call("sync_status", {"project": "prj-puzzle-pals"})).is_error
+        assert not (await call("sync_status", {"project": "prj-mossy-riddle"})).is_error
 
         store.add_connection(
             "conn-own", source="revenuecat", level="project", display_name="Own", owner_project_id="prj-own"
@@ -1075,7 +1075,7 @@ async def test_the_setup_principal_is_refused_once_real_data_exists(data_dir: Pa
         for name, args in (
             ("projects_list", {}),
             ("sync_status", {"project": "prj-own"}),
-            ("sync_status", {"project": "prj-puzzle-pals"}),
+            ("sync_status", {"project": "prj-mossy-riddle"}),
             ("sql_query", {"project": "portfolio", "sql": "SELECT 1"}),
         ):
             with pytest.raises(ToolError, match="reads only the demo data"):

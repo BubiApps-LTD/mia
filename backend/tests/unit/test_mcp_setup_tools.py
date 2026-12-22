@@ -147,7 +147,7 @@ async def test_setup_steps_over_mcp_match_the_wizard(
     with pytest.raises(ToolError, match="create the first project first"):
         await _call(fresh, CONFIGURE, "setup_step", {"step": "complete"})
     after_project = await _data(
-        fresh, CONFIGURE, "setup_step", {"step": "first_project", "name": "Puzzle Pals", "aliases": ["pp"]}
+        fresh, CONFIGURE, "setup_step", {"step": "first_project", "name": "Mossy Riddle", "aliases": ["pp"]}
     )
     assert after_project["state"] == fresh.get("/api/setup").json()
     assert after_project["state"]["project_id"] is not None
@@ -174,7 +174,7 @@ async def test_setup_steps_over_mcp_match_the_wizard(
         )
         panel_states = [
             _panel(panel, "/api/setup/mode", {"mode": "connect"}),
-            _panel(panel, "/api/setup/project", {"name": "Puzzle Pals", "aliases": ["pp"]}),
+            _panel(panel, "/api/setup/project", {"name": "Mossy Riddle", "aliases": ["pp"]}),
             _panel(panel, "/api/setup/complete"),
         ]
     assert [_comparable(s) for s in mcp_states] == [_comparable(s) for s in panel_states]

@@ -68,7 +68,7 @@ from tests._admin_setup import setup_code_at
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
 ISSUER = "https://mia.example.test"
 RESOURCE = f"{ISSUER}{MCP_PATH}"
-PUZZLE = "prj-puzzle-pals"
+PUZZLE = "prj-mossy-riddle"
 AD_TABLE = "core.ad_perf_campaign_country_daily"
 
 AGENT_ID = "https://agent.example.test/oauth/client.json"
@@ -159,7 +159,7 @@ WRITE_CALLS: dict[str, dict[str, Any]] = {
         "rationale": "pause the campaign",
     },
     "actions_cancel": {"project": PUZZLE, "proposal_id": "prop_does_not_exist"},
-    "sync_request": {"project": PUZZLE, "repo": "bubiapps/puzzle-pals"},
+    "sync_request": {"project": PUZZLE, "repo": "bubiapps/mossy-riddle"},
     "connection_test": {"project": PUZZLE, "connection": "conn-does-not-exist"},  # P16.04
     "connection_credential_link": {"project": PUZZLE, "connection": "conn-does-not-exist"},  # P16.11
     "setup_step": {"step": "complete"},  # P16.13

@@ -37,7 +37,7 @@ from mia.state.schema import gaps
 from tests._admin_setup import setup_code
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
-PUZZLE = "prj-puzzle-pals"
+PUZZLE = "prj-mossy-riddle"
 READ_ALL = Caller("tok-read", ("read",), None)
 """An agent token for every project, as the panel's admin reads (``mia.panel_api.data.PANEL_CALLER``)."""
 SCOPES = ("portfolio", PUZZLE)

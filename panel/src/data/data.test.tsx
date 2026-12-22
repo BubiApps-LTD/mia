@@ -325,7 +325,7 @@ describe("data page: the demo window (P20.06)", () => {
     const server = new FakeData();
     server.demo = { status: "done", window_start: "2025-12-21", window_end: "2026-12-20" };
     server.projects = [
-      { project_id: "p-habit", name: "Habit Harbor" },
+      { project_id: "p-habit", name: "Cedar Ritual" },
       { project_id: "p-meta", name: "Snap Notes" },
       { project_id: "p-real", name: "My Real App" },
     ];
@@ -334,7 +334,7 @@ describe("data page: the demo window (P20.06)", () => {
         ...connection("conn-revenuecat", "revenuecat", "RevenueCat"),
         credential_set: false,
         demo: true,
-        projects: [{ project_id: "p-habit", name: "Habit Harbor", parts: 1 }],
+        projects: [{ project_id: "p-habit", name: "Cedar Ritual", parts: 1 }],
       },
       {
         ...connection("conn-meta-snap", "meta_ads", "Meta Ads · Snap Notes", "p-meta"),
@@ -370,7 +370,7 @@ describe("data page: the demo window (P20.06)", () => {
     const server = new FakeData();
     server.demo = { status: "done", window_start: "2025-12-21", window_end: "2026-12-20" };
     server.projects = [
-      { project_id: "p-habit", name: "Habit Harbor" },
+      { project_id: "p-habit", name: "Cedar Ritual" },
       { project_id: "p-real", name: "My Real App" },
     ];
     server.connections = [
@@ -378,7 +378,7 @@ describe("data page: the demo window (P20.06)", () => {
         ...connection(
           "conn-revenuecat-habit",
           "revenuecat",
-          "RevenueCat · Habit Harbor",
+          "RevenueCat · Cedar Ritual",
           "p-habit",
         ),
         credential_set: false,
@@ -410,7 +410,7 @@ describe("data page: the demo window (P20.06)", () => {
 describe("data page: tables tab (P20.05)", () => {
   it("selects the table and project from the URL; the SQL line is the statement the preview ran", async () => {
     const server = new FakeData();
-    server.projects = [{ project_id: "prj-x", name: "Puzzle Pals" }];
+    server.projects = [{ project_id: "prj-x", name: "Mossy Riddle" }];
     server.tables = [catalogTable("core.revenue_events"), ...server.tables];
     renderPanel(server, "/data?table=core.revenue_events&project=prj-x");
     const preview = await screen.findByRole("table", { name: "Preview of core.revenue_events" });
@@ -423,7 +423,7 @@ describe("data page: tables tab (P20.05)", () => {
     expect(params.get("limit")).toBe("50");
     const line = screen.getByTestId("preview-sql");
     expect(line).toHaveTextContent("SELECT * FROM core.revenue_events LIMIT 50");
-    expect(within(line).getByTestId("scope-chip")).toHaveTextContent("Puzzle Pals");
+    expect(within(line).getByTestId("scope-chip")).toHaveTextContent("Mossy Riddle");
     // "Open in SQL" opens exactly that statement on that project
     const open = screen.getByRole("link", { name: "Open in SQL" });
     const href = new URL(open.getAttribute("href") ?? "", "http://panel.test");
@@ -647,7 +647,7 @@ describe("data page: freshness tab (P20.05)", () => {
     const server = new FakeData();
     server.projects = [
       { project_id: "p-snap", name: "Snap Notes" },
-      { project_id: "p-puzzle", name: "Puzzle Pals" },
+      { project_id: "p-puzzle", name: "Mossy Riddle" },
     ];
     server.connections = [
       connection("conn-rc1", "revenuecat", "RevenueCat iOS", "p-snap"),
@@ -666,7 +666,7 @@ describe("data page: freshness tab (P20.05)", () => {
     expect(groups.map((g) => g.getAttribute("aria-label"))).toEqual([
       "RevenueCat iOS · Snap Notes",
       "RevenueCat Android · Snap Notes",
-      "RevenueCat Puzzle · Puzzle Pals",
+      "RevenueCat Puzzle · Mossy Riddle",
     ]);
     const third = groups[2];
     if (third === undefined) throw new Error("no third group");

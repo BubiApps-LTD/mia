@@ -59,8 +59,8 @@ from mia.supervisor import QueryError, QueryResult, QueryTimeout
 from mia.warehouse import catalog_dir, load_catalog, load_models, rebuild_warehouse
 from mia.warehouse.graph import models_dir
 
-PUZZLE = "prj-puzzle-pals"
-HABIT = "prj-habit-harbor"
+PUZZLE = "prj-mossy-riddle"
+HABIT = "prj-cedar-ritual"
 DATA_TOOLS = ("project_overview", "sql_query", "sql_page", "sync_status", "entity_history")
 AD_TABLE = "core.ad_perf_campaign_country_daily"
 
@@ -333,8 +333,8 @@ async def test_the_ten_read_tools_are_listed_with_schemas_and_read_only_hints(si
 
 def test_match_score_prefers_word_prefixes() -> None:
     assert match_score("twitter video download", "Twitter Video Downloader") >= 0.9
-    assert match_score("puzzlepals", "com.demostudio.puzzlepals") >= 0.75
-    assert match_score("bravo", "Puzzle Pals") < 0.3
+    assert match_score("mossyriddle", "com.demostudio.mossyriddle") >= 0.75
+    assert match_score("bravo", "Mossy Riddle") < 0.3
 
 
 def test_contained_score_finds_a_field_inside_longer_text() -> None:
@@ -342,11 +342,11 @@ def test_contained_score_finds_a_field_inside_longer_text() -> None:
     assert contained_score(text, "com.xxx.vpnatlantica") == 1.0
     assert contained_score(text, "1234567890") == 1.0
     assert contained_score(text, "VPN Atlantica") == 0.95
-    assert contained_score("puzzle pal app", "Puzzle Pals") == 0.9
+    assert contained_score("mossy rid app", "Mossy Riddle") == 0.9
     assert contained_score("vpn", "vpn") == 0.0  # under four characters
     assert contained_score("12345678901", "1234567890") == 0.0  # a number is matched whole, never a prefix
     assert contained_score("id 1234", "1234567890") == 0.0
-    assert contained_score("", "Puzzle Pals") == contained_score("puzzle", "") == 0.0
+    assert contained_score("", "Mossy Riddle") == contained_score("puzzle", "") == 0.0
 
 
 @pytest.mark.parametrize(
@@ -358,7 +358,7 @@ def test_contained_score_finds_a_field_inside_longer_text() -> None:
         ("all apps revenue last week", "Allspark"),
         ("which game earns most", "Gamebox"),
         ("vpn china revenue", "VPN Atlantica"),
-        ("the puzzle app", "Puzzle Pals"),
+        ("the puzzle app", "Mossy Riddle"),
         ("pro plan churn", "Pro"),
         ("app installs", "app"),
         ("vpn revenue", "vpn"),
@@ -374,11 +374,11 @@ async def test_project_resolve_resolves_or_returns_candidates(site: dict[str, st
         site,
         "all",
         [
-            ("project_resolve", {"text": "puzzle pal"}),
-            ("project_resolve", {"text": "Habbit Harbour"}),
+            ("project_resolve", {"text": "mossy rid"}),
+            ("project_resolve", {"text": "Ceddar Rittual"}),
             ("project_resolve", {"text": "com.demostudio"}),
             ("project_resolve", {"text": "zzzz qqqq"}),
-            ("project_resolve", {"text": "snap"}),
+            ("project_resolve", {"text": "saffron"}),
         ],
     )
     got = ok(clear)
@@ -392,8 +392,8 @@ async def test_project_resolve_resolves_or_returns_candidates(site: dict[str, st
     assert len(amb["candidates"]) == 3
     assert all(0 < c["confidence"] <= 1 for c in amb["candidates"])
     assert ok(nothing)["status"] == "no_match"
-    assert ok(partial)["project_id"] == "prj-snap-recipes"
-    restricted = ok(await call(site, "puzzle", "project_resolve", text="habit harbor"))
+    assert ok(partial)["project_id"] == "prj-saffron-ladder"
+    restricted = ok(await call(site, "puzzle", "project_resolve", text="cedar ritual"))
     assert restricted["project_id"] is None
     assert all(c["project_id"] == PUZZLE for c in restricted["candidates"])
 
@@ -408,8 +408,8 @@ async def test_project_resolve_text_naming_several_identifiers(site: dict[str, s
         site,
         "all",
         [
-            ("project_resolve", {"text": f"Puzzle Pal (iOS {adam}, Android {package})"}),
-            ("project_resolve", {"text": "puzzle pal app"}),
+            ("project_resolve", {"text": f"Mossy Rid (iOS {adam}, Android {package})"}),
+            ("project_resolve", {"text": "mossy rid app"}),
             ("project_resolve", {"text": "com.demostudio"}),
             ("project_resolve", {"text": "zzzz qqqq"}),
         ],
@@ -424,7 +424,7 @@ async def test_project_resolve_text_naming_several_identifiers(site: dict[str, s
     assert (amb["status"], amb["project_id"], len(amb["candidates"])) == ("ambiguous", None, 3)
     assert ok(nothing)["status"] == "no_match"
     # a text naming two projects stays ambiguous
-    two = ok(await call(site, "all", "project_resolve", text="Puzzle Pals or Habit Harbor"))
+    two = ok(await call(site, "all", "project_resolve", text="Mossy Riddle or Cedar Ritual"))
     assert (two["status"], two["project_id"]) == ("ambiguous", None)
     assert {c["project_id"] for c in two["candidates"]} >= {PUZZLE, HABIT}
 
@@ -436,7 +436,7 @@ async def test_project_resolve_never_shows_a_project_outside_the_token(site: dic
     adam = next(a["app"] for a in apps if a["app"].isdigit())
     package = next(a["app"] for a in apps if "." in a["app"])
     got = ok(
-        await call(site, "habit", "project_resolve", text=f"Puzzle Pals (iOS {adam}, Android {package})")
+        await call(site, "habit", "project_resolve", text=f"Mossy Riddle (iOS {adam}, Android {package})")
     )
     assert (got["status"], got["project_id"]) != ("resolved", PUZZLE)
     assert got["project_id"] is None
@@ -465,7 +465,7 @@ async def test_project_resolve_does_not_resolve_a_generic_question(site: dict[st
 
 async def test_projects_list_and_overviews_follow_the_token(site: dict[str, str]) -> None:
     listing = ok(await call(site, "all", "projects_list"))
-    assert {p["project_id"] for p in listing["projects"]} == {PUZZLE, HABIT, "prj-snap-recipes"}
+    assert {p["project_id"] for p in listing["projects"]} == {PUZZLE, HABIT, "prj-saffron-ladder"}
     assert listing["portfolio_access"] is True
     assert all(p["apps"] and p["sources"] for p in listing["projects"])
     mine = ok(await call(site, "puzzle", "projects_list"))
@@ -499,8 +499,8 @@ EMPTY_MEMORY = (
 
 async def test_project_overview_carries_memory_brief(site: dict[str, str]) -> None:
     """P18.14: an agent that follows the instructions has the project's brief after ``project_overview``
-    without asking. The demo seeds Puzzle Pals with the overview and ads hubs, one topic and a runlog of
-    three entries (all system writes, so the three non-runlog notes are unconfirmed); Habit Harbor has no
+    without asking. The demo seeds Mossy Riddle with the overview and ads hubs, one topic and a runlog of
+    three entries (all system writes, so the three non-runlog notes are unconfirmed); Cedar Ritual has no
     memory and gets the empty-memory sentence instead of a brief. The brief is the generated one (ADR-0054,
     at most 8,500 B), escaped onto one line and listed in ``untrusted`` (S-08)."""
     from mia.mcp.untrusted import escape
@@ -514,11 +514,11 @@ async def test_project_overview_carries_memory_brief(site: dict[str, str]) -> No
     try:
         store = MemoryStore(engine)
         notes = store.list(PUZZLE)
-        expected = brief_for(store, PUZZLE, "Puzzle Pals", today=datetime.now(UTC).date())
+        expected = brief_for(store, PUZZLE, "Mossy Riddle", today=datetime.now(UTC).date())
     finally:
         engine.dispose()
     assert size(expected) <= MAX_BRIEF_BYTES
-    assert expected.startswith("project memory of Puzzle Pals: 4 notes, ")
+    assert expected.startswith("project memory of Mossy Riddle: 4 notes, ")
     assert memory["brief"] == escape(expected)
     assert "\n" not in memory["brief"]
     assert "[[campaign-naming]]" in memory["brief"]

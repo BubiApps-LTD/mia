@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""The demo project memory (P18.11): a few notes of Puzzle Pals, so the memory tools have something to read.
+"""The demo project memory (P18.11): a few notes of the puzzle game (``ADS_PROJECT_ID``), so the memory
+tools have something to read.
 
-``mia demo`` seeds ``prj-puzzle-pals`` with the ``overview`` and ``ads`` hubs, one topic note the ``ads`` hub
+``mia demo`` seeds the puzzle game with the ``overview`` and ``ads`` hubs, one topic note the ``ads`` hub
 links to, and three runlog entries; the other demo projects stay empty. Every note is written through
 ``MemoryService`` (the one write pipeline, ADR-0054) as a system write, so the seed passes the same kind,
 budget and screening checks as any other write. A project that already has notes is left as it is, so a
@@ -14,12 +15,14 @@ from typing import Final
 
 from sqlalchemy import Engine
 
+from mia.demo.identity import ADS_PROJECT_ID, PROJECT_NAMES
 from mia.memory.service import MemoryService
 from mia.memory.store import NoteContent, WriteMeta
 
 __all__ = ["DEMO_MEMORY_PROJECT", "seed_memory"]
 
-DEMO_MEMORY_PROJECT: Final = "prj-puzzle-pals"
+DEMO_MEMORY_PROJECT: Final = ADS_PROJECT_ID
+_APP: Final = PROJECT_NAMES[0]
 _META: Final = WriteMeta(
     author_kind="system", client_name="MIA demo", reason="demo seed", sources=("mia demo",)
 )
@@ -31,7 +34,7 @@ _NOTES: Final[tuple[tuple[str, NoteContent], ...]] = (
         NoteContent(
             kind="topic",
             title="Campaign naming",
-            summary="How Puzzle Pals campaigns are named on every ad network",
+            summary=f"How {_APP} campaigns are named on every ad network",
             body=(
                 "# Campaign naming\n\n## Facts\n\n"
                 "- Names follow `<network>-<country>-<goal>-<start month>`, for example"
@@ -46,7 +49,7 @@ _NOTES: Final[tuple[tuple[str, NoteContent], ...]] = (
         NoteContent(
             kind="ads",
             title="Ads",
-            summary="Which networks Puzzle Pals advertises on and how campaigns are organised",
+            summary=f"Which networks {_APP} advertises on and how campaigns are organised",
             body=(
                 "# Ads\n\n## Networks\n\n- Meta and Google Ads for installs; Apple Ads for search on iOS.\n\n"
                 "## Campaign structure and naming\n\n- One campaign per network, country and goal; see"
@@ -61,7 +64,7 @@ _NOTES: Final[tuple[tuple[str, NoteContent], ...]] = (
         NoteContent(
             kind="overview",
             title="Overview",
-            summary="Puzzle Pals: a casual puzzle game for iOS and Android with a subscription",
+            summary=f"{_APP}: a casual puzzle game for iOS and Android with a subscription",
             body=(
                 "# Overview\n\n## What the app is for\n\n"
                 "- Short daily puzzles for adults who play in breaks.\n\n"
@@ -80,7 +83,7 @@ _RUNLOG: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
 
 
 def seed_memory(engine: Engine, *, now: datetime) -> int:
-    """Seed the demo notes of Puzzle Pals; returns the notes created (0 when the project already has some)."""
+    """Seed the demo notes of the puzzle game; returns the notes created (0 when it already has some)."""
     service = MemoryService(engine)
     if service.store.list(DEMO_MEMORY_PROJECT, include_archived=True):
         return 0

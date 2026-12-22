@@ -89,7 +89,7 @@ from mia.state.settings import set_public_url
 from mia.warehouse import catalog_dir, load_catalog, load_models, rebuild_warehouse
 from mia.warehouse.graph import models_dir
 
-PUZZLE = "prj-puzzle-pals"
+PUZZLE = "prj-mossy-riddle"
 CAMPAIGNS = "core.ad_campaigns"
 AD_TABLE = "core.ad_perf_campaign_country_daily"
 CATALOG_TOOLS = ("catalog_list", "catalog_describe")
@@ -763,7 +763,7 @@ async def _every_tool(site: dict[str, str]) -> dict[str, CallToolResult]:
     calls: list[tuple[str, dict[str, Any]]] = [
         ("mia_overview", {}),
         ("projects_list", {}),
-        ("project_resolve", {"text": "puzzle pals"}),
+        ("project_resolve", {"text": "mossy riddle"}),
         ("project_overview", {"project": PUZZLE}),
         ("catalog_list", {}),
         ("catalog_describe", {"table": CAMPAIGNS, "project": PUZZLE}),
@@ -1114,7 +1114,7 @@ def test_scope_matrix_with_a_stub_memory_write_tool(monkeypatch: pytest.MonkeyPa
         app: Any = client.app
         set_public_url(app.state.state_engine, MATRIX_ISSUER)
         apply_public_url(app.state.mcp_server, MATRIX_ISSUER)
-        ProjectStore(app.state.state_engine).create_project("Puzzle Pals", project_id=PUZZLE)
+        ProjectStore(app.state.state_engine).create_project("Mossy Riddle", project_id=PUZZLE)
         server: MCPServer = app.state.mcp_server
 
         @server.tool(

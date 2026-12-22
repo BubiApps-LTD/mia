@@ -25,7 +25,7 @@ from mia.state.schema import gaps
 from tests._admin_setup import setup_code
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
-PUZZLE = "prj-puzzle-pals"
+PUZZLE = "prj-mossy-riddle"
 
 
 def _csrf(client: TestClient) -> dict[str, str]:

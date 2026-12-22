@@ -104,7 +104,7 @@ async def test_caveats_resource_lists_catalog_pitfalls(site: dict[str, str]) -> 
 async def test_project_card_names_apps_ids_sources_and_repos(site: dict[str, str]) -> None:
     text = await read(site, "all", f"mia://projects/{PUZZLE}")
     assert text.startswith("provenance: MIA project model and sync state (state.sqlite), read ")
-    assert "# Project Puzzle Pals" in text
+    assert "# Project Mossy Riddle" in text
     assert f"- Project ID: `{PUZZLE}`" in text
     for heading in (
         "## Apps",
@@ -114,12 +114,12 @@ async def test_project_card_names_apps_ids_sources_and_repos(site: dict[str, str
         "## Warnings",
     ):
         assert heading in text
-    assert "com.demostudio.puzzlepals" in text
+    assert "com.demostudio.mossyriddle" in text
     assert "(connection `" in text
 
 
 async def test_resources_follow_the_token(site: dict[str, str]) -> None:
-    assert "# Project Puzzle Pals" in await read(site, "puzzle", f"mia://projects/{PUZZLE}")
+    assert "# Project Mossy Riddle" in await read(site, "puzzle", f"mia://projects/{PUZZLE}")
     foreign = await refused(site, "puzzle", f"mia://projects/{HABIT}")
     assert "Habit" not in foreign
     assert await refused(site, "puzzle", "mia://projects/portfolio")
@@ -159,7 +159,7 @@ async def test_project_card_renders_the_memory_brief(site: dict[str, str]) -> No
     card = await read(site, "all", f"mia://projects/{PUZZLE}")
     assert "## Project memory" in card
     section = card.split("## Project memory\n", 1)[1]
-    assert "project memory of Puzzle Pals: " in section
+    assert "project memory of Mossy Riddle: " in section
     assert "[[campaign-naming]]" in section
     empty = await read(site, "all", f"mia://projects/{HABIT}")
     assert "No project memory yet; when the user states lasting facts about this app, read" in empty

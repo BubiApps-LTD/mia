@@ -356,7 +356,7 @@ def test_demo_connections_have_readable_names(demo: Demo) -> None:
     assert names["conn-app_store_connect"] == "Demo Studio · App Store Connect"
     assert names["conn-google_play"] == "Demo Studio · Google Play"
     assert names["conn-meta_ads"] == "Demo Studio · Meta Ads"
-    assert names["conn-revenuecat-habit-harbor"] == "RevenueCat · Habit Harbor"
+    assert names["conn-revenuecat-cedar-ritual"] == "RevenueCat · Cedar Ritual"
     for c in connections:
         assert c.source not in c.display_name, c.display_name
         assert "prj-" not in c.display_name, c.display_name

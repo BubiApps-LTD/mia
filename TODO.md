@@ -35,7 +35,7 @@ Longer per-phase history: [status notes](docs/todo/status-notes.md).
 | P19 | IN_PROGRESS | Project memory: panel, curation and portability | — (phase review: P19.16–P19.26 done, P19.27 covered by P19.25; P19.28–P19.30 open) ([notes](docs/todo/status-notes.md#p19)) |
 | P20 | IN_PROGRESS | Public-readiness UX blockers | open P20.18 (phase review; P20.17 done: the installer takes the port from `docker compose config` and parses no `.env`; P20.01–P20.16 done) |
 | P21 | IN_PROGRESS | Agent-first setup | open P21.14 (phase review; P21.06 done with the smoke measurement; P21.09–P21.13 done) ([notes](docs/todo/status-notes.md#p21)) |
-| P22 | NOT_STARTED | Demo story | P22.01 (after P21, soft) |
+| P22 | IN_PROGRESS | Demo story | P22.02 (after P20.06; P22.01 done: Mossy Riddle, Cedar Ritual, Saffron Ladder) |
 | P23 | NOT_STARTED | Brand system | P23.02 (after P22, soft) |
 | P24 | NOT_STARTED | Panel console | P24.01 (after P23, soft) |
 | P25 | NOT_STARTED | README, media, docs and discoverability | P25.01 (after P24, soft); P25.06 is the last README change; P25.09 and P25.10 (⏸M43) follow it |
@@ -344,12 +344,12 @@ infra/scripts/gate secrets:test
 
 ## P22 — Demo story
 
-- **Durum:** NOT_STARTED
+- **Durum:** IN_PROGRESS
 - **Bağımlılık:** P21
 - **Amaç:** The demo holds one planted main story and six secondary stories as seeded parameters with known truths (version 4): coined app names, trials and offerings, store releases and GA4 events, spend model v2 with weekly pulls, a local demo repository the planner skips, demo ad accounts on in-process fake platforms with the approval loop end to end, a memory seed, the story eval and the `mia demo` starter questions. MIA computes none of the story (U-01) ([specs](docs/product/public-readiness-demo-brand-tasks.md#p2201), [ADR-0059](docs/architecture/adr/0059-demo-story-rolling-window-local-repo-and-sandbox-platforms.md), [demo story](docs/research/public-readiness-2026-12/demo-story.md)).
 
 ### Tasks
-- [ ] **P22.01 — Coined names for the three demo apps.** Spec: [P22](docs/product/public-readiness-demo-brand-tasks.md#p2201).
+- [x] **P22.01 — Coined names for the three demo apps.** Spec: [P22](docs/product/public-readiness-demo-brand-tasks.md#p2201).
 - [ ] ⛓P20.06,P22.01 **P22.02 — The recipe app's trial model, offerings and the refund story; truths version 4.** Spec: [P22](docs/product/public-readiness-demo-brand-tasks.md#p2202).
 - [ ] ⛓P22.02,P21.04 **P22.03 — Store releases for every demo app and GA4 `events_daily` for the recipe app.** Spec: [P22](docs/product/public-readiness-demo-brand-tasks.md#p2203). Kritik yol.
 - [ ] ⛓P22.02 **P22.04 — Spend model v2, portfolio calibration and weekly pulls in the last month.** Spec: [P22](docs/product/public-readiness-demo-brand-tasks.md#p2204).

@@ -2,7 +2,7 @@
 
 """P18.11: the memory read tools ``memory_index``, ``memory_read``, ``memory_search`` and ``memory_history``.
 
-On the demo site (``mia demo`` seeds Puzzle Pals with ``overview``, ``ads``, one topic and three runlog
+On the demo site (``mia demo`` seeds Mossy Riddle with ``overview``, ``ads``, one topic and three runlog
 entries; the other demo projects stay empty) every tool answers with provenance first (structured and text
 form), lists the note fields in ``untrusted`` and validates against its output schema. A planted body with a
 role tag comes back escaped and cannot start a line of its own; ``follow_links: 1`` adds the notes a note
@@ -38,8 +38,8 @@ from mia.state.projects import ProjectStore
 from tests._admin_setup import setup_code
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
-PUZZLE = "prj-puzzle-pals"
-HABIT = "prj-habit-harbor"
+PUZZLE = "prj-mossy-riddle"
+HABIT = "prj-cedar-ritual"
 PAGED = "prj-paged"
 TOOLS = ("memory_index", "memory_read", "memory_search", "memory_history")
 ALL = Caller("tok-all", ("read",), None)
@@ -130,9 +130,9 @@ async def test_the_four_tools_serve_the_demo_notes_with_provenance_first(site: T
     assert index["note_count"] == 4
     assert index["next_cursor"] is None
     assert "unconfirmed" in index["notes"][0]["flags"]
-    assert index["brief"].startswith("project memory of Puzzle Pals: 4 notes")
+    assert index["brief"].startswith("project memory of Mossy Riddle: 4 notes")
     assert index["brief"].count("MIA demo: ") == 3  # the three runlog entries
-    assert "project memory of prj-puzzle-pals" in index["provenance"]
+    assert "project memory of prj-mossy-riddle" in index["provenance"]
     narrowed = await _data(site, PUZZLE_ONLY, "memory_index", {"project": PUZZLE, "kind": "topic"})
     assert [n["slug"] for n in narrowed["notes"]] == ["campaign-naming"]
     empty = await _data(site, HABIT_ONLY, "memory_index", {"project": HABIT})  # other demo projects: empty
@@ -348,9 +348,9 @@ async def test_settings_set_cannot_change_review(site: TestClient) -> None:
         site,
         CONFIGURE,
         "memory_settings_set",
-        {"project": PUZZLE, "enabled": False, "support_email": "Help@PuzzlePals.example"},
+        {"project": PUZZLE, "enabled": False, "support_email": "Help@MossyRiddle.example"},
     )
-    assert (changed["enabled"], changed["support_email"]) == (False, "help@puzzlepals.example")
+    assert (changed["enabled"], changed["support_email"]) == (False, "help@mossyriddle.example")
     assert changed["review_every_write"] is True
     for value in (False, True):  # an extra argument never reaches the store
         update(engine, PUZZLE, review_every_write=not value)

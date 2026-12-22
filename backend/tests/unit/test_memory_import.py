@@ -66,7 +66,7 @@ def _engine(tmp_path: Path) -> Engine:
     path = tmp_path / "state.sqlite"
     engine = open_state(path)
     with sqlite3.connect(path) as conn:
-        for project, name in ((PROJECT, "Puzzle Pals"), (OTHER, "Other"), (EMPTY, "Empty")):
+        for project, name in ((PROJECT, "Mossy Riddle"), (OTHER, "Other"), (EMPTY, "Empty")):
             conn.execute(
                 "INSERT INTO projects (project_id, name, aliases, created_at) VALUES (?, ?, '[]', ?)",
                 (project, name, NOW.strftime("%Y-%m-%dT%H:%M:%SZ")),
@@ -76,7 +76,8 @@ def _engine(tmp_path: Path) -> Engine:
 
 def _exported(engine: Engine) -> list[ImportFile]:
     return [
-        ImportFile(f.path, f.content) for f in vault(MemoryStore(engine), PROJECT, "Puzzle Pals", today=TODAY)
+        ImportFile(f.path, f.content)
+        for f in vault(MemoryStore(engine), PROJECT, "Mossy Riddle", today=TODAY)
     ]
 
 
@@ -272,7 +273,8 @@ def test_claude_md_hub_names_and_an_existing_slug(tmp_path: Path) -> None:
         now=NOW - timedelta(days=1),
     )
     claude = (
-        "# Project notes\n\nPuzzle Pals is a daily puzzle app; see [[ads]].\n\n## Conventions\n\n- English.\n"
+        "# Project notes\n\nMossy Riddle is a daily puzzle app; see [[ads]].\n\n"
+        "## Conventions\n\n- English.\n"
     )
     files = [
         ImportFile("CLAUDE.md", claude),
@@ -289,7 +291,7 @@ def test_claude_md_hub_names_and_an_existing_slug(tmp_path: Path) -> None:
     store = MemoryStore(engine)
     claude_note = store.get(EMPTY, "claude")
     assert (claude_note.kind, claude_note.title) == ("topic", "Project notes")
-    assert claude_note.summary == "Puzzle Pals is a daily puzzle app; see [[ads]]."
+    assert claude_note.summary == "Mossy Riddle is a daily puzzle app; see [[ads]]."
     ads = store.get(EMPTY, "ads")
     assert ads.confirmed_revision == 1  # the import's revision is unconfirmed, on top of the owner's
     assert store.history(EMPTY, "ads", limit=1)[0].base_revision == 1
@@ -344,7 +346,7 @@ def test_memory_import_tool_scope_size_and_review_policy(tmp_path: Path) -> None
 # --- the panel route ----------------------------------------------------------------------------------------
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
-PUZZLE = "prj-puzzle-pals"
+PUZZLE = "prj-mossy-riddle"
 
 
 @pytest.fixture

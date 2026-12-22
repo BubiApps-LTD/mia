@@ -34,7 +34,7 @@ from mia.vault import read_key_file
 from tests._admin_setup import setup_code
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
-DEMO_PROJECTS = {"prj-puzzle-pals", "prj-snap-recipes", "prj-habit-harbor"}
+DEMO_PROJECTS = {"prj-mossy-riddle", "prj-saffron-ladder", "prj-cedar-ritual"}
 
 
 def _csrf(client: TestClient) -> dict[str, str]:

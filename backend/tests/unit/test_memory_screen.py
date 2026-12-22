@@ -202,10 +202,10 @@ def test_more_shapes_are_refused(line: str) -> None:
 
 
 def test_an_allow_listed_support_address_passes(tmp_path: Path) -> None:
-    content = _topic("Support mail: Support@PuzzlePals.app answers in a day.")
-    assert find(content, allowed_addresses=["support@puzzlepals.app"]) == []
+    content = _topic("Support mail: Support@MossyRiddle.app answers in a day.")
+    assert find(content, allowed_addresses=["support@mossyriddle.app"]) == []
     assert [f.rule for f in find(content)] == ["personal_data"]
-    service = MemoryService(_engine(tmp_path), allowed_addresses=["support@puzzlepals.app"])
+    service = MemoryService(_engine(tmp_path), allowed_addresses=["support@mossyriddle.app"])
     service.create("proj-a", "support", content, OWNER, now=NOW)
 
 

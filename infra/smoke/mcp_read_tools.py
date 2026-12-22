@@ -18,7 +18,7 @@ from mcp.shared._httpx_utils import create_mcp_http_client
 from mia.mcp.read_tools import READ_TOOLS
 
 URL = os.environ.get("MIA_SMOKE_MCP_URL", "http://127.0.0.1:8790/mcp")
-PROJECT = "prj-puzzle-pals"
+PROJECT = "prj-mossy-riddle"
 TABLE = "core.ad_perf_campaign_country_daily"
 
 
@@ -39,7 +39,7 @@ async def run(token):
         plan = [
             ("mia_overview", {}),
             ("projects_list", {}),
-            ("project_resolve", {"text": "puzzle pals"}),
+            ("project_resolve", {"text": "mossy riddle"}),
             ("project_overview", {"project": PROJECT}),
             ("catalog_list", {}),
             ("catalog_describe", {"table": TABLE, "project": PROJECT}),

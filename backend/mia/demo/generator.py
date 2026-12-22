@@ -1093,13 +1093,13 @@ def write_demo(
     clock: Callable[[], datetime] = _utcnow,
 ) -> DemoResult:
     """``mia demo``: the demo pulls into ``<data>/lake``, the project model into ``state.sqlite`` and the
-    known truths into ``<data>/exports/demo-known-truths.json``; Puzzle Pals gets its demo notes (P18.11).
+    known truths into ``<data>/exports/demo-known-truths.json``; the puzzle game gets its demo notes (P18.11).
 
     The window ends on ``end`` (default: yesterday in UTC from ``clock``); the caller that keeps the window
     fixed across loads (``mia.manage.setup.fix_demo_window``) passes the stored end."""
     world = build_world(seed, end=end, months=months, projects_count=projects_count, clock=clock)
     created = register_projects(store, world)
-    seed_memory(store.engine, now=clock())  # P18.11: the Puzzle Pals notes
+    seed_memory(store.engine, now=clock())  # P18.11: the puzzle game's notes
     written, skipped = write_pulls(data_dir / "lake", world.pulls)
     truths_path = data_dir / TRUTHS_FILE
     truths_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)

@@ -284,7 +284,7 @@ def test_tokens_keep_the_allowlist_and_the_switch(tmp_path: Path, capsys: pytest
 
 # --- the read service on the demo generation -------------------------------------------------------------
 
-PUZZLE = "prj-puzzle-pals"
+PUZZLE = "prj-mossy-riddle"
 EVENTS = "core.revenue_events"
 AD_TABLE = "core.ad_perf_campaign_country_daily"
 
@@ -360,7 +360,7 @@ def test_query_results_follow_the_catalog_exposure(service: tuple[ReadService, A
     assert keys
     assert all(isinstance(k, str) and len(k) == 64 for k in keys)
     plain = svc._run(
-        "SELECT user_key FROM core.revenue_events WHERE project_id = 'prj-puzzle-pals' "
+        "SELECT user_key FROM core.revenue_events WHERE project_id = 'prj-mossy-riddle' "
         "AND user_key IS NOT NULL ORDER BY occurred_at LIMIT 5"
     )[1]
     assert keys == [keyed(str(v), key) for (v,) in plain]

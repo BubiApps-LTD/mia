@@ -203,7 +203,7 @@ async def test_the_helper_mints_setup_tokens_that_expire_and_die_with_setup(
         assert live is not None
         mode = await _call(client, live, "setup_step", {"step": "mode", "mode": "connect"})
         assert not mode.is_error, mode.content
-        _panel(client, "/api/setup/project", {"name": "Puzzle Pals", "aliases": []})
+        _panel(client, "/api/setup/project", {"name": "Mossy Riddle", "aliases": []})
         done = await _call(client, live, "setup_step", {"step": "complete"})
         assert not done.is_error, done.content
 

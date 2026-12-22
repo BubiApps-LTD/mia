@@ -452,7 +452,7 @@ def test_a_form_confirm_needs_form_mode_and_returns_the_answer(site: dict[str, A
     asked = _call(url, token, CONFIRM_TOOL, {}, capabilities={"elicitation": {}})["result"]  # bare = form
     assert list(asked["inputRequests"]) == [CONFIRM]
     assert asked["inputRequests"][CONFIRM]["params"]["mode"] == "form"
-    answer = {CONFIRM: {"action": "accept", "content": {"name": "Puzzle Pals"}}}
+    answer = {CONFIRM: {"action": "accept", "content": {"name": "Mossy Riddle"}}}
     done = _call(url, token, CONFIRM_TOOL, {}, capabilities={"elicitation": {}}, state=asked["requestState"],
                  responses=answer)  # fmt: skip
     assert done["result"]["structuredContent"]["confirmed"] is True, done

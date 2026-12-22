@@ -168,7 +168,7 @@ def push_repo_fixture(tmp_path: Path) -> Remote:
 def site(tmp_path: Path) -> Iterator[Site]:
     engine = open_state(state_path(tmp_path))
     store = ProjectStore(engine, clock=lambda: NOW)
-    store.create_project("Puzzle Pals", project_id=PROJECT)
+    store.create_project("Mossy Riddle", project_id=PROJECT)
     store.add_connection(GA4_CONN, source="ga4", level="account", display_name="GA4")
     store.bind(PROJECT, GA4_CONN, "ga4_property", DOCS_PROPERTY)
     store.add_connection(GH_CONN, source="github", level="account", display_name="Acme")

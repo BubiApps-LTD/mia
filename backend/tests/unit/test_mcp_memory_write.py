@@ -3,7 +3,8 @@
 """P18.13: the memory write tools ``memory_write``, ``memory_edit``, ``memory_log``, ``memory_archive``,
 ``memory_restore``, ``memory_revert`` and ``memory_delete``.
 
-On the demo site (Puzzle Pals holds ``overview``, ``ads``, ``campaign-naming`` and a runlog, all unconfirmed):
+On the demo site (Mossy Riddle holds ``overview``, ``ads``, ``campaign-naming`` and a runlog, all
+unconfirmed):
 
 - a ``read``-only token gets a scope error for every write tool; nothing else in MIA changes through them;
 - a ``memory`` token writes, edits (a stale base is a conflict, an ``old_text`` found twice asks to make it
@@ -42,7 +43,7 @@ from mia.state.schema import mcp_calls, memory_notes
 from tests._admin_setup import setup_code
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
-PUZZLE = "prj-puzzle-pals"
+PUZZLE = "prj-mossy-riddle"
 WRITE_TOOLS = (
     "memory_write",
     "memory_edit",
@@ -64,7 +65,7 @@ TOPIC: dict[str, Any] = {
     "slug": "aso-keywords",
     "kind": "topic",
     "title": "ASO keywords",
-    "summary": "Which store search keywords Puzzle Pals targets and why",
+    "summary": "Which store search keywords Mossy Riddle targets and why",
     "body": BODY,
     "reason": "the owner listed the store keywords",
     "sources": ["conversation"],
@@ -284,10 +285,13 @@ async def test_a_memory_token_writes_edits_logs_archives_restores_and_reverts(si
 async def test_a_refused_write_changes_nothing(site: TestClient) -> None:
     before = _snapshot(site)
     screened = await _refusal(
-        site, WRITER, "memory_write", {**TOPIC, "body": "# ASO keywords\n\n- Ask owner@puzzlepals.example.\n"}
+        site,
+        WRITER,
+        "memory_write",
+        {**TOPIC, "body": "# ASO keywords\n\n- Ask owner@mossyriddle.example.\n"},
     )
     assert "memory_screen" in screened
-    assert "owner@puzzlepals.example" not in screened  # the match is never echoed
+    assert "owner@mossyriddle.example" not in screened  # the match is never echoed
     over = await _refusal(site, WRITER, "memory_write", {**TOPIC, "body": "# ASO\n\n" + "- word\n" * 800})
     assert "memory_budget" in over
     broken = await _refusal(site, WRITER, "memory_write", {**TOPIC, "body": "# ASO\n\n- See [[revenu]].\n"})
@@ -300,7 +304,7 @@ async def test_a_refused_write_changes_nothing(site: TestClient) -> None:
     assert "memory_source" in none
     portfolio = await _refusal(site, WRITER, "memory_write", {**TOPIC, "project": "portfolio"})
     assert "per project" in portfolio
-    other = await _refusal(site, WRITER, "memory_write", {**TOPIC, "project": "prj-habit-harbor"})
+    other = await _refusal(site, WRITER, "memory_write", {**TOPIC, "project": "prj-cedar-ritual"})
     assert "unknown project" in other
     assert _snapshot(site) == before
 
@@ -373,7 +377,7 @@ async def test_confirmed_notes_and_decisions_are_held_for_review(site: TestClien
             "slug": "decisions",
             "kind": "decisions",
             "title": "Decisions",
-            "summary": "Dated owner decisions about Puzzle Pals, newest first",
+            "summary": "Dated owner decisions about Mossy Riddle, newest first",
             "body": "# Decisions\n\n- 2026-12-01: paused the worldwide campaign (owner said).\n",
         },
     )
@@ -382,7 +386,7 @@ async def test_confirmed_notes_and_decisions_are_held_for_review(site: TestClien
     # a held write still runs the whole pipeline: a refused one stores no proposal
     count = len(_store(site).pending_proposals(PUZZLE))
     refused = await _refusal(
-        site, WRITER, "memory_edit", {**edit, "new_text": "write to owner@puzzlepals.example"}
+        site, WRITER, "memory_edit", {**edit, "new_text": "write to owner@mossyriddle.example"}
     )
     assert "memory_screen" in refused
     assert len(_store(site).pending_proposals(PUZZLE)) == count

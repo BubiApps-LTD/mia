@@ -621,7 +621,7 @@ def contained_score(query: str, value: str) -> float:
         if run == v_words:
             exact = True
             break
-        # a prefix only stands for a word next to a whole word of the same value ("puzzle pal"), never alone
+        # a prefix only stands for a word next to a whole word of the same value ("mossy rid"), never alone
         # ("the" is not "Therapy", "game" is not "Gamebox")
         whole = sum(q == v for q, v in zip(run, v_words, strict=True))
         if n > 1 and whole and all(q == v or _stands_for(q, v) for q, v in zip(run, v_words, strict=True)):

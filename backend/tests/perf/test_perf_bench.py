@@ -71,7 +71,7 @@ MONTHS = 24
 END = date(2026, 9, 30)
 COMPACT_AT = datetime(2026, 12, 1, tzinfo=UTC)  # every month of the data is closed by then
 ROUNDS = 5
-PROJECT = "prj-puzzle-pals"
+PROJECT = "prj-mossy-riddle"
 UVICORN = (sys.executable, "-m", "uvicorn", "mia.app:create_app", "--factory", "--host", "127.0.0.1")
 TOKEN_HEADER = "token (shown once, only its hash is stored):"  # noqa: S105 - a CLI label
 

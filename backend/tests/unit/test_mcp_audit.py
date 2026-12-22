@@ -45,8 +45,8 @@ from mia.vault.redact import REDACTED, Redactor
 from mia.warehouse import catalog_dir, load_catalog, load_models, rebuild_warehouse
 from mia.warehouse.graph import models_dir
 
-PUZZLE = "prj-puzzle-pals"
-HABIT = "prj-habit-harbor"
+PUZZLE = "prj-mossy-riddle"
+HABIT = "prj-cedar-ritual"
 AD_TABLE = "core.ad_perf_campaign_country_daily"
 
 

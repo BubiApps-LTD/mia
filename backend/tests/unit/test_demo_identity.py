@@ -1,10 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""Acceptance test for P0.14: deterministic demo identity seed and the known-truths file format."""
+"""Acceptance test for P0.14: deterministic demo identity seed and the known-truths file format; P22.01: the
+coined demo app names live in one place and the working names are gone from every living file."""
 
 import dataclasses
 import hashlib
 import json
+import re
+import shutil
+import subprocess
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -15,10 +19,19 @@ from hypothesis import strategies as st
 
 from mia.demo.identity import (
     AD_NETWORKS,
+    ADS_PROJECT_ID,
     DEFAULT_SEED,
+    PROJECT_NAMES,
+    REFUND_PROJECT_ID,
+    STORY_PROJECT_ID,
     DemoIdentity,
     build_identity,
+    check_project_rows,
+    product_prefix,
+    project_slug,
+    repository_name,
 )
+from mia.demo.memory import DEMO_MEMORY_PROJECT
 from mia.demo.truths import VERSION as TRUTHS_VERSION
 from mia.demo.truths import (
     CohortRevenueTruth,
@@ -43,8 +56,9 @@ def test_same_seed_gives_byte_identical_output() -> None:
 
 def test_default_seed_is_pinned() -> None:
     # The generator, golden files and eval pack depend on these exact IDs; a change must be deliberate.
+    # Re-derived for the coined names of P22.01 (names, slugs, bundle IDs changed; numeric IDs did not).
     digest = hashlib.sha256(build_identity().to_json().encode()).hexdigest()
-    assert digest == "059697e4a4b85a26b7b87800e50eef453386e74a570684753080a256baea0113"
+    assert digest == "98c42b191c03a442e6395db684ae069fac691a13343a4134cd9c088dfb0ea36e"
 
 
 @settings(max_examples=20, deadline=None)
@@ -227,3 +241,138 @@ def test_known_truths_rejects_invalid(
     target[path[-1]] = value
     with pytest.raises(KnownTruthsError, match=message):
         loads_known_truths(json.dumps(doc), identity)
+
+
+# --- P22.01: coined names -------------------------------------------------------------------------------
+
+_REPO = Path(__file__).resolve().parents[3]
+_NAMES_DOC = _REPO / "docs" / "research" / "public-readiness-2026-12" / "demo-names.md"
+_RETIRED = _REPO / "backend" / "tests" / "fixtures" / "retired_demo_names.json"
+# Paths that keep the working names as written, each with its reason.
+_HISTORY_PATHS = (
+    ("docs/run-log/", "append-only run log"),
+    ("RUNLOG.md", "append-only run log"),
+    ("docs/todo/", "append-only task archive and status notes"),
+    ("docs/research/panel-ux-2026-11/", "dated research record"),
+    ("docs/research/public-readiness-2026-12/", "dated research record"),
+    ("backend/tests/fixtures/retired_demo_names.json", "the retired names are this test's input"),
+)
+
+
+def _chosen_rows() -> list[dict[str, str]]:
+    lines = _NAMES_DOC.read_text(encoding="utf-8").splitlines()
+    start = lines.index("## Chosen names")
+    table = [line for line in lines[start:] if line.startswith("|")]
+    header = [cell.strip() for cell in table[0].strip("|").split("|")]
+    rows = []
+    for line in table[2:]:
+        if not line.startswith("|"):
+            break
+        cells = [cell.strip() for cell in line.strip("|").split("|")]
+        if len(cells) != len(header):
+            break
+        rows.append(dict(zip(header, cells, strict=True)))
+    return [row for row in rows if row.get("Verdict") == "chosen"]
+
+
+def test_demo_names_are_the_cleared_names(identity: DemoIdentity) -> None:
+    rows = _chosen_rows()
+    assert [row["Name"] for row in rows] == list(PROJECT_NAMES)
+    assert [p.name for p in identity.projects] == list(PROJECT_NAMES)
+    for row in rows:
+        assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", row["Search date"]), row
+        assert f"term={row['Name']}&entity=software" in row["App Store query"], row
+        for country in ("US", "DE", "TR", "BR", "JP"):
+            assert country in row["App Store query"], (row["Name"], country)
+        assert row["Google Play query"] == f'`"{row["Name"]}" site:play.google.com`', row
+        assert row["Web query"] == f'`"{row["Name"]}"`', row
+
+
+def _retired_patterns() -> list[re.Pattern[str]]:
+    names = json.loads(_RETIRED.read_text(encoding="utf-8"))["names"]
+    assert len(names) == 3
+    return [re.compile(r"[ _-]?".join(re.escape(w) for w in name.split()), re.IGNORECASE) for name in names]
+
+
+def test_working_names_are_gone_from_living_files() -> None:
+    patterns = _retired_patterns()
+    git = shutil.which("git")
+    assert git is not None, "git is needed to list the tracked files"
+    files = (
+        subprocess.run(  # noqa: S603 - fixed argv, no shell
+            [git, "ls-files", "-z"], cwd=_REPO, check=True, capture_output=True
+        )
+        .stdout.decode()
+        .split("\0")
+    )
+    offenders = []
+    for rel in files:
+        if not rel or any(rel == p or (p.endswith("/") and rel.startswith(p)) for p, _ in _HISTORY_PATHS):
+            continue
+        path = _REPO / rel
+        if not path.is_file():
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            continue
+        for pattern in patterns:
+            if pattern.search(text):
+                offenders.append(f"{rel}: {pattern.pattern}")
+    assert offenders == []
+
+
+def test_retired_names_are_spelled_in_every_form() -> None:
+    patterns = _retired_patterns()
+    for pattern in patterns:
+        words = pattern.pattern.split("[ _-]?")
+        for joiner in (" ", "-", "_", ""):
+            assert pattern.search(joiner.join(w.replace("\\", "").lower() for w in words))
+
+
+_GOOD = ("mossy-riddle", "Mossy Riddle", "mossy_premium", "USD", "UTC")
+
+
+@pytest.mark.parametrize(
+    ("row", "rule"),
+    [
+        (("レシピ-notes", "レシピ Notes", "recipe_premium", "USD", "UTC"), "ASCII letters only"),
+        (("riddle", "Riddle", "riddle_premium", "USD", "UTC"), "two words required"),
+        (("thirteenchars-tile", "Thirteenchars Tile", "x_premium", "USD", "UTC"), "longer than 12 letters"),
+        (("", "", "x_premium", "USD", "UTC"), "empty"),
+        (("mia-recipes", "MIA Recipes", "mia_premium", "USD", "UTC"), "must not hold MIA"),
+        (("official-tiles", "Official Tiles", "o_premium", "USD", "UTC"), "forbidden word"),
+        (("mossy-riddle", "Mossy Riddle", "other_premium", "EUR", "UTC"), "duplicate slug"),
+        (("pebble-tiles", "Pebble Tiles", "Pebble-Premium", "USD", "UTC"), "product prefix"),
+        (("pebble-tile", "Pebble Tiles", "pebble_premium", "USD", "UTC"), "slug must be"),
+    ],
+)
+def test_project_rows_refuse_bad_names(row: tuple[str, str, str, str, str], rule: str) -> None:
+    with pytest.raises(ValueError, match=rule):
+        check_project_rows([_GOOD, row])
+
+
+def test_project_rows_accept_the_fixed_names() -> None:
+    check_project_rows([(project_slug(name), name, "x_premium", "USD", "UTC") for name in PROJECT_NAMES])
+
+
+def test_derived_ids_follow_the_name(identity: DemoIdentity) -> None:
+    assert [p.project_id for p in identity.projects] == [ADS_PROJECT_ID, REFUND_PROJECT_ID, STORY_PROJECT_ID]
+    assert DEMO_MEMORY_PROJECT == ADS_PROJECT_ID
+    for project, name in zip(identity.projects, PROJECT_NAMES, strict=True):
+        slug = project_slug(name)
+        assert project.project_id == f"prj-{slug}"
+        apps = [a for a in identity.apps if a.project_id == project.project_id]
+        bundle = next(a.bundle_id for a in apps if a.platform == "ios")
+        package = next(a.play_package for a in apps if a.platform == "android")
+        assert bundle == package == "com.demostudio." + slug.replace("-", "")
+        assert bundle is not None
+        assert re.fullmatch(r"[a-z0-9.]+", bundle)
+        prefix = product_prefix(project.project_id)
+        assert re.fullmatch(r"[a-z0-9_]+", prefix)
+        assert prefix.startswith(slug.split("-")[0] + "_")
+        repo = repository_name(slug)
+        assert re.fullmatch(r"[a-z0-9-]+/[a-z0-9-]+", repo)
+        assert repo == f"demo-studio/{slug}"
+    with pytest.raises(ValueError, match="not a fixed demo project"):
+        product_prefix("prj-bench-app-04")
