@@ -4,7 +4,7 @@
 
 Each tool's `inputSchema` and `outputSchema` as the MIA MCP server lists them. The contracts, scopes and project rules are in [tools](tools.md); this page is only the machine schemas.
 
-Context cost: `tools/list`: 464,621 bytes, about 154,874 tokens (measured 2026-12-22); tokens are bytes / 3 rounded up, the `mcp:budget` convention. Which clients load the whole list: [server](server.md#context-cost).
+Context cost: `tools/list`: 464,956 bytes, about 154,986 tokens (measured 2026-12-22); tokens are bytes / 3 rounded up, the `mcp:budget` convention. Which clients load the whole list: [server](server.md#context-cost).
 
 ## action_verify_manual
 
@@ -5620,6 +5620,11 @@ Context cost: `tools/list`: 464,621 bytes, about 154,874 tokens (measured 2026-1
             "title": "Demo",
             "type": "boolean"
           },
+          "demo_data": {
+            "default": false,
+            "title": "Demo Data",
+            "type": "boolean"
+          },
           "needs_sign_in": {
             "title": "Needs Sign In",
             "type": "boolean"
@@ -6968,6 +6973,11 @@ Context cost: `tools/list`: 464,621 bytes, about 154,874 tokens (measured 2026-1
             "title": "Demo",
             "type": "boolean"
           },
+          "demo_data": {
+            "default": false,
+            "title": "Demo Data",
+            "type": "boolean"
+          },
           "needs_sign_in": {
             "title": "Needs Sign In",
             "type": "boolean"
@@ -8120,6 +8130,11 @@ Context cost: `tools/list`: 464,621 bytes, about 154,874 tokens (measured 2026-1
             "title": "Demo",
             "type": "boolean"
           },
+          "demo_data": {
+            "default": false,
+            "title": "Demo Data",
+            "type": "boolean"
+          },
           "needs_sign_in": {
             "title": "Needs Sign In",
             "type": "boolean"
@@ -9127,6 +9142,11 @@ Context cost: `tools/list`: 464,621 bytes, about 154,874 tokens (measured 2026-1
           },
           "demo": {
             "title": "Demo",
+            "type": "boolean"
+          },
+          "demo_data": {
+            "default": false,
+            "title": "Demo Data",
             "type": "boolean"
           },
           "needs_sign_in": {
@@ -24820,6 +24840,11 @@ Context cost: `tools/list`: 464,621 bytes, about 154,874 tokens (measured 2026-1
           },
           "demo": {
             "title": "Demo",
+            "type": "boolean"
+          },
+          "demo_data": {
+            "default": false,
+            "title": "Demo Data",
             "type": "boolean"
           },
           "needs_sign_in": {

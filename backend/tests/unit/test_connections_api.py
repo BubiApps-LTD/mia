@@ -862,6 +862,36 @@ def test_demo_connections_are_marked_and_a_saved_credential_ends_the_mark(data_d
         )
 
 
+# Regression (P20.13): Disconnect keeps a demo connection's bindings and rows, but ``demo`` follows the
+# active status, so the Data header lost the demo's dates for the rows it still shows. ``demo_data`` says
+# the demo data set registered the connection, whatever its status; an owner's connection never says it.
+def test_a_disconnected_demo_connection_still_says_it_holds_demo_data(data_dir: Path) -> None:
+    with TestClient(create_app()) as c:
+        assert (
+            c.post("/api/auth/setup", json={"password": PASSWORD, "code": setup_code(c)}).status_code == 201
+        )
+        store = ProjectStore(c.app.state.state_engine)  # type: ignore[attr-defined]
+        register_projects(store, build_world())
+        listed = c.get("/api/connections").json()
+        assert listed
+        assert all(x["demo_data"] is True for x in listed)
+        first = listed[0]["connection_id"]
+        assert c.delete(f"/api/connections/{first}", headers=_headers(c)).status_code == 200
+        store.add_connection(
+            "conn-gone", source="revenuecat", level="account", display_name="Gone", status="disconnected"
+        )
+        store.add_connection(
+            "conn-own", source="revenuecat", level="account", display_name="Own", status="untested"
+        )
+        by_id = {x["connection_id"]: x for x in c.get("/api/connections").json()}
+        gone = by_id[first]
+        assert (gone["status"], gone["demo"], gone["demo_data"]) == ("disconnected", False, True)
+        assert by_id[first]["projects"] == listed[0]["projects"]
+        assert (by_id["conn-gone"]["demo_data"], by_id["conn-own"]["demo_data"]) == (False, False)
+        detail = c.get(f"/api/connections/{first}").json()["connection"]
+        assert (detail["demo"], detail["demo_data"]) == (False, True)
+
+
 # --- P11.50: the warehouse publish state and "Synced, not yet published" ------------------------------------
 
 

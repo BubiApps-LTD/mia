@@ -107,7 +107,9 @@ function ScopeChip({ label }: { label: string }) {
 /**
  * Whether the demo's dates belong in the header under this scope (P20.11): under All projects, and under a
  * project a demo connection serves (its owner or a project bound to one of its parts). A real project's
- * scope never shows them, nor any project before the connections have answered.
+ * scope never shows them, nor any project before the connections have answered. P20.13: a disconnected demo
+ * connection keeps its bindings and rows, so `demo_data` (registered by the demo) counts, not only the
+ * `demo` state.
  */
 function showsDemoWindow(
   connections: readonly ConnectionSummary[] | undefined,
@@ -116,7 +118,7 @@ function showsDemoWindow(
   if (project === PORTFOLIO) return true;
   return (connections ?? []).some(
     (c) =>
-      c.demo &&
+      (c.demo || c.demo_data) &&
       (c.owner_project_id === project || c.projects.some((p) => p.project_id === project)),
   );
 }

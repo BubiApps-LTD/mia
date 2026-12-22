@@ -62,6 +62,8 @@ interface FakeConnection {
   display_name: string;
   credential_set: boolean;
   demo?: boolean;
+  demo_data?: boolean;
+  status?: string;
   owner_project_id: string | null;
   projects: { project_id: string; name: string; parts: number }[];
   sync: { activity: "idle" | "queued" | "running" };
@@ -361,6 +363,47 @@ describe("data page: the demo window (P20.06)", () => {
 
     renderPanel(server, "/data?project=p-meta");
     expect(await screen.findByText(label)).toBeInTheDocument();
+  });
+  // Regression (P20.13): Disconnect keeps a demo connection's bindings and rows, but `demo` follows the
+  // active status, so its project's scope lost the range of the demo rows it still shows.
+  it("keeps the range for a disconnected demo connection's project, not for a real disconnected one", async () => {
+    const server = new FakeData();
+    server.demo = { status: "done", window_start: "2025-12-21", window_end: "2026-12-20" };
+    server.projects = [
+      { project_id: "p-habit", name: "Habit Harbor" },
+      { project_id: "p-real", name: "My Real App" },
+    ];
+    server.connections = [
+      {
+        ...connection(
+          "conn-revenuecat-habit",
+          "revenuecat",
+          "RevenueCat · Habit Harbor",
+          "p-habit",
+        ),
+        credential_set: false,
+        demo: false,
+        demo_data: true,
+        status: "disconnected",
+      },
+      {
+        ...connection("conn-real", "revenuecat", "RevenueCat · My Real App", "p-real"),
+        credential_set: false,
+        demo: false,
+        demo_data: false,
+        status: "disconnected",
+      },
+    ];
+    const label = "Demo data: 21 Dec 2025 – 20 Dec 2026 (UTC)";
+
+    renderPanel(server, "/data?project=p-habit");
+    expect(await screen.findByText(label)).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Project"), { target: { value: "p-real" } });
+    await waitFor(() => {
+      expect(screen.queryByText(label)).toBeNull();
+    });
+    expect(screen.getByLabelText("Project")).toHaveValue("p-real");
   });
 });
 

@@ -104,6 +104,7 @@ function connection(
     credential_set: true,
     needs_sign_in: false,
     demo: false,
+    demo_data: false,
     writes_available: false,
     writes_enabled: false,
     projects: [],
@@ -205,6 +206,7 @@ function demoConnection(
   return connection({
     credential_set: false,
     demo: true,
+    demo_data: true,
     sync: {
       ...WITH_DATA,
       has_data: false,

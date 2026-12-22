@@ -2932,6 +2932,11 @@ export interface components {
             credential_set: boolean;
             /** Demo */
             demo: boolean;
+            /**
+             * Demo Data
+             * @default false
+             */
+            demo_data: boolean;
             /** Display Name */
             display_name: string;
             /** Expires At */

@@ -146,6 +146,7 @@ class FakeConnections {
       credential_set: this.credential !== null,
       needs_sign_in: this.needsSignIn,
       demo: false,
+      demo_data: false,
       writes_available: this.writesAvailable,
       writes_enabled: this.writeCredential !== null,
       projects: [

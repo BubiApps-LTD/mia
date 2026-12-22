@@ -44,6 +44,7 @@ from mia.state.connections import (
     publication_moment,
     writes_enabled,
 )
+from mia.state.demo import demo_connections
 from mia.state.holds import StreamHold, StreamHoldStore
 from mia.state.part_names import PartNameStore
 from mia.state.projects import Connection, ProjectSnapshot, ProjectStore
@@ -195,6 +196,9 @@ class ConnectionSummary(_Body):
     credential_set: bool
     demo: bool
     """A connection of the demo data set (P13.27, R-04): it has demo data in the lake and never syncs."""
+    demo_data: bool = False
+    """``mia demo`` registered it (P20.13): its demo rows stay in the lake after Disconnect, so this stays
+    true when ``demo`` (the state) turns false. An owner's own connection never says it."""
     needs_sign_in: bool
     """A saved user-OAuth client (Google Ads) without its sign-in token: nothing syncs (P13.25)."""
     writes_available: bool
@@ -472,6 +476,7 @@ def _summary(
         expires_at=_iso(c.expires_at),
         credential_set=credential_set,
         demo=is_demo(c.status, credential_set),
+        demo_data=is_demo(c.status, credential_set) or c.connection_id in demo_connections(engine),
         needs_sign_in=signed_out,
         writes_available=c.source in PLATFORMS,
         writes_enabled=c.source in PLATFORMS and writes_enabled(engine, c.connection_id),

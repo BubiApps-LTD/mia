@@ -316,6 +316,7 @@ function connectionSummary(id: string): ConnectionSummary {
     credential_set: true,
     needs_sign_in: false,
     demo: false,
+    demo_data: false,
     writes_available: false,
     writes_enabled: false,
     projects: [],

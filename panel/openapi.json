@@ -2032,6 +2032,11 @@
             "title": "Demo",
             "type": "boolean"
           },
+          "demo_data": {
+            "default": false,
+            "title": "Demo Data",
+            "type": "boolean"
+          },
           "display_name": {
             "title": "Display Name",
             "type": "string"

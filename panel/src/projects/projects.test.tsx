@@ -112,6 +112,7 @@ class FakeProjects {
       credential_set: true,
       needs_sign_in: false,
       demo: false,
+      demo_data: false,
       expires_at: null,
       last_sync_at: null,
       writes_available: false,
