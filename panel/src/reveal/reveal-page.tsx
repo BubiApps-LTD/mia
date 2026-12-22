@@ -22,6 +22,9 @@ type Permission = RevealForm["scopes"][number];
 /** Shown when the link is unknown, used or expired: the agent makes a new one. */
 const GONE = "This link is unknown, used or expired. Ask your agent for a new one.";
 
+/** Without the read scope the token may query no table, whatever allowlist the request carried (P17.45). */
+const NO_READ_TABLES = "No table: without Read data the token cannot query data.";
+
 const SNIPPET_LABELS: Record<string, string> = {
   claude_code: "Claude Code",
   cursor: "Cursor",
@@ -168,7 +171,11 @@ function RevealChoice({
         aria-label="Table access"
       >
         <p className="text-sm font-medium">Tables the agent may query</p>
-        <p className="break-words">{tableAccessText(detail.tables, detail.user_level_tables)}</p>
+        <p className="break-words">
+          {scopes.includes("read")
+            ? tableAccessText(detail.tables, detail.user_level_tables)
+            : NO_READ_TABLES}
+        </p>
         <p className="text-sm text-muted-foreground">
           Set by the request; to change it, ask your agent for a new link.
         </p>

@@ -126,4 +126,20 @@ describe("single-use token reveal page (P17.21)", () => {
     expect(access).toHaveTextContent("Every table");
     expect(access).not.toHaveTextContent("refused");
   });
+
+  it("says a token without Read data may query no table (P17.45)", async () => {
+    const asked = { ...FORM, scopes: ["read", "sync"] };
+    const router = createAppRouter({ initialPath: `/reveal/${LINK}` });
+    render(<App router={router} client={panel(true, [], asked)} />);
+
+    const access = await screen.findByRole("region", { name: "Table access" });
+    expect(access).toHaveTextContent("Every table");
+
+    fireEvent.click(screen.getByLabelText("Read data"));
+    expect(access).not.toHaveTextContent("Every table");
+    expect(access).toHaveTextContent("No table: without Read data the token cannot query data.");
+
+    fireEvent.click(screen.getByLabelText("Read data"));
+    expect(access).toHaveTextContent("Every table");
+  });
 });
