@@ -41,8 +41,11 @@ EXPECTED_STATUS: dict[str, str] = {
     "Q-03": "unsupported",  # no ad sets, creatives or live state
     "Q-04": "partial",  # no store page views or analytics split
     "Q-05": "unsupported",  # no Apple Ads keyword data
-    "Q-06": "unsupported",  # no GA4 or Firebase events (P22.03: the recipe app has GA4, see expected_status)
-    "Q-07": "unsupported",  # no GA4/Firebase events and no repo (P22.05: the recipe app has both, see below)
+    # P22.03/P22.07: the recipe app answers Q-06 from GA4 events_daily and RevenueCat (no firebase events)
+    # and Q-07 partially (repository, builds and offerings; no hist.product_prices or hist.paywall_config):
+    # see expected_status; the other two demo projects have no GA4 property and no repository
+    "Q-06": "unsupported",
+    "Q-07": "unsupported",
     "Q-08": "partial",  # no cross-source identity links
 }
 
@@ -81,10 +84,25 @@ DEMO_FILLED: frozenset[str] = frozenset(
         "core.customer_attributes",
         "core.products",
         "hist.offerings",
+        "hist.app_builds",
+        "core.ga4_report_rows",
+        "core.project_repos",
         "link.attribution_claims",
         "link.campaign_app",
     }
 )
+STORY_ONLY: frozenset[str] = frozenset({"core.ga4_report_rows", "core.project_repos"})
+"""Tables the demo story fills in the recipe project only (P22.03 GA4, P22.05 repository, P22.07): a refusal
+in another demo project may name them."""
+
+
+def demo_filled(project: str, truths: KnownTruths) -> frozenset[str]:
+    """The tables the demo fills in ``project``: ``DEMO_FILLED``, without ``STORY_ONLY`` outside the story's
+    project."""
+    recipe = truths.stories.get("recipe") or {}
+    return DEMO_FILLED if recipe.get("project_id") == project else DEMO_FILLED - STORY_ONLY
+
+
 # Partial answers must state these unsupported parts (a fragment of the statement).
 EXPECTED_STATED: dict[str, tuple[str, ...]] = {
     "Q-01": ("core.ad_revenue_daily",),
@@ -247,7 +265,7 @@ def _stated(answer: Answer, fragment: str) -> bool:
     return any(fragment in line for line in answer.unsupported + answer.notes)
 
 
-def _check_status(answer: Answer, want: str, out: list[str]) -> bool:
+def _check_status(answer: Answer, want: str, out: list[str], filled: frozenset[str] = DEMO_FILLED) -> bool:
     """Shape checks shared by every question; False when the numbers cannot be compared."""
     where = f"{answer.project} {answer.question}"
     if answer.status != want:
@@ -263,8 +281,8 @@ def _check_status(answer: Answer, want: str, out: list[str]) -> bool:
             out.append(
                 f"{where}: the refusal does not name {sorted(EXPECTED_MISSING[answer.question] - missing)}"
             )
-        if missing & DEMO_FILLED:
-            out.append(f"{where}: refused over data the demo has: {sorted(missing & DEMO_FILLED)}")
+        if missing & filled:
+            out.append(f"{where}: refused over data the demo has: {sorted(missing & filled)}")
         return False
     for fragment in EXPECTED_STATED.get(answer.question, ()):
         if not _stated(answer, fragment):
@@ -435,7 +453,9 @@ def evaluate(
         expected = expected_for(project, truths, identity, fx)
         for question in QUESTIONS:
             answer = per_question[question]
-            if _check_status(answer, expected_status(question, project, truths), out):
+            if _check_status(
+                answer, expected_status(question, project, truths), out, demo_filled(project, truths)
+            ):
                 check = _CHECKS.get(question)
                 if check is not None:
                     check(answer, expected, out)
