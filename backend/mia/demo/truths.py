@@ -26,7 +26,9 @@ The file is JSON:
   counts per install day, platform and version) and ``stories.refunds`` (the offering change date, the annual
   share and refund rates, the realised counts per purchase day); P22.03 adds ``stories.recipe.ga4`` (the GA4
   property and the seeded per-user ratios) and ``stories.releases`` (every demo app's versions with build or
-  version code, commit and live dates). Later tasks add keys, never a new version.
+  version code, commit and live dates); P22.04 adds ``stories.ads`` (the spend model's seeded costs and target
+  returns, the story periods and the paid installs per campaign, country and period, the weekly pulls and the
+  restatement). Later tasks add keys, never a new version.
   ``{}`` when the window is shorter than the story. Within ``stories`` a key ending in ``_rate`` or
   ``_share`` is a decimal string in ``[0, 1]``, a key ending in ``_date`` a ``YYYY-MM-DD`` date, ``price``
   a non-negative decimal string, a key ending in ``_id`` or ``_identifier`` a non-empty string, an integer

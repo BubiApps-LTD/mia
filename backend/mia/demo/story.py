@@ -145,6 +145,10 @@ class StoryCalendar:
     """Android installs from this day until 4.12.0 is complete get 4.12.0 with ``ROLLOUT_SHARE``."""
     offering_change: date
 
+    def at(self, reference: date) -> date:
+        """A reference-window story date (written for ``REFERENCE_END``) moved onto this window."""
+        return reference + timedelta(days=self.shift)
+
     @property
     def first(self) -> date:
         """The earliest story date: a window starting later writes no story."""
@@ -301,3 +305,257 @@ def migrated_share(days_since: int) -> Decimal:
         if days_since < before:
             return share
     return Decimal(1)
+
+
+# --- P22.04: spend model v2 (G-03), portfolio calibration (G-04) and weekly pulls (G-07) --------------------
+#
+# Spend per campaign x country x day = paid installs x the seeded cost per install of the campaign's app,
+# network, platform and country x a noise factor U(0.85, 1.15) from the stream ``mia-demo-spend``. A campaign
+# with no paid installs on a day spends nothing. The cost is a seeded input derived by hand (demo-story §2,
+# docs/connectors/testing.md "Spend model v2"):
+#
+#     cost per install (USD) = expected revenue per install of the cell / the campaign's target return
+#
+# where the expected revenue per install (``REVENUE_PER_INSTALL``) is what the seeded purchase rates, prices,
+# renewal, refund and trial lags of the cell's app give a cohort installed in the S1 window by the window end
+# (the cohort's 90-day revenue in USD at the seeded FX start rates), and the campaign targets
+# (``CAMPAIGN_TARGET``) are chosen so that every S1 cell lands on its seeded target return (``S1_TARGETS``)
+# given the cell's organic installs. MIA computes none of this (U-01): the generator multiplies seeded inputs,
+# the agent divides the rows it reads.
+
+S1_FROM: Final = date(2026, 7, 2)
+"""Story S1 (the puzzle game's return by country and platform) covers 2026-07-02 to the window end."""
+S2_FROM: Final = date(2026, 8, 1)
+"""Story S2: the puzzle game's TikTok Android campaign targets ``S2_TARGET`` from this day."""
+S5_MONTH: Final = (date(2026, 9, 1), date(2026, 9, 30))
+"""Story S5: the month in which the habit app's Meta ``tr`` iOS campaign over-claims."""
+CALIBRATION_BEFORE: Final = (date(2026, 7, 2), date(2026, 8, 17))
+"""G-04: install days whose 30-day revenue per install the three apps share (within ``CALIBRATION_BAND``)."""
+CALIBRATION_AFTER: Final = (date(2026, 8, 21), date(2026, 8, 31))
+"""G-04: install days (with 30 days inside the window) in which the recipe app falls behind."""
+CALIBRATION_DAYS: Final = 30
+CALIBRATION_BAND: Final = Decimal("0.10")
+CALIBRATION_GAP: Final = Decimal("0.20")
+
+COUNTRIES: Final = ("US", "DE", "TR", "BR", "JP")
+
+# The countries each app campaign targets: (story role, network, platform) -> countries. A seeded table, so
+# the stories hold for any seed (demo-story §2: no puzzle-game Android campaign targets the US, its TikTok
+# Android campaign targets DE, JP and TR, Google Ads "android us" BR, DE and TR, and the habit app's Meta
+# ``tr`` iOS campaign DE, JP and US). A scaled ``perf:bench`` project uses its role's row.
+CAMPAIGN_COUNTRIES: Final[dict[tuple[str, str, str], tuple[str, ...]]] = {
+    (PUZZLE, "apple_ads", "ios"): ("DE", "JP", "US"),
+    (PUZZLE, "google_ads", "ios"): ("BR", "JP", "US"),
+    (PUZZLE, "meta_ads", "ios"): ("BR", "JP", "TR"),
+    (PUZZLE, "tiktok_ads", "ios"): ("BR", "DE", "TR"),
+    (PUZZLE, "google_ads", "android"): ("BR", "DE", "TR"),
+    (PUZZLE, "meta_ads", "android"): ("BR", "JP", "TR"),
+    (PUZZLE, "tiktok_ads", "android"): ("DE", "JP", "TR"),
+    (HABIT, "apple_ads", "ios"): ("BR", "DE", "US"),
+    (HABIT, "google_ads", "ios"): ("JP", "TR", "US"),
+    (HABIT, "google_ads", "android"): ("BR", "DE", "US"),
+    (HABIT, "meta_ads", "ios"): ("DE", "JP", "US"),
+    (HABIT, "meta_ads", "android"): ("DE", "TR", "US"),
+    (HABIT, "tiktok_ads", "ios"): ("BR", "JP", "TR"),
+    (HABIT, "tiktok_ads", "android"): ("BR", "JP", "TR"),
+    (RECIPE, "apple_ads", "ios"): ("DE", "TR", "US"),
+    (RECIPE, "google_ads", "ios"): ("BR", "DE", "TR"),
+    (RECIPE, "google_ads", "android"): ("BR", "DE", "TR"),
+    (RECIPE, "meta_ads", "ios"): ("JP", "TR", "US"),
+    (RECIPE, "meta_ads", "android"): ("BR", "TR", "US"),
+}
+PAID_INSTALLS: Final = (0, 12)
+"""Paid installs per campaign, country and day: a uniform whole number in this range (main stream)."""
+PAID_INSTALLS_BY_CELL: Final[dict[tuple[str, str, str, str], tuple[int, int]]] = {
+    # the puzzle game's TikTok Android campaign buys few installs, so its cells keep their S1 targets
+    (PUZZLE, "tiktok_ads", "android", "DE"): (0, 10),
+    (PUZZLE, "tiktok_ads", "android", "JP"): (0, 14),
+    (PUZZLE, "tiktok_ads", "android", "TR"): (0, 4),
+    # S6: a steady campaign whose spend doubles from ``SPEND_STEP_FROM`` while its installs rise about 10 %
+    (HABIT, "tiktok_ads", "android", "BR"): (4, 6),
+    (HABIT, "tiktok_ads", "android", "JP"): (4, 6),
+    (HABIT, "tiktok_ads", "android", "TR"): (4, 6),
+}
+SPEND_STEP_FROM: Final = date(2026, 9, 22)
+SPEND_STEP: Final = (HABIT, "tiktok_ads", "android")
+SPEND_STEP_PAID: Final = (5, 6)
+"""From ``SPEND_STEP_FROM`` the stepped campaign buys 5…6 installs a day per country (mean 5.5, +10 %) ..."""
+SPEND_STEP_COST_FACTOR: Final = Decimal("1.82")
+"""... at 1.82 x its cost per install, so its daily spend doubles (1.1 x 1.82 = 2.0)."""
+SPEND_NOISE: Final = (Decimal("0.85"), Decimal("1.15"))
+WEBSITE_DAILY_USD: Final = Decimal(40)
+"""A website-traffic campaign (no app, no installs) spends a seeded daily budget x the noise factor."""
+
+# Story S1 (demo-story §2): the seeded 90-day target return per puzzle-game cell; US Android has no spend.
+S1_TARGETS: Final[dict[tuple[str, str], Decimal]] = {
+    ("ios", "US"): Decimal("1.0"),
+    ("ios", "DE"): Decimal("0.9"),
+    ("ios", "JP"): Decimal("0.35"),
+    ("ios", "TR"): Decimal("1.2"),
+    ("ios", "BR"): Decimal("1.1"),
+    ("android", "BR"): Decimal("1.6"),
+    ("android", "TR"): Decimal("1.2"),
+    ("android", "DE"): Decimal("0.8"),
+    ("android", "JP"): Decimal("0.5"),
+}
+S2_TARGET: Final = Decimal("0.15")
+S2_CAMPAIGN: Final = (PUZZLE, "tiktok_ads", "android")
+S2_CLAIMS_FACTOR: Final = Decimal(3)
+"""From ``S2_FROM`` the S2 campaign claims 3 x its paid installs (the Play first-time-install rise)."""
+S2_OTHER_ANDROID_MIN: Final = Decimal("0.8")
+"""Every other puzzle-game Android campaign returns at least this since ``S2_FROM``."""
+S3_ANDROID_US_FACTOR: Final = Decimal("1.4")
+"""S3: the puzzle game's US Android purchase rate is 1.4 x its US iOS rate (no campaign targets it)."""
+S5_CAMPAIGN: Final = (HABIT, "meta_ads", "ios")
+S5_CLAIMS_FACTOR: Final = Decimal("2.4")
+"""In ``S5_MONTH`` the S5 campaign claims 2.4 x its paid installs (view-through and modelled)."""
+S5_WIDER_FACTOR: Final = Decimal("1.15")
+"""In ``S5_MONTH`` the Meta ``tr`` account's ``aem`` product counts 1.15 x its ``skan`` product."""
+S5_ATTRIBUTED_SHARE: Final = Decimal("0.08")
+"""Share of the habit app's new iOS payers in ``S5_COUNTRIES`` in ``S5_MONTH`` carrying Facebook Ads."""
+S5_COUNTRIES: Final = ("DE", "JP", "US")
+S2_PAYING_SHARE: Final = Decimal("0.01")
+"""Share of the puzzle game's paying users that carry ``$mediaSource = TikTok Ads`` (S2: under 2 %)."""
+MEDIA_SOURCES: Final = ("Apple Search Ads", "Facebook Ads", "Google Ads", "TikTok Ads")
+ATTRIBUTED_SHARE: Final = Decimal("0.60")
+"""Share of paying users that carry an attribution attribute at all (the rest are organic)."""
+
+# S6 (G-07): weekly month-to-date pulls on these days, and the Meta ``tr`` account's restatement.
+WEEKLY_FROM: Final = date(2026, 9, 1)
+"""The first day of the weekly pulls' month-to-date windows."""
+WEEKLY_PULLS: Final = (date(2026, 9, 8), date(2026, 9, 15), date(2026, 9, 22), date(2026, 9, 29))
+RESTATED: Final = (date(2026, 9, 14), date(2026, 9, 20))
+RESTATED_BY: Final = date(2026, 9, 29)
+"""The Meta ``tr`` account's pull of this day restates ``RESTATED``: before it the days showed the final
+spend / ``RESTATED_SPEND`` and the final claims / ``RESTATED_CLAIMS``."""
+RESTATED_SPEND: Final = Decimal("1.05")
+RESTATED_CLAIMS: Final = Decimal("0.88")
+RESTATED_ACCOUNT: Final = ("meta_ads", HABIT)
+"""The restated account: the Meta account that promotes the habit app (``tr``)."""
+
+# G-04 calibration: the flat model's monthly purchase rate per role, platform and country (the recipe app has
+# the trial model). The puzzle game's rates differ by country (JP converts poorly, S1) and its US Android rate
+# is ``S3_ANDROID_US_FACTOR`` x its US iOS rate (S3); the habit app's differ by platform. They are set so the
+# three apps' 30-day USD revenue per install lies within ``CALIBRATION_BAND`` before the release.
+_PUZZLE_IOS: Final = {"US": "0.090", "DE": "0.080", "TR": "0.110", "BR": "0.090", "JP": "0.040"}
+_PUZZLE_ANDROID: Final = {"DE": "0.073", "TR": "0.093", "BR": "0.093", "JP": "0.047"}
+FLAT_PURCHASE_RATES: Final[dict[tuple[str, str, str], Decimal]] = {
+    **{(PUZZLE, "ios", c): Decimal(r) for c, r in _PUZZLE_IOS.items()},
+    **{(PUZZLE, "android", c): Decimal(r) for c, r in _PUZZLE_ANDROID.items()},
+    (PUZZLE, "android", "US"): Decimal(_PUZZLE_IOS["US"]) * S3_ANDROID_US_FACTOR,
+    **{(HABIT, "ios", c): Decimal("0.070") for c in COUNTRIES},
+    **{(HABIT, "android", c): Decimal("0.070") for c in COUNTRIES},
+}
+FLAT_PRICES: Final[dict[str, dict[str, tuple[Decimal, str]]]] = {
+    role: {
+        "US": (Decimal("14.99"), "USD"),
+        "DE": (Decimal("12.99"), "EUR"),
+        "TR": (Decimal("219.99"), "TRY"),
+        "BR": (Decimal("59.90"), "BRL"),
+        "JP": (Decimal("1800"), "JPY"),
+    }
+    for role in (PUZZLE, HABIT)
+}
+"""The puzzle and habit apps' monthly plan price per country (G-04: set with the rates above)."""
+FLAT_PURCHASE_RATE: Final = Decimal("0.04")
+"""The flat model's rate for any other app (a scaled ``perf:bench`` project of the recipe role)."""
+FLAT_REFUND_RATE: Final = Decimal("0.06")
+FLAT_CHURN_RATE: Final = Decimal("0.35")
+
+# Expected 90-day revenue per install in USD of a cohort installed in the S1 window, per role, platform and
+# country, from the seeded rates and prices above (and §1.2 for the recipe app); ``_LATE`` is the same for
+# cohorts installed from ``S2_FROM`` (younger, so less renewal revenue by the window end).
+_RPI: Final[dict[tuple[str, str], dict[str, str]]] = {
+    (PUZZLE, "ios"): {"US": "2.16", "DE": "1.91", "TR": "1.17", "BR": "1.62", "JP": "0.79"},
+    (PUZZLE, "android"): {"US": "3.08", "DE": "1.70", "TR": "0.90", "BR": "1.70", "JP": "0.91"},
+    (HABIT, "ios"): {"US": "1.85", "DE": "1.96", "TR": "1.03", "BR": "1.53", "JP": "1.74"},
+    (HABIT, "android"): {"US": "1.74", "DE": "1.71", "TR": "0.71", "BR": "1.27", "JP": "1.26"},
+    (RECIPE, "ios"): {"US": "1.05", "DE": "1.30", "TR": "0.90", "BR": "1.01", "JP": "0.93"},
+    (RECIPE, "android"): {"US": "0.57", "DE": "0.47", "TR": "0.49", "BR": "0.41", "JP": "0.34"},
+}
+_RPI_LATE: Final[dict[str, str]] = {"DE": "1.39", "JP": "0.70", "TR": "0.68"}
+REVENUE_PER_INSTALL: Final[dict[tuple[str, str, str], Decimal]] = {
+    (role, platform, c): Decimal(v) for (role, platform), row in _RPI.items() for c, v in row.items()
+}
+REVENUE_PER_INSTALL_LATE: Final[dict[tuple[str, str, str], Decimal]] = {
+    (PUZZLE, "android", c): Decimal(v) for c, v in _RPI_LATE.items()
+}
+
+# The target return of every campaign in a cell (role, platform, country), chosen so the S1 cells meet
+# ``S1_TARGETS`` given their organic installs; other cells return 1.0. The S2 campaign returns
+# ``S2_TARGET`` from ``S2_FROM`` and ``S2_TARGET_BEFORE`` before.
+CAMPAIGN_TARGET: Final[dict[tuple[str, str, str], Decimal]] = {
+    (PUZZLE, "ios", "US"): Decimal("0.482"),
+    (PUZZLE, "ios", "DE"): Decimal("0.578"),
+    (PUZZLE, "ios", "JP"): Decimal("0.318"),
+    (PUZZLE, "ios", "TR"): Decimal("0.856"),
+    (PUZZLE, "ios", "BR"): Decimal("0.907"),
+    (PUZZLE, "android", "BR"): Decimal("1.136"),
+    (PUZZLE, "android", "TR"): Decimal("1.218"),
+    (PUZZLE, "android", "DE"): Decimal("1.799"),
+    (PUZZLE, "android", "JP"): Decimal("1.302"),
+}
+CAMPAIGN_TARGET_DEFAULT: Final = Decimal("1.0")
+S2_TARGET_BEFORE: Final = Decimal("1.0")
+_COST_CENT: Final = Decimal("0.0001")
+
+
+def cost_per_install(role: str, source: str, platform: str, country: str, late: bool = False) -> Decimal:
+    """The seeded cost per install in USD of a campaign of ``role``/``source``/``platform`` in ``country``;
+    ``late`` is the S2 campaign from ``S2_FROM`` (its target drops to ``S2_TARGET``)."""
+    revenue = REVENUE_PER_INSTALL.get((role, platform, country), Decimal(1))
+    if (role, source, platform) == S2_CAMPAIGN:
+        if late:
+            revenue = REVENUE_PER_INSTALL_LATE.get((role, platform, country), revenue)
+            return (revenue / S2_TARGET).quantize(_COST_CENT)
+        return (revenue / S2_TARGET_BEFORE).quantize(_COST_CENT)
+    target = CAMPAIGN_TARGET.get((role, platform, country), CAMPAIGN_TARGET_DEFAULT)
+    return (revenue / target).quantize(_COST_CENT)
+
+
+def flat_price(role: str, country: str) -> tuple[Decimal, str] | None:
+    """The monthly plan's price of a calibrated role, or ``None`` (the generator's default price list)."""
+    return FLAT_PRICES.get(role, {}).get(country)
+
+
+def flat_purchase_rate(role: str, platform: str, country: str) -> Decimal:
+    return FLAT_PURCHASE_RATES.get((role, platform, country), FLAT_PURCHASE_RATE)
+
+
+def paid_range(role: str, source: str, platform: str, country: str, stepped: bool) -> tuple[int, int]:
+    if stepped and (role, source, platform) == SPEND_STEP:
+        return SPEND_STEP_PAID
+    return PAID_INSTALLS_BY_CELL.get((role, source, platform, country), PAID_INSTALLS)
+
+
+class CategorySampler:
+    """Systematic sampling over categories: ``draw()`` returns a category with its seeded share, and over
+    ``n`` calls each category comes up ``n x share`` times give or take one (largest remainder)."""
+
+    def __init__(self, rng: random.Random, shares: dict[str, Decimal]) -> None:
+        self._shares = dict(sorted(shares.items()))
+        self._acc = {k: Decimal(str(round(rng.random(), 9))) * v for k, v in self._shares.items()}
+
+    def draw(self) -> str:
+        for k, v in self._shares.items():
+            self._acc[k] += v
+        pick = max(self._acc, key=lambda k: (self._acc[k], k))
+        self._acc[pick] -= 1
+        return pick
+
+
+ORGANIC: Final = "organic"
+
+
+def media_shares(lead: str | None = None, lead_share: Decimal | None = None) -> dict[str, Decimal]:
+    """The attribution shares of a group of paying users: ``ATTRIBUTED_SHARE`` carry a media source, split
+    evenly, except that ``lead`` carries exactly ``lead_share``; the rest are organic."""
+    shares = {ORGANIC: 1 - ATTRIBUTED_SHARE}
+    others = [m for m in MEDIA_SOURCES if m != lead]
+    rest = ATTRIBUTED_SHARE
+    if lead is not None and lead_share is not None:
+        shares[lead] = lead_share
+        rest -= lead_share
+    for m in others:
+        shares[m] = rest / len(others)
+    return shares

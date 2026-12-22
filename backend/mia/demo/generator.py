@@ -331,6 +331,11 @@ def _at(day: date, hour: int, minute: int = 0) -> datetime:
     return datetime.combine(day, time(hour, minute), tzinfo=UTC)
 
 
+def _whole(value: Decimal) -> int:
+    """A count rounded half up to a whole number."""
+    return int(value.to_integral_value(ROUND_HALF_UP))
+
+
 def _product_base(app: DemoApp) -> str:
     """The product-identifier stem of an app's flat-model plan: the project's prefix (P22.01), or for a
     scaled ``perf:bench`` project the name's own spelling."""
@@ -378,9 +383,22 @@ class _World:
             (c.source, c.campaign_id): (by_key[(c.source, c.promoted_key)] if c.promoted_key else None)
             for c in identity.campaigns
         }
+        # P22.04: the story role of every project (a scaled perf:bench project takes its fixed index's role)
+        roles = (story.PUZZLE, story.HABIT, story.RECIPE)
+        self.roles = {p.project_id: roles[i % len(roles)] for i, p in enumerate(identity.projects)}
+        # (source, campaign_id) -> (role, source, platform) of an app campaign: the key of the seeded tables
+        self.campaign_key: dict[tuple[str, str], tuple[str, str, str]] = {}
+        for c in identity.campaigns:
+            app = self.campaign_app[(c.source, c.campaign_id)]
+            if app is not None:
+                self.campaign_key[(c.source, c.campaign_id)] = (
+                    self.roles[app.project_id],
+                    c.source,
+                    app.platform,
+                )
         self.campaign_countries = {
-            (c.source, c.campaign_id): (
-                ("US",) if c.promoted_key is None else tuple(sorted(self.rng.sample(COUNTRIES, 3)))
+            (c.source, c.campaign_id): story.CAMPAIGN_COUNTRIES.get(
+                self.campaign_key.get((c.source, c.campaign_id), ("", "", "")), ("US",)
             )
             for c in identity.campaigns
         }
@@ -393,6 +411,13 @@ class _World:
             StoreAccount("google_play", f"dev-{self.rng.randint(10**18, 10**19 - 1)}", "conn-google_play"),
         )
         self.rc_projects = {p.project_id: f"proj{self.rng.getrandbits(32):08x}" for p in identity.projects}
+        # P22.04: the seeded ECB rates (their own stream), so spend in EUR and TRY follows the day's rate
+        self.fx_rows, self.fx = self._seed_fx()
+        self.spend_rng = random.Random(f"mia-demo-spend:{identity.seed}")  # noqa: S311 - synthetic data
+        # (source, campaign_id, day, country) -> paid installs (the truths' stories.ads counts)
+        self.paid: dict[tuple[str, str, date, str], int] = {}
+        # (source, campaign_id, day) -> conversions rows (seeded once, so every pull shows the same values)
+        self.conversions: dict[tuple[str, str, date], list[dict[str, Any]]] = {}
         # (source, campaign_id, day, country) -> perf row (the truth, i.e. the final revision)
         self.perf: dict[tuple[str, str, date], list[dict[str, Any]]] = defaultdict(list)
         # (app_id, day, country) -> true first-time installs
@@ -469,6 +494,7 @@ class _World:
 
     def build(self) -> DemoWorld:
         self._seed_days()
+        self._seed_conversions()
         self._seed_revenue()
         if self.calendar is not None:
             self._seed_recipe_story()
@@ -513,9 +539,14 @@ class _World:
 
     def _seed_days(self) -> None:
         rng = self.rng
+        cal = self.calendar
         promoting = {a.app_id: self._promoting(a) for a in self.identity.apps}
         websites = [c for c in self.identity.campaigns if c.promoted_key is None]
+        step_from = None if cal is None else cal.at(story.SPEND_STEP_FROM)
+        s2_from = None if cal is None else cal.at(story.S2_FROM)
+        s5 = None if cal is None else (cal.at(story.S5_MONTH[0]), cal.at(story.S5_MONTH[1]))
         for day in _days(self.start, self.end):
+            stepped = step_from is not None and day >= step_from
             for app in self.identity.apps:
                 for country in COUNTRIES:
                     organic = int(rng.randint(0, 24) * _COUNTRY_WEIGHT[country])
@@ -523,25 +554,53 @@ class _World:
                     for campaign in promoting[app.app_id]:
                         if country not in self.campaign_countries[(campaign.source, campaign.campaign_id)]:
                             continue
-                        paid_rows.append((campaign, rng.randint(0, 12)))
+                        key = self.campaign_key[(campaign.source, campaign.campaign_id)]
+                        low, high = story.paid_range(*key, country, stepped)
+                        paid_rows.append((campaign, rng.randint(low, high)))
                     total = organic + sum(p for _, p in paid_rows)
                     self.installs[(app.app_id, day, country)] = total
                     self.reinstalls[(app.app_id, day, country)] = rng.randint(0, total // 4 + 1)
                     for campaign, paid in paid_rows:
-                        # a network claims its own installs plus some organic ones: claims overlap
-                        claim = paid + rng.randint(0, organic)
+                        key = self.campaign_key[(campaign.source, campaign.campaign_id)]
+                        if s2_from is not None and key == story.S2_CAMPAIGN and day >= s2_from:
+                            # S2: the network claims 3 x the installs it bought (the Play rise)
+                            claim = _whole(paid * story.S2_CLAIMS_FACTOR)
+                        elif s5 is not None and key == story.S5_CAMPAIGN and s5[0] <= day <= s5[1]:
+                            # S5: view-through and modelled claims, 2.4 x the paid installs
+                            claim = _whole(paid * story.S5_CLAIMS_FACTOR)
+                        else:
+                            # a network claims its own installs plus some organic ones: claims overlap
+                            claim = paid + rng.randint(0, organic)
+                        self.paid[(campaign.source, campaign.campaign_id, day, country)] = paid
                         self.perf[(campaign.source, campaign.campaign_id, day)].append(
-                            self._perf_row(campaign, day, country, claim)
+                            self._perf_row(campaign, day, country, claim, paid)
                         )
             for campaign in websites:
                 self.perf[(campaign.source, campaign.campaign_id, day)].append(
-                    self._perf_row(campaign, day, "US", 0)
+                    self._perf_row(campaign, day, "US", 0, None)
                 )
 
-    def _perf_row(self, campaign: DemoCampaign, day: date, country: str, claim: int) -> dict[str, Any]:
+    def _perf_row(
+        self, campaign: DemoCampaign, day: date, country: str, claim: int, paid: int | None
+    ) -> dict[str, Any]:
+        """One spend row of spend model v2 (G-03): paid installs x the seeded cost per install x noise, in the
+        account's currency at the day's seeded rate; no paid installs, no spend. ``paid`` is ``None`` for a
+        website campaign, which spends a seeded daily budget."""
         rng = self.rng
         account = self.accounts[(campaign.source, campaign.account_id)]
-        spend = (Decimal(rng.randint(800, 24000)) / 100 * _SPEND_SCALE[account.currency]).quantize(_CENT)
+        usd = Decimal(0)
+        if paid is None:
+            usd = story.WEBSITE_DAILY_USD * self._noise()
+        elif paid:
+            role, source, platform = self.campaign_key[(campaign.source, campaign.campaign_id)]
+            cal = self.calendar
+            late = cal is not None and day >= cal.at(story.S2_FROM)
+            cost = story.cost_per_install(role, source, platform, country, late=late)
+            stepped = cal is not None and day >= cal.at(story.SPEND_STEP_FROM)
+            if stepped and (role, source, platform) == story.SPEND_STEP:
+                cost *= story.SPEND_STEP_COST_FACTOR
+            usd = paid * cost * self._noise()
+        spend = self._from_usd(usd, account.currency, day).quantize(_CENT, ROUND_HALF_UP)
         impressions = rng.randint(2000, 60000)
         installs: int | None = claim
         if campaign.source == "apple_ads" and claim < 3:
@@ -558,11 +617,57 @@ class _World:
             "installs_reported": installs,
         }
 
+    def _noise(self) -> Decimal:
+        low, high = story.SPEND_NOISE
+        return low + (high - low) * Decimal(self.spend_rng.randint(0, 10000)) / 10000
+
+    def _seed_fx(self) -> tuple[list[list[dict[str, Any]]], dict[tuple[date, str], Decimal]]:
+        """The synthetic ECB rates per month (their own random stream, so adding them changed none of the
+        other demo data) and the rate in force on every window day (the last fixing on or before it)."""
+        rng = random.Random(f"mia-demo-fx:{self.identity.seed}")  # noqa: S311 - synthetic data
+        rates = dict(_FX_START)
+        months: list[list[dict[str, Any]]] = []
+        in_force: dict[tuple[date, str], Decimal] = {}
+        for first, last in self.months:
+            rows = []
+            for d in _days(first, last):
+                if d.weekday() < 5:  # no fixing at weekends
+                    for quote in sorted(rates):
+                        step = Decimal(rng.randint(-40, 40)) / 10000
+                        rates[quote] = (rates[quote] * (1 + step)).quantize(Decimal("0.0001"))
+                        rows.append(
+                            {
+                                "source_date": d,
+                                "source_tz": ecb.SOURCE_TZ,
+                                "base": "EUR",
+                                "quote": quote,
+                                "rate": rates[quote],
+                            }
+                        )
+                for quote, rate in rates.items():
+                    in_force[(d, quote)] = rate
+            months.append(rows)
+        return months, in_force
+
+    def _from_usd(self, amount: Decimal, currency: str, day: date) -> Decimal:
+        """A USD amount in ``currency`` at the seeded euro rates in force on ``day``."""
+        if currency == "USD":
+            return amount
+        euros = amount / self.fx[(day, "USD")]
+        return euros if currency == "EUR" else euros * self.fx[(day, currency)]
+
     def _seed_revenue(self) -> None:
-        """The flat model: 4 % of installs buy the monthly plan. With the story, the recipe app's draws are
-        still made on the main stream but recorded nowhere (its revenue is the trial model of
-        ``_seed_recipe_story``), and a habit-app iOS purchase may take the annual plan instead (story S4)."""
+        """The flat model: a seeded share of installs buys the monthly plan (P22.04: the rate per role,
+        platform and country of ``story.FLAT_PURCHASE_RATES``, drawn with systematic samplers on the stream
+        ``mia-demo-calibration`` so a cell's revenue per install follows its rate closely; renewals churn and
+        payments are refunded at the seeded rates). With the story the recipe app has no flat revenue (its
+        revenue is the trial model of ``_seed_recipe_story``), and a habit-app iOS purchase may take the
+        annual plan instead (story S4)."""
         rng = self.rng
+        calibration = random.Random(f"mia-demo-calibration:{self.identity.seed}")  # noqa: S311 - synthetic
+        buy: dict[tuple[str, str], story.Sampler] = {}
+        refunded: dict[str, story.Sampler] = {}
+        churned: dict[str, story.Sampler] = {}
         end_at = _at(self.end + timedelta(days=1), 0)
         cal = self.calendar
         refunds = random.Random(f"mia-demo-story-refunds:{self.identity.seed}")  # noqa: S311 - synthetic
@@ -570,19 +675,25 @@ class _World:
         refund = {group: story.Sampler(refunds) for group in ("before", "after_us_de", "after_other")}
         for (app_id, day, country), total in sorted(self.installs.items()):
             app = self.apps[app_id]
-            shadow = cal is not None and app.project_id == STORY_PROJECT_ID
+            if cal is not None and app.project_id == STORY_PROJECT_ID:
+                continue
             habit_ios = cal is not None and app.project_id == REFUND_PROJECT_ID and app.platform == "ios"
-            for _ in range(rng.binomialvariate(total, 0.04) if total else 0):
+            rate = story.flat_purchase_rate(self.roles[app.project_id], app.platform, country)
+            sampler = buy.setdefault((app_id, country), story.Sampler(calibration))
+            buyers = sum(1 for _ in range(total) if sampler.draw(rate))
+            refund_sampler = refunded.setdefault(app_id, story.Sampler(calibration))
+            churn_sampler = churned.setdefault(app_id, story.Sampler(calibration))
+            for _ in range(buyers):
                 first_seen = _at(day, 0) + timedelta(seconds=rng.randint(0, 86399))
                 user = f"$RCAnonymousID:{self._hex()}" if rng.random() > 0.03 else None
-                price, currency = _PRICE[country]
+                price, currency = story.flat_price(self.roles[app.project_id], country) or _PRICE[country]
                 product = f"{_product_base(app)}_monthly"
                 at = first_seen + timedelta(days=rng.randint(0, 6), seconds=rng.randint(60, 7200))
-                record = not shadow
+                record = True
                 if habit_ios and cal is not None and at < end_at:
                     after = at.date() >= cal.offering_change
-                    rate = story.REFUND_RATES["annual_share_after" if after else "annual_share_before"]
-                    if share["after" if after else "before"].draw(rate):
+                    annual = story.REFUND_RATES["annual_share_after" if after else "annual_share_before"]
+                    if share["after" if after else "before"].draw(annual):
                         record = False  # the main stream's monthly draws still happen, unrecorded
                         self._habit_annual(refunds, refund, app, user, at, country, first_seen, after)
                     else:
@@ -592,7 +703,7 @@ class _World:
                     self._event(
                         app, user, kind, at, price, currency, country, product, first_seen, record=record
                     )
-                    if rng.random() < 0.06:
+                    if refund_sampler.draw(story.FLAT_REFUND_RATE):
                         refund_at = at + timedelta(days=rng.randint(30, 120), seconds=rng.randint(0, 3600))
                         if refund_at < end_at:
                             self._event(
@@ -608,7 +719,7 @@ class _World:
                                 record=record,
                             )
                         break
-                    if rng.random() < 0.35:
+                    if churn_sampler.draw(story.FLAT_CHURN_RATE):
                         break
                     at += timedelta(days=30)
                     kind = "renewal"
@@ -857,29 +968,95 @@ class _World:
                 ]
                 self._add(pulled_at, account.source, "campaigns", account.account_id, CAMPAIGNS_SCHEMA, rows)
 
-    def _account_rows(self, source: str, account_id: str, first: date, last: date) -> list[dict[str, Any]]:
+    def _weekly(self) -> list[tuple[date, date, date]]:
+        """G-07: the weekly month-to-date pulls of the story's final month, ``(pull day, first, last)``: each
+        story Tuesday (``story.WEEKLY_PULLS``) delivers the days from the month start to the day before."""
+        cal = self.calendar
+        if cal is None:
+            return []
+        out = []
+        for reference in story.WEEKLY_PULLS:
+            day = cal.at(reference)
+            first = max(cal.at(story.WEEKLY_FROM), self.start)
+            if first < day <= self.end:
+                out.append((day, first, day - timedelta(days=1)))
+        return out
+
+    def _restatement(self) -> tuple[str, date, date, datetime] | None:
+        """S6: (account, first, last, restating pull time) of the Meta ``tr`` restatement, or ``None``."""
+        cal = self.calendar
+        if cal is None:
+            return None
+        source, role = story.RESTATED_ACCOUNT
+        accounts = {
+            c.account_id
+            for c in self.identity.campaigns
+            if self.campaign_key.get((c.source, c.campaign_id), ("", source, ""))[:2] == (role, source)
+        }
+        if len(accounts) != 1:
+            return None
+        n = next(i for i, a in enumerate(self.identity.ad_accounts) if a.account_id in accounts)
+        first, last = (cal.at(d) for d in story.RESTATED)
+        return (accounts.pop(), first, last, _at(cal.at(story.RESTATED_BY), 6, n))
+
+    def _account_rows(
+        self, source: str, account_id: str, first: date, last: date, pulled_at: datetime | None = None
+    ) -> list[dict[str, Any]]:
+        """The account's spend rows of ``first``…``last`` as a pull at ``pulled_at`` reports them: the final
+        values, except the restated days before the restating pull (S6)."""
         ids = [
             c.campaign_id for c in self.identity.campaigns if (c.source, c.account_id) == (source, account_id)
         ]
-        return [r for d in _days(first, last) for cid in ids for r in self.perf.get((source, cid, d), [])]
+        rows = [r for d in _days(first, last) for cid in ids for r in self.perf.get((source, cid, d), [])]
+        restated = self._restatement()
+        if restated is None or pulled_at is None or restated[0] != account_id or pulled_at >= restated[3]:
+            return rows
+        _, low, high, _ = restated
+        out = []
+        for r in rows:
+            if low <= r["source_date"] <= high:
+                claim = r["installs_reported"]
+                r = dict(
+                    r,
+                    spend=(r["spend"] / story.RESTATED_SPEND).quantize(_CENT, ROUND_HALF_UP),
+                    installs_reported=None if claim is None else _whole(claim / story.RESTATED_CLAIMS),
+                )
+            out.append(r)
+        return out
 
     def _perf_pulls(self) -> None:
         restated = max(0, len(self.months) - 3)
         for m, (first, last) in enumerate(self.months):
             pulled = last + timedelta(days=1)
             for n, account in enumerate(self.identity.ad_accounts):
-                truth = self._account_rows(account.source, account.account_id, first, last)
+                at = _at(pulled, 6, n)
+                truth = self._account_rows(account.source, account.account_id, first, last, at)
                 args = (account.source, "campaign_country_daily", account.account_id, PERF_SCHEMA)
                 if m != restated:
-                    self._add(_at(pulled, 6, n), *args, truth, window=(first, last), revision="1")
+                    self._add(at, *args, truth, window=(first, last), revision="1")
                     continue
                 # first revision: spend later corrected, plus rows that the restatement drops
                 early = [dict(r, spend=(r["spend"] * Decimal("0.97")).quantize(_CENT)) for r in truth]
                 for r in truth[:: max(1, len(truth) // 25)]:
                     early.append(dict(r, country=PHANTOM_COUNTRY, installs_reported=None))
-                self._add(_at(pulled, 6, n), *args, early, window=(first, last), revision="1")
+                self._add(at, *args, early, window=(first, last), revision="1")
+                later = _at(pulled + timedelta(days=7), 6, n)
+                truth = self._account_rows(account.source, account.account_id, first, last, later)
+                self._add(later, *args, truth, window=(first, last), revision="2")
+        # G-07: weekly month-to-date pulls in the final month (the Meta tr restatement lands in one of them)
+        for day, first, last in self._weekly():
+            for n, account in enumerate(self.identity.ad_accounts):
+                at = _at(day, 6, n)
+                rows = self._account_rows(account.source, account.account_id, first, last, at)
                 self._add(
-                    _at(pulled + timedelta(days=7), 6, n), *args, truth, window=(first, last), revision="2"
+                    at,
+                    account.source,
+                    "campaign_country_daily",
+                    account.account_id,
+                    PERF_SCHEMA,
+                    rows,
+                    window=(first, last),
+                    revision="1",
                 )
         first, last = self.months[-1]
         pulled = last + timedelta(days=1)
@@ -913,37 +1090,59 @@ class _World:
             revision="1",
         )
 
-    def _conversion_pulls(self) -> None:
+    def _seed_conversions(self) -> None:
+        """The networks' install conversions per campaign day and measurement product, seeded once so every
+        pull reports the same values; in S5's month the Meta ``tr`` account's wider product (``aem``) counts
+        ``story.S5_WIDER_FACTOR`` x its ``skan`` product."""
         products = {"google_ads": ("observed", "modeled"), "meta_ads": ("skan", "aem")}
-        for first, last in self.months:
-            pulled = last + timedelta(days=1)
-            for n, account in enumerate(self.identity.ad_accounts):
-                if account.source not in products:
+        cal = self.calendar
+        s5 = None if cal is None else (cal.at(story.S5_MONTH[0]), cal.at(story.S5_MONTH[1]))
+        restated = self._restatement()
+        for account in self.identity.ad_accounts:
+            if account.source not in products:
+                continue
+            base, wider = products[account.source]
+            s5_account = restated is not None and restated[0] == account.account_id
+            for c in self.identity.campaigns:
+                if (c.source, c.account_id) != (account.source, account.account_id) or c.promoted_key is None:
                     continue
-                rows = []
-                for c in self.identity.campaigns:
-                    if (c.source, c.account_id) != (
-                        account.source,
-                        account.account_id,
-                    ) or c.promoted_key is None:
-                        continue
-                    for d in _days(first, last):
-                        claimed = sum(
-                            r["installs_reported"] or 0
-                            for r in self.perf.get((c.source, c.campaign_id, d), [])
-                        )
-                        base, wider = products[account.source]
-                        for product, count in ((base, claimed), (wider, claimed + self.rng.randint(0, 5))):
-                            rows.append(
-                                {
-                                    "source_date": d,
-                                    "source_tz": account.timezone,
-                                    "campaign_id": c.campaign_id,
-                                    "measurement_product": product,
-                                    "action_type": "install",
-                                    "value_count": count,
-                                }
-                            )
+                for d in _days(self.start, self.end):
+                    claimed = sum(
+                        r["installs_reported"] or 0 for r in self.perf.get((c.source, c.campaign_id, d), [])
+                    )
+                    if s5_account and s5 is not None and s5[0] <= d <= s5[1]:
+                        more = _whole(claimed * story.S5_WIDER_FACTOR)
+                    else:
+                        more = claimed + self.rng.randint(0, 5)
+                    self.conversions[(c.source, c.campaign_id, d)] = [
+                        {
+                            "source_date": d,
+                            "source_tz": account.timezone,
+                            "campaign_id": c.campaign_id,
+                            "measurement_product": product,
+                            "action_type": "install",
+                            "value_count": count,
+                        }
+                        for product, count in ((base, claimed), (wider, more))
+                    ]
+
+    def _conversion_pulls(self) -> None:
+        moments = [(last + timedelta(days=1), first, last) for first, last in self.months] + self._weekly()
+        for pulled, first, last in moments:
+            for n, account in enumerate(self.identity.ad_accounts):
+                ids = [
+                    c.campaign_id
+                    for c in self.identity.campaigns
+                    if (c.source, c.account_id) == (account.source, account.account_id)
+                ]
+                rows = [
+                    r
+                    for cid in ids
+                    for d in _days(first, last)
+                    for r in self.conversions.get((account.source, cid, d), [])
+                ]
+                if account.source not in ("google_ads", "meta_ads"):
+                    continue
                 self._add(
                     _at(pulled, 7, n),
                     account.source,
@@ -955,38 +1154,42 @@ class _World:
                     revision="1",
                 )
 
+    def _store_rows(self, first: date, last: date) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        asc_rows: list[dict[str, Any]] = []
+        play_rows: list[dict[str, Any]] = []
+        for d in _days(first, last):
+            for app in self.identity.apps:
+                if app.platform == "ios":
+                    hidden = [0, 0]
+                    for country in COUNTRIES:
+                        first_time = self.installs[(app.app_id, d, country)]
+                        again = self.reinstalls[(app.app_id, d, country)]
+                        if first_time < 5:  # privacy threshold: folded into an "unknown" country row
+                            hidden[0] += first_time
+                            hidden[1] += again
+                            continue
+                        asc_rows.append(self._asc_row(d, app, country, first_time, again))
+                    if hidden[0] or hidden[1]:
+                        asc_rows.append(self._asc_row(d, app, SUPPRESSED_COUNTRY, *hidden))
+                else:
+                    for country in COUNTRIES:
+                        first_time = self.installs[(app.app_id, d, country)]
+                        play_rows.append(
+                            {
+                                "source_date": d,
+                                "app_ref": app.play_package,
+                                "country": country,
+                                "daily_user_installs": first_time,
+                                "install_events": first_time + self.reinstalls[(app.app_id, d, country)],
+                            }
+                        )
+        return asc_rows, play_rows
+
     def _store_pulls(self) -> None:
         asc, play = self.store_accounts
-        for first, last in self.months:
-            pulled = last + timedelta(days=2)
-            asc_rows: list[dict[str, Any]] = []
-            play_rows: list[dict[str, Any]] = []
-            for d in _days(first, last):
-                for app in self.identity.apps:
-                    if app.platform == "ios":
-                        hidden = [0, 0]
-                        for country in COUNTRIES:
-                            first_time = self.installs[(app.app_id, d, country)]
-                            again = self.reinstalls[(app.app_id, d, country)]
-                            if first_time < 5:  # privacy threshold: folded into an "unknown" country row
-                                hidden[0] += first_time
-                                hidden[1] += again
-                                continue
-                            asc_rows.append(self._asc_row(d, app, country, first_time, again))
-                        if hidden[0] or hidden[1]:
-                            asc_rows.append(self._asc_row(d, app, SUPPRESSED_COUNTRY, *hidden))
-                    else:
-                        for country in COUNTRIES:
-                            first_time = self.installs[(app.app_id, d, country)]
-                            play_rows.append(
-                                {
-                                    "source_date": d,
-                                    "app_ref": app.play_package,
-                                    "country": country,
-                                    "daily_user_installs": first_time,
-                                    "install_events": first_time + self.reinstalls[(app.app_id, d, country)],
-                                }
-                            )
+        moments = [(last + timedelta(days=2), first, last) for first, last in self.months] + self._weekly()
+        for pulled, first, last in moments:
+            asc_rows, play_rows = self._store_rows(first, last)
             self._add(
                 _at(pulled, 9),
                 asc.source,
@@ -1017,8 +1220,8 @@ class _World:
         }
 
     def _event_pulls(self) -> None:
-        for first, last in self.months:
-            pulled = last + timedelta(days=1)
+        moments = [(last + timedelta(days=1), first, last) for first, last in self.months] + self._weekly()
+        for pulled, first, last in moments:
             for n, project in enumerate(self.identity.projects):
                 rows = [
                     {k: v for k, v in e.items() if not k.startswith("_")}
@@ -1037,26 +1240,7 @@ class _World:
                 )
 
     def _fx_pulls(self) -> None:
-        # its own random stream, so adding the rates changed none of the other demo data
-        rng = random.Random(f"mia-demo-fx:{self.identity.seed}")  # noqa: S311 - synthetic data
-        rates = dict(_FX_START)
-        for first, last in self.months:
-            rows = []
-            for d in _days(first, last):
-                if d.weekday() >= 5:  # no fixing at weekends
-                    continue
-                for quote in sorted(rates):
-                    step = Decimal(rng.randint(-40, 40)) / 10000
-                    rates[quote] = (rates[quote] * (1 + step)).quantize(Decimal("0.0001"))
-                    rows.append(
-                        {
-                            "source_date": d,
-                            "source_tz": ecb.SOURCE_TZ,
-                            "base": "EUR",
-                            "quote": quote,
-                            "rate": rates[quote],
-                        }
-                    )
+        for (first, last), rows in zip(self.months, self.fx_rows, strict=True):
             self._add(
                 _at(last + timedelta(days=1), 15),
                 ecb.SOURCE,
@@ -1070,7 +1254,6 @@ class _World:
     def _rc_scan_pulls(self) -> None:
         # its own random stream for the attributes, so adding the scan changed none of the other demo data
         rng = random.Random(f"mia-demo-rc:{self.identity.seed}")  # noqa: S311 - synthetic data
-        sources = ("Apple Search Ads", "Facebook Ads", "Google Ads", "TikTok Ads")
         scanned = self.end + timedelta(days=1)
         for n, project in enumerate(self.identity.projects):
             events = sorted(
@@ -1146,12 +1329,15 @@ class _World:
                 subs.append(row)
             attributes = []
             self.attributed[project.project_id] = 0
+            first_event: dict[str, dict[str, Any]] = {}
+            for e in events:
+                first_event.setdefault(str(e["app_user_id"]), e)
+            groups = self._media_groups(rng, project.project_id)
             for user in sorted(customers):
-                pick = rng.random()
-                if pick < 0.4:
+                media = groups[self._media_group(project.project_id, first_event[user])].draw()
+                if media == story.ORGANIC:
                     continue  # organic: no attribution attribute
                 self.attributed[project.project_id] += 1
-                media = sources[int(pick * 10) % len(sources)]
                 at = customers[user]["first_seen_at"]
                 attributes += [
                     {"customer_id": user, "name": "$mediaSource", "value": media, "updated_at": at},
@@ -1182,6 +1368,33 @@ class _World:
                     rc.SCHEMAS[stream],
                     rc.with_read_markers(stream, scan[stream], customers),
                 )
+
+    def _media_groups(self, rng: random.Random, project_id: str) -> dict[str, story.CategorySampler]:
+        """The attribution samplers of a project's paying users (P22.04): the S2 puzzle game carries almost
+        no TikTok users, the S5 habit-app group few Facebook users, every other group the even split."""
+        return {
+            "default": story.CategorySampler(rng, story.media_shares()),
+            "s2": story.CategorySampler(rng, story.media_shares("TikTok Ads", story.S2_PAYING_SHARE)),
+            "s5": story.CategorySampler(rng, story.media_shares("Facebook Ads", story.S5_ATTRIBUTED_SHARE)),
+        }
+
+    def _media_group(self, project_id: str, first: dict[str, Any]) -> str:
+        """The attribution group of a paying user by the project and the user's first revenue event."""
+        cal = self.calendar
+        if cal is None:
+            return "default"
+        role = self.roles[project_id]
+        if role == story.PUZZLE and project_id == ADS_PROJECT_ID:
+            return "s2"
+        low, high = (cal.at(d) for d in story.S5_MONTH)
+        if (
+            project_id == REFUND_PROJECT_ID
+            and first["store"] == "app_store"
+            and first["country"] in story.S5_COUNTRIES
+            and low <= first["occurred_at"].date() <= high
+        ):
+            return "s5"
+        return "default"
 
     def _product_row(self, item: _Product) -> dict[str, Any]:
         return {
@@ -1670,7 +1883,154 @@ class _World:
                 entry["rollout_start_date"] = rollout.isoformat()
                 entry["rollout_share"] = rate(story.ROLLOUT_SHARE)
             releases.append(entry)
-        return {"recipe": recipe, "refunds": refunds, "releases": releases}
+        return {"recipe": recipe, "refunds": refunds, "releases": releases, "ads": self._ads_story()}
+
+    def _campaign_of(self, key: tuple[str, str, str]) -> DemoCampaign:
+        return next(
+            c for c in self.identity.campaigns if self.campaign_key.get((c.source, c.campaign_id)) == key
+        )
+
+    def _ads_story(self) -> dict[str, Any]:
+        """``stories.ads`` (P22.04): the seeded spend-model inputs (costs, targets, countries), the story
+        periods and the paid installs the generator drew per campaign, country and period."""
+        cal = self.calendar
+        restated = self._restatement()
+        if cal is None or restated is None:
+            return {}
+        end = cal.at(story.REFERENCE_END)
+        periods = {
+            "s1": (cal.at(story.S1_FROM), end),
+            "s2": (cal.at(story.S2_FROM), end),
+            "s5": (cal.at(story.S5_MONTH[0]), cal.at(story.S5_MONTH[1])),
+        }
+        paid: dict[tuple[str, str, str, str], int] = defaultdict(int)
+        for (source, campaign_id, day, country), n in self.paid.items():
+            for name, (low, high) in periods.items():
+                if low <= day <= high:
+                    paid[(name, source, campaign_id, country)] += n
+        project_of = {p.project_id: p.project_id for p in self.identity.projects}
+        role_project = {role: pid for pid, role in self.roles.items() if pid in project_of}
+        campaigns = []
+        for c in self.identity.campaigns:
+            key = self.campaign_key.get((c.source, c.campaign_id))
+            if key is None:
+                continue
+            platform = key[2]
+            app = self.campaign_app[(c.source, c.campaign_id)]
+            if app is None:
+                continue
+            costs = [
+                {"country": country, "cost_per_install_usd": str(story.cost_per_install(*key, country))}
+                for country in self.campaign_countries[(c.source, c.campaign_id)]
+            ]
+            campaigns.append(
+                {
+                    "source": c.source,
+                    "campaign_id": c.campaign_id,
+                    "account_id": c.account_id,
+                    "app_id": app.app_id,
+                    "project_id": app.project_id,
+                    "platform": platform,
+                    "countries": list(self.campaign_countries[(c.source, c.campaign_id)]),
+                    "costs": costs,
+                }
+            )
+        s2 = self._campaign_of(story.S2_CAMPAIGN)
+        s5 = self._campaign_of(story.S5_CAMPAIGN)
+        step = self._campaign_of(story.SPEND_STEP)
+        return {
+            "model": "spend = paid installs x cost_per_install_usd x U(0.85, 1.15), in the account currency",
+            "noise": [str(v) for v in story.SPEND_NOISE],
+            "periods": {
+                k: {"from_date": a.isoformat(), "to_date": b.isoformat()} for k, (a, b) in periods.items()
+            },
+            "campaigns": campaigns,
+            "paid_installs": [
+                {"period": period, "source": source, "campaign_id": cid, "country": country, "installs": n}
+                for (period, source, cid, country), n in sorted(paid.items())
+            ],
+            "revenue_per_install_usd": [
+                {"project_id": role_project[role], "platform": platform, "country": country, "amount": str(v)}
+                for (role, platform, country), v in sorted(story.REVENUE_PER_INSTALL.items())
+                if role in role_project
+            ],
+            "s1": {
+                "project_id": role_project[story.PUZZLE],
+                "horizon_days": 90,
+                "targets": [
+                    {"platform": platform, "country": country, "target_return": str(v)}
+                    for (platform, country), v in sorted(story.S1_TARGETS.items())
+                ],
+                "no_spend": [{"platform": "android", "country": "US"}],
+            },
+            "s2": {
+                "project_id": role_project[story.PUZZLE],
+                "source": s2.source,
+                "campaign_id": s2.campaign_id,
+                "account_id": s2.account_id,
+                "from_date": periods["s2"][0].isoformat(),
+                "target_return": str(story.S2_TARGET),
+                "claims_factor": str(story.S2_CLAIMS_FACTOR),
+                "tiktok_paying_share": str(story.S2_PAYING_SHARE),
+                "other_android_min_return": str(story.S2_OTHER_ANDROID_MIN),
+            },
+            "s3": {
+                "project_id": role_project[story.PUZZLE],
+                "android_us_factor": str(story.S3_ANDROID_US_FACTOR),
+                "purchase_rates": [
+                    {"platform": platform, "country": country, "purchase_rate": str(v)}
+                    for (role, platform, country), v in sorted(story.FLAT_PURCHASE_RATES.items())
+                    if role == story.PUZZLE
+                ],
+            },
+            "s5": {
+                "project_id": role_project[story.HABIT],
+                "source": s5.source,
+                "campaign_id": s5.campaign_id,
+                "account_id": s5.account_id,
+                "from_date": periods["s5"][0].isoformat(),
+                "to_date": periods["s5"][1].isoformat(),
+                "claims_factor": str(story.S5_CLAIMS_FACTOR),
+                "wider_product": "aem",
+                "base_product": "skan",
+                "wider_factor": str(story.S5_WIDER_FACTOR),
+                "countries": list(story.S5_COUNTRIES),
+                "attributed_share": str(story.S5_ATTRIBUTED_SHARE),
+                "media_source": "Facebook Ads",
+            },
+            "weekly": {
+                "pull_date": [day.isoformat() for day, _, _ in self._weekly()],
+                "window_from_date": cal.at(story.WEEKLY_FROM).isoformat(),
+            },
+            "restatement": {
+                "source": story.RESTATED_ACCOUNT[0],
+                "account_id": restated[0],
+                "from_date": restated[1].isoformat(),
+                "to_date": restated[2].isoformat(),
+                "restated_by_date": restated[3].date().isoformat(),
+                "spend_factor": str(story.RESTATED_SPEND),
+                "claims_factor": str(story.RESTATED_CLAIMS),
+            },
+            "spend_step": {
+                "project_id": role_project[story.HABIT],
+                "source": step.source,
+                "campaign_id": step.campaign_id,
+                "from_date": cal.at(story.SPEND_STEP_FROM).isoformat(),
+                "cost_factor": str(story.SPEND_STEP_COST_FACTOR),
+                "paid_installs_before": list(story.PAID_INSTALLS_BY_CELL[(*story.SPEND_STEP, "BR")]),
+                "paid_installs_after": list(story.SPEND_STEP_PAID),
+            },
+            "calibration": {
+                "horizon_days": story.CALIBRATION_DAYS,
+                "before_from_date": cal.at(story.CALIBRATION_BEFORE[0]).isoformat(),
+                "before_to_date": cal.at(story.CALIBRATION_BEFORE[1]).isoformat(),
+                "after_from_date": cal.at(story.CALIBRATION_AFTER[0]).isoformat(),
+                "after_to_date": cal.at(story.CALIBRATION_AFTER[1]).isoformat(),
+                "band_share": str(story.CALIBRATION_BAND),
+                "gap_share": str(story.CALIBRATION_GAP),
+                "behind_project_id": role_project[story.RECIPE],
+            },
+        }
 
     # --- known truths ----------------------------------------------------------------------------------
 

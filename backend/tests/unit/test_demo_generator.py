@@ -239,8 +239,18 @@ def test_network_claims_overlap_and_stay_below_true_installs(demo: Demo) -> None
         if c.promoted_key is not None
     }
     truth = {(t.app_id, t.install_date, t.country): t.count for t in demo.truths.installs}
+    # P22.04: the S2 and S5 campaigns over-claim on purpose (view-through, modelled installs; demo-story §2)
+    ads = demo.truths.stories["ads"]
+    over = {
+        (ads[k]["source"], ads[k]["campaign_id"]): (
+            date.fromisoformat(ads[k]["from_date"]),
+            date.fromisoformat(ads[k].get("to_date", ads["periods"]["s2"]["to_date"])),
+        )
+        for k in ("s2", "s5")
+    }
     claimed: dict[tuple[str, date, str], int] = defaultdict(int)
     suppressed = 0
+    over_claims = 0
     for platform, campaign, day, country, claim in demo.rows(
         "SELECT platform, campaign_id, source_date, country, installs_reported"
         " FROM core.ad_perf_campaign_country_daily"
@@ -252,9 +262,15 @@ def test_network_claims_overlap_and_stay_below_true_installs(demo: Demo) -> None
             suppressed += 1
             assert platform == "apple_ads"
             continue
-        assert claim <= truth[(app, day, country)]  # consistent: one claim never exceeds the real installs
+        span = over.get((platform, campaign))
+        if span is not None and span[0] <= day <= span[1]:
+            over_claims += claim > truth[(app, day, country)]
+        else:
+            # consistent: one claim never exceeds the real installs
+            assert claim <= truth[(app, day, country)]
         claimed[(app, day, country)] += claim
     assert suppressed > 0
+    assert over_claims > 0
     assert any(n > truth[k] for k, n in claimed.items())  # claims of several networks overlap
     products = demo.rows(
         "SELECT platform, measurement_product, sum(value_count) FROM core.ad_conversions_daily GROUP BY ALL"
