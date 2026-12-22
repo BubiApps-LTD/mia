@@ -22,7 +22,7 @@ write runs, in order and inside the write's own ``BEGIN IMMEDIATE`` transaction 
 Verification dates (P18.09): a create, a person's (owner's) write and an update with ``verified=True`` set
 ``verified_at`` to today and ``review_by`` to its default (``mia.memory.freshness.review_by``); an import
 keeps the dates it carries; any other write keeps the note's dates, so an agent cannot set or move them
-silently.
+silently. Approving a held update keeps the dates it was held with (P19.17).
 
 A refused write raises the check's error and changes nothing. Every write names one project (U-09).
 
@@ -273,9 +273,20 @@ def _note_content(note: Note) -> NoteContent:
 
 
 def _dated(
-    content: NoteContent, meta: WriteMeta, existing: Note | None, now: datetime, *, verified: bool
+    content: NoteContent,
+    meta: WriteMeta,
+    existing: Note | None,
+    now: datetime,
+    *,
+    verified: bool,
+    held: bool = False,
 ) -> NoteContent:
-    """``content`` with the verification dates this write may set (P18.09)."""
+    """``content`` with the verification dates this write may set (P18.09). ``held`` is the approval of a
+    held agent update (P19.17): its snapshot already carries the dates the write set when it was held (the
+    note's own, or fresh ones for ``verified: true``), and the base-revision check guarantees the note has
+    not moved since, so those dates are kept as held."""
+    if held and existing is not None and content.verified_at is not None:
+        return content
     today = now.date()
     if meta.author_kind == "import" and content.verified_at is not None:
         due = (
@@ -401,11 +412,12 @@ class MemoryService:
         verified: bool,
         *,
         rated: bool = True,
+        held: bool = False,
     ) -> _Op:
         notes = self.store.list(project_id, include_archived=True)
         _check_sources(meta, notes)
         existing = next((n for n in notes if n.slug == slug), None)
-        content = _dated(content, meta, existing, now, verified=verified)
+        content = _dated(content, meta, existing, now, verified=verified, held=held)
         checked = check_note(notes, slug, content, creating=False)
         guard = self._guard(project_id, slug, "update", meta, now, rated=rated)
         return lambda conn: self.store.update_in(
@@ -583,7 +595,8 @@ class MemoryService:
         """Apply a pending held write as a revision through the whole pipeline, then close it as approved.
 
         Without ``content`` the revision is the agent's (its author, client, reason and sources, as held) and
-        the note is confirmed at it: the owner approved exactly that text. With ``content`` ("Edit and
+        the note is confirmed at it: the owner approved exactly that text; a held update keeps the
+        verification date and review deadline it was held with (P19.17). With ``content`` ("Edit and
         approve", a held create or update only) the owner's text is written as the owner's revision, born
         confirmed. The proposal's ``base_revision`` is the write's base: when the note moved since, the
         approval is refused with ``memory_conflict`` (a held create of a slug that now exists with
@@ -630,7 +643,7 @@ class MemoryService:
             )
         elif action == "update":
             op = self._update_op(
-                project_id, slug, proposal.content, base or 0, agent, now, False, rated=False
+                project_id, slug, proposal.content, base or 0, agent, now, False, rated=False, held=True
             )
         elif action in ("archive", "restore"):
             op = self._status_op(project_id, slug, action, base or 0, agent, now, rated=False)

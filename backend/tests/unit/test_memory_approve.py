@@ -1,13 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""The owner's approval of a held agent write (P19.04, P19 review r1) applies exactly what was held.
+"""The owner's approval of a held agent write (P19.04, P19 review r1, P19.17) applies exactly what was held.
 
 With **Review every agent write** on, every agent write becomes a proposal. Approving it must leave the
 project as the write would have, had it not been held:
 
 - a held runlog append that rotated the oldest entry out moves that entry to its month page;
 - a held import of an archived file lands archived, outside the active-note quota;
-- a held near-duplicate that named the similar note in ``distinct_from`` with a reason is approved.
+- a held near-duplicate that named the similar note in ``distinct_from`` with a reason is approved;
+- a held ``verified: true`` edit keeps the verification date and review deadline it was held with.
 """
 
 import sqlite3
@@ -208,3 +209,60 @@ def test_edit_and_approve_that_puts_back_one_of_two_identical_rotated_lines_keep
     assert entries.count("- 2026-12-12 owner: same text") == 2
     slugs = [n.slug for n in service.store.list("proj-a", include_archived=True)]
     assert "runlog-2026-12" not in slugs  # nothing left to archive: the owner kept both occurrences
+
+
+def _stale_confirmed_note(service: MemoryService) -> int:
+    """A topic note the owner wrote and confirmed in June 2026, stale by December (90-day review)."""
+    june = datetime(2026, 6, 1, 9, 0, tzinfo=UTC)
+    note = service.create(
+        "proj-a",
+        "meta-naming",
+        NoteContent(
+            kind="topic",
+            title="Meta campaign naming",
+            summary="How Meta campaigns are named",
+            body="Scheme A.",
+        ),
+        OWNER,
+        now=june,
+    )
+    confirmed = service.confirm("proj-a", "meta-naming", base_revision=note.current_revision, meta=OWNER)
+    assert confirmed.verified_at == "2026-06-01"
+    assert confirmed.review_by == "2026-08-30"
+    return confirmed.current_revision
+
+
+def test_approving_a_held_verified_edit_keeps_the_held_verification_date(tmp_path: Path) -> None:
+    service = _service(tmp_path, review=False)
+    base = _stale_confirmed_note(service)
+    edited = NoteContent(
+        kind="topic", title="Meta campaign naming", summary="How Meta campaigns are named", body="Scheme B."
+    )
+    held_at = datetime(2026, 12, 10, 9, 0, tzinfo=UTC)
+    held = service.route_update(
+        "proj-a", "meta-naming", edited, base_revision=base, meta=AGENT, now=held_at, verified=True
+    )
+    assert held.proposal is not None  # a confirmed note: the agent's edit is held
+    assert held.proposal.content.verified_at == "2026-12-10"
+    assert held.proposal.content.review_by == "2027-03-10"
+
+    _, note = service.approve("proj-a", held.proposal.proposal_id, OWNER, now=NOW)
+    assert note is not None
+    assert note.body.strip() == "Scheme B."
+    assert note.verified_at == "2026-12-10"
+    assert note.review_by == "2027-03-10"
+
+
+def test_approving_a_held_edit_without_verified_keeps_the_old_dates(tmp_path: Path) -> None:
+    service = _service(tmp_path, review=False)
+    base = _stale_confirmed_note(service)
+    edited = NoteContent(
+        kind="topic", title="Meta campaign naming", summary="How Meta campaigns are named", body="Scheme C."
+    )
+    held_at = datetime(2026, 12, 10, 9, 0, tzinfo=UTC)
+    held = service.route_update("proj-a", "meta-naming", edited, base_revision=base, meta=AGENT, now=held_at)
+    assert held.proposal is not None
+    _, note = service.approve("proj-a", held.proposal.proposal_id, OWNER, now=NOW)
+    assert note is not None
+    assert note.verified_at == "2026-06-01"
+    assert note.review_by == "2026-08-30"

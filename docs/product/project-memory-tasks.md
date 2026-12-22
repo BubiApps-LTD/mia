@@ -1,6 +1,6 @@
 # P18–P19 task specs: project memory
 
-> Last updated: 2026-12-22 — P19.16 done (`test_memory_screen_paths.py`; the screen finding names field `entry`, line 1); 2026-12-21 — P19.16 and the review follow-ups P19.17–P19.21 added; 2026-12-09 — P18.00 plan (review r0 folded in) · Source: owner request of 2026-12-09 (per-project agent memory), [research](../research/project-memory-2026-12/README.md), ADR-0050…0054 (Proposed)
+> Last updated: 2026-12-22 — P19.17 done (`test_memory_approve.py`: an approved held update keeps the dates it was held with); P19.16 done (`test_memory_screen_paths.py`; the screen finding names field `entry`, line 1); 2026-12-21 — P19.16 and the review follow-ups P19.17–P19.21 added; 2026-12-09 — P18.00 plan (review r0 folded in) · Source: owner request of 2026-12-09 (per-project agent memory), [research](../research/project-memory-2026-12/README.md), ADR-0050…0054 (Proposed)
 > Kept here so TODO stays within its budget. Each task names its design, the test that must be red before the code and its acceptance. Every operation is available in the panel and over MCP (the P16 parity rule, ADR-0046 in the P16 plan); panel-only operations use a reason from that rule's closed list ([parity](#parity-with-the-panel)).
 
 ## Why this phase
@@ -359,7 +359,7 @@ Damaged bzip2 or LZMA zip members escape the per-file refusal. `backend/mia/memo
 
 ### P19.17 review
 
-Approval loses a held edit's verification date. `backend/mia/memory/service.py:600`: an agent edits a stale confirmed note with `verified=true`; the held snapshot has a fresh verification date and review deadline, but approval passes `verified=False` to the update pipeline, which copies the old dates from the current note, so the approved edit leaves the note stale. Test: after approval the note carries the held snapshot's `verified_at` and review deadline; an edit held without `verified` keeps the old dates.
+Approval loses a held edit's verification date. `backend/mia/memory/service.py:600`: an agent edits a stale confirmed note with `verified=true`; the held snapshot has a fresh verification date and review deadline, but approval passes `verified=False` to the update pipeline, which copies the old dates from the current note, so the approved edit leaves the note stale. Test: after approval the note carries the held snapshot's `verified_at` and review deadline; an edit held without `verified` keeps the old dates. Done: `approve` passes `held=True` to the update pipeline, which keeps the held snapshot's dates (the base-revision check guarantees the note has not moved since).
 
 ### P19.18 review
 
