@@ -324,6 +324,10 @@ def checked_request(
     return _name(name), _scopes(scopes), _tables(tables)
 
 
+class GrantChangedError(TokenError):
+    """The local agent grant a helper token was to be minted from was revoked or replaced meanwhile."""
+
+
 class TokenStore:
     """Create, list and revoke MCP bearer tokens in ``state.sqlite``."""
 
@@ -342,6 +346,7 @@ class TokenStore:
         ttl: timedelta | None = None,
         kind: str = "token",
         setup_principal: bool = False,
+        grant_id: str | None = None,
     ) -> IssuedToken:
         """Issue a token; ``projects=None`` means all projects, otherwise a non-empty list of project IDs.
 
@@ -349,6 +354,10 @@ class TokenStore:
         ``user_level_tables=False`` refuses the user-level tables to this token (S-10). ``ttl=None`` makes a
         token that never expires; ``kind`` is ``token`` or ``helper`` (P21.03). ``setup_principal`` is for
         ``issue_helper_token`` only: the token authenticates as the setup principal while setup is open.
+        ``grant_id`` is for ``issue_helper_token`` only too: the token is stored only while that local
+        agent grant is still the live one, checked in the inserting transaction (``GrantChangedError``
+        otherwise), so a revoke between the helper's grant read and its insert leaves no token behind
+        (P21 review r1).
         """
         clean_name = _name(name)
         clean_scopes = _scopes(scopes)
@@ -370,6 +379,10 @@ class TokenStore:
         # P20 review r1: the project check reads before the insert writes; IMMEDIATE waits for another
         # writer instead of failing on a stale WAL snapshot (SQLITE_BUSY_SNAPSHOT)
         with immediate(self._engine).begin() as conn:
+            if grant_id is not None:
+                live = _live_grant(conn)
+                if live is None or live.grant_id != grant_id:
+                    raise GrantChangedError(f"the local agent grant {grant_id} is no longer live")
             if restricted is not None:
                 known = set(
                     conn.execute(
@@ -727,6 +740,9 @@ def grant_local_agent(
     return AgentGrant(clean, restricted, grant_id, granted_at)
 
 
+_HELPER_GRANT_TRIES: Final = 3
+
+
 class HelperRefusedError(TokenError):
     """``mia agent-header`` mints nothing: setup is complete and no local agent grant exists (exit 1)."""
 
@@ -738,20 +754,31 @@ def issue_helper_token(engine: Engine, *, clock: Callable[[], datetime] | None =
     and setup open: a setup-principal token. No grant and setup complete: ``HelperRefusedError``. Either way
     it lives ``HELPER_TOKEN_TTL`` and is ``kind=helper``; it never revokes another token."""
     store = TokenStore(engine, clock=clock)
-    grant = local_agent_grant(engine)
-    if grant is None and not setup_completed(engine):
-        return store.create(
-            HELPER_TOKEN_NAME,
-            scopes=SETUP_TOKEN_SCOPES,
-            ttl=HELPER_TOKEN_TTL,
-            kind="helper",
-            setup_principal=True,
-        )
-    if grant is None:
-        raise HelperRefusedError(HELPER_NO_GRANT)
-    return store.create(
-        HELPER_TOKEN_NAME, scopes=grant.scopes, projects=grant.projects, ttl=HELPER_TOKEN_TTL, kind="helper"
-    )
+    for _ in range(_HELPER_GRANT_TRIES):
+        grant = local_agent_grant(engine)
+        if grant is None and not setup_completed(engine):
+            return store.create(
+                HELPER_TOKEN_NAME,
+                scopes=SETUP_TOKEN_SCOPES,
+                ttl=HELPER_TOKEN_TTL,
+                kind="helper",
+                setup_principal=True,
+            )
+        if grant is None:
+            raise HelperRefusedError(HELPER_NO_GRANT)
+        try:
+            # P21 review r1: stored only while this grant is still live, in the inserting transaction
+            return store.create(
+                HELPER_TOKEN_NAME,
+                scopes=grant.scopes,
+                projects=grant.projects,
+                ttl=HELPER_TOKEN_TTL,
+                kind="helper",
+                grant_id=grant.grant_id,
+            )
+        except GrantChangedError:
+            continue  # revoked or replaced meanwhile: decide again from the grant as it stands now
+    raise HelperRefusedError(HELPER_NO_GRANT)
 
 
 def _projects_by_token(rows: Iterable[object]) -> dict[str, list[str]]:

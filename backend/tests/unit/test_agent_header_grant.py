@@ -216,3 +216,39 @@ def test_a_grant_with_propose_or_admin_is_refused_and_stores_nothing(
         assert anonymous.put("/api/mcp/agent-grant", json={"scopes": ["read"]}).status_code == 401
         assert browser._http.put("/api/mcp/agent-grant", json={"scopes": ["read"]}).status_code == 403
         assert _grant_rows(client) == []
+
+
+async def test_a_helper_token_minted_while_its_grant_is_revoked_never_comes_back(data_dir: Path) -> None:
+    """P21 review r1: the helper read grant A, the owner revoked A (and every token minted from it), then the
+    helper inserted its token. Nothing named A on that token, so a later grant B made it valid again. The
+    grant is now read in the transaction that inserts the token: a revoked grant mints nothing."""
+    from mia.mcp import tokens
+    from mia.mcp.tokens import HelperRefusedError, grant_local_agent, issue_helper_token
+    from mia.state import open_state, state_path
+    from mia.state.settings import set_setting
+    from mia.state.setup import COMPLETED_KEY
+
+    engine = open_state(state_path(data_dir))
+    try:
+        set_setting(engine, COMPLETED_KEY, "2026-12-22T00:00:00Z")
+        first = grant_local_agent(engine, scopes=["read"], projects=None, session_id="s1")
+        store = TokenStore(engine)
+        real = tokens.local_agent_grant
+
+        def read_then_revoke(e: Any) -> Any:
+            found = real(e)
+            store.revoke(first.grant_id)  # the owner's revoke lands between the read and the insert
+            return found
+
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(tokens, "local_agent_grant", read_then_revoke)
+            try:
+                issued = issue_helper_token(engine)
+            except HelperRefusedError:
+                issued = None
+        grant_local_agent(engine, scopes=["read"], projects=None, session_id="s2")
+        if issued is not None:
+            found = await StateTokenVerifier(lambda: engine).verify_token(issued.token)
+            assert found is None, "a token minted under the revoked grant is valid under the new one"
+    finally:
+        engine.dispose()
