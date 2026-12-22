@@ -70,7 +70,7 @@ from mia.connectors.livecheck import (
 )
 from mia.connectors.registry import CONNECTORS, ConnectorFactory, connector_by_id
 from mia.datadir import WAREHOUSE_FILE, init_data_dir
-from mia.demo.generator import write_demo
+from mia.demo.generator import DemoConflictError, write_demo
 from mia.demo.identity import DEFAULT_SEED
 from mia.demo.window import DemoWindowError, parse_end
 from mia.doctor import run_doctor
@@ -80,7 +80,7 @@ from mia.lake.compaction import release_replaced
 from mia.lake.erasure import purge_user
 from mia.manage.ops import compact_lake
 from mia.manage.ops import version_rules as version_rules  # re-exported: `mia compact` and tests use it
-from mia.manage.setup import fix_demo_window
+from mia.manage.setup import fix_demo_seed, fix_demo_window
 from mia.mcp import bridge
 from mia.mcp.audit import RECENT_DEFAULT, RECENT_MAX, AuditLog
 from mia.mcp.mcpb import build_mcpb
@@ -181,10 +181,15 @@ def _demo(args: argparse.Namespace) -> int:
     try:
         try:
             _, last = fix_demo_window(engine, end, now, folder)
+            seed = fix_demo_seed(engine, args.seed, folder)  # P22 review r1: kept for the panel and sandbox
         except DemoWindowError as exc:
             print(f"mia demo: {exc}", file=sys.stderr)
             return 2
-        result = write_demo(folder, ProjectStore(engine), seed=args.seed, end=last, clock=lambda: now)
+        try:
+            result = write_demo(folder, ProjectStore(engine), seed=seed, end=last, clock=lambda: now)
+        except DemoConflictError as exc:
+            print(f"mia demo: {exc}", file=sys.stderr)
+            return 2
     finally:
         engine.dispose()
     print(f"demo seed: {result.seed}")
@@ -667,7 +672,12 @@ def _parser() -> argparse.ArgumentParser:
     doctor.add_argument("--json", action="store_true", help="print the report as JSON")
     demo = commands.add_parser("demo", help="write the synthetic demo data set into the lake")
     demo.add_argument("--data-dir", help=data_help)
-    demo.add_argument("--seed", type=int, default=DEFAULT_SEED, help=f"world seed (default: {DEFAULT_SEED})")
+    demo.add_argument(
+        "--seed",
+        type=int,
+        default=None,
+        help=f"world seed (default: {DEFAULT_SEED}, or the seed a folder with demo data already has)",
+    )
     demo.add_argument(
         "--end",
         help="last day of the demo window, YYYY-MM-DD, before today (UTC); default: yesterday, or the window "

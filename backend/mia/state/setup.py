@@ -197,6 +197,21 @@ def set_demo_window(engine: Engine, start: date, end: date) -> None:
     set_setting(engine, DEMO_KEY, {**value, "window_start": start.isoformat(), "window_end": end.isoformat()})
 
 
+def demo_seed(engine: Engine) -> int | None:
+    """The seed of the stored demo (P22 review r1), or ``None`` before a load recorded one."""
+    demo = get_setting(engine, DEMO_KEY)
+    value = demo.get("seed") if isinstance(demo, dict) else None
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def set_demo_seed(engine: Engine, seed: int) -> None:
+    """Record the demo seed beside the window; the load status is kept. The panel's load and the demo sandbox
+    read it, so a demo ``mia demo --seed`` wrote keeps its own IDs (P22 review r1)."""
+    demo = get_setting(engine, DEMO_KEY)
+    value = dict(demo) if isinstance(demo, dict) else {}
+    set_setting(engine, DEMO_KEY, {**value, "seed": seed})
+
+
 def set_mode(engine: Engine, mode: str) -> None:
     if mode not in MODES:
         raise ValueError(f"setup mode must be one of {', '.join(MODES)}")

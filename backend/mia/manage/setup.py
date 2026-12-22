@@ -33,7 +33,15 @@ from sqlalchemy import Engine, select
 from mia.datadir import WAREHOUSE_FILE
 from mia.demo.generator import API_VERSION as DEMO_API_VERSION
 from mia.demo.generator import DEFAULT_MONTHS, TRUTHS_FILE, write_demo
-from mia.demo.window import LEGACY_WINDOW, WINDOW_FIXED, DemoWindowError, default_end, window_start
+from mia.demo.identity import DEFAULT_SEED
+from mia.demo.window import (
+    LEGACY_WINDOW,
+    SEED_FIXED,
+    WINDOW_FIXED,
+    DemoWindowError,
+    default_end,
+    window_start,
+)
 from mia.lake.barrier import building
 from mia.lake.compaction import release_replaced
 from mia.lake.writer import LakeWriter
@@ -45,9 +53,11 @@ from mia.state.projects import ProjectModelError, ProjectStore
 from mia.state.records import SqliteRecordStore, credential_record_id
 from mia.state.schema import panel_admin
 from mia.state.setup import (
+    demo_seed,
     demo_window,
     mark_completed,
     master_key_backup,
+    set_demo_seed,
     set_demo_status,
     set_demo_window,
     set_mode,
@@ -170,6 +180,42 @@ def fix_demo_window(
     return window
 
 
+def existing_demo_seed(folder: Path) -> int | None:
+    """The seed of a demo already in ``folder`` that ``state.sqlite`` does not record.
+
+    The known truths file's ``seed`` (every ``mia demo`` writes it), else ``DEFAULT_SEED`` when the lake holds
+    demo pulls (a truths file lost or unreadable); ``None`` when the folder holds no demo."""
+    try:
+        doc = json.loads((folder / TRUTHS_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        doc = None
+    seed = doc.get("seed") if isinstance(doc, dict) else None
+    if isinstance(seed, int) and not isinstance(seed, bool):
+        return seed
+    return DEFAULT_SEED if _lake_demo_window(folder) is not None else None
+
+
+def fix_demo_seed(engine: Engine, seed: int | None, folder: Path | None = None) -> int:
+    """The demo seed: the stored one, else the seed of a demo already in ``folder``, else ``seed`` (default
+    ``DEFAULT_SEED``); stored on first use (P22 review r1).
+
+    The panel's load and the demo sandbox read it, so a demo ``mia demo --seed`` wrote is reloaded and served
+    with its own IDs. With a stored or existing seed, ``seed`` must be absent or equal to it
+    (``DemoWindowError(SEED_FIXED)``): another seed over the same folder would register a second world.
+    """
+    stored = demo_seed(engine)
+    if stored is None and folder is not None:
+        stored = existing_demo_seed(folder)
+    if stored is not None:
+        if seed is not None and seed != stored:
+            raise DemoWindowError(SEED_FIXED)
+    else:
+        stored = DEFAULT_SEED if seed is None else seed
+    if demo_seed(engine) != stored:
+        set_demo_seed(engine, stored)
+    return stored
+
+
 def load_demo(folder: Path, engine: Engine) -> int:
     """``mia demo`` + ``mia rebuild-warehouse`` in this (the writer) process; returns the generation.
 
@@ -178,7 +224,8 @@ def load_demo(folder: Path, engine: Engine) -> int:
     """
     store = ProjectStore(engine)
     _, end = fix_demo_window(engine, None, _utcnow(), folder)
-    write_demo(folder, store, end=end)
+    seed = fix_demo_seed(engine, None, folder)  # P22 review r1: the seed the first load (or mia demo) used
+    write_demo(folder, store, seed=seed, end=end)
     with building(folder):  # P17 review r1: one build of mia.duckdb at a time (the publisher's too)
         result = rebuild_warehouse(
             folder / "lake",

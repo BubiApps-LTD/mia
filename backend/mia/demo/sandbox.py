@@ -48,6 +48,7 @@ from mia.demo.identity import (
 )
 from mia.state.demo import DEMO_CREDENTIAL_REFUSAL, demo_connections
 from mia.state.settings import get_setting, set_setting
+from mia.state.setup import demo_seed
 
 __all__ = [
     "DEMO_CREDENTIAL_REFUSAL",
@@ -291,14 +292,19 @@ class DemoSandbox:
     def __init__(self, engine: Callable[[], Engine | None], *, seed: int = DEFAULT_SEED) -> None:
         self._engine = engine
         self._seed = seed
-        self._identity: DemoIdentity | None = None
+        self._identities: dict[int, DemoIdentity] = {}
         self._platforms: dict[str, SandboxPlatform] = {}
         self._lock = threading.Lock()
 
     def identity(self) -> DemoIdentity:
-        if self._identity is None:
-            self._identity = build_identity(self._seed)
-        return self._identity
+        """The identity of the stored demo seed (``mia demo --seed``, P22 review r1); ``seed`` before any."""
+        engine = self._engine()
+        stored = demo_seed(engine) if engine is not None else None
+        seed = self._seed if stored is None else stored
+        found = self._identities.get(seed)
+        if found is None:
+            found = self._identities[seed] = build_identity(seed)
+        return found
 
     def ad_connections(self) -> dict[str, str]:
         """Connection ID → source of the demo identity's ad connections."""

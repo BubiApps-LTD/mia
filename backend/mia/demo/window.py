@@ -21,6 +21,7 @@ __all__ = [
     "END_NOT_A_DATE",
     "END_NOT_BEFORE_TODAY",
     "LEGACY_WINDOW",
+    "SEED_FIXED",
     "WINDOW_FIXED",
     "DemoWindowError",
     "default_end",
@@ -36,11 +37,13 @@ END_NOT_A_DATE: Final = "--end must be a date written YYYY-MM-DD"
 END_NOT_BEFORE_TODAY: Final = "--end must be before today (UTC)"
 END_EARLY: Final = "--end must be on or after 2000-01-01"
 WINDOW_FIXED: Final = "the demo window is fixed at the first load"
+SEED_FIXED: Final = "the demo seed is fixed at the first load"
 _ISO_DAY: Final = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", re.ASCII)
 
 
 class DemoWindowError(ValueError):
-    """An ``end`` refused; the message is the text the CLI and MCP both show."""
+    """An ``end`` (or a ``--seed`` other than the stored one) refused; the message is the text the CLI and MCP
+    both show."""
 
 
 def default_end(now: datetime) -> date:

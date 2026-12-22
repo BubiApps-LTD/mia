@@ -121,8 +121,8 @@ from mia.demo.window import default_end, pull_ceiling, window_start
 from mia.lake import LakeWriter, PullMeta, PullRecord
 from mia.lake.compaction import VersionRule
 from mia.state.connections import record_lake_account
-from mia.state.demo import mark_demo_connections, mark_demo_projects
-from mia.state.projects import ProjectStore
+from mia.state.demo import demo_projects, mark_demo_connections, mark_demo_projects
+from mia.state.projects import ProjectConflictError, ProjectSnapshot, ProjectStore
 
 DEFAULT_MONTHS: Final = 12
 TRUTHS_FILE: Final = "exports/demo-known-truths.json"
@@ -2152,6 +2152,52 @@ def write_pulls(lake: Path, pulls: Iterable[DemoPull]) -> tuple[list[PullRecord]
     return written, skipped
 
 
+class DemoConflictError(ProjectConflictError):
+    """The demo's seeded apps are registered for other projects; ``register_projects`` wrote nothing."""
+
+
+def _refuse_foreign_demo_apps(store: ProjectStore, snapshot: ProjectSnapshot, identity: DemoIdentity) -> None:
+    """Raise ``DemoConflictError`` before any write when a demo app's ID or store key is an app of a project
+    other than the demo's own (P22 review r1).
+
+    A demo an earlier MIA version wrote (the project names before P22.01) holds the same seeded App Store IDs
+    under other project IDs; registering the new projects would stop on the first App Store binding with the
+    projects made halfway. The lake of that folder holds the earlier demo's pulls too, so the new demo goes
+    into a new data folder.
+    """
+    owners: set[str] = set()
+    for app in identity.apps:
+        keys = {
+            ("app_id", app.app_id),
+            ("bundle_id", app.bundle_id),
+            ("package_name", app.play_package),
+            ("apple_adam_id", app.apple_adam_id),
+        }
+        for have in snapshot.apps:
+            if have.project_id == app.project_id:
+                continue
+            held = {
+                ("app_id", have.app_id),
+                ("bundle_id", have.bundle_id),
+                ("package_name", have.package_name),
+                ("apple_adam_id", have.apple_adam_id),
+            }
+            if {k for k in keys & held if k[1] is not None}:
+                owners.add(have.project_id)
+    if not owners:
+        return
+    listed = ", ".join(sorted(owners))
+    if owners <= demo_projects(store.engine):
+        raise DemoConflictError(
+            f"this data folder holds the demo of an earlier MIA version (projects {listed}); its apps use the"
+            " same seeded store IDs. Load the demo into a new data folder (--data-dir)"
+        )
+    raise DemoConflictError(
+        f"the demo's apps are registered for other projects ({listed}). Load the demo into a new data folder"
+        " (--data-dir)"
+    )
+
+
 def register_projects(store: ProjectStore, world: DemoWorld) -> int:
     """Projects, connections, bindings and apps of the demo world in ``state.sqlite``; existing rows are kept.
 
@@ -2160,6 +2206,7 @@ def register_projects(store: ProjectStore, world: DemoWorld) -> int:
     """
     identity = world.identity
     snapshot = store.snapshot()
+    _refuse_foreign_demo_apps(store, snapshot, identity)  # before any write (P22 review r1)
     have_projects = {p.project_id for p in snapshot.projects}
     have_connections = {c.connection_id for c in snapshot.connections}
     have_bindings = {
