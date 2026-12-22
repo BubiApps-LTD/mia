@@ -78,9 +78,9 @@ mkdir -p "$MIA_DIR"
 say "installing into $MIA_DIR"
 [ -z "$PICKED" ] || { printf '\nMIA_PORT=%s\n' "$PORT" >>"$MIA_DIR/.env"; say "port 8790 is taken; using $PORT"; }
 
-# 3. MIA creates the master key on its first start in the volume mia-keys. An install whose key is a host
-#    file (mia_master_key, made by an earlier version of this script) keeps it as the Docker secret through
-#    compose.override.yaml, which a plain `docker compose up` loads too; an operator's own override is kept.
+# 3. MIA creates its key in the volume mia-keys. A host key (mia_master_key, made by an earlier script in this
+#    0700 folder, which uid 10001 cannot enter) stays the Docker secret through compose.override.yaml, which
+#    a plain `docker compose up` loads too; an operator's own override is kept.
 SECRET=; OVR="$MIA_DIR/compose.override.yaml"
 if [ -e "$MIA_DIR/mia_master_key" ]; then
   SECRET=1; say "keeping the existing master key $MIA_DIR/mia_master_key"
@@ -95,7 +95,8 @@ for f in compose.yaml Caddyfile; do
   mv "$MIA_DIR/$f.tmp" "$MIA_DIR/$f"
 done
 
-dc() { docker compose --project-directory "$MIA_DIR" "$@"; }
+# Every call names its files: COMPOSE_FILE (environment or .env) never picks another stack (P21 root cause).
+dc() { o="$MIA_DIR/compose.override.yaml"; [ ! -e "$o" ] || set -- -f "$o" "$@"; docker compose --project-directory "$MIA_DIR" -f "$MIA_DIR/compose.yaml" "$@"; }
 
 # 5. Pull the image, then start and wait for the health check.
 say "pulling $IMAGE"

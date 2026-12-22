@@ -131,6 +131,7 @@ def test_installs_compose_and_starts_without_a_host_key():
         assert pull < up < logs, calls
         assert '--wait' in calls[up] and '--no-build' in calls[up] and '-d' in calls[up].split(), calls[up]
         assert f'--project-directory {d}' in calls[up] and 'compose.secret.yaml' not in calls[up], calls[up]
+        assert f' -f {d}/compose.yaml ' in calls[up] + ' ' and 'compose.override.yaml' not in calls[up], calls[up]
         assert 'http://127.0.0.1:8790' in r.stdout, r.stdout
         assert 'mia-keys' in r.stdout and 'back up' in r.stdout.lower(), 'no backup hint for the key volume'
 
@@ -275,8 +276,8 @@ def test_rerun_with_a_host_key_keeps_the_secret_path_and_honours_mia_dir():
     """An install made by the earlier script keeps its host key file as the Docker secret: the script adds a
     compose override that mounts it (the secret wins over the mia-keys volume, P21.01) and never touches it.
     P21 review r2: the override is `compose.override.yaml`, the file a plain `docker compose up` in the folder
-    loads by itself, so a later start without the script or `-f` still mounts the key; the script starts MIA
-    with exactly that plain command."""
+    loads by itself, so a later start without the script or `-f` still mounts the key. P21 root cause: the
+    script itself names both files with `-f`, so an ambient COMPOSE_FILE cannot replace them."""
     with tempfile.TemporaryDirectory() as home:
         target = os.path.join(home, 'srv', 'mia')
         os.makedirs(target)
@@ -296,7 +297,8 @@ def test_rerun_with_a_host_key_keeps_the_secret_path_and_honours_mia_dir():
         assert 'secrets:' in text and '- mia_master_key' in text and 'mia_master_key}' in text, text
         calls = docker_calls(home)
         up = [c for c in calls if c.startswith('compose') and ' up ' in c + ' ']
-        assert len(up) == 1 and f'--project-directory {target} up' in up[0] and ' -f ' not in up[0], up
+        files = f'--project-directory {target} -f {target}/compose.yaml -f {target}/compose.override.yaml up'
+        assert len(up) == 1 and files in up[0], up
         assert not any('chown' in c for c in calls), calls
         assert not os.path.exists(os.path.join(home, 'mia')), 'MIA_DIR was ignored'
         # A second run keeps the override it wrote.
@@ -311,6 +313,32 @@ def test_rerun_with_a_host_key_keeps_the_secret_path_and_honours_mia_dir():
             conf = json.loads(cfg.stdout)
             assert [s['source'] for s in conf['services']['mia']['secrets']] == ['mia_master_key'], conf
             assert conf['secrets']['mia_master_key']['file'] == key, conf['secrets']
+
+
+def test_an_ambient_compose_file_never_redirects_the_installer():
+    """P21 root cause (P21-R2-1): COMPOSE_FILE in the environment or in $MIA_DIR/.env names another stack. Every
+    compose call of the script names its own files, so it pulls and starts MIA, never that stack."""
+    with tempfile.TemporaryDirectory() as home:
+        other = os.path.join(home, 'other')
+        os.makedirs(other)
+        foreign = os.path.join(other, 'compose.yaml')
+        with open(foreign, 'w') as f:
+            f.write('services:\n  web:\n    image: nginx\n')
+        d = os.path.join(home, 'mia')
+        os.makedirs(d)
+        with open(os.path.join(d, '.env'), 'w') as f:
+            f.write(f'COMPOSE_FILE={foreign}\n')
+        r = run(home, env_extra={'COMPOSE_FILE': foreign})
+        assert r.returncode == 0, r.stdout + r.stderr
+        calls = [c for c in docker_calls(home) if c.startswith('compose ') and c.split()[1] != 'version']
+        assert calls and all(c.startswith(f'compose --project-directory {d} -f {d}/compose.yaml ') for c in calls), calls
+        real = shutil.which('docker')
+        if real and subprocess.run([real, 'compose', 'version'], capture_output=True).returncode == 0:
+            # The real Compose with the script's own arguments resolves MIA's service, not the foreign one.
+            args = calls[0].split()[:-2]  # `compose --project-directory D -f D/compose.yaml` without `pull mia`
+            cfg = subprocess.run([real, *args, 'config', '--services'], capture_output=True, text=True,
+                                 env={**os.environ, 'COMPOSE_FILE': foreign})
+            assert cfg.returncode == 0 and cfg.stdout.split() == ['mia'], (cfg.stdout, cfg.stderr)
 
 
 def test_a_foreign_compose_override_without_the_key_stops_the_upgrade():

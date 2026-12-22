@@ -53,14 +53,14 @@ services:
       # P21.01: the master key lives in its own volume, apart from the data and its backups (S-01). MIA
       # generates it on the first start; back the volume up apart from mia-data (docs/operations/backup-restore.md).
       - mia-keys:/keys
-    # Alternative: keep the key on the host as a file secret. Remove the mia-keys line above, uncomment
-    # these lines and the top-level `secrets:` block below (docs/security/secrets.md).
-    # Upgrading an install whose key is the host file ./mia_master_key (made before P21.01): re-run
-    # install.sh. It writes compose.override.yaml with this secret, and a plain `docker compose up` in the
-    # folder loads that file too. Without the key MIA refuses to start over saved credentials and never
-    # generates a new key (docs/operations/upgrade-diagnostics.md).
-    # secrets:
-    #   - mia_master_key
+    # The host key (ADR-0062): an install made before P21.01 keeps its key as the file ./mia_master_key beside
+    # this compose file. Compose cannot mount a file only when it exists, so this secret mounts this folder
+    # read-only; MIA reads mia_master_key from it when the file is there and uses the mia-keys volume when it
+    # is not (also when uid 10001 cannot enter the folder). MIA_MASTER_KEY_FILE names a key file elsewhere,
+    # mounted as the file itself. Without its key MIA never generates a new one over saved credentials
+    # (docs/security/secrets.md, docs/operations/upgrade-diagnostics.md).
+    secrets:
+      - mia_master_key
 
   caddy:
     # Profile `public` only (P10.04, S-09): TLS certificates from Let's Encrypt/ZeroSSL for MIA_DOMAIN, port 80
@@ -98,8 +98,8 @@ volumes:
   caddy-data: {}
   caddy-config: {}
 
-# The file-secret alternative to the mia-keys volume (see the `mia` service above):
-# secrets:
-#   mia_master_key:
-#     # A 32-byte random value, mode 0400, owner 10001, kept apart from the data volume (S-01).
-#     file: ${MIA_MASTER_KEY_FILE:-./mia_master_key}
+secrets:
+  mia_master_key:
+    # This folder (the host key mia_master_key in it, if any) or the key file MIA_MASTER_KEY_FILE names: a
+    # 32-byte random value, mode 0400, owner 10001, kept apart from the data volume (S-01).
+    file: ${MIA_MASTER_KEY_FILE:-.}

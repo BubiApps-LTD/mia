@@ -4,7 +4,10 @@
 
 - The key is 32 random bytes in a file separate from the data folder. Its path (P21.01):
   ``MIA_MASTER_KEY_PATH`` when set; else the Docker secret ``/run/secrets/mia_master_key`` when it exists;
-  else ``/keys/mia_master_key`` on the key volume. A missing file is created with mode ``0400`` (exclusive
+  else ``/keys/mia_master_key`` on the key volume. ``deploy/compose.yaml`` mounts its own folder as that
+  secret (ADR-0062), so the secret may be a directory: then its ``mia_master_key`` file (the host key of an
+  install made before P21.01) is the key, and without that file, or when uid 10001 cannot enter the
+  folder, the key volume is. A missing file is created with mode ``0400`` (exclusive
   create, no symlink follow); the result says so, so the panel can show the one-time backup warning. On the
   key volume a key is generated only when ``/keys`` is a mount point, so a key never lands silently in the
   container's own layer (lost with ``docker rm``); a key file there that is a symbolic link is refused.
@@ -80,8 +83,13 @@ class KeyLocations:
     def volume_path(self) -> Path:
         return self.keys_dir / KEY_FILE_NAME
 
+    @property
+    def folder_key_path(self) -> Path:
+        """The host key inside the secret when the secret is the mounted compose folder (ADR-0062)."""
+        return self.secret_path / KEY_FILE_NAME
+
     def location_of(self, path: Path) -> KeyLocation:
-        if path == self.secret_path:
+        if path in (self.secret_path, self.folder_key_path):
             return KeyLocation.SECRET_FILE
         if path == self.volume_path:
             return KeyLocation.VOLUME
@@ -150,6 +158,12 @@ def master_key_path(
     if explicit:
         return Path(explicit)
     secret = locations.secret_path
+    if secret.is_dir() and not secret.is_symlink():
+        # The compose folder (ADR-0062): its host key file when there is one and uid 10001 may look inside.
+        inner = locations.folder_key_path
+        if os.access(secret, os.X_OK) and (inner.exists() or inner.is_symlink()):
+            return inner
+        return locations.volume_path
     if secret.exists() or secret.is_symlink():
         return secret
     return locations.volume_path
@@ -231,10 +245,11 @@ def _no_volume(keys_dir: Path) -> MasterKeyError:
 def _key_needed(path: Path, key_ids: tuple[str, ...]) -> MasterKeyError:
     return MasterKeyError(
         f"no master key at {path}, but the data folder holds credentials sealed with {', '.join(key_ids)}; "
-        "a new key would open none of them, so none is generated. Give MIA the install's key: an "
-        "install whose key is the host file mia_master_key mounts it as the Docker secret (re-run "
-        "deploy/install.sh, which writes compose.override.yaml next to compose.yaml, the override a plain "
-        "`docker compose up` loads; docs/operations/upgrade-diagnostics.md shows that file)"
+        "a new key would open none of them, so none is generated. Give MIA the install's key: "
+        "deploy/compose.yaml reads the host file mia_master_key beside it when uid 10001 may enter that "
+        "folder; else set MIA_MASTER_KEY_FILE to the key file, or re-run deploy/install.sh, which writes "
+        "compose.override.yaml next to compose.yaml, the override a plain `docker compose up` loads "
+        "(docs/operations/upgrade-diagnostics.md)"
     )
 
 

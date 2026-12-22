@@ -70,3 +70,12 @@ def test_refreshing_an_old_world_readable_backup_narrows_it(doc: str, command: s
     [backup] = list(work.iterdir())
     assert backup.read_bytes() == b"NEWBYTES"
     assert stat.S_IMODE(backup.stat().st_mode) & 0o077 == 0, (doc, command, oct(backup.stat().st_mode))
+
+
+@pytest.mark.parametrize(("doc", "command"), _commands())
+def test_the_backup_never_takes_the_name_of_the_host_key(doc: str, command: str) -> None:
+    # P21 root cause (ADR-0062): deploy/compose.yaml mounts its folder and MIA reads a file `mia_master_key`
+    # there as the install's key. A backup by that name, written in that folder (README step 1 ends there),
+    # would become the key of the next start: unreadable for uid 10001 (mode 0600, the operator's) or stale.
+    [name] = re.findall(r">\s*([^\s)]+)", command)
+    assert Path(name).name != "mia_master_key", (doc, command)

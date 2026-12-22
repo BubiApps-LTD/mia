@@ -49,7 +49,7 @@ git clone https://github.com/BubiApps-LTD/mia.git && cd mia/deploy
 docker compose up -d --build --wait
 ```
 
-One container (`mia`), one data volume (`mia-data`) and one key volume (`mia-keys`). On the first start MIA creates the master key in `mia-keys`; it encrypts every saved credential. Back it up somewhere other than this server, because without it the saved credentials cannot be opened: `(umask 077 && touch mia_master_key && chmod 600 mia_master_key && docker exec mia cat /keys/mia_master_key > mia_master_key)` (the umask and the `chmod` keep the copy readable by you only, also when you refresh an older copy) ([secrets](docs/security/secrets.md)). The panel and the MCP server listen on `127.0.0.1:8790` only.
+One container (`mia`), one data volume (`mia-data`) and one key volume (`mia-keys`). On the first start MIA creates the master key in `mia-keys`; it encrypts every saved credential. Back it up somewhere other than this server, because without it the saved credentials cannot be opened: `(umask 077 && touch mia_master_key.backup && chmod 600 mia_master_key.backup && docker exec mia cat /keys/mia_master_key > mia_master_key.backup)` (the umask and the `chmod` keep the copy readable by you only, also when you refresh an older copy) ([secrets](docs/security/secrets.md)). The panel and the MCP server listen on `127.0.0.1:8790` only.
 
 ### 3. Set up in the panel and connect your agent
 
