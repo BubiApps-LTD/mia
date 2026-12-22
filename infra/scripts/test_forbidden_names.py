@@ -133,15 +133,79 @@ def test_repository_has_no_hit():
     assert hits == [], fn.report(hits)
 
 
+def git(root, *args):
+    return subprocess.run(['git', '-C', root, *args], capture_output=True, text=True)
+
+
+def frozen_change_problems(root, frozen):
+    """The pins (blueprint_check) fix every byte of the frozen files in any checkout. On a full history the
+    redaction commit's diff must also be two rewritten lines per file. A shallow checkout (CI and release use
+    a depth of one) may lack that commit or its parent; there the pins alone hold, and the diff stays proven
+    by every full clone, the merge gate included."""
+    problems = list(blueprint_check.check(root))
+    shallow = git(root, 'rev-parse', '--is-shallow-repository').stdout.strip() == 'true'
+    for rel in frozen:
+        log = git(root, 'log', '--format=%H', '--grep=(P23.04)', '--', rel).stdout.split()
+        if not log:
+            if not shallow:
+                problems.append(f'{rel}: no (P23.04) commit in the full history')
+            continue
+        base = f'{log[-1]}^'
+        if git(root, 'rev-parse', '--verify', '--quiet', base).returncode != 0:
+            if not shallow:
+                problems.append(f'{rel}: {base} is not in the full history')
+            continue
+        out = git(root, 'diff', '--numstat', base, '--', rel).stdout.split()
+        if out[:2] != ['2', '2']:
+            problems.append(f'{rel}: numstat against {base} is {out[:2]}, two changed lines expected')
+    return problems
+
+
 def test_frozen_files_changed_in_two_lines_and_pins_hold():
-    assert blueprint_check.check(REPO) == [], blueprint_check.check(REPO)
-    for rel in FROZEN:
-        log = subprocess.run(['git', '-C', REPO, 'log', '--format=%H', '--grep=(P23.04)', '--', rel],
-                             capture_output=True, text=True).stdout.split()
-        base = f'{log[-1]}^' if log else 'HEAD'
-        out = subprocess.run(['git', '-C', REPO, 'diff', '--numstat', base, '--', rel],
-                             capture_output=True, text=True).stdout.split()
-        assert out[:2] == ['2', '2'], f'{rel}: numstat against {base} is {out[:2]}, two changed lines expected'
+    assert frozen_change_problems(REPO, FROZEN) == [], frozen_change_problems(REPO, FROZEN)
+
+
+def test_frozen_check_holds_in_a_shallow_checkout():
+    """CI and release check out one commit (actions/checkout's default depth). The redaction commit is then
+    either cut from the history (a later HEAD) or the checked-out commit itself without its parent; neither
+    may turn the check red, while a full clone still proves the two-line diff."""
+    files = ('frozen/a.md', 'frozen/b.md')
+    with tempfile.TemporaryDirectory() as d:
+        src = os.path.join(d, 'src')
+
+        def commit(message, edits):
+            for rel, text in edits.items():
+                write(src, rel, text)
+            pins = ''.join(f'| `{rel}` | `{hashlib.sha256(open(os.path.join(src, rel), "rb").read()).hexdigest()}` |\n'
+                           for rel in files)
+            write(src, blueprint_check.README, '| File | SHA-256 |\n|---|---|\n' + pins)
+            subprocess.run(['git', '-C', src, 'add', '-A'], check=True, capture_output=True)
+            subprocess.run(['git', '-C', src, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', message],
+                           check=True, capture_output=True)
+
+        subprocess.run(['git', 'init', '-q', src], check=True, capture_output=True)
+        commit('frozen', {rel: 'one\ntwo\nthree\n' for rel in files})
+        commit('redact (P23.04)', {rel: 'one\nTWO\nTHREE\n' for rel in files})
+
+        def clone(name, depth):
+            dst = os.path.join(d, name)
+            args = ['git', 'clone', '-q'] + (['--depth', str(depth)] if depth else []) + [f'file://{src}', dst]
+            subprocess.run(args, check=True, capture_output=True)
+            return dst
+
+        problems = frozen_change_problems(clone('full', 0), files)
+        assert problems == [], ('full', problems)
+        problems = frozen_change_problems(clone('at-redaction', 1), files)
+        assert problems == [], ('at-redaction', problems)
+        commit('later', {'other.md': 'x\n'})
+        problems = frozen_change_problems(clone('after-redaction', 1), files)
+        assert problems == [], ('after-redaction', problems)
+        # a full clone still refuses a wider change, and every clone refuses a broken pin
+        commit('wider (P23.04)', {files[0]: 'ONE\nTWO\nTHREE\n'})
+        assert frozen_change_problems(clone('wider', 0), files), 'a three-line change passed'
+        shallow = clone('broken-pin', 1)
+        write(shallow, files[1], 'edited\n')
+        assert frozen_change_problems(shallow, files), 'a broken pin passed in a shallow checkout'
 
 
 def test_vocabulary_lint():
