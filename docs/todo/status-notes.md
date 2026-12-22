@@ -1,6 +1,6 @@
 # TODO status notes
 
-> Last updated: 2026-12-22 — P21 root-cause plan; 2026-12-21 — P19.08; 2026-12-21 — P19.04; 2026-12-21 — P17.27; 2026-12-21 — P16.15; 2026-12-21 — public-readiness plan · Source: the "Next open task" cells of the [TODO.md](../../TODO.md#status-summary) status summary as they stood before the public-readiness registration of 2026-12-21
+> Last updated: 2026-12-22 — root-cause rewrites of P19.25 and P20.17, P16.30 dropped; 2026-12-22 — P21 root-cause plan; 2026-12-21 — P19.08; 2026-12-21 — P19.04; 2026-12-21 — P17.27; 2026-12-21 — P16.15; 2026-12-21 — public-readiness plan · Source: the "Next open task" cells of the [TODO.md](../../TODO.md#status-summary) status summary as they stood before the public-readiness registration of 2026-12-21
 
 The status summary in `TODO.md` keeps one short cell per phase for the TODO budget; the longer history of a phase's cell lives here, word for word as it stood on 2026-12-21 before the cells were shortened. The task boxes in `TODO.md` and [archive.md](archive.md) stay the source of truth; these notes are a record and are not updated per task.
 
@@ -56,6 +56,8 @@ P15 — Chat readiness leftovers, DONE on 2026-12-21: — (P15.01–P15.32 done,
 
 P16 — MCP parity infrastructure and agent-first setup, IN_PROGRESS on 2026-12-21: no open task (P16.28 done: revision 0040 marks the unused pending links revision 0039 left as elicited; P16.26, P16.27 done: phase review deferred findings; P16.04–P16.09, P16.11–P16.13, P16.16–P16.25 done (P16.23–P16.25 from phase review); P16.15 done (`setup_admin_link` and the single-use admin setup page; `POST /api/auth/setup` needs the setup code); P16.14 done (`mia setup-token`: 60-minute setup token, `BOOTSTRAP_TOOLS` only); P16.10 done (printed single-use link for clients without URL mode); P16.01 done (M31 option 1, ADR-0044 accepted); P16.02 done (M32 option 1, ADR-0043 accepted); P16.03 done (M33 option 2, ADR-0045 accepted, amended by ADR-0058))
 
+- 2026-12-22: P16.30 (databases that applied the earlier text of revision 0040 skip its backfill) is dropped, not built: revision 0040 was written and then edited on this unmerged branch, so no install outside a developer's throwaway data folder ever applied the earlier text. A migration is edited in place only before it reaches `main`. P16.29 stays open.
+
 ## P17
 
 P17 — MCP tools for every panel screen, IN_PROGRESS on 2026-12-22: P17.45 done 2026-12-22 (phase review finding: without Read data the reveal page says no table may be queried); P17.44 done 2026-12-21 (phase review deferred finding: the reveal page shows the requested table access; r3 known issues done; P17.34–P17.43 done); P17.32 and P17.33 done (P17.33: `mcp:parity` strict, no `planned` row; P17.01–P17.31 done, P17.21 reveal page and P17.27 review page included; review r0–r5 recorded; phase recorded)
@@ -72,7 +74,13 @@ P18 — Project memory: store, budgets and agent access, IN_PROGRESS on 2026-12-
 - 2026-12-22: the P19 phase review (r0 codex, r1 Sonnet 5.5) deferred three more: P19.25 (Show r5 clears the remembered state, a later r6 counts as read, major), P19.26 (Edit and approve shows the held update's dates, not the owner save's), P19.27 (a newer revision of the same note resets `reviewed` to an unread revision); K2 r0 and r1 PASS.
 
 P19 — Project memory: panel, curation and portability, IN_PROGRESS on 2026-12-21: — (P19.01–P19.07, P19.09–P19.15 done, phase recorded, re-review r0 clean; P19.04 review queue done 2026-12-21 after M40; P19.08 `scn_project_memory` done 2026-12-21; every P19 task done)
+- 2026-12-22: the phase review kept finding one more hole in the Still true card (P19.21, P19.23, P19.25, P19.27). P19.25 is rewritten as the root cause: the card shows the note text it verifies and keeps no remembered revision; P19.27 is merged into it. P19.26 stays as written.
 
 ## P21
 
 - 2026-12-22: the chain parked P21 on P21-R0-1 (a plain `docker compose up` upgrade of an existing install no longer mounted its key) and P21-FIX-3 (an upgrade test read git history and failed in a shallow checkout). The eight tasks' work was restored on the branch. P21.09 removes the cause: the compose file keeps the file secret as on `main`, and the key volume serves only the one-line `docker run`. P21.10 (the panel's backup line on a one-line install) and P21.11 (the `portfolio` read of the setup principal) carry the two deferred review findings. P21.06 stays reopened until `verify:smoke` reports its seconds.
+- 2026-12-22: P21.09–P21.11 done; the phase review's hard finding P21-R2-3 (a `$` in the key path read back from compose) was fixed in the phase. P21.06 is closed with `verify:smoke` at 4c74d2c1: first demo answer after 37 s. Open: P21.12 (an apostrophe in the key path breaks the printed backup line) and P21.13 (an exported `CDPATH` with a relative `MIA_DIR`).
+
+## P20
+
+- 2026-12-22: four review rounds each found one more `.env` shape the installer's own reader and compose read differently (P20.14, P20.15, P20.16, P20.17). P20.17 is rewritten as the root cause: the installer takes the port from `docker compose config` and parses no `.env`.

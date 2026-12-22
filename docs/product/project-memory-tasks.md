@@ -1,6 +1,6 @@
 # P18–P19 task specs: project memory
 
-> Last updated: 2026-12-22 — P19.23 done (`memory-review.test.tsx`: the reread requirement survives leaving and reopening the queue); P19.22 done (`test_memory_screen_paths.py`: approval screens a held append's `rotated` entries); P19.21 done (`memory-review.test.tsx`: Still true waits until the owner opened a changed revision); P19.18 done (`test_memory_approve.py`: an approved held write counts once against the agent write rate); P19.17 done (`test_memory_approve.py`: an approved held update keeps the dates it was held with); P19.16 done (`test_memory_screen_paths.py`; the screen finding names field `entry`, line 1); 2026-12-21 — P19.16 and the review follow-ups P19.17–P19.21 added; 2026-12-09 — P18.00 plan (review r0 folded in) · Source: owner request of 2026-12-09 (per-project agent memory), [research](../research/project-memory-2026-12/README.md), ADR-0050…0054 (Proposed)
+> Last updated: 2026-12-22 — P19.25 rewritten as the root cause (the card shows the text it verifies); 2026-12-22 — P19.23 done (`memory-review.test.tsx`: the reread requirement survives leaving and reopening the queue); P19.22 done (`test_memory_screen_paths.py`: approval screens a held append's `rotated` entries); P19.21 done (`memory-review.test.tsx`: Still true waits until the owner opened a changed revision); P19.18 done (`test_memory_approve.py`: an approved held write counts once against the agent write rate); P19.17 done (`test_memory_approve.py`: an approved held update keeps the dates it was held with); P19.16 done (`test_memory_screen_paths.py`; the screen finding names field `entry`, line 1); 2026-12-21 — P19.16 and the review follow-ups P19.17–P19.21 added; 2026-12-09 — P18.00 plan (review r0 folded in) · Source: owner request of 2026-12-09 (per-project agent memory), [research](../research/project-memory-2026-12/README.md), ADR-0050…0054 (Proposed)
 > Kept here so TODO stays within its budget. Each task names its design, the test that must be red before the code and its acceptance. Every operation is available in the panel and over MCP (the P16 parity rule, ADR-0046 in the P16 plan); panel-only operations use a reason from that rule's closed list ([parity](#parity-with-the-panel)).
 
 ## Why this phase
@@ -393,6 +393,16 @@ The approval card says "No changes" when approval refreshes a stale note. `backe
 
 Still true can count an unseen revision as read. `panel/src/projects/memory/memory-review.tsx:563`: Still true detects r5 and the owner clicks Show r5, which deletes the stored review state; the owner leaves the queue and another session writes r6 while the note stays stale; on reopening, the card initializes its reviewed revision to r6, so Still true verifies r6 without its changed text being shown.
 
+**Root cause and design (2026-12-22; P19.21, P19.23, P19.25 and P19.27 are one class).** The Facts to check card shows only the title from the index and counts the index revision as read. To keep "Still true never verifies text the owner has not seen" it remembers an unread revision between mounts, and that memory has now failed in four ways. The card shows what it verifies and remembers nothing:
+
+- `StaleNote` reads the note from the server when it mounts and shows its summary and body in the card (as text, escaped like the note view; scrollable when long), with the revision beside the title.
+- Still true is enabled only while that text is on screen. It sends `base_revision` = the shown revision with the shown fields and makes no read of its own before the write.
+- The server's `memory_conflict` makes the card read again, show the new text and say "The note changed (now rN); read it again." The button then applies to the text now shown.
+- An index refetch that names a newer revision than the one on screen does the same before Still true is enabled again.
+- `unreadRevisions`, `UnreadRevision`, `reviewed`, `changedRevision`, `opened` and the Show rN button are removed. Leaving and reopening the queue remounts the card, which reads and shows the current text. Archive sends the shown revision as `base_revision`.
+- **Test (red first):** `panel/src/projects/memory/memory-review.test.tsx`, one invariant, "Still true never sends a revision whose text is not on screen", checked in these cases: (1) the card shows the body of r3, Still true sends `base_revision` 3 and no GET precedes the PUT; (2) the scenario above: r5 arrives by conflict and is shown, the owner leaves, another session writes r6, the reopened card shows r6's text and sends 6; (3) the P19.27 scenario: the index refetches to r4 while r3 is shown, Still true is disabled until r4's text is rendered; (4) the read fails: the button stays disabled and the error is shown; (5) a body with markup is rendered as text. The P19.21 and P19.23 tests are rewritten to this invariant, not deleted.
+- **Accept:** `infra/scripts/gate verify:task` (panel tests, `docs:check`); `docs/panel/panel.md` describes the card.
+
 ### P19.26 review
 
 Edit and approve shows the dates for plain approval. `panel/src/projects/memory/memory-review.tsx:247`: an agent's verified update is held on December 22; on December 24 the owner opens Edit and approve and the card still shows December 22 and its review deadline, but Approve my version saves an owner revision verified on December 24 with a deadline calculated from that date.
@@ -400,3 +410,5 @@ Edit and approve shows the dates for plain approval. `panel/src/projects/memory/
 ### P19.27 review
 
 Dropping a remembered unread revision resets `reviewed` to a revision the owner never read. `panel/src/projects/memory/memory-review.tsx:572`: a remounted card holds {reviewed: 1, revision: 3} and the index shows r3, so Still true is disabled; another session writes r4 and the index refetches; the render-time guard deletes the entry and sets reviewed to 4, so Still true is enabled and verifies r4 unread. The reset is right only for a different slug; for the same slug at a newer revision, keep `reviewed` and clear only the flag.
+
+Covered by [P19.25](#p1925-review) (case 3): after it the card keeps no remembered revision, so this finding has no code of its own.

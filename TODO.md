@@ -29,12 +29,12 @@ Longer per-phase history: [status notes](docs/todo/status-notes.md).
 | P13 | DONE | Panel UX round | — ([notes](docs/todo/status-notes.md#p13)) |
 | P14 | DONE | Real-data chat readiness | — ([notes](docs/todo/status-notes.md#p14)) |
 | P15 | DONE | Chat readiness leftovers | — ([notes](docs/todo/status-notes.md#p15)) |
-| P16 | IN_PROGRESS | MCP parity infrastructure and agent-first setup | — (P16.29, P16.30 open; P16.28 done: unused links from before revision 0040 count as elicited; P16.27 done: the setup token reads the guides; P16.26 done; P16.01–P16.03 decided; P16.10 printed link; P16.14 `mia setup-token`; P16.15 admin setup page) ([notes](docs/todo/status-notes.md#p16)) |
+| P16 | IN_PROGRESS | MCP parity infrastructure and agent-first setup | P16.29 (P16.30 dropped: revision 0040 never left this branch; P16.28 done: unused links from before revision 0040 count as elicited; P16.27 done: the setup token reads the guides; P16.26 done; P16.01–P16.03 decided; P16.10 printed link; P16.14 `mia setup-token`; P16.15 admin setup page) ([notes](docs/todo/status-notes.md#p16)) |
 | P17 | DONE | MCP tools for every panel screen | — (phase review: no findings; P17.45 reveal page no-read table access done; P17.44 reveal page table access done; P17.33 strict `mcp:parity` done) ([notes](docs/todo/status-notes.md#p17)) |
 | P18 | DONE | Project memory: store, budgets and agent access | — (phase review: no open findings; P18.19–P18.25 done; P18.07 figure check built, ADR-0053) ([notes](docs/todo/status-notes.md#p18)) |
-| P19 | IN_PROGRESS | Project memory: panel, curation and portability | P19.25, P19.26, P19.27 (phase review; P19.16–P19.24 done) ([notes](docs/todo/status-notes.md#p19)) |
-| P20 | IN_PROGRESS | Public-readiness UX blockers | P20.17 (phase review: escaped backslash before a closing quote; P20.01–P20.16 done) |
-| P21 | IN_PROGRESS | Agent-first setup | P21.06 (reopened), P21.12, P21.13 (phase review) ([notes](docs/todo/status-notes.md#p21)) |
+| P19 | IN_PROGRESS | Project memory: panel, curation and portability | P19.25 (root cause of the Still true findings; P19.27 merged into it), P19.26 (phase review; P19.16–P19.24 done) ([notes](docs/todo/status-notes.md#p19)) |
+| P20 | IN_PROGRESS | Public-readiness UX blockers | P20.17 (the installer asks compose for the port, root cause of the `.env` findings; P20.01–P20.16 done) |
+| P21 | IN_PROGRESS | Agent-first setup | P21.12, P21.13 (phase review; P21.06 done with the smoke measurement; P21.09–P21.11 done) ([notes](docs/todo/status-notes.md#p21)) |
 | P22 | NOT_STARTED | Demo story | P22.01 (after P21, soft) |
 | P23 | NOT_STARTED | Brand system | P23.02 (after P22, soft) |
 | P24 | NOT_STARTED | Panel console | P24.01 (after P23, soft) |
@@ -229,13 +229,10 @@ infra/scripts/gate verify:smoke
 - **Amaç:** An installer can set MIA up with an agent over MCP alone: new scopes, bootstrap token, human pages reached through URL elicitation for secrets and approvals, generated guide resources and instructions, and the `mcp:parity` gate ([specs](docs/product/mcp-panel-parity-tasks.md), [parity table](docs/mcp/panel-parity.md), ADR-0043…0047).
 
 ### Tasks
+- 12 closed leftover tasks of P16–P21 moved to [docs/todo/archive.md](docs/todo/archive.md#p16p21-leftover-tasks-closed-moved-2026-12-22) for the TODO budget.
 - 6 closed tasks of the 2026-12-21 chain moved to [docs/todo/archive.md](docs/todo/archive.md#p16-p17-p18-p19-p20-chain-tasks-closed-moved-2026-12-21) for the TODO budget.
 - 19 closed tasks moved to [docs/todo/archive.md](docs/todo/archive.md#p0-p10-p16-p17-p18-p19-closed-tasks-moved-2026-12-21) on 2026-12-21 for the TODO budget.
-- [x] ⛓P16.10 **P16.26 — The printed-link fallback reports a link the client never received.** `backend/mia/mcp/elicit.py:171`: a URL-mode link a closed client never showed makes a later client without URL elicitation get `pending` with no URL until `new_link` or expiry. Kaynak: P16 faz review.
-- [x] ⛓P16.14 **P16.27 — The server directs bootstrap clients to guides they cannot read.** `backend/mia/mcp/instructions.md:5`: a `mia setup-token` caller is told to read `mia://guide/setup` and `mia://guide/tools`, but the scope check rejects bootstrap callers. Kaynak: P16 faz review.
-- [x] ⛓P16.10 **P16.28 — Live elicitation links created before revision 0040 still stall the printed-link fallback.** `backend/migrations/versions/0040_human_link_elicited.py:26`: a live link from revision 0039 gets elicited=0, so a client without URL mode gets `pending` with no URL until `new_link` or expiry. Kaynak: P16 faz review.
 - [ ] ⛓P16.10 **P16.29 — A replacement printed link can hide a completed token reveal.** `backend/migrations/versions/0040_human_link_elicited.py:32`: a pending reveal link printed on revision 0039 is replaced after the upgrade, and the poll then reads only the newer unused link, so completing the original link leaves `pending` and a second completion makes a second active token. Kaynak: P16 faz review.
-- [ ] ⛓P16.28 **P16.30 — Databases that already applied the earlier revision 0040 skip the backfill.** `backend/migrations/versions/0040_human_link_elicited.py:32`: a link left at elicited=0 by the earlier 0040 stays so after upgrading to this head, so a client without URL mode gets `pending` with no URL until `new_link` or expiry. Kaynak: P16 faz review.
 
 ### Kabul kriterleri
 - No secret passes through the LLM (U-08/S-01) and no agent approves its own proposal (U-02): proven by `secrets:test`, `writes:guard` and the scenario harness.
@@ -249,53 +246,11 @@ infra/scripts/gate verify:smoke
 
 ## P17 — MCP tools for every panel screen
 
-- **Durum:** DONE
-- **Bağımlılık:** P16
-- **Amaç:** Every panel route and wizard step has its MCP tool or a documented human-page exception; an agent goes from zero install to the first answer over MCP only ([specs](docs/product/mcp-panel-parity-tasks.md), [parity table](docs/mcp/panel-parity.md)).
-
-### Tasks
-- 4 closed tasks of the 2026-12-21 chain moved to [docs/todo/archive.md](docs/todo/archive.md#p16-p17-p18-p19-p20-chain-tasks-closed-moved-2026-12-21) for the TODO budget.
-- 39 closed tasks moved to [docs/todo/archive.md](docs/todo/archive.md#p0-p10-p16-p17-p18-p19-closed-tasks-moved-2026-12-21) on 2026-12-21 for the TODO budget.
-
-- [x] **P17.44 — The token reveal page shows the requested table access.** A read token limited to one table and an unrestricted read token look identical on the confirmation page (panel/src/reveal/reveal-page.tsx:165), although the response carries the table allowlist and user-level access flag. Source: P17 faz review.
-- [x] **P17.45 — The reveal page hides table access when Read data is unchecked.** With Read data removed and Sync kept, the confirmation still says "Every table" although the sync-only token has no read scope (panel/src/reveal/reveal-page.tsx:171). Kaynak: P17 faz review.
-### Kabul kriterleri
-- `mcp:parity` reports no `planned` row; every new tool is in docs/mcp/tools.md, the generated instructions and guide resources.
-- `scn_mcp_only_setup` passes with fake providers without calling the panel API directly.
-
-### Doğrulama
-```bash
-infra/scripts/gate verify:batch
-infra/scripts/gate verify:smoke
-```
+- **Durum:** DONE · 2 iş · ayrıntı: [docs/todo/archive.md](docs/todo/archive.md#p17)
 
 ## P18 — Project memory: store, budgets and agent access
 
-- **Durum:** DONE
-- **Bağımlılık:** P14, P16.06, P16.18 (the scopes and the `mcp:parity` gate that memory builds on; the setup tasks released on 2026-12-21 do not hold memory back)
-- **Amaç:** Every project keeps a small, curated, versioned Markdown memory (overview, product, ads, revenue, data notes, decisions, glossary, conventions, topics, runlog) that agents write from conversations and read at the start of the next one; limits are refused at write time ([specs](docs/product/project-memory-tasks.md), [research](docs/research/project-memory-2026-12/README.md), ADR-0050…0054). Every operation also exists in the panel (P16 parity).
-
-### Tasks
-- 3 closed tasks of the 2026-12-21 chain moved to [docs/todo/archive.md](docs/todo/archive.md#p16-p17-p18-p19-p20-chain-tasks-closed-moved-2026-12-21) for the TODO budget.
-- 13 closed tasks moved to [docs/todo/archive.md](docs/todo/archive.md#p0-p10-p16-p17-p18-p19-closed-tasks-moved-2026-12-21) on 2026-12-21 for the TODO budget.
-- 4 closed tasks (P18.19–P18.22) moved to [docs/todo/archive.md](docs/todo/archive.md#p18-chain) on 2026-12-22 for the TODO budget.
-- [x] **P18.23 — Bilinen sorun: bare-integer metrics in inline code bypass the figure check.** `Installs yesterday: `1200`` is stored without a date or source because the bare-digit ID substitution leaves no number (backend/mia/memory/figures.py:140; P18.21 refused it). Kaynak: P18 faz review (P18-R1-1).
-- [x] **P18.24 — Currency amounts with a trailing sign are checked.** `Paid 50,000₫ for the test.` passes without a date or source because the tokenizer drops the trailing sign (backend/mia/memory/figures.py:141). Kaynak: P18 faz review (P18-R0-2).
-- [x] **P18.25 — Ordered list numbers inside quoted bullets are not figures.** `- > 1. Revenue comes from RevenueCat.` is refused with `memory_figure` (backend/mia/memory/figures.py:87). Kaynak: P18 faz review (P18-R0-3).
-
-### Owner decisions
-| M40 | Decide how agent memory writes land ([P18.01](docs/product/project-memory-tasks.md#p1801)). Decided 2026-12-21: the recommended default, direct for new knowledge, review for owner-confirmed text | Write path | P18.01 | DONE (2026-12-21) |
-| M41 | Decide whether figures may be stored in memory ([P18.02](docs/product/project-memory-tasks.md#p1802)). Decided 2026-12-21: the recommended default, figures only with a date and a source | U-01 | P18.02 | DONE (2026-12-21) |
-
-### Kabul kriterleri
-- Every spec test was red before its code and is green; `memory:budget`, `isolation:test`, `secrets:test`, `mcp:conformance`, `mcp:budget` and `instructions:lint` are green.
-- No write path (MCP, panel API, import, system) can exceed a limit or store a vault value; notes are served escaped with provenance; `oauth:test` covers the `memory` scope.
-
-### Doğrulama
-```bash
-infra/scripts/gate verify:batch
-infra/scripts/gate memory:budget
-```
+- **Durum:** DONE · 3 iş · ayrıntı: [docs/todo/archive.md](docs/todo/archive.md#p18)
 
 ## P19 — Project memory: panel, curation and portability
 
@@ -308,12 +263,8 @@ infra/scripts/gate memory:budget
 - 13 closed tasks moved to [docs/todo/archive.md](docs/todo/archive.md#p0-p10-p16-p17-p18-p19-closed-tasks-moved-2026-12-21) on 2026-12-21 for the TODO budget.
 - 6 closed tasks (P19.16–P19.21) moved to [docs/todo/archive.md](docs/todo/archive.md#p19-phase-review-leftovers-closed-moved-2026-12-22) for the TODO budget.
 
-- [x] **P19.22 — Approving an older held runlog entry screens its rotated text (major).** `backend/mia/memory/service.py:691`, [scenario](docs/product/project-memory-tasks.md#p1922-review). Kaynak: P19 faz review. Kritik yol.
-- [x] **P19.23 — Reopening the review queue keeps the reread requirement for Still true.** `panel/src/projects/memory/memory-review.tsx:537`, [scenario](docs/product/project-memory-tasks.md#p1923-review). Kaynak: P19 faz review.
-- [x] **P19.24 — The approval diff shows the verification a held update will apply.** `backend/mia/panel_api/memory.py:477`, [scenario](docs/product/project-memory-tasks.md#p1924-review). Kaynak: P19 faz review. Kritik yol.
-- [ ] **P19.25 — Still true cannot count an unseen revision as read after Show clears the remembered state (major).** `panel/src/projects/memory/memory-review.tsx:563`, [scenario](docs/product/project-memory-tasks.md#p1925-review). Kaynak: P19 faz review.
+- [ ] **P19.25 — The Facts to check card shows the text it verifies; Still true confirms exactly the shown revision (root cause of P19.21, P19.23, P19.25, P19.27).** [Design](docs/product/project-memory-tasks.md#p1925-review). Kaynak: P19 faz review.
 - [ ] **P19.26 — Edit and approve shows the dates the owner's own save will set, not the held update's.** `panel/src/projects/memory/memory-review.tsx:247`, [scenario](docs/product/project-memory-tasks.md#p1926-review). Kaynak: P19 faz review.
-- [ ] **P19.27 — A remembered unread revision keeps the reread requirement when a newer revision of the same note arrives.** `panel/src/projects/memory/memory-review.tsx:572`, [scenario](docs/product/project-memory-tasks.md#p1927-review). Kaynak: P19 faz review.
 
 ### Kabul kriterleri
 - `scn_project_memory` passes on the demo site; `mcp:parity` lists every memory tool with its panel route or a reasoned exemption.
@@ -333,10 +284,8 @@ infra/scripts/gate verify:smoke
 
 ### Tasks
 - 7 closed tasks of the 2026-12-21 chain moved to [docs/todo/archive.md](docs/todo/archive.md#p16-p17-p18-p19-p20-chain-tasks-closed-moved-2026-12-21) for the TODO budget.
-- [x] ⛓P20.05 **P20.08 — The Data preview shows the statement it ran.** `panel/src/data/data-page.tsx:416`: the preview shows and opens `LIMIT 50` but the endpoint runs `LIMIT 51` to detect truncation, so J-19(a) fails. Kaynak: P20 faz review.
-- [x] ⛓P20.03 **P20.09 — The installer prints the port it published.** `deploy/install.sh:68`: with `MIA_PORT=8791` the success message and SSH tunnel command still say 8790. Kaynak: P20 faz review.
 - 7 closed tasks (P20.10–P20.16) moved to [docs/todo/archive.md](docs/todo/archive.md#p20-phase-review-follow-ups-closed-moved-2026-12-22) for the TODO budget.
-- [ ] ⛓P20.09 **P20.17 — The installer closes a double-quoted .env value after an escaped backslash.** `deploy/install.sh:36`: `NOTE="foo\\"` then `MIA_PORT=9111` is two lines for compose but the installer treats the closing quote as escaped and skips the port line. Kaynak: P20 faz review.
+- [ ] ⛓P20.09,P21.09 **P20.17 — The installer asks compose for the port and parses no `.env` (root cause of P20.14–P20.17).** Spec: [P20](docs/product/public-readiness-setup-tasks.md#p2017). Kaynak: P20 faz review.
 
 ### Kabul kriterleri
 - No capture or test sends a request outside the machine; the capture tripwire was red once (RUNLOG) and both capture walks pass.
@@ -364,10 +313,6 @@ cd panel && pnpm capture
 ### Tasks
 - 7 closed tasks (P21.01–P21.05, P21.07, P21.08) moved to [docs/todo/archive.md](docs/todo/archive.md#p21-tasks-closed-before-the-root-cause-task-moved-2026-12-22) for the TODO budget.
 
-- [x] **P21.09 — Compose keeps the file secret; the key volume is the `docker run` path (P21-R0-1, P21-FIX-1, P21-FIX-3).** Spec: [P21](docs/product/public-readiness-setup-tasks.md#p2109). Kritik yol.
-- [x] ⛓P21.09 **P21.10 — The panel's key backup line works for every install path (P21-R0-6).** Spec: [P21](docs/product/public-readiness-setup-tasks.md#p2110). Kaynak: P21 faz review.
-- [x] **P21.11 — The setup principal reads `portfolio` when every project is a demo project (P21-R1-1).** Spec: [P21](docs/product/public-readiness-setup-tasks.md#p2111). Kaynak: P21 faz review. Kritik yol.
-- [ ] ⛓P21.03,P21.04,P21.05,P21.08,P17.32,P21.09 **P21.06 — Scenario `scn_time_to_first_answer` and the `tools/list` size (J-28).** Spec: [P21](docs/product/public-readiness-setup-tasks.md#p2106). Kritik yol.
 - [ ] ⛓P21.09 **P21.12 — An apostrophe in the configured key path breaks the printed backup command.** `deploy/install.sh:119`: compose accepts `/home/operator/keys/owner's.key`, the installer puts it in single quotes unescaped, so the pasted command is a shell syntax error and makes no backup. Kaynak: P21 faz review.
 - [ ] ⛓P21.09 **P21.13 — An exported CDPATH breaks installation into a relative MIA_DIR.** `deploy/install.sh:73`: from `/srv` with `MIA_DIR=mia` and `CDPATH=/srv`, `cd` prints `/srv/mia` and `pwd` prints it again, so MIA_DIR holds two lines and curl writes the Compose file to a path with a newline. Kaynak: P21 faz review.
 

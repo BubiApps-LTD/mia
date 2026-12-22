@@ -1,6 +1,6 @@
 # P20–P21 task specs: public-readiness UX blockers and agent-first setup
 
-> Last updated: 2026-12-22 — P21.09–P21.11 registered (compose keeps the file secret); 2026-12-21 — public-readiness plan · Source: the owner-approved CEO plan of 2026-12-21 (public-readiness round) and the owner decisions of 2026-12-21; research [agent setup](../research/public-readiness-2026-12/agent-setup.md), [UX audit](../research/public-readiness-2026-12/ux-audit.md), [diagnosis](../research/public-readiness-2026-12/diagnosis.md), [media plan](../research/public-readiness-2026-12/media-plan.md); [P16–P17 specs](mcp-panel-parity-tasks.md); ADR-0043…0046
+> Last updated: 2026-12-22 — P20.17 rewritten as the root cause (the installer asks compose for the port); 2026-12-22 — P21.09–P21.11 registered (compose keeps the file secret); 2026-12-21 — public-readiness plan · Source: the owner-approved CEO plan of 2026-12-21 (public-readiness round) and the owner decisions of 2026-12-21; research [agent setup](../research/public-readiness-2026-12/agent-setup.md), [UX audit](../research/public-readiness-2026-12/ux-audit.md), [diagnosis](../research/public-readiness-2026-12/diagnosis.md), [media plan](../research/public-readiness-2026-12/media-plan.md); [P16–P17 specs](mcp-panel-parity-tasks.md); ADR-0043…0046
 
 Kept here so TODO stays within its budget. Each task names its design (real files and symbols), the test that must be red before the code and its acceptance. A panel route, wizard step, CLI command or MCP tool change ships with its MCP tool, [panel-parity](../mcp/panel-parity.md) row, [tools](../mcp/tools.md) row and instructions (R-MCP, [ADR-0046](../architecture/adr/0046-agent-first-setup-and-mcp-parity-rule.md)).
 
@@ -138,6 +138,21 @@ The research round of 2026-12-21 found four blockers between a newcomer and a fi
   - Docs: the `POST /api/setup/complete` row of `docs/panel/panel.md` ("needs the admin password"), the `setup_step` row of `docs/mcp/tools.md`, the Wizard 9 parity note.
 - **Test (red first):** `backend/tests/unit/test_mcp_setup_tools.py`, new `test_complete_is_refused_until_the_admin_password_exists`: a `configure` token created with `TokenStore` on a fresh state without a password; `setup_step(mode=connect)` and `setup_step(first_project, name="Café Ödeme")` succeed; `complete` is refused with the 409 text (red today: it completes); `setup_status` still says `completed: false` and lists the password step first (already green today; only the `complete` refusal is red); the same token still calls `setup_status` (MCP is not locked out); after `AuthService.set_initial_password`, `complete` succeeds and a second `complete` returns the completed state. Order: with a password set and the demo still running, the existing "the demo data is not loaded yet" refusal comes back. The existing `test_setup_steps_over_mcp_match_the_wizard` (`:84`) sets the password in its fixture, because the requirement changed (reason in RUNLOG).
 - **Accept:** `infra/scripts/gate verify:task` with the MCP area gate; `panel:security`; `docs:check`.
+
+<a id="p2017"></a>
+## P20.17 — The installer asks compose for the port and parses no `.env` (root cause of P20.14–P20.17).
+
+**Goal:** The port the installer prints, tunnels and tests is the port compose publishes, for every `.env` compose can read, because compose reads it and the installer does not. **Depends on:** ⛓P20.09, ⛓P21.09.
+
+- **Why:** P20.09 gave `deploy/install.sh` its own reader for `$MIA_DIR/.env`. Four review rounds then found one more dotenv shape each time that the reader and compose read differently (a quoted value after a space, an escaped apostrophe in a multiline value, a colon delimiter, an escaped backslash before the closing quote). A second dotenv parser in POSIX sh never ends; P21's key path already comes from `docker compose config`.
+- **Design:**
+  - The port is resolved after `compose.yaml` is downloaded, from the same `dc config` output that gives the key path: the host port the `mia` service publishes. `unq`, `setv`, the `.env` loop and every comment about dotenv syntax are removed from the script.
+  - `MIA_PORT` in the environment still wins (compose gives the environment precedence over `.env`). A value compose refuses stops the installer with compose's own message.
+  - Free-port choice: when `MIA_PORT` is not in the environment, the resolved port is taken and no `mia` container exists, the installer picks the next free port up to 8889, appends `MIA_PORT=<n>` to `.env`, says so, and resolves again; the port it prints is the one compose then reports. With `MIA_PORT` in the environment and the port taken, it stops and names the port.
+  - The printed URL, the SSH tunnel hint and `MIA_LOCAL_URL` use that one resolved port.
+  - The script stays within its 120-line limit and POSIX sh (`shellcheck`, mawk and busybox awk).
+- **Test (red first):** `infra/scripts/test_install_sh.py`, one invariant over a corpus run against the real Compose: for each `.env` (the cases of P20.09, P20.14, P20.15, P20.16, the escaped-backslash case of this finding (red today), CRLF lines, `export`, a duplicate `MIA_PORT`, no `.env`), the port in the installer's output equals the port `docker compose config` publishes. A taken default port without a `mia` container is moved and saved, and a second run keeps it. `MIA_PORT` in the environment wins over `.env`. The script holds no `.env` read loop (a static check).
+- **Accept:** `infra/scripts/gate verify:task` (`gates:test`, `container:check`, `docs:check`); `docs/operations/deployment.md` says the installer takes the port from compose.
 
 ### Phase acceptance
 
