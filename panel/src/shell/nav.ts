@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// The app shell's navigation model (P13.04, ADR-0035, docs/panel/panel.md#app-shell-and-sitemap-target-p13).
-// Labels follow the target sitemap: "Approvals" lives at /actions and "Agents" at /agents; those paths
-// never change (agents receive /actions/$proposalId from actions_propose, and /mcp is the MCP endpoint).
+// The app shell's navigation model (P13.04, ADR-0035; sitemap of ADR-0060, P24.01,
+// docs/panel/panel.md#information-architecture). "Approvals" lives at /actions and "Agents & access" at
+// /agents; those paths never change (agents receive /actions/$proposalId from actions_propose, and /mcp
+// is the MCP endpoint). "Needs project assignment" is not a sidebar item (it joins Home's list, P24.02).
 
 export type NavKey =
-  "projects" | "approvals" | "data" | "connections" | "unassigned" | "agents" | "settings";
+  "home" | "approvals" | "activity" | "projects" | "data" | "connections" | "agents" | "settings";
 
 export interface NavItem {
   key: NavKey;
@@ -13,17 +14,16 @@ export interface NavItem {
   to:
     | "/"
     | "/actions"
+    | "/activity"
+    | "/projects"
     | "/data"
     | "/connections"
-    | "/connections/unassigned"
     | "/agents"
     | "/settings/general";
-  /** Shown indented under the item before it. */
-  sub?: boolean;
 }
 
 export interface NavGroup {
-  label: "Work" | "Setup" | "System";
+  label: "Work" | "Data" | "Setup" | "System";
   items: NavItem[];
 }
 
@@ -31,8 +31,15 @@ export const NAV_GROUPS: readonly NavGroup[] = [
   {
     label: "Work",
     items: [
-      { key: "projects", label: "Projects", to: "/" },
+      { key: "home", label: "Home", to: "/" },
       { key: "approvals", label: "Approvals", to: "/actions" },
+      { key: "activity", label: "Activity", to: "/activity" },
+    ],
+  },
+  {
+    label: "Data",
+    items: [
+      { key: "projects", label: "Projects", to: "/projects" },
       { key: "data", label: "Data", to: "/data" },
     ],
   },
@@ -40,13 +47,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
     label: "Setup",
     items: [
       { key: "connections", label: "Connections", to: "/connections" },
-      {
-        key: "unassigned",
-        label: "Needs project assignment",
-        to: "/connections/unassigned",
-        sub: true,
-      },
-      { key: "agents", label: "Agents", to: "/agents" },
+      { key: "agents", label: "Agents & access", to: "/agents" },
     ],
   },
   { label: "System", items: [{ key: "settings", label: "Settings", to: "/settings/general" }] },
@@ -80,10 +81,11 @@ export type SettingsPageKey = (typeof SETTINGS_PAGES)[number]["page"];
 /** The sidebar item a path belongs to, or null (the not-found page). */
 export function activeNav(pathname: string): NavKey | null {
   const path = normalise(pathname);
-  if (path === "/" || path.startsWith("/projects/")) return "projects";
+  if (path === "/") return "home";
+  if (path === "/projects" || path.startsWith("/projects/")) return "projects";
   if (path === "/actions" || path.startsWith("/actions/")) return "approvals";
+  if (path === "/activity") return "activity";
   if (path === "/data") return "data";
-  if (path === "/connections/unassigned") return "unassigned";
   if (path === "/connections" || path.startsWith("/connections/") || path === "/oauth/callback")
     return "connections";
   if (path === "/agents") return "agents";
@@ -92,7 +94,7 @@ export function activeNav(pathname: string): NavKey | null {
 }
 
 export type CrumbLink =
-  | { to: "/" | "/connections" | "/actions" | "/settings/general" }
+  | { to: "/projects" | "/connections" | "/actions" | "/settings/general" }
   | { to: "/projects/$projectId/overview"; projectId: string };
 
 export interface Crumb {
@@ -113,13 +115,16 @@ export function crumbsFor(pathname: string, names: CrumbNames = {}): Crumb[] {
   const parts = path.split("/").filter((p) => p !== "");
   const [first, second, third] = parts.map(decodeURIComponent);
 
-  if (path === "/") return [{ label: "Projects" }];
+  if (path === "/") return [{ label: "Home" }];
+  if (path === "/projects") return [{ label: "Projects" }];
+  if (path === "/activity") return [{ label: "Activity" }];
   if (first === "projects" && second !== undefined) {
     const name = names.project?.(second) ?? second;
     const tab = PROJECT_TABS.find((t) => t.tab === third);
-    if (tab === undefined) return [{ label: "Projects", link: { to: "/" } }, { label: name }];
+    if (tab === undefined)
+      return [{ label: "Projects", link: { to: "/projects" } }, { label: name }];
     return [
-      { label: "Projects", link: { to: "/" } },
+      { label: "Projects", link: { to: "/projects" } },
       { label: name, link: { to: "/projects/$projectId/overview", projectId: second } },
       { label: tab.label },
     ];
@@ -138,7 +143,7 @@ export function crumbsFor(pathname: string, names: CrumbNames = {}): Crumb[] {
     return [{ label: "Approvals", link: { to: "/actions" } }, { label }];
   }
   if (path === "/data") return [{ label: "Data" }];
-  if (path === "/agents") return [{ label: "Agents" }];
+  if (path === "/agents") return [{ label: "Agents & access" }];
   if (first === "settings") {
     const sub = SETTINGS_PAGES.find((p) => p.page === second);
     if (sub === undefined) return [{ label: "Settings" }];

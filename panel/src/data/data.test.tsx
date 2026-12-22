@@ -498,7 +498,9 @@ describe("data page: tables tab (P20.05)", () => {
       screen.getByText("The last 7 days are re-pulled on every sync because Meta restates spend."),
     ).toBeInTheDocument();
     const summary = screen.getByTestId("preview-provenance");
-    expect(summary).toHaveTextContent("Snapshot 4");
+    // P24.01 (J-18): the published time in UTC, never the internal generation number
+    expect(summary).toHaveTextContent("Published 2026-10-31 09:00 UTC");
+    expect(summary).not.toHaveTextContent(/snapshot/i);
     expect(summary).toHaveTextContent("1 caveat");
     expect(summary).toHaveTextContent(/Last sync Oct 30(, 2026)?, 5:05 AM/);
   });
@@ -621,9 +623,7 @@ describe("data page: tables tab (P20.05)", () => {
     const server = new FakeData();
     renderPanel(server);
     const tree = await screen.findByRole("region", { name: "Tables" });
-    expect(screen.getByText(/Published snapshot 4/)).toHaveTextContent(
-      /· Oct 31(, 2026)?, 9:00 AM/,
-    );
+    expect(screen.getByText(/^Published 2026-10-31 09:00 UTC\.$/)).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Project"), { target: { value: "p-snap" } });
     fireEvent.click(within(tree).getByRole("button", { name: "core.ad_campaigns" }));
     const preview = await screen.findByRole("table", { name: "Preview of core.ad_campaigns" });

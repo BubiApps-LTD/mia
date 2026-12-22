@@ -86,7 +86,7 @@ export function ProjectLayout({ projectId, children }: { projectId: string; chil
             void project.refetch();
           }}
         />
-        <Link to="/" className="underline">
+        <Link to="/projects" className="underline">
           All projects
         </Link>
       </section>
@@ -377,7 +377,7 @@ function DeleteProject({ detail }: { detail: ProjectDetail }) {
       setError(errorMessage(failure, "The project could not be deleted."));
       return;
     }
-    await navigate({ to: "/" });
+    await navigate({ to: "/projects" });
     queryClient.removeQueries({ queryKey: projectQueryKey(project.project_id) });
     void queryClient.invalidateQueries();
   }

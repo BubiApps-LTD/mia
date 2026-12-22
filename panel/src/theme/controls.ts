@@ -21,18 +21,21 @@ export const SELECT_CLASS = `flex h-9 w-full rounded-md ${CONTROL_BOUNDARY_CLASS
 // in the boundary colour while off, so the state is never carried by the fill alone.
 export const SWITCH_CLASS = `peer inline-flex h-5 w-9 shrink-0 items-center rounded-full ${CONTROL_BOUNDARY_CLASS} transition-colors ${FOCUS_RING_CLASS} disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:border-primary data-[state=checked]:bg-primary`;
 
-export const BUTTON_BASE_CLASS = `inline-flex shrink-0 items-center justify-center gap-2 rounded-md text-sm font-medium whitespace-nowrap transition-[color,background-color,border-color,scale] duration-120 ease-out ${FOCUS_RING_CLASS} disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4`;
+export const BUTTON_BASE_CLASS = `inline-flex shrink-0 items-center justify-center gap-2 rounded-md text-sm font-medium whitespace-nowrap transition-[color,background-color,border-color,scale] duration-120 ease-out ${FOCUS_RING_CLASS} disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4`;
 
 export const BUTTON_VARIANT_CLASSES = {
-  // The press scale is on primary buttons only, never under reduced motion (P13.13).
-  default: "bg-primary text-primary-foreground hover:bg-primary/90 motion-safe:active:scale-[0.98]",
+  // The press scale is on primary buttons only, never under reduced motion (P13.13). P24.01 (J-13):
+  // disabled, the primary button draws its own lower-contrast pair at full opacity, with no hover or
+  // press; every variant hovers only while enabled, and a disabled button shows the not-allowed cursor.
+  default:
+    "bg-primary text-primary-foreground not-disabled:hover:bg-primary/90 not-disabled:motion-safe:active:scale-[0.98] disabled:bg-primary-disabled disabled:text-primary-disabled-foreground disabled:opacity-100",
   // R-17: the solid pair, deep red with white text in both themes (never the dark theme's light red)
   destructive:
-    "bg-destructive-solid text-destructive-solid-foreground hover:bg-destructive-solid/90",
-  outline: `${CONTROL_BOUNDARY_CLASS} hover:bg-accent hover:text-accent-foreground`,
-  secondary: "bg-secondary text-secondary-foreground hover:bg-secondary/80",
-  ghost: "hover:bg-accent hover:text-accent-foreground",
-  link: "text-primary underline-offset-4 hover:underline",
+    "bg-destructive-solid text-destructive-solid-foreground not-disabled:hover:bg-destructive-solid/90",
+  outline: `${CONTROL_BOUNDARY_CLASS} not-disabled:hover:bg-accent not-disabled:hover:text-accent-foreground`,
+  secondary: "bg-secondary text-secondary-foreground not-disabled:hover:bg-secondary/80",
+  ghost: "not-disabled:hover:bg-accent not-disabled:hover:text-accent-foreground",
+  link: "text-primary underline-offset-4 not-disabled:hover:underline",
 } as const;
 
 export const BUTTON_SIZE_CLASSES = {

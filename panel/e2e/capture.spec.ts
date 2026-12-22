@@ -439,6 +439,9 @@ async function walkPages(page: Page, fake: Fake): Promise<void> {
   await visit(page, "/data", "data");
 
   await visit(page, "/actions", "approvals");
+  // P24.01 (ADR-0060): the Projects list's own path and the Activity page of the new sidebar
+  await visit(page, "/projects", "projects-list");
+  await visit(page, "/activity", "activity");
   await visit(page, "/actions/guardrails", "guardrails");
   await page.getByRole("switch", { name: /Allow ad account changes/ }).click();
   await shoot(page, "dialog-allow-ad-account-changes", "dialog");

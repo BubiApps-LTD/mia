@@ -10,6 +10,12 @@ import {
   SELECT_CLASS,
   SWITCH_CLASS,
 } from "../src/theme/controls";
+import {
+  FRESHNESS_BUCKETS,
+  FRESHNESS_STATES,
+  FRESHNESS_TONE_CLASS,
+  FRESHNESS_WORDS,
+} from "../src/shell/freshness";
 import { decodePng, pixelContrast, type Image } from "./png";
 
 // Rendered contrast (P13.01, ADR-0035, regression for O-01). Token math holds for flat fills but
@@ -225,3 +231,131 @@ test("the probe catches a 1 px boundary at DPR 1.25 (the measurement is live)", 
   expect(worst).toBeLessThan(3);
   await page.context().close();
 });
+
+// P24.01 (ADR-0060, J-21): the freshness pill's four states and the demo segment, drawn with the
+// pill's own tone classes on its surface (card) and on the page, in both themes. Each tone must read
+// as text (4.5:1), and under the three dichromat simulations (Machado, Oliveira and Fernandes 2009,
+// severity 1, applied in linear RGB to the drawn pixels) Quiet and Failing must never look alike.
+
+type Rgb = [number, number, number];
+
+const CVD: Record<string, number[][]> = {
+  protanopia: [
+    [0.152286, 1.052583, -0.204868],
+    [0.114503, 0.786281, 0.099216],
+    [-0.003882, -0.048116, 1.051998],
+  ],
+  deuteranopia: [
+    [0.367322, 0.860646, -0.227968],
+    [0.280085, 0.672501, 0.047413],
+    [-0.01182, 0.04294, 0.968881],
+  ],
+  tritanopia: [
+    [1.255528, -0.076749, -0.178779],
+    [-0.078411, 0.930809, 0.147602],
+    [0.004733, 0.691367, 0.3039],
+  ],
+};
+
+const lin = (c: number) => {
+  const v = c / 255;
+  return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+};
+
+function simulate(px: Rgb, matrix: number[][] | null): Rgb {
+  const l = px.map(lin);
+  if (matrix === null) return l as Rgb;
+  return matrix.map((row) =>
+    Math.min(
+      1,
+      Math.max(
+        0,
+        (row[0] ?? 0) * (l[0] ?? 0) + (row[1] ?? 0) * (l[1] ?? 0) + (row[2] ?? 0) * (l[2] ?? 0),
+      ),
+    ),
+  ) as Rgb;
+}
+
+/** CIE76 colour difference of two linear-RGB colours (D65). */
+function deltaE([r1, g1, b1]: Rgb, [r2, g2, b2]: Rgb): number {
+  const lab = (r: number, g: number, b: number): Rgb => {
+    const xyz = [
+      (0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047,
+      0.2126 * r + 0.7152 * g + 0.0722 * b,
+      (0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883,
+    ].map((t) => (t > 216 / 24389 ? Math.cbrt(t) : ((24389 / 27) * t + 16) / 116));
+    const [x, y, z] = xyz as Rgb;
+    return [116 * y - 16, 500 * (x - y), 200 * (y - z)];
+  };
+  const a = lab(r1, g1, b1);
+  const b = lab(r2, g2, b2);
+  return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+}
+
+function pillSpecimen(): string {
+  const surfaces = ["card", "background"].map((surface) => {
+    const cells = FRESHNESS_BUCKETS.map(
+      (bucket) =>
+        `<div data-pill-swatch="${bucket}" data-surface="${surface}" style="width:32px;height:32px;padding:8px;background:var(--${surface})"><div class="${FRESHNESS_TONE_CLASS[bucket]}" style="width:16px;height:16px;background:currentColor"></div></div>`,
+    ).join("");
+    return `<div style="display:flex;gap:8px;padding:16px 24px">${cells}</div>`;
+  });
+  return `<div id="pill-specimen" style="position:fixed;inset:0;z-index:2147483647;background:var(--background)">${surfaces.join("")}</div>`;
+}
+
+test("the freshness pill's states have four words and the tone classes Quiet never shares with Failing", () => {
+  const words = FRESHNESS_STATES.map((s) => FRESHNESS_WORDS[s]);
+  expect(new Set(words).size).toBe(4);
+  expect(FRESHNESS_TONE_CLASS.quiet).toBe("text-muted-foreground");
+  expect(FRESHNESS_TONE_CLASS.quiet).not.toBe(FRESHNESS_TONE_CLASS.failing);
+  expect(FRESHNESS_TONE_CLASS.quiet).not.toMatch(/warning|destructive/);
+});
+
+for (const theme of THEMES) {
+  test(`freshness pill states hold their contrast and stay apart under colour-vision simulation: ${theme}`, async ({
+    browser,
+  }) => {
+    const page = await open(browser, theme, 1);
+    await page.goto("/");
+    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    await page.evaluate(
+      `document.body.insertAdjacentHTML("beforeend", ${JSON.stringify(pillSpecimen())})`,
+    );
+    await expect(page.locator("#pill-specimen [data-pill-swatch]")).toHaveCount(
+      2 * FRESHNESS_BUCKETS.length,
+    );
+    const img = decodePng(await page.screenshot({ animations: "disabled", caret: "hide" }));
+    const drawn = new Map<string, { fg: Rgb; bg: Rgb }>();
+    const failures: string[] = [];
+    for (const swatch of await page.locator("#pill-specimen [data-pill-swatch]").all()) {
+      const box = await swatch.boundingBox();
+      expect(box).not.toBeNull();
+      if (box === null) continue;
+      const fg = img.pixel(box.x + 16, box.y + 16);
+      const bg = img.pixel(box.x + 3, box.y + 3);
+      const [bucket, surface] = await Promise.all(
+        ["data-pill-swatch", "data-surface"].map((a) => swatch.getAttribute(a)),
+      );
+      drawn.set(`${String(bucket)} on ${String(surface)}`, { fg, bg });
+      const ratio = pixelContrast(fg, bg);
+      if (ratio < 4.5)
+        failures.push(`${String(bucket)} on ${String(surface)}: ${ratio.toFixed(2)}`);
+    }
+    for (const surface of ["card", "background"]) {
+      const quiet = drawn.get(`quiet on ${surface}`)?.fg;
+      const failing = drawn.get(`failing on ${surface}`)?.fg;
+      expect(quiet && failing).toBeTruthy();
+      if (quiet === undefined || failing === undefined) continue;
+      for (const [name, matrix] of [["normal vision", null], ...Object.entries(CVD)] as [
+        string,
+        number[][] | null,
+      ][]) {
+        const d = deltaE(simulate(quiet, matrix), simulate(failing, matrix));
+        if (d < 10)
+          failures.push(`Quiet vs Failing on ${surface}, ${name}: dE ${d.toFixed(1)} < 10`);
+      }
+    }
+    expect(failures).toEqual([]);
+    await page.context().close();
+  });
+}

@@ -36,6 +36,7 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { SELECT_CLASS } from "@/projects/shared";
 import { LocalTime } from "@/components/local-time";
+import { publishedText } from "@/connections/shared";
 import { ProviderMark } from "@/sources/provider-mark";
 import { demoWindowLabel } from "@/setup/steps";
 import { isProviderId } from "@/sources/shared";
@@ -441,12 +442,12 @@ function PreviewPane({
   table,
   project,
   scope,
-  generation,
+  publishedAt,
 }: {
   table: string;
   project: string;
   scope: string;
-  generation: number | null;
+  publishedAt: string | null;
 }) {
   const detail = useDataTable(table);
   const preview = useTablePreview(table, project, PREVIEW_LIMIT);
@@ -477,7 +478,7 @@ function PreviewPane({
           </Link>
         </div>
         <p data-testid="preview-provenance" className="text-xs text-muted-foreground">
-          Snapshot {generation ?? "none"}
+          {publishedText(publishedAt)}
           {lastPull === undefined ? null : lastPull === null ? (
             " · Not synced yet"
           ) : (
@@ -955,16 +956,7 @@ export function DataPage({ search: given = {} }: { search?: DataSearch } = {}) {
             </p>
           )}
           {data?.generation === null || data === undefined ? null : (
-            <p className="text-xs text-muted-foreground">
-              Published snapshot {data.generation}
-              {data.published_at === null ? null : (
-                <>
-                  {" · "}
-                  <LocalTime value={data.published_at} />
-                </>
-              )}
-              .
-            </p>
+            <p className="text-xs text-muted-foreground">{publishedText(data.published_at)}.</p>
           )}
         </div>
         {data === undefined || data.generation === null ? null : (
@@ -1014,7 +1006,7 @@ export function DataPage({ search: given = {} }: { search?: DataSearch } = {}) {
                     table={search.table}
                     project={project}
                     scope={scope}
-                    generation={data.generation}
+                    publishedAt={data.published_at}
                   />
                   <NotesPane table={search.table} scope={scope} />
                 </>

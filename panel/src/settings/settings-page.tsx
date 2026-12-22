@@ -35,6 +35,7 @@ import { PasswordInput } from "@/components/password-input";
 import { describeUserAgent } from "@/lib/user-agent";
 import { SETTINGS_PAGES } from "@/shell/nav";
 import { LocalTime } from "@/components/local-time";
+import { publishedText } from "@/connections/shared";
 
 type LogLevel = "DEBUG" | "INFO" | "WARNING" | "ERROR" | "CRITICAL";
 const LOG_LEVELS: LogLevel[] = ["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"];
@@ -1052,10 +1053,8 @@ function AboutSection({ state }: { state: SettingsState }) {
           <dd className="font-mono">
             {about.open_file_limit == null ? "unlimited" : String(about.open_file_limit)}
           </dd>
-          <dt className="text-muted-foreground">Published snapshot</dt>
-          <dd className="font-mono">
-            {about.generation === null ? "none" : String(about.generation)}
-          </dd>
+          <dt className="text-muted-foreground">Data agents read</dt>
+          <dd className="font-mono">{publishedText(about.published_at)}</dd>
         </dl>
       </details>
       <p className="text-sm text-muted-foreground">

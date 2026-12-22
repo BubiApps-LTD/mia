@@ -610,7 +610,9 @@ describe("settings page", () => {
     const details = within(about).getByText("Technical details").closest("details");
     expect(details).not.toBeNull();
     expect(details).toHaveTextContent("State schema");
-    expect(details).toHaveTextContent("Published snapshot4");
+    // P24.01 (J-18): the published time in UTC, never the internal generation number
+    expect(details).toHaveTextContent("Data agents readPublished 2026-10-31 09:00 UTC");
+    expect(details).not.toHaveTextContent(/snapshot/i);
     expect(details).toHaveTextContent("Open-file limit65536");
     expect(details).not.toHaveAttribute("open");
     expect(within(about).queryByRole("note")).toBeNull();

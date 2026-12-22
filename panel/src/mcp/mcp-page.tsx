@@ -135,7 +135,7 @@ function TokenRow({ token, projects }: { token: McpTokenInfo; projects: Project[
 }
 
 /** The recent MCP tool calls; arguments and errors are what the agent sent and saw (plain text, S-08). */
-function RecentCalls({ tokens }: { tokens: McpTokenInfo[] }) {
+export function RecentCalls({ tokens }: { tokens: McpTokenInfo[] }) {
   const id = useId();
   const [tokenId, setTokenId] = useState("");
   // V-38: the list refreshes itself while the tab is open; "Updated …" says how fresh it is

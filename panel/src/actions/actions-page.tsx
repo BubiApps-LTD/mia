@@ -10,6 +10,7 @@ import { MasterSwitchBadge } from "@/actions/write-settings";
 import { platformLabel, words } from "@/actions/shared";
 import { StatusBadge } from "@/actions/status-badge";
 import { QueryFallback } from "@/components/states";
+import { StatusHeader } from "@/components/status-header";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -112,6 +113,13 @@ export function ActionsPage() {
           guardrails before sending it.
         </p>
       </header>
+      {list.data === undefined ? null : (
+        <StatusHeader
+          tone={waiting === null ? "fresh" : "attention"}
+          word={waiting === null ? "Nothing waits" : "Waiting for you"}
+          cause={waiting === null ? "No suggested change waits for your approval." : `${waiting}.`}
+        />
+      )}
       <GuardrailsSummary />
       <section className="space-y-3" aria-labelledby="actions-proposals">
         <h2 id="actions-proposals" className="text-lg font-semibold">
@@ -131,7 +139,6 @@ export function ActionsPage() {
             <QueryFallback query={list} label="changes" />
             {list.data === undefined ? null : (
               <>
-                {waiting === null ? null : <p className="text-sm font-medium">{waiting}.</p>}
                 {list.data.proposals.length === 0 ? (
                   <p className="rounded-lg border border-dashed border-border p-6 text-center text-muted-foreground">
                     {view === "open"

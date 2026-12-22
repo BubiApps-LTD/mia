@@ -287,7 +287,9 @@ const API: Record<string, unknown> = {
 };
 
 const PAGES: { path: string; crumb: string; active: string | null }[] = [
-  { path: "/", crumb: "Projects", active: "Projects" },
+  { path: "/", crumb: "Home", active: "Home" },
+  { path: "/projects", crumb: "Projects", active: "Projects" },
+  { path: "/activity", crumb: "Activity", active: "Activity" },
   { path: "/projects/p-1/overview", crumb: "Overview", active: "Projects" },
   { path: "/projects/p-1/sources", crumb: "Sources", active: "Projects" },
   { path: "/projects/p-1/apps", crumb: "Apps", active: "Projects" },
@@ -299,15 +301,15 @@ const PAGES: { path: string; crumb: string; active: string | null }[] = [
   {
     path: "/connections/unassigned",
     crumb: "Needs project assignment",
-    // V-28: nothing waits in the fixture, so the sidebar has no "Needs assignment" item
-    active: null,
+    // P24.01 (ADR-0060): not a sidebar item; it belongs to Connections
+    active: "Connections",
   },
   { path: "/connections/conn-x", crumb: "conn-x", active: "Connections" },
   { path: "/data", crumb: "Data", active: "Data" },
   { path: "/actions", crumb: "Approvals", active: "Approvals" },
   { path: "/actions/prop_1", crumb: "Suggested change prop_1", active: "Approvals" },
   { path: "/actions/guardrails", crumb: "Guardrails", active: "Approvals" },
-  { path: "/agents", crumb: "Agents", active: "Agents" },
+  { path: "/agents", crumb: "Agents & access", active: "Agents & access" },
   { path: "/settings/general", crumb: "General", active: "Settings" },
   { path: "/settings/security", crumb: "Security", active: "Settings" },
   { path: "/settings/backups", crumb: "Backups", active: "Settings" },
@@ -318,11 +320,13 @@ const PAGES: { path: string; crumb: string; active: string | null }[] = [
 ];
 
 const SIDEBAR: [string, string][] = [
-  ["Projects", "/"],
+  ["Home", "/"],
   ["Approvals", "/actions"],
+  ["Activity", "/activity"],
+  ["Projects", "/projects"],
   ["Data", "/data"],
   ["Connections", "/connections"],
-  ["Agents", "/agents"],
+  ["Agents & access", "/agents"],
   ["Settings", "/settings/general"],
 ];
 
@@ -448,7 +452,7 @@ test("the keyboard reaches the skip link first and the page content through it",
   await expectShell(page, "/data");
   for (let i = 0; i < 4; i += 1) await page.keyboard.press("Tab");
   await expect(
-    page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Projects" }),
+    page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Home" }),
   ).toBeFocused();
 });
 
@@ -630,7 +634,7 @@ test("below 1024 px the sidebar is a drawer opened from the top bar", async ({ p
   await expect(page.getByRole("dialog")).toHaveCount(0);
   // following a link closes the drawer
   await page.getByRole("button", { name: "Toggle sidebar" }).click();
-  await page.getByRole("dialog").getByRole("link", { name: "Agents" }).click();
+  await page.getByRole("dialog").getByRole("link", { name: "Agents & access" }).click();
   await expect(page).toHaveURL(/\/agents$/);
   await expect(page.getByRole("dialog")).toHaveCount(0);
 });

@@ -27,6 +27,10 @@
   --popover-foreground: oklch(0.183 0.031 263.4);
   --primary: oklch(0.183 0.031 263.4);
   --primary-foreground: oklch(0.97 0.007 97.4);
+  /* P24.01 (J-13): the disabled primary button has its own pair, lower in contrast than the enabled
+     ink/brass fill and without hover, so it never reads as clickable in either theme. */
+  --primary-disabled: oklch(0.885 0.014 254);
+  --primary-disabled-foreground: oklch(0.505 0.033 261.4);
   --secondary: oklch(0.947 0.01 252.8);
   --secondary-foreground: oklch(0.208 0.04 265.8);
   --muted: oklch(0.947 0.01 252.8);
@@ -80,6 +84,8 @@
   --popover-foreground: oklch(0.97 0.007 97.4);
   --primary: oklch(0.757 0.114 84.2);
   --primary-foreground: oklch(0.183 0.031 263.4);
+  --primary-disabled: oklch(0.328 0.053 265.9);
+  --primary-disabled-foreground: oklch(0.709 0.029 260.3);
   --secondary: oklch(0.279 0.037 260);
   --secondary-foreground: oklch(0.968 0.007 247.9);
   --muted: oklch(0.279 0.037 260);
@@ -124,6 +130,8 @@
   --color-popover-foreground: var(--popover-foreground);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
+  --color-primary-disabled: var(--primary-disabled);
+  --color-primary-disabled-foreground: var(--primary-disabled-foreground);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
   --color-muted: var(--muted);

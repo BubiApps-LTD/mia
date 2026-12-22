@@ -15,6 +15,14 @@ export function formatUtc(value: string): string {
 }
 
 /**
+ * When the data agents read was published, in the one UTC format (P24.01, J-18): operator text says
+ * "Published 2026-12-21 14:05 UTC", never an internal generation number.
+ */
+export function publishedText(publishedAt: string | null): string {
+  return publishedAt === null ? "Not published yet" : `Published ${formatUtc(publishedAt)}`;
+}
+
+/**
  * A moment as the reader's local time (U-55, P13.23): "Nov 5, 4:50 AM" in the current year,
  * "Nov 5, 2025, 4:50 AM" otherwise. The exact UTC time goes in the hover title (`formatUtc`).
  */

@@ -934,7 +934,10 @@ describe("Agents page tokens and calls", () => {
   it("is linked from the sidebar (P13.04)", async () => {
     renderPanel(new FakeMcp(), "/");
     const nav = await screen.findByRole("navigation", { name: "Main" });
-    expect(within(nav).getByRole("link", { name: "Agents" })).toHaveAttribute("href", "/agents");
+    expect(within(nav).getByRole("link", { name: "Agents & access" })).toHaveAttribute(
+      "href",
+      "/agents",
+    );
   });
 });
 

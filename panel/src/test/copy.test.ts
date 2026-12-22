@@ -48,6 +48,10 @@ function copyOf(path: string, text: string): { line: number; value: string }[] {
 
 /** Retired wording and the rule that retired it. */
 const RETIRED: [RegExp, string][] = [
+  [
+    /\bGEN\b|\bgeneration\b|^(published )?snapshot$/i,
+    'J-18 (P24.01): "Published 2026-12-21 14:05 UTC", never an internal generation number',
+  ],
   [/\bmaster key\b/i, 'glossary: "encryption key" (docs and CLI keep "master key")'],
   [/official setup guide/i, "a guide link names its destination (connector.yaml guide titles)"],
   [/\b(un)?bind(s|ing|ings)?\b|\bbound\b/i, 'glossary: "assign" / "remove assignment"'],
@@ -127,7 +131,11 @@ describe("panel copy (P13.14)", () => {
         .split("\n")
         .map((line, i) => ({ line, at: `${path.replace(/^\.\.\//, "src/")}:${String(i + 1)}` }))
         .filter(({ line }) => line.includes("formatUtc("))
-        .filter(({ line }) => !/function formatUtc\(|\btitle\b/.test(line))
+        // P24.01 (J-18, P24 binding rule "Times are UTC in one format"): the published time of the
+        // data agents read is "Published 2026-12-21 14:05 UTC", written by publishedText only
+        .filter(
+          ({ line }) => !/function formatUtc\(|\btitle\b|`Published \$\{formatUtc\(/.test(line),
+        )
         .map(({ at, line }) => `${at}: ${line.trim()}`),
     );
     expect(offending).toEqual([]);

@@ -37,7 +37,7 @@ Longer per-phase history: [status notes](docs/todo/status-notes.md).
 | P21 | IN_PROGRESS | Agent-first setup | open P21.14 (phase review; P21.06 done with the smoke measurement; P21.09–P21.13 done) ([notes](docs/todo/status-notes.md#p21)) |
 | P22 | DONE | Demo story | — (P22.01–P22.08 done; phase review r0–r2 fixed; the r2 K2 red `test_callers_use_the_name_constants` fixed in 654ee9f5) ([notes](docs/todo/status-notes.md#p22)) |
 | P23 | IN_PROGRESS | Brand system | open P23.05, P23.06, P23.07 (phase review; P23.01–P23.04 done: the nameplate files, one token set, vendor files or text tiles behind one flag, the brand page and the hashed forbidden-name scan) |
-| P24 | NOT_STARTED | Panel console | P24.01 (after P23, soft) |
+| P24 | IN_PROGRESS | Panel console | open P24.03, P24.09, P24.12 (P24.01 done: the ADR-0060 sidebar, the freshness pill, the disabled primary pair, published time in UTC, state headers) |
 | P25 | NOT_STARTED | README, media, docs and discoverability | P25.01 (after P24, soft); P25.06 is the last README change; P25.09 and P25.10 (⏸M43) follow it |
 
 ## Next task
@@ -411,12 +411,12 @@ cd panel && pnpm exec playwright test e2e/brand.spec.ts e2e/contrast-rendered.sp
 
 ## P24 — Panel console
 
-- **Durum:** NOT_STARTED
+- **Durum:** IN_PROGRESS
 - **Bağımlılık:** P23
 - **Amaç:** The panel becomes a console that answers "is MIA working, what did my agent do, does anything need me": one shell with two themes and a freshness pill, Home at `/`, an Activity stream with `activity_list`, one Approvals inbox with every state, the project, Connections and Memory screens, Agents & access with expiry and last call, human pages at 390 px, a command palette and a System & security page, each with its MCP counterpart or documented exception (R-MCP) ([specs](docs/product/public-readiness-panel-readme-tasks.md#p2401), [ADR-0060](docs/architecture/adr/0060-panel-information-architecture-home-activity-system.md), [mockups](docs/research/public-readiness-2026-12/panel-mockups/README.md)).
 
 ### Tasks
-- [ ] ⛓P23.01,P23.02,P20.01 **P24.01 — Shell: two themes, a freshness pill, the new nav and state headers.** Spec: [P24](docs/product/public-readiness-panel-readme-tasks.md#p2401). Kritik yol.
+- [x] ⛓P23.01,P23.02,P20.01 **P24.01 — Shell: two themes, a freshness pill, the new nav and state headers.** Spec: [P24](docs/product/public-readiness-panel-readme-tasks.md#p2401). Kritik yol.
 - [ ] ⛓P24.01,P24.03,P24.04,P24.09,P24.10,P22.08,P20.06 **P24.02 — Home at `/`: needs you, freshness, agent activity, memory changes.** Spec: [P24](docs/product/public-readiness-panel-readme-tasks.md#p2402). Kritik yol.
 - [ ] ⛓P24.01 **P24.03 — Activity page and `activity_list` with export.** Spec: [P24](docs/product/public-readiness-panel-readme-tasks.md#p2403). Kritik yol.
 - [ ] ⛓P24.01,P24.12,P19.04,P17.27,P22.06 **P24.04 — One Approvals inbox: ad proposals and held memory edits, every state, the reject sheet and the trail.** Spec: [P24](docs/product/public-readiness-panel-readme-tasks.md#p2404). Kritik yol.

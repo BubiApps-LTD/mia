@@ -75,7 +75,7 @@ export function ProjectsList() {
         <h1 className="text-2xl font-semibold">Projects</h1>
         {list === undefined || list.length === 0 ? null : (
           <Button asChild variant="outline">
-            <Link to="/" hash="new-project">
+            <Link to="/projects" hash="new-project">
               <PlusIcon aria-hidden="true" />
               New project
             </Link>
@@ -121,7 +121,7 @@ export function ProjectsList() {
           title="Create your first project"
           action={
             <Button asChild>
-              <Link to="/" hash="new-project">
+              <Link to="/projects" hash="new-project">
                 New project
               </Link>
             </Button>
@@ -270,7 +270,7 @@ function NewProjectDialog() {
     <Dialog
       open={open}
       onOpenChange={(next) => {
-        if (!next) void navigate({ to: "/", hash: "" });
+        if (!next) void navigate({ to: "/projects", hash: "" });
       }}
     >
       <DialogContent>{open ? <NewProjectForm /> : null}</DialogContent>

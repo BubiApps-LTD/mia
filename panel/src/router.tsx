@@ -9,6 +9,7 @@ import {
   redirect,
 } from "@tanstack/react-router";
 
+import { ActivityPage } from "@/activity/activity-page";
 import { ActionsPage } from "@/actions/actions-page";
 import { ProposalPage } from "@/actions/proposal-page";
 import { GuardrailsPage } from "@/actions/write-settings";
@@ -161,6 +162,19 @@ const homeRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/",
   component: HomePage,
+});
+
+// P24.01 (ADR-0060): the Projects list has its own path; `/` keeps it until Home lands (P24.02).
+const projectsRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: "/projects",
+  component: HomePage,
+});
+
+const activityRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: "/activity",
+  component: ActivityPage,
 });
 
 const projectRoute = createRoute({
@@ -421,6 +435,8 @@ const routeTree = rootRoute.addChildren([
   ]),
   shellRoute.addChildren([
     homeRoute,
+    projectsRoute,
+    activityRoute,
     projectRoute.addChildren([
       projectIndexRoute,
       projectOverviewRoute,

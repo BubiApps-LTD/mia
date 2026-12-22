@@ -21,7 +21,7 @@ import {
 } from "@/components/ui/empty";
 import { unassignedCount } from "@/connections/state";
 import { SELECT_CLASS } from "@/projects/shared";
-import { LocalTime } from "@/components/local-time";
+import { publishedText } from "@/connections/shared";
 
 type Project = UnassignedList["projects"][number];
 
@@ -263,14 +263,8 @@ export function UnassignedPage() {
       ) : (
         <>
           <p className="text-sm text-muted-foreground">
-            Published snapshot {data.generation}
-            {data.published_at === null ? null : (
-              <>
-                {" · "}
-                <LocalTime value={data.published_at} />
-              </>
-            )}
-            .{data.truncated ? " Only the first items are shown." : null}
+            {publishedText(data.published_at)}.
+            {data.truncated ? " Only the first items are shown." : null}
           </p>
           {SECTIONS.map((section) => {
             const items = data[section.key];

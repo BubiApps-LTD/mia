@@ -34,6 +34,8 @@ class FakePanel {
   unassigned = 3;
   version = "0.9.2";
   calls: string[] = [];
+  /** P24.01: the connections the freshness pill counts. */
+  connections: unknown[] = [];
 
   client() {
     return createApiClient({
@@ -88,6 +90,7 @@ class FakePanel {
       });
     }
     if (path === "/api/actions") return json({ pending_approval: this.pending, proposals: [] });
+    if (path === "/api/connections") return json(this.connections);
     if (path === "/api/unassigned") {
       const item = (value: string) => ({
         kind: "campaign",
@@ -112,6 +115,32 @@ class FakePanel {
     }
     return json({ detail: `not in this fake: ${path}` }, 404);
   }
+}
+
+/** A connection summary with just the fields the status model reads (connections/state.ts). */
+function connection(id: string, overrides: Record<string, unknown> = {}): unknown {
+  return {
+    connection_id: id,
+    status: "active",
+    expires_at: null,
+    credential_set: true,
+    needs_sign_in: false,
+    demo: false,
+    sync: {
+      activity: "idle",
+      has_data: true,
+      feeds_total: 1,
+      feeds_done: 1,
+      feeds_failed: 0,
+      feeds_retrying: 0,
+      feeds_attention: 0,
+      awaiting_publish: false,
+      next_run_at: null,
+      covered_through: "2026-12-20",
+      can_sync_now: true,
+    },
+    ...overrides,
+  };
 }
 
 function json(body: unknown, status = 200): Response {
@@ -139,7 +168,9 @@ async function openMenu(name: RegExp) {
 
 // Every signed-in page, with the breadcrumb it shows and the sidebar item it marks.
 const PAGES: { path: string; crumbs: string[]; active: string | null }[] = [
-  { path: "/", crumbs: ["Projects"], active: "Projects" },
+  { path: "/", crumbs: ["Home"], active: "Home" },
+  { path: "/projects", crumbs: ["Projects"], active: "Projects" },
+  { path: "/activity", crumbs: ["Activity"], active: "Activity" },
   {
     path: "/projects/p-1/overview",
     crumbs: ["Projects", "Snap Notes", "Overview"],
@@ -171,7 +202,7 @@ const PAGES: { path: string; crumbs: string[]; active: string | null }[] = [
   {
     path: "/connections/unassigned",
     crumbs: ["Connections", "Needs project assignment"],
-    active: "Needs assignment (3)",
+    active: "Connections",
   },
   { path: "/connections/conn-ads", crumbs: ["Connections", "conn-ads"], active: "Connections" },
   { path: "/data", crumbs: ["Data"], active: "Data" },
@@ -182,7 +213,7 @@ const PAGES: { path: string; crumbs: string[]; active: string | null }[] = [
     active: "Approvals",
   },
   { path: "/actions/guardrails", crumbs: ["Approvals", "Guardrails"], active: "Approvals" },
-  { path: "/agents", crumbs: ["Agents"], active: "Agents" },
+  { path: "/agents", crumbs: ["Agents & access"], active: "Agents & access" },
   { path: "/settings/general", crumbs: ["Settings", "General"], active: "Settings" },
   { path: "/settings/security", crumbs: ["Settings", "Security"], active: "Settings" },
   { path: "/settings/backups", crumbs: ["Settings", "Backups"], active: "Settings" },
@@ -202,16 +233,15 @@ afterEach(() => {
 });
 
 describe("app shell (P13.04)", () => {
-  it("shows the sidebar groups in order with the Agents and Approvals labels on their old paths", async () => {
+  it("shows the ADR-0060 sidebar groups in order, Approvals and Agents & access on their old paths", async () => {
     renderAt(new FakePanel(), "/");
     const nav = await sidebarNav();
-    await within(nav).findByRole("link", { name: "Needs assignment (3)" });
     const groups = within(nav).getAllByRole("list");
     expect(
       groups.map(
         (g) => document.getElementById(g.getAttribute("aria-labelledby") ?? "")?.textContent,
       ),
-    ).toEqual(["Work", "Setup", "System"]);
+    ).toEqual(["Work", "Data", "Setup", "System"]);
     expect(
       groups.map((g) =>
         within(g)
@@ -219,8 +249,9 @@ describe("app shell (P13.04)", () => {
           .map((l) => l.textContent),
       ),
     ).toEqual([
-      ["Projects", "Approvals", "Data"],
-      ["Connections", "Needs assignment (3)", "Agents"],
+      ["Home", "Approvals", "Activity"],
+      ["Projects", "Data"],
+      ["Connections", "Agents & access"],
       ["Settings"],
     ]);
     const hrefs = Object.fromEntries(
@@ -229,53 +260,48 @@ describe("app shell (P13.04)", () => {
         .map((link) => [link.textContent, link.getAttribute("href")]),
     );
     expect(hrefs).toEqual({
-      Projects: "/",
+      Home: "/",
       Approvals: "/actions",
+      Activity: "/activity",
+      Projects: "/projects",
       Data: "/data",
       Connections: "/connections",
-      "Needs assignment (3)": "/connections/unassigned",
-      Agents: "/agents",
+      "Agents & access": "/agents",
       Settings: "/settings/general",
     });
     expect(within(nav).queryByRole("link", { name: "MCP" })).toBeNull();
     expect(within(nav).queryByRole("link", { name: "Actions" })).toBeNull();
+    // P24.01: "Needs project assignment" left the sidebar (Home lists it, P24.02)
+    expect(nav).not.toHaveTextContent(/assignment/i);
   });
 
-  it("shows the square mark in the sidebar header (P23.01)", async () => {
+  it("shows the nameplate in the sidebar header (P23.01, P24.01)", async () => {
     renderAt(new FakePanel(), "/");
     await sidebarNav();
     const logo = screen.getByRole("img", { name: "MIA" });
-    expect(logo).toHaveAttribute("src", "/brand/mia-mark.svg");
+    expect(logo).toHaveAttribute("src", "/brand/mia-logo-dark.svg");
     expect(logo.closest("a")).toHaveAttribute("href", "/");
   });
 
-  it("badges pending approvals and items that need a project", async () => {
+  it("badges pending approvals only", async () => {
     renderAt(new FakePanel(), "/");
     const nav = await sidebarNav();
     const approvals = within(nav).getByRole("link", { name: "Approvals" }).closest("li");
     await waitFor(() => {
       expect(approvals).toHaveTextContent("2 waiting for approval");
     });
-    // V-28: the count is part of the item's label
-    expect(await within(nav).findByRole("link", { name: "Needs assignment (3)" })).toHaveAttribute(
-      "href",
-      "/connections/unassigned",
-    );
+    expect(nav).not.toHaveTextContent("without a project");
   });
 
   it("shows no badge when nothing waits", async () => {
     const panel = new FakePanel();
     panel.pending = 0;
-    panel.unassigned = 0;
     renderAt(panel, "/");
     const nav = await sidebarNav();
     await waitFor(() => {
-      expect(panel.calls).toContain("GET /api/unassigned");
+      expect(panel.calls).toContain("GET /api/actions");
     });
     expect(nav).not.toHaveTextContent("waiting for approval");
-    expect(nav).not.toHaveTextContent("without a project");
-    // V-28: an empty "Needs assignment" is not in the sidebar at all
-    expect(nav).not.toHaveTextContent("Needs assignment");
   });
 
   for (const page of PAGES) {
@@ -307,14 +333,17 @@ describe("app shell (P13.04)", () => {
     expect(screen.getByText("This page doesn't exist or was moved.")).toBeInTheDocument();
     expect(
       within(screen.getByRole("main")).getByRole("link", { name: "Go to projects" }),
-    ).toHaveAttribute("href", "/");
+    ).toHaveAttribute("href", "/projects");
   });
 
   it("links each breadcrumb ancestor to its page", async () => {
     renderAt(new FakePanel(), "/projects/p-1/repos");
     const crumbs = await screen.findByRole("navigation", { name: "Breadcrumb" });
     await within(crumbs).findByRole("link", { name: "Snap Notes" });
-    expect(within(crumbs).getByRole("link", { name: "Projects" })).toHaveAttribute("href", "/");
+    expect(within(crumbs).getByRole("link", { name: "Projects" })).toHaveAttribute(
+      "href",
+      "/projects",
+    );
     expect(within(crumbs).getByRole("link", { name: "Snap Notes" })).toHaveAttribute(
       "href",
       "/projects/p-1/overview",
@@ -326,12 +355,13 @@ describe("app shell (P13.04)", () => {
     const nav = await sidebarNav();
     for (const [label, path] of [
       ["Approvals", "/actions"],
+      ["Activity", "/activity"],
+      ["Projects", "/projects"],
       ["Data", "/data"],
       ["Connections", "/connections"],
-      ["Needs assignment (3)", "/connections/unassigned"],
-      ["Agents", "/agents"],
+      ["Agents & access", "/agents"],
       ["Settings", "/settings/general"],
-      ["Projects", "/"],
+      ["Home", "/"],
     ] as const) {
       fireEvent.click(within(nav).getByRole("link", { name: label }));
       await waitFor(() => {
@@ -343,6 +373,106 @@ describe("app shell (P13.04)", () => {
       );
     }
   });
+});
+
+describe("freshness pill (P24.01, J-16, J-21)", () => {
+  function topBar() {
+    const header = screen.getByRole("navigation", { name: "Breadcrumb" }).closest("header");
+    expect(header).not.toBeNull();
+    return header as HTMLElement;
+  }
+
+  it("counts connections by state with icon, count and word, the unit in its name", async () => {
+    const panel = new FakePanel();
+    panel.connections = [
+      connection("a"),
+      connection("b"),
+      connection("c", { status: "untested" }),
+      connection("d", { status: "auth_error" }),
+      connection("e", { status: "auth_error" }),
+      connection("f", { credential_set: false }),
+      connection("g", { demo: true }),
+    ];
+    renderAt(panel, "/data");
+    await sidebarNav();
+    const pill = await within(topBar()).findByRole("link", { name: /^Freshness:/ });
+    expect(pill).toHaveAccessibleName(
+      "Freshness: 6 connections · 2 Fresh · 1 Quiet · 2 Failing · 1 Off · 1 Demo data",
+    );
+    expect(pill).toHaveAttribute("href", "/connections");
+    expect(pill).toHaveAttribute(
+      "title",
+      "Connections by state: 6 connections · 2 fresh · 1 quiet · 2 failing · 1 off · 1 demo data",
+    );
+    expect(pill).toHaveAttribute("data-freshness", "failing");
+    const segments = [...pill.querySelectorAll("[data-state]")].map((el) => [
+      el.getAttribute("data-state"),
+      el.textContent,
+      el.querySelector("svg")?.getAttribute("data-icon"),
+    ]);
+    expect(segments).toEqual([
+      ["fresh", "2 Fresh", "fresh"],
+      ["quiet", "1 Quiet", "quiet"],
+      ["failing", "2 Failing", "failing"],
+      ["off", "1 Off", "off"],
+      ["demo", "1 Demo data", "demo"],
+    ]);
+    // Quiet is the neutral muted colour, never the warning colour of Blocked or Failing (J-21)
+    const quiet = pill.querySelector('[data-state="quiet"]');
+    expect(quiet).toHaveClass("text-muted-foreground");
+    expect(quiet?.className).not.toMatch(/warning|destructive/);
+    expect(pill.querySelector('[data-state="failing"]')).toHaveClass("text-destructive");
+  });
+
+  it("shows only the demo segment while every connection is demo data", async () => {
+    const panel = new FakePanel();
+    panel.connections = [connection("g", { demo: true }), connection("h", { demo: true })];
+    renderAt(panel, "/data");
+    await sidebarNav();
+    const pill = await within(topBar()).findByRole("link", { name: /^Freshness:/ });
+    expect(pill).toHaveAccessibleName("Freshness: 2 Demo data");
+    expect(pill).toHaveAttribute("data-freshness", "demo");
+  });
+
+  it("says 'No connections' without a state colour when there is none", async () => {
+    renderAt(new FakePanel(), "/data");
+    await sidebarNav();
+    const link = await within(topBar()).findByRole("link", { name: "No connections" });
+    expect(link).toHaveAttribute("data-freshness", "none");
+    expect(link.className).not.toMatch(/success|destructive|warning/);
+  });
+
+  it("is on every shell page", async () => {
+    const panel = new FakePanel();
+    panel.connections = [connection("a")];
+    for (const path of ["/", "/projects", "/settings/general", "/agents"]) {
+      const { unmount } = render(
+        <App router={createAppRouter({ initialPath: path })} client={panel.client()} />,
+      );
+      await sidebarNav();
+      expect(
+        await within(topBar()).findByRole("link", {
+          name: "Freshness: 1 connection · 1 Fresh",
+        }),
+      ).toHaveAttribute("data-freshness", "fresh");
+      unmount();
+    }
+  });
+});
+
+describe("operator copy in the shell (P24.01, J-18)", () => {
+  for (const page of PAGES) {
+    it(`shows no generation number or tool name in the shell chrome or the page text of ${page.path}`, async () => {
+      renderAt(new FakePanel(), page.path);
+      const nav = await sidebarNav();
+      await screen.findByRole("link", { name: "No connections" });
+      const crumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
+      const chrome = [nav.textContent, crumbs.closest("header")?.textContent ?? ""].join(" ");
+      expect(chrome).not.toMatch(/\b[a-z]+_[a-z_]+\b/);
+      expect(document.body.textContent).not.toMatch(/\bGEN \d+/);
+      expect(document.body.textContent).not.toMatch(/\bsnapshot \d+/i);
+    });
+  }
 });
 
 describe("project switcher and tabs (P13.04)", () => {
@@ -361,7 +491,7 @@ describe("project switcher and tabs (P13.04)", () => {
     menu = await openMenu(/^Project Snap Notes/);
     fireEvent.click(within(menu).getByRole("menuitem", { name: "All projects" }));
     await waitFor(() => {
-      expect(router.state.location.pathname).toBe("/");
+      expect(router.state.location.pathname).toBe("/projects");
     });
   });
 
@@ -370,7 +500,7 @@ describe("project switcher and tabs (P13.04)", () => {
     const menu = await openMenu(/^Project Snap Notes/);
     fireEvent.click(within(menu).getByRole("menuitem", { name: "New project" }));
     await waitFor(() => {
-      expect(router.state.location.pathname).toBe("/");
+      expect(router.state.location.pathname).toBe("/projects");
     });
     expect(router.state.location.hash).toBe("new-project");
     expect(await screen.findByRole("form", { name: "New project" })).toHaveAttribute(
@@ -619,10 +749,10 @@ describe("navigation model", () => {
   });
 
   it("marks one sidebar item per path", () => {
-    expect(activeNav("/")).toBe("projects");
+    expect(activeNav("/")).toBe("home");
     expect(activeNav("/projects/p-1/apps")).toBe("projects");
     expect(activeNav("/actions/prop_1")).toBe("approvals");
-    expect(activeNav("/connections/unassigned")).toBe("unassigned");
+    expect(activeNav("/connections/unassigned")).toBe("connections");
     expect(activeNav("/connections/c-1")).toBe("connections");
     expect(activeNav("/oauth/callback")).toBe("connections");
     expect(activeNav("/agents")).toBe("agents");

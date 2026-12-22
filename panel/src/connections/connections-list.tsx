@@ -7,12 +7,19 @@ import type { ConnectionSummary } from "@/api/client";
 import { useConnections, useProjects, useUnassigned } from "@/api/queries";
 import { PublishBanner } from "@/components/publish-banner";
 import { EmptyState, QueryState } from "@/components/states";
+import { StatusHeader } from "@/components/status-header";
 import { Badge } from "@/components/ui/badge";
 import { HealthBadge, KindBadge, SyncLine } from "@/connections/parts";
-import { connectionProjects, noSyncReason, unassignedCount } from "@/connections/state";
+import {
+  connectionHealth,
+  connectionProjects,
+  noSyncReason,
+  unassignedCount,
+} from "@/connections/state";
 import { unassignedText } from "@/projects/overview-state";
 import { ProviderMark } from "@/sources/provider-mark";
 import { isProviderId } from "@/sources/shared";
+import { FRESHNESS_WORDS, summarizeFreshness } from "@/shell/freshness";
 import { SourceCatalogDialog } from "@/sources/source-catalog";
 
 function ConnectionMark({ connection }: { connection: ConnectionSummary }) {
@@ -64,6 +71,10 @@ export function ConnectionsList() {
   const unassigned = useUnassigned();
   const waiting = unassignedCount(unassigned.data);
   const empty = connections.data !== undefined && connections.data.length === 0;
+  const freshness =
+    connections.data === undefined
+      ? null
+      : summarizeFreshness(connections.data.map((c) => connectionHealth(c).kind));
   return (
     <section className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -74,6 +85,13 @@ export function ConnectionsList() {
         Every account you&apos;ve connected. Shared accounts (like a Google Ads manager account) are
         connected once and assigned to any project.
       </p>
+      {freshness?.state == null ? null : (
+        <StatusHeader
+          tone={freshness.state}
+          word={FRESHNESS_WORDS[freshness.state]}
+          cause={freshness.label}
+        />
+      )}
       <PublishBanner warehouse={connections.data?.[0]?.warehouse} />
       {waiting === 0 ? null : (
         <div
