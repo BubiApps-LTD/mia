@@ -1,38 +1,8 @@
 # Remote access
 
-> Last updated: 2026-12-22 — P21.07 (SSH tunnel and helper first, claude.ai and ChatGPT sections, trust boundary); 2026-10-31 — P10.04 · Source: blueprint §7.5, §15.2 S-09 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-10-31 — P10.04 · Source: blueprint §7.5, §15.2 S-09 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
-MIA listens on `127.0.0.1:8790` only. Local clients (Claude Code, Cursor, Codex, Gemini CLI) need nothing more. An agent on another machine of yours reaches it through an SSH tunnel with no public exposure. Agents that connect from the internet (claude.ai and Claude Desktop custom connectors, ChatGPT developer mode) need one HTTPS address in front of that port. MIA itself never opens a public port.
-
-**Trust boundary:** an agent whose shell can run `docker` on the MIA host is an administrator of MIA; with ad writes on or a remote MIA, give the agent a scoped token instead ([threat model](../security/threat-model.md#trust-boundary)).
-
-| Path | Public exposure | For |
-|---|---|---|
-| [No public exposure: SSH tunnel and the helper](#no-public-exposure-ssh-tunnel-and-the-helper) | none | your own computer, with SSH access to the server |
-| [Path 1: Caddy](#path-1-caddy-with-automatic-https-compose-profile-public) | HTTPS on a DNS name | a server with a public IP |
-| [Path 2: Cloudflare Tunnel](#path-2-cloudflare-tunnel) | HTTPS through Cloudflare | a machine without open ports, a domain on Cloudflare |
-| [Path 3: Tailscale Funnel](#path-3-tailscale-funnel) | HTTPS on a `ts.net` name | a machine in a tailnet |
-
-## No public exposure: SSH tunnel and the helper
-
-For your own computer when MIA runs on a server you reach over SSH. Nothing listens on a public port, and no public URL is set.
-
-1. Panel: `ssh -L 8790:127.0.0.1:8790 <server>`, then open `http://127.0.0.1:8790` on your computer. The MCP endpoint is `http://127.0.0.1:8790/mcp` through the same tunnel.
-2. Agent: the header helper runs on the server over SSH, so no token is copied (`BatchMode` makes it fail instead of prompting for a password; use a key or an agent):
-
-   `ssh -o BatchMode=yes <server> docker exec mia agent-header`
-
-   Claude Code (TARGET(K4): not yet tested on this client through a tunnel): `claude mcp add-json mia '{"type": "http", "url": "http://127.0.0.1:8790/mcp", "headersHelper": "ssh -o BatchMode=yes <server> docker exec mia agent-header"}'`. Codex (TARGET(K4): not yet tested on this client through a tunnel): the `http_headers_helper` of the banner's `config.toml` block with the same `ssh` command.
-3. The tunnel must be open while the agent works (`ssh -fN -L …` keeps it in the background).
-
-This path makes your SSH login on the server the agent's authority (the [trust boundary](../security/threat-model.md#trust-boundary)): whoever can run that `ssh` command can run any `docker` command there. With ad writes on, give the agent a scoped token from the token page instead of the helper.
-
-## claude.ai and ChatGPT
-
-Both connect from the internet, so they need one of the HTTPS paths below and the public URL set.
-
-- **claude.ai** (TARGET(K4): not yet tested on this client): Settings → Connectors → add a custom connector at `https://<your name>/mcp` with a static `Authorization: Bearer <token>` header holding a scoped token from the token page, the Analyst preset or narrower. The token is pasted into claude.ai's connector settings, never into a chat.
-- **ChatGPT** (TARGET(K4): not yet tested on this client): OAuth only. Add the connector at `https://<your name>/mcp`; ChatGPT finds MIA's authorization server through the public URL, and you allow it on MIA's consent page with the panel password ([OAuth](../mcp/server.md#authentication)). No static bearer header for it.
+MIA listens on `127.0.0.1:8790` only. Local clients (Claude Code, Cursor, Codex, Gemini CLI) need nothing more. Remote agents (claude.ai and Claude Desktop custom connectors, ChatGPT developer mode, another machine) need one HTTPS address in front of that port. Pick one of the three paths below; MIA itself never opens a public port.
 
 ## Rules for every path (S-03, S-06, S-09)
 

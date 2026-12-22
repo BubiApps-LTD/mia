@@ -299,23 +299,6 @@ describe("settings sub-pages (P13.12)", () => {
     expect(key).not.toHaveTextContent(/can.t be restored/);
   });
 
-  it("reads a key on the key volume through the container (P21.01)", async () => {
-    const server = new FakeSettings();
-    server.state.security.master_key = {
-      ...server.state.security.master_key,
-      path: "/keys/mia_master_key",
-    };
-    renderPanel(server, "/settings/security");
-    const key = await section("Encryption key");
-    expect(key).toHaveTextContent("Key file path/keys/mia_master_key");
-    expect(key).toHaveTextContent(
-      "This path is inside the MIA container. On the server the file lives in the Docker volume mia-keys, so read it through the container. Run this on your computer to copy it",
-    );
-    expect(key).toHaveTextContent("docker compose -p mia exec -T mia cat /keys/mia_master_key");
-    expect(key).not.toHaveTextContent("scp you@your-server:/keys/");
-    expect(key).not.toHaveTextContent("next to compose.yaml");
-  });
-
   it("has no file to copy when the key comes from the environment", async () => {
     const server = new FakeSettings();
     server.state.security.master_key = {

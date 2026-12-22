@@ -1055,26 +1055,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/mcp/agent-grant": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /**
-         * Put Agent Grant
-         * @description Allow the local helper agent (or change what it may do): never wider than the ``setup`` preset.
-         */
-        put: operations["setAgentGrant"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/mcp/bundle": {
         parameters: {
             query?: never;
@@ -2459,16 +2439,6 @@ export interface components {
             /** Password Set */
             password_set: boolean;
         };
-        /**
-         * AgentGrantRequest
-         * @description The "Allow this agent" form: scopes from the ``setup`` preset only, all or some projects.
-         */
-        AgentGrantRequest: {
-            /** Projects */
-            projects?: string[] | null;
-            /** Scopes */
-            scopes: ("read" | "sync" | "propose" | "memory" | "configure" | "secrets" | "admin")[];
-        };
         /** AppCreate */
         AppCreate: {
             /** Apple Adam Id */
@@ -3552,14 +3522,6 @@ export interface components {
             active: boolean;
             /** Created At */
             created_at: string;
-            /** Expires At */
-            expires_at?: string | null;
-            /**
-             * Kind
-             * @default token
-             * @enum {string}
-             */
-            kind: "token" | "helper" | "grant";
             /** Name */
             name: string;
             /** Projects */
@@ -6749,39 +6711,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["McpTab"];
-                };
-            };
-        };
-    };
-    setAgentGrant: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AgentGrantRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["McpTab"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

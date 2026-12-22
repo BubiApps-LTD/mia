@@ -567,50 +567,6 @@
         "title": "AdminSetupForm",
         "type": "object"
       },
-      "AgentGrantRequest": {
-        "additionalProperties": false,
-        "description": "The \"Allow this agent\" form: scopes from the ``setup`` preset only, all or some projects.",
-        "properties": {
-          "projects": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "maxItems": 500,
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Projects"
-          },
-          "scopes": {
-            "items": {
-              "enum": [
-                "read",
-                "sync",
-                "propose",
-                "memory",
-                "configure",
-                "secrets",
-                "admin"
-              ],
-              "type": "string"
-            },
-            "maxItems": 7,
-            "minItems": 1,
-            "title": "Scopes",
-            "type": "array"
-          }
-        },
-        "required": [
-          "scopes"
-        ],
-        "title": "AgentGrantRequest",
-        "type": "object"
-      },
       "AppCreate": {
         "additionalProperties": false,
         "properties": {
@@ -3896,27 +3852,6 @@
           },
           "created_at": {
             "title": "Created At",
-            "type": "string"
-          },
-          "expires_at": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Expires At"
-          },
-          "kind": {
-            "default": "token",
-            "enum": [
-              "token",
-              "helper",
-              "grant"
-            ],
-            "title": "Kind",
             "type": "string"
           },
           "name": {
@@ -11296,49 +11231,6 @@
           }
         },
         "summary": "Get Mcp Tab",
-        "tags": [
-          "panel",
-          "mcp"
-        ]
-      }
-    },
-    "/api/mcp/agent-grant": {
-      "put": {
-        "description": "Allow the local helper agent (or change what it may do): never wider than the ``setup`` preset.",
-        "operationId": "setAgentGrant",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AgentGrantRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/McpTab"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Put Agent Grant",
         "tags": [
           "panel",
           "mcp"

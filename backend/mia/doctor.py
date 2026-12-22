@@ -41,17 +41,7 @@ from mia.state.builtin import BUILTIN_ECB_FX
 from mia.state.schema import connection_streams, connections, jobs
 from mia.state.settings import get_setting
 from mia.state.setup import MODE_KEY
-from mia.vault import (
-    MASTER_KEY_ENV,
-    REDACTOR,
-    KeyLocations,
-    MasterKeyError,
-    Redactor,
-    VaultError,
-    load_master_key,
-    open_record,
-)
-from mia.vault.master import DEFAULT_LOCATIONS
+from mia.vault import REDACTOR, MasterKeyError, Redactor, VaultError, load_master_key, open_record
 from mia.warehouse import WarehouseState, inspect_warehouse
 
 MIN_FREE_BYTES: Final = 1 << 30  # below 1 GiB free in the data folder the lake writer may fail
@@ -213,20 +203,14 @@ def check_state(path: Path, engine: Engine | None) -> Check:
 
 
 def check_master_key(
-    key_path: Path,
-    store: SqliteRecordStore | None,
-    redactor: Redactor,
-    environ: Mapping[str, str],
-    *,
-    locations: KeyLocations = DEFAULT_LOCATIONS,
+    key_path: Path, store: SqliteRecordStore | None, redactor: Redactor, environ: Mapping[str, str]
 ) -> Check:
     try:
-        loaded = load_master_key(key_path, environ=environ, create=False, locations=locations)
+        loaded = load_master_key(key_path, environ=environ, create=False)
     except MasterKeyError as exc:
         return Check("master key", Status.FAIL, str(exc))
-    # P21.01: the source (secret file, key volume, environment, key file), never key material.
-    where = str(loaded.path) if loaded.path is not None else f"({MASTER_KEY_ENV})"
-    detail = f"key {loaded.key.key_id} from the {loaded.location.value} {where}"
+    where = str(loaded.path) if loaded.path is not None else "the MIA_MASTER_KEY environment variable"
+    detail = f"key {loaded.key.key_id} read from {where}"
     if store is None:
         return Check("master key", Status.WARN, detail + "; stored credentials not checked")
     try:

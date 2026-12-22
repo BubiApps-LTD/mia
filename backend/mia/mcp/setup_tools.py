@@ -29,16 +29,16 @@ sees a secret (U-08/S-01).
 
 ``setup_admin_link`` (P16.15, ADR-0045 M33 option 2) sends the human to MIA's single-use admin setup page
 (``mia.panel_api.admin_setup_page``), where they set the admin password, may turn TOTP on and download and
-confirm the encryption key backup. Only a setup-principal token (the bootstrap principal, ``BOOTSTRAP_TOOLS``:
-the token of ``mia setup-token`` or a helper setup token of ``mia agent-header``, P21.03) gets a link: an
-``admin_setup`` link (60 minutes) bound to the principal ``setup`` and to the hash of the token that asked, so
-the page opens only while that token is live. It asks by URL elicitation
+confirm the encryption key backup. Only the setup token of ``mia setup-token`` (the bootstrap principal,
+``BOOTSTRAP_TOOLS``) gets a link: an ``admin_setup`` link (60 minutes) bound to the principal ``setup`` and to
+the hash of the live setup token, so the page opens only while that token is live. It asks by URL elicitation
 (``need_url``); a client without URL mode gets the printed link once (P16.10). The retry (``requestState``, or
 the next call of a client without URL mode) answers ``pending``, ``done`` (the page set the password and the
 key backup is confirmed) or ``expired`` (the link ran out unused). Nothing the page handles reaches MCP: the
 result carries only the outcome and whether the password is set, TOTP is on and the key backup is done.
 """
 
+import hmac
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Annotated, Any, Final, Literal
@@ -68,7 +68,7 @@ from mia.mcp.elicit import PrintedLink, asked_link, declares_url, earlier_link, 
 from mia.mcp.human_tools import page_origin
 from mia.mcp.read_tools import UntrustedFields
 from mia.mcp.reader import Caller, ReadError
-from mia.mcp.tokens import SETUP_TOKEN_ID, live_setup_principal
+from mia.mcp.tokens import SETUP_TOKEN_ID, SetupTokenStore
 from mia.mcp.untrusted import escape
 from mia.state.human_links import HumanLinkStore, LinkState
 from mia.state.setup import master_key_backup
@@ -350,7 +350,8 @@ class SetupToolService:
         # bind to the token that authenticated this call, never to whichever token is live now: a newer
         # token printed while this call was in flight revokes the caller's, and its link with it
         bound = caller.setup_hash
-        if not live_setup_principal(engine, bound):  # the setup-token token or a helper setup token (P21.03)
+        live = SetupTokenStore(engine).live_hash()
+        if live is None or not hmac.compare_digest(live, bound):
             raise ReadError(ONLY_FOR_SETUP)
         links = HumanLinkStore(engine)
         at = self._clock()

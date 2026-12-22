@@ -60,7 +60,7 @@ def ensure_layout(folder: Path) -> tuple[str, ...]:
 
 def init_data_dir(folder: Path, key_path: Path) -> InitResult:
     created = ensure_layout(folder)
-    master = load_master_key(key_path, state_file=state_path(folder))
+    master = load_master_key(key_path)
     # P10.06: the version check, the pre-upgrade backup and the migrations run here as at service startup.
     from mia.upgrade import prepare_startup
 

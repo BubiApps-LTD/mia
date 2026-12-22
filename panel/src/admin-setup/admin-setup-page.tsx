@@ -6,19 +6,12 @@ import { type SyntheticEvent, useState } from "react";
 
 import { setCsrfToken } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
-import {
-  AUTH_QUERY_KEY,
-  MCP_QUERY_KEY,
-  useAuthStatus,
-  useMcpTab,
-  useSetupState,
-} from "@/api/queries";
+import { AUTH_QUERY_KEY, useAuthStatus, useSetupState } from "@/api/queries";
 import { BrandLogo } from "@/components/brand-logo";
 import { ErrorText, Field } from "@/components/form";
 import { QueryFallback } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { PERMISSION_NAMES } from "@/mcp/clients";
 import { KeyStep } from "@/setup/key-step";
 import { PASSWORD_MIN, TotpOffer } from "@/setup/wizard";
 import { useResolvedTheme } from "@/theme/theme";
@@ -26,15 +19,14 @@ import { useResolvedTheme } from "@/theme/theme";
 /** Shown when the link is unknown, used or expired: the agent makes a new one. */
 const GONE = "This link is unknown, used or expired. Ask your agent for a new one.";
 
-type Stage = "password" | "totp" | "key" | "agent" | "done";
+type Stage = "password" | "totp" | "key" | "done";
 
 /**
  * The single-use admin setup page an agent's `setup_admin_link` opens (P16.15, ADR-0045). The human sets the
  * admin password here, may turn on two-factor sign-in, and downloads and confirms the encryption key backup.
  * None of it passes through the agent: the agent learns only whether the step is done. The link opens the
  * page once, before any admin password exists; setting the password signs this browser in, and the rest
- * runs under that session. Last, "Allow this agent" (P21.08) lets the human allow the local agent that runs
- * `agent-header`, with at most the `setup` preset's permissions, or skip it.
+ * runs under that session.
  */
 export function AdminSetupPage({ linkId }: { linkId: string }) {
   const [stage, setStage] = useState<Stage>("password");
@@ -65,14 +57,6 @@ export function AdminSetupPage({ linkId }: { linkId: string }) {
   } else if (stage === "key") {
     body = (
       <KeyBackup
-        onNext={() => {
-          setStage("agent");
-        }}
-      />
-    );
-  } else if (stage === "agent") {
-    body = (
-      <AllowAgent
         onNext={() => {
           setStage("done");
         }}
@@ -209,133 +193,5 @@ function KeyBackup({ onNext }: { onNext: () => void }) {
       <h2 className="text-lg font-semibold">Encryption key</h2>
       <KeyStep setup={setup.data} totpEnabled={auth.data.totp_enabled} onNext={onNext} />
     </div>
-  );
-}
-
-type Scope = keyof typeof PERMISSION_NAMES;
-
-/**
- * "Allow this agent" (P21.08, ADR-0058): the local agent grant the `agent-header` helper mints tokens from.
- * The `setup` preset is pre-selected; a permission can be removed, never added beyond it, and Suggest ad
- * changes and Administer are never offered. The grant is listed on the Agents page, where it can be revoked.
- */
-export function AllowAgent({ onNext }: { onNext: () => void }) {
-  const client = useApi();
-  const queryClient = useQueryClient();
-  const tab = useMcpTab();
-  const [scopes, setScopes] = useState<Scope[] | null>(null);
-  const [allProjects, setAllProjects] = useState(true);
-  const [selected, setSelected] = useState<string[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  if (tab.data === undefined) return <QueryFallback query={tab} label="the agent permissions" />;
-  const offered: Scope[] = tab.data.presets.find((p) => p.id === "setup")?.scopes ?? [];
-  const chosen = scopes ?? offered;
-  const projects = tab.data.projects;
-
-  async function allow(event: SyntheticEvent) {
-    event.preventDefault();
-    setError(null);
-    if (chosen.length === 0) {
-      setError("Choose at least one permission, or skip this step.");
-      return;
-    }
-    if (!allProjects && selected.length === 0) {
-      setError("Choose at least one project, or keep all projects.");
-      return;
-    }
-    setBusy(true);
-    const { data, error: failure } = await client.PUT("/api/mcp/agent-grant", {
-      body: { scopes: chosen, projects: allProjects ? null : selected },
-    });
-    setBusy(false);
-    if (data === undefined) {
-      setError(errorMessage(failure, "The agent could not be allowed."));
-      return;
-    }
-    queryClient.setQueryData(MCP_QUERY_KEY, data);
-    onNext();
-  }
-
-  return (
-    <form className="space-y-4" onSubmit={(event) => void allow(event)} noValidate>
-      <h2 className="text-lg font-semibold">Allow this agent</h2>
-      <p>
-        The agent on this machine reaches MIA by running agent-header. Allow it once here and its
-        tokens get exactly these permissions; you can revoke it on the Agents page.
-      </p>
-      <fieldset className="space-y-1">
-        <legend className="text-sm font-medium">Permissions</legend>
-        {offered.map((scope) => (
-          <label key={scope} className="flex items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              checked={chosen.includes(scope)}
-              onChange={(e) => {
-                const on = e.target.checked;
-                setScopes(offered.filter((s) => (s === scope ? on : chosen.includes(s))));
-              }}
-            />
-            {PERMISSION_NAMES[scope]}
-          </label>
-        ))}
-      </fieldset>
-      {projects.length === 0 ? null : (
-        <fieldset className="space-y-1">
-          <legend className="text-sm font-medium">Projects</legend>
-          <label className="flex items-center gap-2 text-sm">
-            <input
-              type="radio"
-              name="agent-projects"
-              checked={allProjects}
-              onChange={() => {
-                setAllProjects(true);
-              }}
-            />
-            All projects
-          </label>
-          <label className="flex items-center gap-2 text-sm">
-            <input
-              type="radio"
-              name="agent-projects"
-              checked={!allProjects}
-              onChange={() => {
-                setAllProjects(false);
-              }}
-            />
-            Only some projects
-          </label>
-          {allProjects
-            ? null
-            : projects.map((project) => (
-                <label key={project.project_id} className="ml-6 flex items-center gap-2 text-sm">
-                  <input
-                    type="checkbox"
-                    checked={selected.includes(project.project_id)}
-                    onChange={(e) => {
-                      const on = e.target.checked;
-                      setSelected(
-                        on
-                          ? [...selected, project.project_id]
-                          : selected.filter((id) => id !== project.project_id),
-                      );
-                    }}
-                  />
-                  {project.name}
-                </label>
-              ))}
-        </fieldset>
-      )}
-      {error === null ? null : <ErrorText>{error}</ErrorText>}
-      <div className="flex flex-wrap gap-2">
-        <Button type="submit" disabled={busy}>
-          Allow this agent
-        </Button>
-        <Button type="button" variant="outline" onClick={onNext}>
-          Not now
-        </Button>
-      </div>
-    </form>
   );
 }

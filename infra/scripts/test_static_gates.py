@@ -183,7 +183,7 @@ INSTRUCTIONS_OK = """# MIA
 
 ## What MIA is and is not
 MIA is a data layer; it does not compute metrics. All computation is done by you. A human approves every
-change. Start with `setup_status`; read `mia://guide/setup` or `mia://guide/tools`.
+change. Read `mia://guide/setup` or `mia://guide/tools` first.
 
 ## How to start
 Find the project with `project_resolve`, then `catalog_list` and `sql_query`.
@@ -246,33 +246,13 @@ def test_instructions(root):
     write(root, instructions_lint.INSTRUCTIONS, INSTRUCTIONS_OK + 'Read the catalog first. ' * 160)
     hits = instructions_lint.check(root)
     assert len(hits) == 1 and 'character cap' in hits[0], hits
-    write(root, instructions_lint.INSTRUCTIONS, INSTRUCTIONS_OK.replace(' read `mia://guide/setup` or', ' read'))
+    write(root, instructions_lint.INSTRUCTIONS, INSTRUCTIONS_OK.replace(' Read `mia://guide/setup` or', ' Read'))
     hits = instructions_lint.check(root)
     assert len(hits) == 1 and "['mia://guide/setup']" in hits[0], hits
     write(root, instructions_lint.INSTRUCTIONS,
           INSTRUCTIONS_OK.replace('All computation is done by you.', 'All computation is done by you. ' * 16))
     hits = instructions_lint.check(root)
     assert len(hits) == 1 and 'first paragraph ends' in hits[0], hits
-    # P21.05: the character cap is exact (3,999 pass, 4,000 fail, counted as characters, not bytes); the
-    # first paragraph may end at character 512, not 513; it names `setup_status`.
-    pad = INSTRUCTIONS_OK.rstrip('\n') + '\n'
-    for size, ok in ((3999, True), (4000, False)):
-        text = pad + 'é' * 10 + 'x' * (size - len(pad) - 11) + '\n'
-        assert len(text) == size and len(text.encode('utf-8')) == size + 10
-        write(root, instructions_lint.INSTRUCTIONS, text)
-        hits = instructions_lint.check(root)
-        assert (hits == []) is ok and (ok or 'character cap' in hits[0]), (size, hits)
-    end, _ = instructions_lint.first_paragraph(INSTRUCTIONS_OK)
-    for target, ok in ((512, True), (513, False)):
-        filler = 'y' * (target - end - 1)
-        grown = INSTRUCTIONS_OK.replace('All computation', filler + ' All computation', 1)
-        assert instructions_lint.first_paragraph(grown)[0] == target
-        write(root, instructions_lint.INSTRUCTIONS, grown)
-        hits = instructions_lint.check(root)
-        assert (hits == []) is ok and (ok or 'first paragraph ends' in hits[0]), (target, hits)
-    write(root, instructions_lint.INSTRUCTIONS, INSTRUCTIONS_OK.replace('Start with `setup_status`; read', 'Read'))
-    hits = instructions_lint.check(root)
-    assert len(hits) == 1 and "['setup_status']" in hits[0], hits
     # P3.03: the ten headings, in order, are required.
     write(root, instructions_lint.INSTRUCTIONS, INSTRUCTIONS_OK.replace('## Writes', '## Changes'))
     hits = instructions_lint.check(root)

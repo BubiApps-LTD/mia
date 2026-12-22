@@ -242,28 +242,23 @@ def _panel_now(request: Request) -> datetime:
 
 
 def admin_setup_link_live(engine: Engine, link_id: str, now: datetime) -> bool:
-    """A live ``admin_setup`` link whose setup-principal token is still live (P16.15): the ``mia setup-token``
-    token or a helper setup token (P21.03)."""
-    from mia.mcp.tokens import live_setup_principal  # the panel reads the token's state, never the token
+    """A live ``admin_setup`` link whose setup token is still the live one (P16.15)."""
+    from mia.mcp.tokens import SetupTokenStore  # the panel reads the setup token's state, never the token
 
     link = HumanLinkStore(engine).live(link_id, purpose="admin_setup", now=now)
-    if link is None or link.payload_digest is None:
-        return False
-    return live_setup_principal(engine, link.payload_digest)
+    live = SetupTokenStore(engine).live_hash()
+    return link is not None and live is not None and link.payload_digest == live
 
 
 def _setup_code(auth: PanelAuth, code: str | None, now: datetime) -> str | None:
-    """``token`` for a live setup-principal token (the ``mia setup-token`` token or a helper setup token of
-    P21.03), ``link`` for a live admin setup link, else ``None``."""
-    from mia.mcp.tokens import SETUP_TOKEN_PREFIX, TOKEN_PREFIX, SetupTokenStore, TokenStore
+    """``token`` for the live ``mia setup-token`` token, ``link`` for a live admin setup link, else
+    ``None``."""
+    from mia.mcp.tokens import SETUP_TOKEN_PREFIX, SetupTokenStore
 
     if not code:
         return None
     if code.startswith(SETUP_TOKEN_PREFIX):
         return "token" if SetupTokenStore(auth.engine).verify(code) is not None else None
-    if code.startswith(TOKEN_PREFIX):
-        helper = TokenStore(auth.engine).verify(code)
-        return "token" if helper is not None and helper.bootstrap else None
     return "link" if admin_setup_link_live(auth.engine, code, now) else None
 
 

@@ -30,8 +30,7 @@ reference excepted): the tools state every limit.
 Since P16.17 the file is the committed render of `instructions.md.j2` (`mia dev instructions --write`) and
 must fit every client's cap: fewer than CHAR_CAP characters, and its first paragraph (the first one under a
 heading) must end within the first FIRST_CAP characters and say what a capped client needs on its own:
-that MIA does not compute, that a human approves, and the two guide resources (FIRST_NEEDS); since P21.05
-also where setup starts (`setup_status`).
+that MIA does not compute, that a human approves, and the two guide resources (FIRST_NEEDS).
 
 Usage: instructions_lint.py [--root .] [files...]   Exit: 0 clean · 1 violation
 """
@@ -48,7 +47,7 @@ TOKEN_BUDGET = 2500
 BYTES_PER_TOKEN = 3
 CHAR_CAP = 4000
 FIRST_CAP = 512
-FIRST_NEEDS = ('setup_status', 'does not compute', 'approv', 'mia://guide/setup', 'mia://guide/tools')
+FIRST_NEEDS = ('does not compute', 'approv', 'mia://guide/setup', 'mia://guide/tools')
 HEADINGS = ('What MIA is and is not', 'How to start', 'Provenance discipline', 'Time and money',
             'Restatement and maturity', 'Attribution and capabilities', 'Matching problems', 'Writes', 'Code',
             'Limits')

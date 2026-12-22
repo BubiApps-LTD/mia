@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# MIA deployment (docs/operations/deployment.md): one service, one data volume, one key volume (U-06).
+# MIA deployment (docs/operations/deployment.md): one service, one data volume, one secret (U-06).
 # S-07 locks the runtime: non-root user, read-only root file system, only /data and /tmp writable,
 # no-new-privileges. The panel and MCP listen on 127.0.0.1 only; remote access goes over HTTPS (S-09).
 # `docker compose up -d` starts only `mia` (U-06). `docker compose --profile public up -d` adds Caddy with
@@ -12,9 +12,7 @@ services:
   mia:
     # `docker exec mia …` (mia reset-password, mia rotate-key) needs this fixed name (P20.03).
     container_name: mia
-    # Pinned to [project].version of backend/pyproject.toml, never latest (P21.07; container:check). Until the
-    # first release `docker compose up -d --build --wait` builds this tag from the checkout.
-    image: ${MIA_IMAGE:-ghcr.io/bubiapps-ltd/mia:0.0.0}
+    image: ${MIA_IMAGE:-ghcr.io/bubiapps-ltd/mia:latest}
     build:
       context: ..
       dockerfile: Dockerfile
@@ -50,15 +48,6 @@ services:
       MIA_TRUSTED_PROXIES: ${MIA_TRUSTED_PROXIES:-}
     volumes:
       - mia-data:/data
-      # P21.01: the master key lives in its own volume, apart from the data and its backups (S-01). MIA
-      # generates it on the first start; back the volume up apart from mia-data (docs/operations/backup-restore.md).
-      - mia-keys:/keys
-    # The host key (ADR-0062): an install made before P21.01 keeps its key as the file ./mia_master_key beside
-    # this compose file. Compose cannot mount a file only when it exists, so this secret mounts this folder
-    # read-only; MIA reads mia_master_key from it when the file is there and uses the mia-keys volume when it
-    # is not (also when uid 10001 cannot enter the folder). MIA_MASTER_KEY_FILE names a key file elsewhere,
-    # mounted as the file itself. Without its key MIA never generates a new one over saved credentials
-    # (docs/security/secrets.md, docs/operations/upgrade-diagnostics.md).
     secrets:
       - mia_master_key
 
@@ -94,12 +83,10 @@ services:
 
 volumes:
   mia-data: {}
-  mia-keys: {}
   caddy-data: {}
   caddy-config: {}
 
 secrets:
   mia_master_key:
-    # This folder (the host key mia_master_key in it, if any) or the key file MIA_MASTER_KEY_FILE names: a
-    # 32-byte random value, mode 0400, owner 10001, kept apart from the data volume (S-01).
-    file: ${MIA_MASTER_KEY_FILE:-.}
+    # A 32-byte random value, mode 0400, kept apart from the data volume (S-01, docs/security/secrets.md).
+    file: ${MIA_MASTER_KEY_FILE:-./mia_master_key}

@@ -389,10 +389,6 @@ WRITE_RECORD_USERS = {
     "mia.actions.recovery": "the writes:recovery harness enables writes for its fake connection",
     "mia.mcp.scope": "the isolation fixture site enables writes for its fake shared account",
     "mia.memory.screen": "screening matches a saved write key so no note holds it (P18.06); reads only",
-    "mia.state.records": (
-        "a sealed write key of a non-demo connection sets setup.real_data_seen (P21.04); matches the record "
-        "ID only, never reads the value"
-    ),
 }
 
 

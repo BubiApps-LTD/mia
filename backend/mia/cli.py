@@ -23,11 +23,7 @@ DIR`` an incremental lake copy plus an archive in that folder; ``restore`` check
 rebuilding the warehouse when the generation is unusable (``mia.backup``). ``compact`` (P1.15) merges the
 files of closed lake months into one file per month; ``--versions`` also drops never-visible versions.
 ``mcp-token create|list|revoke`` (P3.02) manages MCP bearer tokens like the panel MCP tab: ``create`` prints
-the token and the client snippets once, only the hash is stored. ``setup-token`` (P16.14) prints the one live
-setup token on stdout only. ``agent-header`` (P21.03, ADR-0058) is the client's header helper
-(``docker exec mia agent-header``): one JSON object ``{"Authorization": "Bearer <token>"}`` with a new
-12-hour token on stdout, errors only on stderr (exit 1: setup complete and no agent approved; exit 2: no data
-folder yet). ``mcp-calls`` (P3.12) prints the recent MCP
+the token and the client snippets once, only the hash is stored. ``mcp-calls`` (P3.12) prints the recent MCP
 calls of the audit (``mcp_calls``) like the panel MCP tab, newest first. ``mcp-stdio`` (P3.13) is the stdio
 bridge to the MCP endpoint for stdio-only clients (token from ``MIA_MCP_TOKEN``, ``docker exec -i``), and
 ``mcp-bundle`` writes the ``.mcpb`` package for Claude Desktop. ``purge --user-key`` (P7.09) erases one
@@ -48,10 +44,8 @@ import sys
 from collections.abc import Sequence
 from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import Final
 
 from sqlalchemy import Engine, select
-from sqlalchemy.exc import SQLAlchemyError
 
 from mia import sitegen
 from mia.backup import BackupError, check_backup, create_backup, prune_local, restore_backup
@@ -87,13 +81,11 @@ from mia.mcp.mcpb import build_mcpb
 from mia.mcp.tokens import SCOPES as TOKEN_SCOPES
 from mia.mcp.tokens import (
     TOKEN_PRESETS,
-    HelperRefusedError,
     SetupTokenStore,
     TokenError,
     TokenStore,
     client_snippets,
     endpoint_url,
-    issue_helper_token,
     preset_scopes,
 )
 from mia.memory.export import vault, vault_zip
@@ -128,12 +120,6 @@ def _folder(args: argparse.Namespace) -> Path:
     return Path(args.data_dir) if args.data_dir else data_dir()
 
 
-KEY_FILE_HELP = (
-    "master key file (default: $MIA_MASTER_KEY_PATH, else /run/secrets/mia_master_key when present, "
-    "else /keys/mia_master_key)"
-)
-
-
 def _key_path(args: argparse.Namespace) -> Path:
     return Path(args.key_file) if args.key_file else master_key_path()
 
@@ -144,7 +130,7 @@ def _init(args: argparse.Namespace) -> int:
     print(f"folders created: {', '.join(result.created) if result.created else 'none (already present)'}")
     master = result.master_key
     where = master.path if master.path is not None else "MIA_MASTER_KEY environment variable"
-    print(f"master key: {master.key.key_id} ({master.source.value}, {master.location.value} {where})")
+    print(f"master key: {master.key.key_id} ({master.source.value}, {where})")
     if master.generated:
         print("a new master key was generated: back up the key file now, it is needed to open any backup")
     print(f"state.sqlite: revision {result.state_revision}")
@@ -494,37 +480,6 @@ def _setup_token(args: argparse.Namespace) -> int:
     return 0
 
 
-AGENT_HEADER_NOT_READY: Final = "MIA is starting or its data folder is missing"
-
-
-def _agent_header(args: argparse.Namespace) -> int:
-    """The client's header helper (P21.03, J-33, ADR-0058): one JSON object on stdout, nothing else.
-
-    ``{"Authorization": "Bearer <token>"}`` with a new ``HELPER_TOKEN_TTL`` token; host authority (whoever
-    can ``docker exec``) is the proof, as for ``mia mcp-token create``. Errors only on stderr: exit 1 when
-    setup is complete and no agent is approved, exit 2 when the data folder or ``state.sqlite`` is not there
-    (yet). The token is never logged and never written anywhere else: only its SHA-256 is stored."""
-    path = state_path(_folder(args))
-    if not path.is_file():
-        print(AGENT_HEADER_NOT_READY, file=sys.stderr)
-        return 2
-    try:
-        engine = open_state(path)
-    except (MigrationError, OSError, SQLAlchemyError):
-        print(AGENT_HEADER_NOT_READY, file=sys.stderr)
-        return 2
-    try:
-        issued = issue_helper_token(engine)
-    except HelperRefusedError as exc:
-        print(str(exc), file=sys.stderr)
-        return 1
-    finally:
-        engine.dispose()
-    sys.stdout.write(json.dumps({"Authorization": f"Bearer {issued.token}"}) + "\n")
-    sys.stdout.flush()
-    return 0
-
-
 def _mcp_calls(args: argparse.Namespace) -> int:
     engine = open_state(state_path(_folder(args)))
     try:
@@ -648,7 +603,7 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="mia", description="MIA maintenance commands.")
     commands = parser.add_subparsers(dest="command", required=True)
     data_help = "data folder (default: $MIA_DATA_DIR or /data)"
-    key_help = KEY_FILE_HELP
+    key_help = "master key file (default: $MIA_MASTER_KEY_PATH or /run/secrets/mia_master_key)"
     init = commands.add_parser(
         "init", help="create the data folder layout, the master key and state.sqlite (idempotent)"
     )
@@ -713,7 +668,9 @@ def _parser() -> argparse.ArgumentParser:
     rotate = commands.add_parser(
         "rotate-key", help="re-wrap every stored data key with a new master key (S-01)"
     )
-    rotate.add_argument("--key-file", help=KEY_FILE_HELP)
+    rotate.add_argument(
+        "--key-file", help="master key file (default: $MIA_MASTER_KEY_PATH or /run/secrets/mia_master_key)"
+    )
     rotate.add_argument(
         "--keep-old-key",
         action="store_true",
@@ -777,12 +734,6 @@ def _parser() -> argparse.ArgumentParser:
         "printing a new one revokes the old one",
     )
     setup_token.add_argument("--data-dir", help=data_help)
-    agent_header = commands.add_parser(
-        "agent-header",
-        help="print the MCP auth header for a local agent's header helper (Claude Code headersHelper, Codex "
-        "http_headers_helper): a new 12-hour token as one JSON object; no token to copy",
-    )
-    agent_header.add_argument("--data-dir", help=data_help)
     calls = commands.add_parser("mcp-calls", help="show the recent MCP calls of the audit, newest first")
     calls.add_argument(
         "--limit",
@@ -908,12 +859,11 @@ def _dev_instructions(args: argparse.Namespace) -> int:
 def _dev_mcp_docs(args: argparse.Namespace) -> int:
     from mia.mcp import docgen
 
-    tools = docgen.list_tools()
-    text = docgen.render(tools)
+    text = docgen.render(docgen.list_tools())
     target = Path(args.out) if args.out else docgen.TOOL_SCHEMAS_DOC
-    if args.check:  # P21.06: the committed size line keeps its measured date; a changed size still differs
+    if args.check:
         current = target.read_text(encoding="utf-8") if target.is_file() else None
-        if current is None or current != docgen.render(tools, docgen.measured_on(current)):
+        if current != text:
             print(
                 f"mcp-docs: {target} is out of date; run `uv run mia dev mcp-docs --write`", file=sys.stderr
             )
@@ -992,8 +942,6 @@ def main(
             return _mcp_token(args)
         if args.command == "setup-token":
             return _setup_token(args)
-        if args.command == "agent-header":
-            return _agent_header(args)
         if args.command == "mcp-calls":
             return _mcp_calls(args)
         if args.command == "memory" and args.memory_command == "export":

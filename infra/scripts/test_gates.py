@@ -158,7 +158,7 @@ GOOD_COMPOSE = """\
 services:
   mia:
     container_name: mia
-    image: ${MIA_IMAGE:-ghcr.io/bubiapps-ltd/mia:1.2.3}
+    image: mia:dev
     user: "10001:10001"
     read_only: true
     tmpfs:
@@ -223,15 +223,8 @@ def test_container(root):
     write(root, 'deploy/compose.yaml', GOOD_COMPOSE)
     write(root, 'deploy/Caddyfile', GOOD_CADDYFILE)
     write(root, 'Dockerfile', GOOD_DOCKERFILE)
-    write(root, 'backend/pyproject.toml', '[project]\nname = "mia"\nversion = "1.2.3"\n')
     assert container_check.check(root) == [], container_check.check(root)
-    pinned = '${MIA_IMAGE:-ghcr.io/bubiapps-ltd/mia:1.2.3}'
     bad = {
-        # P21.07: the image default is the published image pinned to [project].version, never latest
-        "mia:1.2.3 (got 'ghcr.io/bubiapps-ltd/mia:latest')": _mia(pinned, '${MIA_IMAGE:-ghcr.io/bubiapps-ltd/mia:latest}'),
-        "mia:1.2.3 (got 'ghcr.io/bubiapps-ltd/mia')": _mia(pinned, '${MIA_IMAGE:-ghcr.io/bubiapps-ltd/mia}'),
-        "mia:1.2.3 (got 'ghcr.io/bubiapps-ltd/mia:1.2.2')": _mia(pinned, '${MIA_IMAGE:-ghcr.io/bubiapps-ltd/mia:1.2.2}'),
-        "image default must be ghcr.io/bubiapps-ltd/mia:1.2.3 (got 'mia:dev')": _mia(pinned, 'mia:dev'),
         'user': _mia('"10001:10001"', '"0"'),
         'read_only': _mia('read_only: true', 'read_only: false'),
         '/tmp': _mia('      - /tmp\n', '      - /run\n'),
@@ -262,24 +255,6 @@ def test_container(root):
         write(root, 'deploy/compose.yaml', text)
         problems = container_check.check(root)
         assert len(problems) == 1 and needle in problems[0], (needle, problems)
-    # P21.01: the key volume `mia-keys` at /keys replaces the secret; neither, or a key inside /data, fails.
-    secret = '    secrets:\n      - mia_master_key\n'
-    keys = _mia(secret, '').replace('      - mia-data:/data\n', '      - mia-data:/data\n      - mia-keys:/keys\n', 1)
-    keys = keys.replace('volumes:\n  mia-data: {}\n', 'volumes:\n  mia-data: {}\n  mia-keys: {}\n')
-    keys = keys.replace('secrets:\n  mia_master_key:\n    file: ./mia_master_key\n', '')
-    write(root, 'deploy/compose.yaml', keys)
-    assert container_check.check(root) == [], container_check.check(root)
-    for needle, text in {
-        'secret mia_master_key or the volume mia-keys': _mia(secret, ''),
-        'must mount at /keys': keys.replace('mia-keys:/keys', 'mia-keys:/data/keys'),
-        'inside /data': keys.replace('mia-keys:/keys', 'other-keys:/data/keys'),
-        'mia-data must not': keys.replace('mia-keys:/keys', 'mia-data:/keys'),
-        'MIA_MASTER_KEY_PATH': keys.replace('      MIA_LOCAL_URL:', '      MIA_MASTER_KEY_PATH: /data/k\n      MIA_LOCAL_URL:'),
-        'volume mia-keys must be declared': keys.replace('  mia-keys: {}\n', ''),
-    }.items():
-        write(root, 'deploy/compose.yaml', text)
-        problems = container_check.check(root)
-        assert len(problems) == 1 and needle in problems[0], (needle, problems)
     # S-09 / U-06: the HTTPS proxy runs only under the `public` profile, locked down, away from the key and the
     # data volume; its Caddyfile serves the configured domain over HTTPS and proxies to mia:8790 only.
     write(root, 'deploy/compose.yaml', GOOD_COMPOSE)
@@ -297,7 +272,7 @@ def test_container(root):
         'caddy: must not mount the secret': head + tail.replace('      - caddy-data:/data\n',
                                                           '      - caddy-data:/data\n    secrets:\n      - mia_master_key\n'),
         'caddy: must not mount mia-data': head + tail.replace('caddy-data:/data', 'mia-data:/data'),
-        'profiles: the default': GOOD_COMPOSE.replace('    user: "10001:10001"\n', '    user: "10001:10001"\n    profiles: [x]\n', 1),
+        'profiles: the default': GOOD_COMPOSE.replace('    image: mia:dev\n', '    image: mia:dev\n    profiles: [x]\n'),
     }
     bad['extra: needs a profile'] = GOOD_COMPOSE.replace('volumes:\n  mia-data', '  extra:\n    image: redis\nvolumes:\n  mia-data', 1)
     for needle, text in bad.items():
@@ -354,24 +329,8 @@ case " $* " in
   *" info "*) [ "$FAKE_FAIL" = info ] && exit 1; exit 0 ;;
   *" up "*) [ "$FAKE_FAIL" = up ] && exit 1; exit 0 ;;
   *" port "*) echo "127.0.0.1:$FAKE_PORT"; exit 0 ;;
-  *"{{range .Mounts}}"*) echo "anonvol1 anonvol2 "; exit 0 ;;
-  *" volume inspect "*) [ "$FAKE_FAIL" = tryvol ] && exit 0; exit 1 ;;
-  *" container inspect "*) exit 1 ;;
-  *" inspect "*) [ "$FAKE_FAIL" = oneline ] && { echo unhealthy; exit 0; }; echo healthy; exit 0 ;;
-  *" logs "*) [ "$FAKE_FAIL" = trybanner ] && exit 0
-              echo 'Then tell your agent: "Set up MIA with the demo data."'; exit 0 ;;
-  *" run "*) [ "$FAKE_FAIL" = run ] && exit 125
-             case " $* " in *" --rm "*) [ "$FAKE_FAIL" = tryrun ] && exit 125 ;; esac
-             echo "0123456789ab"; exit 0 ;;
   *" exec "*) [ "$FAKE_FAIL" = exec ] && { echo "runtime FAIL: / is writable"; exit 1; }
     case " $* " in
-      *" doctor --json "*) n=$(cat "$FAKE_LOG.n" 2>/dev/null || echo 0); echo $((n + 1)) > "$FAKE_LOG.n"
-                           id=mk_00112233445566aa
-                           [ "$FAKE_FAIL" = keyid ] && [ "$n" -gt 0 ] && id=mk_ffeeddccbbaa9988
-                           printf '{"checks": [{"name": "master key", "status": "warn", "detail": "key %s from the key volume /keys/mia_master_key"}]}\n' "$id"
-                           exit 1 ;;
-      *" agent-header "*) [ "$FAKE_FAIL" = header ] && { echo "MIA is starting" >&2; exit 2; }
-                          echo '{"Authorization": "Bearer mia_fake_helper_token_0123"}'; exit 0 ;;
       *" setup-token "*) [ "$FAKE_FAIL" = setup ] && { echo "no state.sqlite" >&2; exit 1; }
                          echo "MIA setup token: mia_setup_fake_code"; exit 0 ;;
       *" mcp-token "*) [ "$FAKE_FAIL" = token ] && { echo "token id: x"; exit 0; }
@@ -458,41 +417,11 @@ def test_smoke(root):
         doctor = [i for i, c in enumerate(calls) if c.endswith(' mia doctor')]
         init = [i for i, c in enumerate(calls) if c.endswith(' mia init')]
         assert doctor and init and doctor[0] < init[0], calls
-        # P21.01: the one-line `docker run` with two named volumes starts healthy without a hand-made key;
-        # after `docker rm -f` the same line reuses the key (the same key_id in `mia doctor --json`).
-        runs = [c for c in calls if c.startswith('run ') and ' --rm ' not in c]
-        assert len(runs) == 2 and runs[0] == runs[1], runs
-        vols = [w for w in runs[0].split() if w.endswith(':/data') or w.endswith(':/keys')]
-        assert [v.split(':')[1] for v in vols] == ['/data', '/keys'] and all(v.startswith(project) for v in vols), runs
-        assert 'mia_master_key' not in runs[0] and '/run/secrets' not in runs[0], runs
-        name = runs[0].split('--name ', 1)[1].split()[0]
-        assert calls.index(f'rm -f {name}') > calls.index(runs[0]), calls
-        assert sum(c == f'exec {name} mia doctor --json' for c in calls) == 2, calls
-        assert 'same key mk_00112233445566aa' in out, out
-        assert any(c.startswith('volume rm ') and all(v.split(':')[0] in c for v in vols) for c in calls), calls
-        # P21.07: the throwaway demo line (`--rm`, anonymous /data and /keys, MIA_TRY=demo) starts healthy,
-        # its banner suggests the demo sentence, `agent-header` prints one Authorization header, and after
-        # `docker stop` the container and both anonymous volumes are gone.
-        tries = [c for c in calls if c.startswith('run ') and ' --rm ' in c]
-        assert len(tries) == 1, calls
-        assert ' -v /data -v /keys -e MIA_TRY=demo ' in tries[0] and ':/data' not in tries[0], tries
-        demo = tries[0].split('--name ', 1)[1].split()[0]
-        assert demo.startswith(project) and demo != name, (demo, name)
-        header = calls.index(f'exec {demo} agent-header')
-        stop = calls.index(f'stop {demo}')
-        assert calls.index(tries[0]) < header < stop, calls
-        assert all(calls.index(f'volume inspect {v}') > stop for v in ('anonvol1', 'anonvol2')), calls
-        assert 'throwaway demo' in out, out
-        for fail in ('up', 'exec', 'e2e', 'setup', 'token', 'mcp', 'disk', 'run', 'oneline', 'keyid',
-                     'tryrun', 'header', 'trybanner', 'tryvol'):
+        for fail in ('up', 'exec', 'e2e', 'setup', 'token', 'mcp', 'disk'):
             code, out, calls = _smoke(root, fail, port)
             assert code == 1 and 'verify:smoke FAIL' in out, (fail, code, out)
             last = [c for c in calls if c.startswith('compose ')][-1]
             assert ' down ' in f' {last} ' and '-v' in last.split(), (fail, calls)
-            if fail in ('run', 'oneline', 'keyid'):  # the one-line container and its volumes go too
-                assert any(c.startswith('volume rm ') for c in calls), (fail, calls)
-            if fail in ('header', 'trybanner', 'tryvol'):  # the throwaway container goes with its volumes
-                assert any(c.startswith('rm -f -v ') and c.endswith('-try') for c in calls), (fail, calls)
         # P11 review r1: Chromium binds $TMPDIR/org.chromium.Chromium.XXXXXX/SingletonSocket, and a socket path
         # holds at most 107 bytes; under a long TMPDIR (a deep worktree) Playwright gets a short one that is
         # removed afterwards.

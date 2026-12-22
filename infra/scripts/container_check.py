@@ -4,13 +4,10 @@
 
 deploy/compose.yaml, service `mia`:
   user 10001 · read_only root · tmpfs /tmp · no-new-privileges · not privileged · every published port
-  bound to 127.0.0.1 (remote access only through the HTTPS profile, S-09) · the master key comes from the
-  volume `mia-keys` at /keys or the secret `mia_master_key` (P21.01), never from inside /data (S-01: the key
-  stays out of the backup) · the only writable mounts are /data and /keys · ulimits nofile soft and hard ≥ 65536 (P11.29) ·
+  bound to 127.0.0.1 (remote access only through the HTTPS profile, S-09) · secret `mia_master_key`
+  declared and mounted · the only writable mount is /data · ulimits nofile soft and hard ≥ 65536 (P11.29) ·
   logging driver `json-file` with `max-size` and `max-file` rotation options (P11.48) · `container_name: mia`
-  (the `docker exec mia …` lines, P20.03) · `MIA_LOCAL_URL` is `http://127.0.0.1:<the published host port>` ·
-  the image default (`${MIA_IMAGE:-…}`) is ghcr.io/bubiapps-ltd/mia pinned to `[project].version` of
-  backend/pyproject.toml, never `latest` or untagged (P21.07).
+  (the `docker exec mia …` lines, P20.03) · `MIA_LOCAL_URL` is `http://127.0.0.1:<the published host port>`.
 Dockerfile: multi-stage, the last stage runs as USER 10001, EXPOSE 8790.
 Remote access (P10.04, S-09, U-06): `mia` belongs to no profile and every other service declares one, so a
 plain `docker compose up` starts one container. Service `caddy` runs only under the `public` profile, with a
@@ -35,12 +32,8 @@ SERVICE = 'mia'
 UID = '10001'
 PORT = '8790'
 SECRET = 'mia_master_key'
-KEYS_DIR = '/keys'
-KEYS_VOLUME = 'mia-keys'
-WRITABLE = {'/data', KEYS_DIR}
+WRITABLE = {'/data'}
 NOFILE_MIN = 65536
-IMAGE_REPO = 'ghcr.io/bubiapps-ltd/mia'
-PYPROJECT = 'backend/pyproject.toml'
 
 
 def _mount_target(entry):
@@ -81,16 +74,16 @@ def check_compose(root):
             str(port).split(':')[0] if str(port).count(':') >= 2 else None)
         if host_ip != '127.0.0.1':
             p.append(f'{COMPOSE}: port {port!r} must bind 127.0.0.1 (remote access only over HTTPS, S-09)')
-    key_problems, reported = check_master_key(svc, data)
-    p += key_problems
+    mounted = [s.get('source') if isinstance(s, dict) else s for s in svc.get('secrets') or []]
+    if SECRET not in mounted or SECRET not in (data.get('secrets') or {}):
+        p.append(f'{COMPOSE}: secret {SECRET} must be declared and mounted')
     for entry in svc.get('volumes') or []:
         target, ro = _mount_target(entry)
-        if target not in WRITABLE and not ro and target not in reported:
-            p.append(f'{COMPOSE}: writable mount {target!r} not allowed (only /data, /keys and /tmp are writable)')
+        if target not in WRITABLE and not ro:
+            p.append(f'{COMPOSE}: writable mount {target!r} not allowed (only /data and /tmp are writable)')
     p += check_nofile(svc)
     p += check_logging(svc)
     p += check_local_url(svc)
-    p += check_image(root, svc)
     if svc.get('profiles'):
         p.append(f'{COMPOSE}: `{SERVICE}` must not declare profiles: the default `up` starts it alone (U-06)')
     services = data.get('services') or {}
@@ -98,51 +91,6 @@ def check_compose(root):
         if name not in (SERVICE, PROXY) and not (isinstance(other, dict) and other.get('profiles')):
             p.append(f'{COMPOSE}: {name}: needs a profile; the default `up` starts only `{SERVICE}` (U-06)')
     return p + check_proxy(services.get(PROXY))
-
-
-def _inside_data(path):
-    return str(path or '').rstrip('/').startswith('/data/')
-
-
-def check_master_key(svc, data):
-    """P21.01 (S-01): the key volume `mia-keys` at /keys or the secret; never inside /data (the backup).
-
-    Returns the problems and the mount targets they already name (the writable-mount check skips those).
-    """
-    p, reported = [], set()
-    mounted = [s.get('source') if isinstance(s, dict) else s for s in svc.get('secrets') or []]
-    has_secret = SECRET in mounted and SECRET in (data.get('secrets') or {})
-    if SECRET in mounted and not has_secret:
-        p.append(f'{COMPOSE}: secret {SECRET} is mounted but not declared')
-    has_volume = False
-    for entry in svc.get('volumes') or []:
-        target, _ro = _mount_target(entry)
-        source = _source(entry)
-        if source == KEYS_VOLUME and target != KEYS_DIR:
-            p.append(f'{COMPOSE}: volume {KEYS_VOLUME} must mount at {KEYS_DIR} (got {target!r})')
-            reported.add(target)
-        elif source == DATA_VOLUME and target != '/data':
-            p.append(f'{COMPOSE}: {DATA_VOLUME} must not mount at {target!r}: the key stays out of the data '
-                     'volume and its backup (S-01)')
-            reported.add(target)
-        elif _inside_data(target):
-            p.append(f'{COMPOSE}: mount {target!r} sits inside /data: a key there would land in the backup (S-01)')
-            reported.add(target)
-        elif target == KEYS_DIR:
-            has_volume = True
-            if source == KEYS_VOLUME and KEYS_VOLUME not in (data.get('volumes') or {}):
-                p.append(f'{COMPOSE}: volume {KEYS_VOLUME} must be declared under the top-level volumes')
-    env = svc.get('environment') or {}
-    if isinstance(env, list):
-        env = dict(str(e).split('=', 1) if '=' in str(e) else (str(e), None) for e in env)
-    key_path = env.get('MIA_MASTER_KEY_PATH')
-    if key_path and (_inside_data(key_path) or str(key_path).rstrip('/') == '/data'):
-        p.append(f'{COMPOSE}: MIA_MASTER_KEY_PATH {key_path!r} sits inside /data: the key would land in the '
-                 'backup (S-01)')
-    if not p and not has_secret and not has_volume:
-        p.append(f'{COMPOSE}: the master key needs the secret {SECRET} or the volume {KEYS_VOLUME} at '
-                 f'{KEYS_DIR} (S-01)')
-    return p, reported
 
 
 def _host_port(entry):
@@ -172,31 +120,6 @@ def check_local_url(svc):
         p.append(f'{COMPOSE}: MIA_LOCAL_URL must be http://127.0.0.1:<published host port> '
                  f'(got {local!r}, ports {sorted(published)})')
     return p
-
-
-def project_version(root):
-    """`[project].version` of backend/pyproject.toml, or None."""
-    import tomllib
-    try:
-        with open(os.path.join(root, PYPROJECT), 'rb') as f:
-            return (tomllib.load(f).get('project') or {}).get('version')
-    except (OSError, tomllib.TOMLDecodeError):
-        return None
-
-
-def check_image(root, svc):
-    """P21.07 (J-34): the compose image default is the published image pinned to the project version."""
-    image = str(svc.get('image') or '')
-    m = re.fullmatch(r'\$\{MIA_IMAGE:-([^}]*)\}', image)
-    default = m.group(1) if m else image
-    version = project_version(root)
-    if not version:
-        return [f'{PYPROJECT}: no [project].version to pin the compose image default to']
-    want = f'{IMAGE_REPO}:{version}'
-    if default != want:
-        return [f'{COMPOSE}: image default must be {want} (got {default!r}): pinned to [project].version, '
-                'never latest']
-    return []
 
 
 def check_nofile(svc):

@@ -9,9 +9,7 @@ it gets it on upgrade; the call is idempotent. The scheduler then plans it like 
 a credential, and queues its declared history once.
 
 A demo install gets none: the demo lake holds synthetic rates under the ECB's account ``ecb``, and a real
-backfill would replace them and break the demo's known truths. The throwaway demo container
-(``MIA_TRY=demo``) gets none either: ``create_app`` skips the call there (P21 review r1). An install that
-picks the demo later keeps it; ``mia.state.demo`` treats it as reference data, never the owner's.
+backfill would replace them and break the demo's known truths.
 
 The built-in connection holds reference data only: no project owns it and nothing binds it, so it reaches no
 project's data (U-09); its rates stay raw (U-01) and its egress host is the connector's allowlist (U-05).

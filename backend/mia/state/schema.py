@@ -375,11 +375,6 @@ mcp_tokens = Table(
     # revision 0006 (P3.09, S-10): table allowlist (JSON list; NULL = every table) and user-level switch
     Column("tables", Text),
     Column("user_level_tables", Integer, nullable=False, server_default=text("1")),
-    # revision 0041 (P21.03, ADR-0058): expiry (ISO 8601 UTC; NULL = never), kind (token or helper) and the
-    # setup principal flag of a helper token minted while setup is open
-    Column("expires_at", Text),
-    Column("kind", Text, nullable=False, server_default=text("'token'")),
-    Column("setup_principal", Integer, nullable=False, server_default=text("0")),
     CheckConstraint("all_projects IN (0, 1)", name="ck_mcp_tokens_all_projects_bool"),
     Index("ux_mcp_tokens_token_hash", "token_hash", unique=True),
 )

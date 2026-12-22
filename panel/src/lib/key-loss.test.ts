@@ -70,16 +70,6 @@ describe("copyKeyCommand for a Docker Compose secret (P13 review r1)", () => {
     expect(readFileSync(join(dir, "mia_master_key"), "utf8")).toBe("KEYBYTES");
   });
 
-  it("reads a key from the key volume through the container too (P21.01)", () => {
-    // /keys exists only inside the container (a named volume), so a `scp` of that path finds nothing.
-    const command = copyKeyCommand("/keys/mia_master_key");
-    expect(command).not.toContain("scp ");
-    expect(command).toContain("docker compose -p mia exec -T mia cat /keys/mia_master_key");
-    const dir = scratch();
-    expect(runCopyLine(command, dir).status).toBe(0);
-    expect(readFileSync(join(dir, "mia_master_key"), "utf8")).toBe("KEYBYTES");
-  });
-
   it("leaves no empty key file behind when the remote read fails", () => {
     // A wrong project name (or an unreachable server) must not look like a finished backup.
     const command = copyKeyCommand("/run/secrets/mia_master_key").replace("-p mia ", "-p other ");

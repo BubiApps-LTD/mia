@@ -35,12 +35,11 @@
   HTTP 403 ``WWW-Authenticate: Bearer error="insufficient_scope", scope="<needed>"`` when the token lacks
   the tool's scope (``mia.mcp.tools.TOOL_SCOPES``); ``mia.oauth.server.protect_mcp`` adds
   ``resource_metadata`` when OAuth is on. A call without the headers (2025 era) is not classified from its
-  body: the tool's own ``Caller.require`` answers with the same text as a tool error. A demo read of the
-  setup principal (``BOOTSTRAP_DEMO_READS``, P21.04) passes through: ``call_tool`` decides it on every call.
+  body: the tool's own ``Caller.require`` answers with the same text as a tool error.
 - The guide resources ``mia://guide/setup``, ``mia://guide/tools``, ``mia://guide/source/{source_id}`` and
-  the setup prompts ``setup`` (P21.05), ``connect_source`` and ``first_question`` (P16.16,
-  ``mia.mcp.guide``) are always registered; their text is generated from the live tool registry,
-  ``TOOL_SCOPES``, the setup wizard and each ``connector.yaml`` when read.
+  the setup prompts ``connect_source`` and ``first_question`` (P16.16, ``mia.mcp.guide``) are always
+  registered; their text is generated from the live tool registry, ``TOOL_SCOPES``, the setup wizard and
+  each ``connector.yaml`` when read.
 - ``setup_status`` and ``setup_step`` (P16.13, ``mia.mcp.setup_tools``) are registered when a
   ``SetupToolService`` is given; ``mia.app.create_app`` always gives one. They run the wizard's shared steps
   (``mia.manage.setup``).
@@ -76,7 +75,7 @@ from importlib.resources import files
 from typing import Any
 
 import anyio.to_thread
-from mcp.server.auth.middleware.auth_context import auth_context_var, get_access_token
+from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
 from mcp.server.auth.provider import AccessToken, TokenVerifier
 from mcp.server.auth.settings import AuthSettings
@@ -94,7 +93,6 @@ from mcp.types import (
     Tool,
 )
 from pydantic import AnyHttpUrl
-from sqlalchemy import Engine
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
 from starlette.requests import Request
@@ -131,19 +129,9 @@ from mia.mcp.secret_guard import SECRET_REFUSAL, mask_personal, redact_arguments
 from mia.mcp.setup_tools import SetupToolService, register_setup_tools
 from mia.mcp.source_tools import SourceToolService, register_source_tools
 from mia.mcp.sync_tool import SyncRequestService, register_sync_tool
-from mia.mcp.tokens import (
-    BOOTSTRAP_DEMO_READS,
-    BOOTSTRAP_REFUSAL,
-    BOOTSTRAP_TOOLS,
-    DEMO_READ_SCOPES,
-    DEMO_REFUSAL,
-    MiaAccessToken,
-    endpoint_url,
-    local_endpoint,
-)
+from mia.mcp.tokens import BOOTSTRAP_REFUSAL, BOOTSTRAP_TOOLS, SCOPES, endpoint_url, local_endpoint
 from mia.mcp.tools import TOOL_SCOPES
 from mia.mcp.unassigned_tools import UnassignedToolService, register_unassigned_tools
-from mia.state.demo import demo_only, demo_projects, holds_non_demo_data
 
 MCP_PATH = "/mcp"
 SERVER_NAME = "mia"
@@ -162,18 +150,28 @@ LIST_CACHE_HINTS: dict[CacheableMethod, CacheHint] = {
 
 INSTRUCTIONS_FILE = "instructions.md"
 INSTRUCTIONS_TEMPLATE = "instructions.md.j2"
+TOOLS_BY_SCOPE = "{{ tools_by_scope }}"
+"""The one placeholder of the template (P16.17): the registered tool names, one line per scope."""
+
+
+def tools_by_scope() -> str:
+    """One Markdown line per scope that has tools (``- <scope>: `tool`, ...``), in ``SCOPES`` order."""
+    lines = []
+    for scope in SCOPES:
+        names = [name for name, needed in TOOL_SCOPES.items() if needed == scope]
+        if names:
+            lines.append(f"- {scope}: " + ", ".join(f"`{name}`" for name in names))
+    return "\n".join(lines)
 
 
 def render_instructions() -> str:
-    """The server instructions rendered from ``mia/mcp/instructions.md.j2`` (P16.17).
+    """The server instructions rendered from ``mia/mcp/instructions.md.j2`` with the live tool names (P16.17).
 
-    Since P21.05 the template has no placeholder: the per-scope tool list left it for the pointer to
-    ``mia://guide/tools``, which lists every live tool with its scope (P16.16), so the text stays under the
-    4,000-character cap. ``mia dev instructions --write`` writes the result to the committed
-    ``instructions.md`` snapshot that ``instructions:lint`` reads; ``test_mcp_instructions.py`` checks that
-    the two are equal.
+    ``mia dev instructions --write`` writes the result to the committed ``instructions.md`` snapshot that
+    ``instructions:lint`` reads; ``test_mcp_instructions.py`` checks that the two are equal.
     """
-    text = files("mia.mcp").joinpath(INSTRUCTIONS_TEMPLATE).read_text(encoding="utf-8")
+    template = files("mia.mcp").joinpath(INSTRUCTIONS_TEMPLATE).read_text(encoding="utf-8")
+    text = template.replace(TOOLS_BY_SCOPE, tools_by_scope())
     if "{{" in text or "}}" in text:
         raise ValueError(f"{INSTRUCTIONS_TEMPLATE}: unknown placeholder left after rendering")
     return text
@@ -196,8 +194,6 @@ logger = logging.getLogger(__name__)
 
 AuditSource = Callable[[], AuditLog | None]
 """Gives the audit log, or ``None`` while the state is not open (the call is then not recorded)."""
-EngineSource = Callable[[], Engine | None]
-"""Gives the ``state.sqlite`` engine, or ``None`` while the state is not open (then no demo read)."""
 
 
 def _token_id() -> str | None:
@@ -225,7 +221,6 @@ class MiaMCPServer(MCPServer):
     """``MCPServer`` with deterministic list methods (ordered by name) and audited tool calls."""
 
     audit: AuditSource | None = None
-    state_engine: EngineSource | None = None
 
     async def call_tool(
         self, name: str, arguments: dict[str, Any], context: Context[Any, Any] | None = None
@@ -240,49 +235,17 @@ class MiaMCPServer(MCPServer):
         # P17.30: a person's key is audited only as its hash prefix (and kept out of the logs)
         audited = mask_personal(name, arguments) or arguments
         token = get_access_token()
-        demo_read: MiaAccessToken | None = None
         if getattr(token, "bootstrap", False) and name not in BOOTSTRAP_TOOLS:
-            # P16.14: the setup token reaches only the setup tools, refused before dispatch; P21.04: plus the
-            # demo reads while the install holds only demo data, checked on every call
-            demo_read, denied = await self._demo_read(name, token)
-            if demo_read is None:
-                await self._audit(name, audited, token_id, started, None, denied)
-                raise ToolError(denied)
-        marker = auth_context_var.set(AuthenticatedUser(demo_read)) if demo_read is not None else None
+            # P16.14: the setup token reaches only the setup tools, refused before dispatch
+            await self._audit(name, audited, token_id, started, None, BOOTSTRAP_REFUSAL)
+            raise ToolError(BOOTSTRAP_REFUSAL)
         try:
             result = await super().call_tool(name, arguments, context)
         except Exception as exc:
             await self._audit(name, audited, token_id, started, None, str(exc) or type(exc).__name__)
             raise
-        finally:
-            if marker is not None:
-                auth_context_var.reset(marker)
         await self._audit(name, audited, token_id, started, _row_count(result), _error_text(result))
         return result
-
-    async def _demo_read(self, name: str, token: AccessToken | None) -> tuple[MiaAccessToken | None, str]:
-        """The setup principal's token for one demo read (P21.04), or ``None`` and the refusal text.
-
-        Admitted only for a ``BOOTSTRAP_DEMO_READS`` tool while ``demo_only`` holds; the copy carries the
-        ``read`` and ``memory`` scopes and ``demo_reads`` for this call only, restricted to the projects in
-        ``demo.projects``. A demo read refused once real data could exist names the way on
-        (``DEMO_REFUSAL``); any other refusal is the setup token's usual.
-        """
-        engine = self.state_engine() if self.state_engine is not None else None
-        if engine is None or not isinstance(token, MiaAccessToken):
-            return None, BOOTSTRAP_REFUSAL
-        if name not in BOOTSTRAP_DEMO_READS:
-            return None, BOOTSTRAP_REFUSAL
-        if await anyio.to_thread.run_sync(demo_only, engine):
-            # P21 review r1: only the projects mia demo created; a project the owner added (a private note,
-            # no connector) stays out of reach, and with a project list no portfolio read is possible (U-09)
-            demo = await anyio.to_thread.run_sync(demo_projects, engine)
-            allowed = sorted(demo if token.projects is None else demo & set(token.projects))
-            update = {"scopes": list(DEMO_READ_SCOPES), "demo_reads": True, "projects": allowed}
-            return token.model_copy(update=update), ""
-        if await anyio.to_thread.run_sync(holds_non_demo_data, engine):
-            return None, DEMO_REFUSAL
-        return None, BOOTSTRAP_REFUSAL
 
     async def _audit(
         self,
@@ -347,7 +310,6 @@ def build_server(
     memory: MemoryToolService | None = None,
     memory_writes: MemoryWriteToolService | None = None,
     state_key: Callable[[], bytes | None] | None = None,
-    state_engine: EngineSource | None = None,
 ) -> MiaMCPServer:
     """The MIA MCP server with its instructions and the bearer hook on (no verifier = no token admitted).
 
@@ -367,7 +329,6 @@ def build_server(
         request_state_security=state_security(state_key) if state_key is not None else None,
     )
     server.audit = audit
-    server.state_engine = state_engine  # P21.04: the demo reads of the setup principal
     register_prompts(server)
     register_guide(server, setup)  # P16.16: with or without a ReadService, scope read
     if reader is not None:
@@ -551,8 +512,6 @@ class ScopeStepUp:
         user = scope.get("user")
         if tool is None or needed is None or not isinstance(user, AuthenticatedUser):
             return None
-        if getattr(user.access_token, "bootstrap", False) and tool in BOOTSTRAP_DEMO_READS:
-            return None  # P21.06: a demo read of the setup principal is decided per call (P21.04, call_tool)
         settings = self._server.session_manager.security_settings
         if await TransportSecurityMiddleware(settings).validate_request(Request(scope), is_post=True):
             return None  # the transport answers it (421/403/400) as before

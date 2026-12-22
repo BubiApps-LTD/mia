@@ -82,15 +82,13 @@ function TokenRow({ token, projects }: { token: McpTokenInfo; projects: Project[
               <AlertDialogHeader>
                 <AlertDialogTitle>{`Revoke ${token.name}?`}</AlertDialogTitle>
                 <AlertDialogDescription>
-                  {token.kind === "grant"
-                    ? "The local agent loses access at its next call, and agent-header stops making tokens for it."
-                    : "The agent using it loses access at its next call."}
+                  The agent using it loses access at its next call.
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>
                 <AlertDialogCancel>Cancel</AlertDialogCancel>
                 <AlertDialogAction variant="destructive" onClick={() => void revoke()}>
-                  {token.kind === "grant" ? "Revoke access" : "Revoke token"}
+                  Revoke token
                 </AlertDialogAction>
               </AlertDialogFooter>
             </AlertDialogContent>
@@ -100,28 +98,14 @@ function TokenRow({ token, projects }: { token: McpTokenInfo; projects: Project[
       <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
         <dt className="font-medium">Status</dt>
         <dd>
-          {token.revoked_at !== null ? (
+          {token.revoked_at === null ? (
+            "Active"
+          ) : (
             <>
               Revoked <LocalTime value={token.revoked_at} />
             </>
-          ) : token.active ? (
-            "Active"
-          ) : token.expires_at ? (
-            <>
-              Expired <LocalTime value={token.expires_at} />
-            </>
-          ) : (
-            "Inactive"
           )}
         </dd>
-        {token.expires_at && token.active ? (
-          <>
-            <dt className="font-medium">Expires</dt>
-            <dd>
-              <LocalTime value={token.expires_at} />
-            </dd>
-          </>
-        ) : null}
         <dt className="font-medium">Permissions</dt>
         <dd>{token.scopes.map((s) => PERMISSION_NAMES[s]).join(", ")}</dd>
         <dt className="font-medium">Projects</dt>
@@ -253,9 +237,6 @@ export function McpPage() {
   const [issued, setIssued] = useState<McpIssuedToken | null>(null);
   const [section, setSection] = useState<Section>("connect");
   const data = tab.data;
-  const ownTokens = data?.tokens.filter((t) => t.kind === "token") ?? [];
-  const grants = data?.tokens.filter((t) => t.kind === "grant") ?? [];
-  const helperTokens = data?.tokens.filter((t) => t.kind === "helper") ?? [];
   return (
     <section className="space-y-6">
       <h1 className="text-2xl font-semibold">Agents</h1>
@@ -289,56 +270,21 @@ export function McpPage() {
           <TabsContent value="tokens" className="space-y-6 pt-4">
             <section className="space-y-3" aria-labelledby="mcp-tokens">
               <h2 id="mcp-tokens" className="text-lg font-semibold">
-                Tokens ({ownTokens.length})
+                Tokens ({data.tokens.length})
               </h2>
-              {ownTokens.length === 0 ? (
+              {data.tokens.length === 0 ? (
                 <p className="text-muted-foreground">
-                  {helperTokens.length === 0
-                    ? "No token yet; MIA refuses every agent request. Create one under Connect your agent."
-                    : "No token made here yet; only the header helper tokens below reach MIA."}
+                  No token yet; MIA refuses every agent request. Create one under Connect your
+                  agent.
                 </p>
               ) : (
                 <ul className="space-y-2" aria-label="Tokens">
-                  {ownTokens.map((token) => (
+                  {data.tokens.map((token) => (
                     <TokenRow key={token.token_id} token={token} projects={data.projects} />
                   ))}
                 </ul>
               )}
             </section>
-            {grants.length === 0 ? null : (
-              // P21.08: the local agent grant the human gave on the admin setup page ("Allow this agent")
-              <section className="space-y-3" aria-labelledby="mcp-agent-grant">
-                <h2 id="mcp-agent-grant" className="text-lg font-semibold">
-                  Local agent
-                </h2>
-                <p className="text-sm text-muted-foreground">
-                  What you allowed the agent that runs agent-header on this machine. Its tokens
-                  never get more than this; revoking it stops them all.
-                </p>
-                <ul className="space-y-2" aria-label="Local agent access">
-                  {grants.map((grant) => (
-                    <TokenRow key={grant.token_id} token={grant} projects={data.projects} />
-                  ))}
-                </ul>
-              </section>
-            )}
-            {helperTokens.length === 0 ? null : (
-              // P21.03: tokens minted by `docker exec mia agent-header` for a local agent's header helper
-              <section className="space-y-3" aria-labelledby="mcp-helper-tokens">
-                <h2 id="mcp-helper-tokens" className="text-lg font-semibold">
-                  Header helper tokens ({helperTokens.length})
-                </h2>
-                <p className="text-sm text-muted-foreground">
-                  Each run of agent-header makes one; it expires after 12 hours, and the agent runs
-                  the helper again.
-                </p>
-                <ul className="space-y-2" aria-label="Header helper tokens">
-                  {helperTokens.map((token) => (
-                    <TokenRow key={token.token_id} token={token} projects={data.projects} />
-                  ))}
-                </ul>
-              </section>
-            )}
             <OAuthClientsSection />
           </TabsContent>
           <TabsContent value="calls" className="pt-4">

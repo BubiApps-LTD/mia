@@ -17,10 +17,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - A docs-verified label for the connectors not yet checked on a real account (AdMob, Meta Ads, TikTok Ads, Adapty, Superwall, AppsFlyer, Adjust, Tenjin, BigQuery bridge) in the source catalog, README, site and panel, and a connector report issue form.
 - `mia reset-password` for a forgotten panel admin password (`docker exec -it mia mia reset-password`): prompts twice without echo, signs out every panel session and keeps two-factor sign-in; the sign-in page names the command.
 
-### Changed
-
-- The master key of a new install lives in the key volume `mia-keys` (`-v mia-keys:/keys`, or `deploy/compose.yaml`). An install whose key is the host file `mia_master_key` beside `deploy/compose.yaml` keeps it after `git pull` and the same `docker compose up`: the compose file mounts its folder read-only and MIA reads the key there ([ADR-0062](docs/architecture/adr/0062-compose-folder-secret-keeps-the-host-master-key.md)). MIA never generates a new key over saved credentials.
-
 ### Security
 
 - Credentials envelope-encrypted under a master key kept outside the data volume, never shown again after saving; no telemetry, and every outbound call limited to the connector's domain allowlist.

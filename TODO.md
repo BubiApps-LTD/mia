@@ -34,7 +34,7 @@ Longer per-phase history: [status notes](docs/todo/status-notes.md).
 | P18 | IN_PROGRESS | Project memory: store, budgets and agent access | P18.23, P18.24, P18.25 (phase review: P18.23 known issue; P18.19–P18.22 done; P18.07 figure check built, ADR-0053) ([notes](docs/todo/status-notes.md#p18)) |
 | P19 | IN_PROGRESS | Project memory: panel, curation and portability | P19.16 (root cause of the parked finding P19-R3-1), P19.17, P19.18, P19.19, P19.20, P19.21 (phase-review leftovers) ([notes](docs/todo/status-notes.md#p19)) |
 | P20 | IN_PROGRESS | Public-readiness UX blockers | P20.12, P20.13, P20.14, P20.15, P20.16 (phase review follow-ups; P20.01–P20.11 done) |
-| P21 | IN_PROGRESS | Agent-first setup | P21.06 (reopened) |
+| P21 | NOT_STARTED | Agent-first setup | P21.01 (after P20 and P16, soft) |
 | P22 | NOT_STARTED | Demo story | P22.01 (after P21, soft) |
 | P23 | NOT_STARTED | Brand system | P23.02 (after P22, soft) |
 | P24 | NOT_STARTED | Panel console | P24.01 (after P23, soft) |
@@ -358,19 +358,19 @@ cd panel && pnpm capture
 
 ## P21 — Agent-first setup
 
-- **Durum:** IN_PROGRESS
+- **Durum:** NOT_STARTED (park: park/mia-202612212003-P21)
 - **Bağımlılık:** P20, P16
 - **Amaç:** A local install reaches a first demo answer with one `docker run` line, one client line and one sentence: the key in a volume, a first-start banner without a secret, the token-less `agent-header` helper, demo reads for the setup principal, a setup paragraph in the instructions, a measured time to the first answer and true install docs. The owner decisions of 2026-12-21 (M31 option 1, M32 option 1, M33 option 2 with the helper and demo-only reads) release P16.01–P16.03, P16.10, P16.14, P16.15, P17.21, P17.27, P17.32 and P17.33, which stay where they are ([specs](docs/product/public-readiness-setup-tasks.md#p2101), [ADR-0058](docs/architecture/adr/0058-agent-header-helper-and-demo-reads-for-setup.md)).
 
 ### Tasks
-- [x] **P21.01 — The master key lives in a key volume when no secret file is given.** Spec: [P21](docs/product/public-readiness-setup-tasks.md#p2101). Kritik yol.
-- [x] ⛓P20.03,P21.03 **P21.02 — The first start prints a banner with the client lines and no secret.** Spec: [P21](docs/product/public-readiness-setup-tasks.md#p2102). Kritik yol.
-- [x] ⛓P16.14 **P21.03 — `agent-header`: the client's helper gets a short-lived token without copying one (J-33).** Spec: [P21](docs/product/public-readiness-setup-tasks.md#p2103). Kritik yol.
-- [x] ⛓P16.14,P20.06 **P21.04 — The setup principal reads the demo while the install holds only demo data.** Spec: [P21](docs/product/public-readiness-setup-tasks.md#p2104). Kritik yol.
-- [x] ⛓P21.04 **P21.05 — Server instructions open with the setup paragraph; a `setup` prompt.** Spec: [P21](docs/product/public-readiness-setup-tasks.md#p2105). Kritik yol.
+- [ ] **P21.01 — The master key lives in a key volume when no secret file is given.** Spec: [P21](docs/product/public-readiness-setup-tasks.md#p2101). Kritik yol.
+- [ ] ⛓P20.03,P21.03 **P21.02 — The first start prints a banner with the client lines and no secret.** Spec: [P21](docs/product/public-readiness-setup-tasks.md#p2102). Kritik yol.
+- [ ] ⛓P16.14 **P21.03 — `agent-header`: the client's helper gets a short-lived token without copying one (J-33).** Spec: [P21](docs/product/public-readiness-setup-tasks.md#p2103). Kritik yol.
+- [ ] ⛓P16.14,P20.06 **P21.04 — The setup principal reads the demo while the install holds only demo data.** Spec: [P21](docs/product/public-readiness-setup-tasks.md#p2104). Kritik yol.
+- [ ] ⛓P21.04 **P21.05 — Server instructions open with the setup paragraph; a `setup` prompt.** Spec: [P21](docs/product/public-readiness-setup-tasks.md#p2105). Kritik yol.
 - [ ] ⛓P21.03,P21.04,P21.05,P21.08,P17.32 **P21.06 — Scenario `scn_time_to_first_answer` and the `tools/list` size (J-28).** Spec: [P21](docs/product/public-readiness-setup-tasks.md#p2106). Kritik yol.
-- [x] ⛓P20.03,P21.01,P21.02,P21.03 **P21.07 — Install paths: pinned one-liner, compose, throwaway demo, remote access, trust boundary (J-24, J-27, J-34).** Spec: [P21](docs/product/public-readiness-setup-tasks.md#p2107).
-- [x] ⛓P21.03,P16.15,P20.04 **P21.08 — "Allow this agent": the local agent grant on the admin setup page and its revoke.** Spec: [P21](docs/product/public-readiness-setup-tasks.md#p2108). Kritik yol.
+- [ ] ⛓P20.03,P21.01,P21.02,P21.03 **P21.07 — Install paths: pinned one-liner, compose, throwaway demo, remote access, trust boundary (J-24, J-27, J-34).** Spec: [P21](docs/product/public-readiness-setup-tasks.md#p2107).
+- [ ] ⛓P21.03,P16.15,P20.04 **P21.08 — "Allow this agent": the local agent grant on the admin setup page and its revoke.** Spec: [P21](docs/product/public-readiness-setup-tasks.md#p2108). Kritik yol.
 
 ### Kabul kriterleri
 - The one-line `docker run` with two named volumes starts healthy without a hand-made key; the same line after `docker rm -f` reuses the key.
@@ -582,8 +582,6 @@ infra/scripts/gate docs:check
 | MV-09 | P11.05 | Judge the Q-06 answer: correct, provenance enough, unsupported parts right? ([Q sessions](docs/product/pilot-apps.md#q-sessions), transcript `Q-06.md`) | desktop | OPEN |
 | MV-10 | P11.05 | Judge the Q-07 answer: correct, provenance enough, unsupported parts right? ([Q sessions](docs/product/pilot-apps.md#q-sessions), transcript `Q-07.md`) | desktop | OPEN |
 | MV-11 | P11.05 | Judge the Q-08 answer: correct, provenance enough, unsupported parts right? ([Q sessions](docs/product/pilot-apps.md#q-sessions), transcript `Q-08.md`) | desktop | OPEN |
-| MV-12 | P21.03 | Claude Code and Codex reach a clean install via `agent-header`, no copied token; recover after 401 | desktop | OPEN |
-| MV-13 | P21.06 | Clean VM: time demo `docker run` to answer | desktop | OPEN |
 
 ## Release blockers above phases
 - A `metrics:guard`, `writes:guard`, `sandbox:test`, `isolation:test` or `secrets:test` violation on the main branch.

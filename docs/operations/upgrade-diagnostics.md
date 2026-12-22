@@ -1,6 +1,6 @@
 # Upgrade and diagnostics
 
-> Last updated: 2026-12-22 — P21 root cause (the compose folder secret keeps the host key on a plain upgrade, ADR-0062); 2026-12-22 — P21 review r2 (the host-key override is compose.override.yaml, which a plain `docker compose up` loads); 2026-12-22 — P21 review r1 (no new master key over saved credentials); 2026-12-10 — P17.28 (`system_doctor`); 2026-12-09 — P14.29 · Source: blueprint §16.3, §16.4 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-12-10 — P17.28 (`system_doctor`); 2026-12-09 — P14.29 · Source: blueprint §16.3, §16.4 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Upgrade
 
@@ -16,19 +16,6 @@
   5. `system.version` and `system.last_upgrade` (from, to, revisions, backup name) are recorded; the panel's About shows the last upgrade and the lake format.
 - **Background model rebuild:** every publish records the SHA-256 of the warehouse models that built it (`warehouse.models`). When a started service finds another digest, it rebuilds from the lake in the background (`refresh_warehouse`); the old generation serves until the new one's pointer switch.
 - **Rollback:** stop the container, set the image back to the previous version and start it on the same data folder. If the new version migrated `state.sqlite`, the previous image refuses the newer revision: run `mia restore <the pre-upgrade backup>` with the previous image first (the lake is never changed by an upgrade, so the local backup is enough). Daily retention (`backup.keep`) never deletes the pre-upgrade backup `system.last_upgrade` names; it becomes an ordinary backup only when a later upgrade records another.
-- **Master key on upgrade (P21 review r1 and r2, `mia.vault.master.load_master_key(state_file=…)`):** a compose install made before P21.01 keeps its key as the host file `mia_master_key`, mounted as the Docker secret. The new `deploy/compose.yaml` keeps it with no step (P21 root cause, [ADR-0062](../architecture/adr/0062-compose-folder-secret-keeps-the-host-master-key.md)): besides the key volume `mia-keys` it mounts its own folder read-only as the secret `mia_master_key`, and MIA reads the file `mia_master_key` there when it exists, so `git pull` and the same `docker compose up -d --build --wait` in `deploy/` start with the install's key. A start that still finds no key (the folder closed to uid 10001, or the key kept elsewhere without `MIA_MASTER_KEY_FILE`) is caught as follows. When `state.sqlite` holds sealed vault records (saved credentials), the service start and `mia init` never generate a new key: startup stops with "no master key at …, but the data folder holds credentials sealed with mk_…" and nothing is written to the key volume. Re-running `deploy/install.sh`, the upgrade path, finds `mia_master_key` next to `compose.yaml` and writes `compose.override.yaml` with the secret; Compose loads that file by itself, so every later plain `docker compose up` in the folder mounts the key too (P21 review r2). An operator's own `compose.override.yaml` is never overwritten: when it lacks the secret, the script stops and asks to add it. Without the script, when uid 10001 cannot enter the folder (a `0700` folder), put this `compose.override.yaml` next to `compose.yaml`, or set `MIA_MASTER_KEY_FILE` to the key file:
-
-  ```yaml
-  services:
-    mia:
-      secrets:
-        - mia_master_key
-  secrets:
-    mia_master_key:
-      file: ${MIA_MASTER_KEY_FILE:-./mia_master_key}
-  ```
-
-  A data folder without sealed records still gets a new key on first start. Tests: `tests/unit/test_master_key_upgrade.py`, `tests/unit/test_p21_open_findings_repro.py` (a real `docker compose config` of the old checkout after the new `compose.yaml`), `infra/scripts/test_install_sh.py`.
 - **Update check (opt-in, U-05):** off by default (`updates.check`). When on, the service asks once a day (checked hourly) for the newest release: one `GET https://api.github.com/repos/BubiApps-LTD/mia/releases/latest` through the allowlisted base client (`mia.connectors.base.releases`, allowlist `api.github.com`, every redirect hop checked, SSRF policy, body cap), with no version, instance id or credential in the request. The answer (`updates.latest`: newest version, newer or not, release page, or the error) shows on the panel's Settings page. MIA never updates itself.
 - Tests: `tests/scenarios/test_scn_backup_restore_upgrade.py` (J-10), `tests/unit/test_upgrade.py`, `tests/gates/test_egress.py` (update check section).
 

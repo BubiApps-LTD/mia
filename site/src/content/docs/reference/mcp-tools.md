@@ -29994,7 +29994,7 @@ None.
 
 ## token_revoke
 
-**Revoke an agent token.** Revoke an agent token by its token_id from tokens_list, like the panel's Revoke. It cannot be undone; the token's next request gets 401, this call's own token included. Revoking again changes nothing. The local agent grant (kind grant) is revoked the same way, with every token minted from it. Needs the admin scope and an all-projects token.
+**Revoke an agent token.** Revoke an agent token by its token_id from tokens_list, like the panel's Revoke. It cannot be undone; the token's next request gets 401, this call's own token included. Revoking again changes nothing. Needs the admin scope and an all-projects token.
 
 Annotations: read-only no, destructive yes, idempotent yes, open world no.
 
@@ -30115,28 +30115,6 @@ Annotations: read-only no, destructive yes, idempotent yes, open world no.
           "active": {
             "title": "Active",
             "type": "boolean"
-          },
-          "kind": {
-            "default": "token",
-            "enum": [
-              "token",
-              "helper",
-              "grant"
-            ],
-            "title": "Kind",
-            "type": "string"
-          },
-          "expires_at": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Expires At"
           }
         },
         "required": [
@@ -30382,28 +30360,6 @@ None.
           "active": {
             "title": "Active",
             "type": "boolean"
-          },
-          "kind": {
-            "default": "token",
-            "enum": [
-              "token",
-              "helper",
-              "grant"
-            ],
-            "title": "Kind",
-            "type": "string"
-          },
-          "expires_at": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Expires At"
           }
         },
         "required": [
@@ -31518,7 +31474,6 @@ None.
 | `funnel_investigation` | Method for finding where users leave an in-app flow, using events, revenue and the app's code. | `project` (optional) |
 | `growth_review` | Method for a factual review of installs, revenue and paid acquisition over a period. | `project` (optional) |
 | `keyword_opportunities` | Method for reviewing search keywords and search terms, their history and caveats. | `project` (optional) |
-| `setup` | Method for setting MIA up end to end: demo data or your own apps, every step done by the agent. | none |
 
 ## Resources
 

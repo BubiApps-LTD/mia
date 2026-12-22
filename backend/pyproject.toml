@@ -75,9 +75,7 @@ files = ["mia", "spikes", "tests"]
 testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-# `slow` tests run only in verify:smoke (`-m slow`, a later -m wins): K1 and K2 deselect them (P21.06)
-addopts = "-ra --strict-markers --strict-config -m 'not slow'"
-markers = ["slow: real-size runs for verify:smoke only (P21.06: the real demo load of scn_time_to_first_answer)"]
+addopts = "-ra --strict-markers --strict-config"
 xfail_strict = true
 
 [tool.importlinter]
