@@ -101,8 +101,9 @@ CLAIMS: Final[tuple[Claim, ...]] = (
     Claim(
         "S2a",
         "S2",
-        "The TikTok Android campaign returns little and over-claims",
-        "sql_query: returns, claims, TikTok payers -> ads.s2, ads.paid_installs, ads.campaigns",
+        "The TikTok Android campaign returns little and claims 3x the Google Play install rise",
+        "sql_query: returns, claims, Play first-time installs, TikTok payers -> ads.s2, ads.paid_installs,"
+        " ads.campaigns, installs",
     ),
     Claim(
         "S2b",
@@ -250,6 +251,9 @@ def judge(
     claims = tuple(claims)
     check_table(claims, assertions)
     stories = check_truths(truths, claims)
+    # the stores' seeded first-time installs ride along (S2a: the Play rise is Play's count less the installs
+    # the campaign did not buy); the stories section names no key of that name
+    seeded = {**stories, "store_installs": truths.get("installs", [])}
     failures: list[str] = []
     for claim in claims:
         token = _current.set(claim.claim_id)
@@ -259,7 +263,7 @@ def judge(
             observed = observations[claim.claim_id]
             if not isinstance(observed, Seen):
                 raise HarnessError(f"{claim.claim_id}: the observation is not a tool result")
-            assertions[claim.claim_id](observed, stories)
+            assertions[claim.claim_id](observed, seeded)
         except ClaimError as exc:
             failures.append(f"{claim.claim_id} ({claim.text}): {exc}")
         finally:
@@ -1093,15 +1097,41 @@ def _s2a(seen: Seen[Any], s: Mapping[str, Any]) -> None:
             f"campaign {cid} returns at least {s2['other_android_min_return']}",
         )
     equal(got.map(lambda v: min(v, key=lambda k: v[k])), s2["campaign_id"], "the lowest return")
+    # the Play rise: Google Play's first-time installs in the campaign's countries over the S2 period, less
+    # the installs the campaign did not buy there (the stores' seeded installs less its bought installs)
+    s2_first, s2_last = _d(ads["periods"]["s2"]["from_date"]), _d(ads["periods"]["s2"]["to_date"])
+    target = campaigns[s2["campaign_id"]]
+    countries = set(target["countries"])
     bought = sum(n for (cid, _), n in paid.items() if cid == s2["campaign_id"])
+    seeded = sum(
+        int(i["count"])
+        for i in s["store_installs"]
+        if i["app_id"] == target["app_id"]
+        and i["country"] in countries
+        and s2_first <= _d(i["install_date"]) <= s2_last
+    )
+    rise = seen.map(
+        lambda v: (
+            sum(
+                (
+                    _dec(r["installs"])
+                    for r in v["cohort"]
+                    if r["os"] == "android" and r["country"] in countries
+                ),
+                Decimal(0),
+            )
+            - (seeded - bought)
+        )
+    )
+    check(_seen(rise, "the Play rise") > 0, f"no Play first-time install rise in {sorted(countries)}")
     claims = seen.map(
         lambda v: sum(int(r["claims"] or 0) for r in v["campaigns"] if r["campaign_id"] == s2["campaign_id"])
     )
     close(
-        claims.map(lambda n: Decimal(n) / bought),
+        joined({"claims": claims, "rise": rise}).map(lambda v: Decimal(v["claims"]) / v["rise"]),
         Decimal(s2["claims_factor"]),
         Decimal("0.1"),
-        "claims per bought install",
+        "TikTok claims per Google Play first-time install rise",
     )
     share = seen.map(lambda v: _ratio(v["payers"][0]["tiktok"], v["payers"][0]["payers"]))
     within(share, Decimal(s2["tiktok_paying_share"]), Decimal("0.01"), "share of payers naming TikTok Ads")

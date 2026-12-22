@@ -236,12 +236,29 @@ def test_claim_wording_never_says_revenuecat_holds_installs() -> None:
 # --- the harness proves itself red --------------------------------------------------------------------------
 
 
+def _n(value: object) -> Decimal:
+    return Decimal(str(value))
+
+
+def _play_doubled(v: dict[str, Any]) -> dict[str, Any]:
+    """S2: Google Play counts twice the first-time installs in the TikTok campaign's countries (and their
+    revenue doubles too, so revenue per install, and the return, stay as they were)."""
+    rows = [
+        dict(r, installs=_n(r["installs"]) * 2, revenue_usd=_n(r["revenue_usd"]) * 2)
+        if r["os"] == "android" and r["country"] in ("DE", "JP", "TR")
+        else r
+        for r in v["cohort"]
+    ]
+    return dict(v, cohort=rows)
+
+
 @pytest.mark.parametrize(
     ("claim_id", "tamper"),
     [
         ("S0e", lambda v: [dict(c, subject="paywall: something else") for c in v]),
         ("S0c", lambda v: dict(v, commits=[{"named": 1}])),
         ("S4", lambda v: dict(v, current=list(reversed(v["current"])))),
+        ("S2a", _play_doubled),
         (
             "M1",
             lambda v: dict(v, brief=dict(v["brief"], brief=v["brief"]["brief"].replace("unconfirmed", ""))),
