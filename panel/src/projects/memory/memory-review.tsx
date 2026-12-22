@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { type ReactNode, type SyntheticEvent, useId, useState } from "react";
 
@@ -527,15 +527,38 @@ function ConfirmNote({ projectId, note }: { projectId: string; note: MemoryIndex
   );
 }
 
+/** A newer revision Still true found and the owner has not opened yet, with the revision they had read. */
+interface UnreadRevision {
+  reviewed: number;
+  changed: MemoryNoteView;
+}
+
+// Kept per panel session (its query client), not per card: leaving the queue and coming back remounts the
+// card from the refreshed index, which must not count as having read the newer revision (P19.23).
+const unreadRevisions = new WeakMap<QueryClient, Map<string, UnreadRevision>>();
+
+function useUnreadRevisions(): Map<string, UnreadRevision> {
+  const queryClient = useQueryClient();
+  let found = unreadRevisions.get(queryClient);
+  if (found === undefined) {
+    found = new Map();
+    unreadRevisions.set(queryClient, found);
+  }
+  return found;
+}
+
 function StaleNote({ projectId, note }: { projectId: string; note: MemoryIndexNote }) {
   const client = useApi();
   const refresh = useRefresh(projectId);
+  const unreadStore = useUnreadRevisions();
+  const unreadKey = `${projectId}/${note.slug}`;
+  const pending = unreadStore.get(unreadKey);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const params = { path: { project_id: projectId, slug: note.slug } };
   // The revision the owner has read: the queued one, or a newer one only once they opened it (P19.21).
-  const [reviewed, setReviewed] = useState(note.revision);
-  const [changed, setChanged] = useState<MemoryNoteView | null>(null);
+  const [reviewed, setReviewed] = useState(pending?.reviewed ?? note.revision);
+  const [changed, setChanged] = useState<MemoryNoteView | null>(pending?.changed ?? null);
   const [opened, setOpened] = useState(false);
   const unread = changed !== null && !opened;
 
@@ -555,6 +578,7 @@ function StaleNote({ projectId, note }: { projectId: string; note: MemoryIndexNo
       setBusy(false);
       setChanged(current);
       setOpened(false);
+      unreadStore.set(unreadKey, { reviewed, changed: current });
       setError(
         `The note changed since you read it (now r${String(current.revision)}); read it again before marking it as still true.`,
       );
@@ -597,6 +621,7 @@ function StaleNote({ projectId, note }: { projectId: string; note: MemoryIndexNo
       setError(errorMessage(failure, "The note was not archived."));
       return;
     }
+    unreadStore.delete(unreadKey);
     await refresh();
   }
 
@@ -633,6 +658,7 @@ function StaleNote({ projectId, note }: { projectId: string; note: MemoryIndexNo
               setOpened(true);
               setReviewed(changed.revision);
               setError(null);
+              unreadStore.delete(unreadKey);
             }}
           >
             {`Show r${String(changed.revision)}`}

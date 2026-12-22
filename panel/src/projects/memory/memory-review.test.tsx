@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { App } from "@/app";
@@ -497,6 +497,54 @@ describe("Memory review queue", () => {
       });
     });
     expect(fake.sent.filter((s) => s.method === "PUT")).toHaveLength(1);
+  });
+
+  it("keeps the reread requirement when the owner leaves the queue and returns (P19.23)", async () => {
+    const fake = new FakeReview();
+    // the queue shows r4; another session saved r5 with the same title and a changed body
+    fake.notes.competitors = view("competitors", {
+      title: "Competitors",
+      revision: 5,
+      body: "# competitors\n\nRival B dropped its free tier.\n",
+    });
+    const router = renderAt(fake, "/projects/p-1/memory?review=true");
+    let stale = await card(/^Competitors/);
+    fake.overview = {
+      ...fake.overview,
+      notes: fake.overview.notes.map((n) => (n.slug === "competitors" ? { ...n, revision: 5 } : n)),
+    };
+    fireEvent.click(within(stale).getByRole("button", { name: "Still true" }));
+    expect(await within(stale).findByText(/changed since you read it/)).toBeInTheDocument();
+    // the owner leaves the queue and comes back: the card remounts from the refreshed index (r5)
+    await act(async () => {
+      await router.navigate({ to: "/projects/$projectId/memory", params: { projectId: "p-1" } });
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole("article", { name: /^Competitors/ })).toBeNull();
+    });
+    await act(async () => {
+      await router.navigate({
+        to: "/projects/$projectId/memory",
+        params: { projectId: "p-1" },
+        search: { review: true },
+      });
+    });
+    stale = await card(/^Competitors/);
+    expect(within(stale).getByRole("button", { name: "Still true" })).toBeDisabled();
+    expect(within(stale).queryByText(/Rival B dropped its free tier/)).toBeNull();
+    fireEvent.click(within(stale).getByRole("button", { name: "Still true" }));
+    expect(fake.sent.filter((s) => s.method === "PUT")).toEqual([]);
+    fireEvent.click(within(stale).getByRole("button", { name: "Show r5" }));
+    expect(within(stale).getByText(/Rival B dropped its free tier/)).toBeInTheDocument();
+    expect(within(stale).getByRole("button", { name: "Still true" })).toBeEnabled();
+    fireEvent.click(within(stale).getByRole("button", { name: "Still true" }));
+    await waitFor(() => {
+      expect(fake.sent.filter((s) => s.method === "PUT")).toHaveLength(1);
+    });
+    expect(fake.sent.find((s) => s.method === "PUT")?.body).toMatchObject({
+      body: "# competitors\n\nRival B dropped its free tier.\n",
+      base_revision: 5,
+    });
   });
 
   it("opens the queue for a first held write in an empty memory (P19 review r1)", async () => {
