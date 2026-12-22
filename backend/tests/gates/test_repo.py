@@ -820,3 +820,56 @@ async def test_refusals_are_one_line_tool_errors(site: Site) -> None:
         with pytest.raises(ToolError, match=message) as caught:
             await call(server, caller, name, args)
         assert "\n" not in str(caught.value), name
+
+
+# --- P22.05: the demo's local copy -------------------------------------------------------------------------
+
+
+async def test_the_demo_copy_is_read_through_the_mcp_tools_and_never_fetched_or_pruned(
+    tmp_path: Path,
+) -> None:
+    """``mia demo`` writes the recipe app's repository (``mia.demo.repo``) with no remote: the repo tools read
+    it like any clone (provenance first, untrusted text marked, the deny list holds), ``sync`` and
+    ``request`` refuse it with the demo note before any job, and the planner neither queues nor prunes it."""
+    from datetime import UTC, datetime
+
+    from mia.demo.identity import PROJECT_NAMES, STORY_PROJECT_ID
+    from mia.demo.repo import DEMO_GITHUB_CONNECTION, DEMO_REPO, write_demo_repository
+    from mia.repos import RepoSync
+    from mia.repos.sync import DEMO_NOTE, DemoRepositoryError
+    from mia.scheduler.model import JobKind
+    from mia.scheduler.queue import JobQueue
+    from mia.state.demo import mark_demo_connections
+
+    now = datetime(2026, 10, 1, 8, 0, tzinfo=UTC)
+    data = tmp_path / "data"
+    engine = open_state(state_path(data))
+    store = ProjectStore(engine, clock=lambda: now)
+    store.create_project(PROJECT_NAMES[2], project_id=STORY_PROJECT_ID)
+    store.add_connection(DEMO_GITHUB_CONNECTION, source="github", level="account", display_name="Demo")
+    mark_demo_connections(engine, [DEMO_GITHUB_CONNECTION])
+    assert write_demo_repository(data, store, shift_days=0, clock=lambda: now).status == "written"
+    sync = RepoSync(lambda: engine, data / "repos", lambda _: {})
+    server = build_server(None, None, None, None, None, RepoToolService(RepoReader(sync)))
+    caller = Caller("tok-demo", ("read",), (STORY_PROJECT_ID,))
+    try:
+        log = await call(server, caller, "repo_log", {"project": STORY_PROJECT_ID, "repo": DEMO_REPO})
+        body = log.structured_content
+        assert body is not None
+        assert next(iter(body)) == "provenance"
+        assert "commits[].subject" in json.dumps(body["untrusted"])
+        assert "paywall: preselect the annual trial plan (#212)" in [c["subject"] for c in body["commits"]]
+        with pytest.raises(ToolError, match="deny list"):
+            await call(
+                server, caller, "repo_read", {"project": STORY_PROJECT_ID, "repo": DEMO_REPO, "path": ".env"}
+            )
+        with pytest.raises(DemoRepositoryError, match="nothing to fetch") as refused:
+            sync.sync(DEMO_REPO)
+        assert str(refused.value) == DEMO_NOTE
+        with pytest.raises(DemoRepositoryError, match="nothing to fetch"):
+            sync.request(STORY_PROJECT_ID, DEMO_REPO)
+        assert sync.plan(JobQueue(engine), now) == 0
+        assert JobQueue(engine).active(JobKind.REPO_SYNC, DEMO_GITHUB_CONNECTION, f"repo:{DEMO_REPO}") is None
+        assert (data / "repos" / DEMO_REPO / ".git").is_dir()
+    finally:
+        engine.dispose()

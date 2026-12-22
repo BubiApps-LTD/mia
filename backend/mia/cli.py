@@ -192,6 +192,8 @@ def _demo(args: argparse.Namespace) -> int:
     print(f"projects created: {result.projects_created}")
     print(f"pulls written: {len(result.written)}, already in the lake: {result.skipped}")
     print(f"known truths (seeded, never computed by MIA): {result.truths_path}")
+    if result.repository is not None:
+        print(result.repository.message)
     print("next: mia rebuild-warehouse")
     return 0
 

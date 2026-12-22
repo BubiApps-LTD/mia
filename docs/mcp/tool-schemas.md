@@ -4,7 +4,7 @@
 
 Each tool's `inputSchema` and `outputSchema` as the MIA MCP server lists them. The contracts, scopes and project rules are in [tools](tools.md); this page is only the machine schemas.
 
-Context cost: `tools/list`: 464,956 bytes, about 154,986 tokens (measured 2026-12-22); tokens are bytes / 3 rounded up, the `mcp:budget` convention. Which clients load the whole list: [server](server.md#context-cost).
+Context cost: `tools/list`: 466,865 bytes, about 155,622 tokens (measured 2026-12-22); tokens are bytes / 3 rounded up, the `mcp:budget` convention. Which clients load the whole list: [server](server.md#context-cost).
 
 ## action_verify_manual
 
@@ -25917,6 +25917,25 @@ Context cost: `tools/list`: 464,956 bytes, about 154,986 tokens (measured 2026-1
             ],
             "description": "The last failure, from git (untrusted); null after a success.",
             "title": "Error"
+          },
+          "sync": {
+            "default": "hourly fetch from github.com",
+            "description": "How MIA keeps this repository: 'hourly fetch from github.com', or 'demo (local, no sync)' for the demo's own local copy (written by mia demo, never fetched).",
+            "title": "Sync",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Why nothing was fetched (the demo repository); else null.",
+            "title": "Note"
           }
         },
         "required": [
@@ -26536,6 +26555,90 @@ Context cost: `tools/list`: 464,956 bytes, about 154,986 tokens (measured 2026-1
         "title": "OpenGap",
         "type": "object"
       },
+      "RepoStatus": {
+        "description": "One repository bound in the scope (P22.05): how MIA keeps it and its last sync.",
+        "properties": {
+          "repo": {
+            "description": "owner/name as GitHub reports it.",
+            "title": "Repo",
+            "type": "string"
+          },
+          "connection_id": {
+            "description": "The GitHub connection it is bound through.",
+            "title": "Connection Id",
+            "type": "string"
+          },
+          "sync": {
+            "description": "'hourly fetch from github.com' (its repo_sync jobs are the streams row repo:<owner>/<name>), or 'demo (local, no sync)': the demo's own local copy, written by mia demo, never fetched, no job.",
+            "title": "Sync",
+            "type": "string"
+          },
+          "status": {
+            "description": "ok, failed or never.",
+            "title": "Status",
+            "type": "string"
+          },
+          "head_commit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Head Commit"
+          },
+          "commits": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Commits of history the copy holds (for repo_log).",
+            "title": "Commits"
+          },
+          "synced_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Last successful sync (the demo: when mia demo wrote it), UTC.",
+            "title": "Synced At"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The last failure, from git (untrusted).",
+            "title": "Error"
+          }
+        },
+        "required": [
+          "repo",
+          "connection_id",
+          "sync",
+          "status",
+          "head_commit",
+          "commits",
+          "synced_at"
+        ],
+        "title": "RepoStatus",
+        "type": "object"
+      },
       "StreamHoldInfo": {
         "properties": {
           "kind": {
@@ -27066,6 +27169,14 @@ Context cost: `tools/list`: 464,956 bytes, about 154,986 tokens (measured 2026-1
           "$ref": "#/$defs/SyncStream"
         },
         "title": "Streams",
+        "type": "array"
+      },
+      "repositories": {
+        "description": "Repositories bound in the scope and how MIA keeps them (empty in a job_ids poll).",
+        "items": {
+          "$ref": "#/$defs/RepoStatus"
+        },
+        "title": "Repositories",
         "type": "array"
       },
       "connections": {

@@ -102,6 +102,13 @@ from mia.demo.identity import (
     product_prefix,
 )
 from mia.demo.memory import seed_memory
+from mia.demo.repo import (
+    DEMO_GITHUB_CONNECTION,
+    DEMO_GITHUB_NAME,
+    DemoRepoOutcome,
+    story_facts,
+    write_demo_repository,
+)
 from mia.demo.truths import (
     CohortRevenueTruth,
     InstallsTruth,
@@ -295,6 +302,9 @@ class DemoWorld:
     """project_id -> RevenueCat project id (the lake account of its events)."""
     ga4_property: str | None = None
     """The recipe app's GA4 property (the lake account of its ``events_daily`` pulls, P22.03)."""
+    story_shift: int | None = None
+    """Days the story calendar moves the reference dates; ``None`` when the window holds no story (P22.05:
+    the demo repository is written only with a story)."""
 
 
 @dataclass(frozen=True)
@@ -307,6 +317,8 @@ class DemoResult:
     projects_created: int
     window_start: date
     window_end: date
+    repository: DemoRepoOutcome | None = None
+    """P22.05: what the demo repository step did (written, unchanged, refused or no story)."""
 
 
 def _months(start: date, end: date) -> list[tuple[date, date]]:
@@ -520,6 +532,7 @@ class _World:
             store_accounts=self.store_accounts,
             rc_projects=dict(self.rc_projects),
             ga4_property=self.ga4_property,
+            story_shift=None if self.calendar is None else self.calendar.shift,
         )
 
     def _cap_pull_times(self) -> None:
@@ -1883,6 +1896,8 @@ class _World:
                 entry["rollout_start_date"] = rollout.isoformat()
                 entry["rollout_share"] = rate(story.ROLLOUT_SHARE)
             releases.append(entry)
+        # P22.05: the demo repository's seeded facts (J-06: "PR #212", the squash merge's pull request)
+        recipe["repository"] = story_facts(cal.shift)
         return {"recipe": recipe, "refunds": refunds, "releases": releases, "ads": self._ads_story()}
 
     def _campaign_of(self, key: tuple[str, str, str]) -> DemoCampaign:
@@ -2189,6 +2204,8 @@ def register_projects(store: ProjectStore, world: DemoWorld) -> int:
     ]
     if world.ga4_property is not None:  # P22.03: the recipe app's GA4 property
         connections.append((DEMO_GA4_CONNECTION, GA4_SOURCE, "account", demo_account_name(GA4_SOURCE), None))
+    if world.story_shift is not None:  # P22.05: the connection the demo repository is bound through
+        connections.append((DEMO_GITHUB_CONNECTION, "github", "account", DEMO_GITHUB_NAME, None))
     made: list[str] = []
     for cid, source, level, name, owner in connections:
         if cid not in have_connections:
@@ -2280,10 +2297,12 @@ def write_demo(
     world = build_world(seed, end=end, months=months, projects_count=projects_count, clock=clock)
     created = register_projects(store, world)
     seed_memory(store.engine, now=clock())  # P18.11: the puzzle game's notes
+    # P22.05: the recipe app's repository, a local copy the planner never syncs
+    repository = write_demo_repository(data_dir, store, shift_days=world.story_shift, clock=clock)
     written, skipped = write_pulls(data_dir / "lake", world.pulls)
     truths_path = data_dir / TRUTHS_FILE
     truths_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     tmp = truths_path.with_name(f".{truths_path.name}.tmp")
     tmp.write_text(dumps_known_truths(world.truths, world.identity), encoding="utf-8")
     tmp.replace(truths_path)
-    return DemoResult(seed, tuple(written), skipped, truths_path, created, world.start, world.end)
+    return DemoResult(seed, tuple(written), skipped, truths_path, created, world.start, world.end, repository)

@@ -19,7 +19,8 @@ Every git command MIA runs goes through ``GitRunner.run``:
 - **Offline reads (P8.03):** ``run(..., offline=True)`` (``repo_log``) allows no transport at all and sets
   ``GIT_NO_LAZY_FETCH``: a read of a blob-less clone never fetches a missing object from the remote.
 
-MIA never writes to a repository: no command here pushes.
+MIA never writes to a repository it syncs: no command here pushes; the demo writes its own local copy
+(``mia.demo.repo``) without git.
 """
 
 import base64

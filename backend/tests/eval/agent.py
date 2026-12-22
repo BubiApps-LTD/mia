@@ -407,8 +407,25 @@ class FixedAgent:
             " RevenueCat trial events in aggregate only, never joined per user"
         )
 
-    async def _q07(self, project: str, answer: Answer) -> None:  # pragma: no cover - never supported on demo
-        raise NotImplementedError("Q-07 needs price, paywall or experiment history and the repo")
+    async def _q07(self, project: str, answer: Answer) -> None:
+        """Q-07 (P22.05: only the recipe app has GA4, offering history and a bound repository): the evidence
+        a change would be judged on, never a forecast (MIA computes none, U-01)."""
+        repos = await self.query(project, "SELECT repo, role FROM core.project_repos ORDER BY repo", answer)
+        offerings = await self.query(project, "SELECT count(*) AS n FROM hist.offerings", answer)
+        ga4 = await self.query(
+            project,
+            "SELECT count(*) AS n FROM core.ga4_report_rows WHERE report_def_id = 'events_daily'",
+            answer,
+        )
+        answer.numbers = {
+            "repos": [f"{r['repo']}|{r['role']}" for r in repos],
+            "offering_rows": int(offerings[0]["n"]),
+            "ga4_rows": int(ga4[0]["n"]),
+        }
+        answer.unsupported.append(
+            "whether a change will improve conversion: no forecast; the agent weighs the offering history,"
+            " the GA4 funnel and the repository code (repo_log, repo_read) itself"
+        )
 
     async def _q08(self, project: str, answer: Answer) -> None:
         """Q-08: attribution health and users that do not match."""

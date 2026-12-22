@@ -99,13 +99,16 @@ from mia.mcp.untrusted import escape, field_mark, scrub_foreign_parts
 from mia.memory import settings as memory_settings
 from mia.memory.index import summary_for
 from mia.memory.store import MemoryStore
+from mia.repos.sync import DEMO_SYNC, GITHUB_SYNC
 from mia.scheduler.model import RATE_LIMITED
 from mia.state.builtin import is_builtin
 from mia.state.connections import ConnectionStreamStore, StreamSetting
+from mia.state.demo import demo_repositories
 from mia.state.generations import Generation, GenerationStore
 from mia.state.holds import StreamHoldStore
 from mia.state.part_names import PartNameStore
 from mia.state.projects import ProjectSnapshot, ProjectStore
+from mia.state.repos import RepoSyncStore
 from mia.state.schema import connections as connections_table
 from mia.state.schema import gaps, jobs
 from mia.state.settings import mcp_hash_key
@@ -1858,10 +1861,12 @@ class ReadService:
                     "jobs[].error",
                     "jobs[].waiting_for",
                     "connections[].last_test_result",
+                    "repositories[].error",
                 ]
             ),
             "scope": PORTFOLIO if scope.portfolio else scope.project,
             "streams": rows,
+            "repositories": [] if job_ids is not None else self._repository_rows(snapshot, project_id),
             "connections": self._recovery_rows(snapshot, connection_ids, project_id),
             "jobs": tracked,
             "warehouse": self._warehouse(generation),
@@ -1877,6 +1882,29 @@ class ReadService:
             + self._publish_warnings(generation)
             + filter_warnings,
         }
+
+    def _repository_rows(self, snapshot: ProjectSnapshot, project_id: str | None) -> list[dict[str, Any]]:
+        """P22.05: the repositories bound in the scope (U-09: one project's own bindings), each once, with how
+        MIA keeps it; the demo's local copy reads ``demo (local, no sync)`` and has no job."""
+        engine = self._engine()
+        records = {r.repo: r for r in RepoSyncStore(engine).all()}
+        demo = demo_repositories(engine)
+        seen: dict[str, dict[str, Any]] = {}
+        for b in sorted(snapshot.repos, key=lambda b: (b.repo.lower(), b.created_at)):
+            if (project_id is not None and b.project_id != project_id) or b.repo in seen:
+                continue
+            rec = records.get(b.repo)
+            seen[b.repo] = {
+                "repo": b.repo,
+                "connection_id": b.connection_id,
+                "sync": DEMO_SYNC if b.repo.lower() in demo else GITHUB_SYNC,
+                "status": rec.status if rec is not None else "never",
+                "head_commit": rec.head_commit if rec is not None else None,
+                "commits": rec.commits if rec is not None else None,
+                "synced_at": rec.synced_at if rec is not None else None,
+                "error": None if rec is None or rec.error is None else escape(rec.error),
+            }
+        return list(seen.values())
 
     def _recovery_rows(
         self, snapshot: ProjectSnapshot, connection_ids: set[str] | None, project_id: str | None

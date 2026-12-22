@@ -16,8 +16,12 @@
 - **sync_request:** ``request`` runs one repository's sync now as a manual-priority job (an hourly job already
   queued for it is taken over), records the job like the scheduler does and restarts the hourly clock.
 - **Unbound repositories:** a clone whose repository no project binds any more is removed with its record.
+- **The demo repository (P22.05):** a repository in ``demo.repositories`` is a local copy ``mia demo`` wrote
+  (``mia.demo.repo``). It has no remote: the planner never queues it, ``prune`` keeps it while it is bound,
+  ``sync`` refuses it and ``request`` answers ``DEMO_NOTE`` without queueing a job.
 
-Every git command goes through ``mia.repos.git.GitRunner`` (S-11). MIA never writes to a repository.
+Every git command goes through ``mia.repos.git.GitRunner`` (S-11). MIA never writes to a repository it syncs;
+the demo writes its own local copy.
 """
 
 import secrets
@@ -37,10 +41,21 @@ from mia.scheduler.buckets import BucketPolicy
 from mia.scheduler.model import Job, JobKind, JobStatus, Priority, to_text, utc_now
 from mia.scheduler.queue import JobQueue
 from mia.scheduler.runner import StopJob
+from mia.state.demo import demo_repositories
 from mia.state.projects import ProjectStore
 from mia.state.repos import RepoSyncRecord, RepoSyncStore, check_log_depth
 
-__all__ = ["REPO_BUCKET", "SYNC_EVERY", "RepoSync", "RepoSyncError", "RepoTarget", "stream_of"]
+__all__ = [
+    "DEMO_NOTE",
+    "DEMO_SYNC",
+    "REPO_BUCKET",
+    "SYNC_EVERY",
+    "DemoRepositoryError",
+    "RepoSync",
+    "RepoSyncError",
+    "RepoTarget",
+    "stream_of",
+]
 
 SYNC_EVERY: Final = timedelta(hours=1)
 REPO_BUCKET: Final = BucketPolicy(capacity=10.0, refill_per_second=1.0 / 6.0, max_concurrent=2)
@@ -49,11 +64,21 @@ STREAM_PREFIX: Final = "repo:"
 PARTIAL_DIR: Final = ".partial"
 TOKEN_FIELD: Final = "token"  # noqa: S105 - the vault record's field name (P8.01), not a secret
 
+DEMO_NOTE: Final = "demo repository: a local copy written by `mia demo`, nothing to fetch"
+"""What ``sync_request`` answers for the demo repository (``mia.demo.repo`` imports it)."""
+DEMO_SYNC: Final = "demo (local, no sync)"
+"""How ``sync_status`` and ``sync_request`` name the demo repository's sync."""
+GITHUB_SYNC: Final = "hourly fetch from github.com"
+
 Credential = Callable[[str], Mapping[str, str]]
 
 
 class RepoSyncError(Exception):
     """A sync that could not run or failed; the message is safe to show (git text in it is untrusted)."""
+
+
+class DemoRepositoryError(RepoSyncError):
+    """The repository is the demo's local copy: there is nothing to fetch (P22.05)."""
 
 
 @dataclass(frozen=True)
@@ -104,16 +129,28 @@ class RepoSync:
 
     # --- targets ------------------------------------------------------------------------------------------
 
-    def targets(self) -> list[RepoTarget]:
-        """Every bound repository once, with the connection that syncs it.
+    def is_demo(self, repo: str) -> bool:
+        """``repo`` is the demo's local copy (``demo.repositories``, P22.05): never fetched, never pruned."""
+        return repo.strip().lower() in demo_repositories(self.engine())
+
+    def sync_mode(self, repo: str) -> str:
+        return DEMO_SYNC if self.is_demo(repo) else GITHUB_SYNC
+
+    def targets(self, *, include_demo: bool = False) -> list[RepoTarget]:
+        """Every bound repository once, with the connection that syncs it; the demo's local copy only with
+        ``include_demo`` (it has nothing to fetch, P22.05).
 
         The connection is one of its bindings' connections: a working one (not ``auth_error``) first, then
         the oldest binding, then the connection ID, so every caller picks the same one.
         """
-        snapshot = ProjectStore(self.engine()).snapshot()
+        engine = self.engine()
+        demo = frozenset() if include_demo else demo_repositories(engine)
+        snapshot = ProjectStore(engine).snapshot()
         status = {c.connection_id: c.status for c in snapshot.connections}
         grouped: dict[str, list[tuple[bool, datetime, str, str, str]]] = {}
         for b in snapshot.repos:
+            if b.repo.lower() in demo:
+                continue
             grouped.setdefault(b.repo, []).append(
                 (status.get(b.connection_id) == "auth_error", b.created_at, b.connection_id, b.default_branch,
                  b.project_id)
@@ -126,12 +163,22 @@ class RepoSync:
         return out
 
     def target(self, repo: str, project_id: str | None = None) -> RepoTarget:
-        """The bound repository named ``repo`` (case-insensitive), within ``project_id`` when given."""
-        for t in self.targets():
+        """The bound repository named ``repo`` (case-insensitive), within ``project_id`` when given; the
+        demo's local copy raises ``DemoRepositoryError``."""
+        for t in self.targets(include_demo=True):
             if t.repo.lower() == repo.strip().lower() and (project_id is None or project_id in t.projects):
+                if self.is_demo(t.repo):
+                    raise DemoRepositoryError(DEMO_NOTE)
                 return t
         where = "this project" if project_id is not None else "any project"
         raise RepoSyncError(f"repository {repo[:120]!r} is not bound to {where}; see project_overview")
+
+    def target_name(self, repo: str, project_id: str) -> str:
+        """The bound name (GitHub's spelling) of ``repo`` in ``project_id``, the demo's copy included."""
+        for t in self.targets(include_demo=True):
+            if t.repo.lower() == repo.strip().lower() and project_id in t.projects:
+                return t.repo
+        raise RepoSyncError(f"repository {repo[:120]!r} is not bound to this project; see project_overview")
 
     def clone_path(self, repo: str) -> Path:
         owner, _, name = check_repo_name(repo).partition("/")
@@ -223,9 +270,10 @@ class RepoSync:
     # --- scheduler ----------------------------------------------------------------------------------------
 
     def plan(self, queue: JobQueue, now: datetime) -> int:
-        """Scheduler planner: queue the hourly ``repo_sync`` of every bound repository that is due."""
+        """Scheduler planner: queue the hourly ``repo_sync`` of every bound repository that is due; the demo's
+        local copy is bound, so it is kept, but never queued (P22.05)."""
+        self.prune({t.repo for t in self.targets(include_demo=True)})
         targets = self.targets()
-        self.prune({t.repo for t in targets})
         queued = 0
         for t in targets:
             stream = stream_of(t.repo)
@@ -281,7 +329,9 @@ class RepoSync:
         log_depth: int | None = None,
         requested_by: str | None = None,
     ) -> RepoSyncRecord:
-        """``sync_request`` for a repository of ``project_id``: run its sync now as a manual job."""
+        """``sync_request`` for a repository of ``project_id``: run its sync now as a manual job.
+
+        The demo's local copy raises ``DemoRepositoryError`` (``DEMO_NOTE``) before any job is queued."""
         if log_depth is not None:
             try:
                 check_log_depth(log_depth)

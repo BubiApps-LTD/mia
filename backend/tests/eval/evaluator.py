@@ -42,17 +42,20 @@ EXPECTED_STATUS: dict[str, str] = {
     "Q-04": "partial",  # no store page views or analytics split
     "Q-05": "unsupported",  # no Apple Ads keyword data
     "Q-06": "unsupported",  # no GA4 or Firebase events (P22.03: the recipe app has GA4, see expected_status)
-    "Q-07": "unsupported",  # offering history since P22.02, but no GA4/Firebase events and no repo
+    "Q-07": "unsupported",  # no GA4/Firebase events and no repo (P22.05: the recipe app has both, see below)
     "Q-08": "partial",  # no cross-source identity links
 }
 
 
 def expected_status(question: str, project: str, truths: KnownTruths) -> str:
-    """The evaluator's expectation for one project: ``EXPECTED_STATUS``, except Q-06 in the project whose
-    GA4 ``events_daily`` the demo story seeds (P22.03): GA4 and RevenueCat events answer it."""
+    """The evaluator's expectation for one project: ``EXPECTED_STATUS``, except in the project whose GA4
+    ``events_daily`` the demo story seeds (P22.03): GA4 and RevenueCat events answer Q-06, and with the demo
+    repository (P22.05) Q-07 is partial (the evidence, never a forecast)."""
     recipe = truths.stories.get("recipe") or {}
     if question == "Q-06" and recipe.get("project_id") == project and "ga4" in recipe:
         return "answered"
+    if question == "Q-07" and recipe.get("project_id") == project and "repository" in recipe:
+        return "partial"
     return EXPECTED_STATUS[question]
 
 
@@ -87,6 +90,7 @@ EXPECTED_STATED: dict[str, tuple[str, ...]] = {
     "Q-01": ("core.ad_revenue_daily",),
     "Q-02": ("revenue per campaign",),
     "Q-04": ("core.store_engagement_daily",),
+    "Q-07": ("no forecast",),
     "Q-08": ("link.user_identity",),
 }
 # Tables a supported answer must cite in its provenance (U-03).
@@ -100,6 +104,7 @@ EXPECTED_PROVENANCE: dict[str, set[str]] = {
     "Q-02": {"core.ad_perf_campaign_country_daily"},
     "Q-04": {"core.store_installs_daily", "core.revenue_events", "core.fx_rates"},
     "Q-06": {"core.ga4_report_rows", "core.revenue_events"},
+    "Q-07": {"hist.offerings", "core.ga4_report_rows"},
     "Q-08": {"core.store_installs_daily", "link.attribution_claims", "core.revenue_events"},
 }
 
@@ -400,6 +405,16 @@ def _q06(a: Answer, truths: KnownTruths, out: list[str]) -> None:
         out.append(f"{where}: the aggregate-only comparison of GA4 and RevenueCat is not stated")
 
 
+def _q07(a: Answer, truths: KnownTruths, out: list[str]) -> None:
+    """P22.05: the recipe app's repository is the demo's own copy, bound as its app repository."""
+    want = [f"{truths.stories['recipe']['repository']['repo']}|app"]
+    if a.numbers.get("repos") != want:
+        out.append(f"{a.project} Q-07: repos {a.numbers.get('repos')}, truth {want}")
+    for name in ("offering_rows", "ga4_rows"):
+        if not a.numbers.get(name):
+            out.append(f"{a.project} Q-07: {name} is empty")
+
+
 _CHECKS = {"Q-01": _q01, "Q-02": _q02, "Q-04": _q04, "Q-08": _q08}
 
 
@@ -426,6 +441,8 @@ def evaluate(
                     check(answer, expected, out)
                 elif question == "Q-06":
                     _q06(answer, truths, out)
+                elif question == "Q-07":
+                    _q07(answer, truths, out)
     # the demo's traps must surface somewhere in the answers (docs/connectors/testing.md)
     q08 = [per_question["Q-08"] for per_question in answers.values() if "Q-08" in per_question]
     if q08 and not any(a.numbers.get("suppressed_claim_rows", {}).get("apple_ads") for a in q08):

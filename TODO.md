@@ -35,7 +35,7 @@ Longer per-phase history: [status notes](docs/todo/status-notes.md).
 | P19 | IN_PROGRESS | Project memory: panel, curation and portability | — (phase review: P19.16–P19.26 done, P19.27 covered by P19.25; P19.28–P19.30 open) ([notes](docs/todo/status-notes.md#p19)) |
 | P20 | IN_PROGRESS | Public-readiness UX blockers | open P20.18 (phase review; P20.17 done: the installer takes the port from `docker compose config` and parses no `.env`; P20.01–P20.16 done) |
 | P21 | IN_PROGRESS | Agent-first setup | open P21.14 (phase review; P21.06 done with the smoke measurement; P21.09–P21.13 done) ([notes](docs/todo/status-notes.md#p21)) |
-| P22 | IN_PROGRESS | Demo story | P22.05 (P22.01 names, P22.02 trial model, offerings and truths v4, P22.03 store releases and GA4, P22.04 spend model v2, calibration and weekly pulls done) |
+| P22 | IN_PROGRESS | Demo story | P22.06 (P22.01 names, P22.02 trial model, offerings and truths v4, P22.03 store releases and GA4, P22.04 spend model v2, calibration and weekly pulls, P22.05 demo repository done) |
 | P23 | NOT_STARTED | Brand system | P23.02 (after P22, soft) |
 | P24 | NOT_STARTED | Panel console | P24.01 (after P23, soft) |
 | P25 | NOT_STARTED | README, media, docs and discoverability | P25.01 (after P24, soft); P25.06 is the last README change; P25.09 and P25.10 (⏸M43) follow it |
@@ -353,7 +353,7 @@ infra/scripts/gate secrets:test
 - [x] ⛓P20.06,P22.01 **P22.02 — The recipe app's trial model, offerings and the refund story; truths version 4.** Spec: [P22](docs/product/public-readiness-demo-brand-tasks.md#p2202).
 - [x] ⛓P22.02,P21.04 **P22.03 — Store releases for every demo app and GA4 `events_daily` for the recipe app.** Spec: [P22](docs/product/public-readiness-demo-brand-tasks.md#p2203). Kritik yol.
 - [x] ⛓P22.02 **P22.04 — Spend model v2, portfolio calibration and weekly pulls in the last month.** Spec: [P22](docs/product/public-readiness-demo-brand-tasks.md#p2204).
-- [ ] ⛓P22.01,P22.03 **P22.05 — The demo repository as a local copy that the planner skips.** Spec: [P22](docs/product/public-readiness-demo-brand-tasks.md#p2205). Kritik yol.
+- [x] ⛓P22.01,P22.03 **P22.05 — The demo repository as a local copy that the planner skips.** Spec: [P22](docs/product/public-readiness-demo-brand-tasks.md#p2205). Kritik yol.
 - [ ] ⛓P22.03 **P22.06 — Demo ad accounts on in-process fake platforms; the approval loop end to end.** Spec: [P22](docs/product/public-readiness-demo-brand-tasks.md#p2206). Kritik yol.
 - [ ] ⛓P22.02,P22.03,P22.04,P22.05,P22.06 **P22.07 — Memory seed and the story eval (S0 and S1–S6).** Spec: [P22](docs/product/public-readiness-demo-brand-tasks.md#p2207).
 - [ ] ⛓P20.06,P22.07 **P22.08 — `mia demo` output and the starter questions in `setup_status` and the panel.** Spec: [P22](docs/product/public-readiness-demo-brand-tasks.md#p2208). Kritik yol.

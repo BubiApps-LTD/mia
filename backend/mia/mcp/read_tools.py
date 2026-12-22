@@ -616,9 +616,30 @@ class ConnectionRecovery(BaseModel):
     next_step: str = Field(description="What happens next and who acts (MIA's text).")
 
 
+class RepoStatus(BaseModel):
+    """One repository bound in the scope (P22.05): how MIA keeps it and its last sync."""
+
+    repo: str = Field(description="owner/name as GitHub reports it.")
+    connection_id: str = Field(description="The GitHub connection it is bound through.")
+    sync: str = Field(
+        description="'hourly fetch from github.com' (its repo_sync jobs are the streams row "
+        "repo:<owner>/<name>), or 'demo (local, no sync)': the demo's own local copy, written by mia demo, "
+        "never fetched, no job."
+    )
+    status: str = Field(description="ok, failed or never.")
+    head_commit: str | None
+    commits: int | None = Field(description="Commits of history the copy holds (for repo_log).")
+    synced_at: str | None = Field(description="Last successful sync (the demo: when mia demo wrote it), UTC.")
+    error: str | None = Field(default=None, description="The last failure, from git (untrusted).")
+
+
 class SyncStatus(_Out):
     scope: str | None
     streams: list[SyncStream]
+    repositories: list[RepoStatus] = Field(
+        default_factory=list,
+        description="Repositories bound in the scope and how MIA keeps them (empty in a job_ids poll).",
+    )
     connections: list[ConnectionRecovery] = Field(
         default_factory=list,
         description="The scope's connections on auth_error or with recent 401 strikes: why they stopped, "

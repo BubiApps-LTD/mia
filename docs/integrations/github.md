@@ -1,6 +1,6 @@
 # GitHub integration
 
-> Last updated: 2026-12-10 — P17.15 (read deny list over MCP, tighten-only); 2026-12-10 — P17.14 (repositories over MCP); 2026-11-01 — P8.02 · Source: blueprint §13 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-12-22 — P22.05 (the demo repository, D4 wording); 2026-12-10 — P17.15 (read deny list over MCP, tighten-only); 2026-12-10 — P17.14 (repositories over MCP); 2026-11-01 — P8.02 · Source: blueprint §13 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 - **Connection:** Fine-grained PAT (Contents: read, Metadata: read). It is scoped to a single owner or organization; multiple tokens can be added for multiple organizations. The expiry date is shown in the panel.
 - **GitHub App** (for longer-lived and multi-organization use): Deferred decision.
@@ -11,7 +11,7 @@
   - Only registered repos are read. Paths are normalized, and `..`/symlink escapes are blocked.
   - A read deny list is applied to `.env`, key and certificate files (the user can extend it: Settings → Repo read deny list, `repos.read_deny`; an agent reads it with `repo_read_deny_get` and can only add patterns with `repo_read_deny_set`, a removal goes to the human, P17.15).
   - Code is not sent anywhere outside MCP.
-  - MIA **does not write** to the repo: it does not create commits, PRs or issues. Proposing code changes is the agent's own job.
+  - MIA **never writes to a repository it syncs**: it does not create commits, PRs or issues. Proposing code changes is the agent's own job. The demo writes its own local copy ([below](#the-demo-repository-p2205)).
 
 ## Implementation
 
@@ -22,3 +22,11 @@
 
 - **Read tools (P8.03):** `backend/mia/repos/read.py` `RepoReader` reads only the clones of repositories bound to the asked project, inside the binding's monorepo `paths`, after path normalization, symlink and deny list checks; files and folders are read from disk, search runs ripgrep (`backend/mia/repos/ripgrep.py`, a local child process listed in the `egress:test` inventory), and `repo_log` runs `git log` through `GitRunner` offline (no transport, `GIT_NO_LAZY_FETCH`). Details: [repo tools](../mcp/tools.md#repo-tools-as-built-p803). A read during a sync may see the checkout while it changes; a clone removed under a read gives a retryable error.
 - **Repos over MCP (P17.14):** the Repos tab's list, add, edit and remove live in `backend/mia/manage/repos.py`, shared by the panel routes and the MCP tools `github_repos_list` (what a connection's token can read), `project_repo_add`, `project_repo_update` and `project_repo_remove` (scope `configure`); `repo_list` names each binding's role, paths and connection. An agent binds a repository the same way the panel does (GitHub lookup for the canonical name and default branch); the read deny list and path rules still apply to every read (S-04), and a restricted token never sees another project's bindings (U-09). Details: [project repositories](../mcp/tools.md#project-repositories-as-built-p1714).
+
+## The demo repository (P22.05)
+
+`mia demo` writes the recipe app's repository `demo-studio/saffron-ladder` (`backend/mia/demo/repo.py`, [ADR-0059](../architecture/adr/0059-demo-story-rolling-window-local-repo-and-sandbox-platforms.md) D4). The fixture is `backend/mia/demo/repo/<slug>/`: `tree/` (the files at HEAD) and `history.yaml` (42 commits, author `Demo Studio <dev@demo-studio.invalid>`, dates with `+03:00`, moved by the [story shift](../product/public-readiness-demo-brand-tasks.md#story-dates)); replaying the history must end on `tree/`. A standard-library loose-object writer (zlib + SHA-1, no `git` subprocess, no hooks, no remote in `config`) writes it into `<data>/repos/demo-studio/saffron-ladder`, so two runs give the same commit hashes. It binds the repository to the recipe project through the demo connection `conn-github-demo` ("Demo Studio · GitHub", created by `register_projects`), records it in `demo.repositories` first (the binding never sets `setup.real_data_seen`) and writes the `repo_syncs` record with the HEAD commit.
+
+- **Never overwritten:** a second run with the same HEAD writes nothing; a folder at that path that is not the demo's copy, or a binding of that name that is not the demo's, is left untouched and `mia demo` prints so.
+- **No sync:** `RepoSync.plan` never queues it and `prune` keeps it while it is bound; `sync` and `sync_request` refuse it with "demo repository: a local copy written by `mia demo`, nothing to fetch" before any job. `sync_status` lists it under `repositories` as `demo (local, no sync)`.
+- **Reads:** `repo_log`, `repo_read`, `repo_search` and `repo_tree` read it like any clone, offline. The deny list applies unchanged: `.env` and `.env.example` (`.env.*`) are refused.
