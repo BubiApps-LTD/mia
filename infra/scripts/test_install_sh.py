@@ -95,7 +95,7 @@ def pyproject_version():
     return re.search(r'^version = "([^"]+)"', text, flags=re.M).group(1)
 
 
-def run(home, *, docker=True, env_extra=None):
+def run(home, *, docker=True, env_extra=None, cwd=None):
     bindir = os.path.join(home, 'bin')
     os.makedirs(bindir, exist_ok=True)
     for tool in ('curl', 'head', 'chmod', 'mkdir', 'cat', 'mv', 'rm', 'dirname', 'wc', 'tr', 'id', 'cmp', 'awk',
@@ -116,7 +116,7 @@ def run(home, *, docker=True, env_extra=None):
     env = {'HOME': home, 'PATH': bindir, 'FAKE_DOCKER_LOG': os.path.join(home, 'docker.log'),
            'MIA_BASE_URL': 'file://' + os.path.join(REPO, 'deploy'), 'REAL_DOCKER': REAL_DOCKER or ''}
     env.update(env_extra or {})
-    return subprocess.run(['/bin/sh', SCRIPT], env=env, capture_output=True, text=True, timeout=60)
+    return subprocess.run(['/bin/sh', SCRIPT], env=env, capture_output=True, text=True, timeout=60, cwd=cwd)
 
 
 def docker_calls(home):
@@ -408,6 +408,25 @@ def test_rerun_keeps_the_key_and_a_main_installer_folder_upgrades():
             assert [s['source'] for s in conf['services']['mia']['secrets']] == ['mia_master_key'], conf
             assert conf['secrets']['mia_master_key']['file'] == key, conf['secrets']
             assert not any(str(v.get('target')) == '/keys' for v in conf['services']['mia']['volumes']), conf
+
+
+def test_an_exported_cdpath_keeps_a_relative_mia_dir_one_path():
+    """P21.13: from /srv with MIA_DIR=mia and an exported CDPATH=/srv, `cd` prints the folder it found and `pwd`
+    prints it again. The installer resolves MIA_DIR to that one absolute folder, so the compose file, the key and
+    every compose call name it (no path with a line break)."""
+    with tempfile.TemporaryDirectory() as home:
+        srv = os.path.join(home, 'srv')
+        os.makedirs(srv)
+        target = os.path.join(srv, 'mia')
+        r = run(home, env_extra={'MIA_DIR': 'mia', 'CDPATH': srv}, cwd=srv)
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert f'installing into {target}\n' in r.stdout, r.stdout
+        assert os.path.isfile(os.path.join(target, 'compose.yaml')), os.listdir(target)
+        assert os.path.isfile(os.path.join(target, 'mia_master_key')), os.listdir(target)
+        assert sorted(os.listdir(srv)) == ['mia'], os.listdir(srv)
+        calls = [c for c in docker_calls(home) if c.startswith('compose ') and c.split()[1] != 'version']
+        assert calls and all(c.startswith(f'compose --project-directory {target} -f {target}/compose.yaml ')
+                             for c in calls), calls
 
 
 def test_an_ambient_compose_file_never_redirects_the_installer():

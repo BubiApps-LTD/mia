@@ -29,7 +29,8 @@ export MIA_IMAGE="$IMAGE"
 
 # 2. One folder holds the compose file and the key; the data lives in the Docker volume mia-data.
 umask 077
-mkdir -p "$MIA_DIR"; MIA_DIR=$(cd "$MIA_DIR" && pwd)
+# CDPATH cleared: with it a relative MIA_DIR makes `cd` print the folder too, a second line (P21.13).
+mkdir -p "$MIA_DIR"; MIA_DIR=$(CDPATH='' cd -- "$MIA_DIR" && pwd)
 say "installing into $MIA_DIR"
 
 # 3. compose.yaml (one service, volume and secret) and the HTTPS profile's Caddyfile. Every call names that one file (P21-R2-1).
