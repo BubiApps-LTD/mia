@@ -169,7 +169,8 @@ def earlier_link(
     carries a ``requestState``, asks for ``new_link``, finds no earlier link, or finds one that ran out unused
     (nobody can open it any more, so the tool makes a new one) or one still unused that URL elicitation sent
     (P16.26: this client never received it, and the client that did may have closed before showing it). A used
-    elicited link is reported: its outcome is the step's."""
+    elicited link is reported: its outcome is the step's. When the newest link is unused but an older one of
+    the same step was opened after the newest was made, the opened one is reported (P16.29)."""
     if new_link or declares_url(context) or context.request_state is not None:
         return None
     earlier = HumanLinkStore(engine).latest(
@@ -180,6 +181,21 @@ def earlier_link(
         project_id=project_id,
         now=now,
     )
+    if earlier is not None and not earlier.used:
+        # P16.29: the human may finish an older link after a newer one replaced it (revision 0040 marks a
+        # printed link from revision 0039 as elicited, so its poll prints a replacement); the step is the
+        # older link's, never the newer unused one's
+        opened = HumanLinkStore(engine).latest(
+            purposes=purposes,
+            principal=principal,
+            subject=subject,
+            payload_digest=payload_digest,
+            project_id=project_id,
+            used_only=True,
+            now=now,
+        )
+        if opened is not None and opened.used_at is not None and opened.used_at >= earlier.link.created_at:
+            return opened
     if earlier is None or earlier.outcome == "expired":
         return None
     if earlier.elicited and not earlier.used and earlier.outcome == "pending":

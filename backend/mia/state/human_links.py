@@ -13,6 +13,8 @@ sign-in (``oauth``), admin setup (``admin_setup``), token reveal (``token_reveal
 - ``consume`` is a compare-and-set on ``used_at IS NULL AND expires_at > now`` for the link's own purpose:
   a link opens its one page once, and never the page of another purpose.
 - ``consume_hash`` and ``record_outcome_hash`` do the same for a link known by its hash only (P17.08).
+- ``consume(..., retire_siblings=True)`` (P16.29) also ends every other unused link of the same binding, so a
+  step that must run once (a token reveal) never runs again from a replacement printed link.
 - ``record_outcome`` sets what the agent may learn about the step (``saved_and_tested``, ``rejected`` ...),
   once, on a used link; the reason is redacted (S-01). ``outcome`` reads it, ``expired`` for a link whose
   time ran out before the step finished, ``None`` for an unknown or swept link.
@@ -117,6 +119,8 @@ class LinkState:
     reason: str | None
     elicited: bool = False
     """Sent by URL elicitation (P16.26), not printed: a client without URL mode never received it."""
+    used_at: str | None = None
+    """When the link was opened (ISO 8601 UTC), ``None`` while unused."""
 
 
 def link_hash(link_id: str) -> str:
@@ -202,11 +206,21 @@ class HumanLinkStore:
         h = human_links.c
         return self._read(link_id, h.purpose == purpose, h.used_at.is_(None), h.expires_at > _iso(_now(now)))
 
-    def consume(self, link_id: str, *, purpose: str, now: datetime | None = None) -> HumanLink | None:
-        """Use the link once; ``None`` when it is unknown, of another purpose, used or expired."""
-        return self.consume_hash(link_hash(link_id), purpose=purpose, now=now)
+    def consume(
+        self, link_id: str, *, purpose: str, retire_siblings: bool = False, now: datetime | None = None
+    ) -> HumanLink | None:
+        """Use the link once; ``None`` when it is unknown, of another purpose, used or expired.
 
-    def consume_hash(self, hashed: str, *, purpose: str, now: datetime | None = None) -> HumanLink | None:
+        ``retire_siblings`` (P16.29) ends, in the same transaction, every other unused link with the same
+        binding (purpose, principal, subject, payload digest and project): a step that must happen once (a
+        token reveal) is done, so a replacement link printed for it before never runs it a second time."""
+        return self.consume_hash(
+            link_hash(link_id), purpose=purpose, retire_siblings=retire_siblings, now=now
+        )
+
+    def consume_hash(
+        self, hashed: str, *, purpose: str, retire_siblings: bool = False, now: datetime | None = None
+    ) -> HumanLink | None:
         """``consume`` for a link known by its hash only (an OAuth sign-in started from an agent's link,
         P17.08, keeps the agent link's hash, never its clear ID)."""
         h = human_links.c
@@ -238,7 +252,19 @@ class HumanLinkStore:
                     h.expires_at,
                 ).where(h.link_hash == hashed)
             ).one()
-        return HumanLink(*row)
+            link = HumanLink(*row)
+            if retire_siblings:
+                conn.execute(
+                    update(human_links)
+                    .where(
+                        h.link_hash != hashed,
+                        h.used_at.is_(None),
+                        h.expires_at > at,
+                        *_same_binding(link),
+                    )
+                    .values(expires_at=at)
+                )
+        return link
 
     def record_outcome(self, link_id: str, outcome: str, *, reason: str | None = None) -> bool:
         """Set the outcome of a used link once; False when the link is unused, unknown or already decided."""
@@ -325,7 +351,12 @@ class HumanLinkStore:
         if outcome == "pending" and link.expires_at <= _iso(_now(now)):
             outcome = "expired"
         return LinkState(
-            link=link, used=used_at is not None, outcome=outcome, reason=reason, elicited=bool(row[11])
+            link=link,
+            used=used_at is not None,
+            outcome=outcome,
+            reason=reason,
+            elicited=bool(row[11]),
+            used_at=used_at,
         )
 
     def state(self, link_id: str, *, now: datetime | None = None) -> LinkState | None:
@@ -354,7 +385,7 @@ class HumanLinkStore:
         used_at, outcome, reason = row[8], str(row[9]), row[10]
         if outcome == "pending" and link.expires_at <= _iso(_now(now)):
             outcome = "expired"
-        return LinkState(link=link, used=used_at is not None, outcome=outcome, reason=reason)
+        return LinkState(link=link, used=used_at is not None, outcome=outcome, reason=reason, used_at=used_at)
 
     def outcome_reason(self, link_id: str) -> str | None:
         """The redacted reason of a failed step (untrusted source text, S-08)."""
@@ -396,6 +427,20 @@ class HumanLinkStore:
                     vault_records.c.record_id.in_(_sealed_of(_expired(_now(now), USED_GRACE)))
                 )
             ).rowcount
+
+
+def _same_binding(link: HumanLink) -> list[ColumnElement[bool]]:
+    """The links made for the same step as ``link``: purpose, principal, subject, payload digest, project."""
+    h = human_links.c
+    return [
+        h.purpose == link.purpose,
+        h.principal == link.principal,
+        h.subject.is_(None) if link.subject is None else h.subject == link.subject,
+        h.payload_digest.is_(None)
+        if link.payload_digest is None
+        else h.payload_digest == link.payload_digest,
+        h.project_id.is_(None) if link.project_id is None else h.project_id == link.project_id,
+    ]
 
 
 def _expired(moment: datetime, used_grace: timedelta) -> ColumnElement[bool]:

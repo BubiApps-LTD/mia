@@ -16,8 +16,9 @@ token; under the setup token the human's confirmation here replaces that rule), 
 - ``POST /api/reveal/{link_id}``: behind ``require_session`` with the CSRF header. The body carries the scopes
   and projects the human chose; they may only narrow the request (a wider choice is a 422 that keeps the
   link). The token is created through ``TokenStore.create``, the link is used up by a compare-and-set (a link
-  used in between revokes the new token and answers 404), the outcome ``done`` is recorded, the sealed request
-  is deleted, and the token with the client snippets is answered once.
+  used in between revokes the new token and answers 404; every other unused link for the same request ends
+  with it, P16.29, so a replacement printed link never makes a second token), the outcome ``done`` is
+  recorded, the sealed request is deleted, and the token with the client snippets is answered once.
 
 Every answer carries ``Cache-Control: no-store`` and ``Referrer-Policy: no-referrer``. An unknown, used or
 expired link is one 404, so the page never says which.
@@ -156,7 +157,7 @@ def _reveal(request: Request, link_id: str, body: RevealChoice) -> McpIssuedToke
     except TokenError as exc:  # e.g. a project deleted since: the link stays for another choice
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
     links = HumanLinkStore(engine)
-    if links.consume(link_id, purpose=PURPOSE, now=panel_now(request)) is None:
+    if links.consume(link_id, purpose=PURPOSE, retire_siblings=True, now=panel_now(request)) is None:
         tokens.revoke(issued.info.token_id)  # used in between: single use, never two tokens
         raise HTTPException(status.HTTP_404_NOT_FOUND, _GONE)
     links.record_outcome(link_id, "done")
