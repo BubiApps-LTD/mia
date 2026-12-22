@@ -727,3 +727,12 @@ Closed by the public-readiness chain of 2026-12-21 and moved here for the TODO b
 - [x] ⛓P20.01 **P20.05 — The Data page becomes a three-pane explorer (J-19).** Spec: [P20](../product/public-readiness-setup-tasks.md#p2005).
 - [x] ⛓P20.01 **P20.06 — The demo window ends yesterday, `--end` pins it, and the range is shown.** Spec: [P20](../product/public-readiness-setup-tasks.md#p2006). Kritik yol.
 - [x] **P20.07 — `complete_setup` needs an admin password.** Spec: [P20](../product/public-readiness-setup-tasks.md#p2007). Kritik yol.
+
+## P19 phase-review leftovers closed (moved 2026-12-22)
+
+- [x] **P19.16 — Every runlog entry is screened itself, also when it rotates out in the same write (P19-R3-1).** Spec: [P19](docs/product/project-memory-tasks.md#p1916). Kritik yol.
+- [x] ⛓P19.16 **P19.17 — Approving a held edit keeps its verification date.** `backend/mia/memory/service.py:600`, [scenario](docs/product/project-memory-tasks.md#p1917-review). Kaynak: P19 faz review. Kritik yol.
+- [x] ⛓P19.16 **P19.18 — An approved held write counts once against the agent's write rate.** `backend/mia/memory/service.py:619`, [scenario](docs/product/project-memory-tasks.md#p1918-review). Kaynak: P19 faz review. Kritik yol.
+- [x] ⛓P19.16 **P19.19 — Edit and approve keeps `as_of` and `supersedes`.** `panel/src/projects/memory/memory-review.tsx:289`, [scenario](docs/product/project-memory-tasks.md#p1919-review). Kaynak: P19 faz review.
+- [x] ⛓P19.19 **P19.20 — The approval diff shows a change of `as_of` or `supersedes`.** `backend/mia/panel_api/memory.py:466`, [scenario](docs/product/project-memory-tasks.md#p1920-review). Kaynak: P19 faz review. Kritik yol.
+- [x] ⛓P19.20 **P19.21 — Still true never verifies a revision the owner has not seen.** `panel/src/projects/memory/memory-review.tsx:528`, [scenario](docs/product/project-memory-tasks.md#p1921-review). Kaynak: P19 faz review.

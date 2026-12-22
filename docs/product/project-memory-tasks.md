@@ -376,3 +376,15 @@ The approval diff hides metadata-only changes. `backend/mia/panel_api/memory.py:
 ### P19.21 review
 
 Retrying Still true can verify a revision the owner was told to reread. `panel/src/projects/memory/memory-review.tsx:528`: the owner reads stale revision 4; another session saves revision 5 with the same title and a changed body; the first Still true click detects the mismatch and refreshes the queue; the refreshed card carries revision 5 and still offers Still true without showing the changed body, so a second click verifies text the owner did not open. Test: after a revision mismatch the card shows the changed body (or its diff) and Still true stays disabled until the owner has opened it. Done: the card remembers the revision the owner read; after a mismatch Still true stays disabled and **Show rN** opens the new title, summary and body, after which Still true verifies that revision (`base_revision` rN); `memory-review.test.tsx`.
+
+### P19.22 review
+
+Approving an older held runlog entry can publish unscreened private data. `backend/mia/memory/service.py:691`: a database from the base holds a pending runlog proposal whose `rotated` list has private text because the entry rotated out on submission; the owner approves it; approval screens the note body, then copies the stored entry into an archived month page without screening it, and the text becomes readable through the memory export. Test: approving such a proposal refuses or screens the `rotated` entries before they reach a month page. Preexisting (major).
+
+### P19.23 review
+
+Reopening the review queue clears the reread requirement. `panel/src/projects/memory/memory-review.tsx:537`: the owner clicks Still true on stale revision 4, the request finds revision 5 with a different body and asks the owner to open it; the owner leaves the queue and returns; the card initializes `reviewed` from the refreshed index (revision 5, no body), enables Still true, and a click verifies revision 5 without showing its text. Test: after a mismatch and a remount Still true stays disabled until the body of the current revision has been opened.
+
+### P19.24 review
+
+The approval card says "No changes" when approval refreshes a stale note. `backend/mia/panel_api/memory.py:477`: an agent submits a held update with `verified: true` on a stale confirmed note and leaves text and other fields unchanged; approval applies the held verification date and review deadline (P19.17) but the proposal diff omits both, so the card says "No changes" while approving removes the note from Facts to check. Test: the proposal view and diff show the verification date and review deadline change.
