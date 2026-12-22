@@ -20,6 +20,9 @@ ECB rates) hold public reference data, never the owner's. A persistent start add
 the demo, so ``demo_only`` and ``holds_non_demo_data`` leave them out and their pulls set no marker (P21
 review r1). A credential sealed for one still sets it.
 
+A demo connection takes no credential: ``refuse_demo_credential`` answers ``DEMO_CREDENTIAL_REFUSAL`` to the
+panel's and MCP's credential entry (P22.06); its ad reads and writes run on the demo sandbox.
+
 ``demo_only`` is the one condition the setup principal's demo reads are admitted under (checked on every
 call): setup mode ``demo``, the demo load ``done`` (or still ``running``, when a read answers as on any
 install without a generation), no connection outside the demo set and the marker unset. Under it the reads
@@ -44,6 +47,8 @@ REAL_DATA_KEY: Final = "setup.real_data_seen"
 _MODE_KEY: Final = "setup.mode"  # mia.state.setup.MODE_KEY (not imported: records.py imports this module)
 _DEMO_KEY: Final = "setup.demo"  # mia.state.setup.DEMO_KEY
 _BUILTIN_PREFIX: Final = "builtin-"  # mia.state.builtin.BUILTIN_PREFIX (not imported: an import cycle)
+DEMO_CREDENTIAL_REFUSAL: Final = "demo connection: runs on a sandbox platform"
+"""The answer to a credential entered for a demo connection, panel and MCP alike (P22.06)."""
 DEMO_READ_STATUSES: Final = ("running", "done")
 """Demo load states under which the demo reads are admitted; ``failed`` or no load refuses them."""
 
@@ -68,6 +73,17 @@ def demo_connections(engine: Engine) -> frozenset[str]:
     """The connection IDs ``mia demo`` created itself."""
     with engine.connect() as conn:
         return _ids(conn, DEMO_CONNECTIONS_KEY)
+
+
+class DemoConnectionError(ValueError):
+    """A credential (read or write) was entered for a connection ``mia demo`` created (P22.06)."""
+
+
+def refuse_demo_credential(engine: Engine, connection_id: str) -> None:
+    """Raise ``DemoConnectionError`` when ``connection_id`` is a demo connection: its reads and writes run on
+    the demo sandbox (``mia.demo.sandbox``), so no credential is ever saved for it (P22.06)."""
+    if connection_id in demo_connections(engine):
+        raise DemoConnectionError(DEMO_CREDENTIAL_REFUSAL)
 
 
 def demo_projects(engine: Engine) -> frozenset[str]:

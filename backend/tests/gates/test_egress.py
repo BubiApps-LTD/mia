@@ -178,6 +178,17 @@ def test_demo_mode_makes_no_outbound_connection(guard: SocketGuard) -> None:
     assert guard.attempts == []
 
 
+def test_the_demo_sandbox_approval_loop_makes_no_outbound_connection(
+    guard: SocketGuard, tmp_path: Path
+) -> None:
+    """P22.06: the whole demo-sandbox scenario (demo load, proposal, approval, the fake platform's write and
+    read-back, a restart) under the guard: zero outbound connects or lookups."""
+    from tests.scenarios.test_scn_demo_sandbox_write import run_journey
+
+    assert run_journey(tmp_path) == {"updates": 1}
+    assert guard.attempts == []
+
+
 def test_guard_fails_on_a_planted_outbound_call(guard: SocketGuard) -> None:
     app = create_app()
 

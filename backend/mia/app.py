@@ -36,6 +36,7 @@ from mia.connectors.pulls import ConnectionPulls, named_lake_accounts, shipped_c
 from mia.connectors.registry import connector_by_id
 from mia.connectors.stale_auth import AuthRecovery, RecheckBackoff, recheck_auth_errors_loop
 from mia.datadir import ensure_layout, service_lock
+from mia.demo.sandbox import DemoSandbox
 from mia.lake.erasure import erase_pending_in_service
 from mia.lake.maintenance import close_windows, maintenance_handler
 from mia.manage.confirm import CONFIRMED_OPERATIONS
@@ -50,7 +51,8 @@ from mia.manage.ops import (
 )
 from mia.manage.projects import refresh_after_delete
 from mia.manage.publish import published_of
-from mia.manage.setup import DemoLoader
+from mia.manage.setup import DemoLoader, load_demo
+from mia.manage.write_credentials import store_write_credential
 from mia.mcp.action_tools import ActionToolService
 from mia.mcp.admin_tools import (
     AuditToolService,
@@ -274,7 +276,21 @@ def create_app(
     reader.configure_recovery(lambda: recovery)
     # P11 review r1: the demo load starts the query worker and caches the new generation's metadata
     # before it says "done", so the panel's first reads after the wizard do not wait on either
-    demo_loader = DemoLoader(folder, warm=reader.generation_meta)
+    # P22.06: the demo ad connections run on in-process fake platforms; only this module wires the sandbox
+    sandbox = DemoSandbox(lambda: app_state.get("engine"))
+
+    def load_demo_with_sandbox(path: Path, engine: Engine) -> int:
+        # P22.06 (D-13): the panel's or setup_step's demo load holds the master key, so it seals each demo ad
+        # connection's sandbox write record; master switch and enablement stay off (S-05)
+        generation = load_demo(path, engine)
+        key = getattr(getattr(app_ref.get("app"), "state", None), "master_key", None)
+        if key is not None:
+            vault = Vault(key.key, SqliteRecordStore(engine))
+            for connection_id, values in sandbox.write_credentials().items():
+                store_write_credential(vault, connection_id, values)
+        return generation
+
+    demo_loader = DemoLoader(folder, load=load_demo_with_sandbox, warm=reader.generation_meta)
 
     def audit() -> AuditLog | None:
         # P3.12: every MCP tool call is written to state.sqlite -> mcp_calls once the state is open.
@@ -391,10 +407,26 @@ def create_app(
 
     # P9.01: write proposals read the entity's live state through its connection's connector (the
     # credential stays in the vault, U-08) and check the campaign's project in the published link.
-    async def live_read(connection_id: str, source: str, entity: str) -> LiveEntity:
+    async def on_sandbox(connection_id: str, source: str) -> bool:
+        # P22.06: a demo ad connection (P21.04 marker) reads and writes only its fake platform; every other
+        # connection keeps the vault credential and the network path, so a real one never reaches a fake
+        if not await anyio.to_thread.run_sync(sandbox.handles, connection_id):
+            return False
+        if sandbox.ad_connections()[connection_id] != source:
+            raise LookupError(f"{connection_id} is not a {source} connection")
+        return True
+
+    async def read_connector(connection_id: str, source: str, entity: str) -> Any:
+        cls = type(connector_by_id(source))
+        if await on_sandbox(connection_id, source):
+            values = sandbox.read_credential(connection_id, entity)
+            return cls(values, transport=sandbox.transport(connection_id))  # type: ignore[call-arg]
         values = await anyio.to_thread.run_sync(credential, connection_id)
-        connector = type(connector_by_id(source))(values)  # type: ignore[call-arg]
-        result: LiveEntity = await connector.live_get(entity)  # type: ignore[attr-defined]
+        return cls(values)  # type: ignore[call-arg]
+
+    async def live_read(connection_id: str, source: str, entity: str) -> LiveEntity:
+        connector = await read_connector(connection_id, source, entity)
+        result: LiveEntity = await connector.live_get(entity)
         return result
 
     def panel_base() -> str | None:
@@ -404,8 +436,7 @@ def create_app(
     # P9.10/P17.25: a manual_required action links to its entity in the platform UI; the account ID comes from
     # the connection's read credential (never shown itself, U-08).
     async def ui_link(connection_id: str, source: str, entity: str, campaign_id: str) -> str | None:
-        values = await anyio.to_thread.run_sync(credential, connection_id)
-        connector = type(connector_by_id(source))(values)  # type: ignore[call-arg]
+        connector = await read_connector(connection_id, source, f"campaign/{campaign_id}")
         link = getattr(connector, "ui_link", None)
         found = None if link is None else link(entity, campaign_id)
         return found if isinstance(found, str) else None
@@ -425,7 +456,16 @@ def create_app(
             values = await anyio.to_thread.run_sync(write_credential, request.connection_id)
         except LookupError:
             raise DispatchRejectedError("writes are not enabled for this connection") from None
-        connector = type(connector_by_id(request.source))(values)  # type: ignore[call-arg]
+        cls = type(connector_by_id(request.source))
+        try:
+            demo = await on_sandbox(request.connection_id, request.source)
+        except LookupError as exc:
+            raise DispatchRejectedError(f"nothing was sent: {exc}") from None
+        if demo:  # D-13 still holds: the write record exists; the fake takes the entity's account credential
+            values = sandbox.read_credential(request.connection_id, request.entity)
+            connector = cls(values, transport=sandbox.transport(request.connection_id))  # type: ignore[call-arg]
+        else:
+            connector = cls(values)  # type: ignore[call-arg]
         apply_write = getattr(connector, "apply_write", None)
         if apply_write is None:
             raise DispatchRejectedError(f"{request.source} has no write support in this version")
@@ -702,6 +742,7 @@ def create_app(
             app.state.state_engine, app.state.master_key.key, limiter=login_limiter
         )
         app.state.demo_loader = demo_loader
+        app.state.demo_sandbox = sandbox  # P22.06: the demo ad connections' fake platforms
         app.state.approvals = approvals  # the panel's Actions page (P9.04) approves and executes through it
         app.state.proposals = proposals  # ... and reviews, undoes (a new proposal) and sets the guardrails
         # KARAR review r2: deleting a project reads the accounts its connections' credentials name (U-08)

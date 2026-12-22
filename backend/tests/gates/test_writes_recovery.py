@@ -228,3 +228,78 @@ def test_real_engine_never_applies_twice(tmp_path: Path) -> None:
 )
 def test_scenarios_fail_on_a_broken_engine(tmp_path: Path, probe: MakeEngine, caught: str) -> None:
     assert caught in violations(probe, tmp_path)
+
+
+async def test_a_lost_response_on_the_demo_sandbox_is_reconciled_with_one_write(tmp_path: Path) -> None:
+    """P22.06: on the demo's fake TikTok platform a write whose response is lost (``answer_after_apply``) is
+    ``unknown``; the reconcile reads it back as applied, the fake holds exactly one write, and a fresh sandbox
+    on the same state (a restart) still reads the campaign as paused (``demo.sandbox_state``)."""
+    from mia.actions.approval import ApprovalService
+    from mia.actions.dispatch import DispatchRequest
+    from mia.actions.proposals import ActionInput, ProposalService, Proposer
+    from mia.connectors.base.live import LiveEntity
+    from mia.connectors.tiktok_ads.connector import TikTokAdsConnector
+    from mia.demo.identity import ADS_PROJECT_ID, build_identity
+    from mia.demo.sandbox import DemoSandbox
+    from mia.state import open_state, state_path
+    from mia.state.demo import mark_demo_connections
+    from mia.state.projects import ProjectStore
+    from tests.unit.test_action_proposals import enable_writes
+    from tests.unit.test_panel_actions_api import KEY
+
+    conn = "conn-tiktok_ads"
+    [campaign] = [
+        c.campaign_id
+        for c in build_identity().campaigns
+        if c.source == "tiktok_ads" and c.name == "Mossy Riddle android sea"
+    ]
+    entity = f"campaign/{campaign}"
+    engine = open_state(state_path(tmp_path))
+    try:
+        store = ProjectStore(engine)
+        store.create_project("Mossy Riddle", project_id=ADS_PROJECT_ID)
+        store.add_connection(conn, source="tiktok_ads", level="account", display_name="Demo TikTok")
+        store.bind(ADS_PROJECT_ID, conn, "campaign", campaign)
+        mark_demo_connections(engine, [conn])
+        enable_writes(engine, conn)
+        sandbox = DemoSandbox(lambda: engine)
+
+        def connector(of: DemoSandbox, entity_id: str) -> TikTokAdsConnector:
+            return TikTokAdsConnector(of.read_credential(conn, entity_id), transport=of.transport(conn))
+
+        async def live_read(connection_id: str, source: str, entity_id: str) -> LiveEntity:
+            return await connector(sandbox, entity_id).live_get(entity_id)
+
+        async def dispatch(request: DispatchRequest) -> None:
+            await connector(sandbox, request.entity).apply_write(request)
+
+        def assignment(source: str, campaign_id: str) -> str | None:
+            return ADS_PROJECT_ID
+
+        proposals = ProposalService(lambda: engine, live_read, assignment)
+        approvals = ApprovalService(lambda: engine, live_read, assignment, dispatch, lambda: KEY)
+        rules = proposals.guardrails()
+        rules.set_master_switch(True, actor="test")
+        rules.set_enabled("tiktok_ads", "set_status", True, actor="test")
+        api = sandbox.platform(conn).api
+        api.answer_after_apply = 503  # applied on the platform, the response never arrives
+
+        made = await proposals.propose(
+            Proposer("tok-demo", None),
+            ADS_PROJECT_ID,
+            [ActionInput("tiktok_ads", entity, "set_status", {"status": "paused"})],
+            "Pause the sea Android campaign.",
+        )
+        action_id = made["actions"][0]["action_id"]
+        approval = approvals.approve(action_id, session_id="sess", reauthenticated=True)
+        assert (await approvals.execute(approval)).status == "unknown"
+        [settled] = await approvals.reconcile()
+        assert (settled.action_id, settled.status) == (action_id, "reconciled_applied")
+        assert len(api.updates) == 1
+        assert await approvals.reconcile() == []  # nothing is sent again
+        assert len(api.updates) == 1
+
+        restarted = DemoSandbox(lambda: engine)
+        assert (await connector(restarted, entity).live_get(entity)).fields["status"] == "DISABLE"
+    finally:
+        engine.dispose()

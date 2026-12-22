@@ -194,6 +194,9 @@ def _demo(args: argparse.Namespace) -> int:
     print(f"known truths (seeded, never computed by MIA): {result.truths_path}")
     if result.repository is not None:
         print(result.repository.message)
+    # P22.06 (D-13): only the panel's or setup_step's demo load holds the master key and seals the sandbox
+    # write records of the demo ad connections; a shell load leaves ad writes not enabled
+    print("demo ad writes: not enabled (load the demo from the panel or setup_step to try the approval loop)")
     print("next: mia rebuild-warehouse")
     return 0
 

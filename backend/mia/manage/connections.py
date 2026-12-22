@@ -60,6 +60,7 @@ from mia.state.connections import (
     credential_record_id,
     record_credential_fields,
 )
+from mia.state.demo import refuse_demo_credential
 from mia.state.holds import StreamHoldStore
 from mia.state.identity import identity_hash, set_identity_hash
 from mia.state.projects import Connection, ProjectModelError, ProjectNotFoundError, ProjectStore
@@ -134,7 +135,9 @@ def replace_credential(engine: Engine, vault: Vault, connection_id: str, values:
 
     The new credential is not proven yet, so a connection held by a rejected one (``auth_error``, J-09) is
     pulled again once its test passes. Raises ``ProjectNotFoundError`` for an unknown connection; the old
-    credential and status then stay (review r2 of P11.17-P11.18)."""
+    credential and status then stay (review r2 of P11.17-P11.18). A demo connection takes no credential
+    (``DemoConnectionError``, P22.06): nothing is saved."""
+    refuse_demo_credential(engine, connection_id)
     credential = vault.sealed(
         credential_record_id(connection_id), Secret(json.dumps(dict(values), sort_keys=True))
     )

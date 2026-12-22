@@ -48,6 +48,7 @@ from mia.panel_api.auth import require_session
 from mia.panel_api.connections import panel_now, source_connectors, state_engine, vault_of
 from mia.panel_api.sources import CardError
 from mia.state.connections import credential_record_id, record_credential_fields, write_credential_record_id
+from mia.state.demo import DemoConnectionError, refuse_demo_credential
 from mia.state.human_links import DEFAULT_TTL, HumanLinkStore
 from mia.state.projects import ProjectStore
 from mia.state.settings import public_url
@@ -155,6 +156,10 @@ async def start_sign_in(connection_id: ConnectionId, body: OAuthStart, request: 
     connection = next((c for c in store.snapshot().connections if c.connection_id == connection_id), None)
     if connection is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"connection {connection_id} does not exist")
+    try:
+        refuse_demo_credential(state_engine(request), connection_id)  # P22.06: no sign-in for a demo one
+    except DemoConnectionError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
     connector = oauth_connector(request, connection.source)
     if body.purpose == "write" and connection.source not in PLATFORMS:
         raise HTTPException(status.HTTP_409_CONFLICT, f"{connection.source} has no write actions")

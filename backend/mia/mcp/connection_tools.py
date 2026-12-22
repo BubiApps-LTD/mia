@@ -187,6 +187,7 @@ from mia.mcp.sync_tool import SYNC_HINTS, SYNC_SCOPE
 from mia.mcp.untrusted import escape, field_mark, scrub_foreign_parts
 from mia.state.builtin import is_builtin
 from mia.state.connections import credential_record_id
+from mia.state.demo import DemoConnectionError, refuse_demo_credential
 from mia.state.human_links import WRITE_KEY_MARK, HumanLinkStore
 from mia.state.part_names import PartNameStore
 from mia.state.projects import Connection, ProjectModelError, ProjectSnapshot, ProjectStore
@@ -1216,6 +1217,10 @@ class ConnectionToolService:
         )
         if purpose not in ("read", "write"):
             raise ReadError("purpose is 'read' or 'write'")
+        try:
+            refuse_demo_credential(engine, found.connection_id)  # P22.06: it runs on the demo sandbox
+        except DemoConnectionError as exc:
+            raise ReadError(str(exc)) from None
         write = purpose == "write"
         if write:
             # D-13: the write key is typed by the human on MIA's page and saved as the write record only
