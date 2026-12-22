@@ -1,10 +1,9 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-only
 # MIA installer: curl -fsSL https://getmia.download/install.sh | sh  (read it first; it is short on purpose).
-# 1. checks Docker and Compose v2, picks the host port  2. creates ~/mia (or $MIA_DIR)  3. fetches compose.yaml and
-# Caddyfile  4. generates the master key once  5. pulls the pinned image and starts it  6. prints the banner.
-# Nothing is sent anywhere else; MIA has no telemetry. Re-running it updates the compose file and the image
-# and keeps the key, the data and the port. Docs: docs/operations/deployment.md
+# 1. checks Docker and Compose v2, picks the host port  2. creates ~/mia (or $MIA_DIR)  3. fetches compose.yaml and Caddyfile
+# 4. generates the master key once  5. pulls the pinned image and starts it  6. prints the banner. Nothing is sent anywhere else;
+# MIA has no telemetry. Re-running it updates the compose file and the image and keeps the key, the data and the port. Docs: docs/operations/deployment.md
 set -eu
 
 MIA_DIR=${MIA_DIR:-"$HOME/mia"}
@@ -13,8 +12,7 @@ MIA_BASE_URL=${MIA_BASE_URL:-"https://raw.githubusercontent.com/BubiApps-LTD/mia
 # Pinned to the release this script belongs to ([project].version of backend/pyproject.toml).
 IMAGE=${MIA_IMAGE:-ghcr.io/bubiapps-ltd/mia:0.0.0}
 
-say() { printf '%s\n' "mia: $*"; }
-die() { printf '%s\n' "mia: error: $*" >&2; exit 1; }
+say() { printf '%s\n' "mia: $*"; }; die() { printf '%s\n' "mia: error: $*" >&2; exit 1; }
 
 # 1. Docker with a reachable daemon and Compose v2 (the `docker compose` plugin).
 command -v docker >/dev/null 2>&1 || die "Docker is not installed: https://docs.docker.com/get-docker/"
@@ -74,19 +72,21 @@ mkdir -p "$MIA_DIR"; MIA_DIR=$(cd "$MIA_DIR" && pwd)
 say "installing into $MIA_DIR"
 [ -z "$PICKED" ] || { printf '\nMIA_PORT=%s\n' "$PORT" >>"$MIA_DIR/.env"; say "port 8790 is taken; using $PORT"; }
 
-# 3. The compose file (one service, one volume, one secret) and the Caddyfile of the optional HTTPS profile.
+# 3. compose.yaml (one service, volume and secret) and the HTTPS profile's Caddyfile. Every call names that one file (P21-R2-1).
 for f in compose.yaml Caddyfile; do
   curl -fsSL "$MIA_BASE_URL/$f" -o "$MIA_DIR/$f.tmp" || die "could not download $MIA_BASE_URL/$f"
   mv "$MIA_DIR/$f.tmp" "$MIA_DIR/$f"
 done
-# Every call names its one file: COMPOSE_FILE (environment or .env) never picks another stack (P21-R2-1).
 dc() { docker compose --project-directory "$MIA_DIR" -f "$MIA_DIR/compose.yaml" "$@"; }
 
-# 4. The master key (the compose file secret, P21.09) encrypts every saved credential; made once, never replaced.
-# It is the file compose resolves for the secret (MIA_MASTER_KEY_FILE, .env, interpolation): no second key (P21 review r2).
+# 4. The master key (the compose file secret, P21.09) encrypts every saved credential; made once, never replaced. It is the file compose
+# resolves (MIA_MASTER_KEY_FILE, .env, interpolation; no second key, P21 review r2), read back from compose's YAML: plain or '...' ('' is ');
+# "..." or a block only for a control character or line break (refused); compose prints every literal $ as $$ (P21 root cause).
 KEY=$(dc config | awk '/^secrets:/{s=1} s && sub(/^    file: /, "") {q = substr($0, 1, 1)
+  if (q == "|" || q == ">" || q == "\"" && index($0, "\\")) { print "?"; exit }
   if (q == "\047" || q == "\"") { $0 = substr($0, 2, length($0) - 2); if (q == "\047") gsub("\047\047", "\047") }
-  print; exit}') && [ -n "$KEY" ] || die "docker compose could not read $MIA_DIR/compose.yaml (or its .env)"
+  gsub(/[$][$]/, "$"); print; exit}') && [ -n "$KEY" ] || die "docker compose could not read $MIA_DIR/compose.yaml (or its .env)"
+[ "$KEY" != "?" ] || die "the compose secret path holds a control character or a line break; name a plain file"
 [ -e "$KEY" ] || [ "$KEY" = "$MIA_DIR/mia_master_key" ] || die "the compose secret names $KEY, which does not exist"
 if [ -e "$KEY" ]; then
   say "keeping the existing master key $KEY"

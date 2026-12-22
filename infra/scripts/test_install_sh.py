@@ -34,9 +34,11 @@ case "$1" in
     if [ "$2" = version ]; then [ "${FAKE_NO_COMPOSE:-}" = 1 ] && exit 1; echo "Docker Compose version v2.40.0"; fi
     case " $* " in *" config "*)
       # The real Compose when the test found one (it resolves the secret path from the environment and .env as a
-      # start does, P21 review r2); else the secret path from MIA_MASTER_KEY_FILE of the environment.
+      # start does, P21 review r2); else the secret path from MIA_MASTER_KEY_FILE of the environment, printed with
+      # a literal $ as $$ as compose prints it (P21 root cause).
       [ -n "${REAL_DOCKER:-}" ] && exec "$REAL_DOCKER" "$@"
       k=${MIA_MASTER_KEY_FILE:-./mia_master_key}; case $k in /*) ;; *) k="$3/${k#./}" ;; esac
+      k=$(printf '%s\n' "$k" | awk '{gsub(/[$]/, "$$"); print}')
       printf 'secrets:\n  mia_master_key:\n    file: %s\n' "$k"; exit 0 ;; esac
     case " $* " in *" up "*) echo "env MIA_PORT=${MIA_PORT:-} MIA_IMAGE=${MIA_IMAGE:-}" >> "$FAKE_DOCKER_LOG" ;; esac
     exit 0 ;;
@@ -570,6 +572,48 @@ def test_the_key_file_is_the_one_compose_resolves():
         assert default in cmd and other not in cmd, cmd
         chown = [c for c in docker_calls(home) if c.startswith('run ') and '--entrypoint chown' in c]
         assert len(chown) == 1 and f'-v {default}:/install/mia_master_key' in chown[0], chown
+
+
+def test_the_key_path_reads_back_through_compose_escaping():
+    """P21 root cause (P21-R2-3): `docker compose config` prints the secret path in its own escaping, not as the
+    file name: every literal $ as $$, and a path with ` #` or `: ` as a YAML single-quoted scalar with '' for a
+    quote. The installer reads it back to the file compose mounts: a configured key and a key in an install
+    folder with $ in its name are kept (no second key beside compose.yaml) and handed to uid 10001, a fresh
+    install there makes its key in that folder. A path compose can only print with escapes (a tab) stops the
+    installer before it writes a key."""
+    cases = [('env', "keys/it's #$a$$b.key"), ('dir', 'mia $2026 $$x'), ('fresh', 'mia $2026 $$x')]
+    for where, name in cases:
+        if where == 'env' and not REAL_DOCKER:
+            name = 'keys/mia $a$$b.key'  # the fake prints no YAML quoting, only compose's $$
+        with tempfile.TemporaryDirectory() as home:
+            d = os.path.join(home, name if where != 'env' else 'mia')
+            key = os.path.join(home, name) if where == 'env' else os.path.join(d, 'mia_master_key')
+            first = os.urandom(32)
+            if where != 'fresh':
+                os.makedirs(os.path.dirname(key), exist_ok=True)
+                with open(key, 'wb') as f:
+                    f.write(first)
+                os.chmod(key, 0o400)
+            extra = {'MIA_MASTER_KEY_FILE': key} if where == 'env' else {'MIA_DIR': d}
+            r = run(home, env_extra=extra)
+            assert r.returncode == 0, (where, r.stdout + r.stderr)
+            assert os.path.getsize(key) == 32, where
+            if where != 'fresh':
+                assert open(key, 'rb').read() == first, (where, 'the existing key was replaced')
+                assert 'existing master key ' + key in r.stdout, (where, r.stdout)
+            assert sorted(os.listdir(d)) == sorted(['Caddyfile', 'compose.yaml'] + (['mia_master_key'] * (where != 'env'))), \
+                (where, os.listdir(d))
+            chown = [c for c in docker_calls(home) if c.startswith('run ') and '--entrypoint chown' in c]
+            assert len(chown) == 1 and f'-v {key}:/install/mia_master_key' in chown[0], (where, chown)
+    if not REAL_DOCKER:
+        print('SKIP the tab case of test_the_key_path_reads_back_through_compose_escaping: no real docker compose')
+        return
+    with tempfile.TemporaryDirectory() as home:
+        key = os.path.join(home, 'keys', 'mia\tkey')
+        r = run(home, env_extra={'MIA_MASTER_KEY_FILE': key})
+        assert r.returncode != 0 and 'control character' in r.stderr, (r.returncode, r.stderr)
+        assert not os.path.exists(os.path.join(home, 'keys')) and not os.path.exists(os.path.join(home, 'mia', 'mia_master_key'))
+        assert not any(c.startswith('compose') and ' up ' in c + ' ' for c in docker_calls(home))
 
 
 def test_short_readable_and_documented():
