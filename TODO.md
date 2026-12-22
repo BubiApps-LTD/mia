@@ -34,7 +34,7 @@ Longer per-phase history: [status notes](docs/todo/status-notes.md).
 | P18 | IN_PROGRESS | Project memory: store, budgets and agent access | P18.23, P18.24, P18.25 (phase review: P18.23 known issue; P18.19–P18.22 done; P18.07 figure check built, ADR-0053) ([notes](docs/todo/status-notes.md#p18)) |
 | P19 | IN_PROGRESS | Project memory: panel, curation and portability | P19.22, P19.23, P19.24 (phase-review leftovers P19.16–P19.21 done) ([notes](docs/todo/status-notes.md#p19)) |
 | P20 | IN_PROGRESS | Public-readiness UX blockers | P20.17 (phase review: escaped backslash before a closing quote; P20.01–P20.16 done) |
-| P21 | IN_PROGRESS | Agent-first setup | P21.06 (reopened) ([notes](docs/todo/status-notes.md#p21)) |
+| P21 | IN_PROGRESS | Agent-first setup | P21.06 (reopened), P21.12, P21.13 (phase review) ([notes](docs/todo/status-notes.md#p21)) |
 | P22 | NOT_STARTED | Demo story | P22.01 (after P21, soft) |
 | P23 | NOT_STARTED | Brand system | P23.02 (after P22, soft) |
 | P24 | NOT_STARTED | Panel console | P24.01 (after P23, soft) |
@@ -365,6 +365,8 @@ cd panel && pnpm capture
 - [x] ⛓P21.09 **P21.10 — The panel's key backup line works for every install path (P21-R0-6).** Spec: [P21](docs/product/public-readiness-setup-tasks.md#p2110). Kaynak: P21 faz review.
 - [x] **P21.11 — The setup principal reads `portfolio` when every project is a demo project (P21-R1-1).** Spec: [P21](docs/product/public-readiness-setup-tasks.md#p2111). Kaynak: P21 faz review. Kritik yol.
 - [ ] ⛓P21.03,P21.04,P21.05,P21.08,P17.32,P21.09 **P21.06 — Scenario `scn_time_to_first_answer` and the `tools/list` size (J-28).** Spec: [P21](docs/product/public-readiness-setup-tasks.md#p2106). Kritik yol.
+- [ ] ⛓P21.09 **P21.12 — An apostrophe in the configured key path breaks the printed backup command.** `deploy/install.sh:119`: compose accepts `/home/operator/keys/owner's.key`, the installer puts it in single quotes unescaped, so the pasted command is a shell syntax error and makes no backup. Kaynak: P21 faz review.
+- [ ] ⛓P21.09 **P21.13 — An exported CDPATH breaks installation into a relative MIA_DIR.** `deploy/install.sh:73`: from `/srv` with `MIA_DIR=mia` and `CDPATH=/srv`, `cd` prints `/srv/mia` and `pwd` prints it again, so MIA_DIR holds two lines and curl writes the Compose file to a path with a newline. Kaynak: P21 faz review.
 
 ### Kabul kriterleri
 - The one-line `docker run` with two named volumes starts healthy without a hand-made key; the same line after `docker rm -f` reuses the key.
