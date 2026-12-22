@@ -270,6 +270,12 @@ def _low_refunds(v: dict[str, Any]) -> dict[str, Any]:
     return dict(v, last_week=[dict(r, quick_refunds=0) for r in v.get("last_week", [{}])])
 
 
+def _no_refunds_in_last_week(v: dict[str, Any]) -> dict[str, Any]:
+    """S6 (P22 review r2): no annual refund happens on a day of the last week (the refunds of its purchases
+    fall after it, and no earlier purchase is refunded in it)."""
+    return dict(v, refunded_last_week=[dict(r, refunds=0) for r in v.get("refunded_last_week", [{}])])
+
+
 @pytest.mark.parametrize(
     ("claim_id", "tamper"),
     [
@@ -280,6 +286,7 @@ def _low_refunds(v: dict[str, Any]) -> dict[str, Any]:
         ("S3", _us_android_as_ios),
         ("S6", _flat_installs),
         ("S6", _low_refunds),
+        ("S6", _no_refunds_in_last_week),
         (
             "M1",
             lambda v: dict(v, brief=dict(v["brief"], brief=v["brief"]["brief"].replace("unconfirmed", ""))),

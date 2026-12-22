@@ -133,7 +133,8 @@ CLAIMS: Final[tuple[Claim, ...]] = (
         "S6",
         "S6",
         "Last week: a restatement, a release, a spend step with a 10 % install rise, refunds still high",
-        "sql_query with and without as_of; hist.app_builds; refunds by purchase week -> ads.restatement,"
+        "sql_query with and without as_of; hist.app_builds; refunds by purchase week and by refund day"
+        " -> ads.restatement,"
         " ads.spend_step, releases, refunds.daily",
     ),
     Claim(
@@ -356,6 +357,48 @@ def _refund_sql(annual: str, refund_days: int, first: date, last: date) -> str:
         " WHERE r.user_key = p.user_key AND r.product_id = p.product_id AND r.occurred_at > p.occurred_at"
         f" AND r.occurred_at <= p.occurred_at + INTERVAL {refund_days} DAY)) AS quick_refunds FROM p"
     )
+
+
+def _refunded_sql(annual: str, first: date, last: date) -> str:
+    """The annual App Store plan's refunds that happened on a day ``first``..``last`` (by refund day, whenever
+    the plan was bought), and the annual plans bought on those days (S6)."""
+    day = _DAY.format(col="occurred_at")
+    where = (
+        f"store = 'app_store' AND product_id = '{annual}' AND {day} BETWEEN DATE '{first}' AND DATE '{last}'"
+    )
+    return (
+        f"SELECT count(*) FILTER (WHERE event_type = 'refund') AS refunds,"
+        f" count(*) FILTER (WHERE event_type = 'initial_purchase') AS annual"
+        f" FROM core.revenue_events WHERE {where}"
+    )
+
+
+def refund_day_shares(refund_days: tuple[int, int]) -> dict[int, Decimal]:
+    """How many days after its purchase day an annual refund falls (S6): ``REFUND_DAYS`` (low, high) draws
+    low…high-1 whole days plus up to a day of seconds, so the refund day is low…high days later, the two
+    ends half as likely as the days between."""
+    low, high = refund_days
+    half = Decimal(1) / (2 * (high - low))
+    out: dict[int, Decimal] = defaultdict(Decimal)
+    for k in range(low, high):
+        out[k] += half  # the seconds stay on the same day
+        out[k + 1] += half  # the seconds cross midnight
+    return dict(out)
+
+
+def refunds_due(
+    daily: Iterable[Mapping[str, Any]], refund_days: tuple[int, int], first: date, last: date
+) -> Decimal:
+    """The annual refunds the truths' purchase days (``refunds.daily``) put on ``first``..``last``, by
+    refund day."""
+    shares = refund_day_shares(refund_days)
+    due = Decimal(0)
+    for d in daily:
+        bought = _d(d["purchase_date"])
+        due += d["annual_refunds"] * sum(
+            (v for k, v in shares.items() if first <= bought + timedelta(days=k) <= last), Decimal(0)
+        )
+    return due
 
 
 def last_week(end: date) -> tuple[date, date]:
@@ -685,6 +728,8 @@ async def run_stories(
     )
     week_first, week_last = last_week(_d(ads["periods"]["s2"]["to_date"]))
     week_refunds = await c.rows(p.habit, _refund_sql(annual, refund_days, week_first, week_last))
+    refunded_week = await c.rows(p.habit, _refunded_sql(annual, week_first, week_last))
+    refunded_before = await c.rows(p.habit, _refunded_sql(annual, *windows["before"]))
     obs["S6"] = joined(
         {
             "now": now,
@@ -695,6 +740,8 @@ async def run_stories(
             "builds": habit_builds,
             "last_week": week_refunds,
             "refunds_before": s4["before"],
+            "refunded_last_week": refunded_week,
+            "refunded_before": refunded_before,
         }
     )
 
@@ -1349,6 +1396,30 @@ def _s6(seen: Seen[Any], s: Mapping[str, Any]) -> None:
         ),
         True,
         "last week's quick refunds at least 3 x the rate before the offering change",
+    )
+    # P22 review r2: refunds that happened in the last week (by refund day, whatever the purchase day) are
+    # the ones the truths' purchase days put there, and per annual purchase at least 3 x the rate before
+    days_refunded = seen.map(lambda v: v["refunded_last_week"][0])
+    low, high = s["refunds"]["refund_days"]
+    due = refunds_due(s["refunds"]["daily"], (low, high), first, last)
+    possible = sum(
+        d["annual_refunds"]
+        for d in s["refunds"]["daily"]
+        if first - timedelta(days=high) <= _d(d["purchase_date"]) <= last - timedelta(days=low)
+    )
+    happened = days_refunded.map(lambda x: int(x["refunds"]))
+    equal(happened.map(lambda n: n <= possible), True, f"annual refunds on {first}…{last} at most {possible}")
+    # a count near 3 varies by about 1.7 (Poisson): two of those either side
+    within(happened, due, Decimal(3), f"annual refunds on {first}…{last} (by refund day)")
+    equal(
+        seen.map(
+            lambda v: (
+                _ratio(v["refunded_last_week"][0]["refunds"], v["refunded_last_week"][0]["annual"])
+                >= 3 * _ratio(v["refunded_before"][0]["refunds"], v["refunded_before"][0]["annual"])
+            )
+        ),
+        True,
+        "refunds on last week's days per annual purchase at least 3 x the rate before the offering change",
     )
     project = s["refunds"]["project_id"]
     [ios] = [
