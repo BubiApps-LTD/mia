@@ -92,6 +92,7 @@ while [ -z "$banner" ] && [ "$i" -lt 10 ]; do
 done
 if [ -n "$banner" ]; then printf '\n%s\n\n' "$banner"
 else say "MIA is running. Panel: $URL (on a remote server: ssh -L $PORT:127.0.0.1:$PORT <server>)"; fi
+QKEY=$(printf '%s\n' "$KEY" | sed "s/'/'\\\\''/g")  # quoted for the printed command: each ' as '\'' (P21.12)
 say "Back up the master key $KEY somewhere other than this server; without it the saved credentials"
-say "cannot be opened: (umask 077 && t=\$(mktemp mia_master_key.backup.XXXXXX) && { sudo cat '$KEY' >\"\$t\" && mv -f \"\$t\" mia_master_key.backup || { rm -f \"\$t\"; false; }; })"
+say "cannot be opened: (umask 077 && t=\$(mktemp mia_master_key.backup.XXXXXX) && { sudo cat '$QKEY' >\"\$t\" && mv -f \"\$t\" mia_master_key.backup || { rm -f \"\$t\"; false; }; })"
 say "Update later: re-run this script. Stop: docker compose --project-directory $MIA_DIR down"

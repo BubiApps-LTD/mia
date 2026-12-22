@@ -533,6 +533,37 @@ def test_a_configured_key_file_is_the_key_it_keeps_and_backs_up():
         assert not any(c.startswith('compose') and ' up ' in c + ' ' for c in docker_calls(home))
 
 
+def test_an_apostrophe_in_the_key_path_keeps_the_backup_command_working():
+    """P21.12: compose accepts a key path with an apostrophe (`/home/operator/keys/owner's.key`). The printed
+    backup command quotes it for the shell ('\\'' for each '), so pasted as printed it copies that key byte for byte
+    instead of failing with a syntax error."""
+    for name in ("owner's.key", "it's o'k.key", "'lead.key"):
+        with tempfile.TemporaryDirectory() as home:
+            keys = os.path.join(home, 'keys')
+            os.makedirs(keys)
+            key = os.path.join(keys, name)
+            first = os.urandom(32)
+            with open(key, 'wb') as f:
+                f.write(first)
+            os.chmod(key, 0o400)
+            r = run(home, env_extra={'MIA_MASTER_KEY_FILE': key})
+            assert r.returncode == 0, (name, r.stdout + r.stderr)
+            cmd = backup_command(r.stdout)
+            work = os.path.join(home, 'backups')
+            os.makedirs(work)
+            fakes = os.path.join(home, 'fakes')
+            os.makedirs(fakes)
+            with open(os.path.join(fakes, 'sudo'), 'w') as f:
+                f.write('#!/bin/sh\nexec "$@"\n')
+            os.chmod(os.path.join(fakes, 'sudo'), 0o755)
+            done = subprocess.run(['/bin/sh', '-c', cmd], cwd=work,
+                                  env={'PATH': fakes + os.pathsep + '/usr/bin:/bin', 'HOME': home},
+                                  capture_output=True, text=True)
+            assert done.returncode == 0, (name, cmd, done.stderr)
+            assert open(os.path.join(work, 'mia_master_key.backup'), 'rb').read() == first, (name, cmd)
+            assert sorted(os.listdir(work)) == ['mia_master_key.backup'], (name, os.listdir(work))
+
+
 def write_fake_sudo_and_mv(fakes):
     """A `sudo` and an `mv` that run a second refresh while the first is between its read and its rename: the
     first `mv` starts the second refresh and waits until its `sudo` runs (its redirection has opened its output

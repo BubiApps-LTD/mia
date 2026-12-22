@@ -1,6 +1,6 @@
 # TODO status notes
 
-> Last updated: 2026-12-22 — root-cause rewrites of P19.25 and P20.17, P16.30 dropped; 2026-12-22 — P21 root-cause plan; 2026-12-21 — P19.08; 2026-12-21 — P19.04; 2026-12-21 — P17.27; 2026-12-21 — P16.15; 2026-12-21 — public-readiness plan · Source: the "Next open task" cells of the [TODO.md](../../TODO.md#status-summary) status summary as they stood before the public-readiness registration of 2026-12-21
+> Last updated: 2026-12-22 — P21.12; 2026-12-22 — root-cause rewrites of P19.25 and P20.17, P16.30 dropped; 2026-12-22 — P21 root-cause plan; 2026-12-21 — P19.08; 2026-12-21 — P19.04; 2026-12-21 — P17.27; 2026-12-21 — P16.15; 2026-12-21 — public-readiness plan · Source: the "Next open task" cells of the [TODO.md](../../TODO.md#status-summary) status summary as they stood before the public-readiness registration of 2026-12-21
 
 The status summary in `TODO.md` keeps one short cell per phase for the TODO budget; the longer history of a phase's cell lives here, word for word as it stood on 2026-12-21 before the cells were shortened. The task boxes in `TODO.md` and [archive.md](archive.md) stay the source of truth; these notes are a record and are not updated per task.
 
@@ -79,7 +79,7 @@ P19 — Project memory: panel, curation and portability, IN_PROGRESS on 2026-12-
 ## P21
 
 - 2026-12-22: the chain parked P21 on P21-R0-1 (a plain `docker compose up` upgrade of an existing install no longer mounted its key) and P21-FIX-3 (an upgrade test read git history and failed in a shallow checkout). The eight tasks' work was restored on the branch. P21.09 removes the cause: the compose file keeps the file secret as on `main`, and the key volume serves only the one-line `docker run`. P21.10 (the panel's backup line on a one-line install) and P21.11 (the `portfolio` read of the setup principal) carry the two deferred review findings. P21.06 stays reopened until `verify:smoke` reports its seconds.
-- 2026-12-22: P21.09–P21.11 done; the phase review's hard finding P21-R2-3 (a `$` in the key path read back from compose) was fixed in the phase. P21.06 is closed with `verify:smoke` at 4c74d2c1: first demo answer after 37 s. Open: P21.12 (an apostrophe in the key path breaks the printed backup line) and P21.13 (an exported `CDPATH` with a relative `MIA_DIR`).
+- 2026-12-22: P21.09–P21.11 done; the phase review's hard finding P21-R2-3 (a `$` in the key path read back from compose) was fixed in the phase. P21.06 is closed with `verify:smoke` at 4c74d2c1: first demo answer after 37 s. P21.12 done (the printed backup line shell-quotes the key path). Open: P21.13 (an exported `CDPATH` with a relative `MIA_DIR`).
 
 ## P20
 
