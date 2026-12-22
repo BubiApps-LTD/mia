@@ -6370,6 +6370,11 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
             "title": "Demo",
             "type": "boolean"
           },
+          "demo_data": {
+            "default": false,
+            "title": "Demo Data",
+            "type": "boolean"
+          },
           "needs_sign_in": {
             "title": "Needs Sign In",
             "type": "boolean"
@@ -7778,6 +7783,11 @@ Annotations: read-only no, destructive no, idempotent yes, open world no.
             "title": "Demo",
             "type": "boolean"
           },
+          "demo_data": {
+            "default": false,
+            "title": "Demo Data",
+            "type": "boolean"
+          },
           "needs_sign_in": {
             "title": "Needs Sign In",
             "type": "boolean"
@@ -8960,6 +8970,11 @@ Annotations: read-only no, destructive yes, idempotent yes, open world no.
             "title": "Demo",
             "type": "boolean"
           },
+          "demo_data": {
+            "default": false,
+            "title": "Demo Data",
+            "type": "boolean"
+          },
           "needs_sign_in": {
             "title": "Needs Sign In",
             "type": "boolean"
@@ -9990,6 +10005,11 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
           },
           "demo": {
             "title": "Demo",
+            "type": "boolean"
+          },
+          "demo_data": {
+            "default": false,
+            "title": "Demo Data",
             "type": "boolean"
           },
           "needs_sign_in": {
@@ -27524,6 +27544,11 @@ Annotations: read-only no, destructive no, idempotent yes, open world no.
           },
           "demo": {
             "title": "Demo",
+            "type": "boolean"
+          },
+          "demo_data": {
+            "default": false,
+            "title": "Demo Data",
             "type": "boolean"
           },
           "needs_sign_in": {

@@ -228,7 +228,7 @@ def test_prints_the_host_port_it_published():
 
 def test_reads_the_port_from_env_lines_compose_accepts():
     """P20 review r1: a `.env` line compose accepts (an inline ` #` comment, quotes with a comment after them,
-    `export`, surrounding blanks, CRLF) gives the port compose publishes; a re-run never stops on it."""
+    `export`, surrounding blanks, blanks between `=` and a quoted value, CRLF) gives the port compose publishes; a re-run never stops on it."""
     lines = {
         'MIA_PORT=9101 # local panel\n': '9101',
         'MIA_PORT="9102" # quoted\n': '9102',
@@ -237,6 +237,10 @@ def test_reads_the_port_from_env_lines_compose_accepts():
         '  MIA_PORT=9105   \n': '9105',
         'MIA_PORT=9106\r\n': '9106',
         'MIA_PORT=9000\nMIA_PORT=9107 # the last line wins\n': '9107',
+        # P20.14: blanks after `=` come before the value, quoted or not, as compose reads them.
+        'MIA_PORT= "9108" # note\n': '9108',
+        "MIA_PORT=  '9109'\n": '9109',
+        'MIA_PORT= 9110 # bare\n': '9110',
     }
     for text, port in lines.items():
         with tempfile.TemporaryDirectory() as home:

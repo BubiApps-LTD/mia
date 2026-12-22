@@ -28,8 +28,8 @@ busy() { if command -v nc >/dev/null 2>&1; then nc -z 127.0.0.1 "$1" >/dev/null 
   elif command -v ss >/dev/null 2>&1; then ss -Hltn "sport = :$1" | grep -q .; else return 1; fi; }
 
 # The host port compose publishes: MIA_PORT from the environment, else from $MIA_DIR/.env (compose reads it
-# on every run; read here as compose does: `export`, blanks, CRLF, quotes, an inline ` #` comment, and a
-# quoted value spanning lines is text, not assignments), else 8790 or, when that is taken and no `mia`
+# on every run; read here as compose does: `export`, blanks (also after `=`), CRLF, quotes, an inline ` #`
+# comment, and a quoted value spanning lines is text, not assignments), else 8790 or, when that is taken and no `mia`
 # container holds it, the next free port (saved in .env so a re-run keeps it). The banner names it.
 # unq Q TEXT: TEXT holds a closing Q (a double-quoted value skips backslash escapes).
 unq() {
@@ -47,7 +47,7 @@ if [ -z "$PORT" ] && [ -f "$MIA_DIR/.env" ]; then
     v=${line#*=}; v=${v#"${v%%[![:space:]]*}"}
     case $v in \"*|\'*) q=${v%"${v#?}"}
       unq "$q" "${v#?}" || { open=$q; case $line in MIA_PORT=*) PORT=$v ;; esac; continue; } ;; esac
-    case $line in MIA_PORT=*) v=${line#MIA_PORT=} ;; *) continue ;; esac
+    case $line in MIA_PORT=*) ;; *) continue ;; esac
     case $v in
       \"*) v=${v#\"}; v=${v%%\"*} ;;
       \'*) v=${v#\'}; v=${v%%\'*} ;;
