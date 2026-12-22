@@ -539,7 +539,8 @@ describe("Memory review queue", () => {
     fireEvent.click(within(stale).getByRole("button", { name: "Still true" }));
     expect(fake.sent.filter((s) => s.method === "PUT")).toEqual([]);
     fireEvent.click(within(stale).getByRole("button", { name: "Show r5" }));
-    expect(within(stale).getByText(/Rival B dropped its free tier/)).toBeInTheDocument();
+    // the remounted card reads r5 from the server instead of a copy kept across mounts (P19 review r1)
+    expect(await within(stale).findByText(/Rival B dropped its free tier/)).toBeInTheDocument();
     expect(within(stale).getByRole("button", { name: "Still true" })).toBeEnabled();
     fireEvent.click(within(stale).getByRole("button", { name: "Still true" }));
     await waitFor(() => {
@@ -547,6 +548,98 @@ describe("Memory review queue", () => {
     });
     expect(fake.sent.find((s) => s.method === "PUT")?.body).toMatchObject({
       body: "# competitors\n\nRival B dropped its free tier.\n",
+      base_revision: 5,
+    });
+  });
+
+  async function leaveAndReturnAfterDelete(
+    fake: FakeReview,
+    router: ReturnType<typeof renderAt>,
+    replacement: { revision: number },
+  ) {
+    await act(async () => {
+      await router.navigate({
+        to: "/projects/$projectId/memory",
+        params: { projectId: "p-1" },
+        search: { note: "competitors" },
+      });
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole("article", { name: /^Competitors/ })).toBeNull();
+    });
+    // the owner archives the note from its reader, deletes it permanently and imports a different stale
+    // note under the same slug; the archive refreshes the index the queue reads
+    const actions = await screen.findByRole("group", { name: "Note actions" });
+    fake.notes.competitors = view("competitors", {
+      title: "Competitors",
+      revision: replacement.revision,
+      body: "# competitors\n\nA new list from the import.\n",
+    });
+    fake.overview = {
+      ...fake.overview,
+      notes: fake.overview.notes.map((n) =>
+        n.slug === "competitors" ? { ...n, revision: replacement.revision } : n,
+      ),
+    };
+    fireEvent.click(within(actions).getByRole("button", { name: "Archive" }));
+    await waitFor(() => {
+      expect(fake.sent.map((s) => s.path)).toContain(
+        "/api/projects/p-1/memory/notes/competitors/archive",
+      );
+    });
+    await act(async () => {
+      await router.navigate({
+        to: "/projects/$projectId/memory",
+        params: { projectId: "p-1" },
+        search: { review: true },
+      });
+    });
+    return card(/^Competitors/);
+  }
+
+  async function detectNewerRevision(fake: FakeReview) {
+    fake.notes.competitors = view("competitors", {
+      title: "Competitors",
+      revision: 5,
+      body: "# competitors\n\nRival B dropped its free tier.\n",
+    });
+    const router = renderAt(fake, "/projects/p-1/memory?review=true");
+    const stale = await card(/^Competitors/);
+    fake.overview = {
+      ...fake.overview,
+      notes: fake.overview.notes.map((n) => (n.slug === "competitors" ? { ...n, revision: 5 } : n)),
+    };
+    fireEvent.click(within(stale).getByRole("button", { name: "Still true" }));
+    expect(await within(stale).findByText(/changed since you read it/)).toBeInTheDocument();
+    return router;
+  }
+
+  it("does not carry a deleted note's revision to a new note under its slug (P19 review r1)", async () => {
+    const fake = new FakeReview();
+    const router = await detectNewerRevision(fake);
+    const stale = await leaveAndReturnAfterDelete(fake, router, { revision: 1 });
+    // the card may mount from the cached index first; once the index shows r1 the flag is gone
+    await waitFor(() => {
+      expect(within(stale).queryByRole("button", { name: "Show r5" })).toBeNull();
+    });
+    expect(within(stale).queryByText(/Rival B dropped its free tier/)).toBeNull();
+    expect(within(stale).getByRole("button", { name: "Still true" })).toBeEnabled();
+  });
+
+  it("shows the server's text, never a deleted note's saved copy, after the queue remounts (P19 review r1)", async () => {
+    const fake = new FakeReview();
+    const router = await detectNewerRevision(fake);
+    // the new note happens to reach the same revision number as the deleted one
+    const stale = await leaveAndReturnAfterDelete(fake, router, { revision: 5 });
+    fireEvent.click(within(stale).getByRole("button", { name: "Show r5" }));
+    expect(await within(stale).findByText(/A new list from the import/)).toBeInTheDocument();
+    expect(within(stale).queryByText(/Rival B dropped its free tier/)).toBeNull();
+    fireEvent.click(within(stale).getByRole("button", { name: "Still true" }));
+    await waitFor(() => {
+      expect(fake.sent.filter((s) => s.method === "PUT")).toHaveLength(1);
+    });
+    expect(fake.sent.find((s) => s.method === "PUT")?.body).toMatchObject({
+      body: "# competitors\n\nA new list from the import.\n",
       base_revision: 5,
     });
   });

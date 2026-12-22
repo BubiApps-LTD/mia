@@ -533,11 +533,13 @@ function ConfirmNote({ projectId, note }: { projectId: string; note: MemoryIndex
 /** A newer revision Still true found and the owner has not opened yet, with the revision they had read. */
 interface UnreadRevision {
   reviewed: number;
-  changed: MemoryNoteView;
+  revision: number;
 }
 
 // Kept per panel session (its query client), not per card: leaving the queue and coming back remounts the
-// card from the refreshed index, which must not count as having read the newer revision (P19.23).
+// card from the refreshed index, which must not count as having read the newer revision (P19.23). It holds
+// revision numbers only, never note text: the slug may since name a different note (the old one deleted
+// and another imported), so a remounted card reads the text from the server when the owner opens it.
 const unreadRevisions = new WeakMap<QueryClient, Map<string, UnreadRevision>>();
 
 function useUnreadRevisions(): Map<string, UnreadRevision> {
@@ -561,9 +563,18 @@ function StaleNote({ projectId, note }: { projectId: string; note: MemoryIndexNo
   const params = { path: { project_id: projectId, slug: note.slug } };
   // The revision the owner has read: the queued one, or a newer one only once they opened it (P19.21).
   const [reviewed, setReviewed] = useState(pending?.reviewed ?? note.revision);
-  const [changed, setChanged] = useState<MemoryNoteView | null>(pending?.changed ?? null);
+  // The newer revision found and not opened yet; its text is known only when found in this card.
+  const [changedRevision, setChangedRevision] = useState<number | null>(pending?.revision ?? null);
+  const [changed, setChanged] = useState<MemoryNoteView | null>(null);
   const [opened, setOpened] = useState(false);
-  const unread = changed !== null && !opened;
+  // A remembered revision only holds while the index still shows it: otherwise the slug now names another
+  // revision or another note (the old one deleted, a new one imported), and the entry is dropped (P19 review r1).
+  if (changed === null && changedRevision !== null && changedRevision !== note.revision) {
+    unreadStore.delete(unreadKey);
+    setChangedRevision(null);
+    setReviewed(note.revision);
+  }
+  const unread = changedRevision !== null && !opened;
 
   // "Still true": the owner saves the note unchanged; a person's write sets verified today (P18.09).
   async function stillTrue() {
@@ -580,8 +591,9 @@ function StaleNote({ projectId, note }: { projectId: string; note: MemoryIndexNo
     if (current.revision !== reviewed) {
       setBusy(false);
       setChanged(current);
+      setChangedRevision(current.revision);
       setOpened(false);
-      unreadStore.set(unreadKey, { reviewed, changed: current });
+      unreadStore.set(unreadKey, { reviewed, revision: current.revision });
       setError(
         `The note changed since you read it (now r${String(current.revision)}); read it again before marking it as still true.`,
       );
@@ -628,6 +640,28 @@ function StaleNote({ projectId, note }: { projectId: string; note: MemoryIndexNo
     await refresh();
   }
 
+  // Opens the newer revision: the copy found in this card, or the server's current text after a remount.
+  async function showChanged() {
+    let shown = changed;
+    if (shown === null) {
+      setBusy(true);
+      setError(null);
+      const read = await client.GET("/api/projects/{project_id}/memory/notes/{slug}", { params });
+      setBusy(false);
+      const current = read.data?.notes[0];
+      if (current === undefined) {
+        setError(errorMessage(read.error, "The note was not read."));
+        return;
+      }
+      shown = current;
+      setChanged(current);
+    }
+    setOpened(true);
+    setReviewed(shown.revision);
+    setError(null);
+    unreadStore.delete(unreadKey);
+  }
+
   return (
     <Card title={note.title}>
       <NoteTitle projectId={projectId} note={note} />
@@ -657,14 +691,12 @@ function StaleNote({ projectId, note }: { projectId: string; note: MemoryIndexNo
           <Button
             size="sm"
             variant="outline"
+            disabled={busy}
             onClick={() => {
-              setOpened(true);
-              setReviewed(changed.revision);
-              setError(null);
-              unreadStore.delete(unreadKey);
+              void showChanged();
             }}
           >
-            {`Show r${String(changed.revision)}`}
+            {`Show r${String(changedRevision)}`}
           </Button>
         ) : null}
       </div>
