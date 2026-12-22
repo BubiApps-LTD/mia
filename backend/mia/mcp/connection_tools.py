@@ -1040,6 +1040,11 @@ class ConnectionToolService:
         vault = self._vault()
         if vault is None:
             raise ReadError("MIA is starting; try again in a moment")
+        try:
+            # P22 review r1: a key an earlier version saved on a demo connection never reaches the provider
+            refuse_demo_credential(engine, found.connection_id)
+        except DemoConnectionError as exc:
+            raise ReadError(str(exc)) from None
         credential = load_credential(vault, found.connection_id)
         if credential is None:
             raise ReadError(
@@ -1161,6 +1166,11 @@ class ConnectionToolService:
         vault = self._vault()
         if vault is None:
             raise ReadError("MIA is starting; try again in a moment")
+        try:
+            # P22 review r1: a key an earlier version saved on a demo connection never reaches the provider
+            refuse_demo_credential(engine, found.connection_id)
+        except DemoConnectionError as exc:
+            raise ReadError(str(exc)) from None
         credential = load_credential(vault, found.connection_id)
         if credential is None:
             raise ReadError(

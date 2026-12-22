@@ -134,6 +134,7 @@ from mia.state.connections import (
     record_lake_account,
     saved_credential_fields,
 )
+from mia.state.demo import DEMO_CREDENTIAL_REFUSAL, demo_connections
 from mia.state.ga4 import SavedReportStore
 from mia.state.holds import StreamHoldStore, current_basis
 from mia.state.projects import Connection, ProjectStore
@@ -336,11 +337,14 @@ class ConnectionPulls:
         bound = {(b.connection_id, b.selector_type) for b in snapshot.bindings}
         held = self._current_holds()
         demo = get_setting(self._engine, MODE_KEY) == "demo"
+        made_by_demo = demo_connections(self._engine)
         out: list[StreamPlan] = []
         for c in snapshot.connections:
             connector = shipped.get(c.source)
             if connector is None or c.status != PLANNED_STATUS:
                 continue
+            if c.connection_id in made_by_demo:
+                continue  # P22 review r1: its data is in the lake; an older saved key stays unused
             if demo and _no_credential(connector):
                 continue  # P14.06: a real ECB backfill would replace the demo's synthetic rates
             if not _no_credential(connector) and records.load(credential_record_id(c.connection_id)) is None:
@@ -749,6 +753,10 @@ class ConnectionPulls:
             )
         values: Mapping[str, str] = {}
         if not _no_credential(shipped):  # P14.06: a built-in source (ECB) needs no credential
+            if job.source_id in await anyio.to_thread.run_sync(demo_connections, self._engine):
+                # P22 review r1: a demo connection runs on the sandbox; a key an earlier version saved for it
+                # is never decrypted, so no pull of it reaches the provider
+                raise StopJob(DEMO_CREDENTIAL_REFUSAL)
             try:
                 values = await anyio.to_thread.run_sync(self._credential, job.source_id)
             except LookupError:

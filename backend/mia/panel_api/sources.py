@@ -90,6 +90,7 @@ from mia.panel_api.connections import (
 )
 from mia.panel_api.forms import validate_credential
 from mia.state.connections import credential_record_id, record_credential_fields
+from mia.state.demo import DemoConnectionError, refuse_demo_credential
 from mia.state.identity import identity_hash, same_identity, set_identity_hash
 from mia.state.projects import (
     Connection,
@@ -226,6 +227,11 @@ def _connection(store: ProjectStore, connection_id: str) -> Connection:
 
 
 def _credential(request: Request, connection: Connection) -> dict[str, str]:
+    try:
+        # P22 review r1: a key an earlier version saved on a demo connection is never tested or used
+        refuse_demo_credential(state_engine(request), connection.connection_id)
+    except DemoConnectionError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
     credential = load_credential(vault_of(request), connection.connection_id)
     if credential is None:
         raise HTTPException(

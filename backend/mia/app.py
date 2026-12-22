@@ -107,6 +107,7 @@ from mia.state import data_dir as configured_data_dir
 from mia.state import open_state, state_path
 from mia.state.builtin import ensure_builtin_connections
 from mia.state.connections import credential_record_id, write_credential_record_id
+from mia.state.demo import DEMO_CREDENTIAL_REFUSAL, demo_connections
 from mia.state.human_links import SWEEP_EVERY as HUMAN_LINK_SWEEP_EVERY
 from mia.state.human_links import sweep_expired
 from mia.state.records import SqliteRecordStore
@@ -313,7 +314,11 @@ def create_app(
 
     def credential(connection_id: str) -> dict[str, str]:
         # A connection's read credential for source_query_ga4 (P5.02), repo sync (P8.02) and the live reads
-        # of the write engine; never returned (U-08, S-01).
+        # of the write engine; never returned (U-08, S-01). P22 review r1: a demo connection runs on the demo
+        # sandbox, so a key an earlier version saved for it reads as no key and never reaches the provider.
+        engine = app_state.get("engine")
+        if engine is not None and connection_id in demo_connections(engine):
+            raise LookupError(DEMO_CREDENTIAL_REFUSAL)
         return sealed_values(credential_record_id(connection_id))
 
     def write_credential(connection_id: str) -> dict[str, str]:

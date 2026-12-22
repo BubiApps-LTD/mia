@@ -1290,3 +1290,34 @@ def test_a_credential_error_stays_open_while_the_connection_is_on_auth_error(cli
         (A, "2026-10-31T16:00:00Z"),
         (B, "2026-10-31T14:00:00Z"),
     ]
+
+
+class _CountingConnector(_PassingConnector):
+    """The passing example connector that counts the calls it would send to the provider."""
+
+    def __init__(self, spec: ConnectorSpec) -> None:
+        super().__init__(spec)
+        self.calls = 0
+
+    async def test_connection(self, credential: dict[str, str]) -> _Check:
+        self.calls += 1
+        return await super().test_connection(credential)
+
+
+def test_a_key_saved_before_the_demo_marker_is_never_tested_against_the_provider(client: TestClient) -> None:
+    """P22 review r1 (P22-R0-3): a read key saved on a demo connection by an earlier version stays in the
+    vault, but the panel's Test and discovery refuse it like a new key, so no call reaches the provider."""
+    from mia.state.demo import DEMO_CREDENTIAL_REFUSAL, mark_demo_connections
+
+    app_state = client.app.state  # type: ignore[attr-defined]
+    counting = _CountingConnector(app_state.connector_specs["example_ads"])
+    app_state.source_connectors = {"example_ads": counting}
+    saved = _put(client, "/api/connections/conn-ex/credential", {"values": {"token": "tok"}})
+    assert saved.status_code == 200  # the earlier version: no demo marker yet
+    mark_demo_connections(app_state.state_engine, ["conn-ex"])  # the upgrade keeps the marker and the key
+
+    for path in ("/api/connections/conn-ex/test", "/api/connections/conn-ex/discover"):
+        answer = client.post(path, headers=_headers(client))
+        assert answer.status_code == 409, (path, answer.text)
+        assert DEMO_CREDENTIAL_REFUSAL in answer.text
+    assert counting.calls == 0
