@@ -252,6 +252,14 @@ def _play_doubled(v: dict[str, Any]) -> dict[str, Any]:
     return dict(v, cohort=rows)
 
 
+def _us_android_as_ios(v: dict[Any, Any]) -> dict[Any, Any]:
+    """S3: US Android earns per install what US iOS earns (still the most of the Android countries)."""
+    ios = v[("ios", "US")]
+    android = dict(v[("android", "US")])
+    android["revenue_usd"] = ios["revenue_usd"] / ios["installs"] * android["installs"]
+    return {**v, ("android", "US"): android}
+
+
 @pytest.mark.parametrize(
     ("claim_id", "tamper"),
     [
@@ -259,6 +267,7 @@ def _play_doubled(v: dict[str, Any]) -> dict[str, Any]:
         ("S0c", lambda v: dict(v, commits=[{"named": 1}])),
         ("S4", lambda v: dict(v, current=list(reversed(v["current"])))),
         ("S2a", _play_doubled),
+        ("S3", _us_android_as_ios),
         (
             "M1",
             lambda v: dict(v, brief=dict(v["brief"], brief=v["brief"]["brief"].replace("unconfirmed", ""))),

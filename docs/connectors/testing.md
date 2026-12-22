@@ -28,7 +28,7 @@
 | S1 | S1 | Puzzle game return by country and platform: Android BR pays back best, iOS JP worst | `sql_query`: cohort USD revenue / USD spend per cell → `ads.s1.targets` (±15 %) |
 | S2a | S2 | The TikTok Android campaign returns about 0.15, claims 3x the Google Play first-time install rise in DE, JP and TR (Play's count less the installs it did not buy); under 2 % of payers carry TikTok | `sql_query` → `ads.s2`, `ads.paid_installs`, `installs` |
 | S2b | S2 | Pausing it goes through the human's approval and reads back as applied | `live_entity_get`, `actions_propose` (refused, then pending), panel approval, `actions_get` |
-| S3 | S3 | US Android: no spend, organic installs, the most revenue per install of the five countries | `sql_query` → `ads.s1.no_spend`, `ads.s3` |
+| S3 | S3 | US Android: no spend, organic installs, the most revenue per install of the five countries, about 1.4x US iOS | `sql_query` → `ads.s1.no_spend`, `ads.s3` |
 | S4 | S4 | The habit app's refunds jumped when the current offering changed to `annual_first` | `sql_query` on `hist.offerings` and `core.revenue_events` → `refunds` |
 | S5 | S5 | Meta `tr` claims about 2.4x the installs it bought, AEM runs 15 % over SKAN, about 8 % of new payers name Facebook Ads | `sql_query` → `ads.s5` |
 | S6 | S6 | Last week: Meta restated Sep 14-20 (`as_of`), iOS 3.8.0 went live, TikTok Android spend doubled | `sql_query` with and without `as_of` → `ads.restatement`, `releases`, `ads.spend_step` |

@@ -114,7 +114,7 @@ CLAIMS: Final[tuple[Claim, ...]] = (
     Claim(
         "S3",
         "S3",
-        "US Android has no spend and the most revenue per install",
+        "US Android has no spend and the most revenue per install, about 1.4x US iOS",
         "sql_query (as S1) -> ads.s1.no_spend, ads.s3",
     ),
     Claim(
@@ -1175,11 +1175,16 @@ def _s3(seen: Seen[Any], s: Mapping[str, Any]) -> None:
         cell,
         "the most revenue per install on Android",
     )
-    rates = {
-        (r["platform"], r["country"]): Decimal(r["purchase_rate"]) for r in s["ads"]["s3"]["purchase_rates"]
-    }
-    check(
-        rates[cell] == rates[("ios", cell[1])] * Decimal(s["ads"]["s3"]["android_us_factor"]), "seeded factor"
+    ios = ("ios", cell[1])
+    close(
+        seen.map(
+            lambda v: (
+                (v[cell]["revenue_usd"] / v[cell]["installs"]) / (v[ios]["revenue_usd"] / v[ios]["installs"])
+            )
+        ),
+        Decimal(s["ads"]["s3"]["android_us_factor"]),
+        Decimal("0.1"),
+        f"revenue per install {cell[0]} {cell[1]} / {ios[0]} {ios[1]}",
     )
 
 
