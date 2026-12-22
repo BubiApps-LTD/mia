@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""Repro of P19-R2-1 and P19-R2-2: approving a held runlog append must not lose a rotated entry."""
+"""Held runlog appends keep their rotated entries on approval (P19-R2-1, P19-R2-2; renamed in P19.16)."""
 
 import sqlite3
 from datetime import UTC, datetime, timedelta

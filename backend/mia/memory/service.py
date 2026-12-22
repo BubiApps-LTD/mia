@@ -74,7 +74,7 @@ from mia.memory.kinds import (
     check_note,
     link_targets,
 )
-from mia.memory.screen import screen, vault_matcher
+from mia.memory.screen import Finding, MemoryScreenError, find, screen, vault_matcher
 from mia.memory.store import (
     MAX_CLIENT_NAME_BYTES,
     Guard,
@@ -1371,7 +1371,9 @@ class MemoryService:
         self.store.write_in(conn, page, "update", content, _ROTATION, now=now, status="archived", guard=guard)
 
     def _page_guard(self, project_id: str, slug: str, action: str, now: datetime) -> Guard:
-        """A month page holds entries already checked and screened when they were logged: budgets only."""
+        """Budgets only, no screening: only ``_append_entry`` moves lines to a month page, and every line it
+        can move is an entry that passed ``_log_guard`` (which screens the entry on its own, P19.16) or a
+        line of a runlog body that passed ``_guard`` or ``_log_guard`` when it was written."""
 
         def guard(conn: Connection, values: dict[str, Any]) -> None:
             content = _content(values)
@@ -1401,6 +1403,15 @@ class MemoryService:
             if meta.author_kind == "agent" or rated:
                 budget.check_rate(_agent_writes(conn, project_id, meta.actor, now))
             screen(content, matchers=matchers, allowed_addresses=allowed)
+            # The new entry on its own as well (P19.16): when the byte cap rotates the entry itself out it
+            # is in no screened body, yet it lands on its month page or in a held proposal's ``rotated``.
+            findings = find(
+                replace(content, title="", summary="", body=entry),
+                matchers=matchers,
+                allowed_addresses=allowed,
+            )
+            if findings:
+                raise MemoryScreenError([Finding("entry", 1, f.rule) for f in findings])
             # Only the new entry: entries logged before the figure check (P18.07) stay and must not block
             # every later append (P18 review r1).
             check_figures(replace(content, body=entry))
