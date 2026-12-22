@@ -402,6 +402,14 @@ esac
 exit 0
 """
 
+# A stand-in for uv (P22 review r2): verify:smoke ends with the slow scenario on the real demo load, about 60 s on
+# the host; the harness test only checks that it runs and that its measured seconds reach the report.
+FAKE_UV = """#!/usr/bin/env bash
+echo "uv $*" >> "$FAKE_LOG"
+[ "$FAKE_FAIL" = scn ] && { echo "1 failed"; exit 1; }
+echo "scn_time_to_first_answer: real demo load, first answer after 37 s"; echo "1 passed"; exit 0
+"""
+
 
 class _Health(http.server.BaseHTTPRequestHandler):
     def do_GET(self):  # noqa: N802
@@ -421,6 +429,8 @@ def _smoke(root, fail, port, **extra):
     os.chmod(os.path.join(root, 'bin', 'docker'), 0o755)
     write(root, 'bin/pnpm', FAKE_PNPM)
     os.chmod(os.path.join(root, 'bin', 'pnpm'), 0o755)
+    write(root, 'bin/uv', FAKE_UV)
+    os.chmod(os.path.join(root, 'bin', 'uv'), 0o755)
     log = os.path.join(root, f'docker-{fail or "ok"}.log')
     env = dict(os.environ, PATH=os.path.join(root, 'bin') + os.pathsep + os.environ['PATH'],
                FAKE_LOG=log, FAKE_FAIL=fail, FAKE_PORT=str(port), MIA_SMOKE_HEALTH_TIMEOUT='3', **extra)
@@ -490,8 +500,13 @@ def test_smoke(root):
         assert 'throwaway demo' in out, out
         # P21.09: the compose stack takes its key from the file secret.
         assert 'compose master key from the file secret' in out, out
+        # P22 review r2: the slow scenario (a real demo load, about 60 s) runs through a stand-in uv here, so
+        # the harness test stays under its 60 s timeout on a loaded machine; the real run is verify:smoke's.
+        assert 'uv run pytest -q -m slow --show-capture=no tests/scenarios/test_scn_time_to_first_answer.py' \
+            in calls, calls
+        assert 'first demo answer after 37 s (target 180 s)' in out, out
         for fail in ('up', 'exec', 'e2e', 'setup', 'token', 'mcp', 'disk', 'keysrc', 'run', 'oneline', 'keyid',
-                     'tryrun', 'header', 'trybanner', 'tryvol'):
+                     'tryrun', 'header', 'trybanner', 'tryvol', 'scn'):
             code, out, calls = _smoke(root, fail, port)
             assert code == 1 and 'verify:smoke FAIL' in out, (fail, code, out)
             last = [c for c in calls if c.startswith('compose ')][-1]
