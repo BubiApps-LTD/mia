@@ -3,7 +3,7 @@
 """Figures in project memory carry a date and a source (P18.07, ADR-0053, owner decision M41 option 1).
 
 A body line is a figure when it holds a currency amount (``$1,200``, ``0.80 USD``, ``500 AED``: any
-ISO 4217 code or Unicode currency sign, P18.22) or a number within
+ISO 4217 code or Unicode currency sign, P18.22, before or after the amount, P18.24) or a number within
 ``_NEAR`` words of a metric word (``METRIC_WORDS``, kept here on its own: the ``metrics:guard`` script lists
 forbidden SQL names and does not ship in the image). A figure line must hold ``as of YYYY-MM-DD`` (a real
 calendar date, P18.20) and a source (``sql:<query_id>`` with a non-empty id, ``owner said``, ``<source> UI``,
@@ -104,9 +104,12 @@ _LIST_NUMBER: Final = re.compile(r"^[ \t]*(?:>[ \t]*)*(?:[-*+][ \t]+)?\d{1,9}[.)
 """An ordered Markdown list number ("1. ", "2) ", also quoted or nested) holds no value (P18.19)."""
 _NUMBER: Final = rf"[{re.escape(_CURRENCY_SIGNS)}]?(?:\d[\d.,]*\d|\d)%?[kmb]?"
 _IS_NUMBER: Final = re.compile(_NUMBER, re.IGNORECASE)
+_SIGN: Final = rf"[{re.escape(_CURRENCY_SIGNS)}]"
 _TOKEN: Final = re.compile(
-    # A number, or a word; a word joined by "-" or "_" ("meta-us-installs-2025-10", "q_81f2") is one ID.
-    rf"{_NUMBER}(?![^\W_]|[-_][^\W_])|[^\W_]+(?:[-_][^\W_]+)*",
+    # A number, a word or a lone currency sign; a word joined by "-" or "_" ("meta-us-installs-2025-10",
+    # "q_81f2") is one ID. A sign after or apart from its amount ("50,000₫", "$ 120") is its own token
+    # (P18.24).
+    rf"{_NUMBER}(?![^\W_]|[-_][^\W_])|[^\W_]+(?:[-_][^\W_]+)*|{_SIGN}",
     re.IGNORECASE,
 )
 _AS_OF: Final = re.compile(r"\bas of (\d{4}-\d{2}-\d{2})\b", re.IGNORECASE)
@@ -141,6 +144,11 @@ def _is_number(token: str) -> bool:
     return _IS_NUMBER.fullmatch(token) is not None
 
 
+def _is_currency(token: str) -> bool:
+    """An ISO 4217 code or a lone currency sign next to a number ("500 AED", "50,000₫", "$ 120")."""
+    return token in CURRENCY_CODES or (len(token) == 1 and token in _CURRENCY_SIGNS)
+
+
 def _is_metric(token: str) -> bool:
     word = token.lower()
     singular = word[:-1] if word.endswith("s") else word
@@ -157,7 +165,7 @@ def _is_figure(line: str) -> bool:
     for i in numbers:
         if tokens[i][0] in _CURRENCY_SIGNS:
             return True
-        if any(0 <= j < len(tokens) and tokens[j] in CURRENCY_CODES for j in (i - 1, i + 1)):
+        if any(0 <= j < len(tokens) and _is_currency(tokens[j]) for j in (i - 1, i + 1)):
             return True
     metrics = [i for i, t in enumerate(tokens) if _is_metric(t)]
     return any(abs(i - j) <= _NEAR for i in numbers for j in metrics)

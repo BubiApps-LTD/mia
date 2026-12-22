@@ -31,7 +31,7 @@ Longer per-phase history: [status notes](docs/todo/status-notes.md).
 | P15 | DONE | Chat readiness leftovers | — ([notes](docs/todo/status-notes.md#p15)) |
 | P16 | IN_PROGRESS | MCP parity infrastructure and agent-first setup | — (P16.29, P16.30 open; P16.28 done: unused links from before revision 0040 count as elicited; P16.27 done: the setup token reads the guides; P16.26 done; P16.01–P16.03 decided; P16.10 printed link; P16.14 `mia setup-token`; P16.15 admin setup page) ([notes](docs/todo/status-notes.md#p16)) |
 | P17 | DONE | MCP tools for every panel screen | — (phase review: no findings; P17.45 reveal page no-read table access done; P17.44 reveal page table access done; P17.33 strict `mcp:parity` done) ([notes](docs/todo/status-notes.md#p17)) |
-| P18 | IN_PROGRESS | Project memory: store, budgets and agent access | P18.24, P18.25 (phase review: P18.19–P18.23 done; P18.07 figure check built, ADR-0053) ([notes](docs/todo/status-notes.md#p18)) |
+| P18 | IN_PROGRESS | Project memory: store, budgets and agent access | P18.25 (phase review: P18.19–P18.24 done; P18.07 figure check built, ADR-0053) ([notes](docs/todo/status-notes.md#p18)) |
 | P19 | IN_PROGRESS | Project memory: panel, curation and portability | P19.22, P19.23, P19.24 (phase-review leftovers P19.16–P19.21 done) ([notes](docs/todo/status-notes.md#p19)) |
 | P20 | IN_PROGRESS | Public-readiness UX blockers | P20.17 (phase review: escaped backslash before a closing quote; P20.01–P20.16 done) |
 | P21 | IN_PROGRESS | Agent-first setup | P21.06 (reopened), P21.12, P21.13 (phase review) ([notes](docs/todo/status-notes.md#p21)) |
@@ -280,7 +280,7 @@ infra/scripts/gate verify:smoke
 - 13 closed tasks moved to [docs/todo/archive.md](docs/todo/archive.md#p0-p10-p16-p17-p18-p19-closed-tasks-moved-2026-12-21) on 2026-12-21 for the TODO budget.
 - 4 closed tasks (P18.19–P18.22) moved to [docs/todo/archive.md](docs/todo/archive.md#p18-chain) on 2026-12-22 for the TODO budget.
 - [x] **P18.23 — Bilinen sorun: bare-integer metrics in inline code bypass the figure check.** `Installs yesterday: `1200`` is stored without a date or source because the bare-digit ID substitution leaves no number (backend/mia/memory/figures.py:140; P18.21 refused it). Kaynak: P18 faz review (P18-R1-1).
-- [ ] **P18.24 — Currency amounts with a trailing sign are checked.** `Paid 50,000₫ for the test.` passes without a date or source because the tokenizer drops the trailing sign (backend/mia/memory/figures.py:141). Kaynak: P18 faz review (P18-R0-2).
+- [x] **P18.24 — Currency amounts with a trailing sign are checked.** `Paid 50,000₫ for the test.` passes without a date or source because the tokenizer drops the trailing sign (backend/mia/memory/figures.py:141). Kaynak: P18 faz review (P18-R0-2).
 - [ ] **P18.25 — Ordered list numbers inside quoted bullets are not figures.** `- > 1. Revenue comes from RevenueCat.` is refused with `memory_figure` (backend/mia/memory/figures.py:87). Kaynak: P18 faz review (P18-R0-3).
 
 ### Owner decisions

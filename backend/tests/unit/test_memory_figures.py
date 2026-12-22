@@ -260,6 +260,39 @@ def test_any_iso_4217_code_or_currency_sign_makes_a_figure(line: str) -> None:
 @pytest.mark.parametrize(
     "line",
     [
+        "Paid 50,000₫ for the test.",
+        "Paid 50.000 € for the launch week",
+        "Spent 1.200,50€ on creators",
+        "Paid 300฿ a day",
+        "Budget 40k₦ per creator",
+        "Paid 900 ₱ per post",
+        "Paid $ 120 to the agency",
+        "Charged 25%€ per seat",
+    ],
+)
+def test_a_currency_sign_after_the_amount_or_spaced_from_it_makes_a_figure(line: str) -> None:
+    """P18.24 (P18 review P18-R0-2): a trailing or spaced sign is still a currency amount."""
+    assert find_figures(f"Context line.\n{line}") == [(2, line)]
+    with pytest.raises(MemoryFigureError):
+        check_figures(_topic(f"Context line.\n{line}"))
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Paid 50,000₫ for the test (as of 2026-12-01, owner said).",
+        "Paid 300 ฿ a day (as of 2026-12-01, Meta UI)",
+        "Rewrote the € and $ labels in 3 screens",
+        "Release 3.2 replaced the ₫ sign",
+    ],
+)
+def test_sourced_trailing_sign_amounts_and_signs_without_an_amount_pass(line: str) -> None:
+    assert find_figures(line) == []
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
         "Paid 500 AED for the campaign (as of 2026-12-01, owner said).",
         "We paid NGN 40,000 (as of 2026-12-01, Meta UI)",
         "Paused 3 ADS groups and 2 API keys",
