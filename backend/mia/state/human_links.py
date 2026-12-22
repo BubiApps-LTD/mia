@@ -13,8 +13,12 @@ sign-in (``oauth``), admin setup (``admin_setup``), token reveal (``token_reveal
 - ``consume`` is a compare-and-set on ``used_at IS NULL AND expires_at > now`` for the link's own purpose:
   a link opens its one page once, and never the page of another purpose.
 - ``consume_hash`` and ``record_outcome_hash`` do the same for a link known by its hash only (P17.08).
-- ``consume(..., retire_siblings=True)`` (P16.29) also ends every other unused link of the same binding, so a
-  step that must run once (a token reveal) never runs again from a replacement printed link.
+- ``replace`` (P16.29, P16 review r1) makes a printed replacement for an unused link, with the same binding
+  and ``replaces`` naming the step's first link (revision 0042), in one statement that inserts nothing once
+  that link was used: a replacement never outlives the step it stands in for.
+- ``consume(..., retire_siblings=True)`` (P16.29) also ends every other unused link of the same step (the
+  step's first link and its replacements), so a step that must run once (a token reveal) never runs again
+  from a replacement printed link; an independent request with the same binding keeps its own link.
 - ``record_outcome`` sets what the agent may learn about the step (``saved_and_tested``, ``rejected`` ...),
   once, on a used link; the reason is redacted (S-01). ``outcome`` reads it, ``expired`` for a link whose
   time ran out before the step finished, ``None`` for an unknown or swept link.
@@ -45,6 +49,7 @@ from sqlalchemy import (
     Select,
     and_,
     delete,
+    func,
     insert,
     literal,
     literal_column,
@@ -121,6 +126,13 @@ class LinkState:
     """Sent by URL elicitation (P16.26), not printed: a client without URL mode never received it."""
     used_at: str | None = None
     """When the link was opened (ISO 8601 UTC), ``None`` while unused."""
+    replaces: str | None = None
+    """The hash of the step's first link this link is a replacement for (revision 0042), else ``None``."""
+
+    @property
+    def step(self) -> str:
+        """The step the link belongs to: the hash of its first link."""
+        return self.replaces or self.link.link_hash
 
 
 def link_hash(link_id: str) -> str:
@@ -180,6 +192,52 @@ class HumanLinkStore:
             )
         return CreatedLink(link_id=link_id, link_hash=hashed, expires_at=expires)
 
+    def replace(self, replaced: str, *, now: datetime | None = None) -> CreatedLink | None:
+        """A printed replacement (``elicited`` 0) for the unused link stored under the hash ``replaced``, with
+        its binding and step; ``None``, and nothing inserted, once that link was used or is unknown.
+
+        One ``INSERT ... SELECT`` checks and inserts, so a human who finishes the replaced link while the
+        replacement is being made either sees it retired with the step or never gets it (P16 review r1)."""
+        h = human_links.c
+        moment = _now(now)
+        link_id = secrets.token_urlsafe(32)
+        hashed = link_hash(link_id)
+        source = select(
+            literal(hashed),
+            h.purpose,
+            h.subject,
+            h.payload_digest,
+            h.principal,
+            h.project_id,
+            literal(_iso(moment)),
+            literal(_iso(moment + DEFAULT_TTL)),
+            literal("pending"),
+            literal(0),
+            func.coalesce(h.replaces, h.link_hash),
+        ).where(h.link_hash == replaced, h.used_at.is_(None), h.purpose != "admin_setup")
+        with self._engine.begin() as conn:
+            made = conn.execute(
+                insert(human_links).from_select(
+                    [
+                        "link_hash",
+                        "purpose",
+                        "subject",
+                        "payload_digest",
+                        "principal",
+                        "project_id",
+                        "created_at",
+                        "expires_at",
+                        "outcome",
+                        "elicited",
+                        "replaces",
+                    ],
+                    source,
+                )
+            ).rowcount
+        if made != 1:
+            return None
+        return CreatedLink(link_id=link_id, link_hash=hashed, expires_at=moment + DEFAULT_TTL)
+
     def _read(self, link_id: str, *conditions: object) -> HumanLink | None:
         h = human_links.c
         with self._engine.connect() as conn:
@@ -211,9 +269,10 @@ class HumanLinkStore:
     ) -> HumanLink | None:
         """Use the link once; ``None`` when it is unknown, of another purpose, used or expired.
 
-        ``retire_siblings`` (P16.29) ends, in the same transaction, every other unused link with the same
-        binding (purpose, principal, subject, payload digest and project): a step that must happen once (a
-        token reveal) is done, so a replacement link printed for it before never runs it a second time."""
+        ``retire_siblings`` (P16.29) ends, in the same transaction, every other unused link of the same step
+        (its first link and every replacement ``replace`` made for it, with the same binding): a step that
+        must happen once (a token reveal) is done, so a replacement link printed for it never runs it a
+        second time. An independent request with the same arguments is another step and keeps its link."""
         return self.consume_hash(
             link_hash(link_id), purpose=purpose, retire_siblings=retire_siblings, now=now
         )
@@ -250,9 +309,11 @@ class HumanLinkStore:
                     h.project_id,
                     h.created_at,
                     h.expires_at,
+                    h.replaces,
                 ).where(h.link_hash == hashed)
             ).one()
-            link = HumanLink(*row)
+            link = HumanLink(*row[:8])
+            step = row[8] or hashed
             if retire_siblings:
                 conn.execute(
                     update(human_links)
@@ -260,6 +321,7 @@ class HumanLinkStore:
                         h.link_hash != hashed,
                         h.used_at.is_(None),
                         h.expires_at > at,
+                        or_(h.link_hash == step, h.replaces == step),
                         *_same_binding(link),
                     )
                     .values(expires_at=at)
@@ -309,11 +371,12 @@ class HumanLinkStore:
         payload_digest: str | None = None,
         project_id: str | None = None,
         used_only: bool = False,
+        step: str | None = None,
         now: datetime | None = None,
     ) -> LinkState | None:
         """The newest link ``principal`` made for one of ``purposes`` and ``subject`` (same ``payload_digest``
-        and ``project_id``), in any state (only an opened one with ``used_only``); ``None`` when there is none
-        (or it was swept)."""
+        and ``project_id``), in any state (only an opened one with ``used_only``, only one of the step whose
+        first link has the hash ``step`` when given); ``None`` when there is none (or it was swept)."""
         h = human_links.c
         with self._engine.connect() as conn:
             row = conn.execute(
@@ -330,6 +393,7 @@ class HumanLinkStore:
                     h.outcome,
                     h.outcome_reason,
                     h.elicited,
+                    h.replaces,
                 )
                 .where(
                     h.purpose.in_(purposes),
@@ -340,6 +404,7 @@ class HumanLinkStore:
                     else h.payload_digest == payload_digest,
                     h.project_id.is_(None) if project_id is None else h.project_id == project_id,
                     h.used_at.is_not(None) if used_only else true(),
+                    true() if step is None else or_(h.link_hash == step, h.replaces == step),
                 )
                 .order_by(h.created_at.desc(), literal_column("rowid").desc())
                 .limit(1)
@@ -357,6 +422,7 @@ class HumanLinkStore:
             reason=reason,
             elicited=bool(row[11]),
             used_at=used_at,
+            replaces=row[12],
         )
 
     def state(self, link_id: str, *, now: datetime | None = None) -> LinkState | None:
@@ -430,7 +496,7 @@ class HumanLinkStore:
 
 
 def _same_binding(link: HumanLink) -> list[ColumnElement[bool]]:
-    """The links made for the same step as ``link``: purpose, principal, subject, payload digest, project."""
+    """The links with the binding of ``link``: purpose, principal, subject, payload digest, project."""
     h = human_links.c
     return [
         h.purpose == link.purpose,

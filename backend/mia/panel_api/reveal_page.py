@@ -16,7 +16,7 @@ token; under the setup token the human's confirmation here replaces that rule), 
 - ``POST /api/reveal/{link_id}``: behind ``require_session`` with the CSRF header. The body carries the scopes
   and projects the human chose; they may only narrow the request (a wider choice is a 422 that keeps the
   link). The token is created through ``TokenStore.create``, the link is used up by a compare-and-set (a link
-  used in between revokes the new token and answers 404; every other unused link for the same request ends
+  used in between revokes the new token and answers 404; every other unused link of the same step ends
   with it, P16.29, so a replacement printed link never makes a second token), the outcome ``done`` is
   recorded, the sealed request is deleted, and the token with the client snippets is answered once.
 

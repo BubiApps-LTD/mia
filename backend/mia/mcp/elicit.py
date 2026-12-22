@@ -74,6 +74,7 @@ __all__ = [
     "CONFIRM_PATH",
     "MAX_LINK_BYTES",
     "ConfirmStatus",
+    "EarlierStep",
     "MasterKeyStateCodec",
     "PrintedLink",
     "asked_link",
@@ -81,6 +82,7 @@ __all__ = [
     "declares_form",
     "declares_url",
     "earlier_link",
+    "earlier_step",
     "input_required_note",
     "loopback_hint",
     "need_confirm",
@@ -151,6 +153,16 @@ class PrintedLink:
     """The sentence for the human: what the page is for, that they sign in to MIA there, single use."""
 
 
+@dataclass(frozen=True)
+class EarlierStep:
+    """``earlier_step``'s answer: the link whose outcome this call reports, or the link it must replace."""
+
+    report: LinkState | None
+    """The earlier link whose outcome is the step's; ``None`` when the tool makes a link."""
+    replaces: LinkState | None = None
+    """An unused, pending link URL elicitation sent (P16.26) that a printed replacement stands in for."""
+
+
 def earlier_link(
     context: Context[Any, Any],
     engine: Engine,
@@ -169,10 +181,39 @@ def earlier_link(
     carries a ``requestState``, asks for ``new_link``, finds no earlier link, or finds one that ran out unused
     (nobody can open it any more, so the tool makes a new one) or one still unused that URL elicitation sent
     (P16.26: this client never received it, and the client that did may have closed before showing it). A used
-    elicited link is reported: its outcome is the step's. When the newest link is unused but an older one of
-    the same step was opened after the newest was made, the opened one is reported (P16.29)."""
+    elicited link is reported: its outcome is the step's. When the newest link is an unused replacement
+    (``HumanLinkStore.replace``) and a link of its step was opened after it was made, the opened one is
+    reported (P16.29, P16 review r1)."""
+    return earlier_step(
+        context,
+        engine,
+        purposes=purposes,
+        principal=principal,
+        subject=subject,
+        payload_digest=payload_digest,
+        project_id=project_id,
+        new_link=new_link,
+        now=now,
+    ).report
+
+
+def earlier_step(
+    context: Context[Any, Any],
+    engine: Engine,
+    *,
+    purposes: tuple[str, ...],
+    principal: str,
+    subject: str | None,
+    payload_digest: str | None = None,
+    project_id: str | None = None,
+    new_link: bool = False,
+    now: datetime | None = None,
+) -> EarlierStep:
+    """``earlier_link`` that also names the unused elicited link a new printed link replaces (P16 review r1),
+    so the tool makes it with ``HumanLinkStore.replace``: bound to the same step, and never once that link was
+    used. Only a replacement made that way gives way to a link of its own step opened after it was made."""
     if new_link or declares_url(context) or context.request_state is not None:
-        return None
+        return EarlierStep(None)
     earlier = HumanLinkStore(engine).latest(
         purposes=purposes,
         principal=principal,
@@ -181,7 +222,7 @@ def earlier_link(
         project_id=project_id,
         now=now,
     )
-    if earlier is not None and not earlier.used:
+    if earlier is not None and not earlier.used and earlier.replaces is not None:
         # P16.29: the human may finish an older link after a newer one replaced it (revision 0040 marks a
         # printed link from revision 0039 as elicited, so its poll prints a replacement); the step is the
         # older link's, never the newer unused one's
@@ -192,15 +233,18 @@ def earlier_link(
             payload_digest=payload_digest,
             project_id=project_id,
             used_only=True,
+            # only the replacement's own step (P16 review r1): a link of another request with the same
+            # binding, finished in the same second, is never this step's outcome
+            step=earlier.step,
             now=now,
         )
         if opened is not None and opened.used_at is not None and opened.used_at >= earlier.link.created_at:
-            return opened
+            return EarlierStep(opened)
     if earlier is None or earlier.outcome == "expired":
-        return None
+        return EarlierStep(None)
     if earlier.elicited and not earlier.used and earlier.outcome == "pending":
-        return None
-    return earlier
+        return EarlierStep(None, replaces=earlier)
+    return EarlierStep(earlier)
 
 
 def need_url(

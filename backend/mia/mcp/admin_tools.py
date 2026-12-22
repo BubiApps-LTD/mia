@@ -179,7 +179,7 @@ from mia.mcp.elicit import (
     PrintedLink,
     asked_link,
     declares_url,
-    earlier_link,
+    earlier_step,
     loopback_hint,
     need_human_confirm,
     need_url,
@@ -930,7 +930,7 @@ class _TokenCreate:
             return self._result(None, found, at)
         request = self._request(caller, engine, name, scopes, projects, tables)
         digest = request.digest()
-        earlier = earlier_link(
+        step = earlier_step(
             context,
             engine,
             purposes=(REVEAL_PURPOSE,),
@@ -940,11 +940,31 @@ class _TokenCreate:
             new_link=new_link,
             now=at,
         )
-        if earlier is not None:  # P16.10: the printed link's outcome, never the link again
-            return self._result(request, earlier, at)
-        link = links.create(
-            REVEAL_PURPOSE, principal=principal, payload_digest=digest, elicited=declares_url(context), now=at
-        )
+        if step.report is not None:  # P16.10: the printed link's outcome, never the link again
+            return self._result(request, step.report, at)
+        if step.replaces is not None:
+            # P16 review r1: bound to the replaced link's step, and never made once the human used that link
+            made = links.replace(step.replaces.link.link_hash, now=at)
+            if made is None:  # the human used it meanwhile: its outcome is the step's
+                used = links.latest(
+                    purposes=(REVEAL_PURPOSE,),
+                    principal=principal,
+                    subject=None,
+                    payload_digest=digest,
+                    used_only=True,
+                    step=step.replaces.step,
+                    now=at,
+                )
+                return self._result(request, used, at)
+            link = made
+        else:
+            link = links.create(
+                REVEAL_PURPOSE,
+                principal=principal,
+                payload_digest=digest,
+                elicited=declares_url(context),
+                now=at,
+            )
         seal_token_request(vault, link.link_hash, request)
         base = page_origin(engine).rstrip("/")
         asked_human = need_url(

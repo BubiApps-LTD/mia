@@ -795,6 +795,9 @@ human_links = Table(
     Column("outcome_reason", Text),  # redacted; untrusted source text when a test failed
     # 1: sent by URL elicitation (revision 0040, P16.26), so a client without URL mode never received it
     Column("elicited", Integer, nullable=False, server_default=text("0")),
+    # the first link of the step a printed replacement link stands in for (revision 0042, P16 review r1);
+    # NULL for a link that replaces none, so independent requests with the same binding stay apart
+    Column("replaces", Text),
     CheckConstraint(
         "purpose IN ('credential', 'oauth', 'admin_setup', 'token_reveal', 'review', 'confirm')",
         name="ck_human_links_purpose",

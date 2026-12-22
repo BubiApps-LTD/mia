@@ -160,3 +160,42 @@ def test_an_unused_link_from_before_revision_0040_counts_as_possibly_never_shown
         assert elicited("conn-new") is False
     finally:
         engine.dispose()
+
+
+def test_finishing_one_reveal_leaves_an_independent_request_with_the_same_arguments(
+    tmp_path: Path,
+) -> None:
+    """P16 review r1: two requests with one binding are two steps; only a replacement goes with the other."""
+    engine = open_state(tmp_path / "state.sqlite")
+    try:
+        store = HumanLinkStore(engine)
+        at = datetime(2026, 12, 22, 9, 0, tzinfo=UTC)
+        bound = {"principal": "tok", "payload_digest": "d1"}
+        first = store.create("token_reveal", elicited=True, now=at, **bound)
+        second = store.create("token_reveal", elicited=True, now=at, **bound)
+        assert store.consume(first.link_id, purpose="token_reveal", retire_siblings=True, now=at) is not None
+        assert store.live(second.link_id, purpose="token_reveal", now=at) is not None
+        assert store.consume(second.link_id, purpose="token_reveal", retire_siblings=True, now=at) is not None
+    finally:
+        engine.dispose()
+
+
+def test_a_replacement_goes_with_its_step_and_is_never_made_after_it(tmp_path: Path) -> None:
+    """P16 review r1: a replacement ends with the link it replaced; none is made once that link is used."""
+    engine = open_state(tmp_path / "state.sqlite")
+    try:
+        store = HumanLinkStore(engine)
+        at = datetime(2026, 12, 22, 9, 0, tzinfo=UTC)
+        bound = {"principal": "tok", "payload_digest": "d1"}
+        original = store.create("token_reveal", elicited=True, now=at, **bound)
+        replacement = store.replace(original.link_hash, now=at)
+        assert replacement is not None
+        assert store.consume(replacement.link_id, purpose="token_reveal", retire_siblings=True, now=at)
+        assert store.live(original.link_id, purpose="token_reveal", now=at) is None
+
+        again = store.create("token_reveal", elicited=True, now=at, **bound)
+        assert store.consume(again.link_id, purpose="token_reveal", retire_siblings=True, now=at)
+        # the human used the link first: no live replacement is inserted after it
+        assert store.replace(again.link_hash, now=at) is None
+    finally:
+        engine.dispose()

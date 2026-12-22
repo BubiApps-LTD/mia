@@ -12,13 +12,13 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import update
+from sqlalchemy import select, update
 
 from mia.app import create_app
 from mia.mcp.server import apply_public_url
 from mia.mcp.tokens import TokenStore
 from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
-from mia.state.human_links import link_hash
+from mia.state.human_links import HumanLinkStore, link_hash
 from mia.state.schema import human_links
 from mia.state.settings import set_public_url
 from tests._admin_setup import setup_code
@@ -107,4 +107,51 @@ def test_a_replacement_printed_link_never_hides_a_finished_reveal(completed: str
         assert again.status_code == 404, again.text
         made = [t for t in tokens.list() if t.token_id not in before and t.revoked_at is None]
         assert [t.name for t in made] == ["printed agent"]
+        assert _call(client, admin)["outcome"] == "done"
+
+
+def test_no_replacement_is_made_once_the_human_used_the_original_meanwhile(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """P16 review r1: the poll decided to replace an unused elicited link, and the human finished it before
+    the replacement was inserted; the poll reports the finished step and leaves no live link behind."""
+    app = create_app()
+    with TestClient(app, base_url=ORIGIN) as client:
+        engine = app.state.state_engine
+        boot = setup_code(client)
+        assert client.post("/api/auth/setup", json={"password": PASSWORD, "code": boot}).status_code == 201
+        set_public_url(engine, ORIGIN)
+        apply_public_url(app.state.mcp_server, ORIGIN)
+        admin = TokenStore(engine).create("admin agent", scopes=["read", "admin"]).token
+
+        original = _printed(client, admin)
+        with engine.begin() as conn:
+            conn.execute(
+                update(human_links).where(human_links.c.link_hash == link_hash(original)).values(elicited=1)
+            )
+        # whichever call inserts the new link, the human finishes the original just before it
+        real = {name: getattr(HumanLinkStore, name) for name in ("create", "replace")}
+
+        def human_finishes_first(name: str) -> Any:
+            def insert(self: HumanLinkStore, *args: Any, **kwargs: Any) -> Any:
+                links = HumanLinkStore(engine)
+                if links.consume(original, purpose="token_reveal", retire_siblings=True) is not None:
+                    assert links.record_outcome(original, "done")
+                return real[name](self, *args, **kwargs)
+
+            return insert
+
+        for name in real:
+            monkeypatch.setattr(HumanLinkStore, name, human_finishes_first(name))
+        polled = _call(client, admin)
+        for name, method in real.items():
+            monkeypatch.setattr(HumanLinkStore, name, method)
+        assert polled["outcome"] == "done", polled
+        assert polled["link"] is None
+        h = human_links.c
+        with engine.connect() as conn:
+            live = conn.execute(
+                select(h.link_hash).where(h.purpose == "token_reveal", h.used_at.is_(None))
+            ).all()
+        assert live == []
         assert _call(client, admin)["outcome"] == "done"
