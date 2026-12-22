@@ -35,7 +35,7 @@ Longer per-phase history: [status notes](docs/todo/status-notes.md).
 | P19 | IN_PROGRESS | Project memory: panel, curation and portability | — (phase review: P19.16–P19.26 done, P19.27 covered by P19.25; P19.28–P19.30 open) ([notes](docs/todo/status-notes.md#p19)) |
 | P20 | IN_PROGRESS | Public-readiness UX blockers | open P20.18 (phase review; P20.17 done: the installer takes the port from `docker compose config` and parses no `.env`; P20.01–P20.16 done) |
 | P21 | IN_PROGRESS | Agent-first setup | open P21.14 (phase review; P21.06 done with the smoke measurement; P21.09–P21.13 done) ([notes](docs/todo/status-notes.md#p21)) |
-| P22 | IN_PROGRESS | Demo story | open P22.07–P22.10 (phase review: P22.09 deferred, P22.10 known issue; P22.01 names, P22.02 trial model, offerings and truths v4, P22.03 store releases and GA4, P22.04 spend model v2, calibration and weekly pulls, P22.05 demo repository, P22.06 demo sandbox and the approval loop done) |
+| P22 | IN_PROGRESS | Demo story | P22.07, then P22.08 (P22.01–P22.06 done; phase review r0 and r1 fixed; P22.09 and P22.10 were duplicates of P22.08 and P22.07 and are removed) ([notes](docs/todo/status-notes.md#p22)) |
 | P23 | NOT_STARTED | Brand system | P23.02 (after P22, soft) |
 | P24 | NOT_STARTED | Panel console | P24.01 (after P23, soft) |
 | P25 | NOT_STARTED | README, media, docs and discoverability | P25.01 (after P24, soft); P25.06 is the last README change; P25.09 and P25.10 (⏸M43) follow it |
@@ -357,8 +357,6 @@ infra/scripts/gate secrets:test
 - [x] ⛓P22.03 **P22.06 — Demo ad accounts on in-process fake platforms; the approval loop end to end.** Spec: [P22](docs/product/public-readiness-demo-brand-tasks.md#p2206). Kritik yol.
 - [ ] ⛓P22.02,P22.03,P22.04,P22.05,P22.06 **P22.07 — Memory seed and the story eval (S0 and S1–S6).** Spec: [P22](docs/product/public-readiness-demo-brand-tasks.md#p2207).
 - [ ] ⛓P20.06,P22.07 **P22.08 — `mia demo` output and the starter questions in `setup_status` and the panel.** Spec: [P22](docs/product/public-readiness-demo-brand-tasks.md#p2208). Kritik yol.
-- [ ] ⛓P22.08 **P22.09 — Starter questions when the demo is ready.** `setup_status` (`backend/mia/mcp/setup_tools.py:135`), the panel demo screen and the `mia demo` output show the date-window starter questions once a new demo load reaches `done`. Kaynak: P22 faz review (P22-R0-5).
-- [ ] ⛓P22.07,P22.08 **P22.10 — Bilinen sorun: the S0–S6 story eval is still missing.** `TODO.md:358-359` (P22.07, P22.08 open); the phase criteria need S0 and S1–S6 to pass on `--end 2026-09-30` within 60 s against the truths v4 output, and r1 added no eval package (P22-R1-1). Kaynak: P22 faz review.
 
 ### Kabul kriterleri
 - Every task's red-first test was red before its code and is green; `metrics:guard`, `warehouse:rebuild`, `replacement:test`, `egress:test` (zero outbound in demo mode), `writes:guard`, `writes:recovery`, `repo:test`, `isolation:test`, `mcp:conformance`, `mcp:parity` and `docs:check` are green.

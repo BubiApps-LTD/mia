@@ -1,6 +1,6 @@
 # TODO status notes
 
-> Last updated: 2026-12-22 — P21.13; 2026-12-22 — P21.12; 2026-12-22 — root-cause rewrites of P19.25 and P20.17, P16.30 dropped; 2026-12-22 — P21 root-cause plan; 2026-12-21 — P19.08; 2026-12-21 — P19.04; 2026-12-21 — P17.27; 2026-12-21 — P16.15; 2026-12-21 — public-readiness plan · Source: the "Next open task" cells of the [TODO.md](../../TODO.md#status-summary) status summary as they stood before the public-readiness registration of 2026-12-21
+> Last updated: 2026-12-22 — P22 duplicates removed; 2026-12-22 — P21.13; 2026-12-22 — P21.12; 2026-12-22 — root-cause rewrites of P19.25 and P20.17, P16.30 dropped; 2026-12-22 — P21 root-cause plan; 2026-12-21 — P19.08; 2026-12-21 — P19.04; 2026-12-21 — P17.27; 2026-12-21 — P16.15; 2026-12-21 — public-readiness plan · Source: the "Next open task" cells of the [TODO.md](../../TODO.md#status-summary) status summary as they stood before the public-readiness registration of 2026-12-21
 
 The status summary in `TODO.md` keeps one short cell per phase for the TODO budget; the longer history of a phase's cell lives here, word for word as it stood on 2026-12-21 before the cells were shortened. The task boxes in `TODO.md` and [archive.md](archive.md) stay the source of truth; these notes are a record and are not updated per task.
 
@@ -84,3 +84,7 @@ P19 — Project memory: panel, curation and portability, IN_PROGRESS on 2026-12-
 ## P20
 
 - 2026-12-22: four review rounds each found one more `.env` shape the installer's own reader and compose read differently (P20.14, P20.15, P20.16, P20.17). P20.17 is rewritten as the root cause: the installer takes the port from `docker compose config` and parses no `.env`.
+
+## P22
+
+- 2026-12-22: the chain built P22.01–P22.06. A network failure lost the P22.05 agent's answer after its commit (1d8cc452), so the engine counted the task as failed and never started P22.07 and P22.08. The phase review then reported exactly those two missing tasks as findings, registered as P22.09 (the starter questions, which is P22.08) and P22.10 (the S0–S6 story eval, which is P22.07). Both are removed as duplicates; P22.07 and P22.08 run next.
