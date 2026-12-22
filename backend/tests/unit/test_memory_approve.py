@@ -8,7 +8,8 @@ project as the write would have, had it not been held:
 - a held runlog append that rotated the oldest entry out moves that entry to its month page;
 - a held import of an archived file lands archived, outside the active-note quota;
 - a held near-duplicate that named the similar note in ``distinct_from`` with a reason is approved;
-- a held ``verified: true`` edit keeps the verification date and review deadline it was held with.
+- a held ``verified: true`` edit keeps the verification date and review deadline it was held with;
+- an approved held write counts once against the agent's write rate, at its submission (P19.18).
 """
 
 import sqlite3
@@ -16,7 +17,10 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import pytest
+
 from mia.memory import budget
+from mia.memory.budget import MemoryBudgetError
 from mia.memory.service import ImportNote, MemoryService
 from mia.memory.store import NoteContent, WriteMeta
 
@@ -266,3 +270,55 @@ def test_approving_a_held_edit_without_verified_keeps_the_old_dates(tmp_path: Pa
     assert note is not None
     assert note.verified_at == "2026-06-01"
     assert note.review_by == "2026-08-30"
+
+
+def test_an_approved_held_write_counts_once_against_the_agent_write_rate(tmp_path: Path) -> None:
+    service = _service(tmp_path, review=True)
+    limit = budget.MAX_AGENT_WRITES_PER_HOUR  # 60
+    held_writes = limit // 2  # 30
+    service.create(
+        "proj-a", "names", NoteContent("topic", "Names", "How things are named", "v0"), OWNER, now=NOW
+    )
+    for i in range(1, held_writes + 1):
+        at = NOW + timedelta(seconds=i)
+        note = service.store.get("proj-a", "names")
+        content = NoteContent("topic", "Names", "How things are named", f"v{i}")
+        held = service.route_update(
+            "proj-a", "names", content, base_revision=note.current_revision, meta=AGENT, now=at
+        )
+        assert held.proposal is not None
+        service.approve("proj-a", held.proposal.proposal_id, OWNER, now=at)
+    assert service.store.get("proj-a", "names").current_revision == held_writes + 1
+
+    # the 31st to the 60th submission in the same hour are accepted
+    service.flag["on"] = False  # type: ignore[attr-defined]
+    at = NOW + timedelta(minutes=10)
+    service.route_create(
+        "proj-a",
+        "other",
+        NoteContent("topic", "Other", "Release channels and their owners", "w31"),
+        AGENT,
+        now=at,
+    )
+    for n in range(held_writes + 2, limit + 1):
+        service.route_update(
+            "proj-a",
+            "other",
+            NoteContent("topic", "Other", "Release channels and their owners", f"w{n}"),
+            base_revision=n - held_writes - 1,
+            meta=AGENT,
+            now=at,
+        )
+    assert service.store.get("proj-a", "other").current_revision == limit - held_writes
+
+    # the 61st is refused
+    with pytest.raises(MemoryBudgetError) as caught:
+        service.route_update(
+            "proj-a",
+            "other",
+            NoteContent("topic", "Other", "Release channels and their owners", "w61"),
+            base_revision=limit - held_writes,
+            meta=AGENT,
+            now=at,
+        )
+    assert (caught.value.limit, caught.value.size) == (limit, limit + 1)

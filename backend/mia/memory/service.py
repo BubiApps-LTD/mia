@@ -60,7 +60,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 from typing import Any, Final
 
-from sqlalchemy import Connection, Engine, func, select, union_all
+from sqlalchemy import Connection, Engine, exists, func, select, union_all
 
 from mia.memory import budget, policy
 from mia.memory import settings as memory_settings
@@ -326,20 +326,34 @@ def _make_archive_room(
 
 def _agent_writes(conn: Connection, project_id: str, actor: str | None, now: datetime) -> int:
     """Agent writes (revisions and held writes) of ``actor`` to the project in the hour before ``now``; an
-    agent's ``memory_import`` writes as ``import`` under its token and counts too (P19 review r1)."""
+    agent's ``memory_import`` writes as ``import`` under its token and counts too (P19 review r1).
+
+    A held write counts once, at its submission: the revision its approval writes under the agent's name
+    (created at the proposal's ``decided_at``, same project, slug and actor) is not counted again (P19.18)."""
     since = (now - budget.RATE_WINDOW).isoformat()
+    kinds = ("agent",) if actor is None else ("agent", "import")
     parts = []
     for table in (memory_revisions, memory_proposals):
         actor_match = table.c.actor.is_(None) if actor is None else table.c.actor == actor
-        kinds = ("agent",) if actor is None else ("agent", "import")
-        parts.append(
-            select(table.c.created_at).where(
-                table.c.project_id == project_id,
-                table.c.author_kind.in_(kinds),
-                actor_match,
-                table.c.created_at > since,
-            )
+        query = select(table.c.created_at).where(
+            table.c.project_id == project_id,
+            table.c.author_kind.in_(kinds),
+            actor_match,
+            table.c.created_at > since,
         )
+        if table is memory_revisions:
+            approved = memory_proposals
+            query = query.where(
+                ~exists().where(
+                    approved.c.project_id == table.c.project_id,
+                    approved.c.slug == table.c.slug,
+                    approved.c.proposal_status == "approved",
+                    approved.c.author_kind == table.c.author_kind,
+                    approved.c.actor.is_(None) if actor is None else approved.c.actor == actor,
+                    approved.c.decided_at == table.c.created_at,
+                )
+            )
+        parts.append(query)
     writes = union_all(*parts).subquery()
     return int(conn.execute(select(func.count()).select_from(writes)).scalar_one())
 
