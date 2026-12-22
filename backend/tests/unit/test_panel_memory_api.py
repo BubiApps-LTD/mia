@@ -845,6 +845,64 @@ async def test_confirm_and_proposal_decisions(site: TestClient) -> None:
     assert len(_store(site).pending_proposals(PUZZLE)) == 1
 
 
+async def test_edit_and_approve_keeps_as_of_and_supersedes(site: TestClient) -> None:
+    """P19.19: Edit and approve without the fact fields keeps the held write's ``as_of`` and ``supersedes``.
+
+    The panel form sends only title, summary and body; an omitted field keeps the held value, a field the
+    request sets (null included) replaces it."""
+
+    async def held(base_revision: int | None = None) -> str:
+        result = (
+            await _tool(
+                site,
+                WRITER,
+                "memory_write",
+                {
+                    "project": PUZZLE,
+                    "slug": "decisions",
+                    "kind": "decisions",
+                    "title": "Decisions",
+                    "summary": "Dated owner decisions about Puzzle Pals, newest first",
+                    "body": "# Decisions\n\n- 2026-12-01: paused the worldwide campaign (owner said).\n",
+                    "reason": "the owner decided",
+                    "sources": ["conversation"],
+                    "as_of": "2026-12-01",
+                    "supersedes": "campaign-naming",
+                    **({} if base_revision is None else {"base_revision": base_revision}),
+                },
+            )
+        ).structured_content
+        assert result["outcome"] == "pending_review"
+        return str(result["proposal_id"])
+
+    typo = "# Decisions\n\n- 2026-12-01: paused the worldwide campaign (the owner said).\n"
+    text = {
+        "title": "Decisions",
+        "summary": "Dated owner decisions about Puzzle Pals, newest first",
+        "body": typo,
+    }
+    kept = _ok(site, "POST", f"{BASE}/proposals/{await held()}/approve", {"note": text})
+    assert kept["note"]["body"] == typo
+    assert (kept["note"]["as_of"], kept["note"]["supersedes"]) == ("2026-12-01", "campaign-naming")
+    stored = _store(site).get(PUZZLE, "decisions")
+    assert (stored.as_of, stored.supersedes) == ("2026-12-01", "campaign-naming")
+    assert (kept["note"]["author_kind"], kept["note"]["confirmed"]) == ("owner", True)
+
+    # a held update of the now confirmed note: a field the owner sets replaces the held value, an explicit
+    # null clears it
+    cleared = _ok(
+        site,
+        "POST",
+        f"{BASE}/proposals/{await held(base_revision=1)}/approve",
+        {"note": {**text, "as_of": "2026-12-02", "supersedes": None}},
+    )
+    assert (cleared["note"]["as_of"], cleared["note"]["supersedes"]) == ("2026-12-02", None)
+    # a held update whose edit leaves both fields out keeps the held ones
+    again = _ok(site, "POST", f"{BASE}/proposals/{await held(base_revision=2)}/approve", {"note": text})
+    assert again["note"]["revision"] == 3
+    assert (again["note"]["as_of"], again["note"]["supersedes"]) == ("2026-12-01", "campaign-naming")
+
+
 def test_no_memory_tool_confirms_or_decides() -> None:
     """Confirm and the decisions on held writes are panel-only (ADR-0052): no memory tool does them."""
     memory = [name for name in TOOLS if name.startswith("memory_")]

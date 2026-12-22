@@ -339,6 +339,11 @@ describe("Memory review queue", () => {
         },
       });
     });
+    // P19.19: the form leaves the fact fields out, so the approval keeps the held `as_of` and `supersedes`
+    // (a field sent as null would clear it)
+    const sent = fake.sent.find((s) => s.path.endsWith("/proposals/mem-1/approve"));
+    const note = (sent?.body as { note: Record<string, unknown> }).note;
+    expect(Object.keys(note).sort()).toEqual(["body", "summary", "title"]);
   });
 
   it("rejects a held write only with a reason", async () => {

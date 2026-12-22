@@ -286,6 +286,7 @@ function EditForm({
   const [body, setBody] = useState(proposal.body);
   function submit(event: SyntheticEvent) {
     event.preventDefault();
+    // as_of and supersedes are left out: the approval keeps the held write's values (P19.19)
     onApprove({ title, summary, body });
   }
   return (

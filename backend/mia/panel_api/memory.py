@@ -341,6 +341,8 @@ class MemoryApprovalEdit(_Body):
     body: str = Field(max_length=20_000)
     as_of: str | None = Field(default=None, max_length=10)
     supersedes: str | None = Field(default=None, max_length=64)
+    """``as_of`` and ``supersedes`` left out keep the held write's values; set (null included), they replace
+    them (P19.19)."""
 
 
 class MemoryApproval(_Body):
@@ -901,6 +903,12 @@ def _decided(
 ProposalId = Annotated[str, Path(min_length=1, max_length=64)]
 
 
+def _held(engine: Engine, project_id: str, proposal_id: str) -> Proposal:
+    store = MemoryStore(engine)
+    with engine.connect() as conn:
+        return store.proposal_in(conn, project_id, proposal_id)
+
+
 @router.post(f"{_PREFIX}/proposals/{{proposal_id}}/approve", operation_id="approveMemoryProposal")
 async def approve_memory_proposal(
     project_id: ProjectId, proposal_id: ProposalId, body: MemoryApproval, request: Request, session: Session
@@ -911,18 +919,25 @@ async def approve_memory_proposal(
     meta = _owner(session, "approved a held agent write", ["panel"])
     _at_text, now = _at(request)
     edit = body.note
-    content = (
-        None
-        if edit is None
-        else NoteContent(
+    content: NoteContent | None = None
+    if edit is not None:
+        # a fact field the request leaves out keeps the held write's value; one it sets (null included)
+        # replaces it (P19.19)
+        kept = edit.model_fields_set
+        if "as_of" in kept and "supersedes" in kept:
+            as_of, supersedes = edit.as_of, edit.supersedes
+        else:
+            held = _run(lambda: _held(engine, project_id, proposal_id))
+            as_of = edit.as_of if "as_of" in kept else held.as_of
+            supersedes = edit.supersedes if "supersedes" in kept else held.supersedes
+        content = NoteContent(
             kind="topic",  # the held write's kind is kept
             title=edit.title,
             summary=edit.summary,
             body=edit.body,
-            as_of=edit.as_of,
-            supersedes=edit.supersedes,
+            as_of=as_of,
+            supersedes=supersedes,
         )
-    )
     proposal, note = _run(lambda: service.approve(project_id, proposal_id, meta, now=now, content=content))
     return _decided(request, engine, project_id, proposal, note)
 
