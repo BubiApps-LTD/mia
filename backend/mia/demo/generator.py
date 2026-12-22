@@ -32,6 +32,13 @@ Streams (one schema per stream, the same columns for every ad network in v1):
 - ``revenuecat/offerings`` (P22.02): one offerings snapshot per RevenueCat project at the window start in the
   connector's raw format, a new one the day the habit app's current offering changes, and an unchanged
   re-pull at the end that writes no file (V-08), so ``hist.offerings`` is built in demo mode.
+- ``app_store_connect/builds`` and ``google_play/releases`` (P22.03): with the story, a full snapshot of each
+  store account at 06:00 UTC on every day a demo app's version changed (``story.RELEASES``: upload, go-live,
+  Play's internal track and the recipe app's staged rollout) and an unchanged re-pull at the end (V-08), so
+  ``hist.app_builds`` is built in demo mode; ``repo_commit`` is NULL everywhere (V-07).
+- ``ga4/events_daily`` (P22.03): the recipe app's GA4 funnel events by day, platform and app version, one pull
+  per month, drawn from its own random stream ``mia-demo-ga4`` with the seeded ratios of ``mia.demo.story``;
+  ``register_projects`` adds the demo GA4 connection and its ``ga4_property`` binding.
 
 The demo story (P22.02, ``mia.demo.story``): when the window holds the story, the recipe app's revenue follows
 the seeded trial model (an annual plan with a 7-day trial, a monthly plan, Android trial starts falling with
@@ -56,25 +63,32 @@ function of ``(seed, end, months)``: pull ids, pull times and content are determ
 into the same data folder writes nothing new.
 """
 
+import json
 import random
 import uuid
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, time, timedelta
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 from typing import Any, Final
 
 import pyarrow as pa
 
+from mia.connectors.app_store_connect.config import BUILDS_SCHEMA
 from mia.connectors.ecb_fx import connector as ecb
+from mia.connectors.ga4.connector import PROPERTY_SELECTOR
+from mia.connectors.ga4.connector import SOURCE as GA4_SOURCE
+from mia.connectors.ga4.reports import EVENTS_DAILY, REPORT_SCHEMA
+from mia.connectors.google_play.config import RELEASES_SCHEMA
 from mia.connectors.revenuecat import connector as rc
 from mia.connectors.revenuecat.offerings import OFFERINGS_SCHEMA, offering_key
 from mia.connectors.revenuecat.offerings import STREAM as OFFERINGS_STREAM
 from mia.demo import story
 from mia.demo.identity import (
     AD_NETWORKS,
+    ADS_PROJECT_ID,
     DEFAULT_PROJECTS,
     DEFAULT_SEED,
     REFUND_PROJECT_ID,
@@ -105,6 +119,8 @@ from mia.state.projects import ProjectStore
 
 DEFAULT_MONTHS: Final = 12
 TRUTHS_FILE: Final = "exports/demo-known-truths.json"
+DEMO_GA4_CONNECTION: Final = "conn-ga4"
+"""The demo's GA4 connection (P22.03): created and marked by ``register_projects``, never given a key."""
 API_VERSION: Final = "demo-v1"
 
 COUNTRIES: Final = ("US", "DE", "TR", "BR", "JP")
@@ -158,6 +174,13 @@ VERSION_RULES: Final[dict[tuple[str, str], VersionRule]] = {
     ),
     # the offerings stream's declared rule (connector.yaml: append; hist.offerings dates each version)
     (rc.SOURCE, OFFERINGS_STREAM): VersionRule("append"),
+    # P22.03: the store snapshots (connector.yaml: append; hist.app_builds dates each version) and the GA4
+    # report (connector.yaml: replace_scope by property day, no source revision)
+    ("app_store_connect", "builds"): VersionRule("append"),
+    ("google_play", "releases"): VersionRule("append"),
+    (GA4_SOURCE, EVENTS_DAILY.stream): VersionRule(
+        "replace_scope", scope=("account_id", "source_date"), revision=False
+    ),
 }
 """The replacement rule of every demo stream as its ``core`` model applies it (``mia compact --versions``)."""
 
@@ -270,6 +293,8 @@ class DemoWorld:
     store_accounts: tuple[StoreAccount, ...]
     rc_projects: dict[str, str] = field(default_factory=dict)
     """project_id -> RevenueCat project id (the lake account of its events)."""
+    ga4_property: str | None = None
+    """The recipe app's GA4 property (the lake account of its ``events_daily`` pulls, P22.03)."""
 
 
 @dataclass(frozen=True)
@@ -379,6 +404,9 @@ class _World:
         # project_id -> users the RevenueCat scan gave attribution attributes
         self.attributed: dict[str, int] = {}
         self._n = 0
+        self.ga4_property: str | None = None
+        # (platform, event) -> realised GA4 users and events over the window (the truths' totals)
+        self.ga4_totals: dict[tuple[str, str], Counter[str]] = defaultdict(Counter)
         # P22.02: the story calendar of this window, or None when the window is shorter than the story
         projects = {p.project_id for p in identity.projects}
         has_story = {STORY_PROJECT_ID, REFUND_PROJECT_ID} <= projects
@@ -452,6 +480,9 @@ class _World:
         self._event_pulls()
         self._fx_pulls()
         self._rc_scan_pulls()
+        if self.calendar is not None:
+            self._release_pulls()
+        self._ga4_pulls()
         self.pulls.sort(key=lambda p: (p.pulled_at, p.pull_id))
         self._cap_pull_times()
         return DemoWorld(
@@ -462,6 +493,7 @@ class _World:
             truths=self._truths(),
             store_accounts=self.store_accounts,
             rc_projects=dict(self.rc_projects),
+            ga4_property=self.ga4_property,
         )
 
     def _cap_pull_times(self) -> None:
@@ -1235,6 +1267,259 @@ class _World:
                     self._offerings(project.project_id, changed),
                 )
 
+    # --- P22.03: store releases (G-05) and GA4 events_daily (G-02) ---------------------------------------
+
+    def _releases(self) -> list[tuple[DemoApp, story.Release]]:
+        """Every demo app's releases of this window, on the story calendar (``story.RELEASES``)."""
+        cal = self.calendar
+        if cal is None:
+            return []
+        shift = timedelta(days=cal.shift)
+        roles = {story.RECIPE: STORY_PROJECT_ID, story.HABIT: REFUND_PROJECT_ID, story.PUZZLE: ADS_PROJECT_ID}
+        out = []
+        for role, project_id in roles.items():
+            for app in self.identity.apps:
+                if app.project_id != project_id:
+                    continue
+                for r in story.RELEASES[role]:
+                    moved = replace(
+                        r,
+                        commit_day=r.commit_day + shift,
+                        ios_live=None if r.ios_live is None else r.ios_live + shift,
+                        android_live=None if r.android_live is None else r.android_live + shift,
+                    )
+                    live = moved.ios_live if app.platform == "ios" else moved.android_live
+                    if live is not None and self.start <= moved.commit_day <= self.end:
+                        out.append((app, moved))
+        return out
+
+    def _rollout(self, app: DemoApp, release: story.Release) -> date | None:
+        """The first day of a staged Play rollout of ``release`` (only the recipe app's 4.12.0)."""
+        cal = self.calendar
+        if cal is None or app.project_id != STORY_PROJECT_ID or release.version != story.ROLLOUT_VERSION:
+            return None
+        return cal.rollout_from
+
+    def _asc_snapshot(self, releases: list[tuple[DemoApp, story.Release]], day: date) -> list[dict[str, Any]]:
+        rows = []
+        for app in (a for a in self.identity.apps if a.platform == "ios"):
+            mine = [r for a, r in releases if a == app and r.commit_day <= day]
+            live = [r for r in mine if r.ios_live is not None and r.ios_live <= day]
+            current = max(live, key=lambda r: r.ios_live or r.commit_day, default=None)
+            for r in mine:
+                if r.ios_live is None or r.ios_live > day:
+                    state = "WAITING_FOR_REVIEW"
+                else:
+                    state = "READY_FOR_SALE" if r == current else "REPLACED_WITH_NEW_VERSION"
+                rows.append(
+                    {
+                        "app_id": app.apple_adam_id,
+                        "platform": "IOS",
+                        "version_string": r.version,
+                        "build_number": r.build,
+                        "uploaded_at": _at(r.commit_day, story.UPLOAD_HOUR),
+                        "processing_state": "VALID",
+                        "release_state": state,
+                        "released_at": None,  # Apple's API does not state when a version went live
+                        "repo_commit": None,  # built outside Xcode Cloud: no source names it (V-07)
+                    }
+                )
+        return sorted(rows, key=lambda r: (r["app_id"], r["build_number"].rjust(10, "0")))
+
+    def _play_snapshot(
+        self, releases: list[tuple[DemoApp, story.Release]], day: date
+    ) -> list[dict[str, Any]]:
+        rows = []
+
+        def row(app: DemoApp, track: str, r: story.Release, status: str, fraction: Decimal | None) -> None:
+            rows.append(
+                {
+                    "package_name": app.play_package,
+                    "track": track,
+                    "version_name": r.version,
+                    "version_code": r.version_code,
+                    "release_status": status,
+                    "user_fraction": fraction,
+                    "repo_commit": None,  # Play names no commit (V-07)
+                }
+            )
+
+        for app in (a for a in self.identity.apps if a.platform == "android"):
+            mine = [r for a, r in releases if a == app]
+            internal = [r for r in mine if r.commit_day <= day]
+            if internal:
+                row(app, "internal", max(internal, key=lambda r: r.commit_day), "completed", None)
+            live = [r for r in mine if r.android_live is not None and r.android_live <= day]
+            if live:
+                row(
+                    app,
+                    "production",
+                    max(live, key=lambda r: r.android_live or r.commit_day),
+                    "completed",
+                    None,
+                )
+            for r in mine:
+                start = self._rollout(app, r)
+                if start is not None and start <= day < (r.android_live or day):
+                    row(app, "production", r, "inProgress", story.ROLLOUT_SHARE)
+        return sorted(rows, key=lambda r: (r["package_name"], r["track"], r["version_code"].rjust(20, "0")))
+
+    def _release_pulls(self) -> None:
+        """G-05: an App Store ``builds`` and a Google Play ``releases`` snapshot of the whole account on each
+        day something changed (06:00 UTC, the "first seen" time), and an unchanged re-pull after the window
+        that writes no file (V-08)."""
+        releases = self._releases()
+        asc_days: set[date] = set()
+        play_days: set[date] = set()
+        for app, r in releases:
+            if app.platform == "ios":
+                asc_days |= {r.commit_day, *([r.ios_live] if r.ios_live else [])}
+            else:
+                play_days |= {r.commit_day, *([r.android_live] if r.android_live else [])}
+                start = self._rollout(app, r)
+                if start is not None:
+                    play_days.add(start)
+        asc, play = self.store_accounts
+        after = self.end + timedelta(days=1)
+        for account, stream, schema, days, snapshot in (
+            (asc, "builds", BUILDS_SCHEMA, asc_days, self._asc_snapshot),
+            (play, "releases", RELEASES_SCHEMA, play_days, self._play_snapshot),
+        ):
+            moments = sorted(d for d in days if self.start <= d <= self.end)
+            for day in [*moments, after]:
+                rows = snapshot(releases, min(day, self.end))
+                self._add(
+                    _at(day, story.RELEASE_HOUR), account.source, stream, account.account_id, schema, rows
+                )
+
+    def _ga4_pulls(self) -> None:
+        """G-02: the recipe app's GA4 ``events_daily`` report (demo-story §1.2), one pull per month, drawn
+        from its own random stream ``mia-demo-ga4`` with the seeded per-user ratios of ``mia.demo.story``.
+        GA4 and RevenueCat agree in aggregate and are never joined per user."""
+        apps = [a for a in self.identity.apps if a.project_id == STORY_PROJECT_ID]
+        if not apps:
+            return
+        rng = random.Random(f"mia-demo-ga4:{self.identity.seed}")  # noqa: S311 - synthetic data
+        self.ga4_property = str(rng.randint(300_000_000, 499_999_999))
+        installs: dict[tuple[date, str], Counter[str]] = defaultdict(Counter)
+        if self.calendar is not None:
+            for (day, platform, version), counts in self.recipe_daily.items():
+                installs[(day, platform)][version] += counts["installs"]
+        else:
+            platform_of = {a.app_id: a.platform for a in apps}
+            for (app_id, day, _country), n in self.installs.items():
+                if app_id in platform_of:
+                    installs[(day, platform_of[app_id])][story.OLDER_VERSION] += n
+        groups = ("ios", "android", "android_4_12")
+        first_open = {p: story.Sampler(rng) for p in ("ios", "android")}
+        view = {p: story.Sampler(rng) for p in ("ios", "android")}
+        back = {p: story.Sampler(rng) for p in ("ios", "android")}
+        tap = {p: story.Sampler(rng) for p in ("ios", "android")}
+        start = {g: story.Sampler(rng) for g in groups}
+
+        def count(sampler: story.Sampler, n: int, p: Decimal) -> int:
+            return sum(sampler.draw(p) for _ in range(n))
+
+        rows: list[dict[str, Any]] = []
+        for day in _days(self.start, self.end):
+            for platform in ("ios", "android"):
+                users: dict[str, Counter[str]] = defaultdict(Counter)
+                for version, n in sorted(installs[(day, platform)].items()):
+                    opened = count(first_open[platform], n, story.GA4_FIRST_OPEN_RATE)
+                    users[version]["first_open"] += opened
+                    users[version]["paywall_view"] += count(
+                        view[platform], opened, story.GA4_PAYWALL_VIEW_RATE
+                    )
+                new_views = sum(c["paywall_view"] for c in users.values())
+                extra = count(back[platform], new_views, story.GA4_RETURNING_SHARE)
+                latest, previous, since = self._released(platform, day)
+                moved = int(
+                    (Decimal(extra) * story.migrated_share((day - since).days)).to_integral_value(
+                        ROUND_HALF_UP
+                    )
+                )
+                users[latest]["paywall_view"] += moved
+                if extra - moved:
+                    users[previous]["paywall_view"] += extra - moved
+                for version in sorted(users):
+                    c = users[version]
+                    group = story.ga4_group(platform, version)
+                    c["paywall_cta_tap"] = count(
+                        tap[platform], c["paywall_view"], story.GA4_CTA_TAP_RATE[platform]
+                    )
+                    c["purchase_start"] = count(
+                        start[group], c["paywall_cta_tap"], story.GA4_PURCHASE_START_RATE[group]
+                    )
+                    rows += self._ga4_rows(day, platform, version, c)
+        for first, last in self.months:
+            month = [r for r in rows if first <= r["source_date"] <= last]
+            month.sort(key=lambda r: (r["source_date"], r["dimensions_json"], r["metric"]))
+            self._add(
+                _at(last + timedelta(days=1), 8),
+                GA4_SOURCE,
+                EVENTS_DAILY.stream,
+                self.ga4_property,
+                REPORT_SCHEMA,
+                month,
+                window=(first, last),
+            )
+
+    def _released(self, platform: str, day: date) -> tuple[str, str, date]:
+        """The newest fully released version on ``day``, the one before it and the day the newest arrived:
+        returning users move from the second to the first (``story.migrated_share``)."""
+        cal = self.calendar
+        steps = [(story.OLDER_VERSION, self.start)]
+        if cal is not None:
+            steps += [(v, d) for v, d in cal.versions[platform] if d <= day]
+        latest, since = steps[-1]
+        previous = steps[-2][0] if len(steps) > 1 else latest
+        return latest, previous, since
+
+    def _ga4_rows(self, day: date, platform: str, version: str, users: Counter[str]) -> list[dict[str, Any]]:
+        """The ``events_daily`` rows of one day, platform and version in the connector's raw format: one row
+        per event and metric (``eventCount``, ``activeUsers``, ``totalUsers``); an event without users has
+        no row (``keepEmptyRows`` is false)."""
+        out = []
+        label = "iOS" if platform == "ios" else "Android"
+        for event in story.GA4_EVENTS:
+            n = users[event]
+            if not n:
+                continue
+            per_user = story.GA4_EVENTS_PER_USER
+            if event == "paywall_cta_tap" and story.ga4_group(platform, version) == "android_4_12":
+                per_user = story.GA4_TAPS_PER_USER_4_12
+            events = int((n * per_user).to_integral_value(ROUND_HALF_UP))
+            dims = json.dumps(
+                {"appVersion": version, "eventName": event, "platform": label},
+                separators=(",", ":"),
+                sort_keys=True,
+            )
+            totals = self.ga4_totals[(platform, event)]
+            totals["users"] += n
+            totals["events"] += events
+            for metric, value in zip(EVENTS_DAILY.metrics, (events, n, n), strict=True):
+                out.append(
+                    {
+                        "source_date": day,
+                        "source_tz": story.GA4_TZ,
+                        "property_id": self.ga4_property,
+                        "report_def_id": EVENTS_DAILY.report_def_id,
+                        "cohort_nth_day": None,
+                        "dimensions_json": dims,
+                        "metric": metric,
+                        "metric_type": "TYPE_INTEGER",
+                        "value": str(value),
+                        "currency": None,
+                        "thresholded": False,
+                        "sampled": False,
+                        "samples_read_count": None,
+                        "sampling_space_size": None,
+                        "other_row_loss": False,
+                        "other_row": False,
+                    }
+                )
+        return out
+
     def _stories(self) -> dict[str, Any]:
         """The ``stories`` section of the known truths: the seeded parameters and the realised counts."""
         cal = self.calendar
@@ -1348,7 +1633,44 @@ class _World:
                 for day, counts in sorted(self.refund_daily.items())
             ],
         }
-        return {"recipe": recipe, "refunds": refunds}
+        recipe["ga4"] = {
+            "property_id": self.ga4_property,
+            "report_def_id": EVENTS_DAILY.report_def_id,
+            "source_tz": story.GA4_TZ,
+            "first_open_rate": rate(story.GA4_FIRST_OPEN_RATE),
+            "paywall_view_rate": rate(story.GA4_PAYWALL_VIEW_RATE),
+            "returning_view_share": rate(story.GA4_RETURNING_SHARE),
+            "returning_migration": [
+                {"before_day": days, "moved_share": rate(share)} for days, share in story.GA4_MIGRATION
+            ],
+            "cta_tap_rate": {k: rate(v) for k, v in story.GA4_CTA_TAP_RATE.items()},
+            "purchase_start_rate": {k: rate(v) for k, v in story.GA4_PURCHASE_START_RATE.items()},
+            "events_per_user": str(story.GA4_EVENTS_PER_USER),
+            "taps_per_user_android_4_12": str(story.GA4_TAPS_PER_USER_4_12),
+            # the realised draws, summed over the window (seeded counts, not MIA output)
+            "totals": [
+                {"platform": platform, "event": event, "users": c["users"], "events": c["events"]}
+                for (platform, event), c in sorted(self.ga4_totals.items())
+            ],
+        }
+        releases = []
+        for app, r in self._releases():
+            live = r.ios_live if app.platform == "ios" else r.android_live
+            entry: dict[str, Any] = {
+                "project_id": app.project_id,
+                "app_id": app.app_id,
+                "platform": app.platform,
+                "version": r.version,
+                "build": r.build if app.platform == "ios" else r.version_code,
+                "commit_date": r.commit_day.isoformat(),
+                "live_date": (live or r.commit_day).isoformat(),
+            }
+            rollout = self._rollout(app, r)
+            if rollout is not None:
+                entry["rollout_start_date"] = rollout.isoformat()
+                entry["rollout_share"] = rate(story.ROLLOUT_SHARE)
+            releases.append(entry)
+        return {"recipe": recipe, "refunds": refunds, "releases": releases}
 
     # --- known truths ----------------------------------------------------------------------------------
 
@@ -1505,6 +1827,8 @@ def register_projects(store: ProjectStore, world: DemoWorld) -> int:
         )
         for pid in sorted(world.rc_projects)
     ]
+    if world.ga4_property is not None:  # P22.03: the recipe app's GA4 property
+        connections.append((DEMO_GA4_CONNECTION, GA4_SOURCE, "account", demo_account_name(GA4_SOURCE), None))
     made: list[str] = []
     for cid, source, level, name, owner in connections:
         if cid not in have_connections:
@@ -1520,6 +1844,8 @@ def register_projects(store: ProjectStore, world: DemoWorld) -> int:
         (REVENUE_SOURCE, rc_id): f"conn-revenuecat-{pid.removeprefix('prj-')}"
         for pid, rc_id in world.rc_projects.items()
     }
+    if world.ga4_property is not None:
+        owners[(GA4_SOURCE, world.ga4_property)] = DEMO_GA4_CONNECTION
     by_source: dict[str, list[str]] = defaultdict(list)
     for cid, source, *_ in connections:
         by_source[source].append(cid)
@@ -1546,6 +1872,8 @@ def register_projects(store: ProjectStore, world: DemoWorld) -> int:
         (pid, f"conn-revenuecat-{pid.removeprefix('prj-')}", "rc_project", rc)
         for pid, rc in sorted(world.rc_projects.items())
     ]
+    if world.ga4_property is not None:
+        bindings.append((STORY_PROJECT_ID, DEMO_GA4_CONNECTION, PROPERTY_SELECTOR, world.ga4_property))
     for project_id, connection_id, selector_type, value in bindings:
         if (
             not {

@@ -25,7 +25,7 @@ writer, warehouse rebuild and publish, query worker and compiler:
 
 import importlib.util
 import json
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -672,3 +672,102 @@ async def test_a_failing_publish_still_answers_from_the_pull_and_records_usage(s
     [pull] = LakeWriter(site.folder / "lake").pulls("ga4", AGENT_STREAM)
     assert data["report"]["pull_id"] == pull.pull_id
     assert Ga4ToolLedger(site.engine).spent(DOCS_PROPERTY, site.clock()).today > 0
+
+
+# --- P22.03: the demo GA4 property is served from the stored events_daily report --------------------------
+
+
+@dataclass
+class DemoSite:
+    folder: Path
+    engine: Engine
+    reader: ReadService
+    worker: QueryWorkerSupervisor
+
+    def service(self) -> Ga4QueryService:
+        def no_credential(connection_id: str) -> Any:
+            raise LookupError(connection_id)
+
+        def never(credential: Any) -> Ga4Connector:
+            raise AssertionError("a demo GA4 call must never build a connector")
+
+        return Ga4QueryService(
+            lambda: self.engine,
+            self.reader,
+            self.folder / "lake",
+            no_credential,
+            lambda engine: refresh_warehouse(self.folder, engine),
+            connector=never,
+            clock=Clock(),
+            call_budget=ANSWER_WAIT,
+        )
+
+
+def _demo_site(folder: Path, *, before: Callable[[ProjectStore], None] | None = None) -> DemoSite:
+    from mia.demo.generator import write_demo
+
+    engine = open_state(state_path(folder))
+    store = ProjectStore(engine)
+    if before is not None:
+        before(store)
+    write_demo(folder, store, end=date(2025, 11, 30), months=1)
+    refresh_warehouse(folder, engine)
+    worker = QueryWorkerSupervisor(
+        folder / "lake", folder / "tmp" / "query", generation_path(lambda: engine, folder)
+    )
+    return DemoSite(folder, engine, ReadService(lambda: engine, lambda: worker), worker)
+
+
+async def test_the_demo_property_answers_from_the_stored_report_without_a_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mia.demo.identity import STORY_PROJECT_ID
+    from mia.state.demo import demo_connections
+    from tests.gates.test_egress import SocketGuard
+
+    site = _demo_site(tmp_path)
+    try:
+        bound = [
+            b
+            for b in ProjectStore(site.engine).snapshot().bindings
+            if b.project_id == STORY_PROJECT_ID and b.selector_type == "ga4_property"
+        ]
+        assert len(bound) == 1
+        assert bound[0].connection_id in demo_connections(site.engine)
+        guard = SocketGuard()
+        guard.install(monkeypatch)
+        with pytest.raises(ReadError) as refused:
+            await site.service().run(ALL, STORY_PROJECT_ID, definition=GEO)
+        monkeypatch.undo()
+        assert guard.attempts == []
+        message = str(refused.value)
+        assert "core.ga4_report_rows" in message
+        assert "sql_query" in message
+        assert "no credential" not in message
+        assert LakeWriter(tmp_path / "lake").pulls("ga4", AGENT_STREAM) == []
+    finally:
+        site.worker.stop()
+        site.engine.dispose()
+
+
+async def test_a_real_ga4_connection_keeps_the_missing_credential_message(tmp_path: Path) -> None:
+    """The demo marker never leaks to a real connection: one the owner added before ``mia demo`` with the
+    demo's own connection ID is not marked, and another real one without a key says so as before."""
+    from mia.demo.identity import ADS_PROJECT_ID, STORY_PROJECT_ID
+    from mia.state.demo import demo_connections
+
+    def own_first(store: ProjectStore) -> None:
+        store.add_connection("conn-ga4", source="ga4", level="account", display_name="Own GA4")
+
+    site = _demo_site(tmp_path, before=own_first)
+    try:
+        assert "conn-ga4" not in demo_connections(site.engine)
+        store = ProjectStore(site.engine)
+        store.add_connection("ga4-own", source="ga4", level="account", display_name="Own")
+        store.bind(ADS_PROJECT_ID, "ga4-own", "ga4_property", "123456789")
+        for project in (STORY_PROJECT_ID, ADS_PROJECT_ID):
+            with pytest.raises(ReadError, match="no credential is saved for the GA4 connection"):
+                await site.service().run(ALL, project, definition=GEO)
+    finally:
+        site.worker.stop()
+        site.engine.dispose()

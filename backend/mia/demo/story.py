@@ -203,3 +203,101 @@ class Sampler:
             self._acc -= 1
             return True
         return False
+
+
+# --- P22.03: store releases (G-05) and GA4 events_daily (G-02) ---------------------------------------------
+
+
+@dataclass(frozen=True)
+class Release:
+    """One version of a demo app as the stores show it (reference dates, demo-story §1.2 and §2 S6).
+
+    ``commit_day`` is the day of the repository's "release:" commit: the App Store build is uploaded that
+    day and Google Play lists the version on its ``internal`` track. ``ios_live``/``android_live`` are the
+    days the App Store first shows the build ``READY_FOR_SALE`` and Google Play's ``production`` track
+    first lists the release as ``completed`` (``None``: that platform never gets the version).
+    """
+
+    version: str
+    build: str
+    """The App Store build number."""
+    version_code: str
+    """The Google Play version code."""
+    commit_day: date
+    ios_live: date | None
+    android_live: date | None
+
+
+RECIPE: Final = "recipe"
+HABIT: Final = "habit"
+PUZZLE: Final = "puzzle"
+
+# demo-story §1.2 "Store builds and releases" (the recipe app); the live days equal the version schedule's
+# first install days (``_VERSIONS``). §2 S6: the habit app's iOS 3.8.0 is first seen READY_FOR_SALE on
+# 2026-09-24; its Android app stays on 3.7.1, so "last week" holds one store change. The other apps get four
+# versions a year (task spec P22.03); their dates are seeded inputs, not research figures.
+RELEASES: Final[dict[str, tuple[Release, ...]]] = {
+    RECIPE: (
+        Release("4.10.0", "52", "41000", date(2026, 5, 8), date(2026, 5, 11), date(2026, 5, 12)),
+        Release("4.11.2", "55", "41102", date(2026, 7, 2), date(2026, 7, 6), date(2026, 7, 7)),
+        Release("4.12.0", "58", "41200", date(2026, 8, 13), date(2026, 8, 17), date(2026, 8, 21)),
+        Release("4.12.1", "59", "41201", date(2026, 9, 9), date(2026, 9, 11), date(2026, 9, 10)),
+    ),
+    HABIT: (
+        Release("3.5.0", "118", "30500", date(2025, 12, 2), date(2025, 12, 4), date(2025, 12, 5)),
+        Release("3.6.0", "124", "30600", date(2026, 3, 10), date(2026, 3, 12), date(2026, 3, 13)),
+        Release("3.7.0", "131", "30700", date(2026, 6, 16), date(2026, 6, 18), date(2026, 6, 19)),
+        Release("3.7.1", "133", "30701", date(2026, 8, 25), None, date(2026, 8, 27)),
+        Release("3.8.0", "137", "30800", date(2026, 9, 21), date(2026, 9, 24), None),
+    ),
+    PUZZLE: (
+        Release("2.3.0", "211", "20300", date(2025, 11, 18), date(2025, 11, 20), date(2025, 11, 21)),
+        Release("2.4.0", "219", "20400", date(2026, 2, 10), date(2026, 2, 12), date(2026, 2, 13)),
+        Release("2.5.0", "226", "20500", date(2026, 5, 5), date(2026, 5, 7), date(2026, 5, 8)),
+        Release("2.6.0", "232", "20600", date(2026, 8, 4), date(2026, 8, 6), date(2026, 8, 7)),
+    ),
+}
+"""Every demo app's versions in the window, by story role (the generator maps a role to its project)."""
+RELEASE_HOUR: Final = 6
+"""Store snapshots are pulled at 06:00 UTC on each day something changed: the "first seen" time."""
+UPLOAD_HOUR: Final = 3
+"""An App Store build is uploaded at 03:00 UTC on its commit day, before that day's snapshot."""
+
+# demo-story §1.2 "GA4 events_daily": seeded per-user ratios (inputs, never outputs, U-01).
+GA4_TZ: Final = "Europe/Istanbul"
+GA4_FIRST_OPEN_RATE: Final = Decimal("0.93")
+"""``first_open`` users per store first-time install (GA4 misses some: consent, opt-out)."""
+GA4_PAYWALL_VIEW_RATE: Final = Decimal("0.82")
+"""``paywall_view`` users per ``first_open`` user."""
+GA4_RETURNING_SHARE: Final = Decimal("0.12")
+"""Extra ``paywall_view`` users from returning users, per new viewer of the platform's day."""
+GA4_MIGRATION: Final = ((3, Decimal("0.40")), (7, Decimal("0.70")), (14, Decimal("0.90")))
+"""Returning users move to a new version over days: before day 3 40 %, before day 7 70 %, before day 14 90 %
+of them are on it, from day 14 all."""
+GA4_CTA_TAP_RATE: Final = {"ios": Decimal("0.20"), "android": Decimal("0.15")}
+"""``paywall_cta_tap`` users per ``paywall_view`` user, every version."""
+GA4_PURCHASE_START_RATE: Final = {
+    "ios": Decimal("0.85"),
+    "android": Decimal("0.82"),
+    "android_4_12": Decimal("0.30"),
+}
+"""``purchase_start`` users per ``paywall_cta_tap`` user (Android 4.12.x: the paywall's broken selection)."""
+GA4_EVENTS_PER_USER: Final = Decimal("1.15")
+GA4_TAPS_PER_USER_4_12: Final = Decimal("2.6")
+"""``eventCount / totalUsers`` of ``paywall_cta_tap`` on Android 4.12.x (users tap again and again)."""
+GA4_EVENTS: Final = ("first_open", "paywall_view", "paywall_cta_tap", "purchase_start")
+
+
+def ga4_group(platform: str, version: str) -> str:
+    """The rate group of a platform and app version: ``ios``, ``android`` or ``android_4_12``."""
+    if platform == "ios":
+        return "ios"
+    return "android_4_12" if version.startswith("4.12.") else "android"
+
+
+def migrated_share(days_since: int) -> Decimal:
+    """The share of returning users on a version released ``days_since`` days ago (``GA4_MIGRATION``)."""
+    for before, share in GA4_MIGRATION:
+        if days_since < before:
+            return share
+    return Decimal(1)

@@ -41,10 +41,21 @@ EXPECTED_STATUS: dict[str, str] = {
     "Q-03": "unsupported",  # no ad sets, creatives or live state
     "Q-04": "partial",  # no store page views or analytics split
     "Q-05": "unsupported",  # no Apple Ads keyword data
-    "Q-06": "unsupported",  # no GA4 or Firebase events
+    "Q-06": "unsupported",  # no GA4 or Firebase events (P22.03: the recipe app has GA4, see expected_status)
     "Q-07": "unsupported",  # offering history since P22.02, but no GA4/Firebase events and no repo
     "Q-08": "partial",  # no cross-source identity links
 }
+
+
+def expected_status(question: str, project: str, truths: KnownTruths) -> str:
+    """The evaluator's expectation for one project: ``EXPECTED_STATUS``, except Q-06 in the project whose
+    GA4 ``events_daily`` the demo story seeds (P22.03): GA4 and RevenueCat events answer it."""
+    recipe = truths.stories.get("recipe") or {}
+    if question == "Q-06" and recipe.get("project_id") == project and "ga4" in recipe:
+        return "answered"
+    return EXPECTED_STATUS[question]
+
+
 # A refusal must name at least these tables ...
 EXPECTED_MISSING: dict[str, set[str]] = {
     "Q-03": {"core.ad_sets"},
@@ -88,6 +99,7 @@ EXPECTED_PROVENANCE: dict[str, set[str]] = {
     },
     "Q-02": {"core.ad_perf_campaign_country_daily"},
     "Q-04": {"core.store_installs_daily", "core.revenue_events", "core.fx_rates"},
+    "Q-06": {"core.ga4_report_rows", "core.revenue_events"},
     "Q-08": {"core.store_installs_daily", "link.attribution_claims", "core.revenue_events"},
 }
 
@@ -230,10 +242,9 @@ def _stated(answer: Answer, fragment: str) -> bool:
     return any(fragment in line for line in answer.unsupported + answer.notes)
 
 
-def _check_status(answer: Answer, out: list[str]) -> bool:
+def _check_status(answer: Answer, want: str, out: list[str]) -> bool:
     """Shape checks shared by every question; False when the numbers cannot be compared."""
     where = f"{answer.project} {answer.question}"
-    want = EXPECTED_STATUS[answer.question]
     if answer.status != want:
         out.append(f"{where}: status {answer.status}, expected {want}")
         return False
@@ -366,6 +377,29 @@ def _q08(a: Answer, e: Expected, out: list[str]) -> None:
         out.append(f"{where}: revenue events without a user key are not stated")
 
 
+def _q06(a: Answer, truths: KnownTruths, out: list[str]) -> None:
+    """P22.03: the GA4 steps and the RevenueCat trial events equal the counts the generator drew."""
+    where = f"{a.project} Q-06"
+    recipe = truths.stories["recipe"]
+    label = {"ios": "iOS", "android": "Android"}
+    want_users = {f"{label[t['platform']]}|{t['event']}": int(t["users"]) for t in recipe["ga4"]["totals"]}
+    want_events = {f"{label[t['platform']]}|{t['event']}": int(t["events"]) for t in recipe["ga4"]["totals"]}
+    for name, want in (("ga4_users", want_users), ("ga4_events", want_events)):
+        got = {k: int(v) for k, v in a.numbers[name].items()}
+        if got != want:
+            out.append(f"{where}: {name} {got}, truth {want}")
+    store = {"ios": "app_store", "android": "play_store"}
+    trials: dict[str, int] = defaultdict(int)
+    for row in recipe["daily"]:
+        trials[f"{store[row['platform']]}|trial_start"] += int(row["trial_starts"])
+        trials[f"{store[row['platform']]}|trial_convert"] += int(row["trial_converts"])
+    got_trials = {k: int(v) for k, v in a.numbers["trial_events"].items()}
+    if got_trials != {k: v for k, v in trials.items() if v}:
+        out.append(f"{where}: trial_events {got_trials}, truth {dict(trials)}")
+    if not _stated(a, "never joined per user"):
+        out.append(f"{where}: the aggregate-only comparison of GA4 and RevenueCat is not stated")
+
+
 _CHECKS = {"Q-01": _q01, "Q-02": _q02, "Q-04": _q04, "Q-08": _q08}
 
 
@@ -386,10 +420,12 @@ def evaluate(
         expected = expected_for(project, truths, identity, fx)
         for question in QUESTIONS:
             answer = per_question[question]
-            if _check_status(answer, out):
+            if _check_status(answer, expected_status(question, project, truths), out):
                 check = _CHECKS.get(question)
                 if check is not None:
                     check(answer, expected, out)
+                elif question == "Q-06":
+                    _q06(answer, truths, out)
     # the demo's traps must surface somewhere in the answers (docs/connectors/testing.md)
     q08 = [per_question["Q-08"] for per_question in answers.values() if "Q-08" in per_question]
     if q08 and not any(a.numbers.get("suppressed_claim_rows", {}).get("apple_ads") for a in q08):

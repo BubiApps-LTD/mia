@@ -24,7 +24,9 @@ The file is JSON:
   generator drew, so an evaluator never replays randomness: ``stories.recipe`` (the version schedule, the
   product identifiers per store, the trial and conversion rates, the prices, the offering and the realised
   counts per install day, platform and version) and ``stories.refunds`` (the offering change date, the annual
-  share and refund rates, the realised counts per purchase day). Later tasks add keys, never a new version.
+  share and refund rates, the realised counts per purchase day); P22.03 adds ``stories.recipe.ga4`` (the GA4
+  property and the seeded per-user ratios) and ``stories.releases`` (every demo app's versions with build or
+  version code, commit and live dates). Later tasks add keys, never a new version.
   ``{}`` when the window is shorter than the story. Within ``stories`` a key ending in ``_rate`` or
   ``_share`` is a decimal string in ``[0, 1]``, a key ending in ``_date`` a ``YYYY-MM-DD`` date, ``price``
   a non-negative decimal string, a key ending in ``_id`` or ``_identifier`` a non-empty string, an integer

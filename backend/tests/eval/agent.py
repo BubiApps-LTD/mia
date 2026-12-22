@@ -375,8 +375,37 @@ class FixedAgent:
     async def _q05(self, project: str, answer: Answer) -> None:  # pragma: no cover - never supported on demo
         raise NotImplementedError("Q-05 needs Apple Ads keyword data")
 
-    async def _q06(self, project: str, answer: Answer) -> None:  # pragma: no cover - never supported on demo
-        raise NotImplementedError("Q-06 needs GA4 or Firebase events")
+    async def _q06(self, project: str, answer: Answer) -> None:
+        """Q-06: the funnel steps by platform from GA4 (aggregate) and the trial chain from RevenueCat."""
+        ga4 = await self.query(
+            project,
+            "SELECT dimensions, metric, sum(value) AS total FROM core.ga4_report_rows"
+            " WHERE report_def_id = 'events_daily' AND metric IN ('totalUsers', 'eventCount')"
+            " GROUP BY ALL ORDER BY ALL",
+            answer,
+        )
+        users: dict[str, int] = defaultdict(int)
+        events: dict[str, int] = defaultdict(int)
+        for r in ga4:
+            dims = json.loads(r["dimensions"])
+            key = f"{dims['platform']}|{dims['eventName']}"
+            target = users if r["metric"] == "totalUsers" else events
+            target[key] += int(Decimal(str(r["total"])))
+        trials = await self.query(
+            project,
+            f"SELECT store, event_type, count(*) AS n FROM {REVENUE}"
+            " WHERE event_type IN ('trial_start', 'trial_convert') GROUP BY ALL ORDER BY ALL",
+            answer,
+        )
+        answer.numbers = {
+            "ga4_users": dict(users),
+            "ga4_events": dict(events),
+            "trial_events": {f"{r['store']}|{r['event_type']}": int(r["n"]) for r in trials},
+        }
+        answer.notes.append(
+            "GA4 standard mode has no user ID: its daily users are summed per step and compared with the"
+            " RevenueCat trial events in aggregate only, never joined per user"
+        )
 
     async def _q07(self, project: str, answer: Answer) -> None:  # pragma: no cover - never supported on demo
         raise NotImplementedError("Q-07 needs price, paywall or experiment history and the repo")

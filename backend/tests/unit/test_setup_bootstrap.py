@@ -699,6 +699,41 @@ async def test_setup_token_reads_the_demo_only_while_the_install_holds_only_demo
         assert DEMO_REFUSED in await _refused(client, access, "projects_list", {})
 
 
+async def test_setup_token_reads_the_demo_ga4_rows_until_real_data_appears(
+    data_dir: Path, captured: pytest.LogCaptureFixture
+) -> None:
+    """P22.03: ``mia demo`` adds a GA4 connection bound to the recipe app. It is one of the demo connections,
+    so ``demo_only`` stays true and the setup principal reads ``core.ga4_report_rows``; a key sealed for a
+    connection outside the demo set closes the reads as before."""
+    from mia.state.demo import demo_connections, demo_only
+    from mia.state.projects import ProjectStore
+    from mia.state.records import SqliteRecordStore, credential_record_id
+    from mia.vault import MasterKey, Vault
+
+    token = _demo_install(data_dir, status="done", publish=True)
+    with TestClient(create_app(), base_url="http://127.0.0.1:8790") as client:
+        engine = client.app.state.state_engine  # type: ignore[attr-defined]
+        access = await _verified(client, token)
+        assert access is not None
+        ga4 = [c for c in ProjectStore(engine).snapshot().connections if c.source == "ga4"]
+        assert len(ga4) == 1
+        assert ga4[0].connection_id in demo_connections(engine)
+        assert demo_only(engine)
+        sql = "SELECT count(*) FROM core.ga4_report_rows WHERE report_def_id = 'events_daily'"
+        rows = await _call(client, access, "sql_query", {"project": STORY_PROJECT_ID, "sql": sql})
+        assert not rows.is_error, rows.content
+        assert rows.structured_content["rows"][0][0] > 0
+        store = ProjectStore(engine)
+        store.add_connection("ga4-own", source="ga4", level="account", display_name="Own GA4")
+        Vault(MasterKey.generate(), SqliteRecordStore(engine)).put(
+            credential_record_id("ga4-own"), '{"service_account_json": "fake"}'
+        )
+        assert not demo_only(engine)
+        assert DEMO_REFUSED in await _refused(
+            client, access, "sql_query", {"project": STORY_PROJECT_ID, "sql": sql}
+        )
+
+
 async def test_setup_token_reads_the_demo_beside_the_built_in_ecb_connection(
     data_dir: Path, captured: pytest.LogCaptureFixture
 ) -> None:

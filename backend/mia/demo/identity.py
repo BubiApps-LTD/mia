@@ -37,6 +37,7 @@ SOURCE_LABELS: dict[str, str] = {
     "app_store_connect": "App Store Connect",
     "google_play": "Google Play",
     "revenuecat": "RevenueCat",
+    "ga4": "GA4",
 }
 """The product name the panel shows for each demo source (P13.32): connection names never show raw keys."""
 
