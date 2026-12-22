@@ -9,6 +9,7 @@
   ``mia demo --seed`` wrote, and a rerun with another seed is refused (P22-R0-2).
 """
 
+import json
 from datetime import date
 from pathlib import Path
 
@@ -16,7 +17,7 @@ import pytest
 
 from mia import cli
 from mia.demo.generator import DemoConflictError, build_world, register_projects
-from mia.demo.identity import DEFAULT_SEED, build_identity
+from mia.demo.identity import DEFAULT_SEED, build_identity, project_slug
 from mia.demo.sandbox import DemoSandbox
 from mia.manage.setup import load_demo
 from mia.state import open_state, state_path
@@ -26,7 +27,10 @@ from mia.state.settings import get_setting, set_setting
 from mia.state.setup import DEMO_KEY, demo_seed
 
 END = "2026-09-30"
-_LEGACY = ("puzzle-pals", "habit-harbor", "snap-recipes")  # the demo project slugs before P22.01
+# the demo project names before P22.01, in seed order (kept out of living files, test_demo_identity.py)
+_RETIRED = Path(__file__).resolve().parents[1] / "fixtures" / "retired_demo_names.json"
+_LEGACY_NAMES: tuple[str, ...] = tuple(json.loads(_RETIRED.read_text(encoding="utf-8"))["names"])
+_LEGACY = tuple(project_slug(name) for name in _LEGACY_NAMES)
 
 
 def _legacy_demo(folder: Path) -> None:
@@ -38,7 +42,7 @@ def _legacy_demo(folder: Path) -> None:
         made: list[str] = []
         for index, slug in enumerate(_LEGACY):
             pid = f"prj-{slug}"
-            store.create_project(slug.replace("-", " ").title(), project_id=pid)
+            store.create_project(_LEGACY_NAMES[index], project_id=pid)
             made.append(pid)
             for app in identity.apps:
                 if app.project_id != identity.projects[index].project_id or app.platform != "ios":
@@ -74,7 +78,7 @@ def test_a_demo_of_an_earlier_version_is_refused_before_anything_is_written(
 
     err = capsys.readouterr().err
     assert "earlier MIA version" in err
-    assert "prj-puzzle-pals" in err
+    assert f"prj-{_LEGACY[0]}" in err
     assert "new data folder" in err
     assert _project_ids(tmp_path) == before  # no new project registered halfway
     lake = tmp_path / "lake"
