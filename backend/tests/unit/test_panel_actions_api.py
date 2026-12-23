@@ -274,6 +274,20 @@ async def test_stale_and_partial_outcomes_come_back_as_they_are(panel: Panel) ->
     assert partial["status"] == "partially_applied"
 
 
+async def test_the_review_events_carry_the_value_mia_read_back(panel: Panel) -> None:
+    """P24.28: getProposalReview returns each read-back field's live value; other events read null."""
+    proposal = await panel.propose(PAUSE_C1)
+    (action_id,) = [a["action_id"] for a in proposal["actions"]]
+    assert panel.post(f"/api/actions/{action_id}/approve", {}).json()["status"] == "applied"
+    review = panel.client.get(f"/api/actions/proposals/{proposal['proposal_id']}").json()
+    events = [e for e in review["events"] if e["action_id"] == action_id]
+    assert [e["to_status"] for e in events] == ["pending_approval", "approved", "dispatching", "applied"]
+    assert [e["read_back"] for e in events[:-1]] == [None, None, None]
+    read_back = events[-1]["read_back"]
+    assert read_back["fields"] == [{"field": "status", "expected": "PAUSED", "live": "PAUSED", "held": True}]
+    assert read_back["read_at"].endswith("Z")
+
+
 async def test_approve_all_covers_only_the_expanded_list_of_low_risk_actions(
     panel: Panel, monkeypatch: pytest.MonkeyPatch
 ) -> None:

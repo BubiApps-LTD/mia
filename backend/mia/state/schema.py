@@ -536,6 +536,9 @@ action_events = Table(
     Column("actor", Text, nullable=False),  # token:<id> / panel:<session> / system
     Column("detail", Text),
     Column("reason_code", Text),  # a rejection's code (P24.12, revision 0043); NULL otherwise
+    # the values read back after a send, a reconciliation or a manual check (P24.28, revision 0045): JSON
+    # {read_at, fields:[{field, expected, live, held}]}; NULL otherwise
+    Column("read_back", Text),
     Index("ix_action_events_action_id", "action_id", "event_id"),
 )
 

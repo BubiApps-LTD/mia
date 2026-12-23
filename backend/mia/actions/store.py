@@ -176,6 +176,14 @@ class EventRecord:
     detail: str | None
     reason_code: str | None = None
     """A rejection's code (P24.12); ``None`` for every other event and for older rejections."""
+    read_back: dict[str, Any] | None = None
+    """The values the engine read back on this event (P24.28): ``{read_at, fields: [{field, expected, live,
+    held}]}``; ``None`` for an event without a read-back and for every event written before revision 0045."""
+
+
+def _event_record(m: Mapping[str, Any]) -> EventRecord:
+    kept = m.get("read_back")
+    return EventRecord(**{**m, "read_back": None if kept is None else json.loads(kept)})
 
 
 def _action(row: Any) -> ActionRecord:
@@ -278,6 +286,7 @@ class ProposalStore:
         actor: str,
         detail: str | None,
         reason_code: str | None = None,
+        read_back: Mapping[str, Any] | None = None,
     ) -> None:
         conn.execute(
             insert(action_events).values(
@@ -288,14 +297,26 @@ class ProposalStore:
                 actor=actor,
                 detail=detail,
                 reason_code=reason_code,
+                read_back=None if read_back is None else dumps(read_back),
             )
         )
 
     def move(
-        self, conn: SAConnection, action_id: str, new: str, *, actor: str, now: datetime, detail: str | None
+        self,
+        conn: SAConnection,
+        action_id: str,
+        new: str,
+        *,
+        actor: str,
+        now: datetime,
+        detail: str | None,
+        read_back: Mapping[str, Any] | None = None,
     ) -> str:
-        """:meth:`transition` inside the caller's transaction ``conn``."""
-        return self._transition(conn, action_id, new, actor=actor, at=iso(now), detail=detail)
+        """:meth:`transition` inside the caller's transaction ``conn``; ``read_back`` is kept on the event
+        (P24.28)."""
+        return self._transition(
+            conn, action_id, new, actor=actor, at=iso(now), detail=detail, read_back=read_back
+        )
 
     def transition(
         self,
@@ -324,6 +345,7 @@ class ProposalStore:
         at: str,
         detail: str | None,
         reason_code: str | None = None,
+        read_back: Mapping[str, Any] | None = None,
     ) -> str:
         current = conn.execute(
             select(proposal_actions.c.status).where(proposal_actions.c.action_id == action_id)
@@ -338,15 +360,24 @@ class ProposalStore:
         )
         if moved.rowcount != 1:  # pragma: no cover - SQLite serializes writers; kept for other engines
             raise state_machine.TransitionError("the action changed status meanwhile")
-        self._event(conn, action_id, at, current, new, actor, detail, reason_code)
+        self._event(conn, action_id, at, current, new, actor, detail, reason_code, read_back)
         return str(current)
 
-    def note(self, conn: SAConnection, action_id: str, *, actor: str, now: datetime, detail: str) -> None:
+    def note(
+        self,
+        conn: SAConnection,
+        action_id: str,
+        *,
+        actor: str,
+        now: datetime,
+        detail: str,
+        read_back: Mapping[str, Any] | None = None,
+    ) -> None:
         """Append an audit event that does not change the status (e.g. a manual step not verified yet)."""
         current = conn.execute(
             select(proposal_actions.c.status).where(proposal_actions.c.action_id == action_id)
         ).scalar_one()
-        self._event(conn, action_id, iso(now), current, current, actor, detail)
+        self._event(conn, action_id, iso(now), current, current, actor, detail, read_back=read_back)
 
     def expire_due(self, now: datetime) -> list[str]:
         """Expire every ``pending_approval`` action whose proposal lifetime is over and every
@@ -474,7 +505,7 @@ class ProposalStore:
                 .where(action_events.c.action_id.in_(sorted(action_ids)))
                 .order_by(action_events.c.event_id)
             ).all()
-        return [EventRecord(**r._mapping) for r in rows]
+        return [_event_record(dict(r._mapping)) for r in rows]
 
     def blocking(
         self, source: str, connection_id: str, entity: str, conn: SAConnection | None = None

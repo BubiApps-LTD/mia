@@ -284,6 +284,16 @@
             ],
             "title": "From Status"
           },
+          "read_back": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReadBack"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "reason_code": {
             "anyOf": [
               {
@@ -7405,6 +7415,55 @@
           "truncated"
         ],
         "title": "QueryRows",
+        "type": "object"
+      },
+      "ReadBack": {
+        "additionalProperties": false,
+        "properties": {
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/ReadBackField"
+            },
+            "title": "Fields",
+            "type": "array"
+          },
+          "read_at": {
+            "title": "Read At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "read_at",
+          "fields"
+        ],
+        "title": "ReadBack",
+        "type": "object"
+      },
+      "ReadBackField": {
+        "additionalProperties": false,
+        "properties": {
+          "expected": {
+            "title": "Expected"
+          },
+          "field": {
+            "title": "Field",
+            "type": "string"
+          },
+          "held": {
+            "title": "Held",
+            "type": "boolean"
+          },
+          "live": {
+            "title": "Live"
+          }
+        },
+        "required": [
+          "field",
+          "expected",
+          "live",
+          "held"
+        ],
+        "title": "ReadBackField",
         "type": "object"
       },
       "ReadDenyInfo": {

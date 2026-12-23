@@ -286,3 +286,42 @@ def test_older_calls_upgrade_with_a_null_project(tmp_path: Path) -> None:
         assert conn.execute("SELECT tool, arguments, project_id FROM mcp_calls").fetchall() == [
             ("sql_query", '{"project": "p1"}', None)
         ]
+
+
+# --- 5. revision 0045 (P24.28): events written before MIA kept the read-back read NULL ----------------------
+
+
+def test_older_events_upgrade_with_a_null_read_back(tmp_path: Path) -> None:
+    from alembic import command
+
+    from mia.state.db import create_state_engine
+    from mia.state.migrations import _config, upgrade_engine
+
+    path = tmp_path / "state.sqlite"
+    old = create_state_engine(path)
+    with old.connect() as alembic_conn:
+        command.upgrade(_config(alembic_conn), "0044")
+    old.dispose()
+    with sqlite3.connect(path) as conn:
+        assert "read_back" not in {row[1] for row in conn.execute('PRAGMA table_info("action_events")')}
+        conn.execute("PRAGMA foreign_keys = OFF")
+        _insert_minimal(
+            conn,
+            "action_events",
+            {
+                "action_id": "act_old",
+                "at": "2026-12-01T09:00:00Z",
+                "from_status": "dispatching",
+                "to_status": "applied",
+                "actor": "system",
+                "detail": "read-back at 2026-12-01T09:00:00Z matches every changed field",
+            },
+        )
+    engine = create_state_engine(path)
+    upgrade_engine(engine)
+    upgrade_engine(engine)  # a second upgrade is a no-op
+    engine.dispose()
+    with sqlite3.connect(path) as conn:
+        assert conn.execute("SELECT to_status, detail, read_back FROM action_events").fetchall() == [
+            ("applied", "read-back at 2026-12-01T09:00:00Z matches every changed field", None)
+        ]

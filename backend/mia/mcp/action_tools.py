@@ -131,6 +131,7 @@ UNTRUSTED_FIELDS: Final = (
     "actions[].warnings",
     "actions[].reject_reason",
     "events[].detail",
+    "events[].read_back.fields[].live",
 )
 UNDO_PROPOSE: Final = "actions_undo_propose"
 VERIFY_MANUAL: Final = "action_verify_manual"
@@ -299,6 +300,18 @@ class ActionDetail(BaseModel):
     )
 
 
+class ReadBackField(BaseModel):
+    field: str
+    expected: Any
+    live: Any
+    held: bool
+
+
+class ReadBackKept(BaseModel):
+    read_at: str
+    fields: list[ReadBackField]
+
+
 class Event(BaseModel):
     action_id: str
     at: str
@@ -307,6 +320,13 @@ class Event(BaseModel):
     actor: str
     detail: str | None
     reason_code: RejectCode | None = Field(default=None, description="A rejection's code; null otherwise.")
+    read_back: ReadBackKept | None = Field(
+        default=None,
+        description="An event the engine wrote after reading the entity back (a send, a reconciliation or "
+        "a manual verification): read_at and, for every field of the change, the value sent (expected), "
+        "the live value the platform reported (live, untrusted data) and held (live equals expected). "
+        "Null for other events and events written before MIA kept it.",
+    )
 
 
 class ProposalDetail(_Out):

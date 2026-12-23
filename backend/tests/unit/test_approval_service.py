@@ -104,7 +104,7 @@ class Platform(FakePlatform):
     """The P9.01 fake account plus writes: ``fault`` decides what the next dispatch does."""
 
     sent: list[DispatchRequest] = field(default_factory=list)
-    fault: str | None = None  # reject | manual | timeout | lost | partial | ignore
+    fault: str | None = None  # reject | manual | timeout | lost | partial | ignore | drift | move
     seen_at_call: list[tuple[str, bool]] = field(default_factory=list)
     engine: Engine | None = None
 
@@ -130,12 +130,17 @@ class Platform(FakePlatform):
         fields = self.entities[request.entity]
         if fault == "ignore":
             return
+        if fault == "drift":  # nothing applied and the platform's own automation set another value
+            fields["daily_budget"] = "42.00"
+            return
         if fault == "lost":  # an HTTP 503 that applied nothing: the outcome is unknown
             raise TimeoutError
         changes = dict(request.after)
         if fault == "partial":
             changes.popitem()
         fields.update(changes)
+        if fault == "move":  # the platform moved the entity to another budget resource
+            fields["budget_resource"] = "budgets/7"
         if fault == "timeout":
             raise TimeoutError
 
@@ -653,3 +658,110 @@ async def test_reject_records_reason_code_and_agent_reads_it(site: Site) -> None
     (fresh,) = await proposed(site, PAUSE_C1)
     action, _ = await _agent_reads(site, fresh)
     assert (action["reject_reason_code"], action["reject_reason"]) == (None, None)
+
+
+# --- the kept read-back (P24.28) -------------------------------------------------------------------------
+
+READ_AT = "2026-10-31T09:00:00Z"
+"""The fake platform's read time (``T0``)."""
+
+
+def read_back(site: Site, action_id: str) -> tuple[str, dict[str, Any] | None]:
+    """The last event of the action: its detail and the read-back it kept."""
+    last = site.store().events([action_id])[-1]
+    return str(last.detail), last.read_back
+
+
+async def test_a_mismatch_keeps_each_field_s_live_value_and_the_detail_unchanged(site: Site) -> None:
+    action_id, approval = await approved(site, DECREASE_S1)
+    site.platform.fault = "drift"
+    assert (await site.approvals.execute(approval)).status == "failed"
+    detail, kept = read_back(site, action_id)
+    assert detail == f"read-back at {READ_AT}: not applied (daily_budget)"
+    assert kept == {
+        "read_at": READ_AT,
+        "fields": [{"field": "daily_budget", "expected": "30.00", "live": "42.00", "held": False}],
+    }
+    _, events = await _agent_reads(site, action_id)  # actions_get carries it (output schema validated)
+    assert events[-1]["read_back"] == kept
+    assert [e["read_back"] for e in events[:-1]] == [None] * (len(events) - 1)
+
+
+async def test_an_applied_change_keeps_every_field_held(site: Site) -> None:
+    action_id, approval = await approved(site)
+    assert (await site.approvals.execute(approval)).status == "applied"
+    detail, kept = read_back(site, action_id)
+    assert detail == f"read-back at {READ_AT} matches every changed field"
+    assert kept == {
+        "read_at": READ_AT,
+        "fields": [{"field": "status", "expected": "PAUSED", "live": "PAUSED", "held": True}],
+    }
+
+
+async def test_a_partial_change_keeps_both_fields(site: Site) -> None:
+    action_id, approval = await approved(site, TWO_FIELDS_S1)
+    site.platform.fault = "partial"
+    assert (await site.approvals.execute(approval)).status == "partially_applied"
+    _, kept = read_back(site, action_id)
+    assert kept is not None
+    assert kept["fields"] == [
+        {"field": "countries", "expected": "DE,FR", "live": "DE,FR", "held": True},
+        {"field": "daily_budget", "expected": "41.00", "live": "40.00", "held": False},
+    ]
+
+
+async def test_a_moved_budget_resource_is_kept_as_not_held(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(ALL_SPECS, ("meta_ads", "set_daily_budget"), BudgetOnResource())
+    site.platform.entities["adset/s1"]["budget_resource"] = "budgets/9"
+    rules = site.proposals.guardrails()
+    rules.set_budget_ceiling(CONN, "adset/s1", "60", "USD", actor="test")
+    rules.set_account_limit(CONN, "20", "USD", actor="test")
+    action_id, approval = await approved(site, BUDGET_S1, reauthenticated=True)
+    site.platform.fault = "move"
+    assert (await site.approvals.execute(approval)).status == "partially_applied"
+    detail, kept = read_back(site, action_id)
+    assert detail.startswith(f"read-back at {READ_AT}: applied none; not applied budget_resource")
+    assert kept == {
+        "read_at": READ_AT,
+        "fields": [
+            {"field": "budget_resource", "expected": "budgets/9", "live": "budgets/7", "held": False},
+            {"field": "daily_budget", "expected": "48.00", "live": "48.00", "held": True},
+        ],
+    }
+
+
+async def test_reconciliation_keeps_the_read_back(site: Site) -> None:
+    action_id, approval = await approved(site, DECREASE_S1)
+    site.platform.fault = "timeout"
+    assert (await site.approvals.execute(approval)).status == "unknown"
+    assert read_back(site, action_id)[1] is None  # nothing was read back yet
+    assert [o.status for o in await site.approvals.reconcile()] == ["reconciled_applied"]
+    _, kept = read_back(site, action_id)
+    assert kept == {
+        "read_at": READ_AT,
+        "fields": [{"field": "daily_budget", "expected": "30.00", "live": "30.00", "held": True}],
+    }
+
+
+async def test_a_manual_verification_keeps_the_read_back_open_or_applied(site: Site) -> None:
+    action_id, approval = await approved(site)
+    site.platform.fault = "manual"
+    assert (await site.approvals.execute(approval)).status == "manual_required"
+    assert read_back(site, action_id)[1] is None
+    not_yet = await site.approvals.verify_manual(action_id, session_id=SESSION)
+    assert not_yet.status == "manual_required"
+    detail, kept = read_back(site, action_id)
+    assert detail == f"not verified: read-back at {READ_AT} shows no change yet (status)"
+    assert kept == {
+        "read_at": READ_AT,
+        "fields": [{"field": "status", "expected": "PAUSED", "live": "ACTIVE", "held": False}],
+    }
+    site.platform.entities["campaign/c1"]["status"] = "PAUSED"  # the user applied it in the platform UI
+    assert (await site.approvals.verify_manual(action_id, session_id=SESSION)).status == "applied"
+    _, kept = read_back(site, action_id)
+    assert kept == {
+        "read_at": READ_AT,
+        "fields": [{"field": "status", "expected": "PAUSED", "live": "PAUSED", "held": True}],
+    }

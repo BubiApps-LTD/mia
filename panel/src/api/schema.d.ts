@@ -2441,6 +2441,7 @@ export interface components {
             detail: string | null;
             /** From Status */
             from_status: string | null;
+            read_back?: components["schemas"]["ReadBack"] | null;
             /** Reason Code */
             reason_code?: ("too_large" | "wrong_target" | "stale_data" | "not_now" | "other") | null;
             /** To Status */
@@ -4737,6 +4738,24 @@ export interface components {
             scope: string;
             /** Truncated */
             truncated: boolean;
+        };
+        /** ReadBack */
+        ReadBack: {
+            /** Fields */
+            fields: components["schemas"]["ReadBackField"][];
+            /** Read At */
+            read_at: string;
+        };
+        /** ReadBackField */
+        ReadBackField: {
+            /** Expected */
+            expected: unknown;
+            /** Field */
+            field: string;
+            /** Held */
+            held: boolean;
+            /** Live */
+            live: unknown;
         };
         /** ReadDenyInfo */
         ReadDenyInfo: {

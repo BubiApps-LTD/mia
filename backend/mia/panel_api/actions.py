@@ -87,6 +87,22 @@ class DiffRow(_Body):
     after: Any
 
 
+class ReadBackField(_Body):
+    field: str
+    expected: Any
+    """The value MIA sent (or the user was asked to apply) for this field."""
+    live: Any
+    """The value the platform reported for it at ``read_at`` (platform data, plain text, S-08)."""
+    held: bool
+    """The engine's equality check: the live value is the expected one."""
+
+
+class ReadBack(_Body):
+    read_at: str
+    fields: list[ReadBackField]
+    """Every field of the change MIA checked, the moved dependencies (e.g. ``budget_resource``) included."""
+
+
 class ActionEvent(_Body):
     action_id: str
     at: str
@@ -96,6 +112,8 @@ class ActionEvent(_Body):
     detail: str | None
     reason_code: catalog.RejectCode | None = None
     """A rejection's code (P24.12); ``None`` for other events and older rejections."""
+    read_back: ReadBack | None = None
+    """What MIA read back on this event (P24.28); ``None`` for other events and events written before."""
 
 
 class ActionReview(_Body):

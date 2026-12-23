@@ -1127,6 +1127,18 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
             "default": null,
             "description": "A rejection's code; null otherwise.",
             "title": "Reason Code"
+          },
+          "read_back": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ReadBackKept"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "An event the engine wrote after reading the entity back (a send, a reconciliation or a manual verification): read_at and, for every field of the change, the value sent (expected), the live value the platform reported (live, untrusted data) and held (live equals expected). Null for other events and events written before MIA kept it."
           }
         },
         "required": [
@@ -1138,6 +1150,53 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
           "detail"
         ],
         "title": "Event",
+        "type": "object"
+      },
+      "ReadBackField": {
+        "properties": {
+          "field": {
+            "title": "Field",
+            "type": "string"
+          },
+          "expected": {
+            "title": "Expected"
+          },
+          "live": {
+            "title": "Live"
+          },
+          "held": {
+            "title": "Held",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "field",
+          "expected",
+          "live",
+          "held"
+        ],
+        "title": "ReadBackField",
+        "type": "object"
+      },
+      "ReadBackKept": {
+        "properties": {
+          "read_at": {
+            "title": "Read At",
+            "type": "string"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/$defs/ReadBackField"
+            },
+            "title": "Fields",
+            "type": "array"
+          }
+        },
+        "required": [
+          "read_at",
+          "fields"
+        ],
+        "title": "ReadBackKept",
         "type": "object"
       },
       "UntrustedFields": {

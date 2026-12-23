@@ -38,7 +38,7 @@ MIA never sends anything for a manual step.
 import hashlib
 import hmac
 import secrets
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
@@ -52,7 +52,16 @@ from sqlalchemy.exc import IntegrityError
 from mia.actions import catalog, executor, state_machine
 from mia.actions.dispatch import Dispatcher, DispatchRequest
 from mia.actions.guardrails import GuardrailStore, GuardrailViolation, Planned, evaluate, reservation
-from mia.actions.manual import ManualLink, ManualSteps, Outcome, changed_held, compare, reason_detail, short
+from mia.actions.manual import (
+    ManualLink,
+    ManualSteps,
+    Outcome,
+    changed_held,
+    compare,
+    kept_read_back,
+    reason_detail,
+    short,
+)
 from mia.actions.platforms import WRITE_SPECS
 from mia.actions.proposals import STATUS_FIELD, Assignment, LiveRead, assigned
 from mia.actions.spec import ActionRejectedError, Impact, WriteSpecs
@@ -194,8 +203,18 @@ class ApprovalService:
                 select(action_approvals.c.approval_id).where(action_approvals.c.action_id == action_id)
             ).scalar_one_or_none()
 
-    def _move(self, action_id: str, old: str, new: str, detail: str, *, release: bool = False) -> Outcome:
-        """Move ``action_id`` from ``old`` to ``new`` (and release its entity lock) in one transaction."""
+    def _move(
+        self,
+        action_id: str,
+        old: str,
+        new: str,
+        detail: str,
+        *,
+        release: bool = False,
+        read_back: Mapping[str, Any] | None = None,
+    ) -> Outcome:
+        """Move ``action_id`` from ``old`` to ``new`` (and release its entity lock) in one transaction;
+        ``read_back`` (P24.28) is kept on the event."""
         store, now = self._store(), self._clock()
         with self._engine().begin() as conn:
             current = conn.execute(
@@ -203,7 +222,7 @@ class ApprovalService:
             ).scalar_one()
             if current != old:
                 return Outcome(action_id, str(current), "the action changed status meanwhile")
-            store.move(conn, action_id, new, actor=SYSTEM, now=now, detail=short(detail))
+            store.move(conn, action_id, new, actor=SYSTEM, now=now, detail=short(detail), read_back=read_back)
             if release:
                 self._release(conn, action_id, new, now)
         return Outcome(action_id, new, detail)
@@ -581,10 +600,17 @@ class ApprovalService:
         )
 
     async def _moved(
-        self, action_id: str, old: str, new: str, detail: str, *, release: bool = False
+        self,
+        action_id: str,
+        old: str,
+        new: str,
+        detail: str,
+        *,
+        release: bool = False,
+        read_back: Mapping[str, Any] | None = None,
     ) -> Outcome:
         return await anyio.to_thread.run_sync(
-            partial(self._move, action_id, old, new, detail, release=release)
+            partial(self._move, action_id, old, new, detail, release=release, read_back=read_back)
         )
 
     async def _settle(self, action: ActionRecord, result: str, detail: str | None) -> Outcome:
@@ -605,12 +631,18 @@ class ApprovalService:
         except Exception as exc:  # sent but not verified: reconcile later
             failure = type(exc).__name__
         else:
-            status, note = self._verdict(action, live, "")
-            return await self._moved(aid, "dispatching", status, note, release=True)
+            status, note, kept = self._verdict(action, live, "")
+            return await self._moved(aid, "dispatching", status, note, release=True, read_back=kept)
         return await self._moved(aid, "dispatching", "unknown", f"sent, but the read-back failed ({failure})")
 
     @staticmethod
-    def _verdict(action: ActionRecord, live: LiveEntity, prefix: str) -> tuple[str, str]:
+    def _verdict(action: ActionRecord, live: LiveEntity, prefix: str) -> tuple[str, str, dict[str, Any]]:
+        """(status, audit detail, the read-back kept on the event, P24.28) of a read-back."""
+        status, note = ApprovalService._outcome(action, live, prefix)
+        return status, note, kept_read_back(action, live)
+
+    @staticmethod
+    def _outcome(action: ActionRecord, live: LiveEntity, prefix: str) -> tuple[str, str]:
         matching, differing = changed_held(action, live.fields)
         when = iso(live.read_at)
         if not differing:
@@ -682,8 +714,8 @@ class ApprovalService:
             except Exception as exc:  # still unknown; the next run tries again
                 out.append(Outcome(aid, "unknown", f"live read failed ({type(exc).__name__})"))
                 continue
-            status, note = self._verdict(action, live, "reconciled_")
-            out.append(await self._moved(aid, "unknown", status, note, release=True))
+            status, note, kept = self._verdict(action, live, "reconciled_")
+            out.append(await self._moved(aid, "unknown", status, note, release=True, read_back=kept))
         return out
 
     def _open_actions(self) -> list[tuple[ActionRecord, bool, bool]]:

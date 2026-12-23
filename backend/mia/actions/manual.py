@@ -67,6 +67,22 @@ def changed_held(action: ActionRecord, live: Mapping[str, Any]) -> tuple[list[st
     return [f for f in matching if action.before.get(f) != action.after[f]], differing
 
 
+def kept_read_back(action: ActionRecord, live: LiveEntity) -> dict[str, Any]:
+    """What the event of a read-back keeps (P24.28): the read time and, for every field of ``after``, the
+    value sent, the source-reported live value and whether it holds (the same equality as :func:`compare`).
+    Platform data as read; nothing is derived (U-01)."""
+    fields = sorted(action.after)
+    now = plain({f: live.fields.get(f) for f in fields})
+    expected = plain(dict(action.after))
+    return {
+        "read_at": iso(live.read_at),
+        "fields": [
+            {"field": f, "expected": expected[f], "live": now[f], "held": now[f] == expected[f]}
+            for f in fields
+        ],
+    }
+
+
 def short(text: str) -> str:
     """An audit detail cut to :data:`MAX_DETAIL` characters."""
     return text if len(text) <= MAX_DETAIL else text[: MAX_DETAIL - 3] + "..."
@@ -168,6 +184,7 @@ class ManualSteps:
             )
             matching, differing = changed_held(action, live.fields)
             when = iso(live.read_at)
+            kept = kept_read_back(action, live)
             if moved:
                 note = "not verified: the entity moved to another campaign"
             elif not differing:
@@ -175,7 +192,7 @@ class ManualSteps:
                     f"applied manually in the platform UI; read-back at {when} matches every changed field"
                 )
                 return await anyio.to_thread.run_sync(
-                    partial(self._settle, self.close, action_id, APPLIED, actor, detail)
+                    partial(self._settle, self.close, action_id, APPLIED, actor, detail, read_back=kept)
                 )
             elif matching:
                 note = (
@@ -184,13 +201,22 @@ class ManualSteps:
                 )
             else:
                 note = f"not verified: read-back at {when} shows no change yet ({', '.join(differing)})"
+            return await anyio.to_thread.run_sync(
+                partial(self._settle, self.note, action_id, actor, note, read_back=kept)
+            )
         return await anyio.to_thread.run_sync(partial(self._settle, self.note, action_id, actor, note))
 
-    def _settle(self, write: Callable[..., Outcome], action_id: str, *args: str) -> Outcome:
+    def _settle(
+        self,
+        write: Callable[..., Outcome],
+        action_id: str,
+        *args: str,
+        read_back: Mapping[str, Any] | None = None,
+    ) -> Outcome:
         """Run a verification's closing or note; when another verification applied the step after this one
         found it open (an overlapping retry, P17 review round 2), return that stored result, the same one a
         later retry returns, instead of ``moved meanwhile``."""
-        outcome = write(action_id, *args)
+        outcome = write(action_id, *args, read_back=read_back)
         if outcome.status != APPLIED or outcome.detail != MOVED:
             return outcome
         return self.verified(action_id) or outcome
@@ -200,7 +226,15 @@ class ManualSteps:
         self.open_step(action_id)
         return self.close(action_id, "cancelled", actor, detail)
 
-    def close(self, action_id: str, new: str, actor: str, detail: str) -> Outcome:
+    def close(
+        self,
+        action_id: str,
+        new: str,
+        actor: str,
+        detail: str,
+        *,
+        read_back: Mapping[str, Any] | None = None,
+    ) -> Outcome:
         """Move an open manual step to ``new``; ``moved meanwhile`` if it is no longer open.
 
         The read of the step and its move are one ``BEGIN IMMEDIATE`` transaction
@@ -211,10 +245,20 @@ class ManualSteps:
             current = store.action(action_id, conn)
             if current is None or current.status != MANUAL:
                 return Outcome(action_id, current.status if current else "unknown", MOVED)
-            store.move(conn, action_id, new, actor=actor, now=self._clock(), detail=short(detail))
+            store.move(
+                conn,
+                action_id,
+                new,
+                actor=actor,
+                now=self._clock(),
+                detail=short(detail),
+                read_back=read_back,
+            )
         return Outcome(action_id, new, detail)
 
-    def note(self, action_id: str, actor: str, detail: str) -> Outcome:
+    def note(
+        self, action_id: str, actor: str, detail: str, *, read_back: Mapping[str, Any] | None = None
+    ) -> Outcome:
         """Audit a read-back that did not verify the step; the step stays open (one immediate transaction,
         as ``close``)."""
         store = self._store()
@@ -222,5 +266,7 @@ class ManualSteps:
             current = store.action(action_id, conn)
             if current is None or current.status != MANUAL:
                 return Outcome(action_id, current.status if current else "unknown", MOVED)
-            store.note(conn, action_id, actor=actor, now=self._clock(), detail=short(detail))
+            store.note(
+                conn, action_id, actor=actor, now=self._clock(), detail=short(detail), read_back=read_back
+            )
         return Outcome(action_id, MANUAL, detail)

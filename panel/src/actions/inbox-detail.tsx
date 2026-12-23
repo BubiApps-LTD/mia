@@ -220,52 +220,124 @@ function DecisionBar({
   );
 }
 
-/** At proposal, proposed and (once applied) read back, side by side per field. */
-function ValuesTable({ action, readBack }: { action: ActionReview; readBack: boolean }) {
+type Event = ProposalReview["events"][number];
+type ReadBack = NonNullable<Event["read_back"]>;
+
+/** Statuses the engine sets only after reading the entity back (`approval.py` `_verdict`). */
+const READ_BACK_STATUSES = new Set([
+  "applied",
+  "partially_applied",
+  "reconciled_applied",
+  "reconciled_failed",
+  "reconciled_partially_applied",
+]);
+
+/** The newest read-back MIA kept for the action (P24.28), or null. */
+function keptReadBack(events: readonly Event[]): ReadBack | null {
+  for (const event of [...events].reverse()) {
+    if (event.read_back !== undefined && event.read_back !== null) return event.read_back;
+  }
+  return null;
+}
+
+/**
+ * One field's outcome in words from the engine's own check (`held`): a changed field that holds is
+ * "Applied", unless a dependency it is read through moved ("Not confirmed", as the engine's note says); a
+ * dependency that holds is "Unchanged"; any field that does not hold is "Not applied". Nothing derived.
+ */
+function outcomeWord(field: ReadBack["fields"][number], changed: boolean, moved: boolean): string {
+  if (!field.held) return "Not applied";
+  if (!changed) return "Unchanged";
+  return moved ? "Not confirmed" : "Applied";
+}
+
+/**
+ * At proposal, proposed and (once sent) the value MIA read back with each field's outcome, side by side per
+ * field (P24.28). The columns are the changed fields plus every dependency the read-back checked (a moved
+ * budget resource gets its own column). The read-back row shows the platform's live values as kept on the
+ * event, never the proposed ones.
+ */
+function ValuesTable({ action, events }: { action: ActionReview; events: readonly Event[] }) {
   const currency = actionCurrency(action);
+  const kept = keptReadBack(events);
+  const changed = new Set(action.diff.map((d) => d.field));
+  const fields = [
+    ...action.diff.map((d) => d.field),
+    ...(kept?.fields.map((f) => f.field).filter((f) => !changed.has(f)) ?? []),
+  ];
+  const suggested = (field: string): unknown => {
+    const row = action.diff.find((d) => d.field === field);
+    return row !== undefined ? row.after : kept?.fields.find((f) => f.field === field)?.expected;
+  };
+  const before = (field: string): unknown => {
+    const row = action.diff.find((d) => d.field === field);
+    return row !== undefined ? row.before : action.before[field];
+  };
+  const moved = kept?.fields.some((f) => !changed.has(f.field) && !f.held) ?? false;
+  const readStatus =
+    READ_BACK_STATUSES.has(action.status) ||
+    (action.status === "failed" &&
+      events.some((e) => e.to_status === "failed" && isReadBack(e.detail)));
+  const cell = (field: string, value: unknown) => (
+    <TableCell key={field} className="font-mono break-words whitespace-normal">
+      {fieldValueText(field, value, currency)}
+    </TableCell>
+  );
   return (
-    <Table aria-label="Values">
-      <TableHeader>
-        <TableRow>
-          <TableHead>
-            <span className="sr-only">Value</span>
-          </TableHead>
-          {action.diff.map((d) => (
-            <TableHead key={d.field}>{fieldLabel(d.field)}</TableHead>
-          ))}
-        </TableRow>
-      </TableHeader>
-      <TableBody>
-        <TableRow>
-          <TableHead scope="row">When suggested</TableHead>
-          {action.diff.map((d) => (
-            <TableCell key={d.field} className="font-mono break-words whitespace-normal">
-              {fieldValueText(d.field, d.before, currency)}
-            </TableCell>
-          ))}
-        </TableRow>
-        <TableRow>
-          <TableHead scope="row">Suggested</TableHead>
-          {action.diff.map((d) => (
-            <TableCell key={d.field} className="font-mono break-words whitespace-normal">
-              {fieldValueText(d.field, d.after, currency)}
-            </TableCell>
-          ))}
-        </TableRow>
-        {readBack ? (
+    <>
+      <Table aria-label="Values">
+        <TableHeader>
           <TableRow>
-            <TableHead scope="row">
-              Read back <UtcTime value={action.updated_at} />
+            <TableHead>
+              <span className="sr-only">Value</span>
             </TableHead>
-            {action.diff.map((d) => (
-              <TableCell key={d.field} className="font-mono break-words whitespace-normal">
-                {fieldValueText(d.field, d.after, currency)}
-              </TableCell>
+            {fields.map((field) => (
+              <TableHead key={field}>{fieldLabel(field)}</TableHead>
             ))}
           </TableRow>
-        ) : null}
-      </TableBody>
-    </Table>
+        </TableHeader>
+        <TableBody>
+          <TableRow>
+            <TableHead scope="row">When suggested</TableHead>
+            {fields.map((field) => cell(field, before(field)))}
+          </TableRow>
+          <TableRow>
+            <TableHead scope="row">Suggested</TableHead>
+            {fields.map((field) => cell(field, suggested(field)))}
+          </TableRow>
+          {kept === null ? null : (
+            <>
+              <TableRow>
+                <TableHead scope="row">
+                  Read back <UtcTime value={kept.read_at} />
+                </TableHead>
+                {fields.map((field) =>
+                  cell(field, kept.fields.find((f) => f.field === field)?.live ?? null),
+                )}
+              </TableRow>
+              <TableRow>
+                <TableHead scope="row">Outcome</TableHead>
+                {fields.map((field) => {
+                  const read = kept.fields.find((f) => f.field === field);
+                  return (
+                    <TableCell key={field}>
+                      {read === undefined
+                        ? "Not read"
+                        : outcomeWord(read, changed.has(field), moved)}
+                    </TableCell>
+                  );
+                })}
+              </TableRow>
+            </>
+          )}
+        </TableBody>
+      </Table>
+      {kept === null && readStatus ? (
+        <p className="text-sm text-muted-foreground">
+          MIA did not keep the value it read back for this change.
+        </p>
+      ) : null}
+    </>
   );
 }
 
@@ -441,7 +513,6 @@ function AdDetail({ item }: { item: Extract<InboxItem, { kind: "ad" }> }) {
   const state = adState(action.status);
   const current = joined(action, "before");
   const proposed = joined(action, "after");
-  const applied = action.status === "applied" || action.status === "reconciled_applied";
 
   async function reject(code: RejectCode, text: string) {
     setBusy(true);
@@ -477,7 +548,7 @@ function AdDetail({ item }: { item: Extract<InboxItem, { kind: "ad" }> }) {
           {data.project_name}
         </p>
       </header>
-      <ValuesTable action={action} readBack={applied} />
+      <ValuesTable action={action} events={events} />
       <StateExplanation action={action} detail={detail} masterOn={settings.data?.master_switch} />
       {action.status === "pending_approval" ? (
         <>

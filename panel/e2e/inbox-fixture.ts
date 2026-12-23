@@ -3,17 +3,46 @@
 // P24.04: the Approvals inbox fixture of the capture harness. The walk's fresh instance has no proposal
 // and no held memory write, so the inbox states (G-VISUAL: every state in both themes) are captured from
 // these answers, routed in place of `GET /api/actions`, the proposal review and the held writes of the
-// walk's project. Every value is synthetic.
+// walk's project. Every value is synthetic; the details are the engine's own strings (approval.py) and the
+// read-backs the values it keeps for each diff (P24.28).
 
 const AT = "2026-12-21T10:40:00Z";
 const LATER = "2026-12-21T14:11:00Z";
+
+type ReadBackField = { field: string; expected: unknown; live: unknown; held: boolean };
+
+/** The read-back of a 40.00 -> 45.00 budget change on budget resource `seq`; `live` is the budget read. */
+function budgetRead(
+  seq: number,
+  live: string,
+  resource = seq,
+): { read_at: string; fields: ReadBackField[] } {
+  return {
+    read_at: LATER,
+    fields: [
+      {
+        field: "budget_resource",
+        expected: `customers/1/campaignBudgets/${String(seq)}`,
+        live: `customers/1/campaignBudgets/${String(resource)}`,
+        held: resource === seq,
+      },
+      { field: "daily_budget", expected: "45.00", live, held: live === "45.00" },
+    ],
+  };
+}
 
 /** One action per inbox state: its id, the capture's name, its status and the event that set it. */
 export const INBOX_STATES: {
   id: string;
   name: string;
   status: string;
-  event?: { to_status: string; actor: string; detail: string | null; reason_code?: string };
+  event?: {
+    to_status: string;
+    actor: string;
+    detail: string | null;
+    reason_code?: string;
+    read_back?: { read_at: string; fields: ReadBackField[] };
+  };
 }[] = [
   { id: "act_wait", name: "pending", status: "pending_approval" },
   {
@@ -23,7 +52,7 @@ export const INBOX_STATES: {
     event: {
       to_status: "stale",
       actor: "system",
-      detail: "live daily_budget is 42.00, proposed from 40.00",
+      detail: "changed on the platform since the proposal: daily_budget",
     },
   },
   {
@@ -38,15 +67,20 @@ export const INBOX_STATES: {
     status: "applied",
     event: {
       to_status: "applied",
-      actor: "panel:capture",
+      actor: "system",
       detail: "read-back at 2026-12-21T14:11:00Z matches every changed field",
+      read_back: budgetRead(4, "45.00"),
     },
   },
   {
     id: "act_failed",
     name: "apply-failed",
     status: "failed",
-    event: { to_status: "failed", actor: "system", detail: "the platform refused the budget" },
+    event: {
+      to_status: "failed",
+      actor: "system",
+      detail: "the platform refused it: the budget is below the minimum for this campaign",
+    },
   },
   {
     id: "act_mismatch",
@@ -56,6 +90,7 @@ export const INBOX_STATES: {
       to_status: "failed",
       actor: "system",
       detail: "read-back at 2026-12-21T14:11:00Z: not applied (daily_budget)",
+      read_back: budgetRead(6, "42.00"),
     },
   },
   {
@@ -65,7 +100,7 @@ export const INBOX_STATES: {
     event: {
       to_status: "unknown",
       actor: "system",
-      detail: "sent, but the read-back failed (timeout)",
+      detail: "sent, but the read-back failed (TimeoutError)",
     },
   },
   {
@@ -75,7 +110,9 @@ export const INBOX_STATES: {
     event: {
       to_status: "partially_applied",
       actor: "system",
-      detail: "read-back at 2026-12-21T14:11:00Z: applied status; not applied daily_budget",
+      detail:
+        "read-back at 2026-12-21T14:11:00Z: applied none; not applied budget_resource; daily_budget read through the moved budget_resource, not confirmed",
+      read_back: budgetRead(8, "45.00", 3),
     },
   },
   {

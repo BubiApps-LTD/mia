@@ -882,6 +882,7 @@ class ProposalService:
                     "actor": e.actor,
                     "detail": e.detail,
                     "reason_code": e.reason_code,
+                    "read_back": e.read_back,
                 }
                 for e in trail
             ]

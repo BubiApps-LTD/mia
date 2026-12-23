@@ -1064,7 +1064,16 @@ const STATES: {
   status: string;
   word: string;
   says: string;
-  event?: { to_status: string; actor: string; detail: string | null; reason_code?: string };
+  event?: {
+    to_status: string;
+    actor: string;
+    detail: string | null;
+    reason_code?: string;
+    read_back?: {
+      read_at: string;
+      fields: { field: string; expected: unknown; live: unknown; held: boolean }[];
+    };
+  };
 }[] = [
   { id: "act_wait", status: "pending_approval", word: "Waiting for you", says: "Keep 40.00" },
   {
@@ -1094,6 +1103,11 @@ const STATES: {
       to_status: "applied",
       actor: "panel:sess-1",
       detail: "read-back at 2026-10-31T10:00:00Z matches every changed field",
+      // P24.28: the engine keeps the value it read back on the event
+      read_back: {
+        read_at: "2026-10-31T10:00:00Z",
+        fields: [{ field: "daily_budget", expected: "45.00", live: "45.00", held: true }],
+      },
     },
   },
   {
@@ -1113,6 +1127,10 @@ const STATES: {
       to_status: "failed",
       actor: "system",
       detail: "read-back at 2026-10-31T10:00:00Z: not applied (daily_budget)",
+      read_back: {
+        read_at: "2026-10-31T10:00:00Z",
+        fields: [{ field: "daily_budget", expected: "45.00", live: "42.00", held: false }],
+      },
     },
   },
   {
@@ -1834,5 +1852,177 @@ describe("Ad changes are named by their synced campaign (P24.26)", () => {
     expect(
       await screen.findByRole("heading", { level: 1, name: "2 suggested changes for Alpha" }),
     ).toBeInTheDocument();
+  });
+});
+
+type ReadBackField = { field: string; expected: unknown; live: unknown; held: boolean };
+
+/** One sent budget change per read-back outcome, with the event the engine writes (approval.py, P24.28). */
+function readBackServer(): FakeActions {
+  const server = new FakeActions();
+  const base = server.proposals.prop_1 as ProposalReview;
+  const budget = { field: "daily_budget", before: "40.00", after: "45.00" };
+  const sent = (
+    id: string,
+    seq: number,
+    status: string,
+    detail: string,
+    fields: ReadBackField[] | null,
+    diff = [budget],
+  ) => ({
+    action: action({
+      action_id: id,
+      seq,
+      source: "google_ads",
+      entity: `campaign/c${String(seq)}`,
+      action_type: "set_daily_budget",
+      status,
+      params: { amount: "45.00", currency: "USD" },
+      diff,
+      before: {
+        daily_budget: "40.00",
+        status: "ACTIVE",
+        budget_resource: "customers/1/campaignBudgets/9",
+        currency: "USD",
+      },
+      updated_at: "2026-10-31T10:05:00Z",
+    }),
+    event: {
+      action_id: id,
+      at: "2026-10-31T10:05:00Z",
+      from_status: "dispatching",
+      to_status: status,
+      actor: "system",
+      detail,
+      reason_code: null,
+      read_back: fields === null ? null : { read_at: "2026-10-31T10:00:00Z", fields },
+    },
+  });
+  const rows = [
+    sent(
+      "act_rb_mismatch",
+      1,
+      "failed",
+      "read-back at 2026-10-31T10:00:00Z: not applied (daily_budget)",
+      [{ field: "daily_budget", expected: "45.00", live: "42.00", held: false }],
+    ),
+    sent(
+      "act_rb_partial",
+      2,
+      "partially_applied",
+      "read-back at 2026-10-31T10:00:00Z: applied status; not applied daily_budget",
+      [
+        { field: "daily_budget", expected: "45.00", live: "40.00", held: false },
+        { field: "status", expected: "PAUSED", live: "PAUSED", held: true },
+      ],
+      [budget, { field: "status", before: "ACTIVE", after: "PAUSED" }],
+    ),
+    sent(
+      "act_rb_applied",
+      3,
+      "applied",
+      "read-back at 2026-10-31T10:00:00Z matches every changed field",
+      [
+        {
+          field: "budget_resource",
+          expected: "customers/1/campaignBudgets/9",
+          live: "customers/1/campaignBudgets/9",
+          held: true,
+        },
+        { field: "daily_budget", expected: "45.00", live: "45.00", held: true },
+      ],
+    ),
+    sent(
+      "act_rb_moved",
+      4,
+      "partially_applied",
+      "read-back at 2026-10-31T10:00:00Z: applied none; not applied budget_resource; daily_budget read through the moved budget_resource, not confirmed",
+      [
+        {
+          field: "budget_resource",
+          expected: "customers/1/campaignBudgets/9",
+          live: "customers/1/campaignBudgets/7",
+          held: false,
+        },
+        { field: "daily_budget", expected: "45.00", live: "45.00", held: true },
+      ],
+    ),
+    sent(
+      "act_rb_old",
+      5,
+      "applied",
+      "read-back at 2026-10-31T10:00:00Z matches every changed field",
+      null,
+    ),
+  ];
+  server.proposals = {
+    prop_rb: {
+      ...base,
+      proposal_id: "prop_rb",
+      statuses: {},
+      actions: rows.map((r) => r.action),
+      events: rows.map((r) => r.event),
+    },
+  };
+  return server;
+}
+
+async function valuesOf(
+  id: string,
+): Promise<{ detail: HTMLElement; row: (head: string) => string }> {
+  renderPanel(readBackServer(), `/actions?view=history&item=${id}`);
+  const detail = await screen.findByRole("region", { name: "Selected item" });
+  const values = await within(detail).findByRole("table", { name: "Values" });
+  const row = (head: string): string => {
+    const found = within(values)
+      .getAllByRole("row")
+      .find((r) => r.querySelector("th")?.textContent.startsWith(head) === true);
+    if (found === undefined) throw new Error(`no ${head} row`);
+    return Array.from(found.querySelectorAll("th, td"))
+      .map((cell) => cell.textContent)
+      .join(" | ");
+  };
+  return { detail, row };
+}
+
+describe("Approvals shows each field's live value and outcome (P24.28)", () => {
+  it("shows the value MIA read back and 'Not applied' for a mismatch", async () => {
+    const { row } = await valuesOf("act_rb_mismatch");
+    expect(row("Suggested")).toBe("Suggested | 45.00 USD");
+    expect(row("Read back")).toBe("Read back 2026-10-31 10:00 UTC | 42.00 USD");
+    expect(row("Outcome")).toBe("Outcome | Not applied");
+  });
+
+  it("shows every field of a partial change with its own outcome", async () => {
+    const { row } = await valuesOf("act_rb_partial");
+    expect(row("Read back")).toBe("Read back 2026-10-31 10:00 UTC | 40.00 USD | Paused");
+    expect(row("Outcome")).toBe("Outcome | Not applied | Applied");
+  });
+
+  it("shows the live value of an applied change and of the dependency it checked", async () => {
+    const { row } = await valuesOf("act_rb_applied");
+    expect(row("When suggested")).toBe(
+      "When suggested | 40.00 USD | customers/1/campaignBudgets/9",
+    );
+    expect(row("Read back")).toBe(
+      "Read back 2026-10-31 10:00 UTC | 45.00 USD | customers/1/campaignBudgets/9",
+    );
+    expect(row("Outcome")).toBe("Outcome | Applied | Unchanged");
+  });
+
+  it("gives a moved budget resource its own column and does not confirm the budget read through it", async () => {
+    const { row } = await valuesOf("act_rb_moved");
+    expect(row("Suggested")).toBe("Suggested | 45.00 USD | customers/1/campaignBudgets/9");
+    expect(row("Read back")).toBe(
+      "Read back 2026-10-31 10:00 UTC | 45.00 USD | customers/1/campaignBudgets/7",
+    );
+    expect(row("Outcome")).toBe("Outcome | Not confirmed | Not applied");
+  });
+
+  it("says so when MIA did not keep the read-back, and never prints the proposed value as read back", async () => {
+    const { detail, row } = await valuesOf("act_rb_old");
+    expect(detail).toHaveTextContent("MIA did not keep the value it read back for this change.");
+    expect(() => row("Read back")).toThrow();
+    expect(() => row("Outcome")).toThrow();
   });
 });
