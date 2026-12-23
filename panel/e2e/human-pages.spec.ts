@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -17,6 +17,9 @@ import { blockingFindings } from "./axe";
 
 const PANEL = join(dirname(fileURLToPath(import.meta.url)), "..");
 const OUT = process.env["MIA_CAPTURE_DIR"] || join(PANEL, "captures", "p2407");
+// P24.11: the G-VISUAL "after" captures of `/setup` (the "before" set is the pre-P24.11 build of the same
+// fixture, kept beside it in captures/p2411/before).
+const SETUP_OUT = process.env["MIA_SETUP_CAPTURE_DIR"] || join(PANEL, "captures", "p2411", "after");
 
 const LINK = "link-0123456789abcdef0123";
 const LATER = "2999-12-21T09:15:00Z";
@@ -555,34 +558,60 @@ const AGENT_FIRST: Scenario = {
   heading: /Let your agent set up MIA/,
 };
 
+/** Each `/setup` state is written to captures/p2411/after/<width>x<height>/ for G-VISUAL. */
+function setupCapture(viewport: { width: number; height: number }, name: string): string {
+  const folder = join(SETUP_OUT, `${String(viewport.width)}x${String(viewport.height)}`);
+  mkdirSync(folder, { recursive: true });
+  return join(folder, `${name}.png`);
+}
+
 for (const viewport of VIEWPORTS) {
-  test(`/setup keeps only the human steps at ${String(viewport.width)} px`, async ({ page }) => {
-    await page.setViewportSize(viewport);
-    await fakeApi(page, AGENT_FIRST);
-    await page.goto(AGENT_FIRST.path);
-    await expect(page.getByRole("heading", { level: 1, name: AGENT_FIRST.heading })).toBeVisible();
-    const progress = page.getByRole("navigation", { name: "Setup progress" });
-    await expect(progress.getByText("Admin password")).toHaveCount(0);
-    await expect(progress.getByText("Encryption key")).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Copy Claude Code command" })).toBeVisible();
-    await expect(page.getByRole("list", { name: "What your agent does" })).toBeVisible();
-    const noSideways = async () =>
-      page.evaluate(() => {
-        const root = (
-          globalThis as unknown as {
-            document: { scrollingElement: { scrollWidth: number; clientWidth: number } };
-          }
-        ).document.scrollingElement;
-        return root.scrollWidth - root.clientWidth;
-      });
-    expect(await noSideways(), "horizontal overflow in CSS pixels").toBeLessThanOrEqual(0);
-    // the way out: "Finish later" leaves the wizard for the panel
-    await expect(page.getByRole("button", { name: "Finish later" })).toBeVisible();
-    await page.getByText("Set up by hand", { exact: true }).click();
-    await expect(page.getByRole("button", { name: "Set up my apps" })).toBeVisible();
-    expect(await noSideways(), "horizontal overflow with Set up by hand open").toBeLessThanOrEqual(
-      0,
-    );
-    expect(await blockingFindings(page), "axe on /setup").toEqual([]);
-  });
+  for (const theme of ["light", "dark"] as const) {
+    test(`/setup keeps only the human steps at ${String(viewport.width)} px (${theme})`, async ({
+      page,
+    }) => {
+      await page.setViewportSize(viewport);
+      await page.addInitScript((value) => {
+        (
+          globalThis as unknown as { localStorage: { setItem: (k: string, v: string) => void } }
+        ).localStorage.setItem("mia.theme", value);
+      }, theme);
+      await fakeApi(page, AGENT_FIRST);
+      await page.goto(AGENT_FIRST.path);
+      await expect(
+        page.getByRole("heading", { level: 1, name: AGENT_FIRST.heading }),
+      ).toBeVisible();
+      const progress = page.getByRole("navigation", { name: "Setup progress" });
+      await expect(progress.getByText("Admin password")).toHaveCount(0);
+      await expect(progress.getByText("Encryption key")).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Copy Claude Code command" })).toBeVisible();
+      await expect(page.getByRole("list", { name: "What your agent does" })).toBeVisible();
+      const noSideways = async () =>
+        page.evaluate(() => {
+          const root = (
+            globalThis as unknown as {
+              document: { scrollingElement: { scrollWidth: number; clientWidth: number } };
+            }
+          ).document.scrollingElement;
+          return root.scrollWidth - root.clientWidth;
+        });
+      expect(await noSideways(), "horizontal overflow in CSS pixels").toBeLessThanOrEqual(0);
+      // the way out: "Finish later" leaves the wizard for the panel
+      await expect(page.getByRole("button", { name: "Finish later" })).toBeVisible();
+      const collapsed = setupCapture(viewport, `setup-agent-first-${theme}`);
+      await page.screenshot({ path: collapsed, fullPage: true });
+      await page.getByText("Set up by hand", { exact: true }).click();
+      await expect(page.getByRole("button", { name: "Set up my apps" })).toBeVisible();
+      expect(
+        await noSideways(),
+        "horizontal overflow with Set up by hand open",
+      ).toBeLessThanOrEqual(0);
+      expect(await blockingFindings(page), "axe on /setup").toEqual([]);
+      const byHand = setupCapture(viewport, `setup-by-hand-open-${theme}`);
+      await page.screenshot({ path: byHand, fullPage: true });
+      for (const shot of [collapsed, byHand]) {
+        expect(existsSync(shot), `G-VISUAL capture ${shot}`).toBe(true);
+      }
+    });
+  }
 }
