@@ -1650,6 +1650,66 @@ describe("connection detail header and sections (P13.10)", () => {
     expect(screen.queryByRole("button", { name: "Assign to a project" })).toBeNull();
   });
 
+  it("never says nothing to assign while a project-only key waits for a binding (P24.30)", async () => {
+    const server = new FakeConnections();
+    server.credential = { token: "x" };
+    server.detail = ((original) => () => {
+      const d = original();
+      return {
+        ...d,
+        connection: {
+          ...d.connection,
+          level: "project",
+          owner_project_id: "p-snap",
+          sync: { ...d.connection.sync, waiting_for: "binding", waiting_part: "project" },
+        },
+        bindings: [],
+      };
+    })(server.detail.bind(server));
+    renderPanel(server, "/connections/conn-ex");
+    await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
+    const assignments = (
+      await screen.findByRole("heading", { level: 2, name: "Assignments" })
+    ).closest("section") as HTMLElement;
+    await within(assignments).findByText(/Nothing syncs yet/);
+    expect(assignments).toHaveTextContent(
+      "Nothing syncs yet: the example_ads project this key reads isn't marked for Snap Notes yet.",
+    );
+    expect(screen.queryByText(/so there is nothing to assign/)).toBeNull();
+    fireEvent.click(within(assignments).getByRole("button", { name: "Find and add" }));
+    const found = await screen.findByRole("table", { name: "Found with this credential" });
+    expect(server.requests).toContain("POST /api/connections/conn-ex/discover");
+    fireEvent.click(
+      within(found).getByRole("button", { name: "Add Studio spare (act_9) to Snap Notes" }),
+    );
+    await waitFor(() => {
+      expect(server.bindingBodies).toEqual([
+        {
+          project: "p-snap",
+          body: { connection_id: "conn-ex", selector_type: "ad_account", selector_value: "act_9" },
+        },
+      ]);
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("keeps the owner text for a project-only connection that waits for nothing", async () => {
+    const server = new FakeConnections();
+    server.credential = { token: "x" };
+    server.detail = ((original) => () => {
+      const d = original();
+      return {
+        ...d,
+        connection: { ...d.connection, level: "project", owner_project_id: "p-snap" },
+        bindings: [],
+      };
+    })(server.detail.bind(server));
+    renderPanel(server, "/connections/conn-ex");
+    await screen.findByText(/so there is nothing to assign/);
+    expect(screen.queryByText(/Nothing syncs yet/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Find and add" })).toBeNull();
+  });
+
   it("gives an unassigned connection an empty state with Assign to a project", async () => {
     const server = new FakeConnections();
     server.credential = { token: "x" };

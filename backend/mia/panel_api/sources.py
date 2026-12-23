@@ -57,7 +57,7 @@ from mia.connectors.base.card import (
 )
 from mia.connectors.base.errors import ConnectorError, TransientError
 from mia.connectors.base.spec import ConnectorSpec
-from mia.manage.bindings import run_discovery
+from mia.manage.bindings import bind_owned_parts, run_discovery
 from mia.manage.connections import (
     CALL_TIMEOUT_SECONDS,
     identity_parts,
@@ -418,6 +418,9 @@ async def test_and_save(
         except ProjectModelError as exc:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
         record_credential_fields(state_engine(request), connection_id, values)  # names only (P11.52, U-08)
+        # like a passed connection test (P24.30): a project-only key binds the parts it reaches to its owner
+        made = next(c for c in store.snapshot().connections if c.connection_id == connection_id)
+        await bind_owned_parts(state_engine(request), connector, made, values)
         # like a passed connection test (P13.31): the first sync is planned where the scheduler pulls
         if getattr(request.app.state, "pulls_connectors", False) is True:
             plan_first_sync(state_engine(request), connection_id, spec, datetime.now(UTC), connector)

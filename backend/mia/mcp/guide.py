@@ -416,7 +416,8 @@ def setup_markdown(status: SetupStatusResult | None, why_not: str | None = None)
         "it sends the human to MIA's single-use page for the key in the same call.",
         f"- `{CREDENTIAL_TOOL}` (scope `secrets`) sends the human to MIA's single-use page to type or "
         "replace the key; the key never passes through you (U-08).",
-        "- `connection_test` proves the saved key; `connections_list` and `connection_get` show each "
+        "- `connection_test` proves the saved key; on a pass a project-only key's reached parts are "
+        "marked for its project; `connections_list` and `connection_get` show each "
         "connection's status, streams and recovery state; `sync_status` shows what synced and why a "
         "connection stopped.",
         '- `connection_update` ("Sync every", history import pause and depth) and `stream_set` (a stream '

@@ -5,8 +5,9 @@
 ``run_connection_test`` is the body of the panel's ``POST /api/connections/{id}/test`` (``testConnection``):
 it releases the connection's stream holds (P11.39), proves the saved credential with the connector's
 smallest call under a timeout, and on a pass marks the connection ``active`` with its check time (P15.05),
-records the credential's field names (never values, P11.52, U-08), sets its identity hash (P11.49) and plans
-its first sync where this process's scheduler pulls connectors (P13.31). A rejected credential marks the
+records the credential's field names (never values, P11.52, U-08), sets its identity hash (P11.49), binds a
+project-only connection's reached parts to its owner (``bind_owned_parts``, P24.30) and plans its first sync
+where this process's scheduler pulls connectors (P13.31). A rejected credential marks the
 connection ``auth_error``; any other failure leaves its status as it was. The outcome's texts are redacted
 of every credential value (S-01).
 
@@ -254,6 +255,11 @@ async def run_connection_test(
         # P13.31 (R-06, V-01): a verified key gets its first sync planned right away, but only where this
         # process's scheduler pulls connectors: a plan nothing consumes would promise a sync that never
         # starts (P11.13, P13 review r1)
+        # P24.30: a project-only key binds the parts it reaches to its owner before the plan, so its feeds
+        # are planned instead of waiting for a binding nobody else can give
+        from mia.manage.bindings import bind_owned_parts  # bindings imports this module
+
+        await bind_owned_parts(engine, connector, connection, credential)
         if pulls_connectors:
             plan_first_sync(engine, connection_id, connector.spec, datetime.now(UTC), connector)
         if recovery is not None:

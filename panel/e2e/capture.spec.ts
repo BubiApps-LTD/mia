@@ -321,6 +321,17 @@ async function walkSetup(page: Page): Promise<void> {
   await shoot(page, "dialog-connect-revenuecat-done", "dialog");
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page.getByRole("button", { name: /^Manage RevenueCat/ })).toBeVisible();
+  // P24.30: the faked Test and save runs no discovery, so the walk marks the faked RevenueCat project for
+  // Snap Notes the way the owner would; the captures then show a reachable state, never a binding wait
+  await page.getByRole("button", { name: /^Manage RevenueCat/ }).click();
+  const manageRc = page.getByRole("dialog", { name: "Manage RevenueCat" });
+  await manageRc.getByRole("button", { name: "Find apps and campaigns" }).click();
+  await manageRc.getByRole("button", { name: `Add to Snap Notes: ${RC_PROJECT.label}` }).click();
+  await expect(manageRc.getByRole("row", { name: /Snap Notes \(RevenueCat\)/ })).toContainText(
+    "This project",
+  );
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await shoot(page, "setup-sources-connected");
   await page.getByRole("button", { name: "Continue" }).click();
 

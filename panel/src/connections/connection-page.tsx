@@ -91,6 +91,7 @@ import {
 import { useSearchPages } from "@/hooks/use-search-pages";
 import { credentialLabel } from "@/sources/field-label";
 import { ProviderMark } from "@/sources/provider-mark";
+import { PROVIDER_MARKS } from "@/sources/provider-marks";
 import { isProviderId } from "@/sources/shared";
 import { UtcTime } from "@/components/utc-time";
 import { ageText, ageTitle } from "@/lib/time";
@@ -361,6 +362,12 @@ function AssignmentsSection({
 }) {
   const found = discovery.parts;
   const source = detail.connection.source;
+  const ownerId = detail.connection.owner_project_id;
+  const owner = ownerName ?? "its project";
+  const waitsForOwner =
+    detail.connection.level === "project" &&
+    detail.bindings.length === 0 &&
+    detail.connection.sync.waiting_for === "binding";
   const pages = useSearchPages(
     found ?? [],
     (part) => discoveredSearchTexts(source, part),
@@ -371,7 +378,20 @@ function AssignmentsSection({
       <h2 id="connection-assignments" className="text-lg font-semibold">
         Assignments
       </h2>
-      {detail.bindings.length === 0 && detail.connection.level === "project" ? (
+      {waitsForOwner ? (
+        // P24.30: a project-only key whose part is not marked yet never reads "nothing to assign"
+        <div className="space-y-2" data-owner-wait="">
+          <p className="text-sm">
+            Nothing syncs yet: the {sourceName(source)}{" "}
+            {detail.connection.sync.waiting_part ?? "part"} this key reads isn&apos;t marked for{" "}
+            {owner} yet.
+          </p>
+          <Button disabled={!canAssign || discovery.busy} onClick={() => void discovery.run()}>
+            <SearchIcon aria-hidden="true" />
+            Find and add
+          </Button>
+        </div>
+      ) : detail.bindings.length === 0 && detail.connection.level === "project" ? (
         <p className="text-sm" data-owner-project="">
           Belongs to{" "}
           {detail.connection.owner_project_id === null ? (
@@ -495,6 +515,12 @@ function AssignmentsSection({
                     <TableCell className="whitespace-normal">
                       {part.project_id !== null ? (
                         (part.project_name ?? part.project_id)
+                      ) : waitsForOwner && ownerId !== null ? (
+                        <AddToOwner
+                          label={`Add ${discoveredText(source, part)} to ${owner}`}
+                          owner={owner}
+                          onAdd={() => discovery.assign(part, ownerId)}
+                        />
                       ) : (
                         <Button
                           size="sm"
@@ -518,6 +544,45 @@ function AssignmentsSection({
       )}
     </section>
   );
+}
+
+/** A project-only connection's free part goes straight to its owner (P24.30): one click, no dialog. */
+function AddToOwner({
+  label,
+  owner,
+  onAdd,
+}: {
+  label: string;
+  owner: string;
+  onAdd: () => Promise<string | null>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <span className="inline-flex flex-wrap items-center gap-2">
+      <Button
+        size="sm"
+        variant="outline"
+        aria-label={label}
+        disabled={busy}
+        onClick={() => {
+          setBusy(true);
+          setError(null);
+          void onAdd().then((reason) => {
+            setBusy(false);
+            setError(reason);
+          });
+        }}
+      >
+        Add to {owner}
+      </Button>
+      {error === null ? null : <ErrorText>{error}</ErrorText>}
+    </span>
+  );
+}
+
+function sourceName(source: string): string {
+  return isProviderId(source) ? PROVIDER_MARKS[source].name : source;
 }
 
 /** The credential is never shown (U-08): the page says whether one is saved and offers to replace it. */
