@@ -2977,6 +2977,8 @@ export interface components {
             payload: {
                 [key: string]: unknown;
             };
+            /** Requester */
+            requester: string;
             /** Summary */
             summary: string;
             /** Title */
@@ -3019,6 +3021,8 @@ export interface components {
             project_id: string;
             /** Project Name */
             project_name: string;
+            /** Requester */
+            requester: string;
             /**
              * Sign In
              * @default false
@@ -4828,6 +4832,8 @@ export interface components {
          */
         ReviewForm: {
             action: components["schemas"]["ActionReview"];
+            /** Created At */
+            created_at: string;
             /** Events */
             events: components["schemas"]["ActionEvent"][];
             /** Evidence */
@@ -4844,10 +4850,16 @@ export interface components {
             project_name: string;
             /** Proposal Id */
             proposal_id: string;
+            /** Proposed By */
+            proposed_by: string;
             /** Rationale */
             rationale: string;
+            /** Read Tables */
+            read_tables: string[];
             /** Reauthentication Required */
             reauthentication_required: boolean;
+            /** Requester */
+            requester: string;
             /** Untrusted */
             untrusted: string[];
         };

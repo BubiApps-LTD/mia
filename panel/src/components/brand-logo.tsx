@@ -9,6 +9,8 @@ interface BrandLogoProps {
   ground?: "dark" | "light";
   /** Hide it from assistive technology when "MIA" is already written next to it. */
   decorative?: boolean;
+  /** The accessible name; the drawn lockup spells `M.I.A` (P24.07, J-40), prose spells "MIA". */
+  name?: string;
   className?: string;
 }
 
@@ -28,12 +30,13 @@ export function BrandLogo({
   variant = "mark",
   ground = "dark",
   decorative = false,
+  name = "MIA",
   className,
 }: BrandLogoProps) {
   return (
     <img
       src={FILES[variant][ground]}
-      alt={decorative ? "" : "MIA"}
+      alt={decorative ? "" : name}
       className={cn(variant === "mark" ? "size-8" : "h-8 w-auto", className)}
       width={SIZE[variant].width}
       height={SIZE[variant].height}

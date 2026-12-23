@@ -15,6 +15,9 @@ import { defineConfig, devices, type PlaywrightTestConfig } from "@playwright/te
 //   a page.route API fixture, on the static build or the smoke container.
 // - "data-explorer" (P20.05): the Data page at 1440x900 fits in two screens on every tab, keeps the
 //   sidebar's width and passes axe, with a demo-sized page.route API fixture.
+// - "human-pages" (P24.07): the single-use pages an agent sends the human to (credential entry, review,
+//   confirm, admin setup) in every state at 390x844 and 320x640, both themes: no sideways scroll, the
+//   "M.I.A" lockup and the way back visible, axe clean; a page.route fixture on the static build.
 // - "wizard" (P2.11): the setup wizard end to end in demo mode against the real backend. Locally
 //   scripts/e2e-server.sh starts it on a fresh data folder; verify:smoke sets MIA_E2E_BASE_URL to the
 //   smoke container and runs only this project (`--project wizard`), so no local server starts.
@@ -71,6 +74,11 @@ const DEFAULT_RUN: Run = {
       // P20.05: the Data page fits in two screens at 1440x900 on every tab, with a page.route fixture
       name: "data-explorer",
       testMatch: "data-explorer.spec.ts",
+      use: { ...devices["Desktop Chrome"], channel: "chromium", baseURL: external ?? SHELL_URL },
+    },
+    {
+      name: "human-pages",
+      testMatch: "human-pages.spec.ts",
       use: { ...devices["Desktop Chrome"], channel: "chromium", baseURL: external ?? SHELL_URL },
     },
     {

@@ -2,7 +2,7 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CircleCheckIcon } from "lucide-react";
-import { type SyntheticEvent, useState } from "react";
+import { type SyntheticEvent, useEffect, useState } from "react";
 
 import { setCsrfToken } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
@@ -13,20 +13,25 @@ import {
   useMcpTab,
   useSetupState,
 } from "@/api/queries";
-import { BrandLogo } from "@/components/brand-logo";
 import { ErrorText, Field } from "@/components/form";
+import { goneKind, LinkGoneError, linkFailure, markLinkUsed } from "@/components/human-link";
+import { HumanPage, LinkGone } from "@/components/human-page";
 import { QueryFallback } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { PERMISSION_NAMES } from "@/mcp/clients";
 import { KeyStep } from "@/setup/key-step";
 import { PASSWORD_MIN, TotpOffer } from "@/setup/wizard";
-import { useResolvedTheme } from "@/theme/theme";
-
-/** Shown when the link is unknown, used or expired: the agent makes a new one. */
-const GONE = "This link is unknown, used or expired. Ask your agent for a new one.";
 
 type Stage = "password" | "totp" | "key" | "agent" | "done";
+
+/** P24.07: the four steps, so a phone shows where the human is. */
+const STEPS: Record<Exclude<Stage, "done">, string> = {
+  password: "Step 1 of 4: Password",
+  totp: "Step 2 of 4: Two-step sign-in",
+  key: "Step 3 of 4: Encryption key",
+  agent: "Step 4 of 4: Allow this agent",
+};
 
 /**
  * The single-use admin setup page an agent's `setup_admin_link` opens (P16.15, ADR-0045). The human sets the
@@ -39,14 +44,18 @@ type Stage = "password" | "totp" | "key" | "agent" | "done";
 export function AdminSetupPage({ linkId }: { linkId: string }) {
   const [stage, setStage] = useState<Stage>("password");
   const [password, setPassword] = useState("");
-  const theme = useResolvedTheme();
+  const [gone, setGone] = useState(false);
 
   let body;
   if (stage === "password") {
     body = (
       <PasswordForm
         linkId={linkId}
+        onGone={() => {
+          setGone(true);
+        }}
         onSaved={(saved) => {
+          markLinkUsed(linkId);
           setPassword(saved);
           setStage("totp");
         }}
@@ -89,28 +98,30 @@ export function AdminSetupPage({ linkId }: { linkId: string }) {
       </div>
     );
   }
+  if (gone) return <LinkGone kind={goneKind(linkId, null)} headingId="admin-setup-gone" />;
   return (
-    <section
-      aria-labelledby="admin-setup-heading"
-      className="mx-auto mt-8 w-full max-w-[560px] space-y-6 rounded-xl border border-border bg-card p-8 text-card-foreground shadow-sm"
-    >
-      <div className="flex flex-col items-center gap-4">
-        <BrandLogo variant="plate" ground={theme} decorative className="h-10" />
+    <HumanPage labelledBy="admin-setup-heading">
+      <div className="space-y-4 rounded-xl border border-border bg-card p-4 text-card-foreground shadow-sm sm:p-8">
         <h1 id="admin-setup-heading" className="text-xl font-semibold">
           Set up MIA&apos;s admin account
         </h1>
+        {stage === "done" ? null : (
+          <p className="text-sm font-medium text-muted-foreground">{STEPS[stage]}</p>
+        )}
+        {body}
       </div>
-      {body}
-    </section>
+    </HumanPage>
   );
 }
 
 function PasswordForm({
   linkId,
   onSaved,
+  onGone,
 }: {
   linkId: string;
   onSaved: (password: string) => void;
+  onGone: () => void;
 }) {
   const client = useApi();
   const queryClient = useQueryClient();
@@ -118,10 +129,15 @@ function PasswordForm({
     queryKey: ["admin-setup", linkId],
     retry: false,
     queryFn: async () => {
-      const { data, error } = await client.GET("/api/admin-setup/{link_id}", {
+      const { data, error, response } = await client.GET("/api/admin-setup/{link_id}", {
         params: { path: { link_id: linkId } },
       });
-      if (data === undefined) throw new Error(errorMessage(error, GONE));
+      if (data === undefined) {
+        throw linkFailure(
+          response.status,
+          errorMessage(error, "The setup link could not be read."),
+        );
+      }
       return data;
     },
   });
@@ -130,6 +146,11 @@ function PasswordForm({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  const lost = state.error instanceof LinkGoneError;
+  useEffect(() => {
+    if (lost) onGone();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the link is gone
+  }, [lost]);
   if (state.data === undefined) return <QueryFallback query={state} label="the setup link" />;
 
   async function submit(event: SyntheticEvent) {
@@ -144,12 +165,20 @@ function PasswordForm({
       return;
     }
     setBusy(true);
-    const { data, error: failure } = await client.POST("/api/admin-setup/{link_id}", {
+    const {
+      data,
+      error: failure,
+      response,
+    } = await client.POST("/api/admin-setup/{link_id}", {
       params: { path: { link_id: linkId } },
       body: { password },
     });
     setBusy(false);
     if (data === undefined) {
+      if (response.status === 404) {
+        onGone();
+        return;
+      }
       setError(errorMessage(failure, "The password could not be saved."));
       return;
     }

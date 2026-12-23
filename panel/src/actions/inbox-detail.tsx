@@ -95,8 +95,9 @@ function TrailStep({ text, at }: { text: string; at: string | null }) {
  * Rejecting asks for one of the five codes and optional text (P24.12); `other` needs text, so submitting
  * it empty keeps the sheet open with the error.
  */
-function RejectSheet({
+export function RejectSheet({
   title,
+  submitLabel = "Reject",
   open,
   busy,
   error,
@@ -104,6 +105,7 @@ function RejectSheet({
   onReject,
 }: {
   title: string;
+  submitLabel?: string;
   open: boolean;
   busy: boolean;
   error: string | null;
@@ -144,7 +146,7 @@ function RejectSheet({
           {error === null ? null : <ErrorText>{error}</ErrorText>}
           <SheetFooter className="flex-row gap-2 px-0">
             <Button type="submit" variant="destructive" disabled={busy}>
-              Reject
+              {submitLabel}
             </Button>
             <Button
               type="button"

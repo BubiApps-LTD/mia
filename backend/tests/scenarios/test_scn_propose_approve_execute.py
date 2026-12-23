@@ -778,6 +778,11 @@ def test_review_link_approves_once_after_reauthentication(review_site: ReviewSit
     assert shown["rationale"] == "Pause c1."
     assert set(shown["untrusted"]) >= {"rationale", "evidence"}
     assert shown["reauthentication_required"] is True  # always, not only for high-risk actions
+    # P24.07 (J-15): the page names who asked and carries the trail's start: when and which tables were read
+    assert shown["requester"] == "agent"
+    assert shown["proposed_by"] == "agent"
+    assert shown["created_at"].endswith("Z")
+    assert isinstance(shown["read_tables"], list)
 
     # without re-authentication (or with a wrong password) nothing is approved or sent
     for body in ({"decision": "approve"}, {"decision": "approve", "password": "not the password"}):

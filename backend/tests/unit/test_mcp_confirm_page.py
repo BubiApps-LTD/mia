@@ -154,6 +154,7 @@ def test_an_irreversible_job_runs_only_after_the_page_confirm(runs: list[dict[st
         assert form.headers["cache-control"] == "no-store"
         shown = form.json()
         assert shown["title"] == "Drop the test versions for good"
+        assert shown["requester"] == "ops agent"  # P24.07: the page names who asked
         assert shown["summary"] == "Drop the old versions of core.fact"
         assert shown["payload"] == {"table": "core.fact"}
         assert set(shown["untrusted"]) == {"summary", "payload"}

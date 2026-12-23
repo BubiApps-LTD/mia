@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { createApiClient } from "@/api/client";
 import { App } from "@/app";
@@ -44,10 +44,22 @@ const FORM = {
   notice: "Undo is a new proposal.",
   reauthentication_required: true,
   untrusted: ["rationale", "evidence"],
-  expires_at: "2026-12-21T09:15:00Z",
+  expires_at: "2999-12-21T09:15:00Z",
+  requester: "Claude Code",
+  proposed_by: "Claude Code",
+  created_at: "2026-12-21T08:55:00Z",
+  read_tables: ["core.fact_ad_spend_daily", "core.dim_campaign"],
 };
 
-function panel(authenticated: boolean, posted: unknown[] = []) {
+function panel(
+  authenticated: boolean,
+  posted: unknown[] = [],
+  {
+    totp = false,
+    outcome = null,
+    getStatus = 200,
+  }: { totp?: boolean; outcome?: unknown; getStatus?: number } = {},
+) {
   return createApiClient({
     baseUrl: "http://panel.test",
     fetch: async (input: RequestInfo | URL) => {
@@ -56,15 +68,16 @@ function panel(authenticated: boolean, posted: unknown[] = []) {
       let body: unknown;
       let status = 200;
       if (path === "/api/auth/status") {
-        body = { setup_required: false, authenticated, totp_enabled: false, csrf_token: "t" };
+        body = { setup_required: false, authenticated, totp_enabled: totp, csrf_token: "t" };
       } else if (path === `/api/review/${LINK}` && !authenticated) {
         status = 401;
         body = { detail: "login required" };
       } else if (path === `/api/review/${LINK}` && request.method === "GET") {
-        body = FORM;
+        status = getStatus;
+        body = getStatus === 200 ? FORM : { detail: "this link is unknown, used or expired" };
       } else if (path === `/api/review/${LINK}` && request.method === "POST") {
         posted.push(await request.json());
-        body = {
+        body = outcome ?? {
           action_id: "act_pause",
           outcome: "approved_and_applied",
           status: "applied",
@@ -81,6 +94,10 @@ function panel(authenticated: boolean, posted: unknown[] = []) {
     },
   });
 }
+
+afterEach(() => {
+  window.sessionStorage.clear(); // a used link is remembered per tab (P24.07)
+});
 
 describe("single-use action review page (P17.27)", () => {
   it("asks a signed-out browser to sign in and never shows the change", async () => {
@@ -110,9 +127,7 @@ describe("single-use action review page (P17.27)", () => {
     expect(screen.queryByRole("button", { name: /approve all/i })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Approve and apply" }));
-    expect(
-      await screen.findByText("Enter your password or an authenticator code to approve."),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("Enter your password to approve.")).toBeInTheDocument();
     expect(posted).toEqual([]);
 
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "secret pass" } });
@@ -123,23 +138,105 @@ describe("single-use action review page (P17.27)", () => {
     expect(posted).toEqual([{ decision: "approve", password: "secret pass", totp_code: null }]);
   });
 
-  it("rejects with a reason code and a note, as the panel does (P24 review r1)", async () => {
-    const posted: unknown[] = [];
-    const router = createAppRouter({ initialPath: `/review/${LINK}` });
-    render(<App router={router} client={panel(true, posted)} />);
+  it("shows the lockup, the way back, who asked and the trail on the phone page (J-15, J-40)", async () => {
+    render(
+      <App router={createAppRouter({ initialPath: `/review/${LINK}` })} client={panel(true)} />,
+    );
+    await screen.findByRole("heading", { level: 1, name: "Review a suggested change" });
+    expect(screen.getAllByRole("img", { name: "M.I.A" }).length).toBeGreaterThan(0);
+    expect(screen.getByRole("link", { name: "Back to the panel" })).toBeInTheDocument();
+    expect(screen.getByText(/Asked by/)).toHaveTextContent(
+      "Asked by Claude Code for the project Alpha.",
+    );
+    const trail = screen.getByRole("list", { name: "Trail" });
+    expect(trail).toHaveTextContent("Suggested by Claude Code");
+    expect(trail).toHaveTextContent("It read core.fact_ad_spend_daily, core.dim_campaign");
+    // the change is a stacked list, not a three-column table, so a phone never scrolls sideways
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    expect(screen.getByRole("list", { name: "The change" })).toHaveTextContent("ACTIVE");
+  });
 
-    fireEvent.click(await screen.findByRole("button", { name: "Reject" }));
-    expect(posted).toEqual([]); // the first click asks why
-    fireEvent.change(screen.getByLabelText("Why reject it?"), {
-      target: { value: "wrong_target" },
+  it("takes the password or a code in one input when two-step sign-in is on (J-14)", async () => {
+    const posted: unknown[] = [];
+    render(
+      <App
+        router={createAppRouter({ initialPath: `/review/${LINK}` })}
+        client={panel(true, posted, { totp: true })}
+      />,
+    );
+    await screen.findByRole("heading", { level: 1, name: "Review a suggested change" });
+    expect(screen.queryByLabelText("Authenticator code")).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Password or authenticator code"), {
+      target: { value: "654321" },
     });
+    fireEvent.click(screen.getByRole("button", { name: "Approve and apply" }));
+    await screen.findByRole("heading", { level: 1, name: "Approved and applied" });
+    expect(posted).toEqual([{ decision: "approve", password: null, totp_code: "654321" }]);
+  });
+
+  it("rejects with one of the five codes from the reject dialog (P24.12)", async () => {
+    const posted: unknown[] = [];
+    render(
+      <App
+        router={createAppRouter({ initialPath: `/review/${LINK}` })}
+        client={panel(true, posted, {
+          outcome: {
+            action_id: "act_pause",
+            outcome: "rejected",
+            status: "rejected",
+            detail: null,
+          },
+        })}
+      />,
+    );
+    await screen.findByRole("heading", { level: 1, name: "Review a suggested change" });
+    fireEvent.click(screen.getByRole("button", { name: "Reject" }));
+    fireEvent.click(await screen.findByRole("radio", { name: "Wrong campaign or ad set" }));
     fireEvent.change(screen.getByLabelText("Note for your agent"), {
-      target: { value: "Kampagne 東京 stays" },
+      target: { value: "c2, not c1" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Confirm rejecting this change" }));
-    await screen.findByRole("heading", { level: 1 });
+    fireEvent.click(screen.getByRole("button", { name: "Reject it" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Rejected" })).toBeInTheDocument();
     expect(posted).toEqual([
-      { decision: "reject", reason_code: "wrong_target", reason: "Kampagne 東京 stays" },
+      { decision: "reject", reason_code: "wrong_target", reason: "c2, not c1" },
     ]);
+  });
+
+  it("says when an approved change was not applied or did not read back", async () => {
+    render(
+      <App
+        router={createAppRouter({ initialPath: `/review/${LINK}` })}
+        client={panel(true, [], {
+          outcome: {
+            action_id: "act_pause",
+            outcome: "failed",
+            status: "partially_applied",
+            detail: "read back status ACTIVE, expected PAUSED",
+          },
+        })}
+      />,
+    );
+    await screen.findByRole("heading", { level: 1, name: "Review a suggested change" });
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "secret pass" } });
+    fireEvent.click(screen.getByRole("button", { name: "Approve and apply" }));
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Approved, but not applied" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/read back status ACTIVE, expected PAUSED/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open Approvals" })).toHaveAttribute(
+      "href",
+      "/actions",
+    );
+  });
+
+  it("shows the expired state for a gone link", async () => {
+    render(
+      <App
+        router={createAppRouter({ initialPath: `/review/${LINK}` })}
+        client={panel(true, [], { getStatus: 404 })}
+      />,
+    );
+    expect(await screen.findByRole("heading", { level: 1, name: /expired/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Approve and apply" })).not.toBeInTheDocument();
   });
 });

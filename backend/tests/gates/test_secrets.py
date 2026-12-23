@@ -719,6 +719,7 @@ def test_credential_link_keeps_the_secret_out_of_mcp(
         assert form.status_code == 200, form.text
         assert form.headers["cache-control"] == "no-store"
         assert "secret_key" in [f["name"] for f in form.json()["fields"]]
+        assert form.json()["requester"] == "setup agent"  # P24.07: the page names who asked
         assert client.post(f"/api/connect/{link}", json={"values": {"secret_key": key}}).status_code == 403
         wrong = client.post(f"/api/connect/{link}", json={"values": {"secret_key": "no"}}, headers=headers)
         assert wrong.status_code == 422  # a refused form does not use the link up

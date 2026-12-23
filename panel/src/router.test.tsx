@@ -56,10 +56,10 @@ function fakeClient(signedIn: boolean) {
 const PAGES: Record<string, { path: string; text: string; signedOut?: true }> = {
   "/setup": { path: "/setup", text: "Sign in to continue the setup", signedOut: true },
   "/login": { path: "/login", text: "Sign in to MIA", signedOut: true },
-  "/connect/$linkId": { path: "/connect/l1", text: "Couldn't load the credential form" },
-  "/confirm/$linkId": { path: "/confirm/l1", text: "Couldn't load the request" },
+  "/connect/$linkId": { path: "/connect/l1", text: "This link has expired or was already used" },
+  "/confirm/$linkId": { path: "/confirm/l1", text: "This link has expired or was already used" },
   "/reveal/$linkId": { path: "/reveal/l1", text: "Couldn't load the request" },
-  "/review/$linkId": { path: "/review/l1", text: "Couldn't load the change" },
+  "/review/$linkId": { path: "/review/l1", text: "This link has expired or was already used" },
   "/admin-setup/$linkId": { path: "/admin-setup/l1", text: "Set up MIA's admin account" },
   "/": { path: "/", text: "Projects" },
   "/projects": { path: "/projects", text: "Projects" },

@@ -1,27 +1,49 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
+import { CircleAlertIcon, CircleCheckIcon, CircleXIcon } from "lucide-react";
 import { type SyntheticEvent, useState } from "react";
 
 import type { components } from "@/api/schema";
 import { errorMessage, useApi } from "@/api/context";
-import { AUTH_QUERY_KEY, useAuthStatus } from "@/api/queries";
-import { DiffTable, Guardrails, RejectForm } from "@/actions/proposal-page";
-import { platformLabel, type RejectCode, statusLabel, UNDO_NOTICE, words } from "@/actions/shared";
-import { BrandLogo } from "@/components/brand-logo";
-import { ErrorText, Field } from "@/components/form";
+import { useAuthStatus } from "@/api/queries";
+import { RejectSheet } from "@/actions/inbox-detail";
+import { actorName, adState } from "@/actions/inbox";
+import { Guardrails } from "@/actions/proposal-page";
+import {
+  platformLabel,
+  type RejectCode,
+  statusLabel,
+  UNDO_NOTICE,
+  valueText,
+  words,
+} from "@/actions/shared";
+import { ErrorText } from "@/components/form";
+import {
+  type GoneKind,
+  goneKind,
+  LinkGoneError,
+  linkFailure,
+  markLinkUsed,
+  reauthBody,
+  useSessionEnded,
+  useSessionEndedQuery,
+} from "@/components/human-link";
+import {
+  HumanNotSetUp,
+  HumanPage,
+  HumanSignIn,
+  LinkGone,
+  ReauthField,
+  Requester,
+} from "@/components/human-page";
 import { LocalTime } from "@/components/local-time";
-import { LoginForm } from "@/components/login-form";
 import { QueryFallback } from "@/components/states";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { useResolvedTheme } from "@/theme/theme";
 
 type ReviewForm = components["schemas"]["ReviewForm"];
 type ReviewOutcome = components["schemas"]["ReviewOutcome"];
-
-/** Shown when the link is unknown, used or expired: the agent makes a new one. */
-const GONE = "This link is unknown, used or expired. Ask your agent for a new one.";
 
 const OUTCOME_TITLES: Record<ReviewOutcome["outcome"], string> = {
   approved_and_applied: "Approved and applied",
@@ -33,142 +55,252 @@ const OUTCOME_TITLES: Record<ReviewOutcome["outcome"], string> = {
  * The single-use page where the human decides on one ad change an agent proposed (P17.27, ADR-0044). The
  * link alone shows and approves nothing: without a session the panel sign-in comes first, and every approval
  * needs the password or an authenticator code again, whatever the change's risk. There is no approve-all.
+ * P24.07: it works on a phone (mockup 09, the change stacked), with the lockup, the way back, who asked,
+ * the trail (J-15), one re-authentication input (J-14), the reject dialog's codes and every outcome.
  */
 export function ReviewPage({ linkId }: { linkId: string }) {
-  const queryClient = useQueryClient();
   const auth = useAuthStatus();
-  const theme = useResolvedTheme();
 
   if (auth.data === undefined) return <QueryFallback query={auth} label="the sign-in state" />;
   if (auth.data.setup_required) {
     return (
-      <section className="mx-auto mt-8 max-w-[480px] space-y-2">
-        <h1 className="text-xl font-semibold">MIA is not set up yet</h1>
-        <p>Set the admin password first, then ask your agent for a new link.</p>
-      </section>
+      <HumanNotSetUp
+        headingId="review-not-set-up"
+        text="Set the admin password first, then ask your agent for a new link."
+      />
     );
   }
   if (!auth.data.authenticated) {
     return (
-      <section
-        aria-labelledby="review-sign-in"
-        className="mx-auto mt-8 w-full max-w-[400px] space-y-6 rounded-xl border border-border bg-card p-8 text-card-foreground shadow-sm"
-      >
-        <div className="flex flex-col items-center gap-4">
-          <BrandLogo variant="plate" ground={theme} decorative className="h-10" />
-          <h1 id="review-sign-in" className="text-xl font-semibold">
-            Sign in to review the change
-          </h1>
-        </div>
-        <LoginForm
-          totp={auth.data.totp_enabled}
-          onSignedIn={() => {
-            void queryClient.invalidateQueries({ queryKey: AUTH_QUERY_KEY });
-          }}
-        />
-      </section>
+      <HumanSignIn
+        headingId="review-sign-in"
+        title="Sign in to review the change"
+        totp={auth.data.totp_enabled}
+      />
     );
   }
-  return <ReviewRequest linkId={linkId} />;
+  return <ReviewRequest linkId={linkId} totp={auth.data.totp_enabled} />;
 }
 
-function ReviewRequest({ linkId }: { linkId: string }) {
+function ReviewRequest({ linkId, totp }: { linkId: string; totp: boolean }) {
   const client = useApi();
   const form = useQuery({
     queryKey: ["review", linkId],
     retry: false,
     queryFn: async (): Promise<ReviewForm> => {
-      const { data, error } = await client.GET("/api/review/{link_id}", {
+      const { data, error, response } = await client.GET("/api/review/{link_id}", {
         params: { path: { link_id: linkId } },
       });
-      if (data === undefined) throw new Error(errorMessage(error, GONE));
+      if (data === undefined) {
+        throw linkFailure(response.status, errorMessage(error, "The change could not be loaded."));
+      }
       return data;
     },
   });
   const [outcome, setOutcome] = useState<ReviewOutcome | null>(null);
+  const [gone, setGone] = useState<GoneKind | null>(null);
+  useSessionEndedQuery(form.error);
 
+  if (gone !== null) return <LinkGone kind={gone} headingId="review-gone" />;
   if (outcome !== null) return <Decided outcome={outcome} />;
+  if (form.error instanceof LinkGoneError) {
+    return <LinkGone kind={goneKind(linkId, null)} headingId="review-gone" />;
+  }
   if (form.data === undefined) return <QueryFallback query={form} label="the change" />;
-  return <ReviewDecision linkId={linkId} detail={form.data} onDecided={setOutcome} />;
+  return (
+    <ReviewDecision
+      linkId={linkId}
+      totp={totp}
+      detail={form.data}
+      onDecided={(decided) => {
+        markLinkUsed(linkId);
+        setOutcome(decided);
+      }}
+      onGone={setGone}
+    />
+  );
+}
+
+/** The change as a stacked list (mockup 09): field, now, after; never wider than a phone. */
+function StackedDiff({ action }: { action: ReviewForm["action"] }) {
+  return (
+    <div className="space-y-1">
+      <p className="text-xs text-muted-foreground">
+        Read from {platformLabel(action.source)} at <LocalTime value={action.live_read_at} />
+      </p>
+      <ul
+        aria-label="The change"
+        className="divide-y divide-border rounded-md border border-border"
+      >
+        {action.diff.map((row) => (
+          <li key={row.field} className="space-y-1 p-3 text-sm">
+            <p className="font-mono text-xs font-medium break-all">{row.field}</p>
+            <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5">
+              <dt className="text-muted-foreground">Now</dt>
+              <dd className="break-words">{valueText(row.before)}</dd>
+              <dt className="text-muted-foreground">After</dt>
+              <dd className="font-medium break-words">{valueText(row.after)}</dd>
+            </dl>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/** Who asked, when, which tables were read, and what happened since (J-15). */
+function Trail({ detail }: { detail: ReviewForm }) {
+  const later = detail.events.filter((e) => e.from_status !== null);
+  return (
+    <section className="space-y-1" aria-labelledby="review-trail">
+      <h2 id="review-trail" className="text-lg font-semibold">
+        Trail
+      </h2>
+      <ol aria-label="Trail" className="space-y-1">
+        <li className="flex flex-wrap items-baseline justify-between gap-x-3 text-sm">
+          <span className="break-words">
+            Suggested by {detail.proposed_by} for {detail.project_name}
+          </span>
+          <span className="text-xs text-muted-foreground">
+            <LocalTime value={detail.created_at} />
+          </span>
+        </li>
+        <li className="text-sm break-words">
+          {detail.read_tables.length === 0
+            ? "It named no table it read"
+            : `It read ${detail.read_tables.join(", ")}`}
+        </li>
+        {later.map((event) => (
+          <li
+            key={`${event.at}-${event.to_status}`}
+            className="flex flex-wrap items-baseline justify-between gap-x-3 text-sm"
+          >
+            <span className="break-words">
+              {adState(event.to_status, event.detail).word} ·{" "}
+              {actorName(event.actor, detail.proposed_by)}
+            </span>
+            <span className="text-xs text-muted-foreground">
+              <LocalTime value={event.at} />
+            </span>
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
 }
 
 function ReviewDecision({
   linkId,
+  totp,
   detail,
   onDecided,
+  onGone,
 }: {
   linkId: string;
+  totp: boolean;
   detail: ReviewForm;
   onDecided: (outcome: ReviewOutcome) => void;
+  onGone: (kind: GoneKind) => void;
 }) {
   const client = useApi();
-  const [password, setPassword] = useState("");
-  const [code, setCode] = useState("");
+  const ended = useSessionEnded();
+  const [secret, setSecret] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [rejectError, setRejectError] = useState<string | null>(null);
   const [rejecting, setRejecting] = useState(false);
+  const [busy, setBusy] = useState(false);
   const action = detail.action;
 
-  /** Approve with the password or a code; reject with a reason code and an optional note (P24 review r1). */
-  async function decide(
-    decision: "approve" | "reject",
-    rejection?: { reason_code: RejectCode; reason: string | null },
-  ) {
+  /** A 401 or 404 of the decision: sign in again, or the link was used or expired in between. */
+  function lost(status: number): boolean {
+    if (status === 401) {
+      ended();
+      return true;
+    }
+    if (status === 404) {
+      onGone(Date.parse(detail.expires_at) <= Date.now() ? "expired" : "used");
+      return true;
+    }
+    return false;
+  }
+
+  async function approve(event: SyntheticEvent) {
+    event.preventDefault();
     setError(null);
-    if (decision === "approve" && password === "" && code === "") {
-      setError("Enter your password or an authenticator code to approve.");
+    if (secret.trim() === "") {
+      setError(
+        totp
+          ? "Enter your password or an authenticator code to approve."
+          : "Enter your password to approve.",
+      );
       return;
     }
+    const typed = reauthBody(secret, totp);
     setBusy(true);
-    const { data, error: failure } = await client.POST("/api/review/{link_id}", {
+    const {
+      data,
+      error: failure,
+      response,
+    } = await client.POST("/api/review/{link_id}", {
       params: { path: { link_id: linkId } },
-      body:
-        decision === "approve"
-          ? {
-              decision,
-              password: password === "" ? null : password,
-              totp_code: code === "" ? null : code,
-            }
-          : { decision, ...rejection },
+      body: {
+        decision: "approve",
+        password: typed.password ?? null,
+        totp_code: typed.totp_code ?? null,
+      },
     });
     setBusy(false);
-    setPassword("");
-    setCode("");
+    setSecret("");
     if (data === undefined) {
+      if (lost(response.status)) return;
       setError(errorMessage(failure, "The decision could not be recorded."));
       return;
     }
     onDecided(data);
   }
 
-  function approve(event: SyntheticEvent) {
-    event.preventDefault();
-    void decide("approve");
+  async function reject(code: RejectCode, text: string) {
+    setRejectError(null);
+    setBusy(true);
+    const {
+      data,
+      error: failure,
+      response,
+    } = await client.POST("/api/review/{link_id}", {
+      params: { path: { link_id: linkId } },
+      body: { decision: "reject", reason_code: code, reason: text === "" ? null : text },
+    });
+    setBusy(false);
+    if (data === undefined) {
+      if (lost(response.status)) return;
+      setRejectError(errorMessage(failure, "The rejection could not be recorded."));
+      return;
+    }
+    setRejecting(false);
+    onDecided(data);
   }
 
   return (
-    <section
-      className="mx-auto mt-8 w-full max-w-[720px] space-y-4"
-      aria-labelledby="review-heading"
-    >
+    <HumanPage labelledBy="review-heading" wide>
       <h1 id="review-heading" className="text-xl font-semibold">
         Review a suggested change
       </h1>
+      <Requester name={detail.requester} project={detail.project_name} />
       <p>
         Your agent asks you to decide on one change to your {platformLabel(action.source)} account
         in project {detail.project_name}. Nothing changes until you approve it here; this link works
         once.
       </p>
       <p className="text-sm text-muted-foreground">
-        {words(action.action_type)} on <span className="font-mono">{action.entity}</span> ·{" "}
-        {statusLabel(action.status)} · link expires <LocalTime value={detail.expires_at} />
+        {words(action.action_type)} on <span className="font-mono break-all">{action.entity}</span>{" "}
+        · {statusLabel(action.status)} · link expires <LocalTime value={detail.expires_at} />
       </p>
-      <p className="text-sm" aria-label="Account and campaign">
+      <p className="text-sm break-words" aria-label="Account and campaign">
         {platformLabel(action.source)} account{" "}
         <span className="font-medium">{action.connection_name ?? action.connection_id}</span> ·
-        campaign <span className="font-mono">{action.campaign_id}</span>
+        campaign <span className="font-mono break-all">{action.campaign_id}</span>
       </p>
-      <DiffTable action={action} />
+      <StackedDiff action={action} />
       <Guardrails action={action} />
       {action.warnings.length === 0 ? null : (
         <ul className="list-disc pl-5 text-sm" aria-label="Platform warnings">
@@ -192,7 +324,7 @@ function ReviewDecision({
         <p className="text-sm text-muted-foreground">
           Written by the agent and shown as plain text; check it against the change above.
         </p>
-        <p className="rounded-md border border-border bg-card p-3 text-sm whitespace-pre-wrap">
+        <p className="rounded-md border border-border bg-card p-3 text-sm break-words whitespace-pre-wrap">
           {detail.rationale}
         </p>
       </section>
@@ -206,47 +338,21 @@ function ReviewDecision({
               key={String(n)}
               tabIndex={0}
               aria-label={`Evidence ${String(n + 1)}`}
-              className="overflow-x-auto rounded-md border border-border bg-card p-3 font-mono text-xs whitespace-pre-wrap"
+              className="overflow-x-auto rounded-md border border-border bg-card p-3 font-mono text-xs break-all whitespace-pre-wrap"
             >
               {JSON.stringify(item, null, 2)}
             </pre>
           ))}
         </section>
       )}
-      <form className="space-y-2" onSubmit={approve} noValidate>
-        <p className="text-sm font-medium">
-          To approve, confirm with your password or an authenticator code if two-factor sign-in is
-          enabled.
-        </p>
-        <div className="flex flex-wrap gap-2">
-          <Field label="Password">
-            {(id) => (
-              <Input
-                id={id}
-                type="password"
-                autoComplete="current-password"
-                value={password}
-                onChange={(e) => {
-                  setPassword(e.target.value);
-                }}
-              />
-            )}
-          </Field>
-          <Field label="Authenticator code">
-            {(id) => (
-              <Input
-                id={id}
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                className="w-32"
-                value={code}
-                onChange={(e) => {
-                  setCode(e.target.value);
-                }}
-              />
-            )}
-          </Field>
-        </div>
+      <Trail detail={detail} />
+      <form
+        className="space-y-3 rounded-md border border-border p-3 sm:p-4"
+        onSubmit={(event) => void approve(event)}
+        noValidate
+        aria-label="Decide"
+      >
+        <ReauthField totp={totp} value={secret} onChange={setSecret} />
         {error === null ? null : <ErrorText>{error}</ErrorText>}
         <div className="flex flex-wrap gap-2">
           <Button type="submit" disabled={busy}>
@@ -264,36 +370,59 @@ function ReviewDecision({
           </Button>
         </div>
       </form>
-      {rejecting ? (
-        <RejectForm
-          label="this change"
-          busy={busy}
-          onCancel={() => {
-            setRejecting(false);
-          }}
-          onReject={(reason_code, text) =>
-            void decide("reject", { reason_code, reason: text || null })
-          }
-        />
-      ) : null}
-    </section>
+      <RejectSheet
+        title="Reject this change"
+        submitLabel="Reject it"
+        open={rejecting}
+        busy={busy}
+        error={rejectError}
+        onOpenChange={setRejecting}
+        onReject={(code, text) => {
+          void reject(code, text);
+        }}
+      />
+    </HumanPage>
   );
 }
 
 function Decided({ outcome }: { outcome: ReviewOutcome }) {
+  const failed = outcome.outcome === "failed";
+  const Icon =
+    outcome.outcome === "approved_and_applied"
+      ? CircleCheckIcon
+      : failed
+        ? CircleAlertIcon
+        : CircleXIcon;
   return (
-    <section
-      className="mx-auto mt-8 w-full max-w-[560px] space-y-2"
-      aria-labelledby="decided-heading"
-    >
-      <h1 id="decided-heading" className="text-xl font-semibold">
-        {OUTCOME_TITLES[outcome.outcome]}
-      </h1>
-      <p>
-        {statusLabel(outcome.status)}
-        {outcome.detail === null ? "" : `: ${outcome.detail}`}
-      </p>
-      <p>Your agent learns only this outcome. You can close this page.</p>
-    </section>
+    <HumanPage labelledBy="decided-heading">
+      <div role="status" className="space-y-2">
+        <h1 id="decided-heading" className="flex items-start gap-2 text-xl font-semibold">
+          <Icon
+            aria-hidden="true"
+            className={`mt-1 size-5 shrink-0 ${failed ? "text-destructive" : outcome.outcome === "rejected" ? "" : "text-success"}`}
+          />
+          {OUTCOME_TITLES[outcome.outcome]}
+        </h1>
+        <p className="break-words">
+          {statusLabel(outcome.status)}
+          {outcome.detail === null ? "" : `: ${outcome.detail}`}
+        </p>
+        {failed ? (
+          <>
+            <p>
+              The change was approved, but the platform did not end up as approved: either the send
+              failed or the read-back after it does not match. The full trail and the next step are
+              in the panel.
+            </p>
+            <p>
+              <Link to="/actions" className="font-medium underline underline-offset-4">
+                Open Approvals
+              </Link>
+            </p>
+          </>
+        ) : null}
+        <p>Your agent learns only this outcome. You can close this page.</p>
+      </div>
+    </HumanPage>
   );
 }

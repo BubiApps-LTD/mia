@@ -1,24 +1,39 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
+import { CircleAlertIcon, CircleCheckIcon } from "lucide-react";
 import { type SyntheticEvent, useState } from "react";
 
 import type { components } from "@/api/schema";
 import { errorMessage, useApi } from "@/api/context";
-import { AUTH_QUERY_KEY, useAuthStatus } from "@/api/queries";
-import { BrandLogo } from "@/components/brand-logo";
-import { ErrorText, Field } from "@/components/form";
-import { LoginForm } from "@/components/login-form";
+import { useAuthStatus } from "@/api/queries";
+import { CopyCommand } from "@/components/copy-command";
+import { ErrorText } from "@/components/form";
+import {
+  type GoneKind,
+  goneKind,
+  LinkGoneError,
+  linkFailure,
+  markLinkUsed,
+  reauthBody,
+  useSessionEnded,
+  useSessionEndedQuery,
+} from "@/components/human-link";
+import {
+  HumanNotSetUp,
+  HumanPage,
+  HumanSignIn,
+  LinkGone,
+  ReauthField,
+  Requester,
+} from "@/components/human-page";
+import { LocalTime } from "@/components/local-time";
 import { QueryFallback } from "@/components/states";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { useResolvedTheme } from "@/theme/theme";
 
 type ConfirmForm = components["schemas"]["ConfirmForm"];
 type ConfirmOutcome = components["schemas"]["ConfirmOutcome"];
-
-/** Shown when the link is unknown, used or expired: the agent makes a new one. */
-const GONE = "This link is unknown, used or expired. Ask your agent for a new one.";
 
 /**
  * The single-use page where the human confirms an irreversible job an agent asked for (P16.22). The link
@@ -26,38 +41,24 @@ const GONE = "This link is unknown, used or expired. Ask your agent for a new on
  * the password (or a TOTP code) is entered again here; the agent learns the outcome only.
  */
 export function ConfirmPage({ linkId }: { linkId: string }) {
-  const queryClient = useQueryClient();
   const auth = useAuthStatus();
-  const theme = useResolvedTheme();
 
   if (auth.data === undefined) return <QueryFallback query={auth} label="the sign-in state" />;
   if (auth.data.setup_required) {
     return (
-      <section className="mx-auto mt-8 max-w-[480px] space-y-2">
-        <h1 className="text-xl font-semibold">MIA is not set up yet</h1>
-        <p>Finish the MIA setup first, then ask your agent for a new link.</p>
-      </section>
+      <HumanNotSetUp
+        headingId="confirm-not-set-up"
+        text="Finish the MIA setup first, then ask your agent for a new link."
+      />
     );
   }
   if (!auth.data.authenticated) {
     return (
-      <section
-        aria-labelledby="confirm-sign-in"
-        className="mx-auto mt-8 w-full max-w-[400px] space-y-6 rounded-xl border border-border bg-card p-8 text-card-foreground shadow-sm"
-      >
-        <div className="flex flex-col items-center gap-4">
-          <BrandLogo variant="plate" ground={theme} decorative className="h-10" />
-          <h1 id="confirm-sign-in" className="text-xl font-semibold">
-            Sign in to confirm
-          </h1>
-        </div>
-        <LoginForm
-          totp={auth.data.totp_enabled}
-          onSignedIn={() => {
-            void queryClient.invalidateQueries({ queryKey: AUTH_QUERY_KEY });
-          }}
-        />
-      </section>
+      <HumanSignIn
+        headingId="confirm-sign-in"
+        title="Sign in to confirm"
+        totp={auth.data.totp_enabled}
+      />
     );
   }
   return <ConfirmRequest linkId={linkId} totp={auth.data.totp_enabled} />;
@@ -65,127 +66,151 @@ export function ConfirmPage({ linkId }: { linkId: string }) {
 
 function ConfirmRequest({ linkId, totp }: { linkId: string; totp: boolean }) {
   const client = useApi();
+  const ended = useSessionEnded();
   const form = useQuery({
     queryKey: ["confirm", linkId],
     retry: false,
     queryFn: async (): Promise<ConfirmForm> => {
-      const { data, error } = await client.GET("/api/confirm/{link_id}", {
+      const { data, error, response } = await client.GET("/api/confirm/{link_id}", {
         params: { path: { link_id: linkId } },
       });
-      if (data === undefined) throw new Error(errorMessage(error, GONE));
+      if (data === undefined) {
+        throw linkFailure(response.status, errorMessage(error, "The request could not be loaded."));
+      }
       return data;
     },
   });
-  const [password, setPassword] = useState("");
-  const [code, setCode] = useState("");
+  const [secret, setSecret] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<ConfirmOutcome | null>(null);
+  const [gone, setGone] = useState<GoneKind | null>(null);
+  useSessionEndedQuery(form.error);
 
-  if (outcome !== null) return <Outcome outcome={outcome} />;
+  if (gone !== null) return <LinkGone kind={gone} headingId="confirm-gone" />;
+  if (form.error instanceof LinkGoneError) {
+    return <LinkGone kind={goneKind(linkId, null)} headingId="confirm-gone" />;
+  }
   if (form.data === undefined) return <QueryFallback query={form} label="the request" />;
   const detail = form.data;
+  if (outcome !== null) return <Outcome outcome={outcome} detail={detail} />;
 
   async function submit(event: SyntheticEvent) {
     event.preventDefault();
     setError(null);
-    if (password === "" && code.trim() === "") {
-      setError(totp ? "Enter your password or a code." : "Enter your password.");
+    if (secret.trim() === "") {
+      setError(totp ? "Enter your password or an authenticator code." : "Enter your password.");
       return;
     }
-    const { data, error: failure } = await client.POST("/api/confirm/{link_id}", {
+    setBusy(true);
+    const {
+      data,
+      error: failure,
+      response,
+    } = await client.POST("/api/confirm/{link_id}", {
       params: { path: { link_id: linkId } },
-      body: {
-        digest: detail.digest,
-        ...(password === "" ? {} : { password }),
-        ...(code.trim() === "" ? {} : { totp_code: code.trim() }),
-      },
+      body: { digest: detail.digest, ...reauthBody(secret, totp) },
     });
-    setPassword("");
-    setCode("");
+    setBusy(false);
+    setSecret("");
     if (data === undefined) {
+      if (response.status === 401) {
+        ended();
+        return;
+      }
+      if (response.status === 404) {
+        setGone(Date.parse(detail.expires_at) <= Date.now() ? "expired" : "used");
+        return;
+      }
       setError(errorMessage(failure, "The job did not run."));
       return;
     }
+    markLinkUsed(linkId);
     setOutcome(data);
   }
 
   return (
-    <section
-      className="mx-auto mt-8 w-full max-w-[560px] space-y-4"
-      aria-labelledby="confirm-heading"
-    >
+    <HumanPage labelledBy="confirm-heading">
       <h1 id="confirm-heading" className="text-xl font-semibold">
         Confirm: {detail.title}
       </h1>
+      <Requester name={detail.requester} />
       <p>
         This cannot be undone. Your agent asked for it; nothing has run yet, and nothing runs unless
         you confirm here.
       </p>
       <div
-        className="space-y-2 rounded-md border border-border p-4"
+        className="space-y-2 rounded-md border border-border p-3 sm:p-4"
         aria-label="Written by your agent"
       >
         <p className="text-sm font-medium">Written by your agent (check it before you confirm)</p>
         <p className="break-words whitespace-pre-wrap">{detail.summary}</p>
         <dl className="space-y-1 text-sm">
           {Object.entries(detail.payload).map(([name, value]) => (
-            <div key={name} className="flex gap-2">
+            <div key={name} className="flex flex-wrap gap-x-2">
               <dt className="font-medium">{name}</dt>
-              <dd className="font-mono break-all">{JSON.stringify(value)}</dd>
+              <dd className="min-w-0 font-mono break-all">{JSON.stringify(value)}</dd>
             </div>
           ))}
         </dl>
       </div>
       <form
-        className="space-y-3 rounded-md border border-border p-4"
+        className="space-y-3 rounded-md border border-border p-3 sm:p-4"
         onSubmit={(event) => void submit(event)}
         noValidate
         aria-label="Confirm the job"
       >
-        <Field label="Password">
-          {(id) => (
-            <Input
-              id={id}
-              type="password"
-              autoComplete="current-password"
-              value={password}
-              onChange={(event) => {
-                setPassword(event.target.value);
-              }}
-            />
-          )}
-        </Field>
-        {totp ? (
-          <Field label="Or a code from your authenticator">
-            {(id) => (
-              <Input
-                id={id}
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                value={code}
-                onChange={(event) => {
-                  setCode(event.target.value);
-                }}
-              />
-            )}
-          </Field>
-        ) : null}
+        <ReauthField totp={totp} value={secret} onChange={setSecret} />
         {error === null ? null : <ErrorText>{error}</ErrorText>}
-        <Button type="submit" variant="destructive">
-          Confirm and run
-        </Button>
+        <div className="flex flex-wrap items-center gap-3">
+          <Button type="submit" variant="destructive" disabled={busy}>
+            Yes, run it
+          </Button>
+          <Link to="/" className="text-sm font-medium underline underline-offset-4">
+            Don&apos;t run it
+          </Link>
+        </div>
+        <p className="text-sm text-muted-foreground">
+          This link works until <LocalTime value={detail.expires_at} />. If you leave, nothing runs.
+        </p>
       </form>
-    </section>
+    </HumanPage>
   );
 }
 
-function Outcome({ outcome }: { outcome: ConfirmOutcome }) {
+function Outcome({ outcome, detail }: { outcome: ConfirmOutcome; detail: ConfirmForm }) {
   const ok = outcome.outcome === "done";
   return (
-    <section className="mx-auto mt-8 max-w-[520px] space-y-2" role="status">
-      <h1 className="text-xl font-semibold">{ok ? "Done" : "The job failed"}</h1>
-      {ok ? null : <p>{outcome.reason}</p>}
-      <p>You can close this page and go back to your agent.</p>
-    </section>
+    <HumanPage labelledBy="confirm-outcome">
+      <div role="status" className="space-y-3">
+        <h1 id="confirm-outcome" className="flex items-start gap-2 text-xl font-semibold">
+          {ok ? (
+            <CircleCheckIcon aria-hidden="true" className="mt-1 size-5 shrink-0 text-success" />
+          ) : (
+            <CircleAlertIcon aria-hidden="true" className="mt-1 size-5 shrink-0 text-destructive" />
+          )}
+          {ok ? "Done" : "The job failed"}
+        </h1>
+        {ok ? null : (
+          <>
+            <p className="break-words">{outcome.reason}</p>
+            <p>
+              Nothing else ran. Check what happened, then ask your agent to try again: it makes a
+              new link.
+            </p>
+            <p>
+              <Link to="/activity" className="font-medium underline underline-offset-4">
+                Open Activity in the panel
+              </Link>
+            </p>
+            <CopyCommand
+              label="Text for your agent"
+              command={`The job "${detail.title}" failed: ${outcome.reason ?? "no reason given"}. Please try again.`}
+            />
+          </>
+        )}
+        <p>You can close this page and go back to your agent.</p>
+      </div>
+    </HumanPage>
   );
 }

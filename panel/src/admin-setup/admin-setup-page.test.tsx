@@ -2,7 +2,7 @@
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AllowAgent } from "@/admin-setup/admin-setup-page";
 import { createApiClient } from "@/api/client";
@@ -69,6 +69,10 @@ function fakePanel(posted: string[], gone = false) {
   });
 }
 
+afterEach(() => {
+  window.sessionStorage.clear(); // a used link is remembered per tab (P24.07)
+});
+
 describe("single-use admin setup page (P16.15)", () => {
   it("sets the password once, then offers two-factor sign-in and the key backup", async () => {
     const posted: string[] = [];
@@ -78,6 +82,10 @@ describe("single-use admin setup page (P16.15)", () => {
     expect(
       await screen.findByRole("heading", { level: 1, name: "Set up MIA's admin account" }),
     ).toBeInTheDocument();
+    // P24.07: the lockup, the way back and the step in four
+    expect(screen.getAllByRole("img", { name: "M.I.A" }).length).toBeGreaterThan(0);
+    expect(screen.getByRole("link", { name: "Back to the panel" })).toBeInTheDocument();
+    expect(screen.getByText("Step 1 of 4: Password")).toBeInTheDocument();
     fireEvent.change(await screen.findByLabelText("Password"), { target: { value: "short" } });
     fireEvent.change(screen.getByLabelText("Repeat the password"), { target: { value: "short" } });
     fireEvent.click(screen.getByRole("button", { name: "Save password" }));
@@ -92,18 +100,22 @@ describe("single-use admin setup page (P16.15)", () => {
     ).toBeInTheDocument();
     expect(posted).toEqual([`POST /api/admin-setup/${LINK}`]);
 
+    expect(screen.getByText("Step 2 of 4: Two-step sign-in")).toBeInTheDocument();
+
     fireEvent.click(screen.getByRole("button", { name: "Skip for now" }));
     expect(
       await screen.findByRole("heading", { level: 2, name: "Encryption key" }),
     ).toBeInTheDocument();
+    expect(screen.getByText("Step 3 of 4: Encryption key")).toBeInTheDocument();
   });
 
   it("says the link is gone without showing a form", async () => {
     const router = createAppRouter({ initialPath: `/admin-setup/${LINK}` });
     render(<App router={router} client={fakePanel([], true)} />);
 
-    expect(await screen.findByText(/unknown, used or expired/)).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: /expired/ })).toBeInTheDocument();
     expect(screen.queryByLabelText("Password")).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Back to the panel" })).toBeInTheDocument();
   });
 });
 

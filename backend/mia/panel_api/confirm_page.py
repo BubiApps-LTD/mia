@@ -42,6 +42,7 @@ from mia.manage.confirm import (
     open_request,
     run_confirmed,
 )
+from mia.panel_api.actions import requester_name
 from mia.panel_api.auth import reauthenticate, require_session
 from mia.panel_api.connect_page import CONNECT_HEADERS, connect_shell
 from mia.panel_api.connections import panel_now, state_engine, vault_of
@@ -76,6 +77,8 @@ class ConfirmForm(_Body):
     """The fields written by the agent: ``summary`` and ``payload``."""
     digest: str
     expires_at: str
+    requester: str
+    """P24.07 (J-40): the agent that made the link, by its token's or OAuth client's name (untrusted)."""
 
 
 class ConfirmSubmit(_Body):
@@ -127,6 +130,7 @@ async def confirm_form(link_id: LinkId, request: Request, response: Response) ->
         untrusted=["summary", "payload"],
         digest=link.payload_digest or "",
         expires_at=link.expires_at,
+        requester=await anyio.to_thread.run_sync(requester_name, state_engine(request), link.principal),
     )
 
 

@@ -1,0 +1,511 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import { mkdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { expect, type Page, test } from "@playwright/test";
+
+import { blockingFindings } from "./axe";
+
+// P24.07: the single-use pages an agent sends the human to (credential entry, the per-action review, the
+// confirm page and the admin setup page) on a phone, at 390 x 844 and 320 x 640, in both themes. Every
+// state of every page has no sideways scroll (scrollWidth <= clientWidth), shows the drawn lockup named
+// "M.I.A" and the way back to the panel, and passes axe. The panel API is answered by page.route, so the
+// spec runs on the static build. Each state is captured into the git-ignored panel/captures/p2407 folder
+// (or MIA_CAPTURE_DIR) for G-VISUAL.
+
+const PANEL = join(dirname(fileURLToPath(import.meta.url)), "..");
+const OUT = process.env["MIA_CAPTURE_DIR"] || join(PANEL, "captures", "p2407");
+
+const LINK = "link-0123456789abcdef0123";
+const LATER = "2999-12-21T09:15:00Z";
+const NAME = "Реклама 東京 Network";
+
+type Answer = { status?: number; json: unknown };
+type Routes = Record<string, Answer | Answer[]>;
+
+const SIGNED_IN = {
+  setup_required: false,
+  authenticated: true,
+  totp_enabled: true,
+  csrf_token: "t",
+};
+const SIGNED_OUT = { ...SIGNED_IN, authenticated: false };
+const SETUP_OPEN = {
+  setup_required: true,
+  authenticated: false,
+  totp_enabled: false,
+  csrf_token: "t",
+};
+const GONE: Answer = { status: 404, json: { detail: "this link is unknown, used or expired" } };
+
+const CONNECT_FORM = {
+  connection_id: "conn-ads",
+  display_name: `${NAME} main account for the Tokyo launch`,
+  source: "revenuecat",
+  source_name: NAME,
+  project_id: "prj-a",
+  project_name: "Проект 東京",
+  requester: "Claude Code on the build machine",
+  credential_set: false,
+  expires_at: LATER,
+  fields: [
+    {
+      name: "secret_key",
+      title: "Secret API key (v2)",
+      description: "Starts with sk_. Project settings, API keys, Secret keys.",
+      required: true,
+      multiline: false,
+      secret: true,
+      options: null,
+    },
+  ],
+};
+
+const CONFIRM_FORM = {
+  operation: "lake_compact_drop",
+  title: "Drop invisible lake versions for good",
+  summary: "Drop the old versions of every table in the lake, keeping only the newest generation.",
+  payload: { drop_invisible_versions: true, tables: ["core.fact_ad_spend_daily", "core.dim_app"] },
+  untrusted: ["summary", "payload"],
+  digest: "a".repeat(64),
+  expires_at: LATER,
+  requester: "ops agent",
+};
+
+const ACTION = {
+  action_id: "act_budget",
+  seq: 1,
+  source: "meta_ads",
+  connection_id: "conn-meta",
+  connection_name: "Shared Meta account",
+  entity: "adset/120208841234567890",
+  entity_kind: "adset",
+  campaign_id: "120208841234500000",
+  action_type: "set_daily_budget",
+  params: { daily_budget: "45.00" },
+  status: "pending_approval",
+  updated_at: "2026-12-21T09:00:00Z",
+  diff: [{ field: "daily_budget", before: "30.00 USD", after: "45.00 USD" }],
+  before: { daily_budget: "30.00" },
+  inverse: { action_type: "set_daily_budget", params: { daily_budget: "30.00" } },
+  warnings: ["The ad set re-enters the learning phase after a budget change above 20 percent."],
+  live_read_at: "2026-12-21T09:00:00Z",
+  guardrails: [{ rule: "max_budget_change", value: "+50%", limit: "+100%", result: "pass" }],
+  reauthentication_required: true,
+  approve_all_eligible: false,
+  undo_available: false,
+  platform_notes: [],
+  manual_link: null,
+};
+
+const REVIEW_FORM = {
+  project_id: "prj-a",
+  project_name: "Проект 東京",
+  proposal_id: "prop_1",
+  action: ACTION,
+  rationale:
+    "The ad set spends its whole budget by 14:00 UTC each day with stable cost per install.",
+  evidence: [
+    {
+      sql: "select day, spend from core.fact_ad_spend_daily",
+      tables: ["core.fact_ad_spend_daily"],
+    },
+  ],
+  events: [],
+  notice: "Undo is a new proposal.",
+  reauthentication_required: true,
+  untrusted: ["rationale", "evidence", "requester", "proposed_by"],
+  expires_at: LATER,
+  requester: "Claude Code",
+  proposed_by: "Claude Code",
+  created_at: "2026-12-21T08:55:00Z",
+  read_tables: ["core.fact_ad_spend_daily", "core.dim_campaign"],
+};
+
+const reviewOutcome = (outcome: string, status: string, detail: string | null): Answer => ({
+  json: { action_id: "act_budget", outcome, status, detail },
+});
+
+interface Scenario {
+  name: string;
+  path: string;
+  auth: unknown;
+  routes: Routes;
+  /** Brings the page to the state; the page is loaded first. */
+  act?: (page: Page) => Promise<void>;
+  /** The visible heading that proves the state is reached. */
+  heading: RegExp;
+  /** A modal sheet covers the exit link: check the lockup and overflow, not the exit. */
+  modal?: boolean;
+}
+
+const connect = `/connect/${LINK}`;
+const confirm = `/confirm/${LINK}`;
+const review = `/review/${LINK}`;
+const adminSetup = `/admin-setup/${LINK}`;
+
+async function typeKey(page: Page, value: string, button: string): Promise<void> {
+  await page.getByLabel(/Secret API key/).fill(value);
+  await page.getByRole("button", { name: button }).click();
+}
+
+async function reauth(page: Page, button: string): Promise<void> {
+  await page.getByLabel("Password or authenticator code").fill("123456");
+  await page.getByRole("button", { name: button }).click();
+}
+
+const SCENARIOS: Scenario[] = [
+  {
+    name: "connect-sign-in",
+    path: connect,
+    auth: SIGNED_OUT,
+    routes: {},
+    heading: /Sign in to enter the key/,
+  },
+  {
+    name: "connect-not-set-up",
+    path: connect,
+    auth: SETUP_OPEN,
+    routes: {},
+    heading: /MIA is not set up yet/,
+  },
+  {
+    name: "connect-form",
+    path: connect,
+    auth: SIGNED_IN,
+    routes: { [`GET /api/connect/${LINK}`]: { json: CONNECT_FORM } },
+    heading: /Enter the .* key/,
+  },
+  {
+    name: "connect-wrong-key",
+    path: connect,
+    auth: SIGNED_IN,
+    routes: {
+      [`GET /api/connect/${LINK}`]: { json: CONNECT_FORM },
+      [`POST /api/connect/${LINK}`]: {
+        status: 422,
+        json: { detail: "secret_key: expected a key that starts with sk_" },
+      },
+    },
+    act: (page) => typeKey(page, "not a key", "Save and test"),
+    heading: /Enter the .* key/,
+  },
+  {
+    name: "connect-test-failed-retry",
+    path: connect,
+    auth: SIGNED_IN,
+    routes: {
+      [`GET /api/connect/${LINK}`]: { json: CONNECT_FORM },
+      [`POST /api/connect/${LINK}`]: {
+        json: {
+          outcome: "saved_test_failed",
+          status: "auth_error",
+          reason: "auth: the source refused the key (401 Unauthorized)",
+          fix_url: "https://www.revenuecat.com/docs/projects/authentication",
+        },
+      },
+    },
+    act: (page) => typeKey(page, "sk_wrong", "Save and test"),
+    heading: /Saved, but the test failed/,
+  },
+  {
+    name: "connect-done",
+    path: connect,
+    auth: SIGNED_IN,
+    routes: {
+      [`GET /api/connect/${LINK}`]: { json: CONNECT_FORM },
+      [`POST /api/connect/${LINK}`]: {
+        json: { outcome: "saved_and_tested", status: "active", reason: null, fix_url: null },
+      },
+    },
+    act: (page) => typeKey(page, "sk_good", "Save and test"),
+    heading: /Saved and tested/,
+  },
+  {
+    name: "connect-already-used",
+    path: connect,
+    auth: SIGNED_IN,
+    routes: {
+      [`GET /api/connect/${LINK}`]: [{ json: CONNECT_FORM }, GONE],
+      [`POST /api/connect/${LINK}`]: {
+        json: { outcome: "saved_and_tested", status: "active", reason: null, fix_url: null },
+      },
+    },
+    act: async (page) => {
+      await typeKey(page, "sk_good", "Save and test");
+      await expect(page.getByRole("heading", { name: "Saved and tested" })).toBeVisible();
+      await page.reload();
+    },
+    heading: /already used/,
+  },
+  {
+    name: "connect-expired",
+    path: connect,
+    auth: SIGNED_IN,
+    routes: { [`GET /api/connect/${LINK}`]: GONE },
+    heading: /expired/,
+  },
+  {
+    name: "confirm-form",
+    path: confirm,
+    auth: SIGNED_IN,
+    routes: { [`GET /api/confirm/${LINK}`]: { json: CONFIRM_FORM } },
+    heading: /Confirm: /,
+  },
+  {
+    name: "confirm-wrong-code",
+    path: confirm,
+    auth: SIGNED_IN,
+    routes: {
+      [`GET /api/confirm/${LINK}`]: { json: CONFIRM_FORM },
+      [`POST /api/confirm/${LINK}`]: {
+        status: 403,
+        json: { detail: "the password or code is wrong" },
+      },
+    },
+    act: (page) => reauth(page, "Yes, run it"),
+    heading: /Confirm: /,
+  },
+  {
+    name: "confirm-failed",
+    path: confirm,
+    auth: SIGNED_IN,
+    routes: {
+      [`GET /api/confirm/${LINK}`]: { json: CONFIRM_FORM },
+      [`POST /api/confirm/${LINK}`]: {
+        json: {
+          outcome: "failed",
+          reason: "OSError: no space left on device while writing the lake",
+        },
+      },
+    },
+    act: (page) => reauth(page, "Yes, run it"),
+    heading: /The job failed/,
+  },
+  {
+    name: "confirm-done",
+    path: confirm,
+    auth: SIGNED_IN,
+    routes: {
+      [`GET /api/confirm/${LINK}`]: { json: CONFIRM_FORM },
+      [`POST /api/confirm/${LINK}`]: { json: { outcome: "done", reason: null } },
+    },
+    act: (page) => reauth(page, "Yes, run it"),
+    heading: /^Done$/,
+  },
+  {
+    name: "confirm-expired",
+    path: confirm,
+    auth: SIGNED_IN,
+    routes: { [`GET /api/confirm/${LINK}`]: GONE },
+    heading: /expired/,
+  },
+  {
+    name: "review-sign-in",
+    path: review,
+    auth: SIGNED_OUT,
+    routes: {},
+    heading: /Sign in to review the change/,
+  },
+  {
+    name: "review-form",
+    path: review,
+    auth: SIGNED_IN,
+    routes: { [`GET /api/review/${LINK}`]: { json: REVIEW_FORM } },
+    heading: /Review a suggested change/,
+  },
+  {
+    name: "review-wrong-code",
+    path: review,
+    auth: SIGNED_IN,
+    routes: {
+      [`GET /api/review/${LINK}`]: { json: REVIEW_FORM },
+      [`POST /api/review/${LINK}`]: {
+        status: 403,
+        json: { detail: "the password or code is wrong" },
+      },
+    },
+    act: (page) => reauth(page, "Approve and apply"),
+    heading: /Review a suggested change/,
+  },
+  {
+    name: "review-reject-dialog",
+    path: review,
+    auth: SIGNED_IN,
+    routes: { [`GET /api/review/${LINK}`]: { json: REVIEW_FORM } },
+    act: async (page) => {
+      await page.getByRole("button", { name: "Reject", exact: true }).click();
+    },
+    heading: /Reject this change/,
+    modal: true,
+  },
+  {
+    name: "review-applied",
+    path: review,
+    auth: SIGNED_IN,
+    routes: {
+      [`GET /api/review/${LINK}`]: { json: REVIEW_FORM },
+      [`POST /api/review/${LINK}`]: reviewOutcome("approved_and_applied", "applied", null),
+    },
+    act: (page) => reauth(page, "Approve and apply"),
+    heading: /Approved and applied/,
+  },
+  {
+    name: "review-apply-failed",
+    path: review,
+    auth: SIGNED_IN,
+    routes: {
+      [`GET /api/review/${LINK}`]: { json: REVIEW_FORM },
+      [`POST /api/review/${LINK}`]: reviewOutcome(
+        "failed",
+        "failed",
+        "the platform refused the budget: below the minimum for this currency",
+      ),
+    },
+    act: (page) => reauth(page, "Approve and apply"),
+    heading: /Approved, but not applied/,
+  },
+  {
+    name: "review-read-back-mismatch",
+    path: review,
+    auth: SIGNED_IN,
+    routes: {
+      [`GET /api/review/${LINK}`]: { json: REVIEW_FORM },
+      [`POST /api/review/${LINK}`]: reviewOutcome(
+        "failed",
+        "partially_applied",
+        "read back daily_budget 30.00 USD, expected 45.00 USD",
+      ),
+    },
+    act: (page) => reauth(page, "Approve and apply"),
+    heading: /Approved, but not applied/,
+  },
+  {
+    name: "review-rejected",
+    path: review,
+    auth: SIGNED_IN,
+    routes: {
+      [`GET /api/review/${LINK}`]: { json: REVIEW_FORM },
+      [`POST /api/review/${LINK}`]: reviewOutcome("rejected", "rejected", null),
+    },
+    act: async (page) => {
+      await page.getByRole("button", { name: "Reject", exact: true }).click();
+      await page.getByRole("radio", { name: "Not now" }).check();
+      await page.getByRole("button", { name: "Reject it" }).click();
+    },
+    heading: /^Rejected$/,
+  },
+  {
+    name: "review-expired",
+    path: review,
+    auth: SIGNED_IN,
+    routes: { [`GET /api/review/${LINK}`]: GONE },
+    heading: /expired/,
+  },
+  {
+    name: "admin-setup-password",
+    path: adminSetup,
+    auth: SETUP_OPEN,
+    routes: {
+      [`GET /api/admin-setup/${LINK}`]: { json: { password_set: false, expires_at: LATER } },
+    },
+    heading: /Set up MIA's admin account/,
+  },
+  {
+    name: "admin-setup-expired",
+    path: adminSetup,
+    auth: SETUP_OPEN,
+    routes: { [`GET /api/admin-setup/${LINK}`]: GONE },
+    heading: /expired/,
+  },
+];
+
+/** Answers the panel API from the scenario; a list answers in order and then repeats its last entry. */
+async function fakeApi(page: Page, scenario: Scenario): Promise<void> {
+  const queues = new Map<string, Answer[]>(
+    Object.entries(scenario.routes).map(([key, value]) => [
+      key,
+      Array.isArray(value) ? [...value] : [value],
+    ]),
+  );
+  await page.route("**/api/**", async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    let answer: Answer;
+    if (path === "/api/auth/status") {
+      answer = { json: scenario.auth };
+    } else {
+      const queue = queues.get(`${request.method()} ${path}`);
+      answer =
+        queue === undefined
+          ? { status: 404, json: { detail: `not in the e2e fixture: ${path}` } }
+          : queue.length > 1
+            ? (queue.shift() as Answer)
+            : queue[0];
+    }
+    await route.fulfill({
+      status: answer.status ?? 200,
+      contentType: "application/json",
+      body: JSON.stringify(answer.json),
+    });
+  });
+}
+
+const VIEWPORTS = [
+  { width: 390, height: 844 },
+  { width: 320, height: 640 },
+] as const;
+
+for (const viewport of VIEWPORTS) {
+  for (const theme of ["light", "dark"] as const) {
+    test.describe(`human pages at ${String(viewport.width)} px (${theme})`, () => {
+      test.use({ viewport });
+
+      for (const scenario of SCENARIOS) {
+        test(scenario.name, async ({ page }) => {
+          await page.addInitScript((value) => {
+            (
+              globalThis as unknown as { localStorage: { setItem: (k: string, v: string) => void } }
+            ).localStorage.setItem("mia.theme", value);
+          }, theme);
+          await fakeApi(page, scenario);
+          await page.goto(scenario.path);
+          if (scenario.act !== undefined) {
+            await page.locator("[data-human-page]").first().waitFor();
+            await scenario.act(page);
+          }
+          await expect(page.getByRole("heading", { name: scenario.heading }).first()).toBeVisible();
+
+          const widths = await page.evaluate(() => {
+            const doc = (
+              globalThis as unknown as {
+                document: { scrollingElement: { scrollWidth: number; clientWidth: number } };
+              }
+            ).document;
+            return {
+              scroll: doc.scrollingElement.scrollWidth,
+              client: doc.scrollingElement.clientWidth,
+            };
+          });
+          expect(widths.scroll, `no sideways scroll on ${scenario.name}`).toBeLessThanOrEqual(
+            widths.client,
+          );
+          if (scenario.modal !== true) {
+            await expect(page.getByRole("img", { name: "M.I.A" })).toBeVisible();
+            await expect(page.getByRole("link", { name: "Back to the panel" })).toBeVisible();
+          }
+          expect(await blockingFindings(page), `axe on ${scenario.name}`).toEqual([]);
+
+          const folder = join(OUT, `${String(viewport.width)}x${String(viewport.height)}`);
+          mkdirSync(folder, { recursive: true });
+          await page.screenshot({
+            path: join(folder, `${scenario.name}-${theme}.png`),
+            fullPage: true,
+          });
+        });
+      }
+    });
+  }
+}

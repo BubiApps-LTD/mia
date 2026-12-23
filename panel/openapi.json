@@ -1894,6 +1894,10 @@
             "title": "Payload",
             "type": "object"
           },
+          "requester": {
+            "title": "Requester",
+            "type": "string"
+          },
           "summary": {
             "title": "Summary",
             "type": "string"
@@ -1917,7 +1921,8 @@
           "payload",
           "untrusted",
           "digest",
-          "expires_at"
+          "expires_at",
+          "requester"
         ],
         "title": "ConfirmForm",
         "type": "object"
@@ -2023,6 +2028,10 @@
             "title": "Project Name",
             "type": "string"
           },
+          "requester": {
+            "title": "Requester",
+            "type": "string"
+          },
           "sign_in": {
             "default": false,
             "title": "Sign In",
@@ -2051,7 +2060,8 @@
           "project_name",
           "credential_set",
           "fields",
-          "expires_at"
+          "expires_at",
+          "requester"
         ],
         "title": "ConnectForm",
         "type": "object"
@@ -7720,6 +7730,10 @@
           "action": {
             "$ref": "#/components/schemas/ActionReview"
           },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
           "events": {
             "items": {
               "$ref": "#/components/schemas/ActionEvent"
@@ -7755,13 +7769,28 @@
             "title": "Proposal Id",
             "type": "string"
           },
+          "proposed_by": {
+            "title": "Proposed By",
+            "type": "string"
+          },
           "rationale": {
             "title": "Rationale",
             "type": "string"
           },
+          "read_tables": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Read Tables",
+            "type": "array"
+          },
           "reauthentication_required": {
             "title": "Reauthentication Required",
             "type": "boolean"
+          },
+          "requester": {
+            "title": "Requester",
+            "type": "string"
           },
           "untrusted": {
             "items": {
@@ -7782,7 +7811,11 @@
           "notice",
           "reauthentication_required",
           "untrusted",
-          "expires_at"
+          "expires_at",
+          "requester",
+          "proposed_by",
+          "created_at",
+          "read_tables"
         ],
         "title": "ReviewForm",
         "type": "object"

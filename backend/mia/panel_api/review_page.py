@@ -45,6 +45,7 @@ from mia.panel_api.actions import (
     approvals_of,
     execute_outcome,
     proposal_review,
+    requester_name,
 )
 from mia.panel_api.auth import reauthenticate, require_session
 from mia.panel_api.connect_page import CONNECT_HEADERS, connect_shell
@@ -86,6 +87,13 @@ class ReviewForm(_Body):
     """Always true: an approval from a link needs the password or a TOTP code every time (ADR-0044)."""
     untrusted: list[str]
     expires_at: str
+    requester: str
+    """P24.07 (J-40): the agent that made the link, by its token's or OAuth client's name (untrusted)."""
+    proposed_by: str
+    """P24.07 (J-15): the trail's start, as the Approvals inbox shows it: who proposed it, when, and which
+    tables the evidence read."""
+    created_at: str
+    read_tables: list[str]
 
 
 class ReviewDecision(_Body):
@@ -166,8 +174,12 @@ async def review_form(link_id: LinkId, request: Request, response: Response) -> 
         events=[e for e in review.events if e.action_id == action.action_id],
         notice=review.notice,
         reauthentication_required=True,
-        untrusted=["rationale", "evidence"],
+        untrusted=["rationale", "evidence", "requester", "proposed_by"],
         expires_at=link.expires_at,
+        requester=await anyio.to_thread.run_sync(requester_name, state_engine(request), link.principal),
+        proposed_by=review.proposed_by,
+        created_at=review.created_at,
+        read_tables=review.read_tables,
     )
 
 

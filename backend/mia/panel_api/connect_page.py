@@ -66,6 +66,7 @@ from mia.manage.write_credentials import (
     store_write_credential,
     write_key_refusal,
 )
+from mia.panel_api.actions import requester_name
 from mia.panel_api.auth import require_session
 from mia.panel_api.connections import (
     connector_specs,
@@ -130,6 +131,8 @@ class ConnectForm(_Body):
     """P17.08: an OAuth source; the page starts the provider sign-in instead of saving a key."""
     write_key: bool = False
     """P17.10: the connection's write key (D-13); it is saved as the write record, the read key stays."""
+    requester: str
+    """P24.07 (J-40): the agent that made the link, by its token's or OAuth client's name (untrusted)."""
 
 
 class ConnectSubmit(_Body):
@@ -258,6 +261,7 @@ async def connect_form(link_id: LinkId, request: Request, response: Response) ->
         expires_at=link.expires_at,
         sign_in=sign_in,
         write_key=write_key,
+        requester=requester_name(state_engine(request), link.principal),
     )
 
 

@@ -33,7 +33,7 @@ from typing import Annotated, Any, Final, Literal
 import anyio.to_thread
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, model_validator
-from sqlalchemy import Engine, select
+from sqlalchemy import Connection, Engine, select
 
 from mia.actions import catalog, state_machine
 from mia.actions.approval import ApprovalError, ApprovalService, RejectTextError
@@ -302,6 +302,24 @@ AGENT: Final = "Agent"
 """The proposer of a proposal whose token is unknown (deleted from the state, or a test fixture)."""
 
 
+def _agent_names(conn: Connection, ids: set[str]) -> dict[str, str]:
+    """Each MCP token's or OAuth grant's name by its ID (the agent's own label: untrusted, S-08)."""
+    names = {
+        r.token_id: r.name
+        for r in conn.execute(
+            select(mcp_tokens.c.token_id, mcp_tokens.c.name).where(mcp_tokens.c.token_id.in_(ids))
+        )
+    }
+    grants = conn.execute(
+        select(oauth_grants.c.grant_id, oauth_clients.c.name)
+        .join(oauth_clients, oauth_clients.c.client_id == oauth_grants.c.client_id)
+        .where(oauth_grants.c.grant_id.in_(ids))
+    )
+    for r in grants:
+        names.setdefault(r.grant_id, r.name)
+    return names
+
+
 def proposer_names(engine: Engine, proposal_ids: list[str]) -> dict[str, str]:
     """Each proposal's proposing agent by name: the MCP token's name or the OAuth client's (P24.04)."""
     if not proposal_ids:
@@ -315,21 +333,15 @@ def proposer_names(engine: Engine, proposal_ids: list[str]) -> dict[str, str]:
                 )
             )
         }
-        wanted = set(tokens.values())
-        names = {
-            r.token_id: r.name
-            for r in conn.execute(
-                select(mcp_tokens.c.token_id, mcp_tokens.c.name).where(mcp_tokens.c.token_id.in_(wanted))
-            )
-        }
-        grants = conn.execute(
-            select(oauth_grants.c.grant_id, oauth_clients.c.name)
-            .join(oauth_clients, oauth_clients.c.client_id == oauth_grants.c.client_id)
-            .where(oauth_grants.c.grant_id.in_(wanted))
-        )
-        for r in grants:
-            names.setdefault(r.grant_id, r.name)
+        names = _agent_names(conn, set(tokens.values()))
     return {pid: names.get(token, AGENT) for pid, token in tokens.items()}
+
+
+def requester_name(engine: Engine, principal: str) -> str:
+    """The agent that made a single-use link (``human_links.principal``) by name (P24.07, J-40): the MCP
+    token's or the OAuth client's name, "Agent" when it is gone. Never the token itself."""
+    with engine.connect() as conn:
+        return _agent_names(conn, {principal}).get(principal, AGENT)
 
 
 def read_tables(evidence: list[dict[str, Any]]) -> list[str]:
