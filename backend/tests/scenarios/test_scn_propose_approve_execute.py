@@ -836,6 +836,17 @@ def test_review_link_approves_once_after_reauthentication(review_site: ReviewSit
     # reads code and note back; one without a code is refused and leaves the link unused
     bare = browser.submit(reject_url, {"decision": "reject"})
     assert bare.status_code == 422, bare.text
+    # P24 review r2 (P24-R1-3): a credential pasted into the note is refused before the link is used, so it
+    # never reaches actions_get; the same link then rejects with a clean note
+    pasted = "mia_" + "Xk7Pq2Rw9Lm4Tz8Vb3Nc6Hd1Gf5Js0Ya" * 2
+    leaked = browser.submit(
+        reject_url, {"decision": "reject", "reason_code": "wrong_target", "reason": f"oops {pasted}"}
+    )
+    assert leaked.status_code == 422, leaked.text
+    assert pasted not in leaked.text
+    with site.engine.connect() as conn:
+        trail = conn.execute(select(action_events.c.detail).where(action_events.c.action_id == other)).all()
+    assert all(pasted not in (row.detail or "") for row in trail)
     rejected = browser.submit(
         reject_url, {"decision": "reject", "reason_code": "wrong_target", "reason": "Kampagne 東京 stays"}
     )

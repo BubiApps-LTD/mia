@@ -84,6 +84,7 @@ from mia.mcp.tokens import (
     try_demo,
 )
 from mia.mcp.unassigned_tools import UnassignedToolService
+from mia.memory.screen import vault_matcher
 from mia.oauth.registry import client_lookup
 from mia.oauth.server import OAuthTokenVerifier, protect_mcp
 from mia.oauth.server import router as oauth_router
@@ -497,6 +498,8 @@ def create_app(
         dispatch,
         approval_key,
         ui_link=ui_link,
+        # P24 review r2: a rejection text is screened against every stored credential, as memory notes are
+        matchers=lambda: (REDACTOR,) if (v := sync_vault()) is None else (REDACTOR, vault_matcher(v)),
     )
 
     async def backup_loop(stop: asyncio.Event) -> None:

@@ -38,7 +38,7 @@ MIA never sends anything for a manual step.
 import hashlib
 import hmac
 import secrets
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
@@ -58,9 +58,11 @@ from mia.actions.proposals import STATUS_FIELD, Assignment, LiveRead, assigned
 from mia.actions.spec import ActionRejectedError, Impact, WriteSpecs
 from mia.actions.store import ActionRecord, ProposalStore, dumps, iso, plain
 from mia.connectors.base.live import EntityNotFoundError, LiveEntity
+from mia.memory.screen import MemoryScreenError, screen_secrets
 from mia.state.connections import writes_enabled
 from mia.state.projects import ProjectStore
 from mia.state.schema import action_approvals, action_dispatches, proposal_actions
+from mia.vault import REDACTOR, Redactor
 
 KEY_BYTES: Final = 32
 SYSTEM: Final = "system"
@@ -71,6 +73,19 @@ ApprovalKey = Callable[[], bytes]
 
 class ApprovalError(ValueError):
     """The approval or execution request is refused; nothing changed. The message is safe to show."""
+
+
+class RejectTextError(ApprovalError):
+    """A rejection's text holds a stored credential or a credential shape; nothing changed (P24 review r2).
+
+    The text is kept on the audit event that ``actions_get`` returns to read tokens, so it is refused like a
+    held memory write's rejection note. The message never repeats the text."""
+
+
+REJECT_TEXT_REFUSED: Final = (
+    "the rejection text holds a stored credential or a credential shape (key, token, password); "
+    "remove it and reject again, and rotate the credential if it was pasted anywhere"
+)
 
 
 @dataclass(frozen=True)
@@ -119,8 +134,11 @@ class ApprovalService:
         specs: WriteSpecs = WRITE_SPECS,
         clock: Callable[[], datetime] | None = None,
         ui_link: ManualLink | None = None,
+        matchers: Callable[[], Iterable[Redactor]] | None = None,
     ) -> None:
         self._state = state
+        self._matchers = matchers or (lambda: (REDACTOR,))
+        """The stored credential values a rejection text is screened against (the app adds the vault's)."""
         self._ui_link = ui_link
         self._live_read = live_read
         self._assignment = assignment
@@ -281,6 +299,7 @@ class ApprovalService:
             raise ApprovalError("a rejection with the code other needs a text")
         if len(text) > catalog.REJECT_TEXT_MAX:
             raise ApprovalError(f"the rejection text is longer than {catalog.REJECT_TEXT_MAX} characters")
+        self.check_reject_text(text)
         store = self._store()
         action = store.action(action_id)
         if action is None:
@@ -298,6 +317,17 @@ class ApprovalService:
             raise ApprovalError(
                 f"the action is {action.status}; only a pending action can be rejected"
             ) from None
+
+    def check_reject_text(self, reason: str | None) -> None:
+        """Raise :class:`RejectTextError` when ``reason`` holds a stored credential or a credential shape
+        (P24 review r2): a caller that must not spend anything first (a single-use link) checks before."""
+        text = reason.strip() if isinstance(reason, str) else ""
+        if not text:
+            return
+        try:
+            screen_secrets("reason", text, matchers=tuple(self._matchers()))
+        except MemoryScreenError:
+            raise RejectTextError(REJECT_TEXT_REFUSED) from None
 
     # --- execute ------------------------------------------------------------------------------------------
 

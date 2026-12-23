@@ -711,3 +711,26 @@ async def test_a_proposal_of_an_unknown_token_reads_as_agent_without_tables(pane
     review = panel.client.get(f"/api/actions/proposals/{proposal['proposal_id']}").json()
     assert review["proposed_by"] == "Agent"
     assert review["read_tables"] == []
+
+
+async def test_the_reject_route_refuses_a_credential_in_the_note(panel: Panel) -> None:
+    """P24 review r2 (P24-R1-3): ``actions_get`` returns the note to read tokens, so a stored credential or a
+    credential shape in it is refused with 422; the action stays pending and the error does not echo it."""
+    from mia.vault import REDACTOR
+
+    proposal = await panel.propose(PAUSE_C1)
+    (action_id,) = [a["action_id"] for a in proposal["actions"]]
+    path = f"/api/actions/{action_id}/reject"
+    shaped = "mia_" + "Xk7Pq2Rw9Lm4Tz8Vb3Nc6Hd1Gf5Js0Ya" * 2
+    opened = "rcsk_Q7vYp2LmZx9KwT4bHn8RsJ3d"
+    REDACTOR.register(opened)
+    try:
+        for note in (f"see {shaped}", f"key {opened} here", "api_key=sk9-live-77ab"):
+            refused = panel.post(path, {"reason_code": "other", "reason": note})
+            assert refused.status_code == 422, note
+            assert shaped not in refused.text
+            assert opened not in refused.text
+    finally:
+        REDACTOR.clear()
+    assert panel.status(action_id) == "pending_approval"
+    assert panel.post(path, {"reason_code": "other", "reason": "Budget zu hoch — 価格"}).status_code == 200

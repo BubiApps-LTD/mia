@@ -36,7 +36,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, model_
 from sqlalchemy import Engine, select
 
 from mia.actions import catalog, state_machine
-from mia.actions.approval import ApprovalError, ApprovalService
+from mia.actions.approval import ApprovalError, ApprovalService, RejectTextError
 from mia.actions.guardrails import GuardrailError
 from mia.actions.manual import MANUAL, Outcome
 from mia.actions.proposals import EVIDENCE_ACCESS, ProposalError, ProposalService, Proposer
@@ -566,6 +566,8 @@ async def reject_action(
                 action_id, session_id=session.session_id, reason=body.reason, reason_code=body.reason_code
             )
         )
+    except RejectTextError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
     except ApprovalError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
     return ActionOutcome(action_id=action_id, status="rejected", detail=None)

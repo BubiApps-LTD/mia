@@ -37,7 +37,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from starlette.responses import Response as StarletteResponse
 
 from mia.actions import catalog, state_machine
-from mia.actions.approval import ApprovalError
+from mia.actions.approval import ApprovalError, RejectTextError
 from mia.actions.store import ActionRecord, ProposalStore
 from mia.panel_api.actions import (
     ActionEvent,
@@ -194,6 +194,11 @@ async def review_submit(
     approvals = approvals_of(request)
     link, action = await anyio.to_thread.run_sync(_open, request, link_id)
     if body.decision == "reject":
+        # P24 review r2: a credential in the note is refused before the single-use link is spent
+        try:
+            await anyio.to_thread.run_sync(approvals.check_reject_text, body.reason)
+        except RejectTextError as exc:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
         await anyio.to_thread.run_sync(_use, request, link_id)
         try:
             await anyio.to_thread.run_sync(
