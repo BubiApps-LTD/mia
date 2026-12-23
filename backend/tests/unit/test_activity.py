@@ -505,6 +505,27 @@ def test_a_binding_made_later_in_the_same_second_does_not_claim_the_pull(engine:
     assert event.projects == []
 
 
+def test_a_binding_saved_through_the_store_counts_only_from_the_next_second(engine: Engine) -> None:
+    """P24 root cause: ``ProjectStore`` stores a binding to the second, a job keeps microseconds. Within the
+    binding's own second the order is unknown, so a pull queued then stays with the owner; a pull queued in a
+    later second belongs to the bound project."""
+    from mia.scheduler.model import to_text
+
+    bound = datetime(2026, 12, 21, 12, 0, 0, 50_000, tzinfo=UTC)
+    store = ProjectStore(engine, clock=lambda: bound)
+    store.add_connection("conn-g", source="google_ads", level="account", display_name="G")
+    store.assign_campaign("conn-g", "c-1", "p1")
+    for n, queued in enumerate((bound + timedelta(milliseconds=50), bound + timedelta(seconds=1))):
+        _put(engine, jobs, kind="pull", source_id="conn-g", stream="campaigns", priority=1, status="done",
+             attempts=1, not_before=to_text(queued), dedupe_key=f"d{n}", created_at=to_text(queued),
+             finished_at=to_text(queued + timedelta(minutes=n + 1)))  # fmt: skip
+    only_p1 = Viewer(projects=frozenset({"p1"}), admin=True, token_id="tok-p1")  # noqa: S106 - a token ID
+    shown = activity_page(engine, only_p1, ActivityFilters(kind="pull")).events
+    assert [e.at for e in shown] == ["2026-12-21T12:02:01Z"]  # only the pull of the next second
+    everything = activity_page(engine, filters=ActivityFilters(kind="pull")).events
+    assert [[p.project_id for p in e.projects] for e in everything] == [["p1"], []]
+
+
 @pytest.mark.parametrize("export_format", ["jsonl", "csv"])
 def test_an_export_fits_the_tool_budget_after_its_own_escaping(engine: Engine, export_format: str) -> None:
     """P24-R1-4: escaped text grows again when the event becomes an export line inside the JSON result (a
