@@ -109,6 +109,12 @@ export function ProjectsList() {
             unassigned: unassigned.data,
           })}
           waiting={waitingSyncs(connected)}
+          unchecked={[
+            ...(projects.isError ? ["projects"] : []),
+            ...(actions.isError ? ["approvals"] : []),
+            ...(unassigned.isError ? ["unassigned items"] : []),
+          ]}
+          pending={projects.isPending || actions.isPending || unassigned.isPending}
         />
       )}
       {projects.data === undefined ? (

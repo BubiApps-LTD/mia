@@ -66,6 +66,9 @@ class FakeProjects {
   ];
   repos = new Map<string, ProjectRepoInfo[]>();
   schemas = new Map<string, CvSchemaInfo[]>();
+  /** P24.34: GET paths that answer 500, and GET paths that never answer. */
+  broken = new Set<string>();
+  stalled = new Set<string>();
 
   add(name: string, aliases: string[] = []): ProjectInfo {
     const project: ProjectInfo = {
@@ -157,6 +160,24 @@ class FakeProjects {
     const text = request.method === "GET" ? "" : await request.text();
     const body: unknown = text === "" ? null : JSON.parse(text);
     this.requests.push(`${request.method} ${url.pathname}`);
+    if (request.method === "GET" && this.broken.has(url.pathname)) {
+      return json({ detail: "the server failed" }, 500);
+    }
+    if (request.method === "GET" && this.stalled.has(url.pathname)) {
+      return new Promise<Response>(() => undefined);
+    }
+    if (url.pathname === "/api/actions") return json({ proposals: [], pending_approval: 0 });
+    if (url.pathname === "/api/unassigned") {
+      return json({
+        generation: null,
+        published_at: null,
+        campaigns: [],
+        store_apps: [],
+        ad_units: [],
+        truncated: false,
+        projects: [],
+      });
+    }
     if (url.pathname === "/api/auth/status") {
       return json({
         setup_required: false,
@@ -698,6 +719,52 @@ describe("stable sync health on Projects (P11.54)", () => {
     await waitFor(() => {
       expect(again).toHaveTextContent("RevenueCat: retrying");
     });
+  });
+});
+
+describe("the calm line waits for every read it sums up (P24.34)", () => {
+  const CALM = "All good: nothing needs your attention.";
+
+  function quiet(): FakeProjects {
+    const server = new FakeProjects();
+    server.connections = [];
+    return server;
+  }
+
+  it("says projects were not checked when /api/projects fails, never All good", async () => {
+    const server = quiet();
+    server.broken.add("/api/projects");
+    renderPanel(server, "/projects");
+    expect(await screen.findByText("Not checked: projects did not load.")).toBeInTheDocument();
+    expect(screen.queryByText(/All good/)).toBeNull();
+    expect(document.querySelector('[data-attention="unknown"]')).not.toBeNull();
+  });
+
+  it("says approvals were not checked when /api/actions fails, never All good", async () => {
+    const server = quiet();
+    server.broken.add("/api/actions");
+    renderPanel(server, "/projects");
+    expect(await screen.findByText("Not checked: approvals did not load.")).toBeInTheDocument();
+    expect(screen.queryByText(/All good/)).toBeNull();
+  });
+
+  it("shows no calm line while approvals are still loading", async () => {
+    const server = quiet();
+    server.stalled.add("/api/actions");
+    renderPanel(server, "/projects");
+    expect(await screen.findByText("Create your first project")).toBeInTheDocument();
+    await waitFor(() => {
+      expect(server.requests).toContain("GET /api/unassigned");
+    });
+    expect(screen.queryByText(/All good/)).toBeNull();
+    expect(screen.queryByText(/Not checked/)).toBeNull();
+    expect(document.querySelector("[data-attention]")).toBeNull();
+  });
+
+  it("still says All good once every read has loaded and nothing needs fixing", async () => {
+    renderPanel(quiet(), "/projects");
+    expect(await screen.findByText(CALM)).toBeInTheDocument();
+    expect(screen.queryByText(/Not checked/)).toBeNull();
   });
 });
 

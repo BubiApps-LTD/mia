@@ -178,6 +178,8 @@ class FakeData {
 
   /** When set, a SQL query answers only once it resolves (a query still running while the scope changes). */
   sqlGate: Promise<void> | null = null;
+  /** P24.34: GET paths that answer 500. */
+  broken = new Set<string>();
 
   demo: { status: string; window_start: string | null; window_end: string | null } = {
     status: "idle",
@@ -191,6 +193,9 @@ class FakeData {
     const text = request.method === "GET" ? "" : await request.text();
     const body: unknown = text === "" ? null : JSON.parse(text);
     const scope = url.searchParams.get("project") ?? "portfolio";
+    if (request.method === "GET" && this.broken.has(url.pathname)) {
+      return json({ detail: "the server failed" }, 500);
+    }
     if (url.pathname === "/api/auth/status") {
       return json({
         setup_required: false,
@@ -964,5 +969,30 @@ describe("data page accessibility (P2.10)", () => {
     renderPanel(new FakeData(), "/data?tab=sql");
     await screen.findByRole("textbox", { name: "SQL" });
     await expectAccessible();
+  });
+});
+
+describe("data page: no connection claim before the connections load (P24.34)", () => {
+  it("labels feeds and tables as connection not loaded when /api/connections fails", async () => {
+    const server = new FakeData();
+    server.connections = [connection("conn-meta", "meta_ads", "Meta Ads")];
+    server.tables = [
+      ...server.tables,
+      catalogTable("core.store_reviews", { sources: ["app_store/reviews"], last_pull: null }),
+    ];
+    server.broken.add("/api/connections");
+    renderPanel(server);
+    const tree = await screen.findByRole("region", { name: "Tables" });
+    const unconnected = entry(tree, "core.store_reviews");
+    expect(unconnected).toHaveTextContent("Connection not loaded");
+    expect(tree).not.toHaveTextContent("No source connected");
+    cleanup();
+
+    renderPanel(server, "/data?tab=freshness");
+    const fresh = await screen.findByRole("region", {
+      name: "Freshness by connection, scrollable",
+    });
+    expect(await within(fresh).findByText(/connection not loaded/)).toBeInTheDocument();
+    expect(fresh).not.toHaveTextContent("no connection");
   });
 });

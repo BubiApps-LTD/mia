@@ -188,6 +188,8 @@ class FakeActions {
 
   /** P24.04: the agent writes held for the owner in project p1 (Alpha). */
   memory: MemoryProposalView[] = [heldWrite("mp_1")];
+  /** P24.34: GET paths that answer 500. */
+  broken = new Set<string>();
 
   list(): ActionsList {
     return {
@@ -232,6 +234,9 @@ class FakeActions {
       this.requests.push({ method: request.method, path: url.pathname, body });
     }
     const path = url.pathname;
+    if (request.method === "GET" && this.broken.has(path)) {
+      return json({ detail: "the server failed" }, 500);
+    }
     if (path === "/api/auth/status") {
       return json({
         setup_required: false,
@@ -2046,5 +2051,48 @@ describe("Approvals shows each field's live value and outcome (P24.28)", () => {
     expect(detail).toHaveTextContent("MIA did not keep the value it read back for this change.");
     expect(() => row("Read back")).toThrow();
     expect(() => row("Outcome")).toThrow();
+  });
+});
+
+describe("Approvals never says Nothing waits before every held read loaded (P24.34)", () => {
+  function empty(): FakeActions {
+    const server = new FakeActions();
+    server.pending = 0;
+    server.proposals = {};
+    server.memory = [];
+    return server;
+  }
+
+  it("says Not checked when one project's held memory edits fail to load", async () => {
+    const server = empty();
+    server.broken.add("/api/projects/p1/memory/proposals");
+    renderPanel(server);
+    expect(await screen.findByText("Not checked")).toBeInTheDocument();
+    expect(
+      screen.getByText("Held memory edits of Alpha did not load; no ad change waits."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Nothing waits")).toBeNull();
+    expect(screen.queryByText("Nothing waits for you")).toBeNull();
+    expect(document.querySelector('[data-status-header="attention"]')).not.toBeNull();
+  });
+
+  it("says Not checked when the project list fails to load", async () => {
+    const server = empty();
+    server.broken.add("/api/projects");
+    renderPanel(server);
+    expect(await screen.findByText("Not checked")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Held memory edits did not load because the project list did not load; no ad change waits.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Nothing waits")).toBeNull();
+    expect(screen.queryByText("Nothing waits for you")).toBeNull();
+  });
+
+  it("still says Nothing waits once every read loaded empty", async () => {
+    renderPanel(empty());
+    expect(await screen.findByText("Nothing waits")).toBeInTheDocument();
+    expect(screen.queryByText("Not checked")).toBeNull();
   });
 });

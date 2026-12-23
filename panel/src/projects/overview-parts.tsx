@@ -203,22 +203,47 @@ function WaitingSyncs({ waiting }: { waiting: readonly WaitingSync[] }) {
   );
 }
 
+/** "Not checked: approvals did not load." (P24.34): the reads a calm line could not include. */
+function notCheckedText(unchecked: readonly string[]): string {
+  const names =
+    unchecked.length <= 1
+      ? unchecked.join("")
+      : `${unchecked.slice(0, -1).join(", ")} and ${unchecked[unchecked.length - 1] ?? ""}`;
+  return `Not checked: ${names} did not load.`;
+}
+
+function NotChecked({ unchecked }: { unchecked: readonly string[] }) {
+  return (
+    <p className="flex items-center gap-1.5 text-sm text-muted-foreground" data-attention="unknown">
+      <TriangleAlertIcon className="size-4 shrink-0 text-warning" aria-hidden="true" />
+      {notCheckedText(unchecked)}
+    </p>
+  );
+}
+
 /**
  * "Needs your attention": one row per problem with exactly one fix action; a calm line when empty.
  * First syncs still ahead are listed above the calm line, which then says "Nothing else…".
+ * P24.34: the calm line waits for every read it sums up: none while one is `pending`, and a
+ * "Not checked" line naming each read in `unchecked` (one that failed) instead of it.
  */
 export function AttentionList({
   items,
   waiting = [],
+  unchecked = [],
+  pending = false,
 }: {
   items: readonly AttentionItem[];
   waiting?: readonly WaitingSync[];
+  unchecked?: readonly string[];
+  pending?: boolean;
 }) {
   // V-40: with nothing to fix the section collapses to one line, without a heading of its own
   if (items.length === 0) {
-    return (
-      <div className="space-y-2">
-        {waiting.length === 0 ? null : <WaitingSyncs waiting={waiting} />}
+    const calm =
+      unchecked.length > 0 ? (
+        <NotChecked unchecked={unchecked} />
+      ) : pending ? null : (
         <p
           className="flex items-center gap-1.5 text-sm text-muted-foreground"
           data-attention="none"
@@ -228,6 +253,12 @@ export function AttentionList({
             ? "All good: nothing needs your attention."
             : "Nothing else needs your attention."}
         </p>
+      );
+    if (waiting.length === 0 && calm === null) return null;
+    return (
+      <div className="space-y-2">
+        {waiting.length === 0 ? null : <WaitingSyncs waiting={waiting} />}
+        {calm}
       </div>
     );
   }
@@ -251,6 +282,7 @@ export function AttentionList({
         ))}
       </ul>
       {waiting.length === 0 ? null : <WaitingSyncs waiting={waiting} />}
+      {unchecked.length === 0 ? null : <NotChecked unchecked={unchecked} />}
     </section>
   );
 }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { Link, useNavigate } from "@tanstack/react-router";
-import { ShieldCheck } from "lucide-react";
+import { ShieldCheck, TriangleAlertIcon } from "lucide-react";
 
 import { useActions, useHeldWrites, useWriteSettings } from "@/api/queries";
 import { MasterSwitchBadge } from "@/actions/write-settings";
@@ -19,7 +19,7 @@ import {
   memoryTitle,
 } from "@/actions/inbox";
 import { InboxDetail, InboxStateBadge } from "@/actions/inbox-detail";
-import { EmptyState, QueryFallback } from "@/components/states";
+import { EmptyState, LoadingState, QueryFallback } from "@/components/states";
 import { StatusHeader } from "@/components/status-header";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -155,6 +155,9 @@ export function ActionsPage({ search }: { search: InboxSearch }) {
   const manual = openStatuses.filter((s) => s === "manual_required").length;
   const inProgress = openStatuses.filter((s) => IN_PROGRESS_STATUSES.has(s)).length;
   const decisions = list.data === undefined ? 0 : list.data.pending_approval + manual + heldCount;
+  // P24.34: a held edit that could not be read may still wait, so an empty inbox is not "Nothing waits"
+  const heldUnread = memory.failed.length > 0;
+  const heldUnsettled = view === "open" && kind !== "ad" && (memory.loading || heldUnread);
   const waiting =
     list.data === undefined
       ? null
@@ -177,7 +180,17 @@ export function ActionsPage({ search }: { search: InboxSearch }) {
           MIA re-checks each ad change against your guardrails before sending it.
         </p>
       </header>
-      {list.data === undefined ? null : (
+      {list.data === undefined || memory.loading ? null : decisions === 0 && heldUnread ? (
+        <StatusHeader
+          tone="attention"
+          word="Not checked"
+          cause={
+            memory.unknown
+              ? "Held memory edits did not load because the project list did not load; no ad change waits."
+              : `Held memory edits of ${memory.failed.join(", ")} did not load; no ad change waits.`
+          }
+        />
+      ) : (
         <StatusHeader
           tone={decisions === 0 ? "fresh" : "attention"}
           word={decisions === 0 ? "Nothing waits" : "Waiting for you"}
@@ -189,7 +202,10 @@ export function ActionsPage({ search }: { search: InboxSearch }) {
         <Alert variant="warning" role="status">
           <AlertTitle>Some held memory edits could not be read</AlertTitle>
           <AlertDescription>
-            Projects: {memory.failed.join(", ")}. Reload the page to try again.
+            {memory.unknown
+              ? "The project list did not load, so no project's held memory edits were read."
+              : `Projects: ${memory.failed.join(", ")}.`}{" "}
+            Reload the page to try again.
           </AlertDescription>
         </Alert>
       )}
@@ -231,7 +247,24 @@ export function ActionsPage({ search }: { search: InboxSearch }) {
           <QueryFallback query={list} label="approvals" />
           {list.data === undefined ? null : (
             <div className="grid gap-4 lg:grid-cols-[minmax(0,24rem)_minmax(0,1fr)]">
-              {shown.length === 0 ? (
+              {shown.length === 0 && heldUnsettled ? (
+                memory.loading ? (
+                  <LoadingState label="held memory edits" />
+                ) : (
+                  <p
+                    className="flex items-center gap-1.5 text-sm text-muted-foreground"
+                    data-inbox="unknown"
+                  >
+                    <TriangleAlertIcon
+                      className="size-4 shrink-0 text-warning"
+                      aria-hidden="true"
+                    />
+                    {kind === "memory"
+                      ? "Not checked: held memory edits did not load."
+                      : "No ad change waits. Not checked: held memory edits did not load."}
+                  </p>
+                )
+              ) : shown.length === 0 ? (
                 <EmptyState
                   compact
                   title={

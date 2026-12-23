@@ -57,6 +57,8 @@ class FakeHome {
   agentEvents: ActivityEvent[] = [];
   memoryEvents: ActivityEvent[] = [];
   activityRequests: URL[] = [];
+  /** P24.34: GET paths that answer 500. */
+  broken = new Set<string>();
 
   fetch = async (input: RequestInfo | URL): Promise<Response> => {
     const request = input instanceof Request ? input : new Request(input);
@@ -72,6 +74,7 @@ class FakeHome {
     }
     if (path === "/api/system") return json({ name: "MIA", version: "0.0.0" });
     if (this.hold) return new Promise<Response>(() => undefined);
+    if (this.broken.has(path)) return json({ detail: "the server failed" }, 500);
     if (path === "/api/setup") return json(this.setup);
     if (path === "/api/projects") return json(PROJECTS);
     if (path === "/api/actions") return json(this.actions);
@@ -319,5 +322,22 @@ describe("Home at / (P24.02)", () => {
     expect(text).not.toMatch(CURRENCY);
     expect(text).not.toMatch(/%/);
     expect(text).not.toMatch(METRIC_WORDS);
+  });
+});
+
+describe("Home never says Nothing needs you before every read loaded (P24.34)", () => {
+  it("names held memory edits as not loaded when the project list fails", async () => {
+    const server = new FakeHome();
+    server.agentEvents = [session("1", "t-1", 3)];
+    server.broken.add("/api/projects");
+    renderHome(server);
+    expect(
+      await screen.findByText(
+        "Not loaded: held memory edits (the project list did not load). The rest of Home still works.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("home-headline")).not.toHaveTextContent("Nothing needs you.");
+    expect(screen.getByTestId("home-headline")).toHaveTextContent("Part of Home did not load.");
+    expect(screen.queryByText(/^Nothing needs you\./)).toBeNull();
   });
 });

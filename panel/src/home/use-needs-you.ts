@@ -23,7 +23,9 @@ export function useNeedsYou(): NeedsYou & { failed: string[] } {
   const campaignNames = useCampaignNames();
   const failed = [
     ...(actions.isError ? ["approvals"] : []),
-    ...held.failed.map((p) => `held memory edits of ${p}`),
+    ...(held.unknown
+      ? ["held memory edits (the project list did not load)"]
+      : held.failed.map((p) => `held memory edits of ${p}`)),
     ...(connections.isError ? ["connections"] : []),
     ...(openRequests.isError ? ["open requests"] : []),
     ...(unassigned.isError ? ["unassigned items"] : []),

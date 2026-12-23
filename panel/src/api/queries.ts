@@ -291,7 +291,8 @@ export interface HeldWrites {
 /**
  * The held agent writes of every project (P24.04): one `listMemoryProposals` read per project, cached under
  * the same key as the Memory tab's review queue, so a decision in either place refreshes both. `failed`
- * names the projects whose list could not be read.
+ * names the projects whose list could not be read; `unknown` (P24.34) says the project list itself did
+ * not load, and then `failed` holds "the project list".
  */
 export function useHeldWrites() {
   const client = useApi();
@@ -324,8 +325,11 @@ export function useHeldWrites() {
       failed.push(project.name);
     }
   });
+  // P24.34: without the project list no held read ran, so the held edits are unknown, not none
+  const unknown = projects.isError && projects.data === undefined;
+  if (unknown) failed.push("the project list");
   const loading = projects.isPending || reads.some((r) => r.isPending);
-  return { held, failed, loading };
+  return { held, failed, loading, unknown };
 }
 
 export function useMemorySearch(projectId: string, query: string) {

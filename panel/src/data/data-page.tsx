@@ -226,12 +226,23 @@ function restatedShort(window: string | null): string {
  * The sync line of one tree entry: last sync and restated window; "First sync pending" when a saved
  * connection feeds it but no pull has landed, built or not (P20.10); else "No source connected" (X-16).
  */
-function SyncFields({ table, connected }: { table: CatalogTable; connected: ReadonlySet<string> }) {
+function SyncFields({
+  table,
+  connected,
+}: {
+  table: CatalogTable;
+  connected: ReadonlySet<string> | undefined;
+}) {
   if (table.last_pull === null) {
-    const linked = providersOf(table).some((p) => connected.has(p));
+    // P24.34: before the connection list loads, MIA cannot say no source is connected
+    const linked = providersOf(table).some((p) => connected?.has(p) === true);
     return (
       <p className="text-xs text-muted-foreground">
-        {linked ? "First sync pending" : "No source connected"}
+        {linked
+          ? "First sync pending"
+          : connected === undefined
+            ? "Connection not loaded"
+            : "No source connected"}
       </p>
     );
   }
@@ -259,7 +270,7 @@ function SchemaTree({
   selected: string | undefined;
   search: DataSearch;
   scope: string;
-  connected: ReadonlySet<string>;
+  connected: ReadonlySet<string> | undefined;
   onSearch: (patch: SearchPatch) => void;
 }) {
   const id = useId();
@@ -571,7 +582,7 @@ interface FeedGroup {
 /** Feeds grouped by connection (X-15): mark, display name and project, so same-source connections differ. */
 function feedGroups(
   streams: readonly Stream[],
-  connections: readonly ConnectionSummary[],
+  connections: readonly ConnectionSummary[] | undefined,
   projects: DataCatalog["projects"],
 ): FeedGroup[] {
   const groups = new Map<string, FeedGroup>();
@@ -579,7 +590,7 @@ function feedGroups(
     const key = s.connection_id ?? `source:${s.source}`;
     let group = groups.get(key);
     if (group === undefined) {
-      const c = connections.find((x) => x.connection_id === s.connection_id);
+      const c = connections?.find((x) => x.connection_id === s.connection_id);
       const owner =
         c?.owner_project_id === null || c?.owner_project_id === undefined
           ? undefined
@@ -587,7 +598,10 @@ function feedGroups(
       const bound = c?.projects.map((p) => p.name).join(", ");
       const project =
         c === undefined
-          ? "no connection"
+          ? // P24.34: before the connection list loads, MIA cannot say a feed has no connection
+            connections === undefined
+            ? "connection not loaded"
+            : "no connection"
           : (owner ?? (bound !== undefined && bound !== "" ? bound : "no project"));
       const name = c?.display_name ?? s.connection_id ?? s.source;
       group = {
@@ -618,7 +632,7 @@ function FreshnessPanel({
   const freshness = useDataFreshness(project);
   const connections = useConnections();
   const f = freshness.data;
-  const groups = f === undefined ? [] : feedGroups(f.streams, connections.data ?? [], projects);
+  const groups = f === undefined ? [] : feedGroups(f.streams, connections.data, projects);
   return (
     <section aria-label="Freshness" data-testid="data-pane" className={PANE}>
       <PaneHeader title="Freshness" scope={scope} />
@@ -942,9 +956,10 @@ export function DataPage({ search: given = {} }: { search?: DataSearch } = {}) {
   const demoWindow = showsDemoWindow(connections.data, project) ? demoDates : null;
   const tab: DataTab = search.tab ?? (search.sql === undefined ? "tables" : "sql");
   const scope = scopeLabel(data?.projects ?? [], project);
-  const connected = new Set(
-    (connections.data ?? []).filter((c) => c.credential_set).map((c) => c.source),
-  );
+  const connected =
+    connections.data === undefined
+      ? undefined
+      : new Set(connections.data.filter((c) => c.credential_set).map((c) => c.source));
 
   function update(patch: SearchPatch) {
     // from the router's current search, not this render's: two quick changes both land
