@@ -87,15 +87,19 @@ const ACTION = {
   entity_kind: "adset",
   campaign_id: "120208841234500000",
   action_type: "set_daily_budget",
-  params: { daily_budget: "45.00" },
+  params: { amount: "45.00", currency: "USD" },
   status: "pending_approval",
   updated_at: "2026-12-21T09:00:00Z",
-  diff: [{ field: "daily_budget", before: "30.00 USD", after: "45.00 USD" }],
-  before: { daily_budget: "30.00" },
-  inverse: { action_type: "set_daily_budget", params: { daily_budget: "30.00" } },
+  // P24.25: the shapes the Meta budget plan writes (connectors/meta_ads/writes.py): a plain decimal diff,
+  // the currency among the touched fields read before the change
+  diff: [{ field: "daily_budget", before: "30.00", after: "45.00" }],
+  before: { daily_budget: "30.00", daily_budget_minor: "3000", currency: "USD" },
+  inverse: { action_type: "set_daily_budget", params: { amount: "30.00", currency: "USD" } },
   warnings: ["The ad set re-enters the learning phase after a budget change above 20 percent."],
   live_read_at: "2026-12-21T09:00:00Z",
-  guardrails: [{ rule: "max_budget_change", value: "+50%", limit: "+100%", result: "pass" }],
+  guardrails: [
+    { rule: "budget_increase_per_action", value: "50.0%", limit: "100%", result: "pass" },
+  ],
   reauthentication_required: true,
   approve_all_eligible: false,
   undo_available: false,
@@ -379,7 +383,7 @@ const SCENARIOS: Scenario[] = [
       [`POST /api/review/${LINK}`]: reviewOutcome(
         "failed",
         "partially_applied",
-        "read back daily_budget 30.00 USD, expected 45.00 USD",
+        "read-back at 2026-12-21T09:01:00Z: not applied (daily_budget)",
       ),
     },
     act: (page) => reauth(page, "Approve and apply"),
@@ -396,7 +400,7 @@ const SCENARIOS: Scenario[] = [
     act: async (page) => {
       await page.getByRole("button", { name: "Reject", exact: true }).click();
       await page.getByRole("radio", { name: "Not now" }).check();
-      await page.getByRole("button", { name: "Reject it" }).click();
+      await page.getByRole("button", { name: "Reject this change" }).click();
     },
     heading: /^Rejected$/,
   },

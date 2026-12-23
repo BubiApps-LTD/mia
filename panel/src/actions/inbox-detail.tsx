@@ -14,13 +14,15 @@ import {
   useWriteSettings,
 } from "@/api/queries";
 import {
+  actionCurrency,
   actionLabel,
+  engineDetailText,
+  fieldLabel,
+  fieldValueText,
   platformLabel,
   REJECT_CODES,
   type RejectCode,
   rejectCodeLabel,
-  valueText,
-  words,
 } from "@/actions/shared";
 import { RejectNote } from "@/actions/proposal-page";
 import { useRejectChoice } from "@/actions/reject-choice";
@@ -210,6 +212,7 @@ function DecisionBar({
 
 /** At proposal, proposed and (once applied) read back, side by side per field. */
 function ValuesTable({ action, readBack }: { action: ActionReview; readBack: boolean }) {
+  const currency = actionCurrency(action);
   return (
     <Table aria-label="Values">
       <TableHeader>
@@ -218,7 +221,7 @@ function ValuesTable({ action, readBack }: { action: ActionReview; readBack: boo
             <span className="sr-only">Value</span>
           </TableHead>
           {action.diff.map((d) => (
-            <TableHead key={d.field}>{words(d.field)}</TableHead>
+            <TableHead key={d.field}>{fieldLabel(d.field)}</TableHead>
           ))}
         </TableRow>
       </TableHeader>
@@ -227,7 +230,7 @@ function ValuesTable({ action, readBack }: { action: ActionReview; readBack: boo
           <TableHead scope="row">When suggested</TableHead>
           {action.diff.map((d) => (
             <TableCell key={d.field} className="font-mono break-words whitespace-normal">
-              {valueText(d.before)}
+              {fieldValueText(d.field, d.before, currency)}
             </TableCell>
           ))}
         </TableRow>
@@ -235,7 +238,7 @@ function ValuesTable({ action, readBack }: { action: ActionReview; readBack: boo
           <TableHead scope="row">Suggested</TableHead>
           {action.diff.map((d) => (
             <TableCell key={d.field} className="font-mono break-words whitespace-normal">
-              {valueText(d.after)}
+              {fieldValueText(d.field, d.after, currency)}
             </TableCell>
           ))}
         </TableRow>
@@ -246,7 +249,7 @@ function ValuesTable({ action, readBack }: { action: ActionReview; readBack: boo
             </TableHead>
             {action.diff.map((d) => (
               <TableCell key={d.field} className="font-mono break-words whitespace-normal">
-                {valueText(d.after)}
+                {fieldValueText(d.field, d.after, currency)}
               </TableCell>
             ))}
           </TableRow>
@@ -267,7 +270,11 @@ function StateExplanation({
   masterOn: boolean | undefined;
 }) {
   const platform = platformLabel(action.source);
-  const said = detail === null ? null : <span className="break-words">{detail}</span>;
+  // the engine's note as a sentence (P24.25); a note it does not know is quoted as MIA recorded it
+  const said =
+    detail === null ? null : (
+      <span className="break-words">{engineDetailText(detail, platform)}</span>
+    );
   switch (action.status) {
     case "pending_approval":
       return masterOn === false ? (
@@ -290,7 +297,7 @@ function StateExplanation({
         <p className="text-sm">
           The live value changed since the change was suggested. MIA will not apply a change made
           against an old value. Keep the live value, or ask your agent to suggest it again from it.{" "}
-          {said === null ? null : <>What MIA read: {said}.</>}
+          {said}
         </p>
       );
     case "expired":
@@ -310,12 +317,12 @@ function StateExplanation({
     case "reconciled_failed":
       return isReadBack(detail) ? (
         <p className="text-sm">
-          MIA sent the change, but the value it read back differs: {said}. Check the campaign in{" "}
+          MIA sent the change, but the value it read back differs. {said} Check the campaign in{" "}
           {platform}; MIA does not retry on its own.
         </p>
       ) : (
         <p className="text-sm">
-          Nothing was changed on {platform}. Reason: {said ?? "not given"}. Next: check the
+          Nothing was changed on {platform}. {said ?? "MIA recorded no reason."} Next: check the
           connection, then ask your agent to suggest it again.
         </p>
       );
@@ -323,7 +330,7 @@ function StateExplanation({
     case "reconciled_partially_applied":
       return (
         <p className="text-sm">
-          Part of the change holds: {said ?? "see the full review"}. Check the rest in {platform}.
+          Part of the change holds. {said ?? "See the full review."} Check the rest in {platform}.
         </p>
       );
     case "unknown":
@@ -397,8 +404,10 @@ function AdTrail({ review, action }: { review: ProposalReview; action: ActionRev
   );
 }
 
-function joined(values: unknown[]): string {
-  return values.map(valueText).join(", ");
+/** The diff's values on one side, each with its currency or status word: "40.00 USD". */
+function joined(action: ActionReview, side: "before" | "after"): string {
+  const currency = actionCurrency(action);
+  return action.diff.map((d) => fieldValueText(d.field, d[side], currency)).join(", ");
 }
 
 function AdDetail({ item }: { item: Extract<InboxItem, { kind: "ad" }> }) {
@@ -419,8 +428,8 @@ function AdDetail({ item }: { item: Extract<InboxItem, { kind: "ad" }> }) {
   const setBy = [...events].reverse().find((e) => e.to_status === action.status);
   const detail = setBy === undefined ? null : engineDetail(setBy);
   const state = adState(action.status);
-  const current = joined(action.diff.map((d) => d.before));
-  const proposed = joined(action.diff.map((d) => d.after));
+  const current = joined(action, "before");
+  const proposed = joined(action, "after");
   const applied = action.status === "applied" || action.status === "reconciled_applied";
 
   async function reject(code: RejectCode, text: string) {
@@ -489,6 +498,7 @@ function AdDetail({ item }: { item: Extract<InboxItem, { kind: "ad" }> }) {
           </AlertDialog>
           <RejectSheet
             title="Reject this change"
+            submitLabel="Reject this change"
             open={rejecting}
             busy={busy}
             error={error}
@@ -500,7 +510,7 @@ function AdDetail({ item }: { item: Extract<InboxItem, { kind: "ad" }> }) {
       <section className="space-y-1">
         <h3 className="text-sm font-semibold">The agent&apos;s account</h3>
         <p className="text-xs text-muted-foreground">
-          Written by {data.proposed_by}; not checked by MIA.
+          Written by {data.proposed_by}; not checked by MIA. Check it against the change above.
         </p>
         <p className="text-sm break-words whitespace-pre-wrap">{data.rationale}</p>
       </section>
@@ -592,8 +602,11 @@ function MemoryDetail({ item }: { item: Extract<InboxItem, { kind: "memory" }> }
       </section>
       {held.reason === null ? null : (
         <section className="space-y-1">
-          <h3 className="text-sm font-semibold">The agent&apos;s reason</h3>
-          <p className="text-xs text-muted-foreground">Written by the agent; not checked by MIA.</p>
+          <h3 className="text-sm font-semibold">The agent&apos;s account</h3>
+          <p className="text-xs text-muted-foreground">
+            Written by {held.client_name ?? "the agent"}; not checked by MIA. Check it against the
+            change above.
+          </p>
           <p className="text-sm break-words whitespace-pre-wrap">{held.reason}</p>
         </section>
       )}

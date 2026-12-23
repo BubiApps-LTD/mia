@@ -119,7 +119,7 @@ describe("single-use action review page (P17.27)", () => {
       await screen.findByRole("heading", { level: 1, name: "Review a suggested change" }),
     ).toBeInTheDocument();
     expect(screen.getByText(HOSTILE)).toBeInTheDocument(); // rendered as text, not markup
-    expect(screen.getByText("PAUSED")).toBeInTheDocument();
+    expect(screen.getByText("Paused")).toBeInTheDocument(); // P24.25: the status in words
     // P17 review r1: the ad-account connection and the parent campaign, as the Actions page shows them
     const target = screen.getByLabelText("Account and campaign");
     expect(target).toHaveTextContent("Shared Meta");
@@ -153,7 +153,7 @@ describe("single-use action review page (P17.27)", () => {
     expect(trail).toHaveTextContent("It read core.fact_ad_spend_daily, core.dim_campaign");
     // the change is a stacked list, not a three-column table, so a phone never scrolls sideways
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
-    expect(screen.getByRole("list", { name: "The change" })).toHaveTextContent("ACTIVE");
+    expect(screen.getByRole("list", { name: "The change" })).toHaveTextContent("Active");
   });
 
   it("takes the password or a code in one input when two-step sign-in is on (J-14)", async () => {
@@ -195,7 +195,7 @@ describe("single-use action review page (P17.27)", () => {
     fireEvent.change(screen.getByLabelText("Note for your agent"), {
       target: { value: "c2, not c1" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Reject it" }));
+    fireEvent.click(screen.getByRole("button", { name: "Reject this change" }));
     expect(await screen.findByRole("heading", { level: 1, name: "Rejected" })).toBeInTheDocument();
     expect(posted).toEqual([
       { decision: "reject", reason_code: "wrong_target", reason: "c2, not c1" },
@@ -238,5 +238,55 @@ describe("single-use action review page (P17.27)", () => {
     );
     expect(await screen.findByRole("heading", { level: 1, name: /expired/ })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Approve and apply" })).not.toBeInTheDocument();
+  });
+
+  it("speaks the panel's vocabulary: money with its currency, one state word, one name (P24.25)", async () => {
+    const budget = {
+      ...FORM,
+      action: {
+        ...FORM.action,
+        source: "google_ads",
+        action_type: "set_daily_budget",
+        params: { amount: "45.00", currency: "USD" },
+        diff: [{ field: "daily_budget", before: "30.00", after: "45.00" }],
+        before: { daily_budget: "30.00", currency: "USD" },
+        guardrails: [
+          { rule: "budget_increase_per_action", limit: "100%", value: "50.0%", result: "pass" },
+        ],
+      },
+    };
+    const client = createApiClient({
+      baseUrl: "http://panel.test",
+      fetch: (input: RequestInfo | URL) => {
+        const request = input instanceof Request ? input : new Request(input);
+        const path = new URL(request.url).pathname;
+        const body =
+          path === "/api/auth/status"
+            ? { setup_required: false, authenticated: true, totp_enabled: false, csrf_token: "t" }
+            : budget;
+        return Promise.resolve(
+          new Response(JSON.stringify(body), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          }),
+        );
+      },
+    });
+    render(<App router={createAppRouter({ initialPath: `/review/${LINK}` })} client={client} />);
+    await screen.findByRole("heading", { level: 1, name: "Review a suggested change" });
+    const change = screen.getByRole("list", { name: "The change" });
+    expect(change).toHaveTextContent("Daily budget");
+    expect(change).toHaveTextContent("Now30.00 USD");
+    expect(change).toHaveTextContent("After45.00 USD");
+    expect(screen.getByText(/link expires/)).toHaveTextContent("Waiting for you");
+    expect(document.body).not.toHaveTextContent("Waiting for approval");
+    expect(screen.getByText(/Max budget increase per change/)).toHaveTextContent(
+      "Max budget increase per change: 50.0% (limit 100%) · within the limit",
+    );
+    expect(screen.getByRole("heading", { name: "The agent's account" })).toBeInTheDocument();
+    expect(screen.queryByText("The agent's rationale")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Reject" }));
+    expect(await screen.findByRole("button", { name: "Reject this change" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Reject it" })).toBeNull();
   });
 });

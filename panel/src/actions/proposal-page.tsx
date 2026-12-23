@@ -8,13 +8,17 @@ import type { ActionOutcome, ActionReview, ProposalReview } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
 import { ACTIONS_QUERY_KEY, useProposalReview } from "@/api/queries";
 import {
+  actionCurrency,
+  engineDetailText,
+  fieldLabel,
+  fieldValueText,
+  guardrailText,
   platformLabel,
   REJECT_CODES,
   REJECT_TEXT_MAX,
   type RejectCode,
   statusLabel,
   UNDO_NOTICE,
-  valueText,
   words,
 } from "@/actions/shared";
 import { engineDetail } from "@/actions/inbox";
@@ -110,7 +114,7 @@ export function RejectForm({
           disabled={busy}
           aria-label={`Confirm rejecting ${label}`}
         >
-          Reject {label}
+          Reject this change
         </Button>
         <Button type="button" variant="ghost" disabled={busy} onClick={onCancel}>
           Cancel
@@ -120,10 +124,13 @@ export function RejectForm({
   );
 }
 
-function outcomeText(outcome: ActionOutcome): string {
+/** An outcome in the one state word, with the engine's note as a sentence (P24.25). */
+function outcomeText(outcome: ActionOutcome, source: string): string {
   const status = statusLabel(outcome.status);
   // the outcome detail is the engine's own note (read-back, refusal): its instants read as UTC (P24.23)
-  return outcome.detail === null ? status : `${status}: ${utcInText(outcome.detail)}`;
+  return outcome.detail === null
+    ? status
+    : `${status}. ${engineDetailText(utcInText(outcome.detail), platformLabel(source))}`;
 }
 
 /** Refreshes the proposal and the lists after a change. */
@@ -133,6 +140,7 @@ function useRefresh() {
 }
 
 export function DiffTable({ action }: { action: ActionReview }) {
+  const currency = actionCurrency(action);
   return (
     <div
       tabIndex={0}
@@ -160,11 +168,15 @@ export function DiffTable({ action }: { action: ActionReview }) {
         <TableBody>
           {action.diff.map((row) => (
             <TableRow key={row.field}>
-              <TableHead scope="row" className="h-auto px-2 py-1 font-mono text-xs">
-                {row.field}
+              <TableHead scope="row" className="h-auto px-2 py-1 text-xs">
+                {fieldLabel(row.field)}
               </TableHead>
-              <TableCell className="py-1">{valueText(row.before)}</TableCell>
-              <TableCell className="py-1 font-medium">{valueText(row.after)}</TableCell>
+              <TableCell className="py-1">
+                {fieldValueText(row.field, row.before, currency)}
+              </TableCell>
+              <TableCell className="py-1 font-medium">
+                {fieldValueText(row.field, row.after, currency)}
+              </TableCell>
             </TableRow>
           ))}
         </TableBody>
@@ -185,9 +197,7 @@ export function Guardrails({ action }: { action: ActionReview }) {
       aria-label={`Guardrails of action ${String(action.seq)}`}
     >
       {action.guardrails.map((check) => (
-        <li key={check.rule}>
-          {words(check.rule)}: {check.value} (limit {check.limit}) · {check.result}
-        </li>
+        <li key={check.rule}>{guardrailText(check)}</li>
       ))}
     </ul>
   );
@@ -399,7 +409,7 @@ function Decision({ action, onDone }: { action: ActionReview; onDone: () => void
           Prepare undo
         </Button>
       ) : null}
-      {outcome === null ? null : <p role="status">{outcomeText(outcome)}</p>}
+      {outcome === null ? null : <p role="status">{outcomeText(outcome, action.source)}</p>}
       {error === null ? null : <ErrorText>{error}</ErrorText>}
     </div>
   );
@@ -493,7 +503,11 @@ function ApproveAll({ proposal, onDone }: { proposal: ProposalReview; onDone: ()
         <ul className="list-disc pl-5 text-sm" aria-label="Outcomes of the combined approval">
           {outcomes.map((o) => (
             <li key={o.action_id}>
-              <span className="font-mono">{o.action_id}</span>: {outcomeText(o)}
+              <span className="font-mono">{o.action_id}</span>:{" "}
+              {outcomeText(
+                o,
+                proposal.actions.find((a) => a.action_id === o.action_id)?.source ?? "",
+              )}
             </li>
           ))}
         </ul>
@@ -524,7 +538,10 @@ function ApproveAll({ proposal, onDone }: { proposal: ProposalReview; onDone: ()
                   <li key={a.action_id}>
                     Action {a.seq}: {words(a.action_type)} on {a.entity} (
                     {a.diff
-                      .map((d) => `${d.field} ${valueText(d.before)} → ${valueText(d.after)}`)
+                      .map(
+                        (d) =>
+                          `${fieldLabel(d.field)} ${fieldValueText(d.field, d.before, actionCurrency(a))} → ${fieldValueText(d.field, d.after, actionCurrency(a))}`,
+                      )
                       .join(", ")}
                     )
                   </li>
@@ -568,10 +585,10 @@ export function ProposalPage({ proposalId }: { proposalId: string }) {
           <p className="text-sm font-medium">{UNDO_NOTICE}</p>
           <section className="space-y-2" aria-labelledby="rationale">
             <h2 id="rationale" className="text-lg font-semibold">
-              The agent&apos;s rationale
+              The agent&apos;s account
             </h2>
             <p className="text-sm text-muted-foreground">
-              Written by the agent and shown as plain text; check it against the change above.
+              Written by {data.proposed_by}; not checked by MIA. Check it against the change above.
             </p>
             <p className="rounded-md border border-border bg-card p-3 text-sm whitespace-pre-wrap">
               {data.rationale}

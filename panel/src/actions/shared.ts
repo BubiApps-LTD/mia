@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import type { ActionReview } from "@/api/client";
+import { adState } from "@/actions/inbox";
+import { utcInText } from "@/lib/time";
 
 export type RejectCode = NonNullable<ActionReview["reject_reason_code"]>;
 
@@ -36,26 +38,9 @@ export function platformLabel(source: string): string {
   return PLATFORM_LABELS[source] ?? source;
 }
 
-const STATUS_LABELS: Record<string, string> = {
-  pending_approval: "Waiting for approval",
-  approved: "Approved, not run yet",
-  dispatching: "Being sent",
-  applied: "Applied",
-  partially_applied: "Partially applied",
-  failed: "Failed",
-  unknown: "Outcome unknown, being reconciled",
-  reconciled_applied: "Applied (reconciled)",
-  reconciled_failed: "Failed (reconciled)",
-  reconciled_partially_applied: "Partially applied (reconciled)",
-  stale: "Stale: changed on the platform, not sent",
-  expired: "Expired",
-  rejected: "Rejected",
-  cancelled: "Cancelled",
-  manual_required: "Apply manually in the platform",
-};
-
+/** An action status in the one word the inbox, the proposal page and the review page use (P24.25). */
 export function statusLabel(status: string): string {
-  return STATUS_LABELS[status] ?? status;
+  return adState(status).word;
 }
 
 /** A platform value as plain text (strings as they are, anything else as JSON). */
@@ -123,4 +108,178 @@ const CONSTRAINT_TEXT: Record<string, string> = {
 
 export function constraintText(constraint: string): string {
   return CONSTRAINT_TEXT[constraint] ?? constraint;
+}
+
+/**
+ * The fields whose value is an amount of money in the action's currency, as the connectors' write plans
+ * name them (the connectors' writes.py: budgets, money bids and the target CPA). A ROAS is a ratio, not money.
+ */
+export const MONEY_FIELDS: ReadonlySet<string> = new Set([
+  "daily_budget",
+  "default_bid",
+  "bid",
+  "bid_amount",
+  "target_cpa",
+  "bid_price",
+  "conversion_bid_price",
+  "deep_cpa_bid",
+]);
+
+/**
+ * The currency an action's amounts are in: the source-reported `before.currency` (every budget plan reads
+ * it as a touched field), else the `params.currency` the agent gave, else none (P24.25).
+ */
+export function actionCurrency(action: Pick<ActionReview, "before" | "params">): string | null {
+  for (const holder of [action.before, action.params] as unknown[]) {
+    if (typeof holder === "object" && holder !== null) {
+      const currency = (holder as Record<string, unknown>).currency;
+      if (typeof currency === "string" && currency.trim() !== "")
+        return currency.trim().toUpperCase();
+    }
+  }
+  return null;
+}
+
+const FIELD_LABELS: Record<string, string> = {
+  status: "Status",
+  daily_budget: "Daily budget",
+  default_bid: "Default bid",
+  bid: "Bid",
+  bid_amount: "Bid amount",
+  target_cpa: "Target CPA",
+  target_roas: "Target ROAS",
+  roas_average_floor: "Minimum ROAS",
+  roas_bid: "ROAS bid",
+  bid_price: "Bid",
+  conversion_bid_price: "Conversion bid",
+  deep_cpa_bid: "Deep-funnel CPA bid",
+  bidding_strategy_type: "Bid strategy",
+  bid_strategy: "Bid strategy",
+  budget_resource: "Budget",
+  countries: "Countries",
+  location_ids: "Locations",
+  keywords: "Keywords",
+  negative_keywords: "Negative keywords",
+  currency: "Currency",
+};
+
+/** "daily_budget" -> "Daily budget"; a field the map does not know reads as its words. */
+export function fieldLabel(field: string): string {
+  const known = FIELD_LABELS[field];
+  if (known !== undefined) return known;
+  const text = words(field);
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+const STATUS_VALUES: Record<string, string> = {
+  ENABLE: "Active",
+  ENABLED: "Active",
+  ACTIVE: "Active",
+  DISABLE: "Paused",
+  PAUSED: "Paused",
+};
+
+/** A platform's entity status in one pair of words: ENABLE/ENABLED/ACTIVE -> Active, DISABLE/PAUSED -> Paused. */
+export function statusValueText(value: unknown): string {
+  return typeof value === "string"
+    ? (STATUS_VALUES[value.toUpperCase()] ?? value)
+    : valueText(value);
+}
+
+/**
+ * A field's value as the panel shows it: an amount with its currency ("40.00 USD"), a status in words,
+ * anything else as `valueText`. It appends the source-reported currency code only and computes nothing (U-01).
+ */
+export function fieldValueText(field: string, value: unknown, currency: string | null): string {
+  if (field === "status") return statusValueText(value);
+  if (
+    currency !== null &&
+    MONEY_FIELDS.has(field) &&
+    (typeof value === "string" || typeof value === "number")
+  ) {
+    return `${String(value)} ${currency}`;
+  }
+  return valueText(value);
+}
+
+/** Each guardrail rule (actions/guardrails.py) and settings limit in the panel's words (V-15). */
+export const RULE_LABELS: Record<string, string> = {
+  budget_increase_per_action: "Max budget increase per change",
+  budget_decrease_per_action: "Max budget decrease per change",
+  bid_target_change_per_action: "Max bid target change",
+  countries_added_per_action: "Max countries added per change",
+  keywords_added_per_action: "Max keywords added per change",
+  actions_applied_per_day: "Max changes per day",
+  daily_budget_ceiling_per_entity: "Daily budget ceiling",
+  start_paused_entity: "Starting a paused campaign",
+  daily_budget_increase_per_account: "Daily budget increase per account",
+  budget_changes_per_hour: "Max budget changes per hour",
+};
+
+const WITHIN = "within the limit";
+
+/** "Max budget increase per change: 12.5% (limit 50%) · within the limit". */
+export function guardrailText(check: {
+  rule: string;
+  limit: string;
+  value: string;
+  result: string;
+}): string {
+  const label = RULE_LABELS[check.rule] ?? fieldLabel(check.rule);
+  const result = check.result === "pass" ? WITHIN : check.result;
+  const value =
+    check.value === WITHIN ? `limit ${check.limit}` : `${check.value} (limit ${check.limit})`;
+  return `${label}: ${value} · ${result}`;
+}
+
+function clause(text: string): string {
+  return text.trim().replace(/[.;]+$/, "");
+}
+
+/**
+ * An engine note (actions/approval.py) as a sentence (P24.25): its fixed prefixes ("sent, but the read-back
+ * failed (X)", "outcome unknown, not retried: X", "the platform refused it: X", "read-back at <time>: …")
+ * read in words, with its instant in the UTC format. A note it does not know is quoted after
+ * "What MIA recorded:" exactly as written.
+ */
+export function engineDetailText(detail: string, platform: string): string {
+  let text = detail.trim();
+  const nothingSent = /;\s*nothing was sent$/.exec(text);
+  if (nothingSent !== null) text = text.slice(0, nothingSent.index);
+  const tail = nothingSent === null ? "" : " Nothing was sent.";
+  let m: RegExpExecArray | null;
+  if ((m = /^applied manually in the platform UI; (.+)$/.exec(text)) !== null) {
+    return `You applied it in ${platform} yourself. ${engineDetailText(m[1] ?? "", platform)}`;
+  }
+  if ((m = /^not verified: (.+)$/.exec(text)) !== null) {
+    return `Not verified yet. ${engineDetailText(m[1] ?? "", platform)}`;
+  }
+  if ((m = /^the live read failed \((.+)\)$/.exec(text)) !== null) {
+    return `MIA could not read the live value from ${platform} (${m[1] ?? ""}).`;
+  }
+  if ((m = /^sent, but the read-back failed \((.+)\)$/.exec(text)) !== null) {
+    return `MIA sent it, but reading the result back from ${platform} failed (${m[1] ?? ""}).`;
+  }
+  if ((m = /^outcome unknown, not retried: (.+)$/.exec(text)) !== null) {
+    return `MIA did not get ${platform}'s answer and did not send it again: ${clause(m[1] ?? "")}.`;
+  }
+  if ((m = /^the platform refused it: (.+)$/.exec(text)) !== null) {
+    return `${platform} refused it: ${clause(m[1] ?? "")}.${tail}`;
+  }
+  if ((m = /^apply it in the platform UI: (.+)$/.exec(text)) !== null) {
+    return `Apply it in ${platform} yourself: ${clause(m[1] ?? "")}.`;
+  }
+  if ((m = /^read-back at (.+?) matches every changed field$/.exec(text)) !== null) {
+    return `MIA read it back from ${platform} at ${utcInText(m[1] ?? "")} and every changed field matches.`;
+  }
+  if ((m = /^read-back at (.+?) shows (.+)$/.exec(text)) !== null) {
+    return `MIA read it back from ${platform} at ${utcInText(m[1] ?? "")}: it shows ${clause(m[2] ?? "")}.`;
+  }
+  if ((m = /^read-back at (.+?): (.+)$/.exec(text)) !== null) {
+    return `MIA read it back from ${platform} at ${utcInText(m[1] ?? "")}: ${clause(m[2] ?? "")}.`;
+  }
+  if ((m = /^changed on the platform since the proposal: (.+)$/.exec(text)) !== null) {
+    return `It changed on ${platform} since it was suggested: ${clause(m[1] ?? "")}.${tail}`;
+  }
+  return `What MIA recorded: "${detail}".`;
 }

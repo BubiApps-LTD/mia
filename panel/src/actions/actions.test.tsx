@@ -279,7 +279,12 @@ class FakeActions {
       const [, id, verb] = act as unknown as [string, string, string];
       if (verb === "verify-manual") {
         this.setStatus(id, "applied", true);
-        return json({ action_id: id, status: "applied", detail: "applied manually" });
+        return json({
+          action_id: id,
+          status: "applied",
+          detail:
+            "applied manually in the platform UI; read-back at 2026-10-31T10:00:00Z matches every changed field",
+        });
       }
       if (verb === "dismiss-manual") {
         this.setStatus(id, "cancelled");
@@ -549,15 +554,17 @@ describe("Approvals page", () => {
     renderPanel(new FakeActions(), "/actions/prop_1");
     const actions = await screen.findByRole("list", { name: "Suggested actions" });
     const diff = within(actions).getByRole("region", { name: "Change of action 1" });
-    expect(diff).toHaveTextContent("statusACTIVEPAUSED");
+    // P24.25: the field and the statuses in words (was "statusACTIVEPAUSED")
+    expect(diff).toHaveTextContent("StatusActivePaused");
     expect(diff).toHaveTextContent("Read from Meta Ads at 2026-10-31 09:00 UTC");
-    const rationale = screen.getByRole("heading", { name: "The agent's rationale" });
+    // P24.25: one name for the agent's text (was "The agent's rationale")
+    const rationale = screen.getByRole("heading", { name: "The agent's account" });
     // S-08: the rationale comes after the diff and is text, never markup
     expect(diff.compareDocumentPosition(rationale) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.getByText(HOSTILE)).toBeInTheDocument();
     expect(document.querySelector("b")).toBeNull();
     expect(screen.getByRole("list", { name: "Guardrails of action 2" })).toHaveTextContent(
-      "budget decrease per action: 25.0% (limit 50%) · pass",
+      "Max budget decrease per change: 25.0% (limit 50%) · within the limit",
     );
     expect(screen.getByRole("list", { name: "Budget rules of action 2" })).toHaveTextContent(
       "level that holds it",
@@ -667,7 +674,7 @@ describe("Approvals page", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Prepare undo for action 1" }));
     await screen.findByRole("heading", { level: 1, name: "Suggested change prop_undo" });
     expect(await screen.findByRole("region", { name: "Change of action 1" })).toHaveTextContent(
-      "statusPAUSEDACTIVE",
+      "StatusPausedActive",
     );
     expect(server.requests).toEqual([
       { method: "POST", path: "/api/actions/act_pause/undo", body: null },
@@ -691,7 +698,11 @@ describe("Approvals page", () => {
     expect(screen.queryByRole("link", { name: "Open action 2 in Meta Ads" })).toBeNull();
     expect(screen.getAllByText(/does not allow this change through its API/)).toHaveLength(2);
     fireEvent.click(screen.getByRole("button", { name: "Verify action 1" }));
-    expect(await screen.findByText("Applied: applied manually")).toBeInTheDocument();
+    expect(
+      await screen.findByText(
+        "Applied. You applied it in Meta Ads yourself. MIA read it back from Meta Ads at 2026-10-31 10:00 UTC and every changed field matches.",
+      ),
+    ).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Close action 2 without applying" }));
     await expect.poll(() => server.requests.length).toBe(2);
     expect(server.requests).toEqual([
@@ -1262,8 +1273,9 @@ describe("Approvals inbox (P24.04)", () => {
     renderPanel(server, "/actions?view=history&item=act_mismatch");
     const failed = await screen.findByRole("region", { name: "Selected item" });
     await within(failed).findByTestId("inbox-state");
+    // P24.25: the detail pane reads the engine's note as a sentence; the audit trail keeps the note
     expect(failed).toHaveTextContent(
-      "read-back at 2026-12-21 14:11 UTC: not applied (daily_budget)",
+      "MIA read it back from Meta Ads at 2026-12-21 14:11 UTC: not applied (daily_budget).",
     );
     expect(failed.textContent).not.toContain("T14:11:00Z");
     cleanup();
@@ -1307,7 +1319,7 @@ describe("Approvals inbox (P24.04)", () => {
     const detail = await screen.findByRole("region", { name: "Selected item" });
     expect(await within(detail).findByTestId("inbox-state")).toHaveTextContent("Apply failed");
     expect(detail).toHaveTextContent(
-      "MIA sent the change, but the value it read back differs: read-back at",
+      "MIA sent the change, but the value it read back differs. MIA read it back from Meta Ads at",
     );
     const trail = within(detail).getByRole("list", { name: "Trail" });
     expect(trail).toHaveTextContent("Apply failed · MIA");
@@ -1355,14 +1367,15 @@ describe("Approvals inbox (P24.04)", () => {
       expect(within(sheet).getByRole("radio", { name: word })).toBeInTheDocument();
     }
     fireEvent.click(within(sheet).getByRole("radio", { name: "Other (say why)" }));
-    fireEvent.click(within(sheet).getByRole("button", { name: "Reject" }));
+    // P24.25: the submit names what it rejects (was "Reject")
+    fireEvent.click(within(sheet).getByRole("button", { name: "Reject this change" }));
     expect(await within(sheet).findByText("Say why you reject it.")).toBeInTheDocument();
     expect(screen.getByRole("dialog", { name: "Reject this change" })).toBeInTheDocument();
     expect(server.requests).toEqual([]);
     fireEvent.change(within(sheet).getByLabelText("Note for your agent"), {
       target: { value: "  Wrong country, Решения 東京  " },
     });
-    fireEvent.click(within(sheet).getByRole("button", { name: "Reject" }));
+    fireEvent.click(within(sheet).getByRole("button", { name: "Reject this change" }));
     await waitFor(() => {
       expect(server.requests).toEqual([
         {
@@ -1477,5 +1490,175 @@ describe("Approvals accessibility (P2.10)", () => {
     renderPanel(new FakeActions(), "/actions/prop_1");
     fireEvent.click(await screen.findByRole("button", { name: "Show the 2 changes it covers" }));
     await expectAccessible();
+  });
+});
+
+/** P24.25: one proposal in the connectors' real shapes, a EUR budget, a TikTok status and an engine note. */
+function vocabularyServer(): FakeActions {
+  const server = new FakeActions();
+  const base = server.proposals.prop_1 as ProposalReview;
+  server.pending = 2;
+  server.proposals = {
+    prop_words: {
+      ...base,
+      proposal_id: "prop_words",
+      statuses: { pending_approval: 2, unknown: 1 },
+      actions: [
+        action({
+          action_id: "act_eur",
+          seq: 1,
+          source: "google_ads",
+          entity: "campaign/c1",
+          action_type: "set_daily_budget",
+          params: { amount: "45.00", currency: "EUR" },
+          diff: [{ field: "daily_budget", before: "40.00", after: "45.00" }],
+          before: {
+            daily_budget: "40.00",
+            budget_resource: "customers/1/campaignBudgets/9",
+            budget_explicitly_shared: false,
+            currency: "EUR",
+          },
+          guardrails: [
+            {
+              rule: "budget_increase_per_action",
+              limit: "50%",
+              value: "12.5%",
+              result: "pass",
+            },
+          ],
+          approve_all_eligible: false,
+        }),
+        action({
+          action_id: "act_tiktok",
+          seq: 2,
+          source: "tiktok_ads",
+          entity: "campaign/c2",
+          params: { status: "paused" },
+          diff: [{ field: "status", before: "ENABLE", after: "DISABLE" }],
+          before: { status: "ENABLE" },
+          approve_all_eligible: false,
+        }),
+        action({
+          action_id: "act_lost",
+          seq: 3,
+          source: "google_ads",
+          entity: "campaign/c3",
+          action_type: "set_daily_budget",
+          status: "unknown",
+          params: { amount: "45.00" },
+          diff: [{ field: "daily_budget", before: "40.00", after: "45.00" }],
+          before: { daily_budget: "40.00" },
+          approve_all_eligible: false,
+        }),
+      ],
+      events: [
+        {
+          action_id: "act_lost",
+          at: "2026-10-31T10:00:00Z",
+          from_status: "dispatching",
+          to_status: "unknown",
+          actor: "system",
+          detail: "sent, but the read-back failed (TimeoutError)",
+          reason_code: null,
+        },
+      ] as ProposalReview["events"],
+    },
+  };
+  return server;
+}
+
+describe("Approvals speaks one vocabulary (P24.25)", () => {
+  it("shows money with its currency in the values, the buttons and the dialog", async () => {
+    renderPanel(vocabularyServer(), "/actions?item=act_eur");
+    const detail = await screen.findByRole("region", { name: "Selected item" });
+    const values = await within(detail).findByRole("table", { name: "Values" });
+    expect(values).toHaveTextContent("Daily budget");
+    expect(values).toHaveTextContent("When suggested40.00 EUR");
+    expect(values).toHaveTextContent("Suggested45.00 EUR");
+    expect(within(detail).getByRole("button", { name: "Keep 40.00 EUR" })).toBeInTheDocument();
+    fireEvent.click(within(detail).getByRole("button", { name: "Apply 45.00 EUR" }));
+    expect(
+      await screen.findByRole("alertdialog", { name: "Apply 45.00 EUR?" }),
+    ).toBeInTheDocument();
+  });
+
+  it("puts no currency on a status and never 'undefined' when the currency is missing", async () => {
+    renderPanel(vocabularyServer(), "/actions?item=act_tiktok");
+    const detail = await screen.findByRole("region", { name: "Selected item" });
+    const values = await within(detail).findByRole("table", { name: "Values" });
+    expect(values).toHaveTextContent("Status");
+    expect(values).toHaveTextContent("When suggestedActive");
+    expect(values).toHaveTextContent("SuggestedPaused");
+    expect(values).not.toHaveTextContent("EUR");
+    expect(within(detail).getByRole("button", { name: "Keep Active" })).toBeInTheDocument();
+    cleanup();
+    renderPanel(new FakeActions(), "/actions?item=act_cut");
+    const plain = await screen.findByRole("region", { name: "Selected item" });
+    expect(await within(plain).findByRole("button", { name: "Keep 40.00" })).toBeInTheDocument();
+    expect(plain).not.toHaveTextContent("undefined");
+    expect(plain).not.toHaveTextContent("null");
+  });
+
+  it("shows the currency, the status words and the guardrail in words on the proposal page", async () => {
+    renderPanel(vocabularyServer(), "/actions/prop_words");
+    const actions = await screen.findByRole("list", { name: "Suggested actions" });
+    const money = within(actions).getByRole("region", { name: "Change of action 1" });
+    expect(money).toHaveTextContent("Daily budget40.00 EUR45.00 EUR");
+    const status = within(actions).getByRole("region", { name: "Change of action 2" });
+    expect(status).toHaveTextContent("StatusActivePaused");
+    expect(status).not.toHaveTextContent("ENABLE");
+    expect(screen.getByRole("list", { name: "Guardrails of action 1" })).toHaveTextContent(
+      "Max budget increase per change: 12.5% (limit 50%) · within the limit",
+    );
+    expect(screen.getAllByText("Waiting for you").length).toBe(2);
+    expect(document.body).not.toHaveTextContent("Waiting for approval");
+  });
+
+  it("reads a stale change as 'Blocked' in the inbox and on the proposal page", async () => {
+    renderPanel(stateServer(), "/actions?view=history&item=act_stale");
+    const detail = await screen.findByRole("region", { name: "Selected item" });
+    expect(await within(detail).findByTestId("inbox-state")).toHaveTextContent("Blocked");
+    cleanup();
+    renderPanel(stateServer(), "/actions/prop_states");
+    const actions = await screen.findByRole("list", { name: "Suggested actions" });
+    expect(actions).toHaveTextContent("Blocked");
+    expect(actions).not.toHaveTextContent("Stale:");
+  });
+
+  it("names the agent's text 'The agent's account' in the inbox, the memory edit and the proposal page", async () => {
+    renderPanel(new FakeActions(), "/actions?item=act_cut");
+    const ad = await screen.findByRole("region", { name: "Selected item" });
+    expect(
+      await within(ad).findByRole("heading", { name: "The agent's account" }),
+    ).toBeInTheDocument();
+    expect(ad).toHaveTextContent(
+      "Written by MacBook; not checked by MIA. Check it against the change above.",
+    );
+    cleanup();
+    renderPanel(new FakeActions(), "/actions?kind=memory&item=memory.p1.mp_1");
+    const memory = await screen.findByRole("region", { name: "Selected item" });
+    expect(
+      await within(memory).findByRole("heading", { name: "The agent's account" }),
+    ).toBeInTheDocument();
+    expect(memory).not.toHaveTextContent("The agent's reason");
+    cleanup();
+    renderPanel(new FakeActions(), "/actions/prop_1");
+    expect(await screen.findByRole("heading", { name: "The agent's account" })).toBeInTheDocument();
+    expect(screen.queryByText("The agent's rationale")).toBeNull();
+  });
+
+  it("reads the engine's notes as sentences and quotes a note it does not know", async () => {
+    renderPanel(vocabularyServer(), "/actions?item=act_lost");
+    const detail = await screen.findByRole("region", { name: "Selected item" });
+    await within(detail).findByTestId("inbox-state");
+    expect(detail).toHaveTextContent(
+      "MIA sent it, but reading the result back from Google Ads failed (TimeoutError).",
+    );
+    expect(detail).not.toHaveTextContent("sent, but the read-back failed");
+    cleanup();
+    renderPanel(stateServer(), "/actions?view=history&item=act_failed");
+    const failed = await screen.findByRole("region", { name: "Selected item" });
+    await within(failed).findByTestId("inbox-state");
+    expect(failed).toHaveTextContent('What MIA recorded: "the platform refused the budget".');
   });
 });

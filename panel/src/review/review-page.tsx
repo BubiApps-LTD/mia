@@ -12,11 +12,14 @@ import { RejectSheet } from "@/actions/inbox-detail";
 import { actorName, adState } from "@/actions/inbox";
 import { Guardrails } from "@/actions/proposal-page";
 import {
+  actionCurrency,
+  engineDetailText,
+  fieldLabel,
+  fieldValueText,
   platformLabel,
   type RejectCode,
   statusLabel,
   UNDO_NOTICE,
-  valueText,
   words,
 } from "@/actions/shared";
 import { ErrorText } from "@/components/form";
@@ -39,6 +42,7 @@ import {
   Requester,
 } from "@/components/human-page";
 import { UtcTime } from "@/components/utc-time";
+import { utcInText } from "@/lib/time";
 import { QueryFallback } from "@/components/states";
 import { Button } from "@/components/ui/button";
 
@@ -102,7 +106,8 @@ function ReviewRequest({ linkId, totp }: { linkId: string; totp: boolean }) {
   useSessionEndedQuery(form.error);
 
   if (gone !== null) return <LinkGone kind={gone} headingId="review-gone" />;
-  if (outcome !== null) return <Decided outcome={outcome} />;
+  if (outcome !== null)
+    return <Decided outcome={outcome} source={form.data?.action.source ?? ""} />;
   if (form.error instanceof LinkGoneError) {
     return <LinkGone kind={goneKind(linkId, null)} headingId="review-gone" />;
   }
@@ -123,6 +128,7 @@ function ReviewRequest({ linkId, totp }: { linkId: string; totp: boolean }) {
 
 /** The change as a stacked list (mockup 09): field, now, after; never wider than a phone. */
 function StackedDiff({ action }: { action: ReviewForm["action"] }) {
+  const currency = actionCurrency(action);
   return (
     <div className="space-y-1">
       <p className="text-xs text-muted-foreground">
@@ -134,12 +140,14 @@ function StackedDiff({ action }: { action: ReviewForm["action"] }) {
       >
         {action.diff.map((row) => (
           <li key={row.field} className="space-y-1 p-3 text-sm">
-            <p className="font-mono text-xs font-medium break-all">{row.field}</p>
+            <p className="text-xs font-medium break-words">{fieldLabel(row.field)}</p>
             <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5">
               <dt className="text-muted-foreground">Now</dt>
-              <dd className="break-words">{valueText(row.before)}</dd>
+              <dd className="break-words">{fieldValueText(row.field, row.before, currency)}</dd>
               <dt className="text-muted-foreground">After</dt>
-              <dd className="font-medium break-words">{valueText(row.after)}</dd>
+              <dd className="font-medium break-words">
+                {fieldValueText(row.field, row.after, currency)}
+              </dd>
             </dl>
           </li>
         ))}
@@ -318,10 +326,10 @@ function ReviewDecision({
       <p className="text-sm font-medium">{UNDO_NOTICE}</p>
       <section className="space-y-2" aria-labelledby="review-rationale">
         <h2 id="review-rationale" className="text-lg font-semibold">
-          The agent&apos;s rationale
+          The agent&apos;s account
         </h2>
         <p className="text-sm text-muted-foreground">
-          Written by the agent and shown as plain text; check it against the change above.
+          Written by {detail.proposed_by}; not checked by MIA. Check it against the change above.
         </p>
         <p className="rounded-md border border-border bg-card p-3 text-sm break-words whitespace-pre-wrap">
           {detail.rationale}
@@ -371,7 +379,7 @@ function ReviewDecision({
       </form>
       <RejectSheet
         title="Reject this change"
-        submitLabel="Reject it"
+        submitLabel="Reject this change"
         open={rejecting}
         busy={busy}
         error={rejectError}
@@ -384,7 +392,7 @@ function ReviewDecision({
   );
 }
 
-function Decided({ outcome }: { outcome: ReviewOutcome }) {
+function Decided({ outcome, source }: { outcome: ReviewOutcome; source: string }) {
   const failed = outcome.outcome === "failed";
   const Icon =
     outcome.outcome === "approved_and_applied"
@@ -404,7 +412,9 @@ function Decided({ outcome }: { outcome: ReviewOutcome }) {
         </h1>
         <p className="break-words">
           {statusLabel(outcome.status)}
-          {outcome.detail === null ? "" : `: ${outcome.detail}`}
+          {outcome.detail === null
+            ? ""
+            : `. ${engineDetailText(utcInText(outcome.detail), platformLabel(source))}`}
         </p>
         {failed ? (
           <>

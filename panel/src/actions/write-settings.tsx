@@ -12,6 +12,7 @@ import {
   actionLabel,
   constraintText,
   platformLabel,
+  RULE_LABELS,
   UNDO_NOTICE,
   words,
 } from "@/actions/shared";
@@ -334,18 +335,10 @@ function Platform({ platform }: { platform: PlatformSettings }) {
   );
 }
 
-/** Each limit as a labelled field with its unit (V-15). An unknown limit falls back to its words. */
-const LIMIT_LABELS: Record<string, string> = {
-  budget_increase_per_action: "Max budget increase per change",
-  budget_decrease_per_action: "Max budget decrease per change",
-  bid_target_change_per_action: "Max bid target change",
-  countries_added_per_action: "Max countries added per change",
-  keywords_added_per_action: "Max keywords added per change",
-  actions_applied_per_day: "Max changes per day",
-};
+/** Each limit as a labelled field with its unit (V-15); the labels are the guardrails' (`RULE_LABELS`). */
 
 function limitLabel(limit: LimitInfo): string {
-  const name = LIMIT_LABELS[limit.name] ?? sentence(limit.name);
+  const name = RULE_LABELS[limit.name] ?? sentence(limit.name);
   return limit.percent ? `${name} (%)` : name;
 }
 
