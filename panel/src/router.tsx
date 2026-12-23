@@ -9,51 +9,68 @@ import {
   redirect,
 } from "@tanstack/react-router";
 
-import { ActivityPage } from "@/activity/activity-page";
-import { ActionsPage } from "@/actions/actions-page";
 import { type InboxSearch, parseInboxSearch } from "@/actions/inbox";
-import { ProposalPage } from "@/actions/proposal-page";
-import { GuardrailsPage } from "@/actions/write-settings";
-import { AdminSetupPage } from "@/admin-setup/admin-setup-page";
-import { ConfirmPage } from "@/confirm/confirm-page";
-import { ConnectPage } from "@/connect/connect-page";
-import { ConnectionPage } from "@/connections/connection-page";
-import { ConnectionsList } from "@/connections/connections-list";
-import { DataPage } from "@/data/data-page";
 import { type DataSearch, parseDataSearch } from "@/data/search";
-import { McpPage } from "@/mcp/mcp-page";
-import { OAuthCallbackPage } from "@/oauth/oauth-callback";
-import {
-  ProjectAppsTab,
-  ProjectLayout,
-  ProjectMemoryTab,
-  ProjectOverviewTab,
-  ProjectReposTab,
-  ProjectSettingsTab,
-  ProjectSkanTab,
-  ProjectSourcesTab,
-} from "@/projects/project-page";
-import { RevealPage } from "@/reveal/reveal-page";
-import { ReviewPage } from "@/review/review-page";
+import { repoCitation } from "@/projects/repo-source";
 import { HomePage } from "@/routes/home";
 import { LoginPage } from "@/routes/login";
 import { NotFoundPage } from "@/routes/not-found";
 import { RootLayout } from "@/routes/root";
-import { repoCitation } from "@/projects/repo-source";
-import { SetupPage } from "@/routes/setup";
-import {
-  SettingsAboutPage,
-  SettingsBackupsPage,
-  SettingsGeneralPage,
-  SettingsLayout,
-  SettingsLogsPage,
-  SettingsReposPage,
-  SettingsSecurityPage,
-} from "@/settings/settings-page";
-import { SettingsSystemPage } from "@/settings/system-page";
 import { parseStep } from "@/setup/steps";
 import { OuterFrame, ShellGate } from "@/shell/app-shell";
-import { UnassignedPage } from "@/unassigned/unassigned-page";
+import { lazyPage, preloading } from "@/shell/lazy-page";
+import { PageError, PagePending } from "@/shell/page-states";
+
+// P24.17 (ADR-0063): the shell, sign-in and Home are in the entry chunk; every other page loads on demand,
+// one chunk per area. While a chunk loads the page area shows the loading state; a chunk that fails to load
+// shows the error state with Reload.
+const LAZY = { pendingComponent: PagePending, errorComponent: PageError } as const;
+
+const actions = () => import("@/actions/pages");
+const ActionsPage = lazyPage(actions, "ActionsPage");
+const ProposalPage = lazyPage(actions, "ProposalPage");
+const GuardrailsPage = lazyPage(actions, "GuardrailsPage");
+
+const ActivityPage = lazyPage(() => import("@/activity/activity-page"), "ActivityPage");
+
+const connections = () => import("@/connections/pages");
+const ConnectionsList = lazyPage(connections, "ConnectionsList");
+const ConnectionPage = lazyPage(connections, "ConnectionPage");
+const UnassignedPage = lazyPage(connections, "UnassignedPage");
+const OAuthCallbackPage = lazyPage(connections, "OAuthCallbackPage");
+
+const DataPage = lazyPage(() => import("@/data/data-page"), "DataPage");
+
+const project = () => import("@/projects/project-page");
+const ProjectLayout = lazyPage(project, "ProjectLayout");
+const ProjectOverviewTab = lazyPage(project, "ProjectOverviewTab");
+const ProjectSourcesTab = lazyPage(project, "ProjectSourcesTab");
+const ProjectAppsTab = lazyPage(project, "ProjectAppsTab");
+const ProjectReposTab = lazyPage(project, "ProjectReposTab");
+const ProjectSkanTab = lazyPage(project, "ProjectSkanTab");
+const ProjectMemoryTab = lazyPage(project, "ProjectMemoryTab");
+const ProjectSettingsTab = lazyPage(project, "ProjectSettingsTab");
+
+const settings = () => import("@/settings/pages");
+const SettingsLayout = lazyPage(settings, "SettingsLayout");
+const SettingsGeneralPage = lazyPage(settings, "SettingsGeneralPage");
+const SettingsSystemPage = lazyPage(settings, "SettingsSystemPage");
+const SettingsSecurityPage = lazyPage(settings, "SettingsSecurityPage");
+const SettingsBackupsPage = lazyPage(settings, "SettingsBackupsPage");
+const SettingsReposPage = lazyPage(settings, "SettingsReposPage");
+const SettingsLogsPage = lazyPage(settings, "SettingsLogsPage");
+const SettingsAboutPage = lazyPage(settings, "SettingsAboutPage");
+
+const SetupPage = lazyPage(() => import("@/routes/setup"), "SetupPage");
+
+const McpPage = lazyPage(() => import("@/mcp/mcp-page"), "McpPage");
+
+const human = () => import("@/human-pages");
+const ConnectPage = lazyPage(human, "ConnectPage");
+const ConfirmPage = lazyPage(human, "ConfirmPage");
+const RevealPage = lazyPage(human, "RevealPage");
+const ReviewPage = lazyPage(human, "ReviewPage");
+const AdminSetupPage = lazyPage(human, "AdminSetupPage");
 
 // The route tree (P13.04, docs/panel/panel.md#app-shell-and-sitemap-target-p13): login and the setup
 // wizard render outside the shell; every signed-in page renders inside it (the pathless "shell" route).
@@ -90,6 +107,7 @@ const setupRoute = createRoute({
     return step === undefined ? {} : { step };
   },
   component: SetupPage,
+  ...LAZY,
 });
 
 const loginRoute = createRoute({
@@ -102,50 +120,55 @@ const loginRoute = createRoute({
 const connectRoute = createRoute({
   getParentRoute: () => outsideRoute,
   path: "/connect/$linkId",
-  component: function ConnectRouteComponent() {
+  component: preloading(function ConnectRouteComponent() {
     const { linkId } = connectRoute.useParams();
     return <ConnectPage linkId={linkId} />;
-  },
+  }, ConnectPage),
+  ...LAZY,
 });
 
 // P16.22: the single-use page where the human confirms an irreversible job an agent asked for.
 const confirmRoute = createRoute({
   getParentRoute: () => outsideRoute,
   path: "/confirm/$linkId",
-  component: function ConfirmRouteComponent() {
+  component: preloading(function ConfirmRouteComponent() {
     const { linkId } = confirmRoute.useParams();
     return <ConfirmPage linkId={linkId} />;
-  },
+  }, ConfirmPage),
+  ...LAZY,
 });
 
 // P17.21: the single-use page where the human creates the agent token an agent asked for (shown once).
 const revealRoute = createRoute({
   getParentRoute: () => outsideRoute,
   path: "/reveal/$linkId",
-  component: function RevealRouteComponent() {
+  component: preloading(function RevealRouteComponent() {
     const { linkId } = revealRoute.useParams();
     return <RevealPage linkId={linkId} />;
-  },
+  }, RevealPage),
+  ...LAZY,
 });
 
 // P17.27: the single-use page where the human approves (after re-authentication) or rejects one action.
 const reviewRoute = createRoute({
   getParentRoute: () => outsideRoute,
   path: "/review/$linkId",
-  component: function ReviewRouteComponent() {
+  component: preloading(function ReviewRouteComponent() {
     const { linkId } = reviewRoute.useParams();
     return <ReviewPage linkId={linkId} />;
-  },
+  }, ReviewPage),
+  ...LAZY,
 });
 
 // P16.15: the single-use admin setup page an agent's setup_admin_link opens (password, TOTP, key backup).
 const adminSetupRoute = createRoute({
   getParentRoute: () => outsideRoute,
   path: "/admin-setup/$linkId",
-  component: function AdminSetupRouteComponent() {
+  component: preloading(function AdminSetupRouteComponent() {
     const { linkId } = adminSetupRoute.useParams();
     return <AdminSetupPage linkId={linkId} />;
-  },
+  }, AdminSetupPage),
+  ...LAZY,
 });
 
 const shellRoute = createRoute({
@@ -177,19 +200,21 @@ const activityRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/activity",
   component: ActivityPage,
+  ...LAZY,
 });
 
 const projectRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/projects/$projectId",
-  component: function ProjectLayoutRoute() {
+  component: preloading(function ProjectLayoutRoute() {
     const { projectId } = projectRoute.useParams();
     return (
       <ProjectLayout projectId={projectId}>
         <Outlet />
       </ProjectLayout>
     );
-  },
+  }, ProjectLayout),
+  ...LAZY,
 });
 
 // `/projects/$projectId` itself opens the Overview tab.
@@ -210,18 +235,21 @@ const projectOverviewRoute = createRoute({
   getParentRoute: () => projectRoute,
   path: "/overview",
   component: ProjectOverviewTab,
+  ...LAZY,
 });
 
 const projectSourcesRoute = createRoute({
   getParentRoute: () => projectRoute,
   path: "/sources",
   component: ProjectSourcesTab,
+  ...LAZY,
 });
 
 const projectAppsRoute = createRoute({
   getParentRoute: () => projectRoute,
   path: "/apps",
   component: ProjectAppsTab,
+  ...LAZY,
 });
 
 // P19.10: a memory note's `repo:<owner/name>:<path>` source opens the tab on that repository and file.
@@ -229,17 +257,19 @@ const projectReposRoute = createRoute({
   getParentRoute: () => projectRoute,
   path: "/repos",
   validateSearch: repoCitation,
-  component: function ProjectReposRoute() {
+  component: preloading(function ProjectReposRoute() {
     // the root keeps the raw query, so a malformed key would reach the merged search: check it again
     const { repo, path } = repoCitation(projectReposRoute.useSearch());
     return <ProjectReposTab cited={repo === undefined ? undefined : { repo, path }} />;
-  },
+  }, ProjectReposTab),
+  ...LAZY,
 });
 
 const projectSkanRoute = createRoute({
   getParentRoute: () => projectRoute,
   path: "/skan",
   component: ProjectSkanTab,
+  ...LAZY,
 });
 
 // P19.01: the open note lives in the URL (`?note=<slug>`), so a [[wikilink]], Back and a reload keep it.
@@ -266,7 +296,7 @@ const projectMemoryRoute = createRoute({
     if (out.note === undefined && (review === true || review === "true")) out.review = true;
     return out;
   },
-  component: function ProjectMemoryRoute() {
+  component: preloading(function ProjectMemoryRoute() {
     const { note, edit, kind, history, review } = projectMemoryRoute.useSearch();
     return (
       <ProjectMemoryTab
@@ -277,19 +307,22 @@ const projectMemoryRoute = createRoute({
         review={review === true}
       />
     );
-  },
+  }, ProjectMemoryTab),
+  ...LAZY,
 });
 
 const projectSettingsRoute = createRoute({
   getParentRoute: () => projectRoute,
   path: "/settings",
   component: ProjectSettingsTab,
+  ...LAZY,
 });
 
 const connectionsRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/connections",
   component: ConnectionsList,
+  ...LAZY,
 });
 
 // "Needs project assignment" (the former /unassigned); a static segment wins over $connectionId.
@@ -297,15 +330,17 @@ const unassignedRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/connections/unassigned",
   component: UnassignedPage,
+  ...LAZY,
 });
 
 const connectionRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/connections/$connectionId",
-  component: function ConnectionRouteComponent() {
+  component: preloading(function ConnectionRouteComponent() {
     const { connectionId } = connectionRoute.useParams();
     return <ConnectionPage connectionId={connectionId} />;
-  },
+  }, ConnectionPage),
+  ...LAZY,
 });
 
 // Old links and bookmarks keep working.
@@ -325,22 +360,24 @@ const dataRoute = createRoute({
   // (`?project=`, P19 review r1) so the query reads the data the source cited. P20.05: the explorer's
   // tab, selected table, layer chip and tree search live in the URL too; an unknown value is dropped.
   validateSearch: (search: Record<string, unknown>): DataSearch => parseDataSearch(search),
-  component: function DataRouteComponent() {
+  component: preloading(function DataRouteComponent() {
     return <DataPage search={dataRoute.useSearch()} />;
-  },
+  }, DataPage),
+  ...LAZY,
 });
 
 // Settings sub-pages (P13.12): `/settings` itself opens General.
 const settingsRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/settings",
-  component: function SettingsLayoutRoute() {
+  component: preloading(function SettingsLayoutRoute() {
     return (
       <SettingsLayout>
         <Outlet />
       </SettingsLayout>
     );
-  },
+  }, SettingsLayout),
+  ...LAZY,
 });
 
 const settingsIndexRoute = createRoute({
@@ -356,6 +393,7 @@ const settingsGeneralRoute = createRoute({
   getParentRoute: () => settingsRoute,
   path: "/general",
   component: SettingsGeneralPage,
+  ...LAZY,
 });
 
 // P24.09: System & security (backups, key, two-step sign-in, sessions, the write switch, the report).
@@ -363,36 +401,42 @@ const settingsSystemRoute = createRoute({
   getParentRoute: () => settingsRoute,
   path: "/system",
   component: SettingsSystemPage,
+  ...LAZY,
 });
 
 const settingsSecurityRoute = createRoute({
   getParentRoute: () => settingsRoute,
   path: "/security",
   component: SettingsSecurityPage,
+  ...LAZY,
 });
 
 const settingsBackupsRoute = createRoute({
   getParentRoute: () => settingsRoute,
   path: "/backups",
   component: SettingsBackupsPage,
+  ...LAZY,
 });
 
 const settingsReposRoute = createRoute({
   getParentRoute: () => settingsRoute,
   path: "/repos",
   component: SettingsReposPage,
+  ...LAZY,
 });
 
 const settingsLogsRoute = createRoute({
   getParentRoute: () => settingsRoute,
   path: "/logs",
   component: SettingsLogsPage,
+  ...LAZY,
 });
 
 const settingsAboutRoute = createRoute({
   getParentRoute: () => settingsRoute,
   path: "/about",
   component: SettingsAboutPage,
+  ...LAZY,
 });
 
 // Labelled "Agents": /mcp itself is the MCP endpoint and never reaches the SPA (ADR-0027).
@@ -400,6 +444,7 @@ const agentsRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/agents",
   component: McpPage,
+  ...LAZY,
 });
 
 // Labelled "Approvals"; the path stays /actions. P24.04 (X-29): the tab (`view`), the kind filter (`kind`)
@@ -408,10 +453,11 @@ const actionsRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/actions",
   validateSearch: (search: Record<string, unknown>): InboxSearch => parseInboxSearch(search),
-  component: function ActionsRouteComponent() {
+  component: preloading(function ActionsRouteComponent() {
     const search = actionsRoute.useSearch();
     return <ActionsPage search={search} />;
-  },
+  }, ActionsPage),
+  ...LAZY,
 });
 
 // The write master switch and the guardrails (P13.12); a static segment wins over $proposalId.
@@ -419,22 +465,25 @@ const guardrailsRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/actions/guardrails",
   component: GuardrailsPage,
+  ...LAZY,
 });
 
 // The review page an agent's proposal links to (actions_propose answers with this panel URL): unchanged.
 const proposalRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/actions/$proposalId",
-  component: function ProposalRouteComponent() {
+  component: preloading(function ProposalRouteComponent() {
     const { proposalId } = proposalRoute.useParams();
     return <ProposalPage proposalId={proposalId} />;
-  },
+  }, ProposalPage),
+  ...LAZY,
 });
 
 const oauthCallbackRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/oauth/callback",
   component: OAuthCallbackPage,
+  ...LAZY,
 });
 
 const routeTree = rootRoute.addChildren([

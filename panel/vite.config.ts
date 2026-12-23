@@ -60,12 +60,13 @@ export function panelConfig(mode: SourceMarksMode): UserConfig {
         "/healthz": "http://127.0.0.1:8790",
       },
     },
-    build: { outDir: "dist", sourcemap: false },
+    // P24.17 (ADR-0063): the manifest (dist/.vite/manifest.json, file names only) is what the budget reads.
+    build: { outDir: "dist", sourcemap: false, manifest: true },
     test: {
       environment: "jsdom",
       globals: true,
       setupFiles: ["./src/test/setup.ts"],
-      include: ["src/**/*.test.{ts,tsx}"],
+      include: ["src/**/*.test.{ts,tsx}", "scripts/**/*.test.mjs"],
       css: false,
       // K2 runs on a shared, loaded host: give a slow but passing test room, and leave half the cores to the
       // rest of the machine instead of one jsdom worker per core (P11 review r2).

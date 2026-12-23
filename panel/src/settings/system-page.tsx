@@ -263,7 +263,7 @@ function TwoStepSummary({ enabled }: { enabled: boolean }) {
 function MasterSwitchSection() {
   const writes = useWriteSettings();
   return (
-    <Section title="Write master switch">
+    <Section title="Allow ad account changes">
       <QueryState query={writes} label="the write settings" shape="detail">
         {(data) => (
           <div className="space-y-3">

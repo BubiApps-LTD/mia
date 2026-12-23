@@ -21,12 +21,28 @@ const sources = import.meta.glob<string>(
 /** Not copy: API routes ("PATCH /api/…/streams/{stream}") and bare identifiers ("connection-streams"). */
 const TECHNICAL = /\/api\/|^[a-z0-9_.:{}/-]+$/;
 
+const EQUALITY = new Set([
+  ts.SyntaxKind.EqualsEqualsEqualsToken,
+  ts.SyntaxKind.ExclamationEqualsEqualsToken,
+  ts.SyntaxKind.EqualsEqualsToken,
+  ts.SyntaxKind.ExclamationEqualsToken,
+]);
+
+/** A literal compared with a value (`c.name === "master key"`) names data from the API; it is never shown. */
+function compared(node: ts.Node): boolean {
+  const parent = node.parent as ts.Node | undefined;
+  return (
+    parent !== undefined && ts.isBinaryExpression(parent) && EQUALITY.has(parent.operatorToken.kind)
+  );
+}
+
 /** Every piece of copy in one file: string literals, template parts and JSX text, with its line. */
 function copyOf(path: string, text: string): { line: number; value: string }[] {
   const file = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const found: { line: number; value: string }[] = [];
   const visit = (node: ts.Node): void => {
     if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) return;
+    if (ts.isStringLiteral(node) && compared(node)) return;
     if (
       ts.isStringLiteral(node) ||
       ts.isNoSubstitutionTemplateLiteral(node) ||

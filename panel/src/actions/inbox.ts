@@ -109,7 +109,7 @@ const MEMORY_ACTION: Record<MemoryProposalView["action"], string> = {
   archive: "Archive the note",
   restore: "Restore the note",
   revert: "Revert the note",
-  delete: "Delete the note",
+  delete: "Delete note",
 };
 
 /** "Edit to the note Overview": what a held write does, with the note's whole title. */

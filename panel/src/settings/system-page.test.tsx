@@ -195,7 +195,7 @@ describe("System & security page (P24.09)", () => {
       "Encryption key",
       "Two-step sign-in",
       "Sessions",
-      "Write master switch",
+      "Allow ad account changes",
       "Installation report",
     ]) {
       expect(await region(name)).toBeInTheDocument();
@@ -271,7 +271,7 @@ describe("System & security page (P24.09)", () => {
   it("lists the master switch history newest first, and says when there is none", async () => {
     const empty = new FakeSystem();
     const first = renderPage(empty);
-    const none = await region("Write master switch");
+    const none = await region("Allow ad account changes");
     expect(await within(none).findByText("Off")).toBeInTheDocument();
     expect(within(none).getByText(/never been switched/i)).toBeInTheDocument();
     first.history.destroy();
@@ -286,7 +286,7 @@ describe("System & security page (P24.09)", () => {
       { at: "2026-12-20T10:00:00Z", from_on: false, to_on: true, actor: "panel:s-old" },
     ];
     renderPage(server);
-    const writes = await region("Write master switch");
+    const writes = await region("Allow ad account changes");
     expect(await within(writes).findByText("On")).toBeInTheDocument();
     const rows = within(within(writes).getByRole("table")).getAllByRole("row").slice(1);
     const cells = rows.map((r) =>

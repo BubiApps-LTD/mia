@@ -85,16 +85,21 @@ export function LoadingState({
   );
 }
 
-/** An inline error: what happened, then Retry when the request can be repeated. */
+/**
+ * An inline error: what happened, then Retry when the request can be repeated. `retryLabel` names the
+ * action when it is not a plain retry (a page chunk that failed to load offers Reload, P24.17).
+ */
 export function ErrorState({
   title,
   message,
   onRetry,
+  retryLabel = "Retry",
   className,
 }: {
   title: string;
   message: string;
   onRetry?: () => void;
+  retryLabel?: string;
   className?: string;
 }) {
   return (
@@ -106,7 +111,7 @@ export function ErrorState({
         {onRetry === undefined ? null : (
           <Button type="button" variant="outline" size="sm" onClick={onRetry}>
             <RotateCwIcon aria-hidden="true" />
-            Retry
+            {retryLabel}
           </Button>
         )}
       </AlertDescription>

@@ -965,7 +965,7 @@ const STATES: {
     id: "act_stale",
     status: "stale",
     word: "Blocked",
-    says: "The live value changed since the proposal",
+    says: "The live value changed since the change was suggested",
     event: {
       to_status: "stale",
       actor: "system",
@@ -1141,7 +1141,7 @@ describe("Approvals inbox (P24.04)", () => {
       expect(badge.querySelector("svg[data-icon]")).not.toBeNull();
       expect(detail).toHaveTextContent(state.says);
       const trail = within(detail).getByRole("list", { name: "Trail" });
-      expect(trail).toHaveTextContent("Proposed by MacBook for Alpha");
+      expect(trail).toHaveTextContent("Suggested by MacBook for Alpha");
       expect(trail).toHaveTextContent("It read core.ad_daily, core.installs_daily");
       if (state.event?.actor.startsWith("panel") === true) {
         expect(trail).toHaveTextContent(
@@ -1158,8 +1158,8 @@ describe("Approvals inbox (P24.04)", () => {
     renderPanel(stateServer(), "/actions?view=history&item=act_stale");
     const detail = await screen.findByRole("region", { name: "Selected item" });
     const values = await within(detail).findByRole("table", { name: "Values" });
-    expect(values).toHaveTextContent("At proposal40.00");
-    expect(values).toHaveTextContent("Proposed45.00");
+    expect(values).toHaveTextContent("When suggested40.00");
+    expect(values).toHaveTextContent("Suggested45.00");
     expect(detail).toHaveTextContent("live daily_budget is 42.00, proposed from 40.00");
     cleanup();
     renderPanel(new FakeActions(), "/actions?item=act_pause");
@@ -1231,7 +1231,7 @@ describe("Approvals inbox (P24.04)", () => {
     const detail = await screen.findByRole("region", { name: "Selected item" });
     expect(await within(detail).findByText(/A puzzle game for kids\./)).toBeInTheDocument();
     const trail = within(detail).getByRole("list", { name: "Trail" });
-    expect(trail).toHaveTextContent("Proposed by Claude Desktop for Alpha");
+    expect(trail).toHaveTextContent("Suggested by Claude Desktop for Alpha");
     expect(trail).toHaveTextContent("It cites conversation");
     fireEvent.click(within(detail).getByRole("button", { name: "Apply the agent's edit" }));
     const dialog = await screen.findByRole("alertdialog", { name: "Apply the agent's edit?" });

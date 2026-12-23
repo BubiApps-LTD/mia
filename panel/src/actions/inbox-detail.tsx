@@ -221,7 +221,7 @@ function ValuesTable({ action, readBack }: { action: ActionReview; readBack: boo
       </TableHeader>
       <TableBody>
         <TableRow>
-          <TableHead scope="row">At proposal</TableHead>
+          <TableHead scope="row">When suggested</TableHead>
           {action.diff.map((d) => (
             <TableCell key={d.field} className="font-mono break-words whitespace-normal">
               {valueText(d.before)}
@@ -229,7 +229,7 @@ function ValuesTable({ action, readBack }: { action: ActionReview; readBack: boo
           ))}
         </TableRow>
         <TableRow>
-          <TableHead scope="row">Proposed</TableHead>
+          <TableHead scope="row">Suggested</TableHead>
           {action.diff.map((d) => (
             <TableCell key={d.field} className="font-mono break-words whitespace-normal">
               {valueText(d.after)}
@@ -286,22 +286,22 @@ function StateExplanation({
     case "stale":
       return (
         <p className="text-sm">
-          The live value changed since the proposal. MIA will not apply a change made against an old
-          value. Keep the live value, or ask your agent to propose again from it.{" "}
+          The live value changed since the change was suggested. MIA will not apply a change made
+          against an old value. Keep the live value, or ask your agent to suggest it again from it.{" "}
           {said === null ? null : <>What MIA read: {said}.</>}
         </p>
       );
     case "expired":
       return (
         <p className="text-sm">
-          Nobody decided before it expired. Nothing was sent; your agent can propose it again.
+          Nobody decided before it expired. Nothing was sent; your agent can suggest it again.
         </p>
       );
     case "applied":
     case "reconciled_applied":
       return (
         <p className="text-sm">
-          MIA read the value back from {platform} and it matches the proposed value.
+          MIA read the value back from {platform} and it matches the suggested value.
         </p>
       );
     case "failed":
@@ -314,7 +314,7 @@ function StateExplanation({
       ) : (
         <p className="text-sm">
           Nothing was changed on {platform}. Reason: {said ?? "not given"}. Next: check the
-          connection, then ask your agent to propose it again.
+          connection, then ask your agent to suggest it again.
         </p>
       );
     case "partially_applied":
@@ -372,7 +372,7 @@ function AdTrail({ review, action }: { review: ProposalReview; action: ActionRev
       <h3 className="text-sm font-semibold">Trail</h3>
       <ol aria-label="Trail" className="space-y-1">
         <TrailStep
-          text={`Proposed by ${review.proposed_by} for ${review.project_name}`}
+          text={`Suggested by ${review.proposed_by} for ${review.project_name}`}
           at={review.created_at}
         />
         <TrailStep
@@ -507,7 +507,7 @@ function AdDetail({ item }: { item: Extract<InboxItem, { kind: "ad" }> }) {
         params={{ proposalId: data.proposal_id }}
         className="text-sm font-medium underline"
       >
-        Open the full review
+        Open full review
       </Link>
     </div>
   );
@@ -645,7 +645,7 @@ function MemoryDetail({ item }: { item: Extract<InboxItem, { kind: "memory" }> }
         <h3 className="text-sm font-semibold">Trail</h3>
         <ol aria-label="Trail" className="space-y-1">
           <TrailStep
-            text={`Proposed by ${held.client_name ?? "Agent"} for ${item.projectName}`}
+            text={`Suggested by ${held.client_name ?? "Agent"} for ${item.projectName}`}
             at={held.created_at}
           />
           <TrailStep
