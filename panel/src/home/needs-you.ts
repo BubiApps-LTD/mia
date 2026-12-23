@@ -17,6 +17,7 @@ import type {
 import type { HeldWrites } from "@/api/queries";
 import { type CampaignNames, entityLabel } from "@/actions/shared";
 import { connectionHealth } from "@/connections/state";
+import { unassignedText } from "@/projects/overview-state";
 import {
   type FreshnessBucketKey,
   freshnessBucket,
@@ -192,23 +193,30 @@ export function needsYou(input: NeedsYouInput): NeedsYou {
   }
   const unassigned = input.unassigned;
   if (unassigned !== undefined) {
-    const items = [
-      ...unassigned.campaigns,
-      ...unassigned.ad_units,
-      ...unassigned.store_apps,
-    ].filter((i) => i.assigned_project_id === null);
-    if (items.length > 0) {
+    // P24.33: the row counts what it names, in the words of Projects and Connections (`unassignedText`),
+    // so the Connections badge, its banner, the palette and Home say the same number and unit
+    const open = <T extends { assigned_project_id: string | null }>(list: readonly T[]) =>
+      list.filter((i) => i.assigned_project_id === null);
+    const only = {
+      campaigns: open(unassigned.campaigns),
+      ad_units: open(unassigned.ad_units),
+      store_apps: open(unassigned.store_apps),
+      truncated: unassigned.truncated,
+    };
+    const items = [...only.campaigns, ...only.ad_units, ...only.store_apps];
+    const title = unassignedText(only);
+    if (items.length > 0 && title !== null) {
       rows.push({
         key: "unassigned",
         kind: "unassigned",
-        title: `${plural(items.length, "item")} ${items.length === 1 ? "isn't" : "aren't"} in a project yet`,
+        title,
         detail: items.map((i) => i.name ?? i.account_id ?? i.kind).join(", "),
         project: null,
         verb: "Assign",
         link: { to: "/connections/unassigned" },
         at: unassigned.published_at ?? now.toISOString(),
         since: null,
-        count: 1,
+        count: items.length,
       });
     }
   }
@@ -244,11 +252,23 @@ export function needsYouHeadline(total: number): string {
   return `${word} ${total === 1 ? "item needs" : "items need"} you.`;
 }
 
+/** One source of a project on Home's Freshness card. */
+export interface FreshnessCell {
+  source: string;
+  name: string;
+  bucket: FreshnessBucketKey;
+  label: string;
+  /** The newest day the published data covers (`sync.covered_through`), of the deciding connection. */
+  coveredThrough: string | null;
+  /** ISO 8601 UTC of its last successful sync (the incremental lane, else `last_sync_at`). */
+  lastSuccess: string | null;
+}
+
 /** One project's row of the freshness grid: each source it uses in one bucket. */
 export interface ProjectFreshness {
   projectId: string;
   name: string;
-  cells: { source: string; name: string; bucket: FreshnessBucketKey; label: string }[];
+  cells: FreshnessCell[];
   /** "8 project × source · 7 Fresh · 1 Off" style text for the row, with its unit. */
   label: string;
 }
@@ -283,13 +303,21 @@ export function projectFreshness(
 ): ProjectFreshness[] {
   const out: ProjectFreshness[] = [];
   for (const project of projects) {
-    const bySource = new Map<string, ProjectFreshness["cells"][number]>();
+    const bySource = new Map<string, FreshnessCell>();
     for (const c of connections) {
       if (!projectsOf(c).includes(project.project_id)) continue;
       const { bucket, label } = freshnessBucket(connectionHealth(c, now).kind);
       const prior = bySource.get(c.source);
       if (prior === undefined || WORST.indexOf(bucket) < WORST.indexOf(prior.bucket)) {
-        bySource.set(c.source, { source: c.source, name: c.display_name, bucket, label });
+        // the connection that decides the bucket also supplies the dates (P24.33)
+        bySource.set(c.source, {
+          source: c.source,
+          name: c.display_name,
+          bucket,
+          label,
+          coveredThrough: c.sync.covered_through,
+          lastSuccess: c.sync.incremental?.last_success_at ?? c.last_sync_at,
+        });
       }
     }
     const cells = [...bySource.values()].sort((a, b) => a.source.localeCompare(b.source));

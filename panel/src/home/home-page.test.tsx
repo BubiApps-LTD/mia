@@ -128,7 +128,12 @@ function busyInstall(): FakeHome {
   server.heldWrites = { "p-puzzle": [held("m-1")] };
   server.connections = [
     failing("c-rc", { owner_project_id: "p-habit" }),
-    connection("c-store", { source: "app_store", display_name: "App Store Connect" }),
+    connection("c-store", {
+      source: "app_store",
+      display_name: "App Store Connect",
+      last_sync_at: "2026-12-21T14:00:00Z",
+      sync: { ...connection("x").sync, covered_through: "2026-11-04" },
+    }),
   ];
   server.agentEvents = [
     session("1", "t-1", 14),
@@ -141,6 +146,16 @@ function busyInstall(): FakeHome {
       event_id: "memory:1",
       kind: "memory",
       summary: "updated the note ads",
+      call_count: null,
+    },
+    {
+      ...session("m2", "t-1", 1),
+      event_id: "memory:2",
+      kind: "memory",
+      actor_kind: "admin",
+      actor: "Admin",
+      token_id: null,
+      summary: "confirmed decisions (revision 1)",
       call_count: null,
     },
   ];
@@ -179,6 +194,17 @@ describe("Home at / (P24.02)", () => {
     const freshness = await screen.findByRole("list", { name: "Freshness by project and source" });
     expect(freshness).toHaveTextContent("project × source");
     expect(freshness).toHaveTextContent("Failing");
+    // P24.33: each source names its data-through day and last good sync, without a detour to Data
+    const kiteSources = within(freshness).getByRole("list", { name: "Kite Notes sources" });
+    expect(kiteSources).toHaveTextContent("Data through 2026-11-04");
+    expect(kiteSources).toHaveTextContent("last good sync");
+    expect(
+      screen.getByText("Fresh = the last sync worked. Stores report a day or more late."),
+    ).toBeInTheDocument();
+    // the admin's own memory change reads "You …"
+    expect(await screen.findByRole("list", { name: "Memory changes" })).toHaveTextContent(
+      "You confirmed decisions (revision 1)",
+    );
     expect(await screen.findByRole("list", { name: "Memory changes" })).toHaveTextContent(
       "updated the note ads",
     );

@@ -199,8 +199,54 @@ describe("needsYou", () => {
       now: NOW,
     });
     expect(result.rows.map((r) => r.kind)).toEqual(["request", "unassigned"]);
-    expect(result.rows[1]?.title).toBe("1 item isn't in a project yet");
+    expect(result.rows[1]?.title).toBe("1 campaign isn't in a project yet");
     expect(result.badges).toEqual({ connections: 2 });
+  });
+
+  it("counts every unassigned item in its row and names them by kind (P24.33)", () => {
+    const item = (kind: "campaign" | "store_app", value: string) => ({
+      kind,
+      name: `Item ${value}`,
+      account_id: value,
+      assigned_project_id: null,
+      connections: [],
+      reason: "unbound",
+      source: kind === "campaign" ? "google_ads" : "app_store",
+      status: null,
+      value,
+    });
+    const base = {
+      actions: { pending_approval: 0, proposals: [] },
+      held: [],
+      connections: [],
+      openRequests: NO_REQUESTS,
+      now: NOW,
+    };
+    const two = needsYou({
+      ...base,
+      unassigned: {
+        ...NO_UNASSIGNED,
+        campaigns: [item("campaign", "1"), item("campaign", "2")] as typeof NO_UNASSIGNED.campaigns,
+      },
+    });
+    expect(two.rows).toHaveLength(1);
+    expect(two.rows[0]?.title).toBe("2 campaigns aren't in a project yet");
+    expect(two.rows[0]?.count).toBe(2);
+    expect(two.badges).toEqual({ connections: 2 });
+    expect(two.total).toBe(2);
+
+    const mixed = needsYou({
+      ...base,
+      unassigned: {
+        ...NO_UNASSIGNED,
+        campaigns: [item("campaign", "1")] as typeof NO_UNASSIGNED.campaigns,
+        store_apps: [item("store_app", "9")] as typeof NO_UNASSIGNED.store_apps,
+      },
+    });
+    expect(mixed.rows[0]?.title).toBe("1 campaign and 1 store app aren't in a project yet");
+    expect(mixed.rows[0]?.count).toBe(2);
+    expect(mixed.badges).toEqual({ connections: 2 });
+    expect(mixed.total).toBe(2);
   });
 
   it("keeps a 300-character text and a non-Latin agent name whole", () => {
@@ -311,8 +357,46 @@ describe("projectFreshness", () => {
     );
     expect(rows).toHaveLength(1);
     expect(rows[0]?.cells).toEqual([
-      { source: "revenuecat", name: "RevenueCat", bucket: "failing", label: "Failing" },
+      {
+        source: "revenuecat",
+        name: "RevenueCat",
+        bucket: "failing",
+        label: "Failing",
+        coveredThrough: "2026-12-20",
+        lastSuccess: "2026-12-21T08:58:00Z",
+      },
     ]);
+  });
+
+  it("names the data-through day and last good sync of the connection that decided the cell (P24.33)", () => {
+    const ok = connection("c-ok", {
+      sync: {
+        ...connection("x").sync,
+        covered_through: "2026-12-20",
+        incremental: {
+          activity: "idle",
+          next_run_at: null,
+          last_success_at: "2026-12-21T14:00:00Z",
+        },
+      },
+    });
+    const bad = failing("c-bad", {
+      last_sync_at: "2026-11-05T02:00:00Z",
+      sync: { ...connection("x").sync, covered_through: "2026-11-04" },
+    });
+    const [alone] = projectFreshness([ok], [{ project_id: "p-puzzle", name: "Kite Notes" }], NOW);
+    expect(alone?.cells[0]?.coveredThrough).toBe("2026-12-20");
+    // the incremental lane's last success wins over last_sync_at
+    expect(alone?.cells[0]?.lastSuccess).toBe("2026-12-21T14:00:00Z");
+    const [both] = projectFreshness(
+      [ok, bad],
+      [{ project_id: "p-puzzle", name: "Kite Notes" }],
+      NOW,
+    );
+    expect(both?.cells).toHaveLength(1);
+    expect(both?.cells[0]?.bucket).toBe("failing");
+    expect(both?.cells[0]?.coveredThrough).toBe("2026-11-04");
+    expect(both?.cells[0]?.lastSuccess).toBe("2026-11-05T02:00:00Z");
   });
 });
 

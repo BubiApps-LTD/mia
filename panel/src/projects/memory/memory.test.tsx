@@ -475,8 +475,8 @@ describe("Memory tab: views (P24.05)", () => {
   it("History lists the project's memory changes across notes with a link to each diff (X-10)", async () => {
     const fake = new FakeMemory();
     fake.changes = [
-      memoryEvent(7, "Memory update of ads, revision 3"),
-      memoryEvent(6, "Memory create of campaign-naming, revision 1", {
+      memoryEvent(7, "edited ads (revision 3)"),
+      memoryEvent(6, "created campaign-naming (revision 1)", {
         actor_kind: "admin",
         actor: "Admin",
         at: "2026-12-20T09:30:00Z",
@@ -490,7 +490,7 @@ describe("Memory tab: views (P24.05)", () => {
     const rows = within(list).getAllByRole("listitem");
     expect(rows).toHaveLength(3);
     expect(rows[0]).toHaveTextContent("Claude Desktop");
-    expect(rows[0]).toHaveTextContent("Memory update of ads, revision 3");
+    expect(rows[0]).toHaveTextContent("edited ads (revision 3)");
     expect(rows[0]).toHaveTextContent("2026-12-21 14:02 UTC");
     expect(
       within(rows[0] as HTMLElement).getByRole("link", { name: "View diff of ads" }),

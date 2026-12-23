@@ -10,9 +10,11 @@ import { useActivity, useConnections, useMcpTab, useProjects, useSetupState } fr
 import { CopyCommand } from "@/components/copy-command";
 import { EmptyState, ErrorState, LoadingState, QueryFallback } from "@/components/states";
 import { Button } from "@/components/ui/button";
+import { UtcTime } from "@/components/utc-time";
 import { utcRange, utcText } from "@/lib/time";
 import {
   agentActivityLabel,
+  type FreshnessCell,
   type NeedsYouRow,
   needsYouHeadline,
   projectFreshness,
@@ -36,6 +38,11 @@ const WHOLE = "line-clamp-2 break-words whitespace-normal";
 function timeRange(event: ActivityEvent): string {
   if (event.first_at == null || event.first_at === event.at) return utcText(event.at);
   return utcRange(event.first_at, event.at);
+}
+
+/** The admin is the reader: their own change reads "You confirmed decisions (revision 1)" (P24.33). */
+function actorName(event: ActivityEvent): string {
+  return event.actor_kind === "admin" ? "You" : event.actor;
 }
 
 function projectsText(event: ActivityEvent): string {
@@ -207,8 +214,11 @@ function MemoryChanges() {
         <ul aria-label="Memory changes" className="divide-y divide-border">
           {events.map((e) => (
             <li key={e.event_id} className="space-y-0.5 py-2">
-              <p className={cn("text-sm", WHOLE)} title={`${e.actor}: ${plainSummary(e.summary)}`}>
-                <span className="font-medium">{e.actor}</span> {plainSummary(e.summary)}
+              <p
+                className={cn("text-sm", WHOLE)}
+                title={`${actorName(e)}: ${plainSummary(e.summary)}`}
+              >
+                <span className="font-medium">{actorName(e)}</span> {plainSummary(e.summary)}
               </p>
               <p className="text-xs text-muted-foreground">
                 {e.projects.map((p) => p.name).join(", ") || "All projects"} · {utcText(e.at)}
@@ -218,6 +228,29 @@ function MemoryChanges() {
         </ul>
       )}
     </section>
+  );
+}
+
+/**
+ * The muted line under a source on the Freshness card (P24.33): "Data through 2026-11-04 · last good
+ * sync 12 min ago", the UTC time and the reader's time on hover; a demo source has sample data only.
+ */
+function CellDates({ cell }: { cell: FreshnessCell }) {
+  const through = cell.coveredThrough ?? "—";
+  if (cell.bucket === "demo") {
+    return <p className="text-xs text-muted-foreground">Sample data through {through}</p>;
+  }
+  return (
+    <p className="text-xs text-muted-foreground">
+      Data through {through} ·{" "}
+      {cell.lastSuccess === null ? (
+        "no good sync yet"
+      ) : (
+        <>
+          last good sync <UtcTime value={cell.lastSuccess} relative="age" />
+        </>
+      )}
+    </p>
   );
 }
 
@@ -265,17 +298,19 @@ function FreshnessSection() {
             <li key={row.projectId} className="space-y-1">
               <p className="font-medium">{row.name}</p>
               <p className="text-xs text-muted-foreground">{row.label}</p>
-              <ul aria-label={`${row.name} sources`} className="flex flex-wrap gap-2">
+              <ul aria-label={`${row.name} sources`} className="flex flex-wrap gap-x-4 gap-y-2">
                 {row.cells.map((cell) => (
-                  <li
-                    key={cell.source}
-                    className={cn(
-                      "inline-flex items-center gap-1 rounded-full border border-border px-2 py-0.5 text-xs",
-                      FRESHNESS_TONE_CLASS[cell.bucket],
-                    )}
-                  >
-                    <FreshnessIcon bucket={cell.bucket} />
-                    <span className="text-foreground">{cell.name}</span> <span>{cell.label}</span>
+                  <li key={cell.source} className="space-y-0.5">
+                    <span
+                      className={cn(
+                        "inline-flex items-center gap-1 rounded-full border border-border px-2 py-0.5 text-xs",
+                        FRESHNESS_TONE_CLASS[cell.bucket],
+                      )}
+                    >
+                      <FreshnessIcon bucket={cell.bucket} />
+                      <span className="text-foreground">{cell.name}</span> <span>{cell.label}</span>
+                    </span>
+                    <CellDates cell={cell} />
                   </li>
                 ))}
               </ul>
@@ -284,8 +319,7 @@ function FreshnessSection() {
         </ul>
       )}
       <p className="text-xs text-muted-foreground">
-        Fresh = the last sync worked. Stores report a day or more late; each source&apos;s
-        data-through date is on its row in Data.
+        Fresh = the last sync worked. Stores report a day or more late.
       </p>
     </section>
   );

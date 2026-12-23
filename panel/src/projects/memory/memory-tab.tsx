@@ -369,8 +369,9 @@ function Runlog({
   );
 }
 
-/** A memory revision's summary ("Memory update of ads, revision 3") names the note it changed. */
-const REVISION = /^Memory [a-z_]+ of ([a-z0-9][a-z0-9-]*), revision \d+$/;
+/** A memory revision's summary ("edited ads (revision 3)", P24.33) names the note it changed. */
+const REVISION =
+  /^(?:created|edited|archived|restored|reverted|deleted|confirmed|changed) ([a-z0-9][a-z0-9-]*) \(revision \d+\)$/;
 
 /**
  * P24.05 (ux-audit X-10): what changed in this project's memory, newest first, across notes: one row per

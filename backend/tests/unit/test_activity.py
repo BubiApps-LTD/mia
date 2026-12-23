@@ -32,6 +32,7 @@ from mia.manage.activity import (
     activity_page,
     call_summary,
     csv_cell,
+    memory_summary,
     render_export,
 )
 from mia.mcp.admin_tools import ActivityToolService
@@ -308,6 +309,29 @@ def test_memory_held_writes_and_decisions_are_events(engine: Engine) -> None:
     ]
     assert events[0].actor == "Admin"
     assert "sess-secret-id" not in activity_page(engine).model_dump_json()
+
+
+def test_memory_change_summaries_start_with_the_verb_and_name_the_note(engine: Engine) -> None:
+    """P24.33 (INDIE-16): "edited overview (revision 2)", never "Memory update of overview, revision 2"."""
+    _put(engine, memory_notes, note_id=1, project_id="p1", slug="decisions", status="active", links="[]",
+         current_revision=3, created_at=_iso(T0), updated_at=_iso(T0))  # fmt: skip
+    for n, action in ((1, "create"), (2, "update"), (3, "revert")):
+        _put(engine, memory_revisions, revision_id=n, note_id=1, project_id="p1", slug="decisions",
+             revision=n, action=action, author_kind="owner", actor=None, reason=None, status="active",
+             links="[]", sources="[]", created_at=_iso(T0 + timedelta(minutes=n)))  # fmt: skip
+    events = activity_page(engine, filters=ActivityFilters(kind="memory")).events
+    assert [e.summary for e in events] == [
+        "reverted decisions (revision 3)",
+        "edited decisions (revision 2)",
+        "created decisions (revision 1)",
+    ]
+    assert all(e.actor_kind == "admin" for e in events)
+    assert not any(e.summary.startswith("Memory ") for e in events)
+    # a confirmation (the readme capture's "approve") reads "confirmed …"; an unknown word is never echoed
+    assert memory_summary("approve", "decisions", 1) == "confirmed decisions (revision 1)"
+    assert memory_summary("archive", "ads", 4) == "archived ads (revision 4)"
+    assert memory_summary("<b>x</b>", "ads", 4) == "changed ads (revision 4)"
+    assert memory_summary("update", "no slug!", 2) == "edited note (revision 2)"
 
 
 def test_a_read_caller_sees_other_tokens_calls_as_tool_and_time_only(engine: Engine) -> None:

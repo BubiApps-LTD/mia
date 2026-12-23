@@ -312,7 +312,7 @@ const MEMORY_EVENT = {
   actor_kind: "admin",
   actor: "Admin",
   projects: [{ project_id: MEMORY_PROJECT, name: NAME.get(MEMORY_PROJECT) ?? MEMORY_PROJECT }],
-  summary: "Memory approve of decisions, revision 1",
+  summary: "confirmed decisions (revision 1)",
   detail: null,
   error: false,
 };

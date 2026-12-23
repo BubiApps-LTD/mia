@@ -459,6 +459,29 @@ def _action_events(engine: Engine, look: _Lookup) -> list[ActivityEvent]:
     return events
 
 
+# The verb of a memory change on Home and Activity (P24.33, INDIE-16): "edited overview (revision 2)".
+# "approve" and "confirm" are the words older captures and imports carry for a person's confirmation.
+_MEMORY_VERBS: Final = {
+    "create": "created",
+    "update": "edited",
+    "archive": "archived",
+    "restore": "restored",
+    "revert": "reverted",
+    "delete": "deleted",
+    "approve": "confirmed",
+    "confirm": "confirmed",
+}
+
+
+def memory_summary(action: object, slug: object, revision: object) -> str:
+    """A memory revision in words, verb first: "confirmed decisions (revision 1)". Only identifiers are
+    shown: an unknown action reads "changed", a slug that is no identifier "note" (S-08)."""
+    verb = _MEMORY_VERBS.get(action, "changed") if isinstance(action, str) else "changed"
+    name = _ident(slug) or "note"
+    number = revision if isinstance(revision, int) else "?"
+    return f"{verb} {name} (revision {number})"
+
+
 def _memory_actor(
     look: _Lookup, author_kind: str, actor: str | None
 ) -> tuple[ActivityActor, str, str | None]:
@@ -487,7 +510,7 @@ def _memory_events(engine: Engine, look: _Lookup) -> list[ActivityEvent]:
                     actor=name,
                     token_id=token_id,
                     projects=look.projects([r.project_id]),
-                    summary=f"Memory {_ident(r.action) or 'change'} of {slug}, revision {r.revision}",
+                    summary=memory_summary(r.action, slug, r.revision),
                     detail=r.reason,
                 )
             )
