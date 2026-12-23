@@ -596,6 +596,37 @@ def test_smoke_receipt_check_catches_a_local_run_and_a_not_run():
     assert checked_without_smoke_measurement(todo.replace('[x] **P9.01', '[ ] **P9.01'), local, [spec]) == []
 
 
+
+def checked_with_judge_not_run(todo, runlog):
+    """Checked tasks whose newest RUNLOG row says G-JUDGE NOT RUN in one clause: G-JUDGE is an acceptance
+    criterion, so a task that names it is checked only with the judges' scores in RUNLOG."""
+    latest = {}
+    for line in runlog.splitlines():
+        cells = [c.strip() for c in line.strip().strip('|').split('|')]
+        if len(cells) > 3 and re.fullmatch(r'P\d+\.\d+', cells[2]):
+            latest[cells[2]] = ' | '.join(cells[3:])
+    checked = set(re.findall(r'^- \[x\][^*]*\*\*(P\d+\.\d+) ', todo, re.M))
+    return sorted(t for t, row in latest.items() if t in checked
+                  and any('G-JUDGE' in c and 'NOT RUN' in c for c in re.split(r';\s*|\s\|\s', row)))
+
+
+def test_a_task_with_judge_not_run_is_not_checked():
+    # P24.08 review regression: the box was checked while its DONE row said "G-JUDGE (panel) NOT RUN"
+    problems = checked_with_judge_not_run(_read('TODO.md'), _runlog_history(ROOT))
+    assert not problems, f'checked although the newest RUNLOG row says G-JUDGE NOT RUN: {problems}'
+
+
+def test_judge_not_run_check_catches_a_checked_box():
+    head = '| UTC | S | Task | Result | Summary | Verification | Risk/blocker |\n|---|---|---|---|---|---|---|\n'
+    runlog = head + ('| t1 | s | P9.01 | DONE | x | K1 PASS | G-JUDGE (panel) NOT RUN: no judges; K2 NOT RUN |\n'
+                     '| t1 | s | P9.02 | DONE | x | G-JUDGE: a mean 8.2, b mean 8.0; K2 NOT RUN (phase end) | - |\n')
+    todo = '- [x] \u26d3P8.01 **P9.01 \u2014 a.**\n- [x] **P9.02 \u2014 b.**\n'
+    assert checked_with_judge_not_run(todo, runlog) == ['P9.01'], checked_with_judge_not_run(todo, runlog)
+    assert checked_with_judge_not_run(todo.replace('[x] \u26d3', '[ ] \u26d3'), runlog) == []
+    scored = runlog + '| t2 | s | P9.01 | DONE | Correction | G-JUDGE: mean 8.4, every dimension 7 or more | - |\n'
+    assert checked_with_judge_not_run(todo, scored) == []
+
+
 if __name__ == '__main__':
     tests = [v for k, v in sorted(globals().items()) if k.startswith('test_') and callable(v)]
     failed = 0
