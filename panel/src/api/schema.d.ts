@@ -1075,6 +1075,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/human-links/open": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Open Human Requests
+         * @description The open key, sign-in and review pages, soonest to expire first; never a link secret.
+         */
+        get: operations["listOpenHumanRequests"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/mcp": {
         parameters: {
             query?: never;
@@ -4420,6 +4440,71 @@ export interface components {
             /** Authorization Url */
             authorization_url: string;
         };
+        /**
+         * OpenRequest
+         * @description One single-use human page that is still open; never its link.
+         */
+        OpenRequest: {
+            /**
+             * Action Id
+             * @description review: the action waiting for the human's decision.
+             */
+            action_id: string | null;
+            /**
+             * Connection Id
+             * @description credential and oauth: the connection the key is for.
+             */
+            connection_id: string | null;
+            /**
+             * Connection Name
+             * @description That connection's display name (untrusted).
+             */
+            connection_name: string | null;
+            /**
+             * Created At
+             * @description When the agent asked, ISO 8601 UTC.
+             */
+            created_at: string;
+            /**
+             * Expires At
+             * @description When the page stops opening, ISO 8601 UTC.
+             */
+            expires_at: string;
+            /**
+             * Project Id
+             * @description The project the page is bound to; null for installation-wide.
+             */
+            project_id: string | null;
+            /**
+             * Project Name
+             * @description That project's name (untrusted).
+             */
+            project_name: string | null;
+            /**
+             * Purpose
+             * @description credential: a key entry page; oauth: a source sign-in page; review: one action's review.
+             * @enum {string}
+             */
+            purpose: "credential" | "oauth" | "review";
+            /**
+             * Requester
+             * @description Who asked: the token's or OAuth client's name, or Setup (untrusted).
+             */
+            requester: string;
+            /**
+             * Write Key
+             * @description A credential page for a connection's separate write key (D-13).
+             */
+            write_key: boolean;
+        };
+        /**
+         * OpenRequests
+         * @description Every open request the caller may see, soonest to expire first.
+         */
+        OpenRequests: {
+            /** Requests */
+            requests: components["schemas"]["OpenRequest"][];
+        };
         /** PasswordChange */
         PasswordChange: {
             /** Current Password */
@@ -7114,6 +7199,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReadDenyInfo"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listOpenHumanRequests: {
+        parameters: {
+            query?: {
+                project?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpenRequests"];
                 };
             };
             /** @description Validation Error */

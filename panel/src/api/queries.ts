@@ -30,6 +30,7 @@ import {
   type MemoryProposals,
   type MemorySearch,
   type OAuthSection,
+  type OpenRequests,
   type QueryRows,
   type SessionInfo,
   type SettingsState,
@@ -584,6 +585,24 @@ export function useActivity(filters: ActivityFilters) {
       });
       if (data === undefined)
         throw new Error(errorMessage(error, "The activity is not available."));
+      return data;
+    },
+  });
+}
+
+/** How often the open requests are read again: each page lives 15 minutes (P24.10). */
+const OPEN_REQUESTS_POLL_MS = 60_000;
+
+/** The single-use key, sign-in and review pages still open (`GET /api/human-links/open`, P24.10). */
+export function useOpenRequests() {
+  const client = useApi();
+  return useQuery({
+    queryKey: ["human-links", "open"] as const,
+    refetchInterval: OPEN_REQUESTS_POLL_MS,
+    queryFn: async (): Promise<OpenRequests> => {
+      const { data, error } = await client.GET("/api/human-links/open");
+      if (data === undefined)
+        throw new Error(errorMessage(error, "The open requests are not available."));
       return data;
     },
   });

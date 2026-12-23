@@ -236,6 +236,7 @@ class FakeConnections {
     }
     if (url.pathname === "/api/connections") return json(this.listed ?? [this.summary()]);
     if (url.pathname === "/api/projects") return json(PROJECTS);
+    if (url.pathname === "/api/human-links/open") return json({ requests: [] }); // P24.10
     if (url.pathname === "/api/unassigned") {
       const campaign = (n: number) => ({
         kind: "campaign",

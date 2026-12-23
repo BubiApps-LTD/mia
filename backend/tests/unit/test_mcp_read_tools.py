@@ -185,6 +185,7 @@ async def test_the_ten_read_tools_are_listed_with_schemas_and_read_only_hints(si
             "setup_step",
             "setup_admin_link",
             "human_step_link",
+            "human_requests_list",  # P24.10
             "sources_catalog",
             "connections_list",
             "connection_get",

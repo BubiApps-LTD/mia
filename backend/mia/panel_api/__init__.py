@@ -24,6 +24,7 @@ from mia.panel_api import (
     connections,
     data,
     github,
+    human_requests,
     memory,
     oauth_clients,
     projects,
@@ -85,6 +86,8 @@ router.include_router(agents.router)
 router.include_router(system.router)
 # P24.03: the Activity page (one stream of agent, human, memory, source and access events; export).
 router.include_router(activity.router)
+# P24.10: the Connections page's open key, sign-in and review requests (the MCP tool human_requests_list).
+router.include_router(human_requests.router)
 # P10.02: the MCP tab's OAuth section (pre-registered clients, the DCR switch, live grants).
 router.include_router(oauth_clients.router)
 # P8.01: GitHub connections (fine-grained PATs) and the project ↔ repo binding; wizard step 7 uses them.

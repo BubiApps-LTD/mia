@@ -48,7 +48,7 @@ import threading
 import time
 import unicodedata
 from collections.abc import Iterator
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import anyio
@@ -84,6 +84,7 @@ from mia.mcp.untrusted import NOTICE, escape
 from mia.memory.store import MemoryStore, NoteContent, WriteMeta
 from mia.state import open_state, state_path
 from mia.state.generations import PUBLISHED_DIR, GenerationStore, generation_file
+from mia.state.human_links import HumanLinkStore
 from mia.state.projects import ProjectStore
 from mia.state.schema import jobs
 from mia.state.settings import set_public_url
@@ -130,8 +131,9 @@ SETUP_HINTS = {
         "openWorldHint": False,
     },
 }
-# P17.01: the panel page of a human-only step; read-only, project optional (installation pages need none)
-HUMAN_TOOLS = ("human_step_link",)
+# P17.01: the panel page of a human-only step; read-only, project optional (installation pages need none);
+# P24.10: the open human requests, read-only, project an optional filter (a restricted token sees its own)
+HUMAN_TOOLS = ("human_step_link", "human_requests_list")
 # P17.02: the source catalog; read-only, project optional (the catalog is per installation)
 SOURCE_CARD_TOOLS = ("sources_catalog",)
 # P17.03: the panel's Connections page; read-only, project required (portfolio for all-projects tokens)
@@ -398,13 +400,21 @@ def site(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[str, str]]:
         tokens = TokenStore(engine)
         revoked = tokens.create("revoked")
         tokens.revoke(revoked.info.token_id)
+        puzzle = tokens.create("puzzle", projects=[PUZZLE])
+        # P24.10: one open review page the puzzle token asked for; it outlives this module's run
+        review = HumanLinkStore(engine).create(
+            "review", principal=puzzle.info.token_id, subject="act_planted", payload_digest="d" * 64,
+            project_id=PUZZLE, now=datetime.now(UTC) + timedelta(hours=2),
+        )  # fmt: skip
         issued = {
             "all": tokens.create("all").token,
-            "puzzle": tokens.create("puzzle", projects=[PUZZLE]).token,
+            "puzzle": puzzle.token,
             "proposer": tokens.create("proposer", scopes=["read", "propose"], projects=[PUZZLE]).token,
             "syncer": tokens.create("syncer", scopes=["sync"], projects=[PUZZLE]).token,
             "revoked": revoked.token,
             "planted_job": str(planted_job[0]),
+            "review_link": review.link_id,
+            "review_hash": review.link_hash,
         }
     finally:
         engine.dispose()
@@ -1042,6 +1052,29 @@ async def test_activity_list_answers_with_provenance_and_marks_its_text(site: di
     assert exported["export"].startswith("at,kind,")
     assert "export" in exported["untrusted"]["fields"]
     _assert_not_forged(_text(export))
+
+
+async def test_human_requests_list_answers_with_provenance_and_holds_no_link(site: dict[str, str]) -> None:
+    """P24.10: ``human_requests_list`` is read-only with scope ``read``, starts with provenance, matches its
+    schema, marks the names people typed (S-08) and lists the open review page without its ID or hash."""
+    schemas = {t["name"]: t for t in (await _lists(site, "all"))["tools"]}
+    tool = schemas["human_requests_list"]
+    assert tool["annotations"]["readOnlyHint"] is True
+    assert TOOL_SCOPES["human_requests_list"] == "read"
+    for who in ("all", "puzzle"):
+        [result] = await _calls(site, who, [("human_requests_list", {})])
+        data = _ok(result)
+        Draft202012Validator(tool["outputSchema"]).validate(data)
+        assert list(data)[:2] == ["provenance", "untrusted"]
+        assert _text(result).lstrip("{\n ").startswith('"provenance": ')  # JSON text, provenance first
+        assert "requests[].requester" in data["untrusted"]["fields"]
+        planted = [r for r in data["requests"] if r["action_id"] == "act_planted"]
+        assert [(r["purpose"], r["requester"], r["project_id"]) for r in planted] == [
+            ("review", "puzzle", PUZZLE)
+        ]
+        assert site["review_link"] not in _text(result)
+        assert site["review_hash"] not in _text(result)
+        assert "d" * 64 not in _text(result)
 
 
 async def test_memory_tools_mark_note_text_and_cannot_be_forged(site: dict[str, str]) -> None:

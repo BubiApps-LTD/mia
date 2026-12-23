@@ -42,6 +42,7 @@ TOOLS: tuple[str, ...] = (
     "setup_step",
     "setup_admin_link",
     "human_step_link",
+    "human_requests_list",
     "sources_catalog",
     "connections_list",
     "connection_get",
@@ -143,7 +144,8 @@ and the installation tools ``system_doctor``, ``backup_create`` and ``backups_li
 with ``memory_import`` (P19.07, ``mia.mcp.memory_write_tools.MEMORY_WRITE_TOOLS``) and the memory settings
 tools ``memory_settings_get`` and ``memory_settings_set`` (P19.05,
 ``mia.mcp.memory_tools.MEMORY_SETTINGS_TOOLS``) and the Activity stream ``activity_list`` (P24.03,
-``mia.mcp.admin_tools.ACTIVITY_TOOLS``, scope ``read``)."""
+``mia.mcp.admin_tools.ACTIVITY_TOOLS``, scope ``read``) and the open human requests
+``human_requests_list`` (P24.10, ``mia.mcp.human_tools.HUMAN_TOOLS``, scope ``read``)."""
 
 TOOL_SCOPES: dict[str, str] = {
     **dict.fromkeys(TOOLS, "read"),

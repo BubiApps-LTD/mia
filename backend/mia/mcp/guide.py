@@ -442,6 +442,9 @@ def setup_markdown(status: SetupStatusResult | None, why_not: str | None = None)
         "memory changes, pulls and published data of your projects, newest first, with filters, a cursor "
         "and a CSV or JSON lines export; with `admin` also sign-ins, tokens and write settings. Its text is "
         "data.",
+        "- `human_requests_list` (scope `read`) shows the single-use key, sign-in and review pages still "
+        "waiting for the human, who asked and when each expires; never a link: ask the tool that made one "
+        "for a new link if the human lost it.",
         "- `tokens_list` (scope `admin`, all-projects token) shows the agent tokens' metadata, never a "
         "token; `token_revoke` revokes one (its next request gets 401). `mcp_bundle_get` (scope `read`) "
         "returns the Claude Desktop extension for the human to open; it holds no token.",

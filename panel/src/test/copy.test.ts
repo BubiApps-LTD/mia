@@ -155,6 +155,9 @@ describe("panel copy (P13.14)", () => {
         // P24.03 (P24 binding rule "Times are UTC in one format"): the Activity stream says who did
         // what and when in UTC, the same times its export and activity_list carry
         .filter(({ at }) => !at.startsWith("src/activity/"))
+        // P24.10: an open request's page stops opening at a UTC time, the same time human_requests_list
+        // gives the agent
+        .filter(({ at }) => !at.startsWith("src/connections/open-requests.tsx"))
         .map(({ at, line }) => `${at}: ${line.trim()}`),
     );
     expect(offending).toEqual([]);

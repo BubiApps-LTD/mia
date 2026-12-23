@@ -9,6 +9,7 @@ import { PublishBanner } from "@/components/publish-banner";
 import { EmptyState, QueryState } from "@/components/states";
 import { StatusHeader } from "@/components/status-header";
 import { Badge } from "@/components/ui/badge";
+import { OpenRequests } from "@/connections/open-requests";
 import { HealthBadge, KindBadge, SyncLine } from "@/connections/parts";
 import {
   connectionHealth,
@@ -172,6 +173,7 @@ export function ConnectionsList() {
           )
         }
       </QueryState>
+      <OpenRequests />
     </section>
   );
 }

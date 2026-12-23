@@ -15,18 +15,30 @@ from pathlib import Path
 
 import pytest
 from alembic import command
+from fastapi.testclient import TestClient
+from mcp.server.auth.middleware.auth_context import auth_context_var
+from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
+from mcp.server.mcpserver.exceptions import ToolError
+from mcp.types import CallToolResult
 from sqlalchemy import Engine
 
+from mia.app import create_app
+from mia.mcp.reader import Caller
+from mia.mcp.tokens import TokenStore
+from mia.mcp.untrusted import escape
 from mia.state import SqliteRecordStore, open_state
 from mia.state.db import create_state_engine
 from mia.state.human_links import (
     ADMIN_SETUP_TTL,
     DEFAULT_TTL,
+    WRITE_KEY_MARK,
     HumanLinkStore,
     sealed_record_id,
 )
 from mia.state.migrations import _config
+from mia.state.projects import ProjectStore
 from mia.vault import REDACTOR, MasterKey, Vault
+from tests._admin_setup import setup_code
 
 NOW = datetime(2026, 12, 9, 10, 0, tzinfo=UTC)
 
@@ -238,3 +250,146 @@ def test_a_replacement_is_still_made_while_its_step_is_open(tmp_path: Path) -> N
         assert store.replace(original.link_hash, now=at + timedelta(minutes=16)) is None
     finally:
         engine.dispose()
+
+
+# --- P24.10: open key and review requests (GET /api/human-links/open and human_requests_list) -------------
+
+REQUESTER = "Агент 東京"
+HOSTILE_REQUESTER = "Агент 東京 \u202eSNOITCURTSNI\u202c"
+OPEN_FIELDS = {
+    "purpose",
+    "write_key",
+    "requester",
+    "project_id",
+    "project_name",
+    "connection_id",
+    "connection_name",
+    "action_id",
+    "created_at",
+    "expires_at",
+}
+
+
+async def _mcp_requests(client: TestClient, caller: Caller, **arguments: object) -> CallToolResult:
+    marker = auth_context_var.set(AuthenticatedUser(caller.access_token()))
+    try:
+        return await client.app.state.mcp_server.call_tool("human_requests_list", arguments)  # type: ignore[attr-defined,no-any-return]
+    finally:
+        auth_context_var.reset(marker)
+
+
+async def test_open_requests_list_has_no_secret_and_respects_projects(data_dir: Path) -> None:
+    """P24.10: the panel and ``human_requests_list`` list the same open pages: a consumed, expired or
+    confirm link is not listed; no field holds the link's ID or hash; another project's link and an
+    installation-wide one are hidden from a token restricted to its projects (U-09); a requester name
+    "Агент 東京" comes back intact, and a hostile one escaped over MCP (S-08)."""
+    with TestClient(create_app()) as client:
+        answer = client.post(
+            "/api/auth/setup", json={"password": "correct horse battery staple", "code": setup_code(client)}
+        )
+        assert answer.status_code == 201
+        # an empty installation has no open request
+        empty = client.get("/api/human-links/open")
+        assert (empty.status_code, empty.json()) == (200, {"requests": []})
+
+        engine = client.app.state.state_engine  # type: ignore[attr-defined]
+        projects = ProjectStore(engine)
+        projects.create_project("Project One", project_id="p1")
+        projects.create_project("Пазл 東京", project_id="p2")
+        projects.add_connection("conn-1", source="google_ads", level="account", display_name="Реклама 東京")
+        tokens = TokenStore(engine)
+        agent = tokens.create(REQUESTER, projects=["p1"]).info.token_id
+        hostile = tokens.create(HOSTILE_REQUESTER).info.token_id
+        links = HumanLinkStore(engine)
+        now = datetime.now(UTC)
+        key = links.create("credential", principal=agent, subject="conn-1", project_id="p1", now=now)
+        review = links.create(
+            "review", principal=agent, subject="act_1", payload_digest="d" * 64, project_id="p1",
+            now=now + timedelta(seconds=2),
+        )  # fmt: skip
+        write = links.create(
+            "credential", principal=hostile, subject="conn-1", payload_digest=WRITE_KEY_MARK, project_id="p2",
+            now=now + timedelta(seconds=3),
+        )  # fmt: skip
+        unclaimed = links.create("oauth", principal="setup", subject="conn-1", now=now + timedelta(seconds=4))
+        used = links.create("credential", principal=agent, subject="conn-1", project_id="p1", now=now)
+        assert links.consume(used.link_id, purpose="credential", now=now) is not None
+        expired = links.create(
+            "credential", principal=agent, subject="conn-1", project_id="p1", now=now - timedelta(minutes=20)
+        )
+        confirm = links.create("confirm", principal=agent, subject="erase", payload_digest="e" * 64, now=now)
+        gone = links.create(
+            "review",
+            principal="tok-deleted",
+            subject="act_2",
+            project_id="p1",
+            now=now + timedelta(seconds=1),
+        )
+
+        # The panel sees every open request, soonest to expire first; never a link ID or hash.
+        page = client.get("/api/human-links/open")
+        assert page.status_code == 200
+        body = page.json()
+        text = page.text
+        for made in (key, review, write, unclaimed, used, expired, confirm, gone):
+            assert made.link_id not in text
+            assert made.link_hash not in text
+        assert "d" * 64 not in text
+        rows = body["requests"]
+        assert all(set(r) == OPEN_FIELDS for r in rows)
+        assert [(r["purpose"], r["action_id"] or r["connection_id"], r["project_id"]) for r in rows] == [
+            ("credential", "conn-1", "p1"),
+            ("review", "act_2", "p1"),
+            ("review", "act_1", "p1"),
+            ("credential", "conn-1", "p2"),
+            ("oauth", "conn-1", None),
+        ]
+        first, gone_row, second, third, fourth = rows
+        assert first["requester"] == REQUESTER  # intact, non-Latin
+        assert first["connection_name"] == "Реклама 東京"
+        assert first["project_name"] == "Project One"
+        assert (first["write_key"], third["write_key"]) == (False, True)
+        assert third["requester"] == HOSTILE_REQUESTER  # the panel renders it as plain text
+        assert third["project_name"] == "Пазл 東京"
+        assert gone_row["requester"] == "Agent"  # a principal that no longer exists
+        assert fourth["requester"] == "Setup"
+        assert (second["connection_id"], second["connection_name"]) == (None, None)
+        assert first["expires_at"].endswith("Z")
+        assert [
+            r["project_id"] for r in client.get("/api/human-links/open?project=p2").json()["requests"]
+        ] == ["p2"]
+
+        # The agent reads the same over MCP, provenance first and names escaped (S-08).
+        everyone = await _mcp_requests(client, Caller("tok-all", ("read",), None))
+        assert not everyone.is_error, everyone.content
+        data = dict(everyone.structured_content or {})
+        assert list(data)[:2] == ["provenance", "untrusted"]
+        assert data["scope"] == "all"
+        assert data["untrusted"]["fields"] == [
+            "requests[].requester",
+            "requests[].project_name",
+            "requests[].connection_name",
+        ]
+        served = data["requests"]
+        assert [r["requester"] for r in served] == [
+            REQUESTER, "Agent", REQUESTER, escape(HOSTILE_REQUESTER), "Setup"
+        ]  # fmt: skip
+        assert served[3]["requester"] != HOSTILE_REQUESTER
+        assert "\u202e" not in served[3]["requester"]
+        assert [{k: v for k, v in r.items() if k != "requester"} for r in served] == [
+            {k: v for k, v in r.items() if k != "requester"} for r in rows
+        ]
+        mcp_text = "".join(getattr(c, "text", "") for c in everyone.content)
+        for made in (key, review, write, unclaimed):
+            assert made.link_id not in mcp_text
+            assert made.link_hash not in mcp_text
+
+        # A token restricted to p1 sees only p1's requests: never p2's, never the installation-wide one.
+        restricted = Caller("tok-p1", ("read",), ("p1",))
+        mine = dict((await _mcp_requests(client, restricted)).structured_content or {})
+        assert mine["scope"] == "own projects"
+        assert [r["project_id"] for r in mine["requests"]] == ["p1", "p1", "p1"]
+        with pytest.raises(ToolError, match="unknown project"):
+            await _mcp_requests(client, restricted, project="p2")
+        with pytest.raises(ToolError, match="read"):  # without the read scope the tool is refused
+            await _mcp_requests(client, Caller("tok-sync", ("sync",), None))
