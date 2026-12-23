@@ -1,0 +1,129 @@
+{
+ "format": "mia-claims",
+ "version": 1,
+ "_doc": "P25.05 (P25.06 adds README.md): every number written in the prose of a public page, with its source. Checked by infra/scripts/doc_claims.py (which documents the source kinds) from infra/scripts/test_public_docs.py; values are written exactly as on the page.",
+ "claims": [
+  {
+   "page": "docs/quickstart.md",
+   "values": [
+    "12"
+   ],
+   "source": "file:backend/mia/mcp/tokens.py:154",
+   "note": "HELPER_TOKEN_TTL: an agent-header token lives 12 hours"
+  },
+  {
+   "page": "docs/quickstart.md",
+   "values": [
+    "60"
+   ],
+   "source": "file:backend/mia/mcp/tokens.py:97",
+   "note": "SETUP_TOKEN_TTL: a setup token is valid 60 minutes"
+  },
+  {
+   "page": "docs/memory.md",
+   "values": [
+    "8,500"
+   ],
+   "source": "constant:backend/mia/memory/budget.py:MAX_BRIEF_BYTES",
+   "note": "the brief's cap in bytes"
+  },
+  {
+   "page": "docs/memory.md",
+   "values": [
+    "365"
+   ],
+   "source": "constant:backend/mia/memory/budget.py:REVISION_KEEP_DAYS",
+   "note": "revisions of the last 365 days are kept"
+  },
+  {
+   "page": "docs/memory.md",
+   "values": [
+    "50"
+   ],
+   "source": "constant:backend/mia/memory/budget.py:REVISION_KEEP_NEWEST",
+   "note": "the newest 50 revisions per note are kept"
+  },
+  {
+   "page": "docs/memory.md",
+   "values": [
+    "1,000,000"
+   ],
+   "source": "constant:backend/mia/memory/budget.py:MAX_ARCHIVED_BYTES",
+   "note": "archived notes cap per project, in bytes"
+  },
+  {
+   "page": "docs/alternatives.md",
+   "values": [
+    "2026"
+   ],
+   "source": "file:docs/research/public-readiness-2026-12/alternatives.md:4",
+   "note": "the research date: December 2026"
+  },
+  {
+   "page": "docs/use-cases/why-revenue-dropped.md",
+   "values": [
+    "2.1.354",
+    "0.87",
+    "1.89",
+    "2.18",
+    "4.12.0",
+    "92",
+    "1",
+    "2026",
+    "5,185",
+    "4,210",
+    "4,204",
+    "3,331",
+    "21",
+    "11,964",
+    "11,846",
+    "9,583",
+    "20",
+    "10,582",
+    "10,640",
+    "10,144",
+    "4",
+    "757",
+    "554",
+    "811",
+    "68",
+    "2,015",
+    "2,169",
+    "2,813",
+    "2,633",
+    "2,155",
+    "2,320",
+    "141",
+    "108",
+    "44",
+    "34",
+    "36",
+    "31",
+    "22",
+    "17",
+    "10",
+    "55",
+    "64",
+    "5",
+    "4.12.1",
+    "11",
+    "4.11.2",
+    "81",
+    "164",
+    "12",
+    "56",
+    "59",
+    "86",
+    "84",
+    "296",
+    "721",
+    "245",
+    "87",
+    "212",
+    "800"
+   ],
+   "source": "recording:REC-2",
+   "note": "REC-2's client version and the figures of its final answer, computed by the agent"
+  }
+ ]
+}
