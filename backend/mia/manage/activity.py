@@ -235,6 +235,12 @@ def _norm(text: str | None) -> str | None:
     return None if moment is None else _iso(moment)
 
 
+def _exact(text: str | None) -> str | None:
+    """A stored time at full (microsecond) precision, for ordering two moments within one second."""
+    moment = _parse(text)
+    return None if moment is None else moment.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
 def _ident(value: object) -> str | None:
     return value if isinstance(value, str) and IDENTIFIER.match(value) else None
 
@@ -267,7 +273,10 @@ class _Lookup:
     source_projects: dict[str, list[tuple[str, str]]]
 
     def pull_projects(self, source_id: str, queued: str) -> list[str]:
-        """The projects of a pull queued at ``queued`` (ISO UTC): owners, and bindings made by then."""
+        """The projects of a pull queued at ``queued`` (``_exact``): owners, and bindings made by then.
+
+        Both sides keep microseconds: a binding made later in the same second is not "by then" (P24 r2).
+        """
         pairs = self.connection_projects.get(source_id)
         if pairs is None:  # an older record names the connector
             pairs = self.source_projects.get(source_id, [])
@@ -318,7 +327,7 @@ def _lookup(engine: Engine) -> _Lookup:
             project_bindings.c.connection_id, project_bindings.c.project_id, project_bindings.c.created_at
         )
         for b in conn.execute(bound):
-            since = _norm(b.created_at) or "9999"  # an unreadable time gives no older pull away
+            since = _exact(b.created_at) or "9999"  # an unreadable time gives no older pull away
             conn_projects.setdefault(b.connection_id, set()).add((b.project_id, since))
         for connection_id, owned in conn_projects.items():
             source = sources.get(connection_id)
@@ -533,7 +542,7 @@ def _pull_events(engine: Engine, look: _Lookup) -> list[ActivityEvent]:
             at = _norm(r.finished_at)
             if at is None:
                 continue
-            owners = look.pull_projects(r.source_id, _norm(r.created_at) or at)
+            owners = look.pull_projects(r.source_id, _exact(r.created_at) or _exact(r.finished_at) or "")
             failed = r.status == "failed"
             source = _ident(r.source_id) or "source"
             stream = _ident(r.stream) or "stream"

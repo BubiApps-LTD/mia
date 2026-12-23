@@ -479,3 +479,27 @@ def test_one_busy_session_still_fits_the_tool_budget(engine: Engine) -> None:
     assert event.calls[0].at == "2026-12-21T09:49:00Z"  # the newest calls are the ones kept
     assert result.note is not None
     assert f"{50 - len(event.calls)} older calls of a session left out" in result.note
+
+
+# --- P24 review r2 ------------------------------------------------------------------------------------------
+
+
+def test_a_binding_made_later_in_the_same_second_does_not_claim_the_pull(engine: Engine) -> None:
+    """P24-R1-2: a pull queued at 12:00:00.100 and a binding to p1 made at 12:00:00.800 compare at full
+    precision: the pull does not reach p1."""
+    from mia.state.schema import project_bindings
+
+    queued = datetime(2026, 12, 21, 12, 0, 0, 100_000, tzinfo=UTC)
+    ProjectStore(engine).add_connection("conn-g", source="google_ads", level="account", display_name="G")
+    _put(engine, jobs, kind="pull", source_id="conn-g", stream="campaigns", priority=1, status="failed",
+         attempts=1, not_before=queued.isoformat(), dedupe_key="d1", created_at=queued.isoformat(),
+         finished_at=(queued + timedelta(seconds=5)).isoformat(), error="HTTP 401 for p2",
+         requested_by="mcp:tok-p2")  # fmt: skip
+    _put(engine, project_bindings, project_id="p1", connection_id="conn-g", selector_type="campaign",
+         selector_value="c-1", method="manual",
+         created_at=(queued + timedelta(milliseconds=700)).isoformat())  # fmt: skip
+    only_p1 = Viewer(projects=frozenset({"p1"}), admin=True, token_id="tok-p1")  # noqa: S106 - a token ID
+    assert activity_page(engine, only_p1, ActivityFilters(kind="pull")).events == []
+    assert "HTTP 401 for p2" not in activity_page(engine, only_p1).model_dump_json()
+    [event] = activity_page(engine, filters=ActivityFilters(kind="pull")).events
+    assert event.projects == []
