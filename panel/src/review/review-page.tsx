@@ -6,8 +6,8 @@ import { type SyntheticEvent, useState } from "react";
 import type { components } from "@/api/schema";
 import { errorMessage, useApi } from "@/api/context";
 import { AUTH_QUERY_KEY, useAuthStatus } from "@/api/queries";
-import { DiffTable, Guardrails } from "@/actions/proposal-page";
-import { platformLabel, statusLabel, UNDO_NOTICE, words } from "@/actions/shared";
+import { DiffTable, Guardrails, RejectForm } from "@/actions/proposal-page";
+import { platformLabel, type RejectCode, statusLabel, UNDO_NOTICE, words } from "@/actions/shared";
 import { BrandLogo } from "@/components/brand-logo";
 import { ErrorText, Field } from "@/components/form";
 import { LocalTime } from "@/components/local-time";
@@ -106,9 +106,14 @@ function ReviewDecision({
   const [code, setCode] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [rejecting, setRejecting] = useState(false);
   const action = detail.action;
 
-  async function decide(decision: "approve" | "reject") {
+  /** Approve with the password or a code; reject with a reason code and an optional note (P24 review r1). */
+  async function decide(
+    decision: "approve" | "reject",
+    rejection?: { reason_code: RejectCode; reason: string | null },
+  ) {
     setError(null);
     if (decision === "approve" && password === "" && code === "") {
       setError("Enter your password or an authenticator code to approve.");
@@ -124,7 +129,7 @@ function ReviewDecision({
               password: password === "" ? null : password,
               totp_code: code === "" ? null : code,
             }
-          : { decision },
+          : { decision, ...rejection },
     });
     setBusy(false);
     setPassword("");
@@ -252,13 +257,25 @@ function ReviewDecision({
             variant="outline"
             disabled={busy}
             onClick={() => {
-              void decide("reject");
+              setRejecting(true);
             }}
           >
             Reject
           </Button>
         </div>
       </form>
+      {rejecting ? (
+        <RejectForm
+          label="this change"
+          busy={busy}
+          onCancel={() => {
+            setRejecting(false);
+          }}
+          onReject={(reason_code, text) =>
+            void decide("reject", { reason_code, reason: text || null })
+          }
+        />
+      ) : null}
     </section>
   );
 }

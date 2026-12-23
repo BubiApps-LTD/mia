@@ -95,10 +95,13 @@ class ReviewDecision(_Body):
     reason: str | None = Field(default=None, max_length=500)
     """A rejection's reason, kept in the action's audit trail."""
     reason_code: catalog.RejectCode | None = None
-    """A rejection's code (P24.12), kept with the reason on the audit event the agent reads."""
+    """A rejection's code (P24.12), kept with the reason on the audit event the agent reads; a rejection
+    needs one, as in the panel (P24 review r1)."""
 
     @model_validator(mode="after")
     def _other_needs_text(self) -> "ReviewDecision":
+        if self.decision == "reject" and self.reason_code is None:
+            raise ValueError("a rejection needs a reason code")
         if self.reason_code == catalog.REJECT_CODE_OTHER and not (self.reason or "").strip():
             raise ValueError("a rejection with the code other needs a text")
         return self

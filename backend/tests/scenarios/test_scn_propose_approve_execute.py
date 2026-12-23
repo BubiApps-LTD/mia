@@ -57,7 +57,7 @@ from mia.connectors.tiktok_ads.fake import CAMPAIGN_IOS as TIKTOK_IOS
 from mia.mcp.tokens import TokenStore
 from mia.state.action_log import applied_changes
 from mia.state.projects import ProjectStore
-from mia.state.schema import action_approvals, proposal_actions
+from mia.state.schema import action_approvals, action_events, proposal_actions
 from tests._admin_setup import setup_code
 from tests.scenarios._mcp_agent import HumanBrowser, McpAgent
 from tests.unit import test_apple_ads_writes as apple
@@ -832,9 +832,22 @@ def test_review_link_approves_once_after_reauthentication(review_site: ReviewSit
     # the human may reject from a link too; the agent learns only that
     [other] = _propose(agent, pause | {"params": {"status": "active"}})
     reject_first, reject_key, reject_url = _ask(agent, other)
-    rejected = browser.submit(reject_url, {"decision": "reject"})
+    # P24 review r1 (P24-R0-5): a rejection from the link names its code like the panel's, and the agent
+    # reads code and note back; one without a code is refused and leaves the link unused
+    bare = browser.submit(reject_url, {"decision": "reject"})
+    assert bare.status_code == 422, bare.text
+    rejected = browser.submit(
+        reject_url, {"decision": "reject", "reason_code": "wrong_target", "reason": "Kampagne 東京 stays"}
+    )
     assert rejected.status_code == 200, rejected.text
     assert _outcome(agent, other, reject_first, reject_key)["outcome"] == "rejected"
+    with site.engine.connect() as conn:
+        stored = conn.execute(
+            select(action_events.c.reason_code, action_events.c.detail).where(
+                action_events.c.action_id == other, action_events.c.to_status == "rejected"
+            )
+        ).one()
+    assert (stored.reason_code, stored.detail) == ("wrong_target", "Kampagne 東京 stays")
     assert len(site.platform.sent) == 1
 
     # the MCP outputs never carry an approval ID or anything execute accepts

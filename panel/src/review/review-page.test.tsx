@@ -122,4 +122,24 @@ describe("single-use action review page (P17.27)", () => {
     ).toBeInTheDocument();
     expect(posted).toEqual([{ decision: "approve", password: "secret pass", totp_code: null }]);
   });
+
+  it("rejects with a reason code and a note, as the panel does (P24 review r1)", async () => {
+    const posted: unknown[] = [];
+    const router = createAppRouter({ initialPath: `/review/${LINK}` });
+    render(<App router={router} client={panel(true, posted)} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Reject" }));
+    expect(posted).toEqual([]); // the first click asks why
+    fireEvent.change(screen.getByLabelText("Why reject it?"), {
+      target: { value: "wrong_target" },
+    });
+    fireEvent.change(screen.getByLabelText("Note for your agent"), {
+      target: { value: "Kampagne 東京 stays" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm rejecting this change" }));
+    await screen.findByRole("heading", { level: 1 });
+    expect(posted).toEqual([
+      { decision: "reject", reason_code: "wrong_target", reason: "Kampagne 東京 stays" },
+    ]);
+  });
 });
