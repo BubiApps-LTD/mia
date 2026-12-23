@@ -370,11 +370,13 @@ function syncing(list: readonly Pick<ConnectionSummary, "sync">[] | undefined): 
   return list?.some((c) => c.sync.activity !== "idle") ?? false;
 }
 
-export function useConnections() {
+/** The connections; `poll` adds a steady refetch (the setup agent progress list follows the agent). */
+export function useConnections(poll: Poll = {}) {
   const client = useApi();
+  const every = poll.refetchInterval ?? false;
   return useQuery({
     queryKey: CONNECTIONS_QUERY_KEY,
-    refetchInterval: (query) => (syncing(query.state.data) ? SYNC_POLL_MS : false),
+    refetchInterval: (query) => (syncing(query.state.data) ? SYNC_POLL_MS : every),
     queryFn: async (): Promise<ConnectionSummary[]> => {
       const { data, error } = await client.GET("/api/connections");
       if (data === undefined)

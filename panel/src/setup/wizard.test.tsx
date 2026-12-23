@@ -1238,6 +1238,50 @@ describe("setup wizard", () => {
     await step("Connect your agent");
   }, 30_000);
 
+  // KARAR review r1: a connection the agent made whose key the human has not saved yet is no source; the
+  // Sources line keeps waiting (with what to ask) until the key is saved on the page the agent opened.
+  it("keeps Sources waiting while the agent's connection still waits for its key", async () => {
+    const panel = signedInPanel();
+    panel.keyServed = true;
+    panel.keyConfirmed = true;
+    panel.mode = "connect";
+    panel.projectId = "p-abc";
+    panel.apps.push({ platform: "ios", name: "Notes", bundle_id: "com.example.notes" });
+    panel.connections = [
+      {
+        connection_id: "c-1",
+        display_name: "Example Revenue",
+        level: "project",
+        owner_project_id: "p-abc",
+        status: "active",
+        credential_set: false,
+        needs_sign_in: false,
+        expires_at: null,
+      },
+    ];
+    renderPanel(panel, "/setup?step=4");
+    await step(CHOICE);
+    const list = screen.getByRole("list", { name: "What your agent does" });
+    const sources = () => list.querySelector('[data-agent-step="sources"]') as HTMLElement;
+    await waitFor(() => {
+      expect(list.querySelector('[data-agent-step="apps"]')).toHaveAttribute("data-state", "done");
+    });
+    // the project and its connections have answered: still waiting for the key
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(sources()).toHaveAttribute("data-state", "waiting");
+    expect(sources()).toHaveTextContent("Ask your agent to connect your sources.");
+
+    // the human saves the key: the next poll marks Sources done
+    const [connection] = panel.connections;
+    if (connection !== undefined) connection.credential_set = true;
+    await waitFor(
+      () => {
+        expect(sources()).toHaveAttribute("data-state", "done");
+      },
+      { timeout: 12_000 },
+    );
+  }, 30_000);
+
   it("keeps today's steps 5-7 reachable under Set up by hand", async () => {
     const panel = projectPanel();
     panel.projectId = null;

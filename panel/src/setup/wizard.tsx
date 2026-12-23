@@ -502,10 +502,13 @@ function AgentProgressList({ setup }: { setup: SetupState }) {
   const poll = { refetchInterval: setup.completed ? false : AGENT_POLL_MS } as const;
   const project = useProject(projectId, own, poll);
   const repos = useProjectRepos(projectId, own, poll);
+  const connections = useConnections(poll);
   const detail = project.data;
   const steps = agentSteps(setup, detail?.project.name ?? null, [
     detail?.project.apps.length ?? null,
-    detail === undefined ? null : projectSourceCount(detail),
+    detail === undefined || connections.data === undefined
+      ? null
+      : projectSourceCount(detail, connections.data),
     repos.data?.length ?? null,
   ]);
   return (
@@ -1032,12 +1035,26 @@ function ChecklistItem({
 }
 
 /** The project's own connections and the shared ones bound to it; an unbound shared account does not count. */
-function projectSourceCount(detail: ProjectDetail | undefined): number {
+/**
+ * The project's sources: its own connections and the ones bound to it. With the connection summaries, a
+ * connection whose key is not saved yet (an agent made it and opened the key page) is no source: the human
+ * still has that step to do (KARAR review r1).
+ */
+function projectSourceCount(
+  detail: ProjectDetail | undefined,
+  connections?: readonly ConnectionSummary[],
+): number {
   if (detail === undefined) return 0;
-  return new Set([
-    ...detail.connections.filter((c) => c.level === "project").map((c) => c.connection_id),
-    ...detail.bindings.map((b) => b.connection_id),
-  ]).size;
+  const keyed =
+    connections === undefined
+      ? null
+      : new Set(connections.filter((c) => c.credential_set || c.demo).map((c) => c.connection_id));
+  return new Set(
+    [
+      ...detail.connections.filter((c) => c.level === "project").map((c) => c.connection_id),
+      ...detail.bindings.map((b) => b.connection_id),
+    ].filter((id) => keyed === null || keyed.has(id)),
+  ).size;
 }
 
 const LINK_CLASS = "text-primary underline-offset-4 hover:underline";
@@ -1101,7 +1118,7 @@ function DoneStep({ setup }: { setup: SetupState }) {
   const connections = useConnections();
   const detail = projectId === null ? undefined : project.data;
   const appCount = detail?.project.apps.length ?? 0;
-  const sourceCount = projectSourceCount(detail);
+  const sourceCount = projectSourceCount(detail, connections.data);
   const repoCount = repos.data?.length ?? 0;
   const tokens = tab.data?.tokens.filter((t) => t.active).length ?? 0;
   const key = setup.master_key;
