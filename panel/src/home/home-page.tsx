@@ -61,7 +61,7 @@ function RowLink({ row }: { row: NeedsYouRow }) {
     case "/actions":
       return (
         <Button asChild size="sm" variant="outline">
-          <Link to={link.to} search={{ item: link.item }} {...props}>
+          <Link to={link.to} search={link.item === undefined ? {} : { item: link.item }} {...props}>
             {row.verb}
           </Link>
         </Button>

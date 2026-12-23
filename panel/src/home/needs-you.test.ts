@@ -50,6 +50,38 @@ describe("needsYou", () => {
     ]);
   });
 
+  it("counts every pending action of the server's total when the list stops at 50 proposals (KARAR r1)", () => {
+    // 51 open proposals, one pending action each; /api/actions returns the first 50 and the total 51
+    const listed = Array.from({ length: 50 }, (_, i) => proposal(`p-${String(i + 1)}`));
+    const result = needsYou({
+      actions: { pending_approval: 51, proposals: listed },
+      held: [],
+      connections: [],
+      openRequests: NO_REQUESTS,
+      unassigned: NO_UNASSIGNED,
+      now: NOW,
+    });
+    expect(result.complete).toBe(true);
+    expect(result.badges).toEqual({ approvals: 51 });
+    expect(result.total).toBe(51);
+    expect(needsYouHeadline(result.total)).toBe("51 items need you.");
+    // the 50 listed rows plus one row for the rest, which opens Approvals
+    expect(result.rows).toHaveLength(51);
+    const rest = result.rows.find((r) => r.key === "ad.more");
+    expect(rest?.title).toBe("1 more ad change waits for your approval");
+    expect(rest?.link).toEqual({ to: "/actions" });
+  });
+
+  it("adds no extra row when the list holds every pending action", () => {
+    const result = needsYou({
+      actions: { pending_approval: 2, proposals: [proposal("p-1"), proposal("p-2")] },
+      held: [],
+      now: NOW,
+    });
+    expect(result.rows.map((r) => r.key)).toEqual(["ad.p-1-a1", "ad.p-2-a1"]);
+    expect(result.badges).toEqual({ approvals: 2 });
+  });
+
   it("gives no badge and no headline number until every query answered", () => {
     const loading = needsYou({ now: NOW });
     expect(loading.complete).toBe(false);

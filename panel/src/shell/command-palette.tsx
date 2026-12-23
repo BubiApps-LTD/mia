@@ -280,7 +280,7 @@ function openNeedsYou(navigate: Navigate, link: NeedsYouLink): Promise<void> {
     case "/actions/$proposalId":
       return navigate({ to: link.to, params: { proposalId: link.proposalId } });
     case "/actions":
-      return navigate({ to: link.to, search: { item: link.item } });
+      return navigate({ to: link.to, search: link.item === undefined ? {} : { item: link.item } });
     case "/connections/$connectionId":
       return navigate({ to: link.to, params: { connectionId: link.connectionId } });
     default:

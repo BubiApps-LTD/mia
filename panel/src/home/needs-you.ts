@@ -45,7 +45,7 @@ export const BADGE_OF: Readonly<Record<NeedsYouKind, "approvals" | "connections"
 
 export type NeedsYouLink =
   | { to: "/actions/$proposalId"; proposalId: string }
-  | { to: "/actions"; item: string }
+  | { to: "/actions"; item?: string }
   | { to: "/connections/$connectionId"; connectionId: string }
   | { to: "/connections" }
   | { to: "/connections/unassigned" };
@@ -66,6 +66,11 @@ export interface NeedsYouRow {
   at: string;
   /** The time shown as "since"; null when no source says when it started. */
   since: string | null;
+  /**
+   * How many waiting items the row stands for: 1, except the one row for the ad changes past the list's
+   * page, which counts the rest of the server's `pending_approval` total (KARAR review r1).
+   */
+  count: number;
 }
 
 /** What each part of Needs you read; `undefined` = that query has not answered (or failed). */
@@ -83,7 +88,7 @@ export interface NeedsYou {
   rows: NeedsYouRow[];
   /** Every query answered: the headline may say a number. */
   complete: boolean;
-  /** Equals `rows.length` once complete. */
+  /** The sum of the rows' `count` (equals `rows.length` unless the ad list was cut at its page). */
   total: number;
   /** Per sidebar item; present only when every query it counts answered and the count is above 0. */
   badges: Partial<Record<"approvals" | "connections", number>>;
@@ -106,8 +111,27 @@ export function needsYou(input: NeedsYouInput): NeedsYou {
         link: { to: "/actions/$proposalId", proposalId: proposal.proposal_id },
         at: proposal.created_at,
         since: proposal.created_at,
+        count: 1,
       });
     }
+  }
+  // /api/actions returns one page of proposals (50) and the total of pending actions apart: the actions
+  // past the page are one row that opens Approvals, so the badge and the headline say the server's total.
+  const listedAds = rows.length;
+  const moreAds = input.actions === undefined ? 0 : input.actions.pending_approval - listedAds;
+  if (moreAds > 0) {
+    rows.push({
+      key: "ad.more",
+      kind: "ad",
+      title: `${String(moreAds)} more ad ${moreAds === 1 ? "change waits" : "changes wait"} for your approval`,
+      detail: "Past the first page of Approvals",
+      project: null,
+      verb: "Review",
+      link: { to: "/actions" },
+      at: now.toISOString(),
+      since: null,
+      count: moreAds,
+    });
   }
   for (const project of input.held ?? []) {
     for (const write of project.proposals) {
@@ -122,6 +146,7 @@ export function needsYou(input: NeedsYouInput): NeedsYou {
         link: { to: "/actions", item: `memory.${project.projectId}.${write.proposal_id}` },
         at: write.created_at,
         since: write.created_at,
+        count: 1,
       });
     }
   }
@@ -141,6 +166,7 @@ export function needsYou(input: NeedsYouInput): NeedsYou {
       link: { to: "/connections/$connectionId", connectionId: connection.connection_id },
       at: connection.last_sync_at ?? now.toISOString(),
       since: null, // the summary does not say when the failure began
+      count: 1,
     });
   }
   for (const request of input.openRequests?.requests ?? []) {
@@ -158,6 +184,7 @@ export function needsYou(input: NeedsYouInput): NeedsYou {
       link: { to: "/connections" },
       at: request.created_at,
       since: request.created_at,
+      count: 1,
     });
   }
   const unassigned = input.unassigned;
@@ -178,6 +205,7 @@ export function needsYou(input: NeedsYouInput): NeedsYou {
         link: { to: "/connections/unassigned" },
         at: unassigned.published_at ?? now.toISOString(),
         since: null,
+        count: 1,
       });
     }
   }
@@ -193,13 +221,13 @@ export function needsYou(input: NeedsYouInput): NeedsYou {
   const badges: NeedsYou["badges"] = {};
   for (const nav of ["approvals", "connections"] as const) {
     if (!answered[nav]) continue;
-    const count = rows.filter((r) => BADGE_OF[r.kind] === nav).length;
+    const count = rows.filter((r) => BADGE_OF[r.kind] === nav).reduce((n, r) => n + r.count, 0);
     if (count > 0) badges[nav] = count;
   }
   return {
     rows,
     complete: answered.approvals && answered.connections,
-    total: rows.length,
+    total: rows.reduce((n, r) => n + r.count, 0),
     badges,
   };
 }
