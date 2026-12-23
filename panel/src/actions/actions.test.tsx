@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { App } from "@/app";
@@ -8,6 +8,7 @@ import {
   type ActionReview,
   type ActionsList,
   createApiClient,
+  type MemoryProposalView,
   getCsrfToken,
   type ProposalReview,
   setCsrfToken,
@@ -121,6 +122,8 @@ class FakeActions {
       proposal_id: "prop_1",
       project_id: "p1",
       project_name: "Alpha",
+      proposed_by: "MacBook",
+      read_tables: ["core.ad_daily", "core.installs_daily"],
       created_at: "2026-10-31T09:00:00Z",
       expires_at: "2026-11-01T09:00:00Z",
       statuses: { pending_approval: 3 },
@@ -172,12 +175,16 @@ class FakeActions {
 
   pending = 3;
 
+  /** P24.04: the agent writes held for the owner in project p1 (Alpha). */
+  memory: MemoryProposalView[] = [heldWrite("mp_1")];
+
   list(): ActionsList {
     return {
       proposals: Object.values(this.proposals).map((p) => ({
         proposal_id: p.proposal_id,
         project_id: p.project_id,
         project_name: p.project_name,
+        proposed_by: p.proposed_by,
         created_at: p.created_at,
         expires_at: p.expires_at,
         statuses: p.statuses,
@@ -292,9 +299,74 @@ class FakeActions {
         return json({ proposal_id: "prop_undo", replayed: false });
       }
     }
-    if (path === "/api/projects") return json([]);
+    if (path === "/api/projects") {
+      return json([
+        {
+          project_id: "p1",
+          name: "Alpha",
+          aliases: [],
+          apps: [],
+          created_at: "2026-10-01T00:00:00Z",
+          description: null,
+          reporting_currency_hint: null,
+        },
+      ]);
+    }
+    if (path === "/api/projects/p1/memory/proposals") {
+      return json({ provenance: "provenance: test", project_id: "p1", proposals: this.memory });
+    }
+    const held = /^\/api\/projects\/p1\/memory\/proposals\/([^/]+)\/(approve|reject)$/.exec(path);
+    if (held !== null) {
+      const [, id] = held as unknown as [string, string];
+      this.memory = this.memory.filter((m) => m.proposal_id !== id);
+      return json({
+        provenance: "provenance: test",
+        project_id: "p1",
+        proposal: heldWrite(id),
+        note: null,
+      });
+    }
     if (path === "/api/setup") return json({ completed: true });
     return json({ detail: `unexpected ${request.method} ${path}` }, 500);
+  };
+}
+
+/** A held agent write (P19.04) as `GET /api/projects/{id}/memory/proposals` lists it. */
+function heldWrite(id: string, extra: Partial<MemoryProposalView> = {}): MemoryProposalView {
+  return {
+    proposal_id: id,
+    slug: "overview",
+    action: "update",
+    kind: "topic",
+    title: "Overview",
+    summary: "What the app is and who it is for",
+    body: "# Overview\n\nA puzzle game for kids.\n",
+    status: "active",
+    base_revision: 2,
+    reverted_from: null,
+    current_revision: 2,
+    conflict: false,
+    as_of: null,
+    supersedes: null,
+    current_as_of: null,
+    current_supersedes: null,
+    verified_at: null,
+    review_by: null,
+    current_verified_at: null,
+    current_review_by: null,
+    owner_verified_at: null,
+    owner_review_by: null,
+    diff: "--- r2\n+++ held write\n@@ -3 +3 @@\n-A puzzle game.\n+A puzzle game for kids.",
+    author_kind: "agent",
+    actor: "tok-notes",
+    client_name: "Claude Desktop",
+    reason: "the owner said who it is for",
+    sources: ["conversation"],
+    created_at: "2026-10-31T08:00:00Z",
+    proposal_status: "pending",
+    decided_at: null,
+    decision_note: null,
+    ...extra,
   };
 }
 
@@ -311,7 +383,9 @@ function renderPanel(server: FakeActions, path = "/actions") {
     fetch: server.fetch,
     csrfToken: getCsrfToken,
   });
-  return render(<App router={createAppRouter({ initialPath: path })} client={client} />);
+  const router = createAppRouter({ initialPath: path });
+  const view = render(<App router={router} client={client} />);
+  return { ...view, router };
 }
 
 beforeEach(() => {
@@ -319,35 +393,38 @@ beforeEach(() => {
 });
 
 describe("Approvals page", () => {
-  it("lists the open proposals with their project and the history", async () => {
-    renderPanel(new FakeActions());
+  it("lists the open ad changes with their project and agent, and the history (P24.04)", async () => {
+    renderPanel(new FakeActions(), "/actions?kind=ad");
     await screen.findByRole("heading", { level: 1, name: "Approvals" });
-    const list = await screen.findByRole("list", { name: "Suggested changes" });
-    const rows = within(list).getAllByRole("listitem", { name: "" });
-    expect(rows[0]).toHaveTextContent("project Alpha");
-    expect(within(list).getByRole("link", { name: "Review prop_1" })).toHaveAttribute(
-      "href",
-      "/actions/prop_1",
-    );
-    // each action with its status as a badge in words (P13.12)
-    expect(within(list).getByRole("list", { name: "Changes in prop_1" })).toHaveTextContent(
-      "set status on campaign/c1 (Meta Ads)Waiting for approval",
-    );
-    expect(screen.getByText("3 changes waiting for approval.")).toBeInTheDocument();
+    const list = await screen.findByRole("list", { name: "Inbox" });
+    const rows = within(list).getAllByRole("listitem");
+    expect(rows).toHaveLength(3);
+    expect(rows[0]).toHaveTextContent("Pause or resume a campaign");
+    expect(rows[0]).toHaveTextContent("campaign/c1");
+    expect(rows[0]).toHaveTextContent("Alpha · by MacBook");
+    expect(rows[0]).toHaveTextContent("Waiting for you");
+    expect(
+      screen.getByText("4 decisions wait for you: 3 ad changes and 1 memory edit."),
+    ).toBeInTheDocument();
     // V-20: Pending · History are underline tabs
-    const tabs = screen.getByRole("tablist", { name: "Which suggested changes" });
+    const tabs = screen.getByRole("tablist", { name: "Which items" });
     expect(within(tabs).getByRole("tab", { name: "Pending" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
     fireEvent.mouseDown(within(tabs).getByRole("tab", { name: "History" }));
-    expect(await screen.findByRole("link", { name: "Review prop_old" })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(
+        within(screen.getByRole("list", { name: "Inbox" })).getAllByRole("listitem"),
+      ).toHaveLength(6);
+    });
   });
 
   it("explains Off with a callout that leads to Guardrails and hides a zero count (V-10, P13.23)", async () => {
     const server = new FakeActions();
     server.pending = 0;
     server.proposals = {};
+    server.memory = [];
     renderPanel(server);
     // the title says it once; the text does not repeat it (R-07)
     expect(await screen.findByText("Ad account changes are off")).toBeInTheDocument();
@@ -363,14 +440,11 @@ describe("Approvals page", () => {
     // one term for what the agent sends: "suggested changes"
     expect(
       screen.getByText(
-        "Ad changes your agent suggests wait here for your OK. MIA re-checks each one against your guardrails before sending it.",
+        "Ad changes your agent suggests and memory edits held for you wait here for your decision. MIA re-checks each ad change against your guardrails before sending it.",
       ),
     ).toBeInTheDocument();
-    expect(
-      screen.getByRole("heading", { level: 2, name: "Suggested changes" }),
-    ).toBeInTheDocument();
-    expect(await screen.findByText(/No pending changes\./)).toBeInTheDocument();
-    expect(screen.queryByText(/waiting for approval/)).toBeNull();
+    expect(await screen.findByText(/Nothing waits for you\./)).toBeInTheDocument();
+    expect(screen.queryByText(/wait for you:/)).toBeNull();
     // the switch itself is no longer on the list page
     expect(screen.queryByRole("switch")).toBeNull();
   });
@@ -877,10 +951,339 @@ describe("Approvals page", () => {
   });
 });
 
+/** One action per inbox state (P24.04), with the events its trail reads. */
+const STATES: {
+  id: string;
+  status: string;
+  word: string;
+  says: string;
+  event?: { to_status: string; actor: string; detail: string | null; reason_code?: string };
+}[] = [
+  { id: "act_wait", status: "pending_approval", word: "Waiting for you", says: "Keep 40.00" },
+  {
+    id: "act_stale",
+    status: "stale",
+    word: "Blocked",
+    says: "The live value changed since the proposal",
+    event: {
+      to_status: "stale",
+      actor: "system",
+      detail: "live daily_budget is 42.00, proposed from 40.00",
+    },
+  },
+  {
+    id: "act_expired",
+    status: "expired",
+    word: "Expired",
+    says: "Nothing was sent",
+    event: { to_status: "expired", actor: "system", detail: null },
+  },
+  {
+    id: "act_applied",
+    status: "applied",
+    word: "Applied",
+    says: "Read back",
+    event: {
+      to_status: "applied",
+      actor: "panel:sess-1",
+      detail: "read-back at 2026-10-31T10:00:00Z matches every changed field",
+    },
+  },
+  {
+    id: "act_failed",
+    status: "failed",
+    word: "Apply failed",
+    says: "the platform refused the budget",
+    event: { to_status: "failed", actor: "system", detail: "the platform refused the budget" },
+  },
+  {
+    id: "act_mismatch",
+    status: "failed",
+    word: "Read-back mismatch",
+    says: "not applied (daily_budget)",
+    event: {
+      to_status: "failed",
+      actor: "system",
+      detail: "read-back at 2026-10-31T10:00:00Z: not applied (daily_budget)",
+    },
+  },
+  {
+    id: "act_unknown",
+    status: "unknown",
+    word: "Unknown, reconciling",
+    says: "reading the live value",
+    event: {
+      to_status: "unknown",
+      actor: "system",
+      detail: "sent, but the read-back failed (timeout)",
+    },
+  },
+  {
+    id: "act_partial",
+    status: "partially_applied",
+    word: "Partially applied",
+    says: "applied status; not applied daily_budget",
+    event: {
+      to_status: "partially_applied",
+      actor: "system",
+      detail: "read-back at 2026-10-31T10:00:00Z: applied status; not applied daily_budget",
+    },
+  },
+  {
+    id: "act_rejected",
+    status: "rejected",
+    word: "Rejected",
+    says: "The change is too large",
+    event: {
+      to_status: "rejected",
+      actor: "panel:sess-1",
+      detail: "Halve it first.",
+      reason_code: "too_large",
+    },
+  },
+];
+
+function stateServer(): FakeActions {
+  const server = new FakeActions();
+  const base = server.proposals.prop_1 as ProposalReview;
+  server.proposals = {
+    prop_states: {
+      ...base,
+      proposal_id: "prop_states",
+      statuses: {},
+      actions: STATES.map((state, n) =>
+        action({
+          action_id: state.id,
+          seq: n + 1,
+          entity: `campaign/c${String(n + 1)}`,
+          action_type: "set_daily_budget",
+          status: state.status,
+          diff: [{ field: "daily_budget", before: "40.00", after: "45.00" }],
+          updated_at: "2026-10-31T10:00:00Z",
+          reject_reason_code: state.status === "rejected" ? "too_large" : null,
+          reject_reason: state.status === "rejected" ? "Halve it first." : null,
+        }),
+      ),
+      events: STATES.flatMap((state) => [
+        {
+          action_id: state.id,
+          at: "2026-10-31T09:00:00Z",
+          from_status: null,
+          to_status: "pending_approval",
+          actor: "token:tok-all",
+          detail: null,
+        },
+        ...(state.event === undefined
+          ? []
+          : [
+              {
+                action_id: state.id,
+                at: "2026-10-31T10:00:00Z",
+                from_status: "pending_approval",
+                reason_code: null,
+                ...state.event,
+              },
+            ]),
+      ]) as ProposalReview["events"],
+    },
+  };
+  return server;
+}
+
+describe("Approvals inbox (P24.04)", () => {
+  it("lists held memory edits and ad changes in one list with counts; tab and kind live in the URL (X-08, X-29)", async () => {
+    const { router } = renderPanel(new FakeActions());
+    const list = await screen.findByRole("list", { name: "Inbox" });
+    await waitFor(() => {
+      expect(within(list).getAllByRole("listitem")).toHaveLength(4);
+    });
+    expect(list).toHaveTextContent("Edit to the note Overview");
+    expect(list).toHaveTextContent("Alpha · by Claude Desktop");
+    expect(list).toHaveTextContent("Held for you");
+    const kinds = screen.getByRole("group", { name: "Kind" });
+    expect(within(kinds).getByRole("button", { name: "All 4" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(within(kinds).getByRole("button", { name: "Ad changes 3" })).toBeInTheDocument();
+    fireEvent.click(within(kinds).getByRole("button", { name: "Memory edits 1" }));
+    await waitFor(() => {
+      expect(router.state.location.search).toEqual({ kind: "memory" });
+    });
+    expect(
+      within(screen.getByRole("list", { name: "Inbox" })).getAllByRole("listitem"),
+    ).toHaveLength(1);
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "History" }));
+    await waitFor(() => {
+      expect(router.state.location.search).toEqual({ kind: "memory", view: "history" });
+    });
+    cleanup();
+    // a reload of that URL keeps both
+    renderPanel(new FakeActions(), "/actions?view=history&kind=ad");
+    expect(await screen.findByRole("tab", { name: "History" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(
+      within(screen.getByRole("group", { name: "Kind" })).getByRole("button", {
+        name: /^Ad changes/,
+      }),
+    ).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("renders each state with its icon, its word and the trail (J-15)", async () => {
+    for (const state of STATES) {
+      renderPanel(stateServer(), `/actions?view=history&item=${state.id}`);
+      const detail = await screen.findByRole("region", { name: "Selected item" });
+      const badge = await within(detail).findByTestId("inbox-state");
+      expect(badge).toHaveTextContent(state.word);
+      expect(badge.querySelector("svg[data-icon]")).not.toBeNull();
+      expect(detail).toHaveTextContent(state.says);
+      const trail = within(detail).getByRole("list", { name: "Trail" });
+      expect(trail).toHaveTextContent("Proposed by MacBook for Alpha");
+      expect(trail).toHaveTextContent("It read core.ad_daily, core.installs_daily");
+      if (state.event?.actor.startsWith("panel") === true) {
+        expect(trail).toHaveTextContent(
+          `${state.word === "Rejected" ? "Rejected" : "Applied"} · Admin`,
+        );
+      }
+      expect(trail).not.toHaveTextContent("sess-1");
+      expect(trail).not.toHaveTextContent("tok-all");
+      cleanup();
+    }
+  });
+
+  it("shows the live and proposed values side by side when blocked, and the switch's place when off", async () => {
+    renderPanel(stateServer(), "/actions?view=history&item=act_stale");
+    const detail = await screen.findByRole("region", { name: "Selected item" });
+    const values = await within(detail).findByRole("table", { name: "Values" });
+    expect(values).toHaveTextContent("At proposal40.00");
+    expect(values).toHaveTextContent("Proposed45.00");
+    expect(detail).toHaveTextContent("live daily_budget is 42.00, proposed from 40.00");
+    cleanup();
+    renderPanel(new FakeActions(), "/actions?item=act_pause");
+    const pending = await screen.findByRole("region", { name: "Selected item" });
+    expect(await within(pending).findByText(/Ad account changes are off/)).toBeInTheDocument();
+    expect(pending).toHaveTextContent("System & security");
+  });
+
+  it("never applies on Enter; Space opens the dialog with Cancel focused, which leads to the review page", async () => {
+    const server = new FakeActions();
+    const { router } = renderPanel(server, "/actions?item=act_cut");
+    const detail = await screen.findByRole("region", { name: "Selected item" });
+    const apply = await within(detail).findByRole("button", { name: "Apply 30.00" });
+    expect(within(detail).getByRole("button", { name: "Keep 40.00" })).toBeInTheDocument();
+    fireEvent.keyDown(apply, { key: "Enter", code: "Enter" });
+    fireEvent.keyUp(apply, { key: "Enter", code: "Enter" });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    fireEvent.keyDown(apply, { key: " ", code: "Space" });
+    const dialog = await screen.findByRole("alertdialog", { name: "Apply 30.00?" });
+    await waitFor(() => {
+      expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus();
+    });
+    fireEvent.click(within(dialog).getByRole("link", { name: "Continue to review" }));
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe("/actions/prop_1");
+    });
+    expect(server.requests).toEqual([]); // the inbox itself never approves (U-02)
+  });
+
+  it("rejects from the sheet with a code and text; Other without text keeps the sheet open", async () => {
+    const server = new FakeActions();
+    renderPanel(server, "/actions?item=act_cut");
+    const detail = await screen.findByRole("region", { name: "Selected item" });
+    fireEvent.click(await within(detail).findByRole("button", { name: "Keep 40.00" }));
+    const sheet = await screen.findByRole("dialog", { name: "Reject this change" });
+    for (const word of [
+      "The change is too large",
+      "Wrong campaign or ad set",
+      "Based on stale data",
+      "Not now",
+      "Other (say why)",
+    ]) {
+      expect(within(sheet).getByRole("radio", { name: word })).toBeInTheDocument();
+    }
+    fireEvent.click(within(sheet).getByRole("radio", { name: "Other (say why)" }));
+    fireEvent.click(within(sheet).getByRole("button", { name: "Reject" }));
+    expect(await within(sheet).findByText("Say why you reject it.")).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "Reject this change" })).toBeInTheDocument();
+    expect(server.requests).toEqual([]);
+    fireEvent.change(within(sheet).getByLabelText("Note for your agent"), {
+      target: { value: "  Wrong country, Решения 東京  " },
+    });
+    fireEvent.click(within(sheet).getByRole("button", { name: "Reject" }));
+    await waitFor(() => {
+      expect(server.requests).toEqual([
+        {
+          method: "POST",
+          path: "/api/actions/act_cut/reject",
+          body: { reason_code: "other", reason: "Wrong country, Решения 東京" },
+        },
+      ]);
+    });
+  });
+
+  it("decides a held memory edit: Apply asks first, Keep rejects with the chosen reason", async () => {
+    const server = new FakeActions();
+    server.memory = [heldWrite("mp_1"), heldWrite("mp_2", { slug: "ads", title: "Ads" })];
+    renderPanel(server, "/actions?kind=memory&item=memory.p1.mp_1");
+    const detail = await screen.findByRole("region", { name: "Selected item" });
+    expect(await within(detail).findByText(/A puzzle game for kids\./)).toBeInTheDocument();
+    const trail = within(detail).getByRole("list", { name: "Trail" });
+    expect(trail).toHaveTextContent("Proposed by Claude Desktop for Alpha");
+    expect(trail).toHaveTextContent("It cites conversation");
+    fireEvent.click(within(detail).getByRole("button", { name: "Apply the agent's edit" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Apply the agent's edit?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Apply" }));
+    await waitFor(() => {
+      expect(server.requests).toEqual([
+        { method: "POST", path: "/api/projects/p1/memory/proposals/mp_1/approve", body: {} },
+      ]);
+    });
+    cleanup();
+    server.requests = [];
+    renderPanel(server, "/actions?kind=memory&item=memory.p1.mp_2");
+    const next = await screen.findByRole("region", { name: "Selected item" });
+    fireEvent.click(await within(next).findByRole("button", { name: "Keep the note as it is" }));
+    const sheet = await screen.findByRole("dialog", { name: "Reject this edit" });
+    fireEvent.click(within(sheet).getByRole("radio", { name: "Not now" }));
+    fireEvent.click(within(sheet).getByRole("button", { name: "Reject" }));
+    await waitFor(() => {
+      expect(server.requests).toEqual([
+        {
+          method: "POST",
+          path: "/api/projects/p1/memory/proposals/mp_2/reject",
+          body: { reason: "Not now" },
+        },
+      ]);
+    });
+  });
+
+  it("renders a held write with a non-Latin title and a long agent text whole (J-17)", async () => {
+    const title =
+      "Решения 東京 — decisions about the Tokyo launch and what we keep from the first test";
+    const reason = `${"Агент записал это после разговора с владельцем о запуске в Токио. ".repeat(6)}конец`;
+    const server = new FakeActions();
+    server.memory = [heldWrite("mp_1", { title, reason })];
+    renderPanel(server, "/actions?kind=memory&item=memory.p1.mp_1");
+    const list = await screen.findByRole("list", { name: "Inbox" });
+    const row = await within(list).findByText(`Edit to the note ${title}`);
+    const detail = screen.getByRole("region", { name: "Selected item" });
+    const heading = await within(detail).findByRole("heading", {
+      name: `Edit to the note ${title}`,
+    });
+    expect(within(detail).getByText(reason)).toBeInTheDocument();
+    for (const element of [row, heading, within(detail).getByText(reason)]) {
+      expect(element.className).not.toMatch(/truncate|line-clamp|text-ellipsis/);
+      expect(element.className).toMatch(/break-words|wrap-break-word|whitespace-pre-wrap/);
+    }
+  });
+});
+
 describe("Approvals accessibility (P2.10)", () => {
   it("has no critical or serious axe findings on the list", async () => {
     renderPanel(new FakeActions());
-    await screen.findByRole("list", { name: "Suggested changes" });
+    await screen.findByRole("list", { name: "Inbox" });
     await screen.findByText("Ad account changes are off");
     await expectAccessible();
   });

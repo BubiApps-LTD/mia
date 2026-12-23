@@ -7,7 +7,16 @@ import { type SyntheticEvent, useState } from "react";
 import type { ActionOutcome, ActionReview, ProposalReview } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
 import { ACTIONS_QUERY_KEY, useProposalReview } from "@/api/queries";
-import { platformLabel, statusLabel, UNDO_NOTICE, valueText, words } from "@/actions/shared";
+import {
+  platformLabel,
+  REJECT_CODES,
+  REJECT_TEXT_MAX,
+  type RejectCode,
+  statusLabel,
+  UNDO_NOTICE,
+  valueText,
+  words,
+} from "@/actions/shared";
 import { StatusBadge } from "@/actions/status-badge";
 import { QueryFallback } from "@/components/states";
 import { ErrorText, Field } from "@/components/form";
@@ -25,18 +34,6 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { LocalTime } from "@/components/local-time";
-
-type RejectCode = NonNullable<ActionReview["reject_reason_code"]>;
-
-/** P24.12: the five reject codes the agent reads back from `actions_get`. */
-const REJECT_CODES: readonly (readonly [RejectCode, string])[] = [
-  ["too_large", "The change is too large"],
-  ["wrong_target", "Wrong campaign or ad set"],
-  ["stale_data", "Based on stale data"],
-  ["not_now", "Not now"],
-  ["other", "Other (say why)"],
-];
-const REJECT_TEXT_MAX = 500;
 
 /** Rejecting asks for one code and optional text (`other` needs text); the agent reads both. */
 function RejectForm({

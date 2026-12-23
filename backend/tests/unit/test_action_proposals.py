@@ -564,6 +564,8 @@ async def test_the_tool_layer_runs_evidence_in_the_sandbox_and_matches_its_schem
         days, foreign = data["evidence"]
         assert days["rows"] == [["c-alpha", "2026-10-01"], ["c-alpha", "2026-10-02"]]  # project scope only
         assert days["query_provenance"].startswith("provenance: ")
+        # P24.04: the tables the query read, for the trail of the Approvals inbox (J-15)
+        assert days["tables"] == ["core.campaign_days"]
         assert foreign["rows"] == []
         assert data["validation"] == "valid"
         pid = data["proposal_id"]

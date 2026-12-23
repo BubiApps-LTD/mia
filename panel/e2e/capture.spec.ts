@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 
 import { blockingFindings } from "./axe";
+import { INBOX_STATES, inboxFixture } from "./inbox-fixture";
 import { decodePng } from "./png";
 import { expectOffline, fakeProviderApi } from "./provider-fake";
 import type { Fake } from "./readiness";
@@ -171,6 +172,57 @@ async function visit(page: Page, path: string, name: string): Promise<void> {
   await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible();
   await page.waitForLoadState("networkidle");
   await shoot(page, name);
+}
+
+/**
+ * P24.04 (G-VISUAL): every state of the Approvals inbox, the Apply dialog and the reject sheet in both
+ * themes. The walk's instance has no proposal or held write, so the inbox reads are routed to the
+ * synthetic answers of e2e/inbox-fixture.ts for the walk's first project, then unrouted.
+ */
+async function captureInboxStates(page: Page): Promise<void> {
+  const projects = (await (await page.request.get("/api/projects")).json()) as {
+    project_id: string;
+    name: string;
+  }[];
+  const project = projects.at(0);
+  if (project === undefined) throw new Error("the walk created no project");
+  const fixture = inboxFixture(project.project_id, project.name);
+  const list = /\/api\/actions(\?.*)?$/;
+  const review = /\/api\/actions\/proposals\/prop_inbox$/;
+  const held = /\/api\/projects\/([^/]+)\/memory\/proposals$/;
+  await page.route(list, (route) => route.fulfill({ json: fixture.list }));
+  await page.route(review, (route) => route.fulfill({ json: fixture.review }));
+  await page.route(held, (route) => {
+    const id = held.exec(new URL(route.request().url()).pathname)?.[1] ?? "";
+    const mine = decodeURIComponent(id) === project.project_id;
+    return route.fulfill({
+      json: {
+        provenance: "provenance: capture",
+        project_id: id,
+        proposals: mine ? fixture.memory : [],
+      },
+    });
+  });
+  for (const state of INBOX_STATES) {
+    await visit(page, `/actions?view=history&kind=ad&item=${state.id}`, `approvals-${state.name}`);
+  }
+  const memoryItem = `memory.${project.project_id}.mp_capture`;
+  await visit(
+    page,
+    `/actions?kind=memory&item=${encodeURIComponent(memoryItem)}`,
+    "approvals-held-memory-edit",
+  );
+  await visit(page, "/actions?item=act_wait", "approvals-inbox");
+  const detail = page.getByRole("region", { name: "Selected item" });
+  await detail.getByRole("button", { name: "Apply 45.00" }).click();
+  await shoot(page, "dialog-approvals-apply", "dialog");
+  await closeDialog(page, page.getByRole("alertdialog"));
+  await detail.getByRole("button", { name: "Keep 40.00" }).click();
+  await shoot(page, "sheet-approvals-reject", "dialog");
+  await closeDialog(page, page.getByRole("dialog"));
+  await page.unroute(list);
+  await page.unroute(review);
+  await page.unroute(held);
 }
 
 async function closeDialog(page: Page, dialog: Locator): Promise<void> {
@@ -439,6 +491,7 @@ async function walkPages(page: Page, fake: Fake): Promise<void> {
   await visit(page, "/data", "data");
 
   await visit(page, "/actions", "approvals");
+  await captureInboxStates(page);
   // P24.01 (ADR-0060): the Projects list's own path and the Activity page of the new sidebar
   await visit(page, "/projects", "projects-list");
   await visit(page, "/activity", "activity");

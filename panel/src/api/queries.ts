@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQueries, useQuery } from "@tanstack/react-query";
 
 import {
   type ActionsList,
@@ -252,6 +252,53 @@ export function useMemoryProposals(projectId: string) {
 }
 
 /** Full-text search over the project's notes, archived included; `enabled` needs a word in `query`. */
+/** One project's held agent writes for the Approvals inbox (P24.04). */
+export interface HeldWrites {
+  projectId: string;
+  projectName: string;
+  proposals: MemoryProposals["proposals"];
+}
+
+/**
+ * The held agent writes of every project (P24.04): one `listMemoryProposals` read per project, cached under
+ * the same key as the Memory tab's review queue, so a decision in either place refreshes both. `failed`
+ * names the projects whose list could not be read.
+ */
+export function useHeldWrites() {
+  const client = useApi();
+  const projects = useProjects();
+  const list = projects.data ?? [];
+  const reads = useQueries({
+    queries: list.map((project) => ({
+      queryKey: [...memoryQueryKey(project.project_id), "proposals"] as const,
+      queryFn: async (): Promise<MemoryProposals> => {
+        const { data, error } = await client.GET("/api/projects/{project_id}/memory/proposals", {
+          params: { path: { project_id: project.project_id } },
+        });
+        if (data === undefined)
+          throw new Error(errorMessage(error, "The held agent writes are not available."));
+        return data;
+      },
+    })),
+  });
+  const held: HeldWrites[] = [];
+  const failed: string[] = [];
+  list.forEach((project, n) => {
+    const read = reads[n];
+    if (read?.data !== undefined) {
+      held.push({
+        projectId: project.project_id,
+        projectName: project.name,
+        proposals: read.data.proposals,
+      });
+    } else if (read?.isError === true) {
+      failed.push(project.name);
+    }
+  });
+  const loading = projects.isPending || reads.some((r) => r.isPending);
+  return { held, failed, loading };
+}
+
 export function useMemorySearch(projectId: string, query: string) {
   const client = useApi();
   const q = query.trim();

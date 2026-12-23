@@ -4507,6 +4507,8 @@ export interface components {
             project_name: string;
             /** Proposal Id */
             proposal_id: string;
+            /** Proposed By */
+            proposed_by: string;
             /** Statuses */
             statuses: {
                 [key: string]: number;
@@ -4536,8 +4538,12 @@ export interface components {
             project_name: string;
             /** Proposal Id */
             proposal_id: string;
+            /** Proposed By */
+            proposed_by: string;
             /** Rationale */
             rationale: string;
+            /** Read Tables */
+            read_tables: string[];
             /** Statuses */
             statuses: {
                 [key: string]: number;

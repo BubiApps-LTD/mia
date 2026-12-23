@@ -694,6 +694,8 @@ class ActionToolService:
                 "rows": rows,
                 "truncated": len(result.rows) > EVIDENCE_ROWS,
                 "query_provenance": result.provenance,
+                # P24.04: the tables the query read, for the trail in the Approvals inbox (J-15)
+                "tables": [] if result.detail is None else [t.table for t in result.detail.tables],
             }
 
         return run

@@ -17,6 +17,10 @@ Two checks, each proven to turn red on a planted violation:
    ``reauthenticate`` before every ``approve`` and passes ``reauthenticated=True`` with the link's digest (an
    AST check, red on planted violations); ``ApprovalService.approve`` refuses a review-link approval without
    re-authentication; no MCP tool's output schema has an approval ID or signature field.
+3c. P24.04: the Approvals inbox reaches ``ApprovalService.approve`` only through the review page: only the
+   proposal review and the single-use review page name an approving route, the inbox's Apply leads to the
+   proposal review, and only the review routes of the panel API call ``approvals.approve`` (red on planted
+   violations).
 4. D-13 (P9.05, P17.10): the write credential record is named only where it belongs: stored by the
    "Enable writes" step (``mia.manage.write_credentials``, which the panel and MIA's single-use credential
    page run; the OAuth write sign-in), read only by the app's dispatcher,
@@ -294,6 +298,112 @@ def test_the_review_page_reauthenticates_before_every_approval() -> None:
 def test_review_page_check_fails_on_a_planted_approval(planted: str) -> None:
     source = REVIEW_PAGE.read_text(encoding="utf-8") + "\n\n" + planted
     assert review_approvals_without_reauthentication(source) != []
+
+
+# --- 3c. the Approvals inbox reaches an approval only through the review page (P24.04, ADR-0044) ------------
+
+PANEL_SRC = BACKEND.parent / "panel" / "src"
+PANEL_API = BACKEND / "mia" / "panel_api"
+INBOX = ("actions/actions-page.tsx", "actions/inbox-detail.tsx")
+"""The Approvals inbox (`/actions`): its list and its detail pane with the decision bar."""
+DECISION_BAR = "actions/inbox-detail.tsx"
+"""The inbox file whose Apply opens the confirm dialog that leads to the proposal review."""
+REVIEW_PAGES: Final = frozenset({"actions/proposal-page.tsx", "review/review-page.tsx"})
+"""The two pages that may post an approval: the proposal review and the single-use review page; both ask
+for re-authentication where the engine requires it (the link page every time)."""
+APPROVING_ROUTES = re.compile(
+    r"POST\(\s*[\"'`](/api/actions/\{action_id\}/(approve|execute)"
+    r"|/api/actions/proposals/\{proposal_id\}/approve-all|/api/review/\{link_id\})"
+)
+"""A post to an approving route (the toast wording map of ``api/confirmations.ts`` names them, posts none)."""
+APPROVING_FUNCTIONS: Final = frozenset(
+    {("actions.py", "approve_action"), ("actions.py", "approve_all"), ("review_page.py", "review_submit")}
+)
+"""The panel API functions that may call ``ApprovalService.approve``: the review routes."""
+REVIEW_LINK = '"/actions/$proposalId"'
+
+
+def _approves(node: ast.AST) -> bool:
+    """``approvals.approve`` (called or handed on, e.g. to ``partial``): the ApprovalService's approve."""
+    return (
+        isinstance(node, ast.Attribute)
+        and node.attr in ("approve", "approve_all")
+        and isinstance(node.value, ast.Name)
+        and node.value.id == "approvals"
+    )
+
+
+def inbox_approval_paths(backend: dict[str, str], panel: dict[str, str]) -> list[str]:
+    """Ways the inbox could approve without the review page: a panel file outside the review pages that
+    names an approving route, an inbox file that does not lead Apply to the review page, or a panel API
+    function outside the review routes that reaches ``ApprovalService.approve``."""
+    found: list[str] = []
+    for path, source in sorted(panel.items()):
+        if path not in REVIEW_PAGES and APPROVING_ROUTES.search(source):
+            found.append(f"panel/src/{path}: names an approving route outside the review pages")
+    for path in INBOX:
+        if path not in panel:
+            found.append(f"panel/src/{path}: the inbox file is missing")
+    if REVIEW_LINK not in panel.get(DECISION_BAR, REVIEW_LINK):
+        found.append(f"panel/src/{DECISION_BAR}: Apply does not lead to the review page")
+    for name, source in sorted(backend.items()):
+        for func in ast.walk(ast.parse(source)):
+            if not isinstance(func, ast.FunctionDef | ast.AsyncFunctionDef):
+                continue
+            if any(_approves(n) for n in ast.walk(func)) and (name, func.name) not in APPROVING_FUNCTIONS:
+                found.append(f"panel_api/{name}: {func.name} reaches ApprovalService.approve")
+    return found
+
+
+def _panel_sources() -> dict[str, str]:
+    return {
+        str(p.relative_to(PANEL_SRC)): p.read_text(encoding="utf-8")
+        for p in PANEL_SRC.rglob("*.ts*")
+        if ".test." not in p.name and p.name != "schema.d.ts"
+    }
+
+
+def _panel_api_sources() -> dict[str, str]:
+    return {p.name: p.read_text(encoding="utf-8") for p in PANEL_API.glob("*.py")}
+
+
+def test_the_inbox_reaches_an_approval_only_from_the_review_page() -> None:
+    panel = _panel_sources()
+    assert {"actions/proposal-page.tsx", "review/review-page.tsx"} <= set(panel)
+    assert inbox_approval_paths(_panel_api_sources(), panel) == []
+
+
+@pytest.mark.parametrize(
+    "planted",
+    [
+        ("panel", "actions/inbox-detail.tsx", 'client.POST("/api/actions/{action_id}/approve", path);\n'),
+        (
+            "panel",
+            "actions/actions-page.tsx",
+            'client.POST("/api/actions/proposals/{proposal_id}/approve-all");\n',
+        ),
+        ("panel", "home/home-page.tsx", 'client.POST("/api/review/{link_id}", body);\n'),
+        (
+            "backend",
+            "actions.py",
+            "\n\nasync def inbox_apply(approvals, action_id):\n"
+            "    return approvals.approve(action_id, session_id='s')\n",
+        ),
+        ("backend", "inbox.py", "def handed(approvals):\n    return partial(approvals.approve, 'a')\n"),
+    ],
+)
+def test_inbox_check_fails_on_a_planted_approval(planted: tuple[str, str, str]) -> None:
+    side, name, text = planted
+    backend, panel = _panel_api_sources(), _panel_sources()
+    target = panel if side == "panel" else backend
+    target[name] = target.get(name, "") + text
+    assert inbox_approval_paths(backend, panel) != []
+
+
+def test_inbox_check_fails_when_apply_skips_the_review_page() -> None:
+    panel = _panel_sources()
+    panel["actions/inbox-detail.tsx"] = panel.get("actions/inbox-detail.tsx", "").replace(REVIEW_LINK, '"/"')
+    assert inbox_approval_paths(_panel_api_sources(), panel) != []
 
 
 async def test_an_approval_from_a_review_link_needs_reauthentication(

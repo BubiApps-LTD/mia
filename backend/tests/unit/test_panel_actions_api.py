@@ -26,7 +26,7 @@ from sqlalchemy import Engine, select
 
 from mia.actions import catalog
 from mia.actions.approval import ApprovalService
-from mia.actions.proposals import ActionInput, ProposalService
+from mia.actions.proposals import ActionInput, EvidenceInput, ProposalService
 from mia.actions.store import ProposalStore
 from mia.app import create_app
 from mia.manage import guardrails as manage_guardrails
@@ -34,7 +34,7 @@ from mia.panel_api import actions as panel_actions
 from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token, totp_code
 from mia.state.part_names import PartNameStore
 from mia.state.projects import ProjectStore
-from mia.state.schema import action_approvals, action_dispatches, part_names
+from mia.state.schema import action_approvals, action_dispatches, mcp_tokens, part_names
 from mia.supervisor import NoGeneration, QueryResult
 from tests._admin_setup import setup_code
 from tests.unit.test_action_proposals import ALL, CONN, LINK, Clock, enable_writes
@@ -664,3 +664,50 @@ async def test_the_reject_route_takes_one_of_five_codes_and_the_review_shows_it(
     review = panel.client.get(f"/api/actions/proposals/{proposal['proposal_id']}").json()
     assert review["actions"][0]["reject_reason"] == "y" * 500
     assert review["actions"][0]["reject_reason_code"] == "too_large"
+
+
+async def test_the_inbox_trail_names_the_proposing_agent_and_the_tables_it_read(panel: Panel) -> None:
+    """P24.04 (J-15): the list and the review name who proposed (the token's name, never its ID) and the
+    review lists the tables the evidence read, once each, in the order the evidence read them."""
+    with panel.engine.begin() as conn:
+        conn.execute(
+            mcp_tokens.insert().values(
+                token_id="tok-all",  # noqa: S106 - a token ID, not a secret
+                name="MacBook Решения 東京",
+                token_hash="0" * 64,
+                scopes='["read", "propose"]',
+                all_projects=1,
+                created_at="2026-12-01T00:00:00+00:00",
+            )
+        )
+
+    def run(sql: str) -> dict[str, Any]:
+        read = ["core.ad_daily", "core.installs_daily"] if "JOIN" in sql else ["core.ad_daily"]
+        return {"columns": ["n"], "rows": [[1]], "tables": read}
+
+    proposal = await panel.proposals.propose(
+        ALL,
+        "p1",
+        [PAUSE_C1],
+        "why",
+        evidence=[
+            EvidenceInput(sql="SELECT 1 FROM core.ad_daily", label="spend"),
+            EvidenceInput(sql="SELECT 1 FROM core.ad_daily JOIN core.installs_daily USING (day)"),
+        ],
+        evidence_run=run,
+    )
+    (item,) = panel.client.get("/api/actions").json()["proposals"]
+    assert item["proposed_by"] == "MacBook Решения 東京"
+    review = panel.client.get(f"/api/actions/proposals/{proposal['proposal_id']}").json()
+    assert review["proposed_by"] == "MacBook Решения 東京"
+    assert review["read_tables"] == ["core.ad_daily", "core.installs_daily"]
+    assert "tok-all" not in str(item) + review["proposed_by"]
+
+
+async def test_a_proposal_of_an_unknown_token_reads_as_agent_without_tables(panel: Panel) -> None:
+    proposal = await panel.propose(PAUSE_C1)
+    (item,) = panel.client.get("/api/actions").json()["proposals"]
+    assert item["proposed_by"] == "Agent"
+    review = panel.client.get(f"/api/actions/proposals/{proposal['proposal_id']}").json()
+    assert review["proposed_by"] == "Agent"
+    assert review["read_tables"] == []

@@ -165,6 +165,7 @@ function actionsList(pending: Record<string, number>): ActionsList {
     proposal_id: `prop-${String(i)}`,
     project_id: projectId,
     project_name: projectId,
+    proposed_by: "Agent",
     created_at: "2026-11-05T10:00:00Z",
     expires_at: "2026-11-06T10:00:00Z",
     statuses: { pending_approval: count },

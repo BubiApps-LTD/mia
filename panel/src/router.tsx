@@ -11,6 +11,7 @@ import {
 
 import { ActivityPage } from "@/activity/activity-page";
 import { ActionsPage } from "@/actions/actions-page";
+import { type InboxSearch, parseInboxSearch } from "@/actions/inbox";
 import { ProposalPage } from "@/actions/proposal-page";
 import { GuardrailsPage } from "@/actions/write-settings";
 import { AdminSetupPage } from "@/admin-setup/admin-setup-page";
@@ -393,11 +394,16 @@ const agentsRoute = createRoute({
   component: McpPage,
 });
 
-// Labelled "Approvals"; the path stays /actions.
+// Labelled "Approvals"; the path stays /actions. P24.04 (X-29): the tab (`view`), the kind filter (`kind`)
+// and the selected item (`item`) live in the URL, so a reload, Back and a shared link keep them.
 const actionsRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/actions",
-  component: ActionsPage,
+  validateSearch: (search: Record<string, unknown>): InboxSearch => parseInboxSearch(search),
+  component: function ActionsRouteComponent() {
+    const search = actionsRoute.useSearch();
+    return <ActionsPage search={search} />;
+  },
 });
 
 // The write master switch and the guardrails (P13.12); a static segment wins over $proposalId.

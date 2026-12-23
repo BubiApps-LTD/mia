@@ -1,5 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import type { ActionReview } from "@/api/client";
+
+export type RejectCode = NonNullable<ActionReview["reject_reason_code"]>;
+
+/** P24.12: the five reject codes the agent reads back from `actions_get`, in the panel's words. */
+export const REJECT_CODES: readonly (readonly [RejectCode, string])[] = [
+  ["too_large", "The change is too large"],
+  ["wrong_target", "Wrong campaign or ad set"],
+  ["stale_data", "Based on stale data"],
+  ["not_now", "Not now"],
+  ["other", "Other (say why)"],
+];
+export const REJECT_TEXT_MAX = 500;
+
+export function rejectCodeLabel(code: string): string {
+  return REJECT_CODES.find(([value]) => value === code)?.[1] ?? code;
+}
+
 export const PLATFORM_LABELS: Record<string, string> = {
   google_ads: "Google Ads",
   meta_ads: "Meta Ads",

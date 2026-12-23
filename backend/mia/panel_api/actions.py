@@ -33,7 +33,7 @@ from typing import Annotated, Any, Final, Literal
 import anyio.to_thread
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, model_validator
-from sqlalchemy import Engine
+from sqlalchemy import Engine, select
 
 from mia.actions import catalog, state_machine
 from mia.actions.approval import ApprovalError, ApprovalService
@@ -45,6 +45,7 @@ from mia.manage.guardrails import WriteSettings, write_settings
 from mia.panel_api.auth import reauthenticate, require_session
 from mia.panel_api.security import PASSWORD_MAX, PanelSession
 from mia.state.projects import ProjectSnapshot, ProjectStore
+from mia.state.schema import action_proposals, mcp_tokens, oauth_clients, oauth_grants
 
 __all__ = [
     "APPROVE_ALL_MAX",
@@ -135,6 +136,11 @@ class ProposalReview(_Body):
     proposal_id: str
     project_id: str
     project_name: str
+    proposed_by: str
+    """The proposing agent token's name (or the OAuth client's), "Agent" when unknown; never its ID (P24.04).
+    Untrusted text the agent's owner chose (S-08)."""
+    read_tables: list[str]
+    """The tables the evidence queries read, once each in reading order (P24.04, J-15)."""
     created_at: str
     expires_at: str
     statuses: dict[str, int]
@@ -160,6 +166,8 @@ class ProposalListItem(_Body):
     proposal_id: str
     project_id: str
     project_name: str
+    proposed_by: str
+    """As ``ProposalReview.proposed_by``."""
     created_at: str
     expires_at: str
     statuses: dict[str, int]
@@ -290,6 +298,50 @@ def _outcome(outcome: Outcome) -> ActionOutcome:
     return ActionOutcome(action_id=outcome.action_id, status=outcome.status, detail=outcome.detail)
 
 
+AGENT: Final = "Agent"
+"""The proposer of a proposal whose token is unknown (deleted from the state, or a test fixture)."""
+
+
+def proposer_names(engine: Engine, proposal_ids: list[str]) -> dict[str, str]:
+    """Each proposal's proposing agent by name: the MCP token's name or the OAuth client's (P24.04)."""
+    if not proposal_ids:
+        return {}
+    with engine.connect() as conn:
+        tokens = {
+            r.proposal_id: r.token_id
+            for r in conn.execute(
+                select(action_proposals.c.proposal_id, action_proposals.c.token_id).where(
+                    action_proposals.c.proposal_id.in_(proposal_ids)
+                )
+            )
+        }
+        wanted = set(tokens.values())
+        names = {
+            r.token_id: r.name
+            for r in conn.execute(
+                select(mcp_tokens.c.token_id, mcp_tokens.c.name).where(mcp_tokens.c.token_id.in_(wanted))
+            )
+        }
+        grants = conn.execute(
+            select(oauth_grants.c.grant_id, oauth_clients.c.name)
+            .join(oauth_clients, oauth_clients.c.client_id == oauth_grants.c.client_id)
+            .where(oauth_grants.c.grant_id.in_(wanted))
+        )
+        for r in grants:
+            names.setdefault(r.grant_id, r.name)
+    return {pid: names.get(token, AGENT) for pid, token in tokens.items()}
+
+
+def read_tables(evidence: list[dict[str, Any]]) -> list[str]:
+    """The tables the evidence snapshots read, once each in reading order (older snapshots carry none)."""
+    seen: dict[str, None] = {}
+    for item in evidence:
+        tables = item.get("tables")
+        if isinstance(tables, list):
+            seen.update({t: None for t in tables if isinstance(t, str)})
+    return list(seen)
+
+
 def _action(request: Request, action_id: str) -> ActionRecord:
     record = ProposalStore(_engine(request)).action(action_id)
     if record is None:
@@ -330,12 +382,16 @@ async def list_actions(
         )
     except ProposalError as exc:  # pragma: no cover - the query parameters are validated above
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
+    by = await anyio.to_thread.run_sync(
+        proposer_names, engine, [p["proposal_id"] for p in listed["proposals"]]
+    )
     return ActionsList(
         proposals=[
             ProposalListItem(
                 proposal_id=p["proposal_id"],
                 project_id=p["project_id"],
                 project_name=_project_name(snapshot, p["project_id"]),
+                proposed_by=by.get(p["proposal_id"], AGENT),
                 created_at=p["created_at"],
                 expires_at=p["expires_at"],
                 statuses=p["statuses"],
@@ -370,10 +426,13 @@ async def proposal_review(request: Request, proposal_id: str) -> ProposalReview 
         for a in view["actions"]
         if a["status"] == MANUAL
     }
+    by = await anyio.to_thread.run_sync(proposer_names, _engine(request), [view["proposal_id"]])
     return ProposalReview(
         proposal_id=view["proposal_id"],
         project_id=view["project_id"],
         project_name=_project_name(snapshot, view["project_id"]),
+        proposed_by=by.get(view["proposal_id"], AGENT),
+        read_tables=read_tables(view["evidence"]),
         created_at=view["created_at"],
         expires_at=view["expires_at"],
         statuses=view["statuses"],

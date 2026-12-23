@@ -1,60 +1,82 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { ShieldCheck } from "lucide-react";
-import { useState } from "react";
 
-import type { ProposalListItem } from "@/api/client";
-import { useActions, useWriteSettings } from "@/api/queries";
+import { useActions, useHeldWrites, useWriteSettings } from "@/api/queries";
 import { MasterSwitchBadge } from "@/actions/write-settings";
-import { platformLabel, words } from "@/actions/shared";
-import { StatusBadge } from "@/actions/status-badge";
+import { actionLabel, platformLabel } from "@/actions/shared";
+import {
+  adState,
+  decisionsText,
+  type InboxItem,
+  type InboxSearch,
+  inboxItems,
+  memoryState,
+  memoryTitle,
+} from "@/actions/inbox";
+import { InboxDetail, InboxStateBadge } from "@/actions/inbox-detail";
 import { QueryFallback } from "@/components/states";
 import { StatusHeader } from "@/components/status-header";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { LocalTime } from "@/components/local-time";
+import { cn } from "@/lib/utils";
 
-/** "3 waiting for approval"; nothing when none is waiting (the empty state says it). */
-function waitingText(count: number): string | null {
-  if (count <= 0) return null;
-  return `${String(count)} ${count === 1 ? "change" : "changes"} waiting for approval`;
-}
-
-function ProposalRow({ proposal }: { proposal: ProposalListItem }) {
+/** One row of the inbox list: state, what it is, project and agent, when. The whole row selects it. */
+function InboxRow({
+  item,
+  selected,
+  search,
+}: {
+  item: InboxItem;
+  selected: boolean;
+  search: InboxSearch;
+}) {
+  const state =
+    item.kind === "ad" ? adState(item.action.status) : memoryState(item.held.proposal_status);
+  const title =
+    item.kind === "ad"
+      ? `${actionLabel(item.action.action_type)} · ${item.action.entity}`
+      : memoryTitle(item.held);
+  const who =
+    item.kind === "ad"
+      ? `${item.proposal.project_name} · by ${item.proposal.proposed_by}`
+      : `${item.projectName} · by ${item.held.client_name ?? "Agent"}`;
   return (
-    <li className="space-y-2 rounded-lg border border-border bg-card p-4">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <p className="font-medium">
-          <Link
-            to="/actions/$proposalId"
-            params={{ proposalId: proposal.proposal_id }}
-            className="underline"
-          >
-            Review <span className="font-mono">{proposal.proposal_id}</span>
-          </Link>{" "}
-          <span className="text-sm text-muted-foreground">· project {proposal.project_name}</span>
-        </p>
-        <p className="text-xs text-muted-foreground">
-          Suggested <LocalTime value={proposal.created_at} /> · expires{" "}
-          <LocalTime value={proposal.expires_at} />
-        </p>
-      </div>
-      <ul className="space-y-1 text-sm" aria-label={`Changes in ${proposal.proposal_id}`}>
-        {proposal.actions.map((action) => (
-          <li key={action.action_id} className="flex flex-wrap items-center gap-2">
-            <span>
-              {words(action.action_type)} on <span className="font-mono">{action.entity}</span> (
-              {platformLabel(action.source)})
-            </span>
-            <StatusBadge status={action.status} />
-          </li>
-        ))}
-      </ul>
+    <li>
+      <Link
+        to="/actions"
+        search={{ ...search, item: item.key }}
+        aria-current={selected ? "true" : undefined}
+        className={cn(
+          "block space-y-1 rounded-lg border border-border bg-card p-3 hover:bg-muted",
+          selected && "border-primary ring-1 ring-primary",
+        )}
+      >
+        <span className="flex flex-wrap items-center justify-between gap-2">
+          <InboxStateBadge state={state} />
+          <span className="text-xs text-muted-foreground">
+            {item.kind === "ad" ? platformLabel(item.action.source) : "Memory"} ·{" "}
+            <LocalTime value={item.at} />
+          </span>
+        </span>
+        <span className="block text-sm font-medium break-words">{title}</span>
+        <span className="block text-xs break-words text-muted-foreground">{who}</span>
+      </Link>
     </li>
   );
 }
+
+type Kind = "all" | "ad" | "memory";
+
+const KINDS: readonly (readonly [Kind, string])[] = [
+  ["all", "All"],
+  ["ad", "Ad changes"],
+  ["memory", "Memory edits"],
+];
 
 export const MASTER_OFF_CALLOUT =
   "Your agent can't suggest changes and nothing is sent. Turn them on in Guardrails.";
@@ -97,66 +119,131 @@ function GuardrailsSummary() {
   );
 }
 
-type View = "open" | "history";
-
-/** The Approvals page (`/actions`): suggested changes of every project, pending and history (V-10, V-20). */
-export function ActionsPage() {
-  const [view, setView] = useState<View>("open");
+/**
+ * The Approvals inbox (`/actions`, P24.04): ad changes the agent proposed and memory edits held for the
+ * owner in one list with a kind filter, the selected item beside it with its state, values, decision bar
+ * and trail. The tab, the kind and the selected item live in the URL (X-29). The inbox itself never
+ * approves an ad change: Apply leads to the proposal review (U-02, ADR-0044).
+ */
+export function ActionsPage({ search }: { search: InboxSearch }) {
+  const view = search.view === "history" ? "history" : "open";
+  const kind: Kind = search.kind ?? "all";
+  const navigate = useNavigate();
   const list = useActions(view);
-  const waiting = list.data === undefined ? null : waitingText(list.data.pending_approval);
+  const memory = useHeldWrites();
+  const heldCount = memory.held.reduce((n, p) => n + p.proposals.length, 0);
+  const all =
+    list.data === undefined
+      ? []
+      : inboxItems(list.data.proposals, view === "open" ? memory.held : []);
+  const counts: Record<Kind, number> = {
+    all: all.length,
+    ad: all.filter((i) => i.kind === "ad").length,
+    memory: all.filter((i) => i.kind === "memory").length,
+  };
+  const shown = kind === "all" ? all : all.filter((i) => i.kind === kind);
+  const selected = shown.find((i) => i.key === search.item) ?? shown[0];
+  const waiting =
+    list.data === undefined ? null : decisionsText(list.data.pending_approval, heldCount);
+  const base: InboxSearch = {
+    ...(view === "history" ? { view: "history" as const } : {}),
+    ...(kind === "all" ? {} : { kind }),
+  };
+
+  function go(next: InboxSearch) {
+    void navigate({ to: "/actions", search: next });
+  }
+
   return (
     <section className="space-y-6">
       <header className="space-y-1">
         <h1 className="text-2xl font-semibold">Approvals</h1>
         <p className="text-muted-foreground">
-          Ad changes your agent suggests wait here for your OK. MIA re-checks each one against your
-          guardrails before sending it.
+          Ad changes your agent suggests and memory edits held for you wait here for your decision.
+          MIA re-checks each ad change against your guardrails before sending it.
         </p>
       </header>
       {list.data === undefined ? null : (
         <StatusHeader
           tone={waiting === null ? "fresh" : "attention"}
           word={waiting === null ? "Nothing waits" : "Waiting for you"}
-          cause={waiting === null ? "No suggested change waits for your approval." : `${waiting}.`}
+          cause={waiting ?? "No ad change or memory edit waits for your decision."}
         />
       )}
       <GuardrailsSummary />
-      <section className="space-y-3" aria-labelledby="actions-proposals">
-        <h2 id="actions-proposals" className="text-lg font-semibold">
-          Suggested changes
-        </h2>
-        <Tabs
-          value={view}
-          onValueChange={(value) => {
-            setView(value as View);
-          }}
-        >
-          <TabsList variant="line" aria-label="Which suggested changes">
+      {memory.failed.length === 0 ? null : (
+        <Alert variant="warning" role="status">
+          <AlertTitle>Some held memory edits could not be read</AlertTitle>
+          <AlertDescription>
+            Projects: {memory.failed.join(", ")}. Reload the page to try again.
+          </AlertDescription>
+        </Alert>
+      )}
+      <Tabs
+        value={view}
+        onValueChange={(value) => {
+          go(
+            value === "history"
+              ? { ...base, view: "history" }
+              : { ...(kind === "all" ? {} : { kind }) },
+          );
+        }}
+      >
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <TabsList variant="line" aria-label="Which items">
             <TabsTrigger value="open">Pending</TabsTrigger>
             <TabsTrigger value="history">History</TabsTrigger>
           </TabsList>
-          <TabsContent value={view} className="space-y-3 pt-3">
-            <QueryFallback query={list} label="changes" />
-            {list.data === undefined ? null : (
-              <>
-                {list.data.proposals.length === 0 ? (
-                  <p className="rounded-lg border border-dashed border-border p-6 text-center text-muted-foreground">
-                    {view === "open"
-                      ? "No pending changes. When your agent suggests a budget or status change, it shows up here for your approval."
-                      : "No suggested changes yet."}
-                  </p>
-                ) : (
-                  <ul className="space-y-3" aria-label="Suggested changes">
-                    {list.data.proposals.map((proposal) => (
-                      <ProposalRow key={proposal.proposal_id} proposal={proposal} />
-                    ))}
-                  </ul>
-                )}
-              </>
-            )}
-          </TabsContent>
-        </Tabs>
-      </section>
+          <div role="group" aria-label="Kind" className="flex flex-wrap gap-1">
+            {KINDS.map(([value, label]) => (
+              <Button
+                key={value}
+                size="sm"
+                variant={kind === value ? "secondary" : "ghost"}
+                aria-pressed={kind === value}
+                onClick={() => {
+                  go({
+                    ...(view === "history" ? { view: "history" as const } : {}),
+                    ...(value === "all" ? {} : { kind: value }),
+                  });
+                }}
+              >
+                {label} <Badge variant="muted">{counts[value]}</Badge>
+              </Button>
+            ))}
+          </div>
+        </div>
+        <TabsContent value={view} className="space-y-3 pt-3">
+          <QueryFallback query={list} label="approvals" />
+          {list.data === undefined ? null : (
+            <div className="grid gap-4 lg:grid-cols-[minmax(0,24rem)_minmax(0,1fr)]">
+              {shown.length === 0 ? (
+                <p className="rounded-lg border border-dashed border-border p-6 text-center text-muted-foreground">
+                  {view === "open"
+                    ? kind === "all"
+                      ? "Nothing waits for you. When your agent suggests an ad change or holds a memory edit for you, it shows up here."
+                      : "Nothing of this kind waits for you."
+                    : kind === "memory"
+                      ? "Decided memory edits are in each note's History and in Activity."
+                      : "No decided ad changes yet."}
+                </p>
+              ) : (
+                <ul className="min-w-0 space-y-2" aria-label="Inbox">
+                  {shown.map((item) => (
+                    <InboxRow
+                      key={item.key}
+                      item={item}
+                      selected={item === selected}
+                      search={base}
+                    />
+                  ))}
+                </ul>
+              )}
+              {shown.length === 0 ? null : <InboxDetail item={selected} />}
+            </div>
+          )}
+        </TabsContent>
+      </Tabs>
     </section>
   );
 }

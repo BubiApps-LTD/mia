@@ -6881,6 +6881,10 @@
             "title": "Proposal Id",
             "type": "string"
           },
+          "proposed_by": {
+            "title": "Proposed By",
+            "type": "string"
+          },
           "statuses": {
             "additionalProperties": {
               "type": "integer"
@@ -6893,6 +6897,7 @@
           "proposal_id",
           "project_id",
           "project_name",
+          "proposed_by",
           "created_at",
           "expires_at",
           "statuses",
@@ -6954,9 +6959,20 @@
             "title": "Proposal Id",
             "type": "string"
           },
+          "proposed_by": {
+            "title": "Proposed By",
+            "type": "string"
+          },
           "rationale": {
             "title": "Rationale",
             "type": "string"
+          },
+          "read_tables": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Read Tables",
+            "type": "array"
           },
           "statuses": {
             "additionalProperties": {
@@ -6970,6 +6986,8 @@
           "proposal_id",
           "project_id",
           "project_name",
+          "proposed_by",
+          "read_tables",
           "created_at",
           "expires_at",
           "statuses",

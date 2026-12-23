@@ -1,0 +1,724 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import { useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
+import { ShieldCheck } from "lucide-react";
+import { type KeyboardEvent, type SyntheticEvent, useState } from "react";
+
+import type { ActionReview, ProposalReview } from "@/api/client";
+import { errorMessage, useApi } from "@/api/context";
+import {
+  ACTIONS_QUERY_KEY,
+  memoryQueryKey,
+  useProposalReview,
+  useWriteSettings,
+} from "@/api/queries";
+import {
+  actionLabel,
+  platformLabel,
+  REJECT_CODES,
+  REJECT_TEXT_MAX,
+  type RejectCode,
+  rejectCodeLabel,
+  valueText,
+  words,
+} from "@/actions/shared";
+import {
+  actorName,
+  adState,
+  type InboxItem,
+  type InboxState,
+  isReadBack,
+  memoryState,
+  memoryTitle,
+} from "@/actions/inbox";
+import { ErrorText, Field } from "@/components/form";
+import { LocalTime } from "@/components/local-time";
+import { QueryFallback } from "@/components/states";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetFooter,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { Textarea } from "@/components/ui/textarea";
+
+/** A state's icon and word (P24.04): the word carries the state, the tone only repeats it. */
+export function InboxStateBadge({ state }: { state: InboxState }) {
+  const Icon = state.icon;
+  return (
+    <Badge variant={state.tone} data-testid="inbox-state" className="gap-1">
+      <Icon aria-hidden="true" data-icon={state.iconName} className="size-3.5" />
+      {state.word}
+    </Badge>
+  );
+}
+
+/** One step of the trail: what happened, who did it, when (J-15). */
+function TrailStep({ text, at }: { text: string; at: string | null }) {
+  return (
+    <li className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 text-sm">
+      <span className="break-words">{text}</span>
+      {at === null ? null : (
+        <span className="text-xs text-muted-foreground">
+          <LocalTime value={at} />
+        </span>
+      )}
+    </li>
+  );
+}
+
+/**
+ * Rejecting asks for one of the five codes and optional text (P24.12); `other` needs text, so submitting
+ * it empty keeps the sheet open with the error.
+ */
+function RejectSheet({
+  title,
+  open,
+  busy,
+  error,
+  onOpenChange,
+  onReject,
+}: {
+  title: string;
+  open: boolean;
+  busy: boolean;
+  error: string | null;
+  onOpenChange: (open: boolean) => void;
+  onReject: (code: RejectCode, text: string) => void;
+}) {
+  const [code, setCode] = useState<RejectCode>("not_now");
+  const [text, setText] = useState("");
+  const [missing, setMissing] = useState(false);
+
+  function submit(e: SyntheticEvent) {
+    e.preventDefault();
+    const trimmed = text.trim();
+    if (code === "other" && trimmed === "") {
+      setMissing(true);
+      return;
+    }
+    setMissing(false);
+    onReject(code, trimmed);
+  }
+
+  return (
+    <Sheet open={open} onOpenChange={onOpenChange}>
+      <SheetContent>
+        <SheetHeader>
+          <SheetTitle>{title}</SheetTitle>
+          <SheetDescription>
+            Your agent reads the reason and your note on its next call.
+          </SheetDescription>
+        </SheetHeader>
+        <form className="space-y-4 px-4" onSubmit={submit}>
+          <fieldset className="space-y-2">
+            <legend className="text-sm font-medium">Why reject it?</legend>
+            {REJECT_CODES.map(([value, label]) => (
+              <label key={value} className="flex items-center gap-2 text-sm">
+                <input
+                  type="radio"
+                  name="reject-code"
+                  value={value}
+                  checked={code === value}
+                  onChange={() => {
+                    setCode(value);
+                  }}
+                />
+                {label}
+              </label>
+            ))}
+          </fieldset>
+          <Field
+            label="Note for your agent"
+            hint={`Optional, needed for Other; at most ${String(REJECT_TEXT_MAX)} characters.`}
+          >
+            {(id, hintId) => (
+              <Textarea
+                id={id}
+                aria-describedby={hintId}
+                maxLength={REJECT_TEXT_MAX}
+                value={text}
+                onChange={(e) => {
+                  setText(e.target.value);
+                }}
+              />
+            )}
+          </Field>
+          {missing ? <ErrorText>Say why you reject it.</ErrorText> : null}
+          {error === null ? null : <ErrorText>{error}</ErrorText>}
+          <SheetFooter className="flex-row gap-2 px-0">
+            <Button type="submit" variant="destructive" disabled={busy}>
+              Reject
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={busy}
+              onClick={() => {
+                onOpenChange(false);
+              }}
+            >
+              Cancel
+            </Button>
+          </SheetFooter>
+        </form>
+      </SheetContent>
+    </Sheet>
+  );
+}
+
+/**
+ * The decision bar: "Keep <current>" opens the reject sheet; "Apply <proposed>" opens a confirm dialog
+ * with Cancel focused. Enter never applies: only a click or Space on Apply opens the dialog.
+ */
+function DecisionBar({
+  keepLabel,
+  applyLabel,
+  onKeep,
+  onApply,
+  note,
+}: {
+  keepLabel: string;
+  applyLabel: string;
+  onKeep: () => void;
+  onApply: () => void;
+  note: string;
+}) {
+  function keys(e: KeyboardEvent<HTMLButtonElement>) {
+    if (e.key === "Enter") {
+      e.preventDefault(); // Enter never applies
+      e.stopPropagation();
+    } else if (e.key === " ") {
+      e.preventDefault();
+      onApply();
+    }
+  }
+  return (
+    <div className="space-y-2 rounded-lg border border-border bg-card p-3">
+      <h3 className="text-sm font-semibold">Your decision</h3>
+      <div className="flex flex-wrap gap-2">
+        <Button variant="outline" onClick={onKeep} className="h-auto break-words whitespace-normal">
+          {keepLabel}
+        </Button>
+        <Button onClick={onApply} onKeyDown={keys} className="h-auto break-words whitespace-normal">
+          {applyLabel}
+        </Button>
+      </div>
+      <p className="text-xs text-muted-foreground">{note}</p>
+    </div>
+  );
+}
+
+/** At proposal, proposed and (once applied) read back, side by side per field. */
+function ValuesTable({ action, readBack }: { action: ActionReview; readBack: boolean }) {
+  return (
+    <Table aria-label="Values">
+      <TableHeader>
+        <TableRow>
+          <TableHead>
+            <span className="sr-only">Value</span>
+          </TableHead>
+          {action.diff.map((d) => (
+            <TableHead key={d.field}>{words(d.field)}</TableHead>
+          ))}
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        <TableRow>
+          <TableHead scope="row">At proposal</TableHead>
+          {action.diff.map((d) => (
+            <TableCell key={d.field} className="font-mono break-words whitespace-normal">
+              {valueText(d.before)}
+            </TableCell>
+          ))}
+        </TableRow>
+        <TableRow>
+          <TableHead scope="row">Proposed</TableHead>
+          {action.diff.map((d) => (
+            <TableCell key={d.field} className="font-mono break-words whitespace-normal">
+              {valueText(d.after)}
+            </TableCell>
+          ))}
+        </TableRow>
+        {readBack ? (
+          <TableRow>
+            <TableHead scope="row">
+              Read back <LocalTime value={action.updated_at} />
+            </TableHead>
+            {action.diff.map((d) => (
+              <TableCell key={d.field} className="font-mono break-words whitespace-normal">
+                {valueText(d.after)}
+              </TableCell>
+            ))}
+          </TableRow>
+        ) : null}
+      </TableBody>
+    </Table>
+  );
+}
+
+/** What a state means and what to do next, in one or two sentences. */
+function StateExplanation({
+  action,
+  detail,
+  masterOn,
+}: {
+  action: ActionReview;
+  detail: string | null;
+  masterOn: boolean | undefined;
+}) {
+  const platform = platformLabel(action.source);
+  const said = detail === null ? null : <span className="break-words">{detail}</span>;
+  switch (action.status) {
+    case "pending_approval":
+      return masterOn === false ? (
+        <Alert variant="info" role="status">
+          <ShieldCheck aria-hidden="true" />
+          <AlertTitle>Nothing can be sent now</AlertTitle>
+          <AlertDescription>
+            <p>
+              Ad account changes are off, so MIA sends nothing. The switch is in System & security,
+              under{" "}
+              <Link to="/actions/guardrails" className="underline">
+                Guardrails
+              </Link>
+              .
+            </p>
+          </AlertDescription>
+        </Alert>
+      ) : null;
+    case "stale":
+      return (
+        <p className="text-sm">
+          The live value changed since the proposal. MIA will not apply a change made against an old
+          value. Keep the live value, or ask your agent to propose again from it.{" "}
+          {said === null ? null : <>What MIA read: {said}.</>}
+        </p>
+      );
+    case "expired":
+      return (
+        <p className="text-sm">
+          Nobody decided before it expired. Nothing was sent; your agent can propose it again.
+        </p>
+      );
+    case "applied":
+    case "reconciled_applied":
+      return (
+        <p className="text-sm">
+          MIA read the value back from {platform} and it matches the proposed value.
+        </p>
+      );
+    case "failed":
+    case "reconciled_failed":
+      return isReadBack(detail) ? (
+        <p className="text-sm">
+          MIA sent the change, but the value read back differs: {said}. Check the campaign in{" "}
+          {platform}; MIA does not retry on its own.
+        </p>
+      ) : (
+        <p className="text-sm">
+          Nothing was changed on {platform}. Reason: {said ?? "not given"}. Next: check the
+          connection, then ask your agent to propose it again.
+        </p>
+      );
+    case "partially_applied":
+    case "reconciled_partially_applied":
+      return (
+        <p className="text-sm">
+          Part of the change holds: {said ?? "see the full review"}. Check the rest in {platform}.
+        </p>
+      );
+    case "unknown":
+      return (
+        <p className="text-sm">
+          MIA lost {platform}&apos;s answer and is reading the live value to learn the outcome.
+          Nothing new is sent to this entity until then. {said}
+        </p>
+      );
+    case "rejected":
+      return (
+        <p className="text-sm">
+          Rejected:{" "}
+          {action.reject_reason_code == null
+            ? "no reason code"
+            : rejectCodeLabel(action.reject_reason_code)}
+          .{" "}
+          {action.reject_reason == null ? null : (
+            <span className="break-words whitespace-pre-wrap">
+              Your note: {action.reject_reason}
+            </span>
+          )}
+        </p>
+      );
+    case "approved":
+      return <p className="text-sm">Approved; it was not sent yet. Retry it on the full review.</p>;
+    case "dispatching":
+      return <p className="text-sm">MIA is sending it to {platform} now.</p>;
+    case "cancelled":
+      return <p className="text-sm">Your agent withdrew it. Nothing was sent.</p>;
+    case "manual_required":
+      return (
+        <p className="text-sm">
+          MIA can&apos;t send this change. Apply it in {platform}, then verify it on the full
+          review.
+        </p>
+      );
+    default:
+      return null;
+  }
+}
+
+function AdTrail({ review, action }: { review: ProposalReview; action: ActionReview }) {
+  const events = review.events.filter((e) => e.action_id === action.action_id);
+  const later = events.filter((e) => e.from_status !== null);
+  return (
+    <section className="space-y-1">
+      <h3 className="text-sm font-semibold">Trail</h3>
+      <ol aria-label="Trail" className="space-y-1">
+        <TrailStep
+          text={`Proposed by ${review.proposed_by} for ${review.project_name}`}
+          at={review.created_at}
+        />
+        <TrailStep
+          text={
+            review.read_tables.length === 0
+              ? "It named no table it read"
+              : `It read ${review.read_tables.join(", ")}`
+          }
+          at={null}
+        />
+        {later.map((event) => (
+          <TrailStep
+            key={`${event.at}-${event.to_status}`}
+            text={`${adState(event.to_status, event.detail).word} · ${actorName(event.actor, review.proposed_by)}`}
+            at={event.at}
+          />
+        ))}
+      </ol>
+    </section>
+  );
+}
+
+function joined(values: unknown[]): string {
+  return values.map(valueText).join(", ");
+}
+
+function AdDetail({ item }: { item: Extract<InboxItem, { kind: "ad" }> }) {
+  const review = useProposalReview(item.proposal.proposal_id);
+  const settings = useWriteSettings();
+  const client = useApi();
+  const queryClient = useQueryClient();
+  const [confirming, setConfirming] = useState(false);
+  const [rejecting, setRejecting] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const action = review.data?.actions.find((a) => a.action_id === item.action.action_id);
+  if (review.data === undefined || action === undefined) {
+    return <QueryFallback query={review} label="change" />;
+  }
+  const data = review.data;
+  const events = data.events.filter((e) => e.action_id === action.action_id);
+  const detail = [...events].reverse().find((e) => e.to_status === action.status)?.detail ?? null;
+  const state = adState(action.status, detail);
+  const current = joined(action.diff.map((d) => d.before));
+  const proposed = joined(action.diff.map((d) => d.after));
+  const applied = action.status === "applied" || action.status === "reconciled_applied";
+
+  async function reject(code: RejectCode, text: string) {
+    setBusy(true);
+    setError(null);
+    const { error: failure, response } = await client.POST("/api/actions/{action_id}/reject", {
+      params: { path: { action_id: action?.action_id ?? "" } },
+      body: { reason_code: code, reason: text === "" ? null : text },
+    });
+    setBusy(false);
+    if (!response.ok) {
+      setError(errorMessage(failure, "The change could not be rejected."));
+      return;
+    }
+    setRejecting(false);
+    void queryClient.invalidateQueries({ queryKey: ACTIONS_QUERY_KEY });
+  }
+
+  return (
+    <div className="space-y-4">
+      <header className="space-y-1">
+        <InboxStateBadge state={state} />
+        <h2 className="text-lg font-semibold break-words">
+          {`${actionLabel(action.action_type)} on ${action.entity}`}
+        </h2>
+        <p className="text-sm break-words text-muted-foreground">
+          {platformLabel(action.source)}
+          {action.connection_name === null ? null : ` · ${action.connection_name}`} · project{" "}
+          {data.project_name}
+        </p>
+      </header>
+      <ValuesTable action={action} readBack={applied} />
+      <StateExplanation action={action} detail={detail} masterOn={settings.data?.master_switch} />
+      {action.status === "pending_approval" ? (
+        <>
+          <DecisionBar
+            keepLabel={`Keep ${current}`}
+            applyLabel={`Apply ${proposed}`}
+            onKeep={() => {
+              setRejecting(true);
+            }}
+            onApply={() => {
+              setConfirming(true);
+            }}
+            note="Enter never applies; click Apply or press Space on it. You approve on the full review, where MIA re-checks the guardrails and asks you to confirm it is you when needed."
+          />
+          <AlertDialog open={confirming} onOpenChange={setConfirming}>
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>{`Apply ${proposed}?`}</AlertDialogTitle>
+                <AlertDialogDescription>
+                  You approve it on the review page. MIA checks the guardrails and the live value
+                  again, asks you to confirm it is you when needed, then sends this one change to{" "}
+                  {platformLabel(action.source)} and reads it back.
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel>Cancel</AlertDialogCancel>
+                <AlertDialogAction asChild>
+                  <Link to="/actions/$proposalId" params={{ proposalId: data.proposal_id }}>
+                    Continue to review
+                  </Link>
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+          <RejectSheet
+            title="Reject this change"
+            open={rejecting}
+            busy={busy}
+            error={error}
+            onOpenChange={setRejecting}
+            onReject={(code, text) => void reject(code, text)}
+          />
+        </>
+      ) : null}
+      <section className="space-y-1">
+        <h3 className="text-sm font-semibold">The agent&apos;s account</h3>
+        <p className="text-xs text-muted-foreground">
+          Written by {data.proposed_by}; not checked by MIA.
+        </p>
+        <p className="text-sm break-words whitespace-pre-wrap">{data.rationale}</p>
+      </section>
+      <AdTrail review={data} action={action} />
+      <Link
+        to="/actions/$proposalId"
+        params={{ proposalId: data.proposal_id }}
+        className="text-sm font-medium underline"
+      >
+        Open the full review
+      </Link>
+    </div>
+  );
+}
+
+function MemoryDetail({ item }: { item: Extract<InboxItem, { kind: "memory" }> }) {
+  const client = useApi();
+  const queryClient = useQueryClient();
+  const [confirming, setConfirming] = useState(false);
+  const [rejecting, setRejecting] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const held = item.held;
+  const path = { params: { path: { project_id: item.projectId, proposal_id: held.proposal_id } } };
+  const title = memoryTitle(held);
+
+  function done() {
+    void queryClient.invalidateQueries({ queryKey: memoryQueryKey(item.projectId) });
+  }
+
+  async function approve() {
+    setBusy(true);
+    setError(null);
+    const { error: failure, response } = await client.POST(
+      "/api/projects/{project_id}/memory/proposals/{proposal_id}/approve",
+      { ...path, body: {} },
+    );
+    setBusy(false);
+    setConfirming(false);
+    if (!response.ok) {
+      setError(errorMessage(failure, "The edit could not be applied."));
+      return;
+    }
+    done();
+  }
+
+  async function reject(code: RejectCode, text: string) {
+    setBusy(true);
+    setError(null);
+    const label = rejectCodeLabel(code);
+    const reason = text === "" ? label : code === "other" ? text : `${label}: ${text}`;
+    const { error: failure, response } = await client.POST(
+      "/api/projects/{project_id}/memory/proposals/{proposal_id}/reject",
+      { ...path, body: { reason } },
+    );
+    setBusy(false);
+    if (!response.ok) {
+      setError(errorMessage(failure, "The edit could not be rejected."));
+      return;
+    }
+    setRejecting(false);
+    done();
+  }
+
+  return (
+    <div className="space-y-4">
+      <header className="space-y-1">
+        <InboxStateBadge state={memoryState(held.proposal_status)} />
+        <h2 className="text-lg font-semibold break-words">{title}</h2>
+        <p className="text-sm break-words text-muted-foreground">
+          Project memory · project {item.projectName}
+        </p>
+      </header>
+      {held.conflict ? (
+        <Alert variant="warning" role="status">
+          <AlertTitle>The note changed since the agent wrote this</AlertTitle>
+          <AlertDescription>
+            Applying it is refused. Keep the note, or edit it in Memory yourself.
+          </AlertDescription>
+        </Alert>
+      ) : null}
+      <section className="space-y-1">
+        <h3 className="text-sm font-semibold">Change</h3>
+        <pre
+          aria-label="Change"
+          className="rounded-md border border-border bg-muted p-3 font-mono text-xs break-words whitespace-pre-wrap"
+        >
+          {held.diff === "" ? "No visible change." : held.diff}
+        </pre>
+      </section>
+      {held.reason === null ? null : (
+        <section className="space-y-1">
+          <h3 className="text-sm font-semibold">The agent&apos;s reason</h3>
+          <p className="text-xs text-muted-foreground">Written by the agent; not checked by MIA.</p>
+          <p className="text-sm break-words whitespace-pre-wrap">{held.reason}</p>
+        </section>
+      )}
+      {error === null || rejecting ? null : <ErrorText>{error}</ErrorText>}
+      {held.proposal_status === "pending" ? (
+        <>
+          <DecisionBar
+            keepLabel="Keep the note as it is"
+            applyLabel="Apply the agent's edit"
+            onKeep={() => {
+              setRejecting(true);
+            }}
+            onApply={() => {
+              setConfirming(true);
+            }}
+            note="Enter never applies; click Apply or press Space on it."
+          />
+          <AlertDialog open={confirming} onOpenChange={setConfirming}>
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>Apply the agent&apos;s edit?</AlertDialogTitle>
+                <AlertDialogDescription>
+                  MIA writes it as a new revision of the note; the note&apos;s history keeps the
+                  version before it.
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel>Cancel</AlertDialogCancel>
+                <AlertDialogAction
+                  disabled={busy}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    void approve();
+                  }}
+                >
+                  Apply
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+          <RejectSheet
+            title="Reject this edit"
+            open={rejecting}
+            busy={busy}
+            error={error}
+            onOpenChange={setRejecting}
+            onReject={(code, text) => void reject(code, text)}
+          />
+        </>
+      ) : null}
+      <section className="space-y-1">
+        <h3 className="text-sm font-semibold">Trail</h3>
+        <ol aria-label="Trail" className="space-y-1">
+          <TrailStep
+            text={`Proposed by ${held.client_name ?? "Agent"} for ${item.projectName}`}
+            at={held.created_at}
+          />
+          <TrailStep
+            text={
+              held.sources.length === 0
+                ? "It cites no source"
+                : `It cites ${held.sources.join(", ")}`
+            }
+            at={null}
+          />
+          {held.proposal_status === "pending" ? null : (
+            <TrailStep
+              text={`${memoryState(held.proposal_status).word} · Admin`}
+              at={held.decided_at}
+            />
+          )}
+        </ol>
+      </section>
+      <Link
+        to="/projects/$projectId/memory"
+        params={{ projectId: item.projectId }}
+        search={{ review: true }}
+        className="text-sm font-medium underline"
+      >
+        Open in Memory
+      </Link>
+    </div>
+  );
+}
+
+/** The detail pane of the inbox: the selected item with its state, values, decision bar and trail. */
+export function InboxDetail({ item }: { item: InboxItem | undefined }) {
+  return (
+    <section
+      aria-label="Selected item"
+      className="min-w-0 space-y-4 rounded-lg border border-border bg-background p-4"
+    >
+      {item === undefined ? (
+        <p className="text-sm text-muted-foreground">Pick an item to see it here.</p>
+      ) : item.kind === "ad" ? (
+        <AdDetail key={item.key} item={item} />
+      ) : (
+        <MemoryDetail key={item.key} item={item} />
+      )}
+    </section>
+  );
+}
