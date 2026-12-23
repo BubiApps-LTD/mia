@@ -821,3 +821,9 @@ infra/scripts/gate memory:budget
 - [x] ⛓P21.09 **P21.10 — The panel's key backup line works for every install path (P21-R0-6).** Spec: [P21](../product/public-readiness-setup-tasks.md#p2110). Kaynak: P21 faz review.
 - [x] **P21.11 — The setup principal reads `portfolio` when every project is a demo project (P21-R1-1).** Spec: [P21](../product/public-readiness-setup-tasks.md#p2111). Kaynak: P21 faz review. Kritik yol.
 - [x] ⛓P21.03,P21.04,P21.05,P21.08,P17.32,P21.09 **P21.06 — Scenario `scn_time_to_first_answer` and the `tools/list` size (J-28).** Spec: [P21](../product/public-readiness-setup-tasks.md#p2106). Kritik yol.
+
+## P16 closed review tasks (moved 2026-12-23)
+
+- [x] ⛓P16.10 **P16.29 — A replacement printed link can hide a completed token reveal.** `backend/migrations/versions/0040_human_link_elicited.py:32`: a pending reveal link printed on revision 0039 is replaced after the upgrade, and the poll then reads only the newer unused link, so completing the original link leaves `pending` and a second completion makes a second active token. Kaynak: P16 faz review.
+- [x] ⛓P16.10 **P16.31 — Bilinen sorun: a pending poll can issue a fresh reveal link after the step completes.** `backend/mia/state/human_links.py:217`: two polls select the same unused elicited link, the first replacement is completed (the original expires with `used_at` null), and the second poll's `replace()` checks only `used_at`, so it returns a second live link and completing it issues a second token. Kaynak: P16 faz review.
+- [x] ⛓P16.10 **P16.32 — An older completion can be reported for a fresh link created in the same second.** `backend/mia/mcp/elicit.py:197`: `used_at` equals the fresh link's `created_at` at whole-second precision, so the poll returns done for the older reveal while the new page is pending. Kaynak: P16 faz review.
