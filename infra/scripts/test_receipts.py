@@ -442,12 +442,14 @@ RUNLOG_APPEND_RATCHET = 1797034452
 # P21.07: 00cddc92 shortened the row 4d6372e1 added to the line budget instead of appending
 # P22.05: 6ad722a6 (P22.06 review) shortened the row 1d8cc452 added (2,418 bytes) to the line budget
 # P23.03: e7206ac9 (P23.04) shortened the row 15a998bb added (2,486 bytes) to the line budget
+# P24.01: 12607d12 (P24.12 review) shortened the row 873d0197 added (2,091 bytes) to the line budget
 REWRITTEN_RUNLOG_ROWS = {('P18.14', '2026-12-12T00:49Z'): 'b4a099c7', ('P19.05', '2026-12-12T05:10Z'): 'fc6be528',
                          ('P17.41', '2026-12-12T20:45Z'): '68633ba8', ('P16.10', '2026-12-21T12:20Z'): '4158a06f',
                          ('P18.19', '2026-12-21T21:38Z'): 'e4e21532',
                          ('P21.07', '2026-12-21T23:42Z'): '00cddc92',
                          ('P22.05', '2026-12-22T15:47Z'): '6ad722a6',
-                         ('P23.03', '2026-12-22T22:01Z'): 'e7206ac9'}
+                         ('P23.03', '2026-12-22T22:01Z'): 'e7206ac9',
+                         ('P24.01', '2026-12-22T23:56Z'): '12607d12'}
 
 
 def runlog_rows_rewritten(log_patch, since=RUNLOG_APPEND_RATCHET, rewritten=REWRITTEN_RUNLOG_ROWS):
