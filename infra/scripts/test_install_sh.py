@@ -438,8 +438,10 @@ def test_rerun_keeps_the_key_and_a_main_installer_folder_upgrades():
 def test_an_exported_cdpath_keeps_a_relative_mia_dir_one_path():
     """P21.13: from /srv with MIA_DIR=mia and an exported CDPATH=/srv, `cd` prints the folder it found and `pwd`
     prints it again. The installer resolves MIA_DIR to that one absolute folder, so the compose file, the key and
-    every compose call name it (no path with a line break)."""
-    with tempfile.TemporaryDirectory() as home:
+    every compose call name it (no path with a line break). P21.14: the temp folder is resolved first, because
+    with TMPDIR behind a symlink `cd`/`pwd` in /bin/sh print the physical path, not the alias."""
+    with tempfile.TemporaryDirectory() as tmp:
+        home = os.path.realpath(tmp)
         srv = os.path.join(home, 'srv')
         os.makedirs(srv)
         target = os.path.join(srv, 'mia')

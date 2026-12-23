@@ -79,7 +79,7 @@ P19 — Project memory: panel, curation and portability, IN_PROGRESS on 2026-12-
 ## P21
 
 - 2026-12-22: the chain parked P21 on P21-R0-1 (a plain `docker compose up` upgrade of an existing install no longer mounted its key) and P21-FIX-3 (an upgrade test read git history and failed in a shallow checkout). The eight tasks' work was restored on the branch. P21.09 removes the cause: the compose file keeps the file secret as on `main`, and the key volume serves only the one-line `docker run`. P21.10 (the panel's backup line on a one-line install) and P21.11 (the `portfolio` read of the setup principal) carry the two deferred review findings. P21.06 stays reopened until `verify:smoke` reports its seconds.
-- 2026-12-22: P21.09–P21.11 done; the phase review's hard finding P21-R2-3 (a `$` in the key path read back from compose) was fixed in the phase. P21.06 is closed with `verify:smoke` at 4c74d2c1: first demo answer after 37 s. P21.12 done (the printed backup line shell-quotes the key path). P21.13 done (a relative `MIA_DIR` under an exported `CDPATH` resolves to one folder).
+- 2026-12-22: P21.09–P21.11 done; the phase review's hard finding P21-R2-3 (a `$` in the key path read back from compose) was fixed in the phase. P21.06 is closed with `verify:smoke` at 4c74d2c1: first demo answer after 37 s. P21.12 done (the printed backup line shell-quotes the key path). P21.13 done (a relative `MIA_DIR` under an exported `CDPATH` resolves to one folder). 2026-12-23: P21.14 done (the CDPATH test resolves its temp folder, so a `TMPDIR` behind a symlink passes).
 
 ## P20
 
