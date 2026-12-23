@@ -393,6 +393,25 @@ def test_reduced_motion_shows_the_question_the_calls_and_the_answer_in_one_frame
         assert len(inside) == len(seen), (layout, 'a line of the reduced-motion frame is off the window')
 
 
+def test_a_capture_records_the_demo_it_was_recorded_on():
+    import record_sessions as rs
+    media = sr.media()
+    keep = rs.REPO, rs.RAW
+    with tempfile.TemporaryDirectory() as d:
+        rs.REPO, rs.RAW = d, os.path.join(d, 'raw')
+        try:
+            os.makedirs(rs.RAW)
+            with open(rs.raw('REC-1', 'jsonl'), 'w', encoding='utf-8') as f:
+                f.write('\n'.join(_stream()) + '\n')
+            rs.capture('REC-1', ['Which campaigns lost installs?'], dict(rs.SHOWN_CONFIG, headersHelper=sr.HELPER),
+                       {'source': 'agent-header', 'scopes': ['read']})
+            with open(os.path.join(d, sr.RECORDINGS, 'REC-1.json'), encoding='utf-8') as f:
+                demo = json.load(f)['demo']
+        finally:
+            rs.REPO, rs.RAW = keep
+    assert demo['hash'] == media.demo_hash(sr.REPO) and demo['truths_version'] == media.truths_version(sr.REPO), demo
+
+
 if __name__ == '__main__':
     tests = [v for k, v in sorted(globals().items()) if k.startswith('test_') and callable(v)]
     failed = 0

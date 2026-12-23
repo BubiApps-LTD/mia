@@ -27,6 +27,8 @@ is not a demo project; a name on the forbidden-name list or a banned brand word 
 
 Usage: media.py [--check] [--strict]      the gate (default)
        media.py --rebuild ID              run ID's generator, write its static siblings, refresh its hashes
+                                          (an asset with a transcript takes its demo hash and truths version
+                                          from the transcript's `demo` header: only a new recording refreshes them)
 Exit: 0 clean · 1 problem
 """
 import argparse
@@ -123,6 +125,23 @@ def truths_version(root=REPO):
     with open(os.path.join(_demo_root(root, TRUTHS), TRUTHS), encoding='utf-8') as f:
         m = re.search(r'^VERSION\s*=\s*(\d+)', f.read(), re.M)
     return int(m.group(1)) if m else None
+
+
+def recorded_demo(root, entry):
+    """(demo hash, truths version) the entry's transcript was recorded on (its `demo` header, written by
+    record_sessions.py), else None: a transcript without one, or an entry without a transcript."""
+    rel = entry.get('transcript')
+    path = os.path.join(root, rel) if rel else None
+    if not path or not os.path.isfile(path):
+        return None
+    try:
+        with open(path, encoding='utf-8') as f:
+            demo = json.load(f).get('demo')
+    except (ValueError, AttributeError):
+        return None
+    if not isinstance(demo, dict) or not demo.get('hash'):
+        return None
+    return demo['hash'], demo.get('truths_version')
 
 
 def demo_projects(root=REPO):
@@ -369,6 +388,10 @@ def problems(root=REPO, strict=False):
             elif have != want:
                 drift.append(f'{MANIFEST}: "{aid}" is stale: input {pattern} changed since it was built '
                              f'(run {rebuild})')
+        recorded = recorded_demo(root, a)
+        if recorded and (a['demo_hash'], a['truths_version']) != recorded:
+            drift.append(f'{MANIFEST}: "{aid}" demo hash and truths version are not the demo its transcript was '
+                         f'recorded on ({a["transcript"]}: {recorded[0]}, truths {recorded[1]}; run {rebuild})')
         if a['demo_hash'] is not None:
             current_demo = current_demo or demo_hash(root)
             if a['demo_hash'] != current_demo:
@@ -516,10 +539,23 @@ def rebuild(root, asset_id):
             with open(os.path.join(root, rel), 'w', encoding='utf-8') as f:
                 f.write(still)
     entry['inputs'] = {p: input_hash(root, p) for p in entry['inputs']}
-    if entry['demo_hash'] is not None:
-        entry['demo_hash'] = demo_hash(root)
-    if entry['truths_version'] is not None:
-        entry['truths_version'] = truths_version(root)
+    # the demo an asset shows is the demo its transcript was recorded on, never the demo of today: a re-render
+    # of an old recording stays stale until the session is recorded again (record_sessions.py)
+    recorded = recorded_demo(root, entry)
+    if recorded:
+        if entry['demo_hash'] is not None:
+            entry['demo_hash'] = recorded[0]
+        if entry['truths_version'] is not None:
+            entry['truths_version'] = recorded[1]
+    elif entry.get('transcript'):
+        if entry['demo_hash'] is not None or entry['truths_version'] is not None:
+            print(f'media.py: {entry["transcript"]} names no demo it was recorded on; "{asset_id}" keeps its '
+                  'demo hash and truths version (re-record it to refresh them)')
+    else:
+        if entry['demo_hash'] is not None:
+            entry['demo_hash'] = demo_hash(root)
+        if entry['truths_version'] is not None:
+            entry['truths_version'] = truths_version(root)
     with open(path, 'w', encoding='utf-8') as f:
         json.dump(data, f, indent=1, ensure_ascii=False)
         f.write('\n')

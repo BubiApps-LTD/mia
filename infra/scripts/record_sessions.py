@@ -352,8 +352,11 @@ def capture(name, prompts, server_shown, token, events_first=()):
     head.update({
         'name': name,
         'data': DATA,
+        # the demo this session ran on: media.py takes the asset's demo hash and truths version from here, so a
+        # re-render of an old recording never counts as current after the demo changes
         'demo': {'end': DEMO_END, 'pinned_by': f'setup_step(mode=demo, end={DEMO_END}) in REC-0, like '
-                                               f'mia demo --end {DEMO_END}'},
+                                               f'mia demo --end {DEMO_END}',
+                 'hash': sr.media().demo_hash(REPO), 'truths_version': sr.media().truths_version(REPO)},
         'mcp_config': server_shown,
         'token': token,
         'human_steps': HUMAN.get(name, ['none in this session (the instance and the agent REC-0 set up)']),

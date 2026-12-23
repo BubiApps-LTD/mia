@@ -226,6 +226,37 @@ def test_the_repository_passes_and_the_gate_is_wired():
     assert r.returncode == 0, r.stdout + r.stderr
 
 
+def _demo_entry(d, recorded):
+    """The fixture with an entry that shows demo data, built when the demo was `sha256:old`, truths 1;
+    `recorded`: the demo header its transcript carries (None: a transcript without one)."""
+    t = dict(TRANSCRIPT)
+    if recorded is not None:
+        t['demo'] = dict(recorded)
+    manifest = build(d, transcript=t)
+    manifest['assets'][0].update(demo_hash='sha256:old', truths_version=1)
+    write(d, media.MANIFEST, json.dumps(manifest, indent=1) + '\n')
+
+
+def test_a_rebuild_never_marks_an_old_recording_current_with_new_demo_data():
+    current = {'hash': media.demo_hash(REPO), 'truths_version': media.truths_version(REPO)}
+    for recorded in ({'end': '2026-09-30', 'hash': 'sha256:old', 'truths_version': 1}, None):
+        with tempfile.TemporaryDirectory() as d:
+            _demo_entry(d, recorded)
+            assert 'the demo (backend/mia/demo/**) changed' in errors(d), errors(d)
+            media.rebuild(d, 'fig')  # re-renders the same old transcript
+            found = errors(d)
+            assert 'the demo (backend/mia/demo/**) changed' in found and 'truths version 1' in found, (recorded, found)
+            assert 're-record' in found, found
+    with tempfile.TemporaryDirectory() as d:
+        _demo_entry(d, dict(current, end='2026-09-30'))  # re-recorded on the current demo
+        media.rebuild(d, 'fig')
+        assert errors(d) == '', errors(d)
+        entry = json.load(open(os.path.join(d, media.MANIFEST), encoding='utf-8'))['assets'][0]
+        entry['demo_hash'] = 'sha256:other'
+        write(d, media.MANIFEST, json.dumps({'format': 'mia-media-manifest', 'version': 1, 'assets': [entry]}))
+        assert 'not the demo its transcript was recorded on' in errors(d), errors(d)
+
+
 if __name__ == '__main__':
     tests = [v for k, v in sorted(globals().items()) if k.startswith('test_') and callable(v)]
     failed = 0

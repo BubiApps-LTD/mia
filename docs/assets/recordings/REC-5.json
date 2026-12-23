@@ -7,7 +7,9 @@
  "data": "MIA demo data (3 synthetic projects, 12 months to 2026-09-30)",
  "demo": {
   "end": "2026-09-30",
-  "pinned_by": "setup_step(mode=demo, end=2026-09-30) in REC-0, like mia demo --end 2026-09-30"
+  "pinned_by": "setup_step(mode=demo, end=2026-09-30) in REC-0, like mia demo --end 2026-09-30",
+  "hash": "sha256:9c591978b58c824482c04fe465eda66ee94148530a97e04898791329c57db2e4",
+  "truths_version": 4
  },
  "mcp_config": {
   "type": "http",

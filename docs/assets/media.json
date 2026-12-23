@@ -82,7 +82,7 @@
    "generator": "python3 infra/scripts/session_recording.py render --name REC-0",
    "transcript": "docs/assets/recordings/REC-0.json",
    "inputs": {
-    "docs/assets/recordings/REC-0.json": "sha256:6040034e1eeffb69c56cca36c0ca067b40ea5382fa755b8a0d230b3ef047132e",
+    "docs/assets/recordings/REC-0.json": "sha256:6b3099544682999e24f944e7fdb966fd71134d7f967acaeb854fd9a8944306d4",
     "docs/assets/brand/tokens.json": "sha256:dee833dcdf21014897b2767e004e1158f474d711bbabc7e0141ab5351a105fc7"
    },
    "demo_hash": "sha256:9c591978b58c824482c04fe465eda66ee94148530a97e04898791329c57db2e4",
@@ -112,7 +112,7 @@
    "generator": "python3 infra/scripts/session_recording.py render --name REC-1",
    "transcript": "docs/assets/recordings/REC-1.json",
    "inputs": {
-    "docs/assets/recordings/REC-1.json": "sha256:a673689b780ea80f836ce2fd747b55475d6a1986334ebcd40dc4e9f308e8f890",
+    "docs/assets/recordings/REC-1.json": "sha256:a4a91b173411245c73d803a28e4c1bd69633df847ae960328655202c5d3ac7d0",
     "docs/assets/brand/tokens.json": "sha256:dee833dcdf21014897b2767e004e1158f474d711bbabc7e0141ab5351a105fc7"
    },
    "demo_hash": "sha256:9c591978b58c824482c04fe465eda66ee94148530a97e04898791329c57db2e4",
@@ -142,7 +142,7 @@
    "generator": "python3 infra/scripts/session_recording.py render --name REC-2",
    "transcript": "docs/assets/recordings/REC-2.json",
    "inputs": {
-    "docs/assets/recordings/REC-2.json": "sha256:3e59f4c597ff708a664978f24719ac365c8051c20e24a42531dd9389ab2c93e5",
+    "docs/assets/recordings/REC-2.json": "sha256:37ca49e34414e5626b2390a9bd583205a9639766c886c83fc751c351cf874ed1",
     "docs/assets/brand/tokens.json": "sha256:dee833dcdf21014897b2767e004e1158f474d711bbabc7e0141ab5351a105fc7"
    },
    "demo_hash": "sha256:9c591978b58c824482c04fe465eda66ee94148530a97e04898791329c57db2e4",
@@ -172,7 +172,7 @@
    "generator": "python3 infra/scripts/session_recording.py render --name REC-3",
    "transcript": "docs/assets/recordings/REC-3.json",
    "inputs": {
-    "docs/assets/recordings/REC-3.json": "sha256:16235148e3020f26fc49bf45aad697c2fcd001a1368a77a2ffa181dbe7408413",
+    "docs/assets/recordings/REC-3.json": "sha256:4054e29d66b014b6b361cb3f4d870cc978b020f4e633345bd4d7ee0cedb08ab7",
     "docs/assets/brand/tokens.json": "sha256:dee833dcdf21014897b2767e004e1158f474d711bbabc7e0141ab5351a105fc7"
    },
    "demo_hash": "sha256:9c591978b58c824482c04fe465eda66ee94148530a97e04898791329c57db2e4",
@@ -202,7 +202,7 @@
    "generator": "python3 infra/scripts/session_recording.py render --name REC-4",
    "transcript": "docs/assets/recordings/REC-4.json",
    "inputs": {
-    "docs/assets/recordings/REC-4.json": "sha256:d4d3731892ab9e9e51139e43997a1c439b5793026c81142f5fd5df41286b66f7",
+    "docs/assets/recordings/REC-4.json": "sha256:ed03d2d0c0845bb2f14cbfdc0ad6448976da1b9423bc0db8015cd91e5858d3b9",
     "docs/assets/brand/tokens.json": "sha256:dee833dcdf21014897b2767e004e1158f474d711bbabc7e0141ab5351a105fc7"
    },
    "demo_hash": "sha256:9c591978b58c824482c04fe465eda66ee94148530a97e04898791329c57db2e4",
@@ -233,7 +233,7 @@
    "generator": "python3 infra/scripts/session_recording.py render --name REC-5",
    "transcript": "docs/assets/recordings/REC-5.json",
    "inputs": {
-    "docs/assets/recordings/REC-5.json": "sha256:b01734c4c40a25306b2914caa7e5bbc0b501e973f1a273e021189fc0fcf6d00b",
+    "docs/assets/recordings/REC-5.json": "sha256:231140468120daf2887a5d0542b8f57c8c8f1001057fc194a84ed4ca42ce6e92",
     "docs/assets/brand/tokens.json": "sha256:dee833dcdf21014897b2767e004e1158f474d711bbabc7e0141ab5351a105fc7"
    },
    "demo_hash": "sha256:9c591978b58c824482c04fe465eda66ee94148530a97e04898791329c57db2e4",
@@ -263,7 +263,7 @@
    "generator": "python3 infra/scripts/session_recording.py render --name REC-6",
    "transcript": "docs/assets/recordings/REC-6.json",
    "inputs": {
-    "docs/assets/recordings/REC-6.json": "sha256:65f607f7d7607cb95518f603e11d7f69327adc7f9198395762fccad2d74fa79e",
+    "docs/assets/recordings/REC-6.json": "sha256:10cad071af4dad334bcfd82bbce4d9462b654e9e1e7601bffa7d241f080e095d",
     "docs/assets/brand/tokens.json": "sha256:dee833dcdf21014897b2767e004e1158f474d711bbabc7e0141ab5351a105fc7"
    },
    "demo_hash": "sha256:9c591978b58c824482c04fe465eda66ee94148530a97e04898791329c57db2e4",
@@ -294,7 +294,7 @@
    "transcript": "docs/assets/recordings/REC-1.json",
    "inputs": {
     "docs/assets/readme/hero.json": "sha256:45fc8123d72f10cefe9a047f626c8d52aeca8e6d8e72467cbff98062c93bb5b6",
-    "docs/assets/recordings/REC-1.json": "sha256:a673689b780ea80f836ce2fd747b55475d6a1986334ebcd40dc4e9f308e8f890",
+    "docs/assets/recordings/REC-1.json": "sha256:a4a91b173411245c73d803a28e4c1bd69633df847ae960328655202c5d3ac7d0",
     "docs/assets/brand/tokens.json": "sha256:dee833dcdf21014897b2767e004e1158f474d711bbabc7e0141ab5351a105fc7",
     "docs/assets/brand/source-marks.json": "sha256:2ef936acbdcc0524084c78ec9bf692a714ebbcea40bfa43b3ec4fe66372ae08c",
     "site/src/data/source-grid.json": "sha256:a81b02a078bf8db537c8bc38b408fdd0f5c40b003054cc06ec724bdf1aaa9628",
