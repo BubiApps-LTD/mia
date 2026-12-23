@@ -22,7 +22,9 @@ scripted human:
 Every stream line is wrapped as {"t": seconds on the recording's clock, "e": event} in
 docs/assets/recordings/raw/ (git-ignored; never committed). `session_recording.py` turns the stream into the
 committed transcript; this script adds the header: the client, model, MCP config (the URL written as
-`<MIA_LOCAL_URL>/mcp`), the token's source and scopes, the pinned demo end and the human steps.
+`<MIA_LOCAL_URL>/mcp`), the token's source and scopes, the pinned demo end and the human steps. The demo
+hash and truths version are those of the demo inside the container's image; a capture is refused when they
+differ from the work tree's (an image built before the demo changed: rebuild `mia:dev`).
 
 Order: REC-0 starts a fresh container and sets MIA up with the demo pinned to end on DEMO_END; REC-1, REC-2,
 REC-5, REC-6 and REC-3 (its conversation one first) use that instance with the agent REC-0 allowed; REC-4
@@ -282,6 +284,20 @@ def stop():
     subprocess.run(['docker', 'rm', '-fv', cid], capture_output=True)
 
 
+def image_demo():
+    """(demo hash, truths version) of the demo inside the running container's image: the data the session ran
+    on, hashed as media.py hashes the work tree's backend/mia/demo."""
+    where = subprocess.run(['docker', 'exec', CONTAINER, 'python', '-c',
+                            'import mia.demo, os; print(os.path.dirname(mia.demo.__file__))'],
+                           capture_output=True, text=True, check=True).stdout.strip()
+    import tempfile
+    with tempfile.TemporaryDirectory(dir=RAW) as d:
+        os.makedirs(os.path.join(d, 'backend/mia'))
+        subprocess.run(['docker', 'cp', f'{CONTAINER}:{where}', os.path.join(d, sr.media().DEMO)],
+                       capture_output=True, check=True)
+        return sr.media().demo_hash(d), sr.media().truths_version(d)
+
+
 def wait_for_demo(name):
     """REC-0, between its turns: the human watches MIA's setup page until the demo load is done."""
     b = Browser()
@@ -388,6 +404,12 @@ def capture(name, prompts, server_shown, token, events_first=()):
     if start_at is None and first:
         start_at = min(e['t'] for e in first)
     t = sr.transcript_from_stream(lines, prompts, start=start_at, events=events)
+    demo_hash, truths = sr.media().demo_hash(REPO), sr.media().truths_version(REPO)
+    ran_on = image_demo()
+    if ran_on != (demo_hash, truths):
+        raise SystemExit(f'record_sessions: {name} ran on the demo in the {IMAGE} image (hash {ran_on[0]}, '
+                         f'truths {ran_on[1]}), not on the work tree\'s (hash {demo_hash}, truths {truths}); '
+                         f'nothing was written: rebuild {IMAGE} (docker build -t {IMAGE} .) and record again')
     head = {k: t[k] for k in ('format', 'version', 'client', 'model')}
     head.update({
         'name': name,
@@ -396,7 +418,7 @@ def capture(name, prompts, server_shown, token, events_first=()):
         # re-render of an old recording never counts as current after the demo changes
         'demo': {'end': DEMO_END, 'pinned_by': f'setup_step(mode=demo, end={DEMO_END}) in REC-0, like '
                                                f'mia demo --end {DEMO_END}',
-                 'hash': sr.media().demo_hash(REPO), 'truths_version': sr.media().truths_version(REPO)},
+                 'hash': demo_hash, 'truths_version': truths},
         'mcp_config': server_shown,
         'token': token,
         'human_steps': HUMAN.get(name, ['none in this session (the instance and the agent REC-0 set up)']),

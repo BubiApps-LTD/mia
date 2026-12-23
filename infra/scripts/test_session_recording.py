@@ -395,23 +395,44 @@ def test_reduced_motion_shows_the_question_the_calls_and_the_answer_in_one_frame
         assert len(inside) == len(seen), (layout, 'a line of the reduced-motion frame is off the window')
 
 
+def _capture_rec1(rs, d, image_demo):
+    keep = rs.REPO, rs.RAW, rs.image_demo
+    rs.REPO, rs.RAW, rs.image_demo = d, os.path.join(d, 'raw'), image_demo
+    try:
+        os.makedirs(rs.RAW, exist_ok=True)
+        with open(rs.raw('REC-1', 'jsonl'), 'w', encoding='utf-8') as f:
+            f.write('\n'.join(_stream()) + '\n')
+        rs.capture('REC-1', ['Which campaigns lost installs?'], dict(rs.SHOWN_CONFIG, headersHelper=sr.HELPER),
+                   {'source': 'agent-header', 'scopes': ['read']})
+        with open(os.path.join(d, sr.RECORDINGS, 'REC-1.json'), encoding='utf-8') as f:
+            return json.load(f)['demo']
+    finally:
+        rs.REPO, rs.RAW, rs.image_demo = keep
+
+
 def test_a_capture_records_the_demo_it_was_recorded_on():
     import record_sessions as rs
     media = sr.media()
-    keep = rs.REPO, rs.RAW
+    current = (media.demo_hash(sr.REPO), media.truths_version(sr.REPO))
     with tempfile.TemporaryDirectory() as d:
-        rs.REPO, rs.RAW = d, os.path.join(d, 'raw')
-        try:
-            os.makedirs(rs.RAW)
-            with open(rs.raw('REC-1', 'jsonl'), 'w', encoding='utf-8') as f:
-                f.write('\n'.join(_stream()) + '\n')
-            rs.capture('REC-1', ['Which campaigns lost installs?'], dict(rs.SHOWN_CONFIG, headersHelper=sr.HELPER),
-                       {'source': 'agent-header', 'scopes': ['read']})
-            with open(os.path.join(d, sr.RECORDINGS, 'REC-1.json'), encoding='utf-8') as f:
-                demo = json.load(f)['demo']
-        finally:
-            rs.REPO, rs.RAW = keep
-    assert demo['hash'] == media.demo_hash(sr.REPO) and demo['truths_version'] == media.truths_version(sr.REPO), demo
+        demo = _capture_rec1(rs, d, lambda: current)
+    assert (demo['hash'], demo['truths_version']) == current, demo
+
+
+def test_a_capture_on_an_image_with_an_older_demo_is_refused():
+    """The session ran on the demo inside the container's image: an image built before the demo changed in the
+    work tree must not be captured under the work tree's demo hash (media.py would count it as current)."""
+    import record_sessions as rs
+    media = sr.media()
+    current = media.truths_version(sr.REPO)
+    for stale in (('sha256:' + '0' * 64, current), (media.demo_hash(sr.REPO), (current or 0) + 1)):
+        with tempfile.TemporaryDirectory() as d:
+            try:
+                _capture_rec1(rs, d, lambda: stale)
+                raise AssertionError(f'captured a session run on demo {stale}')
+            except SystemExit as e:
+                assert 'rebuild' in str(e), e
+            assert not os.path.exists(os.path.join(d, sr.RECORDINGS, 'REC-1.json')), 'nothing is written'
 
 
 def test_rec4_takes_its_token_from_the_single_use_reveal_page():
