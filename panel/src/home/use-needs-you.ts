@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import {
+  useActions,
+  useConnections,
+  useHeldWrites,
+  useOpenRequests,
+  useUnassigned,
+} from "@/api/queries";
+import { type NeedsYou, needsYou } from "@/home/needs-you";
+
+/**
+ * The queries behind Needs you, read once for Home and the sidebar (the same cached queries the
+ * Approvals and Connections pages use), and the one selector over them (P24.02, J-20).
+ */
+export function useNeedsYou(): NeedsYou & { failed: string[] } {
+  const actions = useActions("open");
+  const held = useHeldWrites();
+  const connections = useConnections();
+  const openRequests = useOpenRequests();
+  const unassigned = useUnassigned();
+  const failed = [
+    ...(actions.isError ? ["approvals"] : []),
+    ...held.failed.map((p) => `held memory edits of ${p}`),
+    ...(connections.isError ? ["connections"] : []),
+    ...(openRequests.isError ? ["open requests"] : []),
+    ...(unassigned.isError ? ["unassigned items"] : []),
+  ];
+  return {
+    ...needsYou({
+      actions: actions.data,
+      held: held.loading || held.failed.length > 0 ? undefined : held.held,
+      connections: connections.data,
+      openRequests: openRequests.data,
+      unassigned: unassigned.data,
+    }),
+    failed,
+  };
+}

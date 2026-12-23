@@ -579,16 +579,34 @@ export function activityQuery(filters: ActivityFilters): URLSearchParams {
   return params;
 }
 
-/** The Activity stream (`GET /api/activity`), newest first, one page per "Show older" (cursor). */
-export function useActivity(filters: ActivityFilters) {
+/**
+ * The Activity stream (`GET /api/activity`), newest first, one page per "Show older" (cursor). Home
+ * (P24.02) reads a short first page (`limit`) and, with `pollWhileEmpty`, reads it again that often (ms)
+ * while the first page is empty: it waits for the first agent call.
+ */
+export function useActivity(
+  filters: ActivityFilters,
+  options: { limit?: number; pollWhileEmpty?: number } = {},
+) {
   const client = useApi();
+  const { limit, pollWhileEmpty } = options;
   return useInfiniteQuery({
-    queryKey: ["activity", filters] as const,
+    queryKey: ["activity", filters, limit ?? null] as const,
     initialPageParam: null as string | null,
     getNextPageParam: (last: ActivityPage) => last.next_cursor,
+    refetchInterval: (query) =>
+      pollWhileEmpty !== undefined && query.state.data?.pages[0]?.events.length === 0
+        ? pollWhileEmpty
+        : false,
     queryFn: async ({ pageParam }): Promise<ActivityPage> => {
       const { data, error } = await client.GET("/api/activity", {
-        params: { query: { ...filters, ...(pageParam === null ? {} : { cursor: pageParam }) } },
+        params: {
+          query: {
+            ...filters,
+            ...(limit === undefined ? {} : { limit }),
+            ...(pageParam === null ? {} : { cursor: pageParam }),
+          },
+        },
       });
       if (data === undefined)
         throw new Error(errorMessage(error, "The activity is not available."));

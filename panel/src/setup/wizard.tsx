@@ -221,7 +221,7 @@ function FinishLater({ step }: { step: StepNumber }) {
         aria-describedby={hintId}
         onClick={() => {
           finishSetupLater(step);
-          void navigate({ to: "/" });
+          void navigate({ to: "/projects" });
         }}
       >
         Finish later
@@ -1209,7 +1209,7 @@ function DoneStep({ setup }: { setup: SetupState }) {
       )}
       <StepActions>
         <Button asChild>
-          <Link to="/">Go to projects</Link>
+          <Link to="/projects">Go to projects</Link>
         </Button>
         <Button asChild variant="outline">
           <Link to="/agents">Open Agents</Link>

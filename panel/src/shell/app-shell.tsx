@@ -19,14 +19,9 @@ import {
 import { Fragment, type ReactNode, useEffect, useId } from "react";
 
 import { QueryFallback } from "@/components/states";
-import {
-  useActions,
-  useAuthStatus,
-  useConnection,
-  useProjects,
-  useSystemInfo,
-} from "@/api/queries";
+import { useAuthStatus, useConnection, useProjects, useSystemInfo } from "@/api/queries";
 import { BrandLogo } from "@/components/brand-logo";
+import { useNeedsYou } from "@/home/use-needs-you";
 import { FreshnessPill } from "@/shell/freshness-pill";
 import { SignOutButton } from "@/components/sign-out-button";
 import { useSignOut } from "@/components/use-sign-out";
@@ -315,17 +310,22 @@ function ProjectSwitcher({ pathname }: { pathname: string }) {
   );
 }
 
-/** The badge count: approvals waiting for the owner (U-02), only once the query has answered. */
+/**
+ * The badge counts from Home's Needs you selector (P24.02, J-20): Approvals counts ad changes and held
+ * memory edits waiting for the owner (U-02), Connections failing or expiring keys, open key pages and
+ * unassigned items; together they equal Home's headline. A badge shows only once its queries answered.
+ */
 function useBadges(): Partial<Record<NavKey, string>> {
-  const actions = useActions("open");
+  const { badges: counts } = useNeedsYou();
   const badges: Partial<Record<NavKey, string>> = {};
-  const pending = actions.data?.pending_approval ?? 0;
-  if (pending > 0) badges.approvals = String(pending);
+  if (counts.approvals !== undefined) badges.approvals = String(counts.approvals);
+  if (counts.connections !== undefined) badges.connections = String(counts.connections);
   return badges;
 }
 
 const BADGE_WORDS: Partial<Record<NavKey, string>> = {
-  approvals: "waiting for approval",
+  approvals: "waiting for you",
+  connections: "need you",
 };
 
 function MainNav({ pathname }: { pathname: string }) {

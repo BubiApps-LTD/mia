@@ -12,7 +12,7 @@ import {
 import { type InboxSearch, parseInboxSearch } from "@/actions/inbox";
 import { type DataSearch, parseDataSearch } from "@/data/search";
 import { repoCitation } from "@/projects/repo-source";
-import { HomePage } from "@/routes/home";
+import { HomePage, ProjectsPage } from "@/routes/home";
 import { LoginPage } from "@/routes/login";
 import { NotFoundPage } from "@/routes/not-found";
 import { RootLayout } from "@/routes/root";
@@ -21,7 +21,7 @@ import { OuterFrame, ShellGate } from "@/shell/app-shell";
 import { lazyPage, preloading } from "@/shell/lazy-page";
 import { PageError, PagePending } from "@/shell/page-states";
 
-// P24.17 (ADR-0063): the shell, sign-in and Home are in the entry chunk; every other page loads on demand,
+// P24.17 (ADR-0063): the shell, sign-in, Home and the Projects list are in the entry chunk; every other page loads on demand,
 // one chunk per area. While a chunk loads the page area shows the loading state; a chunk that fails to load
 // shows the error state with Reload.
 const LAZY = { pendingComponent: PagePending, errorComponent: PageError } as const;
@@ -189,11 +189,11 @@ const homeRoute = createRoute({
   component: HomePage,
 });
 
-// P24.01 (ADR-0060): the Projects list has its own path; `/` keeps it until Home lands (P24.02).
+// P24.01 (ADR-0060): the Projects list has its own path; `/` is Home (P24.02).
 const projectsRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/projects",
-  component: HomePage,
+  component: ProjectsPage,
 });
 
 const activityRoute = createRoute({

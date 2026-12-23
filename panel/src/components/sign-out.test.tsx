@@ -78,7 +78,7 @@ describe("sign out from the account menu (P2.16, P13.04)", () => {
     const router = createAppRouter({ initialPath: "/" });
     render(<App router={router} client={panel.client()} />);
 
-    expect(await screen.findByRole("heading", { level: 1, name: "Projects" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "Home" })).toBeInTheDocument();
     await screen.findByRole("button", { name: /^Account/ });
     await expectAccessible();
 

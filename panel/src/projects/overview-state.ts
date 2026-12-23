@@ -250,7 +250,7 @@ export type FixTarget =
   | { to: "/actions" }
   | { to: "/connections/unassigned" }
   | { to: "/setup"; step?: StepNumber }
-  | { to: "/"; hash: "new-project" }
+  | { to: "/projects"; hash: "new-project" }
   | { to: "/connections/$connectionId"; connectionId: string }
   | { to: "/projects/$projectId/apps" | "/projects/$projectId/sources"; projectId: string };
 
@@ -290,7 +290,7 @@ export function setupChecklist({
   const hasSource = projects.some((p) => projectConnections(p.project_id, connections).length > 0);
   const withoutSource =
     projects.find((p) => projectConnections(p.project_id, connections).length === 0) ?? first;
-  const newProject: FixTarget = { to: "/", hash: "new-project" };
+  const newProject: FixTarget = { to: "/projects", hash: "new-project" };
   const wizard: ChecklistItem[] = setup.completed
     ? []
     : [

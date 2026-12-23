@@ -730,7 +730,10 @@ describe("setup wizard", () => {
     expect(writeText).toHaveBeenCalledWith(DEMO_QUESTIONS[0]?.text);
     expect(await screen.findByText("Question copied")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
-    expect(screen.getByRole("link", { name: "Go to projects" })).toHaveAttribute("href", "/");
+    expect(screen.getByRole("link", { name: "Go to projects" })).toHaveAttribute(
+      "href",
+      "/projects",
+    );
     expect(screen.getByRole("link", { name: "Open Agents" })).toHaveAttribute("href", "/agents");
     expect(panel.completed).toBe(true);
     expect(panel.mode).toBe("demo");
@@ -1417,7 +1420,7 @@ describe("setup wizard", () => {
     click("Finish later");
 
     expect(await screen.findByRole("heading", { level: 1, name: "Projects" })).toBeInTheDocument();
-    expect(router.state.location.pathname).toBe("/");
+    expect(router.state.location.pathname).toBe("/projects");
     expect(panel.signOuts).toBe(0);
     expect(panel.signedIn).toBe(true);
     await expectAccessible();

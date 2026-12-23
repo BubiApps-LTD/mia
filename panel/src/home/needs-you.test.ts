@@ -1,0 +1,253 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import { describe, expect, it } from "vitest";
+
+import {
+  connection,
+  failing,
+  held,
+  NO_REQUESTS,
+  NO_UNASSIGNED,
+  proposal,
+  session,
+} from "@/home/home-fixture";
+import { agentActivityLabel, needsYou, needsYouHeadline, projectFreshness } from "@/home/needs-you";
+
+// P24.02 (J-20, J-40): one selector feeds the Home headline, the Needs you rows and the sidebar badges,
+// so the three numbers are always the same. The expected counts come from the task spec.
+
+const NOW = new Date("2026-12-21T14:12:00Z");
+
+const HELD = [{ projectId: "p-puzzle", projectName: "Puzzle Pals", proposals: [held("m-1")] }];
+
+describe("needsYou", () => {
+  it("three proposals, one held write and one failing key: headline 5, five rows, badges sum 5", () => {
+    const result = needsYou({
+      actions: {
+        pending_approval: 3,
+        proposals: [proposal("p-1"), proposal("p-2"), proposal("p-3")],
+      },
+      held: HELD,
+      connections: [failing("c-rc"), connection("c-ok", { source: "app_store" })],
+      openRequests: NO_REQUESTS,
+      unassigned: NO_UNASSIGNED,
+      now: NOW,
+    });
+    expect(result.complete).toBe(true);
+    expect(result.total).toBe(5);
+    expect(result.rows).toHaveLength(5);
+    expect(needsYouHeadline(result.total)).toBe("Five items need you.");
+    expect(result.badges).toEqual({ approvals: 4, connections: 1 });
+    const badgeSum = Object.values(result.badges).reduce((n, b) => n + b, 0);
+    expect(badgeSum).toBe(5);
+    // every row has exactly one verb
+    expect(result.rows.map((r) => r.verb).sort()).toEqual([
+      "Replace key",
+      "Review",
+      "Review",
+      "Review",
+      "Review",
+    ]);
+  });
+
+  it("gives no badge and no headline number until every query answered", () => {
+    const loading = needsYou({ now: NOW });
+    expect(loading.complete).toBe(false);
+    expect(loading.badges).toEqual({});
+
+    // approvals answered, connections still loading: only the Approvals badge
+    const half = needsYou({
+      actions: { pending_approval: 1, proposals: [proposal("p-1")] },
+      held: [],
+      now: NOW,
+    });
+    expect(half.complete).toBe(false);
+    expect(half.badges).toEqual({ approvals: 1 });
+  });
+
+  it("counts only what waits: decided actions and decided memory edits are no rows", () => {
+    const result = needsYou({
+      actions: {
+        pending_approval: 0,
+        proposals: [
+          proposal("p-1", {
+            actions: [
+              {
+                action_id: "a",
+                action_type: "set_budget",
+                entity: "x",
+                source: "google_ads",
+                status: "applied",
+              },
+            ],
+          }),
+        ],
+      },
+      held: [
+        {
+          projectId: "p-puzzle",
+          projectName: "Puzzle Pals",
+          proposals: [held("m-1", { proposal_status: "approved" })],
+        },
+      ],
+      connections: [],
+      openRequests: NO_REQUESTS,
+      unassigned: NO_UNASSIGNED,
+      now: NOW,
+    });
+    expect(result.total).toBe(0);
+    expect(result.badges).toEqual({});
+    expect(needsYouHeadline(0)).toBe("Nothing needs you.");
+    expect(needsYouHeadline(1)).toBe("One item needs you.");
+    expect(needsYouHeadline(12)).toBe("12 items need you.");
+  });
+
+  it("lists open key pages and unassigned items under Connections, never a review page twice", () => {
+    const result = needsYou({
+      actions: { pending_approval: 0, proposals: [] },
+      held: [],
+      connections: [],
+      openRequests: {
+        requests: [
+          {
+            purpose: "credential",
+            requester: "Claude Code",
+            connection_id: "c-1",
+            connection_name: "AdMob",
+            project_id: "p-puzzle",
+            project_name: "Puzzle Pals",
+            action_id: null,
+            created_at: "2026-12-21T14:00:00Z",
+            expires_at: "2026-12-21T14:15:00Z",
+            write_key: false,
+          },
+          {
+            purpose: "review",
+            requester: "Claude Code",
+            connection_id: null,
+            connection_name: null,
+            project_id: "p-puzzle",
+            project_name: "Puzzle Pals",
+            action_id: "a-1",
+            created_at: "2026-12-21T14:00:00Z",
+            expires_at: "2026-12-21T14:15:00Z",
+            write_key: false,
+          },
+        ],
+      },
+      unassigned: {
+        ...NO_UNASSIGNED,
+        campaigns: [
+          {
+            kind: "campaign",
+            name: "Website traffic us",
+            account_id: "1",
+            assigned_project_id: null,
+            connections: [],
+            reason: "unbound",
+            source: "google_ads",
+            status: null,
+            value: "1",
+          },
+          {
+            kind: "campaign",
+            name: "Website traffic eu",
+            account_id: "2",
+            assigned_project_id: "p-puzzle",
+            connections: [],
+            reason: "unbound",
+            source: "google_ads",
+            status: null,
+            value: "2",
+          },
+        ] as typeof NO_UNASSIGNED.campaigns,
+      },
+      now: NOW,
+    });
+    expect(result.rows.map((r) => r.kind)).toEqual(["request", "unassigned"]);
+    expect(result.rows[1]?.title).toBe("1 item isn't in a project yet");
+    expect(result.badges).toEqual({ connections: 2 });
+  });
+
+  it("keeps a 300-character text and a non-Latin agent name whole", () => {
+    const long = `${"Budget raise because installs flattened after 12 Dec; ".repeat(6)}end`.slice(
+      0,
+      300,
+    );
+    expect(long).toHaveLength(300);
+    const result = needsYou({
+      actions: {
+        pending_approval: 1,
+        proposals: [
+          proposal("p-1", {
+            proposed_by: "Агент 東京 ✓",
+            actions: [
+              {
+                action_id: "a",
+                action_type: "set_budget",
+                entity: long,
+                source: "google_ads",
+                status: "pending_approval",
+              },
+            ],
+          }),
+        ],
+      },
+      held: [],
+      connections: [],
+      openRequests: NO_REQUESTS,
+      unassigned: NO_UNASSIGNED,
+      now: NOW,
+    });
+    expect(result.rows[0]?.detail).toBe(`Агент 東京 ✓ · ${long}`);
+  });
+});
+
+describe("projectFreshness", () => {
+  it("counts one source in error on two projects once per project × source and labels the unit", () => {
+    const projects = [
+      { project_id: "p-puzzle", name: "Puzzle Pals" },
+      { project_id: "p-habit", name: "Habit Harbor" },
+    ];
+    const shared = failing("c-ads", {
+      source: "google_ads",
+      display_name: "Google Ads",
+      level: "account",
+      owner_project_id: null,
+      projects: [
+        { project_id: "p-puzzle", name: "Puzzle Pals", parts: 1 },
+        { project_id: "p-habit", name: "Habit Harbor", parts: 1 },
+      ],
+    });
+    const rows = projectFreshness([shared, connection("c-rc")], projects, NOW);
+    expect(rows.map((r) => r.name)).toEqual(["Puzzle Pals", "Habit Harbor"]);
+    expect(rows[0]?.label).toBe("2 project × source · 1 Fresh · 1 Failing");
+    expect(rows[1]?.label).toBe("1 project × source · 1 Failing");
+    const failingCells = rows.flatMap((r) => r.cells).filter((c) => c.bucket === "failing");
+    expect(failingCells).toHaveLength(2);
+  });
+
+  it("shows the worse of two connections of one source in one project, and skips empty projects", () => {
+    const rows = projectFreshness(
+      [connection("c-1"), failing("c-2")],
+      [
+        { project_id: "p-puzzle", name: "Puzzle Pals" },
+        { project_id: "p-empty", name: "Empty" },
+      ],
+      NOW,
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.cells).toEqual([
+      { source: "revenuecat", name: "RevenueCat", bucket: "failing", label: "Failing" },
+    ]);
+  });
+});
+
+describe("agentActivityLabel", () => {
+  it("says 2 agents · 29 calls for 29 calls from 2 tokens", () => {
+    const sessions = [session("1", "t-1", 14), session("2", "t-2", 9), session("3", "t-1", 6)];
+    expect(agentActivityLabel(sessions)).toBe("2 agents · 29 calls");
+    expect(agentActivityLabel([session("1", "t-1", 1)])).toBe("1 agent · 1 call");
+    expect(agentActivityLabel([])).toBe("0 agents · 0 calls");
+  });
+});

@@ -1,0 +1,281 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// Home's one selector (P24.02, ADR-0060, J-20, J-40): what needs the owner, the per project x source
+// freshness and the agent activity count. The Home headline, the Needs you rows and the sidebar badges
+// all read `needsYou`, so the headline equals the number of rows and the sum of the badges. A badge is
+// only given once every query it counts has answered (no badge while loading). Counts only: MIA
+// computes no business number here (U-01).
+
+import type {
+  ActionsList,
+  ActivityEvent,
+  ConnectionSummary,
+  OpenRequests,
+  ProjectInfo,
+  UnassignedList,
+} from "@/api/client";
+import type { HeldWrites } from "@/api/queries";
+import { connectionHealth } from "@/connections/state";
+import {
+  type FreshnessBucketKey,
+  freshnessBucket,
+  FRESHNESS_WORDS,
+  plural,
+} from "@/shell/freshness";
+
+/** The connection statuses Home lists as needing the owner: failing keys and keys about to expire. */
+const NEEDS_KEY: ReadonlySet<string> = new Set([
+  "failed",
+  "retrying",
+  "attention",
+  "needs_sign_in",
+  "expiring",
+]);
+
+export type NeedsYouKind = "ad" | "memory" | "connection" | "request" | "unassigned";
+
+/** The sidebar item each kind of row counts towards. */
+export const BADGE_OF: Readonly<Record<NeedsYouKind, "approvals" | "connections">> = {
+  ad: "approvals",
+  memory: "approvals",
+  connection: "connections",
+  request: "connections",
+  unassigned: "connections",
+};
+
+export type NeedsYouLink =
+  | { to: "/actions/$proposalId"; proposalId: string }
+  | { to: "/actions"; item: string }
+  | { to: "/connections/$connectionId"; connectionId: string }
+  | { to: "/connections" }
+  | { to: "/connections/unassigned" };
+
+export interface NeedsYouRow {
+  key: string;
+  kind: NeedsYouKind;
+  /** What waits, in words. */
+  title: string;
+  /** The decisive text (agent name, entity, note, cause): shown whole, never cut (J-17). */
+  detail: string;
+  /** The project it belongs to, when it has one. */
+  project: string | null;
+  /** The one verb of the row (X-02). */
+  verb: string;
+  link: NeedsYouLink;
+  /** ISO 8601 UTC: when it started waiting, for the oldest-first order. */
+  at: string;
+  /** The time shown as "since"; null when no source says when it started. */
+  since: string | null;
+}
+
+/** What each part of Needs you read; `undefined` = that query has not answered (or failed). */
+export interface NeedsYouInput {
+  actions?: ActionsList | undefined;
+  /** The held memory writes of every project, once every project's list answered. */
+  held?: HeldWrites[] | undefined;
+  connections?: ConnectionSummary[] | undefined;
+  openRequests?: OpenRequests | undefined;
+  unassigned?: UnassignedList | undefined;
+  now?: Date;
+}
+
+export interface NeedsYou {
+  rows: NeedsYouRow[];
+  /** Every query answered: the headline may say a number. */
+  complete: boolean;
+  /** Equals `rows.length` once complete. */
+  total: number;
+  /** Per sidebar item; present only when every query it counts answered and the count is above 0. */
+  badges: Partial<Record<"approvals" | "connections", number>>;
+}
+
+/** Every row of Needs you, oldest wait first, and the badge counts from the same rows. */
+export function needsYou(input: NeedsYouInput): NeedsYou {
+  const rows: NeedsYouRow[] = [];
+  const now = input.now ?? new Date();
+  for (const proposal of input.actions?.proposals ?? []) {
+    for (const action of proposal.actions) {
+      if (action.status !== "pending_approval") continue;
+      rows.push({
+        key: `ad.${action.action_id}`,
+        kind: "ad",
+        title: "Ad change waits for your approval",
+        detail: `${proposal.proposed_by} · ${action.entity}`,
+        project: proposal.project_name,
+        verb: "Review",
+        link: { to: "/actions/$proposalId", proposalId: proposal.proposal_id },
+        at: proposal.created_at,
+        since: proposal.created_at,
+      });
+    }
+  }
+  for (const project of input.held ?? []) {
+    for (const write of project.proposals) {
+      if (write.proposal_status !== "pending") continue;
+      rows.push({
+        key: `memory.${project.projectId}.${write.proposal_id}`,
+        kind: "memory",
+        title: "Memory edit held for your review",
+        detail: `${write.client_name ?? write.actor ?? "Agent"} · ${write.title}`,
+        project: project.projectName,
+        verb: "Review",
+        link: { to: "/actions", item: `memory.${project.projectId}.${write.proposal_id}` },
+        at: write.created_at,
+        since: write.created_at,
+      });
+    }
+  }
+  for (const connection of input.connections ?? []) {
+    const health = connectionHealth(connection, now);
+    if (!NEEDS_KEY.has(health.kind)) continue;
+    rows.push({
+      key: `connection.${connection.connection_id}`,
+      kind: "connection",
+      title:
+        health.kind === "expiring"
+          ? `${connection.display_name} key expires soon`
+          : `${connection.display_name} is failing`,
+      detail: health.text,
+      project: connection.projects.map((p) => p.name).join(", ") || null,
+      verb: health.kind === "needs_sign_in" ? "Sign in" : "Replace key",
+      link: { to: "/connections/$connectionId", connectionId: connection.connection_id },
+      at: connection.last_sync_at ?? now.toISOString(),
+      since: null, // the summary does not say when the failure began
+    });
+  }
+  for (const request of input.openRequests?.requests ?? []) {
+    if (request.purpose === "review") continue; // its action is already a row above
+    rows.push({
+      key: `request.${request.connection_id ?? ""}.${request.created_at}`,
+      kind: "request",
+      title:
+        request.purpose === "oauth"
+          ? "A sign-in page waits for you"
+          : "A key entry page waits for you",
+      detail: `${request.requester} · ${request.connection_name ?? "a connection"}`,
+      project: request.project_name,
+      verb: "Open",
+      link: { to: "/connections" },
+      at: request.created_at,
+      since: request.created_at,
+    });
+  }
+  const unassigned = input.unassigned;
+  if (unassigned !== undefined) {
+    const items = [
+      ...unassigned.campaigns,
+      ...unassigned.ad_units,
+      ...unassigned.store_apps,
+    ].filter((i) => i.assigned_project_id === null);
+    if (items.length > 0) {
+      rows.push({
+        key: "unassigned",
+        kind: "unassigned",
+        title: `${plural(items.length, "item")} ${items.length === 1 ? "isn't" : "aren't"} in a project yet`,
+        detail: items.map((i) => i.name ?? i.account_id ?? i.kind).join(", "),
+        project: null,
+        verb: "Assign",
+        link: { to: "/connections/unassigned" },
+        at: unassigned.published_at ?? now.toISOString(),
+        since: null,
+      });
+    }
+  }
+  rows.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+
+  const answered: Record<"approvals" | "connections", boolean> = {
+    approvals: input.actions !== undefined && input.held !== undefined,
+    connections:
+      input.connections !== undefined &&
+      input.openRequests !== undefined &&
+      input.unassigned !== undefined,
+  };
+  const badges: NeedsYou["badges"] = {};
+  for (const nav of ["approvals", "connections"] as const) {
+    if (!answered[nav]) continue;
+    const count = rows.filter((r) => BADGE_OF[r.kind] === nav).length;
+    if (count > 0) badges[nav] = count;
+  }
+  return {
+    rows,
+    complete: answered.approvals && answered.connections,
+    total: rows.length,
+    badges,
+  };
+}
+
+const NUMBER_WORDS = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"];
+
+/** "Five items need you.", "One item needs you.", "Nothing needs you." */
+export function needsYouHeadline(total: number): string {
+  if (total === 0) return "Nothing needs you.";
+  const word = NUMBER_WORDS[total] ?? String(total);
+  return `${word} ${total === 1 ? "item needs" : "items need"} you.`;
+}
+
+/** One project's row of the freshness grid: each source it uses in one bucket. */
+export interface ProjectFreshness {
+  projectId: string;
+  name: string;
+  cells: { source: string; name: string; bucket: FreshnessBucketKey; label: string }[];
+  /** "8 project × source · 7 Fresh · 1 Off" style text for the row, with its unit. */
+  label: string;
+}
+
+const WORST: readonly FreshnessBucketKey[] = ["failing", "quiet", "off", "demo", "fresh"];
+
+/** The projects a connection serves: its bound projects, else the project that owns it. */
+function projectsOf(c: ConnectionSummary): string[] {
+  if (c.projects.length > 0) return c.projects.map((p) => p.project_id);
+  return c.owner_project_id === null ? [] : [c.owner_project_id];
+}
+
+function segmentsLabel(buckets: readonly FreshnessBucketKey[]): string {
+  const parts = WORST.slice()
+    .reverse()
+    .flatMap((b) => {
+      const n = buckets.filter((x) => x === b).length;
+      return n === 0 ? [] : [`${String(n)} ${FRESHNESS_WORDS[b]}`];
+    });
+  return [`${String(buckets.length)} project × source`, ...parts].join(" · ");
+}
+
+/**
+ * Freshness per project and source (P24.02): a source in error on two projects counts once per project
+ * x source, and the unit says so, so it is never mixed with the pill's connection count (J-16). Two
+ * connections of one source in one project show the worse state.
+ */
+export function projectFreshness(
+  connections: readonly ConnectionSummary[],
+  projects: readonly Pick<ProjectInfo, "project_id" | "name">[],
+  now: Date = new Date(),
+): ProjectFreshness[] {
+  const out: ProjectFreshness[] = [];
+  for (const project of projects) {
+    const bySource = new Map<string, ProjectFreshness["cells"][number]>();
+    for (const c of connections) {
+      if (!projectsOf(c).includes(project.project_id)) continue;
+      const { bucket, label } = freshnessBucket(connectionHealth(c, now).kind);
+      const prior = bySource.get(c.source);
+      if (prior === undefined || WORST.indexOf(bucket) < WORST.indexOf(prior.bucket)) {
+        bySource.set(c.source, { source: c.source, name: c.display_name, bucket, label });
+      }
+    }
+    const cells = [...bySource.values()].sort((a, b) => a.source.localeCompare(b.source));
+    if (cells.length === 0) continue;
+    out.push({
+      projectId: project.project_id,
+      name: project.name,
+      cells,
+      label: segmentsLabel(cells.map((c) => c.bucket)),
+    });
+  }
+  return out;
+}
+
+/** "2 agents · 29 calls": distinct agents (token, else name) and their calls over the given sessions. */
+export function agentActivityLabel(sessions: readonly ActivityEvent[]): string {
+  const agents = new Set(sessions.map((s) => s.token_id ?? s.actor));
+  const calls = sessions.reduce((n, s) => n + (s.call_count ?? s.calls?.length ?? 0), 0);
+  return `${plural(agents.size, "agent")} · ${plural(calls, "call")}`;
+}

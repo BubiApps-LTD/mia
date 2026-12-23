@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { mkdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
 import { expect, type Page, test } from "@playwright/test";
 
 import { blockingFindings } from "./axe";
@@ -174,6 +178,10 @@ const API: Record<string, unknown> = {
     usage: { notes: 0, note_limit: 30, bytes_used: 0, bytes_limit: 80000, pending_review: 0 },
   },
   "/api/actions": { pending_approval: 2, proposals: [] },
+  // P24.02: Home reads the activity stream, the held memory edits and the open key pages
+  "/api/activity": { events: [], next_cursor: null },
+  "/api/projects/p-1/memory/proposals": { provenance: "e2e", project_id: "p-1", proposals: [] },
+  "/api/human-links/open": { requests: [] },
   // P13.12: the guardrails with one connected platform and one not connected
   "/api/actions/settings": {
     master_switch: false,
@@ -377,7 +385,7 @@ test.beforeEach(async ({ page }) => {
 test("the Projects page shows the card, the setup checklist and the problem to fix", async ({
   page,
 }) => {
-  await openAt(page, "/");
+  await openAt(page, "/projects");
   const card = page.getByRole("list", { name: "Projects" }).getByRole("listitem").first();
   await expect(card.getByRole("img", { name: "RevenueCat" })).toBeVisible();
   await expect(card.getByText("1 source needs attention")).toBeVisible();
@@ -667,3 +675,135 @@ test("login renders outside the shell", async ({ page }) => {
   await expect(page.getByRole("navigation", { name: "Main" })).toHaveCount(0);
   expect(await blockingFindings(page), "axe on the sign-in page").toEqual([]);
 });
+
+// P24.02 (G-VISUAL): Home's five states (mockups 01, 01e, 01l, 02a, 02b) in both themes, written to
+// captures/p2402/<theme>/ (or MIA_HOME_CAPTURE_DIR), each loaded state audited by axe.
+const HOME_OUT =
+  process.env["MIA_HOME_CAPTURE_DIR"] ||
+  join(dirname(fileURLToPath(import.meta.url)), "..", "captures", "p2402");
+
+const AGENT_SESSION = {
+  event_id: "session:1",
+  at: "2026-12-21T14:00:00Z",
+  first_at: "2026-12-21T13:48:00Z",
+  kind: "agent",
+  actor_kind: "agent",
+  actor: "Claude Code",
+  token_id: "t-1",
+  projects: [{ project_id: "p-1", name: "Snap Notes" }],
+  summary: "14 calls: project_overview, sql_query, memory_log",
+  detail: null,
+  error: false,
+  call_count: 14,
+  error_count: 0,
+  calls: [],
+};
+
+const PENDING_PROPOSAL = {
+  proposal_id: "P-7Q2K",
+  project_id: "p-1",
+  project_name: "Snap Notes",
+  proposed_by: "Claude Code",
+  created_at: "2026-12-21T14:00:00Z",
+  expires_at: "2026-12-22T14:00:00Z",
+  statuses: { pending_approval: 1 },
+  actions: [
+    {
+      action_id: "a-1",
+      action_type: "set_budget",
+      entity: "Snap Notes ios us",
+      source: "google_ads",
+      status: "pending_approval",
+    },
+  ],
+};
+
+const HOME_STATES: {
+  name: string;
+  heading: RegExp;
+  api: Record<string, unknown>;
+  hold?: string[];
+}[] = [
+  {
+    name: "home",
+    heading: /items? needs? you\./,
+    api: {
+      "/api/actions": { pending_approval: 1, proposals: [PENDING_PROPOSAL] },
+      "/api/activity?kind=agent": { events: [AGENT_SESSION], next_cursor: null },
+    },
+  },
+  {
+    name: "home-empty",
+    heading: /Nothing needs you\./,
+    api: {
+      "/api/actions": { pending_approval: 0, proposals: [] },
+      "/api/connections": [],
+      "/api/unassigned": {
+        ...(API["/api/unassigned"] as object),
+        campaigns: [],
+        store_apps: [],
+        ad_units: [],
+      },
+      "/api/activity?kind=agent": { events: [AGENT_SESSION], next_cursor: null },
+    },
+  },
+  {
+    name: "home-loading",
+    heading: /Checking what needs you/,
+    api: {},
+    hold: ["/api/actions", "/api/activity", "/api/connections"],
+  },
+  { name: "first-run", heading: /Connect your agent/, api: {} },
+  {
+    name: "first-run-demo",
+    heading: /Demo data: /,
+    api: {
+      "/api/setup": {
+        ...(API["/api/setup"] as object),
+        mode: "demo",
+        demo: { status: "done", error: null, window_start: "2025-10-01", window_end: "2026-09-30" },
+        starter_questions: [
+          {
+            text: "Which Snap Notes campaigns brought the most installs in September 2026?",
+            needs: "all_projects",
+          },
+          { text: "Compare refunds for Snap Notes on iOS and Android in 2026.", needs: "project" },
+        ],
+      },
+    },
+  },
+];
+
+for (const theme of ["light", "dark"] as const) {
+  for (const state of HOME_STATES) {
+    test(`Home ${state.name} (${theme}) is captured and passes axe`, async ({ page }) => {
+      await page.addInitScript((value) => {
+        (
+          globalThis as unknown as { localStorage: { setItem: (k: string, v: string) => void } }
+        ).localStorage.setItem("mia.theme", value);
+      }, theme);
+      await page.route("**/api/**", async (route) => {
+        const url = new URL(route.request().url());
+        if (state.hold?.includes(url.pathname) === true) return; // never answered
+        const kind = url.searchParams.get("kind");
+        const keyed = kind === null ? undefined : state.api[`${url.pathname}?kind=${kind}`];
+        const body = keyed ?? state.api[url.pathname] ?? API[url.pathname];
+        await route.fulfill({
+          status: body === undefined ? 404 : 200,
+          contentType: "application/json",
+          body: JSON.stringify(body ?? { detail: `not in the e2e fixture: ${url.pathname}` }),
+        });
+      });
+      await page.goto("/");
+      await expect(page.getByText(state.heading).first()).toBeVisible();
+      await page.waitForTimeout(400); // past the 300 ms skeleton delay
+      // the loading skeleton pulses forever, so the axe helper's wait for animations never ends there
+      if (state.hold === undefined) {
+        expect(await blockingFindings(page), `axe on Home ${state.name} (${theme})`).toEqual([]);
+      }
+      const folder = join(HOME_OUT, theme);
+      mkdirSync(folder, { recursive: true });
+      await page.screenshot({ path: join(folder, `${state.name}.png`), fullPage: true });
+    });
+  }
+}

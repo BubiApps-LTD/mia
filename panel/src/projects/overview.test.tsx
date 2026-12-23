@@ -295,7 +295,7 @@ describe("overview state", () => {
     });
     expect(supplied.find((i) => i.id === "key")?.done).toBe(true);
     expect(supplied.find((i) => i.id === "app")?.action.target).toEqual({
-      to: "/",
+      to: "/projects",
       hash: "new-project",
     });
   });
@@ -695,7 +695,7 @@ afterEach(() => {
 describe("Projects page", () => {
   it("shows an empty state and the full checklist on a fresh install", async () => {
     const server = new FakeHome();
-    renderPanel(server, "/");
+    renderPanel(server, "/projects");
     expect(await screen.findByText("Create your first project")).toBeInTheDocument();
     const checklist = await screen.findByRole("region", { name: "Finish setting up" });
     const steps = within(checklist).getAllByRole("listitem");
@@ -732,7 +732,7 @@ describe("Projects page", () => {
       }),
     ];
     server.actions = actionsList({ "p-1": 2 });
-    renderPanel(server, "/");
+    renderPanel(server, "/projects");
 
     const cards = await screen.findByRole("list", { name: "Projects" });
     const kashbok = within(cards).getByRole("link", { name: "Simple Kashbok" }).closest("li");
@@ -813,7 +813,7 @@ describe("Projects page", () => {
       ...NO_UNASSIGNED,
       campaigns: [unassignedItem("campaign", "c1"), unassignedItem("campaign", "c2")],
     };
-    renderPanel(server, "/");
+    renderPanel(server, "/projects");
     const cards = await screen.findByRole("list", { name: "Projects" });
     const habit = within(cards).getByRole("link", { name: "Example Habits" }).closest("li");
     if (habit === null) throw new Error("no card");
@@ -856,7 +856,7 @@ describe("Projects page", () => {
       }),
     ];
     server.mcp = mcp(true);
-    renderPanel(server, "/");
+    renderPanel(server, "/projects");
     const waiting = await screen.findByRole("list", { name: "First syncs" });
     expect(waiting).toHaveTextContent(/^RevenueCat · First sync at .+\(in about 20 min\)Sync now$/);
     expect(within(waiting).getByRole("button", { name: "Sync now: RevenueCat" })).toBeEnabled();
@@ -874,7 +874,7 @@ describe("Projects page", () => {
       connection({ connection_id: "rc", owner_project_id: "p-1", sync: WITH_DATA }),
     ];
     server.mcp = mcp(true);
-    renderPanel(server, "/");
+    renderPanel(server, "/projects");
     expect(await screen.findByText("1 source connected")).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Finish setting up" })).toBeNull();
   });

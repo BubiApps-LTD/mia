@@ -89,7 +89,36 @@ class FakePanel {
         },
       });
     }
-    if (path === "/api/actions") return json({ pending_approval: this.pending, proposals: [] });
+    if (path === "/api/actions") {
+      // P24.02: the badge counts the pending actions themselves (Home's Needs you rows)
+      const actions = Array.from({ length: this.pending }, (_, i) => ({
+        action_id: `a-${String(i)}`,
+        action_type: "set_budget",
+        entity: `Campaign ${String(i)}`,
+        source: "google_ads",
+        status: "pending_approval",
+      }));
+      const proposals =
+        this.pending === 0
+          ? []
+          : [
+              {
+                proposal_id: "pr-1",
+                project_id: "p-1",
+                project_name: "Snap Notes",
+                proposed_by: "Claude Code",
+                created_at: "2026-12-21T14:00:00Z",
+                expires_at: "2026-12-22T14:00:00Z",
+                statuses: { pending_approval: this.pending },
+                actions,
+              },
+            ];
+      return json({ pending_approval: this.pending, proposals });
+    }
+    if (path === "/api/projects/p-1/memory/proposals") {
+      return json({ provenance: "provenance: test", project_id: "p-1", proposals: [] });
+    }
+    if (path === "/api/human-links/open") return json({ requests: [] });
     if (path === "/api/connections") return json(this.connections);
     if (path === "/api/unassigned") {
       const item = (value: string) => ({
@@ -121,6 +150,11 @@ class FakePanel {
 function connection(id: string, overrides: Record<string, unknown> = {}): unknown {
   return {
     connection_id: id,
+    source: "revenuecat",
+    display_name: `Connection ${id}`,
+    owner_project_id: null,
+    projects: [],
+    last_sync_at: null,
     status: "active",
     expires_at: null,
     credential_set: true,
@@ -283,12 +317,12 @@ describe("app shell (P13.04)", () => {
     expect(logo.closest("a")).toHaveAttribute("href", "/");
   });
 
-  it("badges pending approvals only", async () => {
+  it("badges the approvals that wait, from Home's Needs you selector (P24.02)", async () => {
     renderAt(new FakePanel(), "/");
     const nav = await sidebarNav();
     const approvals = within(nav).getByRole("link", { name: "Approvals" }).closest("li");
     await waitFor(() => {
-      expect(approvals).toHaveTextContent("2 waiting for approval");
+      expect(approvals).toHaveTextContent("2 waiting for you");
     });
     expect(nav).not.toHaveTextContent("without a project");
   });
@@ -301,7 +335,7 @@ describe("app shell (P13.04)", () => {
     await waitFor(() => {
       expect(panel.calls).toContain("GET /api/actions");
     });
-    expect(nav).not.toHaveTextContent("waiting for approval");
+    expect(nav).not.toHaveTextContent("waiting for you");
   });
 
   for (const page of PAGES) {

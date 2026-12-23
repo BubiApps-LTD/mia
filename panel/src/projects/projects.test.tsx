@@ -363,7 +363,7 @@ describe("projects", () => {
       apple_adam_id: null,
       connection_id: null,
     });
-    renderPanel(server, "/");
+    renderPanel(server, "/projects");
 
     await screen.findByRole("heading", { level: 1, name: "Projects" });
     const cards = await screen.findByRole("list", { name: "Projects" });
@@ -674,7 +674,7 @@ describe("stable sync health on Projects (P11.54)", () => {
       connection_id: null,
     });
     server.syncChange = { has_data: true, feeds_done: 1, feeds_failed: 1, activity: "running" };
-    renderPanel(server, "/");
+    renderPanel(server, "/projects");
     const cards = await screen.findByRole("list", { name: "Projects" });
     await waitFor(() => {
       expect(cards).toHaveTextContent("RevenueCat: sync failed");
@@ -682,7 +682,7 @@ describe("stable sync health on Projects (P11.54)", () => {
     // the failed feed's own pull runs again: Retrying, still a problem to look at
     cleanup();
     server.syncChange = { ...server.syncChange, feeds_retrying: 1 };
-    renderPanel(server, "/");
+    renderPanel(server, "/projects");
     const again = await screen.findByRole("list", { name: "Projects" });
     await waitFor(() => {
       expect(again).toHaveTextContent("RevenueCat: retrying");
@@ -714,7 +714,7 @@ describe("projects accessibility (P2.10)", () => {
   it("has no critical or serious axe findings on the list and a project page", async () => {
     const server = new FakeProjects();
     server.add("Snap Notes", ["notes"]);
-    renderPanel(server, "/");
+    renderPanel(server, "/projects");
     await screen.findByRole("list", { name: "Projects" });
     await expectAccessible();
     cleanup();

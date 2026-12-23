@@ -1,0 +1,295 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import { render, screen, waitFor, within } from "@testing-library/react";
+import { beforeEach, describe, expect, it } from "vitest";
+
+import { App } from "@/app";
+import {
+  type ActivityEvent,
+  createApiClient,
+  getCsrfToken,
+  setCsrfToken,
+  type ActionsList,
+  type ConnectionSummary,
+  type MemoryProposals,
+} from "@/api/client";
+import {
+  connection,
+  failing,
+  held,
+  NO_REQUESTS,
+  NO_UNASSIGNED,
+  proposal,
+  session,
+} from "@/home/home-fixture";
+import { createAppRouter } from "@/router";
+import { expectAccessible } from "@/test/axe";
+
+// P24.02: Home at `/` (mockups 01, 01e, 01l, 02a, 02b). The server is faked with fetch; every number on
+// the page comes from the one Needs you selector the sidebar badges read.
+
+const PROJECTS = [
+  { project_id: "p-puzzle", name: "Puzzle Pals", apps: [] },
+  { project_id: "p-habit", name: "Habit Harbor", apps: [] },
+];
+
+const ENDPOINT = "http://127.0.0.1:8790/mcp";
+
+/** The metrics:guard word list (infra/scripts/metrics_guard.py FORBIDDEN): no business metric (U-01). */
+const METRIC_WORDS =
+  /\b(roas|roi|ltv|arpu|arppu|arpdau|cpi|cpa|ctr|cvr|retention|churn|score|signal|forecast|predicted|prediction|projected|projection|anomaly)s?\b/i;
+const CURRENCY = /[$€£¥₺]|\b(USD|EUR|GBP|JPY|TRY)\b/;
+
+class FakeHome {
+  hold = false;
+  setup: Record<string, unknown> = {
+    completed: true,
+    completed_at: "2026-12-21T14:02:00Z",
+    mode: "connect",
+    project_id: null,
+    master_key: { generated: false, downloaded_at: null },
+    demo: { status: "idle", error: null, window_start: null, window_end: null },
+    starter_questions: [],
+  };
+  actions: ActionsList = { pending_approval: 0, proposals: [] };
+  heldWrites: Record<string, MemoryProposals["proposals"]> = {};
+  connections: ConnectionSummary[] = [];
+  agentEvents: ActivityEvent[] = [];
+  memoryEvents: ActivityEvent[] = [];
+  activityRequests: URL[] = [];
+
+  fetch = async (input: RequestInfo | URL): Promise<Response> => {
+    const request = input instanceof Request ? input : new Request(input);
+    const url = new URL(request.url);
+    const path = url.pathname;
+    if (path === "/api/auth/status") {
+      return json({
+        setup_required: false,
+        authenticated: true,
+        totp_enabled: true,
+        csrf_token: "c",
+      });
+    }
+    if (path === "/api/system") return json({ name: "MIA", version: "0.0.0" });
+    if (this.hold) return new Promise<Response>(() => undefined);
+    if (path === "/api/setup") return json(this.setup);
+    if (path === "/api/projects") return json(PROJECTS);
+    if (path === "/api/actions") return json(this.actions);
+    const memory = /^\/api\/projects\/([^/]+)\/memory\/proposals$/.exec(path);
+    if (memory?.[1] !== undefined) {
+      return json({
+        project_id: memory[1],
+        provenance: "",
+        proposals: this.heldWrites[memory[1]] ?? [],
+      });
+    }
+    if (path === "/api/connections") return json(this.connections);
+    if (path === "/api/human-links/open") return json(NO_REQUESTS);
+    if (path === "/api/unassigned") return json(NO_UNASSIGNED);
+    if (path === "/api/mcp") return json({ endpoint: ENDPOINT, tokens: [], projects: [] });
+    if (path === "/api/activity") {
+      this.activityRequests.push(url);
+      const kind = url.searchParams.get("kind");
+      const events =
+        kind === "agent" ? this.agentEvents : kind === "memory" ? this.memoryEvents : [];
+      return json({ events, next_cursor: null });
+    }
+    return json({ detail: `not in this fake: ${request.method} ${path}` }, 404);
+  };
+}
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+function renderHome(server: FakeHome, path = "/") {
+  const client = createApiClient({
+    baseUrl: "http://panel.test",
+    fetch: server.fetch,
+    csrfToken: getCsrfToken,
+  });
+  return render(<App router={createAppRouter({ initialPath: path })} client={client} />);
+}
+
+/** The install of mockup 01: three ad changes, one held memory edit, one failing key; 2 agents. */
+function busyInstall(): FakeHome {
+  const server = new FakeHome();
+  server.actions = {
+    pending_approval: 3,
+    proposals: [
+      proposal("p-1", { created_at: "2026-12-21T14:00:00Z" }),
+      proposal("p-2", { created_at: "2026-12-21T10:40:00Z" }),
+      proposal("p-3", { created_at: "2026-12-21T09:00:00Z" }),
+    ],
+  };
+  server.heldWrites = { "p-puzzle": [held("m-1")] };
+  server.connections = [
+    failing("c-rc", { owner_project_id: "p-habit" }),
+    connection("c-store", { source: "app_store", display_name: "App Store Connect" }),
+  ];
+  server.agentEvents = [
+    session("1", "t-1", 14),
+    session("2", "t-2", 9, { actor: "Агент 東京 ✓" }),
+    session("3", "t-1", 6),
+  ];
+  server.memoryEvents = [
+    {
+      ...session("m", "t-1", 1),
+      event_id: "memory:1",
+      kind: "memory",
+      summary: "updated the note ads",
+      call_count: null,
+    },
+  ];
+  return server;
+}
+
+beforeEach(() => {
+  setCsrfToken(null);
+});
+
+describe("Home at / (P24.02)", () => {
+  it("shows Needs you, agent activity, freshness and memory with counts that agree with the badges", async () => {
+    const { container } = renderHome(busyInstall());
+    await screen.findByRole("heading", { level: 1, name: "Home" });
+    await waitFor(() => {
+      expect(screen.getByTestId("home-headline")).toHaveTextContent("Five items need you.");
+    });
+    const rows = within(screen.getByRole("list", { name: "Needs you" })).getAllByRole("listitem");
+    expect(rows).toHaveLength(5);
+    // the sidebar badges come from the same rows: 4 for Approvals, 1 for Connections
+    const nav = screen.getByRole("navigation", { name: "Main" });
+    const approvals = within(nav).getByRole("link", { name: "Approvals" }).closest("li");
+    const conns = within(nav).getByRole("link", { name: "Connections" }).closest("li");
+    await waitFor(() => {
+      expect(approvals).toHaveTextContent("4 waiting for you");
+    });
+    expect(conns).toHaveTextContent("1 need you");
+
+    expect(await screen.findByTestId("agent-count")).toHaveTextContent("2 agents · 29 calls");
+    expect(document.body).not.toHaveTextContent(/2 agents · (?!29 calls)\d+ calls/);
+    const sessions = within(screen.getByRole("list", { name: "Agent sessions" })).getAllByRole(
+      "listitem",
+    );
+    expect(sessions[1]).toHaveTextContent("Агент 東京 ✓");
+
+    const freshness = await screen.findByRole("list", { name: "Freshness by project and source" });
+    expect(freshness).toHaveTextContent("project × source");
+    expect(freshness).toHaveTextContent("Failing");
+    expect(await screen.findByRole("list", { name: "Memory changes" })).toHaveTextContent(
+      "updated the note ads",
+    );
+    expect(screen.getByRole("link", { name: "Settings →" })).toHaveAttribute(
+      "href",
+      "/settings/system",
+    );
+    expect(screen.queryByText("Connect your agent")).toBeNull();
+    await expectAccessible(container);
+  });
+
+  it("renders a 300-character text and a non-Latin agent name whole, with the full text as tooltip", async () => {
+    const server = new FakeHome();
+    const long =
+      "Installs flattened after 12 Dec on android us; the agent raises the daily budget. "
+        .repeat(4)
+        .slice(0, 300);
+    server.actions = {
+      pending_approval: 1,
+      proposals: [
+        proposal("p-1", {
+          proposed_by: "Агент 東京 ✓",
+          actions: [
+            {
+              action_id: "a",
+              action_type: "set_budget",
+              entity: long,
+              source: "google_ads",
+              status: "pending_approval",
+            },
+          ],
+        }),
+      ],
+    };
+    server.agentEvents = [session("1", "t-1", 2)];
+    renderHome(server);
+    const list = await screen.findByRole("list", { name: "Needs you" });
+    const detail = within(list).getByText(`Агент 東京 ✓ · ${long}`);
+    expect(detail).toHaveAttribute("title", `Агент 東京 ✓ · ${long}`);
+    expect(detail.className).not.toMatch(/\btruncate\b/);
+    expect(detail.textContent).not.toContain("…");
+  });
+
+  it("shows skeletons and no badge while loading", async () => {
+    const server = new FakeHome();
+    server.hold = true;
+    renderHome(server);
+    await screen.findByRole("heading", { level: 1, name: "Home" }).catch(() => undefined);
+    // the setup gate itself waits for /api/setup: the page shows its skeleton
+    expect(await screen.findAllByRole("status")).not.toHaveLength(0);
+    const nav = await screen.findByRole("navigation", { name: "Main" });
+    expect(nav).not.toHaveTextContent(/waiting for you|need you/);
+    expect(document.body).not.toHaveTextContent(/items? needs? you\./);
+  });
+
+  it("shows the first-run body until the first agent call, polling activity", async () => {
+    const server = new FakeHome();
+    renderHome(server);
+    expect(await screen.findByRole("heading", { name: "Connect your agent" })).toBeInTheDocument();
+    expect(screen.getByText("Waiting for the first call…")).toBeInTheDocument();
+    const line = await screen.findByRole("region", { name: "Claude Code command" });
+    expect(line).toHaveTextContent(ENDPOINT);
+    expect(line).toHaveTextContent("agent-header");
+    expect(screen.getByRole("region", { name: "What to ask your agent" })).toHaveTextContent(
+      "Set up MIA for my apps.",
+    );
+    expect(screen.queryByRole("list", { name: "Agent sessions" })).toBeNull();
+    // the first call arrives: the console replaces the first-run body
+    server.agentEvents = [session("1", "t-1", 1)];
+    expect(await screen.findByTestId("agent-count", {}, { timeout: 15_000 })).toHaveTextContent(
+      "1 agent · 1 call",
+    );
+    expect(screen.queryByRole("heading", { name: "Connect your agent" })).toBeNull();
+  });
+
+  it("shows the demo range and the starter questions as copy-only chips, with no business number", async () => {
+    const server = busyInstall();
+    server.setup = {
+      ...server.setup,
+      mode: "demo",
+      demo: {
+        status: "done",
+        error: null,
+        window_start: "2025-10-01",
+        window_end: "2026-09-30",
+      },
+      starter_questions: [
+        {
+          text: "Which Puzzle Pals campaigns brought the most installs in September 2026?",
+          needs: "all_projects",
+        },
+        { text: "Compare refunds for Habit Harbor on iOS and Android in 2026.", needs: "project" },
+      ],
+    };
+    renderHome(server);
+    expect(
+      await screen.findByRole("heading", { name: "Demo data: 1 Oct 2025 – 30 Sep 2026 (UTC)" }),
+    ).toBeInTheDocument();
+    const ask = screen.getByRole("list", { name: "Ask your agent" });
+    expect(within(ask).getAllByRole("button")).toHaveLength(2);
+    expect(
+      within(ask).getByRole("button", {
+        name: "Copy: Compare refunds for Habit Harbor on iOS and Android in 2026.",
+      }),
+    ).toBeInTheDocument();
+    await screen.findByTestId("agent-count");
+    await screen.findByRole("list", { name: "Freshness by project and source" });
+    // U-01: Home shows counts and states only, never a currency, a percentage or a metric word
+    const text = document.body.textContent;
+    expect(text).not.toMatch(CURRENCY);
+    expect(text).not.toMatch(/%/);
+    expect(text).not.toMatch(METRIC_WORDS);
+  });
+});

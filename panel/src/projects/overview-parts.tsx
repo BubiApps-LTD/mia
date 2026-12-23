@@ -39,9 +39,9 @@ const LINK_CLASS =
 /** A fix action: one link to the page where the problem is solved. */
 export function FixLink({ target, children }: { target: FixTarget; children: ReactNode }) {
   switch (target.to) {
-    case "/":
+    case "/projects":
       return (
-        <Link to="/" hash={target.hash} className={LINK_CLASS}>
+        <Link to="/projects" hash={target.hash} className={LINK_CLASS}>
           {children}
         </Link>
       );

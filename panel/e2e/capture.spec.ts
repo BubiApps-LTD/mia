@@ -456,7 +456,8 @@ async function walkPages(page: Page, fake: Fake): Promise<void> {
   const project = projects[0].project_id;
   const p = `/projects/${project}`;
 
-  await visit(page, "/", "projects");
+  await visit(page, "/", "home");
+  await visit(page, "/projects", "projects");
   await visit(page, `${p}/overview`, "project-overview");
   await visit(page, `${p}/sources`, "project-sources");
   // P13.20: a connected source is a row of "Connected to this project"; Manage is in its menu
@@ -573,7 +574,8 @@ async function walkDemo(page: Page): Promise<void> {
   await heading(page, "Done");
   await shoot(page, "demo-done");
 
-  await visit(page, "/", "demo-projects");
+  await visit(page, "/", "demo-home");
+  await visit(page, "/projects", "demo-projects");
   // P20.05 (J-19 c): the sidebar's width on the Projects page, which the Data page keeps
   const projectsSidebar = await sidebarWidth(page);
   await expect(page.getByRole("list", { name: "Projects" }).locator(":scope > li")).toHaveCount(3);

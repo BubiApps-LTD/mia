@@ -98,7 +98,7 @@ export function AssignDialog({
           <div className="space-y-2 text-sm">
             <p>There is no project to assign to yet.</p>
             <Button asChild variant="outline">
-              <Link to="/" hash="new-project">
+              <Link to="/projects" hash="new-project">
                 Create project
               </Link>
             </Button>
