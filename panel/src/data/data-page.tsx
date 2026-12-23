@@ -34,7 +34,6 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { SELECT_CLASS } from "@/projects/shared";
 import { LocalTime } from "@/components/local-time";
 import { publishedText } from "@/connections/shared";
 import { ProviderMark } from "@/sources/provider-mark";
@@ -189,40 +188,6 @@ function ResultTable({ result, label }: { result: QueryRows; label: string }) {
         {result.row_count} {result.row_count === 1 ? "row" : "rows"}
         {result.truncated ? "; more rows exist, filter or aggregate in SQL to see them." : "."}
       </p>
-    </div>
-  );
-}
-
-function ScopeSelect({
-  projects,
-  value,
-  onChange,
-}: {
-  projects: DataCatalog["projects"];
-  value: string;
-  onChange: (value: string) => void;
-}) {
-  const id = useId();
-  return (
-    <div className="w-full max-w-xs space-y-1">
-      <label htmlFor={id} className="block text-sm font-medium">
-        Project
-      </label>
-      <select
-        id={id}
-        className={SELECT_CLASS}
-        value={value}
-        onChange={(e) => {
-          onChange(e.target.value);
-        }}
-      >
-        <option value={PORTFOLIO}>All projects (and data without a project)</option>
-        {projects.map((p) => (
-          <option key={p.project_id} value={p.project_id}>
-            {p.name}
-          </option>
-        ))}
-      </select>
     </div>
   );
 }
@@ -959,15 +924,6 @@ export function DataPage({ search: given = {} }: { search?: DataSearch } = {}) {
             <p className="text-xs text-muted-foreground">{publishedText(data.published_at)}.</p>
           )}
         </div>
-        {data === undefined || data.generation === null ? null : (
-          <ScopeSelect
-            projects={data.projects}
-            value={project}
-            onChange={(value) => {
-              update({ project: value === PORTFOLIO ? undefined : value });
-            }}
-          />
-        )}
       </div>
       <PublishBanner warehouse={connections.data?.[0]?.warehouse} />
       <QueryFallback query={catalog} label="the data catalog" />

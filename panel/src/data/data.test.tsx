@@ -240,6 +240,17 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
+/** The sidebar's project switcher, which scopes the Data page (P24.05, ux-audit X-17). */
+function switcher(): HTMLElement {
+  return screen.getByRole("button", { name: /^Project / });
+}
+
+async function chooseScope(name: string) {
+  fireEvent.keyDown(await screen.findByRole("button", { name: /^Project / }), { key: "Enter" });
+  const menu = await screen.findByRole("menu");
+  fireEvent.click(within(menu).getByRole("menuitem", { name }));
+}
+
 function renderPanel(server: FakeData, path = "/data") {
   const client = createApiClient({
     baseUrl: "http://panel.test",
@@ -305,6 +316,34 @@ describe("data page: tabs (P20.05)", () => {
   });
 });
 
+describe("data page: one project scope (P24.05, ux-audit X-17)", () => {
+  it("has no project select of its own: the sidebar switcher sets the scope and keeps the tab", async () => {
+    const server = new FakeData();
+    server.projects = [
+      { project_id: "p-snap", name: "Snap Notes" },
+      { project_id: "p-moon", name: "Луна 月" },
+    ];
+    const router = renderPanel(server, "/data?tab=freshness&project=p-snap");
+    await screen.findByRole("table", { name: /^Data feeds/ });
+    expect(screen.queryByRole("combobox", { name: "Project" })).toBeNull();
+    expect(screen.queryByText("All projects (and data without a project)")).toBeNull();
+    expect(switcher()).toHaveAccessibleName(/^Project Snap Notes/);
+
+    await chooseScope("Луна 月");
+    await waitFor(() => {
+      expect(router.state.location.search).toEqual({ tab: "freshness", project: "p-moon" });
+    });
+    expect(router.state.location.pathname).toBe("/data");
+    expect(switcher()).toHaveAccessibleName(/^Project Луна 月/);
+
+    await chooseScope("All projects");
+    await waitFor(() => {
+      expect(router.state.location.search).toEqual({ tab: "freshness" });
+    });
+    expect(switcher()).toHaveAccessibleName(/^Project All projects/);
+  });
+});
+
 describe("data page: the demo window (P20.06)", () => {
   it("says which dates the demo covers once a demo load fixed them", async () => {
     const server = new FakeData();
@@ -350,14 +389,14 @@ describe("data page: the demo window (P20.06)", () => {
     expect(await screen.findByText(label)).toBeInTheDocument();
 
     // the real project's scope: the range goes
-    fireEvent.change(screen.getByLabelText("Project"), { target: { value: "p-real" } });
+    await chooseScope("My Real App");
     await waitFor(() => {
       expect(screen.queryByText(label)).toBeNull();
     });
-    expect(screen.getByLabelText("Project")).toHaveValue("p-real");
+    expect(switcher()).toHaveAccessibleName(/^Project My Real App/);
 
     // the project-level demo connection's project and All projects show it again
-    fireEvent.change(screen.getByLabelText("Project"), { target: { value: "portfolio" } });
+    await chooseScope("All projects");
     expect(await screen.findByText(label)).toBeInTheDocument();
     cleanup();
 
@@ -399,11 +438,11 @@ describe("data page: the demo window (P20.06)", () => {
     renderPanel(server, "/data?project=p-habit");
     expect(await screen.findByText(label)).toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText("Project"), { target: { value: "p-real" } });
+    await chooseScope("My Real App");
     await waitFor(() => {
       expect(screen.queryByText(label)).toBeNull();
     });
-    expect(screen.getByLabelText("Project")).toHaveValue("p-real");
+    expect(switcher()).toHaveAccessibleName(/^Project My Real App/);
   });
 });
 
@@ -440,7 +479,7 @@ describe("data page: tables tab (P20.05)", () => {
     expect(await screen.findByRole("textbox", { name: "SQL" })).toHaveValue(
       "SELECT * FROM core.ad_campaigns LIMIT 50",
     );
-    expect(screen.getByLabelText("Project")).toHaveValue("p-snap");
+    expect(switcher()).toHaveAccessibleName(/^Project Snap Notes/);
   });
 
   it("shows a 60-character column name in full and long cells in full on hover or focus", async () => {
@@ -624,7 +663,7 @@ describe("data page: tables tab (P20.05)", () => {
     renderPanel(server);
     const tree = await screen.findByRole("region", { name: "Tables" });
     expect(screen.getByText(/^Published 2026-10-31 09:00 UTC\.$/)).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("Project"), { target: { value: "p-snap" } });
+    await chooseScope("Snap Notes");
     fireEvent.click(within(tree).getByRole("button", { name: "core.ad_campaigns" }));
     const preview = await screen.findByRole("table", { name: "Preview of core.ad_campaigns" });
     // source text is shown as plain text, never markup (S-08)
@@ -687,10 +726,10 @@ describe("data page: SQL tab", () => {
     const server = new FakeData();
     renderPanel(server, "/data?tab=sql");
     await screen.findByRole("textbox", { name: "SQL" });
-    // the scope lives in the URL (P20.05): the select shows it once the navigation landed
-    fireEvent.change(screen.getByLabelText("Project"), { target: { value: "p-snap" } });
+    // the scope lives in the URL (P20.05): the sidebar switcher shows it once the navigation landed (X-17)
+    await chooseScope("Snap Notes");
     await waitFor(() => {
-      expect(screen.getByLabelText("Project")).toHaveValue("p-snap");
+      expect(switcher()).toHaveAccessibleName(/^Project Snap Notes/);
     });
     fireEvent.change(screen.getByRole("textbox", { name: "SQL" }), {
       target: { value: "SELECT campaign_id, name FROM core.ad_campaigns" },
@@ -756,9 +795,9 @@ describe("data page: SQL tab", () => {
 
     fireEvent.mouseDown(screen.getByRole("tab", { name: "Tables" }), { button: 0 });
     await screen.findByRole("region", { name: "Tables" });
-    fireEvent.change(screen.getByLabelText("Project"), { target: { value: "p-snap" } });
+    await chooseScope("Snap Notes");
     await waitFor(() => {
-      expect(screen.getByLabelText("Project")).toHaveValue("p-snap");
+      expect(switcher()).toHaveAccessibleName(/^Project Snap Notes/);
     });
     fireEvent.mouseDown(screen.getByRole("tab", { name: "SQL" }), { button: 0 });
 
@@ -779,9 +818,9 @@ describe("data page: SQL tab", () => {
     renderPanel(server, "/data?tab=sql");
     await screen.findByRole("textbox", { name: "SQL" });
     fireEvent.click(screen.getByRole("button", { name: "Run query" }));
-    fireEvent.change(screen.getByLabelText("Project"), { target: { value: "p-snap" } });
+    await chooseScope("Snap Notes");
     await waitFor(() => {
-      expect(screen.getByLabelText("Project")).toHaveValue("p-snap");
+      expect(switcher()).toHaveAccessibleName(/^Project Snap Notes/);
     });
     release();
     await waitFor(() => {
@@ -807,7 +846,7 @@ describe("data page: SQL tab", () => {
     const server = new FakeData();
     renderPanel(server, "/data?sql=SELECT%201%20FROM%20core.projects&project=p-snap");
     await screen.findByRole("textbox", { name: "SQL" });
-    expect(screen.getByLabelText("Project")).toHaveValue("p-snap");
+    expect(switcher()).toHaveAccessibleName(/^Project Snap Notes/);
     fireEvent.click(screen.getByRole("button", { name: "Run query" }));
     await waitFor(() => {
       expect(server.requests.at(-1)).toMatchObject({

@@ -19,8 +19,15 @@ import {
 import { Fragment, type ReactNode, useEffect, useId } from "react";
 
 import { QueryFallback } from "@/components/states";
-import { useAuthStatus, useConnection, useProjects, useSystemInfo } from "@/api/queries";
+import {
+  useAuthStatus,
+  useConnection,
+  useDataCatalog,
+  useProjects,
+  useSystemInfo,
+} from "@/api/queries";
 import { BrandLogo } from "@/components/brand-logo";
+import { parseDataSearch } from "@/data/search";
 import { useNeedsYou } from "@/home/use-needs-you";
 import { FreshnessPill } from "@/shell/freshness-pill";
 import { SignOutButton } from "@/components/sign-out-button";
@@ -159,7 +166,7 @@ function AppShell({ children }: { children: ReactNode }) {
           >
             <BrandLogo variant="plate" ground="dark" className="h-10" />
           </Link>
-          <ProjectSwitcher pathname={pathname} />
+          {pathname === "/data" ? <DataScopeSwitcher /> : <ProjectSwitcher pathname={pathname} />}
         </SidebarHeader>
         <SidebarContent>
           <MainNav pathname={pathname} />
@@ -262,6 +269,62 @@ function ShellBreadcrumb({ crumbs }: { crumbs: readonly Crumb[] }) {
         ))}
       </BreadcrumbList>
     </Breadcrumb>
+  );
+}
+
+/**
+ * P24.05 (ux-audit X-17): on the Data page the sidebar switcher is the one project scope (`?project=`),
+ * listing the projects the data catalog knows; the page has no select of its own. Choosing a project keeps
+ * the tab and the rest of the Data URL; All projects includes data without a project.
+ */
+function DataScopeSwitcher() {
+  const catalog = useDataCatalog();
+  const search = useRouterState({ select: (s) => s.location.search as Record<string, unknown> });
+  const scoped = typeof search.project === "string" ? search.project : undefined;
+  const current =
+    scoped === undefined
+      ? "All projects"
+      : (catalog.data?.projects.find((p) => p.project_id === scoped)?.name ?? scoped);
+  return (
+    <SidebarMenu>
+      <SidebarMenuItem>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <SidebarMenuButton size="lg" className="border-2 border-sidebar-border">
+              <span className="grid flex-1 text-left leading-tight">
+                <span className="text-xs">Project</span>{" "}
+                <span className="truncate font-semibold">{current}</span>
+              </span>
+              <ChevronsUpDownIcon className="ml-auto" aria-hidden="true" />
+            </SidebarMenuButton>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="w-(--radix-dropdown-menu-trigger-width)">
+            <DropdownMenuItem asChild>
+              <Link
+                to="/data"
+                search={(prev: Record<string, unknown>) =>
+                  parseDataSearch({ ...prev, project: undefined })
+                }
+              >
+                All projects
+              </Link>
+            </DropdownMenuItem>
+            {catalog.data?.projects.map((project) => (
+              <DropdownMenuItem key={project.project_id} asChild>
+                <Link
+                  to="/data"
+                  search={(prev: Record<string, unknown>) =>
+                    parseDataSearch({ ...prev, project: project.project_id })
+                  }
+                >
+                  {project.name}
+                </Link>
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </SidebarMenuItem>
+    </SidebarMenu>
   );
 }
 

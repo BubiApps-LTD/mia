@@ -36,6 +36,7 @@ import {
   linkQuery,
   loadDraft,
   lineDiff,
+  withContext,
   longLines,
   MAX_LINE_BYTES,
   MAX_SLUG_BYTES,
@@ -750,7 +751,8 @@ function ConflictView({
   onTakeTheirs: () => void;
 }) {
   const id = useId();
-  const diff = lineDiff(snapshot(current), snapshot(mine));
+  // P24.05 (X-12): the changed lines with two lines of context; the full texts wait in a disclosure
+  const diff = withContext(lineDiff(snapshot(current), snapshot(mine)));
   return (
     <section
       aria-labelledby={`${id}-title`}
@@ -764,29 +766,40 @@ function ConflictView({
         Your text is still in the editor below. Keep mine saves it as a new revision on top; Take
         theirs replaces your text with the current one.
       </p>
-      <div className="grid gap-3 lg:grid-cols-2">
-        <Snapshot label="Yours" text={snapshot(mine)} />
-        <Snapshot label="Current" text={snapshot(current)} />
-      </div>
       <div role="group" aria-labelledby={`${id}-diff`} className="space-y-1">
         <h4 id={`${id}-diff`} className="text-sm font-medium">
           Changes from current to yours
         </h4>
         <pre className="max-h-72 overflow-auto rounded-md bg-muted p-3 font-mono text-xs leading-5">
-          {diff.map((line, i) => (
-            <span
-              key={i}
-              className={cn(
-                "block",
-                line.op === "+" && "bg-success/15",
-                line.op === "-" && "bg-destructive/15",
-              )}
-            >
-              {`${line.op} ${line.text}`}
-            </span>
-          ))}
+          {diff.map((line, i) =>
+            "gap" in line ? (
+              <span key={i} className="block text-muted-foreground italic">
+                {`… ${String(line.gap)} unchanged ${line.gap === 1 ? "line" : "lines"}`}
+              </span>
+            ) : (
+              <span
+                key={i}
+                className={cn(
+                  "block",
+                  line.op === "+" && "bg-success/15",
+                  line.op === "-" && "bg-destructive/15",
+                )}
+              >
+                {`${line.op} ${line.text}`}
+              </span>
+            ),
+          )}
         </pre>
       </div>
+      <details className="rounded-md border p-2">
+        <summary className="cursor-pointer text-sm font-medium">
+          Show yours and current side by side
+        </summary>
+        <div className="mt-2 grid gap-3 lg:grid-cols-2">
+          <Snapshot label="Yours" text={snapshot(mine)} />
+          <Snapshot label="Current" text={snapshot(current)} />
+        </div>
+      </details>
       <div className="flex flex-wrap gap-2">
         <Button type="button" disabled={busy} onClick={onKeepMine}>
           Keep mine

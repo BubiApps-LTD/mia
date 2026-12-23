@@ -386,6 +386,42 @@ describe("Memory editor: conflict", () => {
     expect(fake.puts[1]?.body).toMatchObject({ base_revision: 2, body: mine });
   });
 
+  it("shows only the changed lines with context and keeps yours and current in a closed disclosure (P24.05, X-12)", async () => {
+    const fake = new FakeMemory();
+    const { form } = await openEditor(fake);
+    const filler = Array.from({ length: 12 }, (_, i) => `Shared line ${String(i + 1)}.`);
+    const theirs = ["# Campaign naming", "", ...filler, "An agent's line.", ""].join("\n");
+    conflicted(fake);
+    fake.notes["campaign-naming"] = view("campaign-naming", {
+      body: theirs,
+      revision: 2,
+      author_kind: "agent",
+      client_name: "Claude Code",
+    });
+    const mine = ["# Campaign naming", "", ...filler, "Мой текст 東京.", ""].join("\n");
+    type(within(form).getByRole("textbox", { name: "Body" }), mine);
+    fireEvent.click(within(form).getByRole("button", { name: "Save" }));
+    const conflict = await screen.findByRole("region", {
+      name: "The note changed while you edited it",
+    });
+    const diff = within(conflict).getByLabelText("Changes from current to yours");
+    expect(diff).toHaveTextContent("- An agent's line.");
+    expect(diff).toHaveTextContent("+ Мой текст 東京.");
+    // two lines of context around the change, the rest folded into one count
+    expect(diff).toHaveTextContent("Shared line 12.");
+    expect(diff).toHaveTextContent("Shared line 11.");
+    expect(diff).not.toHaveTextContent("Shared line 10.");
+    expect(diff).not.toHaveTextContent("Shared line 1.");
+    expect(diff).toHaveTextContent("15 unchanged lines"); // title, summary, heading, blanks and lines 1-10
+    // the two full texts sit in one disclosure, closed until asked for
+    const disclosure = within(conflict).getByText("Show yours and current side by side");
+    const details = disclosure.closest("details");
+    expect(details).not.toBeNull();
+    expect(details).not.toHaveAttribute("open");
+    expect(details).toContainElement(within(conflict).getByLabelText("Yours"));
+    expect(details).toContainElement(within(conflict).getByLabelText("Current"));
+  });
+
   it("Take theirs loads the current revision into the editor", async () => {
     const fake = new FakeMemory();
     const { form } = await openEditor(fake);

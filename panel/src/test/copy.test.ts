@@ -164,6 +164,15 @@ describe("panel copy (P13.14)", () => {
         // P24.02: Home's agent sessions, freshness rows and memory changes are UTC, the same times
         // activity_list and the Activity page carry
         .filter(({ at }) => !at.startsWith("src/home/"))
+        // P24.05 review (X-10): the Memory tab's History rows are the project's memory events of the
+        // Activity stream, in the same UTC times activity_list carries
+        .filter(
+          ({ at, line }) =>
+            !(
+              at.startsWith("src/projects/memory/memory-tab.tsx") &&
+              line.includes("formatUtc(e.at)")
+            ),
+        )
         .map(({ at, line }) => `${at}: ${line.trim()}`),
     );
     expect(offending).toEqual([]);

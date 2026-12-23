@@ -66,7 +66,7 @@ import {
 } from "@/projects/overview-state";
 import { MemorySettingsCard } from "@/projects/memory/memory-settings";
 import { toReview } from "@/projects/memory/editing";
-import { MemoryTab } from "@/projects/memory/memory-tab";
+import { MemoryTab, type MemoryView } from "@/projects/memory/memory-tab";
 import { Badge } from "@/components/ui/badge";
 import { ReposEditor } from "@/projects/repos-editor";
 import type { CitedRepoFile } from "@/projects/repo-source";
@@ -369,19 +369,24 @@ export function ProjectSkanTab() {
   return <CvSchemasEditor detail={useProjectDetail()} />;
 }
 
-/** Memory tab (P19.01): the project's memory index and the reader of the note in `?note=`. */
+/**
+ * Memory tab (P19.01): the project's memory index and the reader of the note in `?note=`; P24.05 adds the
+ * Brief, Runlog and History views (`?view=`).
+ */
 export function ProjectMemoryTab({
   note,
   edit = false,
   kind,
   history = false,
   review = false,
+  view,
 }: {
   note: string | undefined;
   edit?: boolean;
   kind?: string | undefined;
   history?: boolean;
   review?: boolean;
+  view?: MemoryView | undefined;
 }) {
   const { project } = useProjectDetail();
   return (
@@ -392,6 +397,7 @@ export function ProjectMemoryTab({
       kind={kind}
       history={history}
       review={review}
+      view={view}
       key={project.project_id}
     />
   );

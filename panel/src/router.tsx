@@ -272,32 +272,35 @@ const projectSkanRoute = createRoute({
   ...LAZY,
 });
 
+interface MemoryRouteSearch {
+  note?: string;
+  edit?: boolean;
+  kind?: string;
+  history?: boolean;
+  review?: boolean;
+  view?: "brief" | "runlog" | "history";
+}
+
 // P19.01: the open note lives in the URL (`?note=<slug>`), so a [[wikilink]], Back and a reload keep it.
 const projectMemoryRoute = createRoute({
   getParentRoute: () => projectRoute,
   path: "/memory",
   // P19.02: `edit=true` opens the editor (of `note`, or a new note of `kind`), so a reload keeps it.
   // P19.03: `history=true` opens the note's history drawer. P19.04: `review=true` opens the review queue.
-  validateSearch: (
-    search: Record<string, unknown>,
-  ): { note?: string; edit?: boolean; kind?: string; history?: boolean; review?: boolean } => {
-    const out: {
-      note?: string;
-      edit?: boolean;
-      kind?: string;
-      history?: boolean;
-      review?: boolean;
-    } = {};
-    const { note, edit, kind, history, review } = search;
+  // P24.05: `view=brief|runlog|history` opens that view of the tab; Notes is the default (no `view`).
+  validateSearch: (search: Record<string, unknown>): MemoryRouteSearch => {
+    const out: MemoryRouteSearch = {};
+    const { note, edit, kind, history, review, view } = search;
     if (typeof note === "string" && note !== "" && note.length <= 64) out.note = note;
     if (edit === true || edit === "true") out.edit = true;
     if (typeof kind === "string" && /^[a-z-]{1,20}$/.test(kind)) out.kind = kind;
     if (out.note !== undefined && (history === true || history === "true")) out.history = true;
     if (out.note === undefined && (review === true || review === "true")) out.review = true;
+    if (view === "brief" || view === "runlog" || view === "history") out.view = view;
     return out;
   },
   component: preloading(function ProjectMemoryRoute() {
-    const { note, edit, kind, history, review } = projectMemoryRoute.useSearch();
+    const { note, edit, kind, history, review, view } = projectMemoryRoute.useSearch();
     return (
       <ProjectMemoryTab
         note={note}
@@ -305,6 +308,7 @@ const projectMemoryRoute = createRoute({
         kind={kind}
         history={history === true}
         review={review === true}
+        view={view}
       />
     );
   }, ProjectMemoryTab),

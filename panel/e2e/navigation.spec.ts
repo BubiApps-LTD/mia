@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -491,7 +491,10 @@ test("Connections lists the mark, kind, status, last sync and projects (P13.10)"
   page,
 }) => {
   await openAt(page, "/connections");
-  const row = page.getByRole("table", { name: "Saved connections" }).getByRole("row").nth(1);
+  const table = page.getByRole("table", { name: "Saved connections" });
+  // P24.05: the list is grouped by state; the rejected key sits under Failing, after its group header
+  await expect(table.getByRole("rowgroup", { name: "Failing (1)" })).toBeVisible();
+  const row = table.getByRole("row", { name: /^RevenueCat/ });
   await expect(row.locator("[data-mark-tone]")).toBeVisible();
   await expect(row).toContainText("Project-only");
   await expect(row).toContainText("Needs attention");
@@ -502,16 +505,19 @@ test("Connections lists the mark, kind, status, last sync and projects (P13.10)"
   await expect(row).not.toContainText("Not assigned");
   await row.getByRole("link", { name: "RevenueCat" }).click();
   await expect(page).toHaveURL(/\/connections\/conn-rc$/);
-  // P13.19: sync errors at the top, the feeds, then Assignments, Credential and the danger zone
+  // P13.19: sync errors at the top, the feeds, then Assignments, Credential and the danger zone;
+  // P24.05: Recent runs after the feeds, and the open auth error's one action in Fix it
   await expect(page.getByRole("heading", { level: 2 })).toHaveText([
     "Sync errors",
     "Data feeds",
+    "Recent runs",
     "Assignments",
     "Credential",
     "Danger zone",
   ]);
   await expect(page.getByRole("table", { name: "Data feeds" })).toContainText("Subscriptions");
-  await expect(page.getByRole("link", { name: "Replace key" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Replace key" }).first()).toBeVisible();
+  await expect(page.getByRole("group", { name: "Fix it" })).toContainText("Replace key");
   // P13.20: a project-only connection belongs to its project; there is nothing to assign
   await expect(page.getByText(/Everything this key reads goes to that project/)).toBeVisible();
   await expect(page.getByRole("button", { name: "Assign to a project" })).toHaveCount(0);
@@ -818,6 +824,280 @@ for (const theme of ["light", "dark"] as const) {
       const folder = join(HOME_OUT, theme);
       mkdirSync(folder, { recursive: true });
       await page.screenshot({ path: join(folder, `${state.name}.png`), fullPage: true });
+    });
+  }
+}
+
+// P24.05 (G-VISUAL): the project dossier, Connections with Fix it and Recent runs, the Memory views and the
+// compact conflict diff in both themes, written to captures/p2405/after/<theme>/ (or MIA_P2405_CAPTURE_DIR),
+// each audited by axe. The "before" set is the pre-P24.05 build of the same fixture in captures/p2405/before.
+const P2405_OUT =
+  process.env["MIA_P2405_CAPTURE_DIR"] ||
+  join(dirname(fileURLToPath(import.meta.url)), "..", "captures", "p2405", "after");
+
+function memoryNote(
+  slug: string,
+  kind: string,
+  title: string,
+  extra: Record<string, unknown> = {},
+) {
+  return {
+    slug,
+    kind,
+    status: "active",
+    title,
+    summary: `What the ${title} note holds for Snap Notes`,
+    updated: "2026-12-21",
+    flags: [],
+    body_bytes: 420,
+    author_kind: "agent",
+    client_name: "Claude Desktop",
+    revision: 2,
+    confirmed_revision: 1,
+    ...extra,
+  };
+}
+
+function noteView(slug: string, kind: string, title: string, body: string) {
+  return {
+    ...memoryNote(slug, kind, title),
+    body,
+    links: [],
+    backlinks: [],
+    as_of: null,
+    supersedes: null,
+    verified_at: null,
+    review_by: null,
+    confirmed: false,
+    updated_at: "2026-12-21T14:02:00Z",
+    created_at: "2026-12-01T09:00:00Z",
+    stale: false,
+    linked_from: null,
+  };
+}
+
+const MEMORY_EVENTS = [
+  {
+    event_id: "memory:000000000012",
+    at: "2026-12-21T14:02:00Z",
+    kind: "memory",
+    actor_kind: "agent",
+    actor: "Claude Desktop",
+    projects: [{ project_id: "p-1", name: "Snap Notes" }],
+    summary: "Memory update of ads, revision 2",
+    detail: null,
+    error: false,
+  },
+  {
+    event_id: "memory:000000000011",
+    at: "2026-12-20T09:30:00Z",
+    kind: "memory",
+    actor_kind: "admin",
+    actor: "Admin",
+    projects: [{ project_id: "p-1", name: "Snap Notes" }],
+    summary: "Memory create of overview, revision 1",
+    detail: null,
+    error: false,
+  },
+];
+
+const P2405_API: Record<string, unknown> = {
+  "/api/projects/p-1/memory": {
+    provenance: "provenance: e2e",
+    project_id: "p-1",
+    brief:
+      "# Memory of Snap Notes\n\n- Overview: a note app for iOS.\n- Ads: Meta and Google Ads.\n",
+    notes: [
+      memoryNote("overview", "overview", "Overview", { author_kind: "owner", client_name: null }),
+      memoryNote("ads", "ads", "Ads"),
+      memoryNote("runlog", "runlog", "Runlog", { author_kind: "system", client_name: null }),
+    ],
+    archived: [],
+    usage: {
+      notes: 3,
+      note_limit: 30,
+      bytes_used: 1260,
+      bytes_limit: 80000,
+      pending_review: 0,
+      to_review: 0,
+    },
+  },
+  "/api/projects/p-1/memory/notes/ads": {
+    provenance: "provenance: e2e",
+    project_id: "p-1",
+    notes: [noteView("ads", "ads", "Ads", "# Ads\n\n- Meta and Google Ads.\n")],
+  },
+  "/api/projects/p-1/memory/notes/runlog": {
+    provenance: "provenance: e2e",
+    project_id: "p-1",
+    notes: [
+      noteView(
+        "runlog",
+        "runlog",
+        "Runlog",
+        "# Runlog\n\n- 2026-12-21 Claude Desktop: read the ads note and the last week of installs.\n",
+      ),
+    ],
+  },
+  "/api/activity?kind=memory": { events: MEMORY_EVENTS, next_cursor: null },
+  "/api/connections/conn-rc": {
+    ...(API["/api/connections/conn-rc"] as object),
+    recent_runs: [
+      {
+        kind: "pull",
+        stream: "subscriptions",
+        status: "failed",
+        started_at: "2026-12-21T14:00:00Z",
+        finished_at: "2026-12-21T14:00:04Z",
+        window_start: "2026-12-14",
+        window_end: "2026-12-21",
+        error: "401 key rejected",
+        error_kind: "auth",
+      },
+      {
+        kind: "pull",
+        stream: "subscriptions",
+        status: "done",
+        started_at: "2026-12-21T11:00:00Z",
+        finished_at: "2026-12-21T11:00:09Z",
+        window_start: "2026-12-14",
+        window_end: "2026-12-21",
+        error: null,
+        error_kind: null,
+      },
+    ],
+  },
+};
+
+// X-12: saving over a note an agent changed meanwhile answers memory_conflict
+const CONFLICT = {
+  detail: {
+    code: "memory_conflict",
+    message:
+      "memory_conflict: note 'ads' is at revision 2 (by agent), not at revision 1; read it again and write on top of revision 2",
+  },
+};
+
+const P2405_SCREENS: {
+  name: string;
+  path: string;
+  act?: (page: Page) => Promise<void>;
+  ready: (page: Page) => Promise<void>;
+}[] = [
+  {
+    name: "project-overview",
+    path: "/projects/p-1/overview",
+    ready: async (page) => {
+      await expect(page.getByRole("heading", { level: 1, name: "Snap Notes" })).toBeVisible();
+      await expect(page.getByRole("navigation", { name: "Project sections" })).toBeVisible();
+    },
+  },
+  {
+    name: "connections",
+    path: "/connections",
+    ready: async (page) => {
+      await expect(page.getByRole("heading", { level: 1, name: "Connections" })).toBeVisible();
+      await expect(page.getByText("RevenueCat").first()).toBeVisible();
+    },
+  },
+  {
+    name: "connection-failing",
+    path: "/connections/conn-rc",
+    ready: async (page) => {
+      await expect(page.getByRole("heading", { name: "Recent runs" })).toBeVisible();
+      await expect(page.getByRole("group", { name: "Fix it" }).first()).toBeVisible();
+    },
+  },
+  {
+    name: "memory-notes",
+    path: "/projects/p-1/memory?note=ads",
+    ready: async (page) => {
+      await expect(page.getByRole("navigation", { name: "Memory views" })).toBeVisible();
+      await expect(page.getByRole("article", { name: "Ads" })).toBeVisible();
+    },
+  },
+  {
+    name: "memory-brief",
+    path: "/projects/p-1/memory?view=brief",
+    ready: async (page) => {
+      await expect(page.getByRole("region", { name: "Brief" })).toBeVisible();
+    },
+  },
+  {
+    name: "memory-runlog",
+    path: "/projects/p-1/memory?view=runlog",
+    ready: async (page) => {
+      await expect(page.getByRole("article", { name: "Runlog" })).toBeVisible();
+    },
+  },
+  {
+    name: "memory-conflict",
+    path: "/projects/p-1/memory?note=ads&edit=true",
+    act: async (page) => {
+      const body = page.getByRole("textbox", { name: "Body" });
+      await expect(body).toBeVisible();
+      await body.fill("# Ads\n\n- Meta and Google Ads.\n- Apple Search Ads from 2027-01.\n");
+      await page.getByRole("button", { name: "Save" }).click();
+    },
+    ready: async (page) => {
+      const conflict = page.getByRole("region", { name: "The note changed while you edited it" });
+      await expect(conflict).toBeVisible();
+      // the changed lines with context; the two full texts wait in a closed disclosure
+      await expect(conflict.getByText("Show yours and current side by side")).toBeVisible();
+    },
+  },
+  {
+    name: "memory-history",
+    path: "/projects/p-1/memory?view=history",
+    ready: async (page) => {
+      // X-10: the project's changes across notes, each with a link to its diff
+      const list = page.getByRole("list", { name: "Memory changes" });
+      await expect(list.getByRole("listitem")).toHaveCount(2);
+      await expect(list.getByRole("link", { name: "View diff of ads" })).toHaveAttribute(
+        "href",
+        "/projects/p-1/memory?note=ads&history=true",
+      );
+    },
+  },
+];
+
+for (const theme of ["light", "dark"] as const) {
+  for (const screen of P2405_SCREENS) {
+    test(`P24.05 ${screen.name} (${theme}) is captured and passes axe`, async ({ page }) => {
+      await page.addInitScript((value) => {
+        (
+          globalThis as unknown as { localStorage: { setItem: (k: string, v: string) => void } }
+        ).localStorage.setItem("mia.theme", value);
+      }, theme);
+      await page.route("**/api/**", async (route) => {
+        const url = new URL(route.request().url());
+        if (route.request().method() === "PUT" && url.pathname.includes("/memory/notes/")) {
+          await route.fulfill({
+            status: 409,
+            contentType: "application/json",
+            body: JSON.stringify(CONFLICT),
+          });
+          return;
+        }
+        const kind = url.searchParams.get("kind");
+        const keyed = kind === null ? undefined : P2405_API[`${url.pathname}?kind=${kind}`];
+        const body = keyed ?? P2405_API[url.pathname] ?? API[url.pathname];
+        await route.fulfill({
+          status: body === undefined ? 404 : 200,
+          contentType: "application/json",
+          body: JSON.stringify(body ?? { detail: `not in the e2e fixture: ${url.pathname}` }),
+        });
+      });
+      await page.goto(screen.path);
+      if (screen.act !== undefined) await screen.act(page);
+      await screen.ready(page);
+      await page.waitForTimeout(400); // past the 300 ms skeleton delay
+      expect(await blockingFindings(page), `axe on ${screen.name} (${theme})`).toEqual([]);
+      const folder = join(P2405_OUT, theme);
+      mkdirSync(folder, { recursive: true });
+      const shot = join(folder, `${screen.name}.png`);
+      await page.screenshot({ path: shot, fullPage: true });
+      expect(existsSync(shot), `G-VISUAL capture ${shot}`).toBe(true);
     });
   }
 }

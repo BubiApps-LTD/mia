@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { existsSync, mkdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
 import { expect, type Page, test } from "@playwright/test";
 
 import { blockingFindings } from "./axe";
@@ -9,6 +13,11 @@ import { blockingFindings } from "./axe";
 // page.route with a catalog the size of a loaded demo (five layers, 160 tables, ten connections, 40 feeds,
 // a 50-row preview with 60-character column names and long cells), so the spec runs on the static build
 // and on the smoke container alike.
+
+// P24.05 (G-VISUAL, ux-audit X-17): the Data page under one project scope, set by the sidebar switcher
+const SCOPE_OUT =
+  process.env["MIA_P2405_CAPTURE_DIR"] ||
+  join(dirname(fileURLToPath(import.meta.url)), "..", "captures", "p2405", "after");
 
 const VIEWPORT = { width: 1440, height: 900 };
 const TWO_SCREENS = 2 * VIEWPORT.height;
@@ -241,6 +250,13 @@ test("every tab fits in two screens, the sidebar keeps its width, and axe finds 
   // J-19 c: no page-only collapse
   expect(await sidebarWidth(page)).toBe(projectsSidebar);
   expect(await blockingFindings(page)).toEqual([]);
+  // P24.05 (X-17): one scope, the sidebar switcher's; the page has no project select of its own
+  await expect(page.getByRole("combobox", { name: "Project" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Project Caf\u00e9 \u00d6deme/ })).toBeVisible();
+  mkdirSync(SCOPE_OUT, { recursive: true });
+  const shot = join(SCOPE_OUT, "data-scope-light.png");
+  await page.screenshot({ path: shot, fullPage: true });
+  expect(existsSync(shot), `G-VISUAL capture ${shot}`).toBe(true);
 
   await page.getByRole("tab", { name: "Freshness" }).click();
   await expect(page.getByRole("region", { name: /^RevenueCat 0 · Example Puzzle$/ })).toBeVisible();
