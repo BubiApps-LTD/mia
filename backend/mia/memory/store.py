@@ -334,6 +334,14 @@ class MemoryStore:
         with self._engine.connect() as conn:
             return [_note(r) for r in conn.execute(query.order_by(memory_notes.c.slug)).mappings()]
 
+    def checked(
+        self, project_id: str, slug: str, base_revision: int | None, base_created_at: str | None = None
+    ) -> Note:
+        """``memory_conflict`` read ahead of a write's content checks (P19.30): a stale card is told it is
+        stale before it is told its old text links a note that is gone. The write transaction checks again."""
+        with self._engine.connect() as conn:
+            return self._checked(conn, project_id, slug, base_revision, base_created_at)
+
     @staticmethod
     def notes_in(conn: Connection, project_id: str) -> builtins.list[Note]:
         """Every note of the project, archived included, read on ``conn`` (inside a write's transaction)."""

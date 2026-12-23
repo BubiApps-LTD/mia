@@ -432,6 +432,9 @@ class MemoryService:
         notes = self.store.list(project_id, include_archived=True)
         _check_sources(meta, notes)
         existing = next((n for n in notes if n.slug == slug), None)
+        if existing is not None and base_created_at is not None:
+            # P19.30: a replaced note is memory_conflict before its old text's links are checked
+            self.store.checked(project_id, slug, base_revision, base_created_at)
         content = _dated(content, meta, existing, now, verified=verified, held=held)
         checked = check_note(notes, slug, content, creating=False)
         guard = self._guard(project_id, slug, "update", meta, now, rated=rated)

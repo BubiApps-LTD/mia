@@ -1211,3 +1211,49 @@ def test_a_write_naming_the_note_it_read_refuses_a_replacement_under_the_slug(si
         assert archived["status"] == "archived"
     finally:
         del site.app.state.clock  # type: ignore[attr-defined]
+
+
+def test_still_true_on_a_replaced_note_with_an_obsolete_link_is_a_conflict(site: TestClient) -> None:
+    """P19.30: Still true on a deleted note's card sends its old text. When that text links a note that is
+    gone too, the write is refused as ``memory_conflict`` (the note was replaced), not ``memory_link``."""
+    first_at = datetime(2026, 12, 20, 9, 0, tzinfo=UTC)
+    site.app.state.clock = lambda: first_at  # type: ignore[attr-defined]
+    try:
+        pricing = {
+            "kind": "topic",
+            "title": "Pricing",
+            "summary": "Which subscription prices the store pages show",
+            "body": "# Pricing\n",
+        }
+        _ok(site, "PUT", f"{BASE}/notes/pricing", pricing)
+        linked = {**TOPIC, "body": BODY + "- Prices live in [[pricing]].\n"}
+        old = _ok(site, "PUT", f"{BASE}/notes/aso-keywords", linked)["note"]
+        for slug in ("aso-keywords", "pricing"):
+            _ok(site, "POST", f"{BASE}/notes/{slug}/archive", {"base_revision": 1})
+            assert _send(site, "DELETE", f"{BASE}/notes/{slug}", base_revision=2).status_code == 204
+        site.app.state.clock = lambda: first_at + timedelta(hours=1)  # type: ignore[attr-defined]
+        replacement = {**TOPIC, "summary": "A different topic under the same slug", "body": "# Other\n"}
+        new = _ok(site, "PUT", f"{BASE}/notes/aso-keywords", replacement)["note"]
+        assert new["revision"] == old["revision"] == 1
+        before = _snapshot(site)
+        stale_put = _send(
+            site,
+            "PUT",
+            f"{BASE}/notes/aso-keywords",
+            {**linked, "base_revision": 1, "base_created_at": old["created_at"], "reason": "still true"},
+        )
+        assert stale_put.status_code == 409, stale_put.text
+        assert stale_put.json()["detail"]["code"] == "memory_conflict"
+        assert _snapshot(site) == before
+        # the same obsolete link on the replacement's own card is still a link refusal
+        own = _send(
+            site,
+            "PUT",
+            f"{BASE}/notes/aso-keywords",
+            {**linked, "base_revision": 1, "base_created_at": new["created_at"], "reason": "still true"},
+        )
+        assert own.status_code == 422, own.text
+        assert own.json()["detail"]["code"] == "memory_link"
+        assert _snapshot(site) == before
+    finally:
+        del site.app.state.clock  # type: ignore[attr-defined]
