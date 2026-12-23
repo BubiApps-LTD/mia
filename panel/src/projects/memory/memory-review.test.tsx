@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "@/app";
 import {
@@ -330,6 +330,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
 });
 
 describe("Memory review queue", () => {
@@ -1035,6 +1036,51 @@ describe("Memory review queue", () => {
       "Verified: 2026-06-01 → 2026-12-22",
     );
     await expectAccessible(document.body);
+  });
+
+  it("Edit and approve shows today's dates on the day the owner saves (P19.29)", async () => {
+    // the queue is read at 23:59 UTC on 2026-12-22; the owner saves after midnight, on 2026-12-23, when the
+    // server stamps the owner revision verified 2026-12-23 with a deadline 90 days on
+    vi.useFakeTimers({ now: new Date("2026-12-22T23:59:00Z"), shouldAdvanceTime: true });
+    const fake = new FakeReview();
+    const held = (verified: string, due: string) =>
+      proposal("mem-7", {
+        verified_at: "2026-12-20",
+        current_verified_at: "2026-06-01",
+        review_by: "2027-03-20",
+        current_review_by: "2026-08-30",
+        owner_verified_at: verified,
+        owner_review_by: due,
+      });
+    fake.proposals = [held("2026-12-22", "2027-03-22")];
+    renderAt(fake, "/projects/p-1/memory?review=true");
+    const form = await card(/Change to Ads/);
+    fireEvent.click(within(form).getByRole("button", { name: "Edit and approve" }));
+    const before = within(form).getByRole("list", { name: "Fact changes" });
+    expect(before).toHaveTextContent("Verified: 2026-06-01 → 2026-12-22");
+    expect(before).toHaveTextContent("Review by: 2026-08-30 → 2027-03-22");
+    fireEvent.change(within(form).getByRole("textbox", { name: "Title" }), {
+      target: { value: "Ads, edited" },
+    });
+    // midnight UTC passes with the form open: from now on the server dates the owner's save 2026-12-23
+    act(() => {
+      vi.advanceTimersByTime(60 * 1000);
+    });
+    fake.proposals = [held("2026-12-23", "2027-03-23")];
+    act(() => {
+      vi.advanceTimersByTime(60 * 1000);
+    });
+    await waitFor(() => {
+      expect(within(form).getByRole("list", { name: "Fact changes" })).toHaveTextContent(
+        "Verified: 2026-06-01 → 2026-12-23",
+      );
+    });
+    const facts = within(form).getByRole("list", { name: "Fact changes" });
+    expect(facts).toHaveTextContent("Review by: 2026-08-30 → 2027-03-23");
+    expect(facts).not.toHaveTextContent("2026-12-22");
+    expect(facts).not.toHaveTextContent("2027-03-22");
+    // the owner's edit is kept across the new read
+    expect(within(form).getByRole("textbox", { name: "Title" })).toHaveValue("Ads, edited");
   });
 
   it("confirms an unconfirmed note from the reader", async () => {
