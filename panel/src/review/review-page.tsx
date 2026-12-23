@@ -176,8 +176,7 @@ function Trail({ detail }: { detail: ReviewForm }) {
             className="flex flex-wrap items-baseline justify-between gap-x-3 text-sm"
           >
             <span className="break-words">
-              {adState(event.to_status, event.detail).word} ·{" "}
-              {actorName(event.actor, detail.proposed_by)}
+              {adState(event.to_status).word} · {actorName(event.actor, detail.proposed_by)}
             </span>
             <span className="text-xs text-muted-foreground">
               <UtcTime value={event.at} />

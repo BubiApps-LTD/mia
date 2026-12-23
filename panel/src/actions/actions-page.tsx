@@ -9,6 +9,8 @@ import { actionLabel, platformLabel } from "@/actions/shared";
 import {
   adState,
   decisionsText,
+  IN_PROGRESS_STATUSES,
+  masterOffCallout,
   type InboxItem,
   type InboxSearch,
   inboxItems,
@@ -78,23 +80,20 @@ const KINDS: readonly (readonly [Kind, string])[] = [
   ["memory", "Memory edits"],
 ];
 
-export const MASTER_OFF_CALLOUT =
-  "Your agent can't suggest changes and nothing is sent. Turn them on in Guardrails.";
-
 /**
  * The guardrails' state with the way to them (V-10): when ad account changes are off, a callout says
  * what that means and links to Guardrails; when on, the badge with the Guardrails link.
  */
-function GuardrailsSummary() {
+function GuardrailsSummary({ waiting }: { waiting: number | undefined }) {
   const settings = useWriteSettings();
-  if (settings.data === undefined) return null;
+  if (settings.data === undefined || waiting === undefined) return null;
   if (!settings.data.master_switch) {
     return (
       <Alert variant="info" role="status">
         <ShieldCheck aria-hidden="true" />
         <AlertTitle>Ad account changes are off</AlertTitle>
         <AlertDescription className="space-y-2">
-          <p>{MASTER_OFF_CALLOUT}</p>
+          <p>{masterOffCallout(waiting)}</p>
           <Button asChild size="sm" variant="outline">
             <Link to="/actions/guardrails">Review guardrails</Link>
           </Button>
@@ -132,10 +131,7 @@ export function ActionsPage({ search }: { search: InboxSearch }) {
   const list = useActions(view);
   const memory = useHeldWrites();
   const heldCount = memory.held.reduce((n, p) => n + p.proposals.length, 0);
-  const all =
-    list.data === undefined
-      ? []
-      : inboxItems(list.data.proposals, view === "open" ? memory.held : []);
+  const all = list.data === undefined ? [] : inboxItems(list.data.proposals, memory.held, view);
   const counts: Record<Kind, number> = {
     all: all.length,
     ad: all.filter((i) => i.kind === "ad").length,
@@ -143,8 +139,17 @@ export function ActionsPage({ search }: { search: InboxSearch }) {
   };
   const shown = kind === "all" ? all : all.filter((i) => i.kind === kind);
   const selected = shown.find((i) => i.key === search.item) ?? shown[0];
+  // Pending's count and the banner add up (P24.24): the backend's waiting count plus the listed
+  // apply-it-yourself steps, the held edits, and the listed open actions that wait on MIA.
+  const openStatuses =
+    view === "open" ? all.flatMap((i) => (i.kind === "ad" ? [i.action.status] : [])) : [];
+  const manual = openStatuses.filter((s) => s === "manual_required").length;
+  const inProgress = openStatuses.filter((s) => IN_PROGRESS_STATUSES.has(s)).length;
+  const decisions = list.data === undefined ? 0 : list.data.pending_approval + manual + heldCount;
   const waiting =
-    list.data === undefined ? null : decisionsText(list.data.pending_approval, heldCount);
+    list.data === undefined
+      ? null
+      : decisionsText(list.data.pending_approval + manual, heldCount, inProgress);
   const base: InboxSearch = {
     ...(view === "history" ? { view: "history" as const } : {}),
     ...(kind === "all" ? {} : { kind }),
@@ -165,12 +170,12 @@ export function ActionsPage({ search }: { search: InboxSearch }) {
       </header>
       {list.data === undefined ? null : (
         <StatusHeader
-          tone={waiting === null ? "fresh" : "attention"}
-          word={waiting === null ? "Nothing waits" : "Waiting for you"}
+          tone={decisions === 0 ? "fresh" : "attention"}
+          word={decisions === 0 ? "Nothing waits" : "Waiting for you"}
           cause={waiting ?? "No ad change or memory edit waits for your decision."}
         />
       )}
-      <GuardrailsSummary />
+      <GuardrailsSummary waiting={list.data?.pending_approval} />
       {memory.failed.length === 0 ? null : (
         <Alert variant="warning" role="status">
           <AlertTitle>Some held memory edits could not be read</AlertTitle>

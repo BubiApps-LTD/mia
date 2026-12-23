@@ -176,6 +176,9 @@ class FakeActions {
 
   pending = 3;
 
+  /** The history view also lists `prop_old`, a decided copy of the first proposal. */
+  oldHistory = true;
+
   /** P24.04: the agent writes held for the owner in project p1 (Alpha). */
   memory: MemoryProposalView[] = [heldWrite("mp_1")];
 
@@ -231,8 +234,20 @@ class FakeActions {
     if (path === "/api/actions") {
       const list = this.list();
       const first = list.proposals[0];
-      if (url.searchParams.get("view") === "history" && first !== undefined) {
-        list.proposals = [...list.proposals, { ...first, proposal_id: "prop_old" }];
+      if (url.searchParams.get("view") === "history" && first !== undefined && this.oldHistory) {
+        // a decided proposal only the history view lists (P24.24: History shows decided actions only)
+        list.proposals = [
+          ...list.proposals,
+          {
+            ...first,
+            proposal_id: "prop_old",
+            actions: first.actions.map((a) => ({
+              ...a,
+              action_id: `${a.action_id}_old`,
+              status: "applied",
+            })),
+          },
+        ];
       }
       return json(list);
     }
@@ -414,11 +429,71 @@ describe("Approvals page", () => {
       "true",
     );
     fireEvent.mouseDown(within(tabs).getByRole("tab", { name: "History" }));
+    // P24.24: History lists only the decided actions (prop_old), never the three still waiting
     await waitFor(() => {
-      expect(
-        within(screen.getByRole("list", { name: "Inbox" })).getAllByRole("listitem"),
-      ).toHaveLength(6);
+      const history = screen.getByRole("list", { name: "Inbox" });
+      expect(within(history).getAllByRole("listitem")).toHaveLength(3);
+      expect(history).not.toHaveTextContent("Waiting for you");
+      expect(history).toHaveTextContent("Applied");
     });
+  });
+
+  it("Pending lists only open actions and History only decided ones; the chips match the banner (P24.24)", async () => {
+    const server = new FakeActions();
+    const base = server.proposals.prop_1 as ProposalReview;
+    server.pending = 1;
+    server.oldHistory = false;
+    server.proposals = {
+      prop_mixed: {
+        ...base,
+        proposal_id: "prop_mixed",
+        statuses: { pending_approval: 1, applied: 1, rejected: 1, unknown: 1 },
+        actions: [
+          action({ action_id: "act_a", seq: 1, entity: "campaign/c1" }),
+          action({ action_id: "act_b", seq: 2, entity: "campaign/c2", status: "applied" }),
+          action({ action_id: "act_c", seq: 3, entity: "campaign/c3", status: "rejected" }),
+          action({ action_id: "act_d", seq: 4, entity: "campaign/c4", status: "unknown" }),
+        ],
+      },
+      prop_gone: {
+        ...base,
+        proposal_id: "prop_gone",
+        created_at: "2026-10-30T09:00:00Z",
+        statuses: { expired: 1 },
+        actions: [action({ action_id: "act_e", seq: 1, entity: "campaign/c5", status: "expired" })],
+      },
+    };
+    renderPanel(server);
+    const list = await screen.findByRole("list", { name: "Inbox" });
+    await waitFor(() => {
+      expect(within(list).getAllByRole("listitem")).toHaveLength(3);
+    });
+    expect(list).toHaveTextContent("campaign/c1");
+    expect(list).toHaveTextContent("campaign/c4");
+    expect(list).toHaveTextContent("Edit to the note Overview");
+    expect(list).not.toHaveTextContent("campaign/c2");
+    expect(list).not.toHaveTextContent("campaign/c3");
+    expect(list).not.toHaveTextContent("campaign/c5");
+    const kinds = screen.getByRole("group", { name: "Kind" });
+    expect(within(kinds).getByRole("button", { name: "All 3" })).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "2 decisions wait for you: 1 ad change and 1 memory edit. 1 more change is being sent or checked.",
+      ),
+    ).toBeInTheDocument();
+    cleanup();
+    renderPanel(server, "/actions?view=history");
+    const history = await screen.findByRole("list", { name: "Inbox" });
+    await waitFor(() => {
+      expect(within(history).getAllByRole("listitem")).toHaveLength(3);
+    });
+    expect(history).toHaveTextContent("campaign/c2");
+    expect(history).toHaveTextContent("campaign/c3");
+    expect(history).toHaveTextContent("campaign/c5");
+    expect(history).not.toHaveTextContent("campaign/c1");
+    expect(history).not.toHaveTextContent("campaign/c4");
+    expect(history).not.toHaveTextContent("Waiting for you");
+    expect(history).not.toHaveTextContent("Edit to the note");
   });
 
   it("explains Off with a callout that leads to Guardrails and hides a zero count (V-10, P13.23)", async () => {
@@ -431,7 +506,7 @@ describe("Approvals page", () => {
     expect(await screen.findByText("Ad account changes are off")).toBeInTheDocument();
     expect(
       screen.getByText(
-        "Your agent can't suggest changes and nothing is sent. Turn them on in Guardrails.",
+        "Your agent can't suggest changes and MIA sends nothing. Turn them on in Guardrails.",
       ),
     ).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Review guardrails" })).toHaveAttribute(
@@ -448,6 +523,17 @@ describe("Approvals page", () => {
     expect(screen.queryByText(/wait for you:/)).toBeNull();
     // the switch itself is no longer on the list page
     expect(screen.queryByRole("switch")).toBeNull();
+  });
+
+  it("says that changes suggested before Off still wait here when some do (P24.24)", async () => {
+    renderPanel(new FakeActions());
+    expect(await screen.findByText("Ad account changes are off")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Your agent can't suggest new changes and MIA sends nothing. Changes suggested before you turned this off still wait here: you can reject them now and approve them after you turn changes on in Guardrails.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/can't suggest changes and/)).toBeNull();
   });
 
   it("is linked from the sidebar (P13.04)", async () => {
@@ -998,10 +1084,11 @@ const STATES: {
     event: { to_status: "failed", actor: "system", detail: "the platform refused the budget" },
   },
   {
+    // P24.24: one state word; a failed read-back is 'Apply failed' like every failure (was 'Read-back mismatch')
     id: "act_mismatch",
     status: "failed",
-    word: "Read-back mismatch",
-    says: "not applied (daily_budget)",
+    word: "Apply failed",
+    says: "the value it read back differs",
     event: {
       to_status: "failed",
       actor: "system",
@@ -1134,7 +1221,9 @@ describe("Approvals inbox (P24.04)", () => {
 
   it("renders each state with its icon, its word and the trail (J-15)", async () => {
     for (const state of STATES) {
-      renderPanel(stateServer(), `/actions?view=history&item=${state.id}`);
+      // P24.24: an open action is under Pending, a decided one under History
+      const open = ["pending_approval", "unknown"].includes(state.status);
+      renderPanel(stateServer(), `/actions?${open ? "" : "view=history&"}item=${state.id}`);
       const detail = await screen.findByRole("region", { name: "Selected item" });
       const badge = await within(detail).findByTestId("inbox-state");
       expect(badge).toHaveTextContent(state.word);
@@ -1202,7 +1291,31 @@ describe("Approvals inbox (P24.04)", () => {
     renderPanel(new FakeActions(), "/actions?item=act_pause");
     const pending = await screen.findByRole("region", { name: "Selected item" });
     expect(await within(pending).findByText(/Ad account changes are off/)).toBeInTheDocument();
-    expect(pending).toHaveTextContent("System & security");
+    // P24.24: the switch is in Approvals > Guardrails, not System & security (the old text was wrong)
+    expect(pending).toHaveTextContent(
+      "Ad account changes are off, so MIA sends nothing. Turn them on in Guardrails (Approvals > Guardrails) to approve this change.",
+    );
+    expect(pending).not.toHaveTextContent("System & security");
+    expect(within(pending).getByRole("link", { name: "Guardrails" })).toHaveAttribute(
+      "href",
+      "/actions/guardrails",
+    );
+  });
+
+  it("reads a failed read-back as 'Apply failed' in the row, the badge and the trail (P24.24)", async () => {
+    renderPanel(stateServer(), "/actions?view=history&item=act_mismatch");
+    const detail = await screen.findByRole("region", { name: "Selected item" });
+    expect(await within(detail).findByTestId("inbox-state")).toHaveTextContent("Apply failed");
+    expect(detail).toHaveTextContent(
+      "MIA sent the change, but the value it read back differs: read-back at",
+    );
+    const trail = within(detail).getByRole("list", { name: "Trail" });
+    expect(trail).toHaveTextContent("Apply failed · MIA");
+    const row = within(screen.getByRole("list", { name: "Inbox" }))
+      .getAllByRole("listitem")
+      .find((li) => li.textContent.includes("campaign/c6"));
+    expect(row).toHaveTextContent("Apply failed");
+    expect(document.body).not.toHaveTextContent("Read-back mismatch");
   });
 
   it("never applies on Enter; Space opens the dialog with Cancel focused, which leads to the review page", async () => {

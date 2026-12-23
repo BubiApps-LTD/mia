@@ -276,12 +276,11 @@ function StateExplanation({
           <AlertTitle>Nothing can be sent now</AlertTitle>
           <AlertDescription>
             <p>
-              Ad account changes are off, so MIA sends nothing. The switch is in System & security,
-              under{" "}
+              Ad account changes are off, so MIA sends nothing. Turn them on in{" "}
               <Link to="/actions/guardrails" className="underline">
                 Guardrails
-              </Link>
-              .
+              </Link>{" "}
+              (Approvals &gt; Guardrails) to approve this change.
             </p>
           </AlertDescription>
         </Alert>
@@ -311,7 +310,7 @@ function StateExplanation({
     case "reconciled_failed":
       return isReadBack(detail) ? (
         <p className="text-sm">
-          MIA sent the change, but the value read back differs: {said}. Check the campaign in{" "}
+          MIA sent the change, but the value it read back differs: {said}. Check the campaign in{" "}
           {platform}; MIA does not retry on its own.
         </p>
       ) : (
@@ -389,7 +388,7 @@ function AdTrail({ review, action }: { review: ProposalReview; action: ActionRev
         {later.map((event) => (
           <TrailStep
             key={`${event.at}-${event.to_status}`}
-            text={`${adState(event.to_status, event.detail).word} · ${actorName(event.actor, review.proposed_by)}`}
+            text={`${adState(event.to_status).word} · ${actorName(event.actor, review.proposed_by)}`}
             at={event.at}
           />
         ))}
@@ -419,7 +418,7 @@ function AdDetail({ item }: { item: Extract<InboxItem, { kind: "ad" }> }) {
   const events = data.events.filter((e) => e.action_id === action.action_id);
   const setBy = [...events].reverse().find((e) => e.to_status === action.status);
   const detail = setBy === undefined ? null : engineDetail(setBy);
-  const state = adState(action.status, detail);
+  const state = adState(action.status);
   const current = joined(action.diff.map((d) => d.before));
   const proposed = joined(action.diff.map((d) => d.after));
   const applied = action.status === "applied" || action.status === "reconciled_applied";

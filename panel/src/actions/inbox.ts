@@ -14,7 +14,6 @@ import {
   NotebookPen,
   RefreshCw,
   Send,
-  TriangleAlert,
   Undo2,
 } from "lucide-react";
 
@@ -52,7 +51,6 @@ function state(word: string, icon: LucideIcon, iconName: string, tone: InboxTone
   return { word, icon, iconName, tone };
 }
 
-/** A failed or partial outcome whose detail is the engine's read-back (`approval.py`): a mismatch. */
 /**
  * An event's detail as the screen shows it (P24.23): a note MIA wrote (actor `system`: read-back, refusal,
  * reconcile notes) has its instants in the one UTC format; an admin's or agent's own text stays verbatim (S-08).
@@ -62,15 +60,16 @@ export function engineDetail(event: { actor: string; detail: string | null }): s
   return event.actor === "system" ? utcInText(event.detail) : event.detail;
 }
 
+/** A failed or partial outcome whose detail is the engine's read-back (`approval.py`): a mismatch. */
 export function isReadBack(detail: string | null | undefined): boolean {
   return detail?.startsWith("read-back at ") === true;
 }
 
 /**
- * The inbox state of an ad action from its status (`ACTION_STATUSES`) and the detail of the event that set
- * it: a failure whose detail is the read-back reads "Read-back mismatch".
+ * The inbox state of an ad action from its status (`ACTION_STATUSES`): one word per status. A failure reads
+ * "Apply failed" whatever its detail (P24.24: a read-back mismatch is explained in the detail, not renamed).
  */
-export function adState(status: string, detail?: string | null): InboxState {
+export function adState(status: string): InboxState {
   switch (status) {
     case "pending_approval":
       return state("Waiting for you", Clock, "clock", "warning");
@@ -86,9 +85,7 @@ export function adState(status: string, detail?: string | null): InboxState {
       return state("Partially applied", CircleDashed, "circle-dashed", "warning");
     case "failed":
     case "reconciled_failed":
-      return isReadBack(detail)
-        ? state("Read-back mismatch", TriangleAlert, "triangle-alert", "destructive")
-        : state("Apply failed", CircleX, "circle-x", "destructive");
+      return state("Apply failed", CircleX, "circle-x", "destructive");
     case "unknown":
       return state("Unknown, reconciling", RefreshCw, "refresh-cw", "warning");
     case "stale":
@@ -148,15 +145,43 @@ export function memoryKey(projectId: string, proposalId: string): string {
   return `memory.${projectId}.${proposalId}`;
 }
 
-/** Every ad action and held memory write as one list, newest first. */
-export function inboxItems(proposals: ProposalListItem[], held: HeldWrites[]): InboxItem[] {
+/**
+ * The statuses of an ad action that is not finished: the keys of `TRANSITIONS` in
+ * backend/mia/actions/state_machine.py (its `OPEN` set). Pending lists these, History the rest (P24.24).
+ */
+export const OPEN_STATUSES: ReadonlySet<string> = new Set([
+  "pending_approval",
+  "approved",
+  "dispatching",
+  "unknown",
+  "manual_required",
+]);
+
+/** Open actions that wait on MIA or the platform, not on the owner's decision. */
+export const IN_PROGRESS_STATUSES: ReadonlySet<string> = new Set([
+  "approved",
+  "dispatching",
+  "unknown",
+]);
+
+/**
+ * The inbox list for a tab, newest first. "open" (Pending): the ad actions still open plus the held
+ * memory writes; "history": the decided or ended ad actions only (a proposal lists in both when its
+ * actions are in both).
+ */
+export function inboxItems(
+  proposals: ProposalListItem[],
+  held: HeldWrites[],
+  view: "open" | "history",
+): InboxItem[] {
   const items: InboxItem[] = [];
   for (const proposal of proposals) {
     for (const action of proposal.actions) {
+      if (OPEN_STATUSES.has(action.status) !== (view === "open")) continue;
       items.push({ kind: "ad", key: action.action_id, proposal, action, at: proposal.created_at });
     }
   }
-  for (const project of held) {
+  for (const project of view === "open" ? held : []) {
     for (const write of project.proposals) {
       items.push({
         kind: "memory",
@@ -184,15 +209,35 @@ function plural(n: number, one: string, many: string): string {
 }
 
 /**
- * "4 decisions wait for you: 3 ad changes and 1 memory edit."; null when nothing waits (the empty state
- * says it).
+ * "4 decisions wait for you: 3 ad changes and 1 memory edit. 1 more change is being sent or checked.";
+ * the second sentence names the listed open actions that wait on MIA, so the count adds up to the
+ * Pending list (P24.24). Null when nothing is open (the empty state says it).
  */
-export function decisionsText(ads: number, edits: number): string | null {
+export function decisionsText(ads: number, edits: number, inProgress = 0): string | null {
   const total = ads + edits;
-  if (total <= 0) return null;
+  if (total <= 0) {
+    return inProgress > 0
+      ? `No decision waits for you. ${plural(inProgress, "change is", "changes are")} being sent or checked.`
+      : null;
+  }
+  const more =
+    inProgress > 0
+      ? `${plural(inProgress, "more change is", "more changes are")} being sent or checked.`
+      : null;
   const parts = [
     ads > 0 ? plural(ads, "ad change", "ad changes") : null,
     edits > 0 ? plural(edits, "memory edit", "memory edits") : null,
   ].filter((p): p is string => p !== null);
-  return `${plural(total, "decision waits", "decisions wait")} for you: ${parts.join(" and ")}.`;
+  const decisions = `${plural(total, "decision waits", "decisions wait")} for you: ${parts.join(" and ")}.`;
+  return more === null ? decisions : `${decisions} ${more}`;
+}
+
+/**
+ * What Off means, true to the list (P24.24): with changes still waiting from before the switch went off,
+ * it says they stay and how they can be decided.
+ */
+export function masterOffCallout(waiting: number): string {
+  return waiting > 0
+    ? "Your agent can't suggest new changes and MIA sends nothing. Changes suggested before you turned this off still wait here: you can reject them now and approve them after you turn changes on in Guardrails."
+    : "Your agent can't suggest changes and MIA sends nothing. Turn them on in Guardrails.";
 }
