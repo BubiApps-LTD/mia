@@ -8,6 +8,7 @@ human's screen. Whichever of the two the human completes, the poll reports ``don
 used up with it, so one request never makes two active tokens.
 """
 
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -152,6 +153,54 @@ def test_no_replacement_is_made_once_the_human_used_the_original_meanwhile(
         with engine.connect() as conn:
             live = conn.execute(
                 select(h.link_hash).where(h.purpose == "token_reveal", h.used_at.is_(None))
+            ).all()
+        assert live == []
+        assert _call(client, admin)["outcome"] == "done"
+
+
+def test_a_second_pending_poll_makes_no_live_link_after_the_first_replacement_finished(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """P16.31: two polls picked the same unused elicited link; the other poll's replacement was completed
+    before this poll replaced the link, so this poll reports the finished step and makes no second token."""
+    app = create_app()
+    with TestClient(app, base_url=ORIGIN) as client:
+        engine = app.state.state_engine
+        boot = setup_code(client)
+        assert client.post("/api/auth/setup", json={"password": PASSWORD, "code": boot}).status_code == 201
+        set_public_url(engine, ORIGIN)
+        apply_public_url(app.state.mcp_server, ORIGIN)
+        tokens = TokenStore(engine)
+        admin = tokens.create("admin agent", scopes=["read", "admin"]).token
+
+        original = _printed(client, admin)
+        with engine.begin() as conn:
+            conn.execute(
+                update(human_links).where(human_links.c.link_hash == link_hash(original)).values(elicited=1)
+            )
+        real = HumanLinkStore.replace
+
+        def other_poll_finished_first(self: HumanLinkStore, replaced: str, **kwargs: Any) -> Any:
+            # the other poll replaced the same link and the human completed that replacement
+            links = HumanLinkStore(engine)
+            other = real(links, replaced, **kwargs)
+            assert other is not None
+            assert links.consume(other.link_id, purpose="token_reveal", retire_siblings=True) is not None
+            assert links.record_outcome(other.link_id, "done")
+            return real(self, replaced, **kwargs)
+
+        monkeypatch.setattr(HumanLinkStore, "replace", other_poll_finished_first)
+        polled = _call(client, admin)
+        monkeypatch.setattr(HumanLinkStore, "replace", real)
+        assert polled["outcome"] == "done", polled
+        assert polled["link"] is None
+        h = human_links.c
+        now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        with engine.connect() as conn:
+            live = conn.execute(
+                select(h.link_hash).where(
+                    h.purpose == "token_reveal", h.used_at.is_(None), h.expires_at > now
+                )
             ).all()
         assert live == []
         assert _call(client, admin)["outcome"] == "done"

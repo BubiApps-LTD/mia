@@ -15,7 +15,8 @@ sign-in (``oauth``), admin setup (``admin_setup``), token reveal (``token_reveal
 - ``consume_hash`` and ``record_outcome_hash`` do the same for a link known by its hash only (P17.08).
 - ``replace`` (P16.29, P16 review r1) makes a printed replacement for an unused link, with the same binding
   and ``replaces`` naming the step's first link (revision 0042), in one statement that inserts nothing once
-  that link was used: a replacement never outlives the step it stands in for.
+  that link was used, expired or retired, or once any link of its step was used (P16.31): a replacement
+  never outlives the step it stands in for.
 - ``consume(..., retire_siblings=True)`` (P16.29) also ends every other unused link of the same step (the
   step's first link and its replacements), so a step that must run once (a token reveal) never runs again
   from a replacement printed link; an independent request with the same binding keeps its own link.
@@ -49,6 +50,7 @@ from sqlalchemy import (
     Select,
     and_,
     delete,
+    exists,
     func,
     insert,
     literal,
@@ -194,7 +196,8 @@ class HumanLinkStore:
 
     def replace(self, replaced: str, *, now: datetime | None = None) -> CreatedLink | None:
         """A printed replacement (``elicited`` 0) for the unused link stored under the hash ``replaced``, with
-        its binding and step; ``None``, and nothing inserted, once that link was used or is unknown.
+        its binding and step; ``None``, and nothing inserted, once that link was used, expired (or retired)
+        or is unknown, or once any link of its step was used (P16.31: another poll's replacement finished it).
 
         One ``INSERT ... SELECT`` checks and inserts, so a human who finishes the replaced link while the
         replacement is being made either sees it retired with the step or never gets it (P16 review r1)."""
@@ -202,6 +205,7 @@ class HumanLinkStore:
         moment = _now(now)
         link_id = secrets.token_urlsafe(32)
         hashed = link_hash(link_id)
+        used = human_links.alias("used")
         source = select(
             literal(hashed),
             h.purpose,
@@ -214,7 +218,25 @@ class HumanLinkStore:
             literal("pending"),
             literal(0),
             func.coalesce(h.replaces, h.link_hash),
-        ).where(h.link_hash == replaced, h.used_at.is_(None), h.purpose != "admin_setup")
+        ).where(
+            h.link_hash == replaced,
+            h.used_at.is_(None),
+            h.expires_at > _iso(moment),
+            h.purpose != "admin_setup",
+            # P16.31: no link of the step was used, so a step another poll's replacement finished (its
+            # siblings retired with ``used_at`` null) never gets a second live link
+            ~exists(
+                select(literal(1))
+                .select_from(used)
+                .where(
+                    used.c.used_at.is_not(None),
+                    or_(
+                        used.c.link_hash == func.coalesce(h.replaces, h.link_hash),
+                        used.c.replaces == func.coalesce(h.replaces, h.link_hash),
+                    ),
+                )
+            ),
+        )
         with self._engine.begin() as conn:
             made = conn.execute(
                 insert(human_links).from_select(

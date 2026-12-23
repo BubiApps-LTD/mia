@@ -199,3 +199,42 @@ def test_a_replacement_goes_with_its_step_and_is_never_made_after_it(tmp_path: P
         assert store.replace(again.link_hash, now=at) is None
     finally:
         engine.dispose()
+
+
+@pytest.mark.parametrize("later", [timedelta(0), timedelta(seconds=30)])
+def test_no_second_replacement_is_made_once_a_replacement_finished_the_step(
+    tmp_path: Path, later: timedelta
+) -> None:
+    """P16.31: two polls picked the same unused elicited link; the first poll's replacement was completed
+    (the original expired with ``used_at`` null), so the second poll's ``replace`` makes no live link."""
+    engine = open_state(tmp_path / "state.sqlite")
+    try:
+        store = HumanLinkStore(engine)
+        at = datetime(2026, 12, 22, 9, 0, tzinfo=UTC)
+        bound = {"principal": "tok", "payload_digest": "d1"}
+        original = store.create("token_reveal", elicited=True, now=at, **bound)
+        first = store.replace(original.link_hash, now=at)
+        assert first is not None
+        assert store.consume(first.link_id, purpose="token_reveal", retire_siblings=True, now=at)
+        assert store.record_outcome(first.link_id, "done")
+
+        assert store.replace(original.link_hash, now=at + later) is None
+        # a replacement of the used replacement is refused as before
+        assert store.replace(first.link_hash, now=at + later) is None
+    finally:
+        engine.dispose()
+
+
+def test_a_replacement_is_still_made_while_its_step_is_open(tmp_path: Path) -> None:
+    """P16.31: an unused, unexpired link of an open step still gets a printed replacement, and another."""
+    engine = open_state(tmp_path / "state.sqlite")
+    try:
+        store = HumanLinkStore(engine)
+        at = datetime(2026, 12, 22, 9, 0, tzinfo=UTC)
+        original = store.create("token_reveal", elicited=True, now=at, principal="tok", payload_digest="d1")
+        assert store.replace(original.link_hash, now=at) is not None
+        assert store.replace(original.link_hash, now=at + timedelta(seconds=5)) is not None
+        # an expired link has no step left to stand in for
+        assert store.replace(original.link_hash, now=at + timedelta(minutes=16)) is None
+    finally:
+        engine.dispose()
