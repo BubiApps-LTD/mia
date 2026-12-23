@@ -10,8 +10,10 @@ transcript into self-contained animated SVGs: CSS keyframes only, no script, no 
 host, no third-party player. Each recording has a name; its files are listed by its docs/assets/media.json entry
 (id = the name), else `docs/assets/recordings/<name>-<variant>.svg`. Variants: `dark` and `light` (a fixed
 838 x 524 window, the README column) and `phone-dark` and `phone-light` (a 324-wide card), each with a
-`static-<variant>` sibling (media.py static_of: the reduced-motion state, every line shown). Colours are the
-roles of docs/assets/brand/tokens.json; lines fade in, and the window scrolls once the text passes its last row.
+`static-<variant>` sibling (media.py static_of: the reduced-motion state). Colours are the roles of
+docs/assets/brand/tokens.json; lines fade in, and the window scrolls once the text passes its last row. In the
+reduced-motion state nothing moves: a session that fits shows every line, a longer one shows its last turn in
+one frame (still_lines: the prompt, the MIA calls and the answer), never a frame scrolled past the question.
 Client-internal steps (Claude Code's own tool lookups) are left out; MIA's answers are cut to their
 provenance line. The display paces the answer lines (LINE_STEP); every other time is the recorded one.
 The byte cap of a recording is its manifest entry's `budget_bytes`.
@@ -301,6 +303,42 @@ def screen_lines(transcript, cols=LAYOUTS['window'][5]):
     return lines
 
 
+STILL_CALLS = 6  # the reduced-motion frame lists up to this many tool calls one per line, else one summary line
+
+
+def still_lines(transcript, cols, rows):
+    """(css class, text) of the reduced-motion frame of a session longer than the window: its last turn in one
+    frame, at the same type size: the prompt, the MIA tool calls (one per line, or one summary line when
+    there are more than STILL_CALLS) and the answer (or the approval card), cut with a dim "…" line when it
+    does not fit."""
+    steps = transcript['steps']
+    start = max((i for i, s in enumerate(steps) if s['kind'] == 'prompt'), default=0)
+    turn = steps[start:]
+    head = []
+    if turn and turn[0]['kind'] == 'prompt':
+        for i, part in enumerate(textwrap.wrap(turn[0]['text'], cols - 2)):
+            head.append(('p', ('> ' if i == 0 else '  ') + part))
+        head.append(('n', ''))
+    calls = [s for s in turn if s['kind'] == 'tool']
+    if len(calls) <= STILL_CALLS:
+        head += [('t', _cut(f"● mia - {s['name']} ({s['args']})", cols)) for s in calls]
+    else:
+        names = list(dict.fromkeys(s['name'] for s in calls))
+        head.append(('t', _cut(f"● mia - {len(calls)} tool calls: {', '.join(names)}", cols)))
+    last = next((s for s in reversed(turn) if s['kind'] in ('text', 'card')), None)
+    body = []
+    if last is not None and last['kind'] == 'card':
+        body = [('c', x) for x in _box(last['lines'], cols)]
+    elif last is not None:
+        body = [('a', ('● ' if i == 0 else '  ') + x) for i, x in enumerate(_answer_lines(last['text'], cols))]
+    if body:
+        head.append(('n', ''))
+    room = rows - len(head)
+    if len(body) > room:
+        body = body[:max(room - 1, 0)] + [('w', '  …')]
+    return (head + body)[:rows]
+
+
 def _pct(t, total):
     return round(min(t / total * 100, 99.9), 3)
 
@@ -342,14 +380,18 @@ def render(transcript, theme='dark', layout='window', root=REPO):
         q = max(q, round(p + 0.001, 3))
         frames.append(f'@keyframes k{n}{{0%,{p}%{{opacity:0}}{q}%,99.9%{{opacity:1}}'
                       f'100%{{opacity:0}}}}.g{n}{{animation:k{n} {total}s linear infinite}}')
-    scroll, final = _scroll_frames(lines, rows, total)
+    scroll, _final = _scroll_frames(lines, rows, total)
+    still = still_lines(transcript, cols, rows) if len(lines) > rows else []
     c = colours(theme, root)
     style = (f'text{{font:{font}px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre;'
              f'fill:{c["fg"]}}}.l{{opacity:0}}.p{{fill:{c["accent"]}}}.t{{fill:{c["fg"]};font-weight:600}}'
              f'.r{{fill:{c["dim"]}}}.e{{fill:{c["err"]}}}.h{{fill:{c["dim"]}}}.w{{fill:{c["dim"]}}}'
              f'.u{{fill:{c["warn"]}}}.c{{fill:{c["ok"]}}}' + ''.join(frames) + scroll +
-             '@media (prefers-reduced-motion:reduce){.l{animation:none;opacity:1}'
-             f'.s{{animation:none;transform:translateY(-{final}px)}}}}')
+             ('.z{display:none}' if still else '') +
+             '@media (prefers-reduced-motion:reduce){.l{animation:none;opacity:1}' +
+             # a session longer than the window shows its last turn whole (the still group), never a frame
+             # scrolled past the question
+             ('.s{display:none}.z{display:inline}' if still else '.s{animation:none}') + '}')
     title = 'A Claude Code session against the MIA demo data'
     desc = ' / '.join(text for _, _, text in lines if text)
     name = transcript.get('name', DEFAULT_NAME)
@@ -370,6 +412,12 @@ def render(transcript, theme='dark', layout='window', root=REPO):
         y = first + LINE_H * i
         out.append(f'<text class="l {cls} g{times.index(t)}" x="{pad}" y="{y}">{escape(text)}</text>')
     out.append('</g>')
+    if still:
+        out.append('<g class="z">')
+        for i, (cls, text) in enumerate(still):
+            if text:
+                out.append(f'<text class="{cls}" x="{pad}" y="{first + LINE_H * i}">{escape(text)}</text>')
+        out.append('</g>')
     # the title bar is drawn over the content, so lines scrolled past the top row disappear under it
     out.append(f'<rect y="10" width="{width}" height="{first - font - 1 - 10}" fill="{c["bg"]}"/>')
     out.append(f'<path d="M0 10a10 10 0 0 1 10-10h{width - 20}a10 10 0 0 1 10 10v16h-{width}z" fill="{c["bar"]}"/>')

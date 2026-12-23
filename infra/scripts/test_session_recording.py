@@ -357,6 +357,42 @@ def test_a_table_wider_than_the_phone_is_shown_row_by_row_and_nothing_runs_past_
             assert not over, (name, layout, over[:2])
 
 
+def _reduced_view(svg):
+    """(height, [(y, text)]) of what a reduced-motion viewer sees: the still with its reduced block applied,
+    the group it shows and the group's scroll offset."""
+    import html as h
+    still = sr.media().static_of(svg)
+    height = int(re.search(r'height="(\d+)"', still).group(1))
+    hidden = set(re.findall(r'\.([a-z])\{display:none\}', still.split('<style>')[1].split('</style>')[0]))
+    shown = set(re.findall(r'\.([a-z])\{display:inline\}', still))
+    hidden -= shown
+    offsets = {c: int(o) for c, o in re.findall(r'\.([a-z])\{animation:none;transform:translateY\(-(\d+)px\)\}',
+                                                still)}
+    out = []
+    for group, body in re.findall(r'<g class="([a-z])">(.*?)</g>', still, re.S):
+        if group in hidden:
+            continue
+        for y, text in re.findall(r'<text class="[^"]*" x="\d+" y="(\d+)">([^<]*)</text>', body):
+            out.append((int(y) - offsets.get(group, 0), h.unescape(text)))
+    return height, out
+
+
+def test_reduced_motion_shows_the_question_the_calls_and_the_answer_in_one_frame():
+    with open(os.path.join(sr.REPO, sr.TRANSCRIPT), encoding='utf-8') as f:
+        t = json.load(f)
+    for layout in sr.LAYOUTS:
+        width, height, font, _, pad, cols = sr.LAYOUTS[layout]
+        top = sr.TOP + pad + font
+        _, seen = _reduced_view(sr.render(t, 'dark', layout))
+        inside = [text for y, text in seen if top <= y <= height - pad]
+        joined = ' '.join(inside)
+        assert inside and inside[0].startswith('> Which Mossy Riddle'), (layout, inside[:3])
+        for call in ('project_resolve', 'catalog_list', 'sql_query'):
+            assert call in joined, (layout, call, inside)
+        assert "I can't answer for last month" in ' '.join(joined.split()), (layout, inside)
+        assert len(inside) == len(seen), (layout, 'a line of the reduced-motion frame is off the window')
+
+
 if __name__ == '__main__':
     tests = [v for k, v in sorted(globals().items()) if k.startswith('test_') and callable(v)]
     failed = 0
