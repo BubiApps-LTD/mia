@@ -7266,6 +7266,13 @@
             "title": "Rationale",
             "type": "string"
           },
+          "read_table_pulls": {
+            "items": {
+              "$ref": "#/components/schemas/TablePull"
+            },
+            "title": "Read Table Pulls",
+            "type": "array"
+          },
           "read_tables": {
             "items": {
               "type": "string"
@@ -7287,6 +7294,7 @@
           "project_name",
           "proposed_by",
           "read_tables",
+          "read_table_pulls",
           "created_at",
           "expires_at",
           "statuses",
@@ -7853,6 +7861,13 @@
             "title": "Rationale",
             "type": "string"
           },
+          "read_table_pulls": {
+            "items": {
+              "$ref": "#/components/schemas/TablePull"
+            },
+            "title": "Read Table Pulls",
+            "type": "array"
+          },
           "read_tables": {
             "items": {
               "type": "string"
@@ -7891,7 +7906,8 @@
           "requester",
           "proposed_by",
           "created_at",
-          "read_tables"
+          "read_tables",
+          "read_table_pulls"
         ],
         "title": "ReviewForm",
         "type": "object"
@@ -9163,6 +9179,50 @@
           "columns"
         ],
         "title": "TableDetail",
+        "type": "object"
+      },
+      "TablePull": {
+        "additionalProperties": false,
+        "description": "One table the evidence read: its newest pull when the evidence ran (P24.29). A source time only.",
+        "properties": {
+          "last_pull": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Pull"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "pulled",
+                  "never_pulled",
+                  "not_bound"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          },
+          "table": {
+            "title": "Table",
+            "type": "string"
+          }
+        },
+        "required": [
+          "table",
+          "last_pull",
+          "state"
+        ],
+        "title": "TablePull",
         "type": "object"
       },
       "TestAndSaveResult": {

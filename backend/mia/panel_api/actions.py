@@ -27,6 +27,7 @@ needs a session and every change a CSRF token; this is the only place an ad-acco
 """
 
 from collections.abc import Mapping
+from datetime import UTC, datetime
 from functools import partial
 from typing import Annotated, Any, Final, Literal
 
@@ -150,6 +151,16 @@ class ActionReview(_Body):
     """A rejected action: the free text given with the code (plain text)."""
 
 
+class TablePull(_Body):
+    """One table the evidence read: its newest pull when the evidence ran (P24.29). A source time only."""
+
+    table: str
+    last_pull: str | None
+    """UTC ISO; null with no pull, or for a snapshot saved before MIA kept it."""
+    state: Literal["pulled", "never_pulled", "not_bound"] | None
+    """``pulled``, ``never_pulled`` or ``not_bound``; null for a snapshot saved before MIA kept it."""
+
+
 class ProposalReview(_Body):
     proposal_id: str
     project_id: str
@@ -159,6 +170,8 @@ class ProposalReview(_Body):
     Untrusted text the agent's owner chose (S-08)."""
     read_tables: list[str]
     """The tables the evidence queries read, once each in reading order (P24.04, J-15)."""
+    read_table_pulls: list[TablePull]
+    """``read_tables`` with when each was last pulled as the evidence saw it (P24.29, GROWTH-01)."""
     created_at: str
     expires_at: str
     statuses: dict[str, int]
@@ -377,6 +390,43 @@ def read_tables(evidence: list[dict[str, Any]]) -> list[str]:
     return list(seen)
 
 
+PULL_STATES: Final = ("pulled", "never_pulled", "not_bound")
+
+
+def read_table_pulls(evidence: list[dict[str, Any]]) -> list[TablePull]:
+    """``read_tables`` with each table's newest ``last_pull`` over the snapshots that read it, and the state
+    of that pull (P24.29). A snapshot saved before P24.29 carries no ``table_pulls``: last_pull and state null
+    unless a newer snapshot of the same proposal knows them."""
+    found: dict[str, TablePull] = {
+        t: TablePull(table=t, last_pull=None, state=None) for t in read_tables(evidence)
+    }
+    for item in evidence:
+        pulls = item.get("table_pulls")
+        if not isinstance(pulls, list):
+            continue
+        for pull in pulls:
+            if not isinstance(pull, dict) or pull.get("table") not in found:
+                continue
+            table, last, state = pull["table"], pull.get("last_pull"), pull.get("state")
+            seen = found[table]
+            if not isinstance(last, str):
+                last = None
+            if state not in PULL_STATES:
+                state = None
+            newer = last is not None and (seen.last_pull is None or _instant(last) > _instant(seen.last_pull))
+            if newer or (seen.last_pull is None and seen.state is None):
+                found[table] = TablePull(table=table, last_pull=last, state=state)
+    return list(found.values())
+
+
+def _instant(iso: str) -> datetime:
+    try:
+        moment = datetime.fromisoformat(iso)
+    except ValueError:
+        return datetime.min.replace(tzinfo=UTC)
+    return moment if moment.tzinfo else moment.replace(tzinfo=UTC)
+
+
 def _action(request: Request, action_id: str) -> ActionRecord:
     record = ProposalStore(_engine(request)).action(action_id)
     if record is None:
@@ -468,6 +518,7 @@ async def proposal_review(request: Request, proposal_id: str) -> ProposalReview 
         project_name=_project_name(snapshot, view["project_id"]),
         proposed_by=by.get(view["proposal_id"], AGENT),
         read_tables=read_tables(view["evidence"]),
+        read_table_pulls=read_table_pulls(view["evidence"]),
         created_at=view["created_at"],
         expires_at=view["expires_at"],
         statuses=view["statuses"],

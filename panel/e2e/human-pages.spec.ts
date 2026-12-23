@@ -129,6 +129,10 @@ const REVIEW_FORM = {
   proposed_by: "Claude Code",
   created_at: "2026-12-21T08:55:00Z",
   read_tables: ["core.fact_ad_spend_daily", "core.dim_campaign"],
+  read_table_pulls: [
+    { table: "core.fact_ad_spend_daily", last_pull: "2026-12-21T03:00:00Z", state: "pulled" },
+    { table: "core.dim_campaign", last_pull: "2026-12-21T03:00:00Z", state: "pulled" },
+  ],
 };
 
 const reviewOutcome = (outcome: string, status: string, detail: string | null): Answer => ({

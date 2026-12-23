@@ -128,6 +128,10 @@ class FakeActions {
       project_name: "Alpha",
       proposed_by: "MacBook",
       read_tables: ["core.ad_daily", "core.installs_daily"],
+      read_table_pulls: [
+        { table: "core.ad_daily", last_pull: "2026-12-22T03:00:00Z", state: "pulled" },
+        { table: "core.installs_daily", last_pull: null, state: "never_pulled" },
+      ],
       created_at: "2026-10-31T09:00:00Z",
       expires_at: "2026-11-01T09:00:00Z",
       statuses: { pending_approval: 3 },
@@ -1269,7 +1273,10 @@ describe("Approvals inbox (P24.04)", () => {
       expect(detail).toHaveTextContent(state.says);
       const trail = within(detail).getByRole("list", { name: "Trail" });
       expect(trail).toHaveTextContent("Suggested by MacBook for Alpha");
-      expect(trail).toHaveTextContent("It read core.ad_daily, core.installs_daily");
+      expect(trail).toHaveTextContent(
+        "It read core.ad_daily (last synced 2026-12-22 03:00 UTC when suggested), core.installs_daily (no sync yet)",
+      );
+      expect(trail.querySelector('time[datetime="2026-12-22T03:00:00Z"]')).not.toBeNull();
       if (state.event?.actor.startsWith("panel") === true) {
         expect(trail).toHaveTextContent(
           `${state.word === "Rejected" ? "Rejected" : "Applied"} · Admin`,
@@ -1279,6 +1286,21 @@ describe("Approvals inbox (P24.04)", () => {
       expect(trail).not.toHaveTextContent("tok-all");
       cleanup();
     }
+  });
+
+  it("names only the tables of a proposal saved before MIA kept their pull times (P24.29)", async () => {
+    const server = new FakeActions();
+    const old = server.proposals.prop_1 as ProposalReview;
+    server.proposals.prop_1 = {
+      ...old,
+      read_table_pulls: old.read_tables.map((table) => ({ table, last_pull: null, state: null })),
+    };
+    renderPanel(server, "/actions?item=act_pause");
+    const detail = await screen.findByRole("region", { name: "Selected item" });
+    const trail = await within(detail).findByRole("list", { name: "Trail" });
+    expect(trail).toHaveTextContent("It read core.ad_daily, core.installs_daily");
+    expect(trail).not.toHaveTextContent("last synced");
+    expect(trail).not.toHaveTextContent("no sync yet");
   });
 
   it("shows MIA-written notes in the UTC time format and keeps an admin note verbatim (P24.23)", async () => {

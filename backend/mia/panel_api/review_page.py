@@ -42,6 +42,7 @@ from mia.actions.store import ActionRecord, ProposalStore
 from mia.panel_api.actions import (
     ActionEvent,
     ActionReview,
+    TablePull,
     approvals_of,
     execute_outcome,
     proposal_review,
@@ -94,6 +95,8 @@ class ReviewForm(_Body):
     tables the evidence read."""
     created_at: str
     read_tables: list[str]
+    read_table_pulls: list[TablePull]
+    """P24.29: when each table the evidence read was last pulled, as the Approvals inbox shows it."""
 
 
 class ReviewDecision(_Body):
@@ -180,6 +183,7 @@ async def review_form(link_id: LinkId, request: Request, response: Response) -> 
         proposed_by=review.proposed_by,
         created_at=review.created_at,
         read_tables=review.read_tables,
+        read_table_pulls=review.read_table_pulls,
     )
 
 

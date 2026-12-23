@@ -86,6 +86,7 @@ from mia.manage.guardrails import (
 from mia.mcp.budget import BYTES_PER_TOKEN, CELL_CHARS, DEFAULT_BUDGET
 from mia.mcp.elicit import PrintedLink, asked_link, declares_url, earlier_link, loopback_hint, need_url
 from mia.mcp.human_tools import STEP_PAGES, page_origin
+from mia.mcp.provenance import TableProvenance
 from mia.mcp.read_tools import READ_ONLY, Project, UntrustedFields
 from mia.mcp.reader import PORTFOLIO, Caller, ReadError, ReadService
 from mia.mcp.untrusted import escape, field_mark
@@ -337,7 +338,11 @@ class ProposalDetail(_Out):
     statuses: dict[str, int]
     panel_url: str
     rationale: str = Field(description="The agent's rationale, shown as plain text below the diff.")
-    evidence: list[dict[str, Any]] = Field(description="Evidence queries with their result snapshots.")
+    evidence: list[dict[str, Any]] = Field(
+        description="Evidence queries with their result snapshots; each names the tables it read "
+        "(tables) and when each was last pulled as the query saw it (table_pulls: table, last_pull UTC "
+        "or null, state)."
+    )
     actions: list[ActionDetail]
     notice: str
     notes: list[str] = Field(default_factory=list, description="What was left out to fit the budget.")
@@ -649,6 +654,13 @@ def _cell(value: object) -> object:
     return text if len(text) <= CELL_CHARS else text[: CELL_CHARS - 1] + "…"
 
 
+def _table_pull(table: TableProvenance) -> dict[str, Any]:
+    """One table an evidence query read: its newest pull in the project's scope when the query ran (UTC ISO,
+    null with no pull) and ``pulled``, ``never_pulled`` or ``not_bound`` (P24.29). A source time, no age."""
+    last = None if table.last_pull is None else table.last_pull.astimezone(UTC).isoformat()
+    return {"table": table.table, "last_pull": last, "state": table.state}
+
+
 class ActionToolService:
     """Scope checks around ``ProposalService``; evidence runs through ``ReadService`` (the sandbox).
 
@@ -727,6 +739,10 @@ class ActionToolService:
                 "query_provenance": result.provenance,
                 # P24.04: the tables the query read, for the trail in the Approvals inbox (J-15)
                 "tables": [] if result.detail is None else [t.table for t in result.detail.tables],
+                # P24.29: when each of those tables was last pulled, as the query saw it (GROWTH-01)
+                "table_pulls": []
+                if result.detail is None
+                else [_table_pull(t) for t in result.detail.tables],
             }
 
         return run

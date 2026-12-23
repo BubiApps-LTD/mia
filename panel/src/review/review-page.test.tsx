@@ -49,6 +49,10 @@ const FORM = {
   proposed_by: "Claude Code",
   created_at: "2026-12-21T08:55:00Z",
   read_tables: ["core.fact_ad_spend_daily", "core.dim_campaign"],
+  read_table_pulls: [
+    { table: "core.fact_ad_spend_daily", last_pull: "2026-12-22T03:00:00Z", state: "pulled" },
+    { table: "core.dim_campaign", last_pull: null, state: "not_bound" },
+  ],
 };
 
 /** The write settings' synced campaigns: only what the review page reads (P24.26). */
@@ -173,7 +177,11 @@ describe("single-use action review page (P17.27)", () => {
     );
     const trail = screen.getByRole("list", { name: "Trail" });
     expect(trail).toHaveTextContent("Suggested by Claude Code");
-    expect(trail).toHaveTextContent("It read core.fact_ad_spend_daily, core.dim_campaign");
+    // P24.29 (GROWTH-01): when each table was last pulled as the agent read it, a source time in UTC
+    expect(trail).toHaveTextContent(
+      "It read core.fact_ad_spend_daily (last synced 2026-12-22 03:00 UTC when suggested), core.dim_campaign (no source assigned to this project)",
+    );
+    expect(trail.querySelector('time[datetime="2026-12-22T03:00:00Z"]')).not.toBeNull();
     // the change is a stacked list, not a three-column table, so a phone never scrolls sideways
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
     expect(screen.getByRole("list", { name: "The change" })).toHaveTextContent("Active");

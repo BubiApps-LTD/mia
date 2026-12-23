@@ -22,7 +22,7 @@ Against a real ``state.sqlite`` and a fake ad platform (no real account, U-02):
 import sqlite3
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -566,10 +566,15 @@ async def test_the_tool_layer_runs_evidence_in_the_sandbox_and_matches_its_schem
         assert days["query_provenance"].startswith("provenance: ")
         # P24.04: the tables the query read, for the trail of the Approvals inbox (J-15)
         assert days["tables"] == ["core.campaign_days"]
+        # P24.29: and when each was last pulled, as the query saw it (GROWTH-01)
+        # (the isolation fixture publishes no pull of it, so the query saw none)
+        never = [{"table": "core.campaign_days", "last_pull": None, "state": "never_pulled"}]
+        assert days["table_pulls"] == never
         assert foreign["rows"] == []
         assert data["validation"] == "valid"
         pid = data["proposal_id"]
         got = GetResult.model_validate(await tools.get(caller, "p1", pid))
+        assert got.evidence[0]["table_pulls"] == never  # actions_get serves the stored snapshot (P24.29)
         assert got.events[0].to_status == "pending_approval"
         listed = ListResult.model_validate(tools.list_actions(caller, "p1", None, None))
         assert [p.proposal_id for p in listed.proposals] == [pid]
@@ -595,6 +600,22 @@ async def test_the_tool_layer_runs_evidence_in_the_sandbox_and_matches_its_schem
             await tools.propose(caller, "p1", [pause], "why", bad, None)
     finally:
         site.close()
+
+
+def test_an_evidence_table_pull_keeps_the_source_time_in_utc_and_its_state() -> None:
+    """P24.29: a pulled table keeps its newest pull as UTC ISO; no age, no threshold (U-01)."""
+    from mia.mcp.action_tools import _table_pull
+    from mia.mcp.provenance import NOT_BOUND, PULLED, TableProvenance
+
+    istanbul = timezone(timedelta(hours=3))
+    pulled = TableProvenance("core.ad_daily", datetime(2026, 12, 22, 6, 0, tzinfo=istanbul), 7, PULLED)
+    assert _table_pull(pulled) == {
+        "table": "core.ad_daily",
+        "last_pull": "2026-12-22T03:00:00+00:00",
+        "state": "pulled",
+    }
+    unbound = TableProvenance("core.revenue_daily", None, None, NOT_BOUND)
+    assert _table_pull(unbound) == {"table": "core.revenue_daily", "last_pull": None, "state": "not_bound"}
 
 
 async def test_saved_evidence_is_authorized_against_the_reading_token() -> None:

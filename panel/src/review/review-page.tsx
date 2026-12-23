@@ -8,7 +8,7 @@ import { type SyntheticEvent, useState } from "react";
 import type { components } from "@/api/schema";
 import { errorMessage, useApi } from "@/api/context";
 import { useAuthStatus } from "@/api/queries";
-import { RejectSheet } from "@/actions/inbox-detail";
+import { ReadTablesText, RejectSheet } from "@/actions/inbox-detail";
 import { actorName, adState } from "@/actions/inbox";
 import { Guardrails } from "@/actions/proposal-page";
 import {
@@ -183,9 +183,7 @@ function Trail({ detail }: { detail: ReviewForm }) {
           </span>
         </li>
         <li className="text-sm break-words">
-          {detail.read_tables.length === 0
-            ? "It named no table it read"
-            : `It read ${detail.read_tables.join(", ")}`}
+          <ReadTablesText tables={detail.read_tables} pulls={detail.read_table_pulls} />
         </li>
         {later.map((event) => (
           <li

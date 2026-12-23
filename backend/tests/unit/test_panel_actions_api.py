@@ -723,6 +723,69 @@ async def test_the_inbox_trail_names_the_proposing_agent_and_the_tables_it_read(
     assert "tok-all" not in str(item) + review["proposed_by"]
 
 
+async def test_the_trail_names_when_each_table_the_evidence_read_was_last_pulled(panel: Panel) -> None:
+    """P24.29 (GROWTH-01): read_table_pulls keeps reading order and each table's newest last_pull over the
+    snapshots that read it; a never-pulled or unbound table keeps its state with last_pull null."""
+
+    def run(sql: str) -> dict[str, Any]:
+        if "JOIN" in sql:
+            return {
+                "columns": ["n"],
+                "rows": [[1]],
+                "tables": ["core.ad_daily", "core.installs_daily", "core.revenue_daily"],
+                "table_pulls": [
+                    {"table": "core.ad_daily", "last_pull": "2026-12-22T03:00:00+00:00", "state": "pulled"},
+                    {"table": "core.installs_daily", "last_pull": None, "state": "never_pulled"},
+                    {"table": "core.revenue_daily", "last_pull": None, "state": "not_bound"},
+                ],
+            }
+        return {
+            "columns": ["n"],
+            "rows": [[1]],
+            "tables": ["core.ad_daily"],
+            "table_pulls": [
+                {"table": "core.ad_daily", "last_pull": "2026-12-21T03:00:00+00:00", "state": "pulled"}
+            ],
+        }
+
+    proposal = await panel.proposals.propose(
+        ALL,
+        "p1",
+        [PAUSE_C1],
+        "why",
+        evidence=[
+            EvidenceInput(sql="SELECT 1 FROM core.ad_daily", label="spend"),
+            EvidenceInput(sql="SELECT 1 FROM core.ad_daily JOIN core.installs_daily USING (day)"),
+        ],
+        evidence_run=run,
+    )
+    review = panel.client.get(f"/api/actions/proposals/{proposal['proposal_id']}").json()
+    assert review["read_tables"] == ["core.ad_daily", "core.installs_daily", "core.revenue_daily"]
+    assert review["read_table_pulls"] == [
+        {"table": "core.ad_daily", "last_pull": "2026-12-22T03:00:00+00:00", "state": "pulled"},
+        {"table": "core.installs_daily", "last_pull": None, "state": "never_pulled"},
+        {"table": "core.revenue_daily", "last_pull": None, "state": "not_bound"},
+    ]
+
+
+async def test_an_old_snapshot_without_table_pulls_names_its_tables_with_no_pull_time(panel: Panel) -> None:
+    """P24.29: evidence saved before MIA kept table_pulls still lists its tables; last_pull and state null."""
+
+    def run(sql: str) -> dict[str, Any]:
+        return {"columns": ["n"], "rows": [[1]], "tables": ["core.ad_daily"]}
+
+    proposal = await panel.proposals.propose(
+        ALL,
+        "p1",
+        [PAUSE_C1],
+        "why",
+        evidence=[EvidenceInput(sql="SELECT 1 FROM core.ad_daily")],
+        evidence_run=run,
+    )
+    review = panel.client.get(f"/api/actions/proposals/{proposal['proposal_id']}").json()
+    assert review["read_table_pulls"] == [{"table": "core.ad_daily", "last_pull": None, "state": None}]
+
+
 async def test_a_proposal_of_an_unknown_token_reads_as_agent_without_tables(panel: Panel) -> None:
     proposal = await panel.propose(PAUSE_C1)
     (item,) = panel.client.get("/api/actions").json()["proposals"]
@@ -730,6 +793,7 @@ async def test_a_proposal_of_an_unknown_token_reads_as_agent_without_tables(pane
     review = panel.client.get(f"/api/actions/proposals/{proposal['proposal_id']}").json()
     assert review["proposed_by"] == "Agent"
     assert review["read_tables"] == []
+    assert review["read_table_pulls"] == []
 
 
 async def test_the_reject_route_refuses_a_credential_in_the_note(panel: Panel) -> None:

@@ -172,6 +172,14 @@ export function inboxFixture(projectId: string, projectName: string) {
     project_name: projectName,
     proposed_by: "Capture laptop",
     read_tables: ["core.ad_perf_campaign_country_daily", "core.store_installs_daily"],
+    read_table_pulls: [
+      {
+        table: "core.ad_perf_campaign_country_daily",
+        last_pull: "2026-12-21T03:00:00Z",
+        state: "pulled",
+      },
+      { table: "core.store_installs_daily", last_pull: "2026-12-20T06:00:00Z", state: "pulled" },
+    ],
     created_at: AT,
     expires_at: "2026-12-22T10:40:00Z",
     statuses: {},

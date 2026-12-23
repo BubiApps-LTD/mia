@@ -243,6 +243,10 @@ const REVIEW = {
   project_name: NAME.get(PROPOSE_PROJECT) ?? PROPOSE_PROJECT,
   proposed_by: PENDING.proposed_by,
   read_tables: ["core.ad_perf_campaign_country_daily", "core.revenue_events"],
+  read_table_pulls: [
+    { table: "core.ad_perf_campaign_country_daily", last_pull: PULLED_AT, state: "pulled" },
+    { table: "core.revenue_events", last_pull: PULLED_AT, state: "pulled" },
+  ],
   created_at: AT,
   expires_at: EXPIRES,
   statuses: { pending_approval: 1 },

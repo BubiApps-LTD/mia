@@ -271,7 +271,7 @@ Annotations: read-only no, destructive no, idempotent yes, open world no.
 | `statuses` | object |  |
 | `panel_url` | string |  |
 | `rationale` | string | The agent's rationale, shown as plain text below the diff. |
-| `evidence` | array of object | Evidence queries with their result snapshots. |
+| `evidence` | array of object | Evidence queries with their result snapshots; each names the tables it read (tables) and when each was last pulled as the query saw it (table_pulls: table, last_pull UTC or null, state). |
 | `actions` | array of ActionDetail |  |
 | `notice` | string |  |
 | `notes` | array of string | What was left out to fit the budget. |
@@ -607,7 +607,7 @@ Annotations: read-only no, destructive no, idempotent yes, open world no.
         "type": "string"
       },
       "evidence": {
-        "description": "Evidence queries with their result snapshots.",
+        "description": "Evidence queries with their result snapshots; each names the tables it read (tables) and when each was last pulled as the query saw it (table_pulls: table, last_pull UTC or null, state).",
         "items": {
           "additionalProperties": true,
           "type": "object"
@@ -826,7 +826,7 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
 | `statuses` | object |  |
 | `panel_url` | string |  |
 | `rationale` | string | The agent's rationale, shown as plain text below the diff. |
-| `evidence` | array of object | Evidence queries with their result snapshots. |
+| `evidence` | array of object | Evidence queries with their result snapshots; each names the tables it read (tables) and when each was last pulled as the query saw it (table_pulls: table, last_pull UTC or null, state). |
 | `actions` | array of ActionDetail |  |
 | `notice` | string |  |
 | `notes` | array of string | What was left out to fit the budget. |
@@ -1263,7 +1263,7 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
         "type": "string"
       },
       "evidence": {
-        "description": "Evidence queries with their result snapshots.",
+        "description": "Evidence queries with their result snapshots; each names the tables it read (tables) and when each was last pulled as the query saw it (table_pulls: table, last_pull UTC or null, state).",
         "items": {
           "additionalProperties": true,
           "type": "object"
@@ -1585,7 +1585,7 @@ Annotations: read-only no, destructive no, idempotent no, open world yes.
 | `statuses` | object |  |
 | `panel_url` | string |  |
 | `rationale` | string | The agent's rationale, shown as plain text below the diff. |
-| `evidence` | array of object | Evidence queries with their result snapshots. |
+| `evidence` | array of object | Evidence queries with their result snapshots; each names the tables it read (tables) and when each was last pulled as the query saw it (table_pulls: table, last_pull UTC or null, state). |
 | `actions` | array of ActionDetail |  |
 | `notice` | string |  |
 | `notes` | array of string | What was left out to fit the budget. |
@@ -2008,7 +2008,7 @@ Annotations: read-only no, destructive no, idempotent no, open world yes.
         "type": "string"
       },
       "evidence": {
-        "description": "Evidence queries with their result snapshots.",
+        "description": "Evidence queries with their result snapshots; each names the tables it read (tables) and when each was last pulled as the query saw it (table_pulls: table, last_pull UTC or null, state).",
         "items": {
           "additionalProperties": true,
           "type": "object"
@@ -2285,7 +2285,7 @@ Annotations: read-only no, destructive no, idempotent no, open world yes.
 | `statuses` | object |  |
 | `panel_url` | string |  |
 | `rationale` | string | The agent's rationale, shown as plain text below the diff. |
-| `evidence` | array of object | Evidence queries with their result snapshots. |
+| `evidence` | array of object | Evidence queries with their result snapshots; each names the tables it read (tables) and when each was last pulled as the query saw it (table_pulls: table, last_pull UTC or null, state). |
 | `actions` | array of ActionDetail |  |
 | `notice` | string |  |
 | `notes` | array of string | What was left out to fit the budget. |
@@ -2593,7 +2593,7 @@ Annotations: read-only no, destructive no, idempotent no, open world yes.
         "type": "string"
       },
       "evidence": {
-        "description": "Evidence queries with their result snapshots.",
+        "description": "Evidence queries with their result snapshots; each names the tables it read (tables) and when each was last pulled as the query saw it (table_pulls: table, last_pull UTC or null, state).",
         "items": {
           "additionalProperties": true,
           "type": "object"

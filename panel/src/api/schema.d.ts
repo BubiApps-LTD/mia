@@ -4703,6 +4703,8 @@ export interface components {
             proposed_by: string;
             /** Rationale */
             rationale: string;
+            /** Read Table Pulls */
+            read_table_pulls: components["schemas"]["TablePull"][];
             /** Read Tables */
             read_tables: string[];
             /** Statuses */
@@ -4879,6 +4881,8 @@ export interface components {
             proposed_by: string;
             /** Rationale */
             rationale: string;
+            /** Read Table Pulls */
+            read_table_pulls: components["schemas"]["TablePull"][];
             /** Read Tables */
             read_tables: string[];
             /** Reauthentication Required */
@@ -5288,6 +5292,18 @@ export interface components {
             restatement_window: string | null;
             /** Sources */
             sources: string[];
+            /** Table */
+            table: string;
+        };
+        /**
+         * TablePull
+         * @description One table the evidence read: its newest pull when the evidence ran (P24.29). A source time only.
+         */
+        TablePull: {
+            /** Last Pull */
+            last_pull: string | null;
+            /** State */
+            state: ("pulled" | "never_pulled" | "not_bound") | null;
             /** Table */
             table: string;
         };

@@ -3,7 +3,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { ShieldCheck } from "lucide-react";
-import { type KeyboardEvent, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useState } from "react";
 
 import type { ActionReview, ProposalReview } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
@@ -85,7 +85,48 @@ export function InboxStateBadge({ state }: { state: InboxState }) {
 }
 
 /** One step of the trail: what happened, who did it, when (J-15). */
-function TrailStep({ text, at }: { text: string; at: string | null }) {
+type TablePull = ProposalReview["read_table_pulls"][number];
+
+function TablePullText({ pull }: { pull: TablePull }) {
+  if (pull.state === "not_bound") return <>{pull.table} (no source assigned to this project)</>;
+  if (pull.state === "never_pulled") return <>{pull.table} (no sync yet)</>;
+  if (pull.last_pull === null) return <>{pull.table}</>;
+  return (
+    <>
+      {pull.table} (last synced <UtcTime value={pull.last_pull} /> when suggested)
+    </>
+  );
+}
+
+/**
+ * The trail step that names the tables the evidence read and when each was last pulled as the agent saw it
+ * (P24.29, GROWTH-01): "It read core.ad_daily (last synced 2026-12-22 03:00 UTC when suggested),
+ * core.installs_daily (no sync yet)". A source time only: no age and no threshold (U-01). A proposal saved
+ * before MIA kept the pull times names its tables only.
+ */
+export function ReadTablesText({
+  tables,
+  pulls,
+}: {
+  tables: readonly string[];
+  pulls: readonly TablePull[];
+}) {
+  if (tables.length === 0) return <>It named no table it read</>;
+  const byTable = new Map(pulls.map((p) => [p.table, p]));
+  return (
+    <>
+      It read{" "}
+      {tables.map((table, i) => (
+        <span key={table}>
+          {i > 0 ? ", " : null}
+          <TablePullText pull={byTable.get(table) ?? { table, last_pull: null, state: null }} />
+        </span>
+      ))}
+    </>
+  );
+}
+
+function TrailStep({ text, at }: { text: ReactNode; at: string | null }) {
   return (
     <li className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 text-sm">
       <span className="break-words">{text}</span>
@@ -467,11 +508,7 @@ function AdTrail({ review, action }: { review: ProposalReview; action: ActionRev
           at={review.created_at}
         />
         <TrailStep
-          text={
-            review.read_tables.length === 0
-              ? "It named no table it read"
-              : `It read ${review.read_tables.join(", ")}`
-          }
+          text={<ReadTablesText tables={review.read_tables} pulls={review.read_table_pulls} />}
           at={null}
         />
         {later.map((event) => (

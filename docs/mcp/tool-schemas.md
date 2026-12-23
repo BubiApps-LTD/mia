@@ -4,7 +4,7 @@
 
 Each tool's `inputSchema` and `outputSchema` as the MIA MCP server lists them. The contracts, scopes and project rules are in [tools](tools.md); this page is only the machine schemas.
 
-Context cost: `tools/list`: 491,412 bytes, about 163,804 tokens (measured 2026-12-23); tokens are bytes / 3 rounded up, the `mcp:budget` convention. Which clients load the whole list: [server](server.md#context-cost).
+Context cost: `tools/list`: 491,976 bytes, about 163,992 tokens (measured 2026-12-23); tokens are bytes / 3 rounded up, the `mcp:budget` convention. Which clients load the whole list: [server](server.md#context-cost).
 
 ## action_verify_manual
 
@@ -441,7 +441,7 @@ Context cost: `tools/list`: 491,412 bytes, about 163,804 tokens (measured 2026-1
         "type": "string"
       },
       "evidence": {
-        "description": "Evidence queries with their result snapshots.",
+        "description": "Evidence queries with their result snapshots; each names the tables it read (tables) and when each was last pulled as the query saw it (table_pulls: table, last_pull UTC or null, state).",
         "items": {
           "additionalProperties": true,
           "type": "object"
@@ -1037,7 +1037,7 @@ Context cost: `tools/list`: 491,412 bytes, about 163,804 tokens (measured 2026-1
         "type": "string"
       },
       "evidence": {
-        "description": "Evidence queries with their result snapshots.",
+        "description": "Evidence queries with their result snapshots; each names the tables it read (tables) and when each was last pulled as the query saw it (table_pulls: table, last_pull UTC or null, state).",
         "items": {
           "additionalProperties": true,
           "type": "object"
@@ -1719,7 +1719,7 @@ Context cost: `tools/list`: 491,412 bytes, about 163,804 tokens (measured 2026-1
         "type": "string"
       },
       "evidence": {
-        "description": "Evidence queries with their result snapshots.",
+        "description": "Evidence queries with their result snapshots; each names the tables it read (tables) and when each was last pulled as the query saw it (table_pulls: table, last_pull UTC or null, state).",
         "items": {
           "additionalProperties": true,
           "type": "object"
@@ -2241,7 +2241,7 @@ Context cost: `tools/list`: 491,412 bytes, about 163,804 tokens (measured 2026-1
         "type": "string"
       },
       "evidence": {
-        "description": "Evidence queries with their result snapshots.",
+        "description": "Evidence queries with their result snapshots; each names the tables it read (tables) and when each was last pulled as the query saw it (table_pulls: table, last_pull UTC or null, state).",
         "items": {
           "additionalProperties": true,
           "type": "object"
