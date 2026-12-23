@@ -42,14 +42,15 @@ dc() { docker compose --project-directory "$MIA_DIR" -f "$MIA_DIR/compose.yaml" 
 # The host port is the one compose publishes for `mia` (MIA_PORT of the environment, else of $MIA_DIR/.env, else 8790): the
 # script asks compose and parses no .env (P20.17). Taken, with MIA_PORT not in the environment and no `mia` container, the
 # next free port up to 8889 is saved in .env (a re-run keeps it) and compose is asked again. The URL, the tunnel hint and
-# compose's MIA_LOCAL_URL all name it.
+# compose's MIA_LOCAL_URL all name it. An empty MIA_PORT is no port given: unset, so compose reads .env (P20.18).
+[ -n "${MIA_PORT:-}" ] || unset MIA_PORT
 conf() { CFG=$(dc config mia) || die "docker compose could not read $MIA_DIR/compose.yaml or its .env (MIA_PORT?)"
   PORT=$(printf '%s\n' "$CFG" | awk '/^services:/{s=1} s && sub(/^ +published: /, ""){gsub(/"/, ""); print; exit}')
   case $PORT in ''|*[!0-9]*) false ;; *) [ "$PORT" -ge 1 ] && [ "$PORT" -le 65535 ] ;; esac \
     || die "MIA_PORT must be a port number 1-65535, not '$PORT'"; }
 conf
 if busy "$PORT" && ! docker container inspect mia >/dev/null 2>&1; then
-  [ -z "${MIA_PORT+x}" ] || die "port $PORT (MIA_PORT) is taken on 127.0.0.1; free it or choose another MIA_PORT"
+  [ -z "${MIA_PORT:-}" ] || die "port $PORT (MIA_PORT) is taken on 127.0.0.1; free it or choose another MIA_PORT"
   P0=$PORT; while busy "$PORT"; do
     PORT=$((PORT + 1)); [ "$PORT" -lt 8890 ] || die "port $P0 is taken and no port up to 8889 is free; set MIA_PORT"
   done

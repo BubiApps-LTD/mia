@@ -356,6 +356,31 @@ def test_a_moved_port_is_the_one_compose_then_publishes():
         assert open(os.path.join(d, '.env')).read() == saved, 'the re-run changed .env'
 
 
+def test_an_empty_exported_mia_port_is_no_port_given():
+    """P20.18: `MIA_PORT= sh install.sh` counts as no port given: 8790 taken moves to the next free port (saved in
+    `.env`), and a port saved in `.env` is the one compose publishes (an empty environment value would hide it)."""
+    with tempfile.TemporaryDirectory() as home:
+        r = run(home, env_extra={'FAKE_BUSY_PORTS': '8790', 'MIA_PORT': ''})
+        assert r.returncode == 0, r.stdout + r.stderr
+        env = [c for c in docker_calls(home) if c.startswith('env ')]
+        assert len(env) == 1 and env[0].startswith('env MIA_PORT=8791 '), env
+        assert 'MIA is running. Panel: http://127.0.0.1:8791\n' in r.stdout, r.stdout
+        assert re.search(r'^MIA_PORT=8791$', open(os.path.join(home, 'mia', '.env')).read(), flags=re.M)
+    if not REAL_DOCKER:
+        print('SKIP test_an_empty_exported_mia_port_is_no_port_given (saved .env part): no real docker compose')
+        return
+    with tempfile.TemporaryDirectory() as home:
+        d = os.path.join(home, 'mia')
+        os.makedirs(d)
+        with open(os.path.join(d, '.env'), 'w') as f:
+            f.write('MIA_PORT=8805\n')
+        r = run(home, env_extra={'MIA_PORT': ''})
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert 'MIA is running. Panel: http://127.0.0.1:8805\n' in r.stdout, r.stdout
+        env = [c for c in docker_calls(home) if c.startswith('env ')]
+        assert len(env) == 1 and env[0].startswith('env MIA_PORT=8805 '), env
+
+
 def test_the_script_parses_no_env_file():
     """P20.17: the port comes from compose, so the script holds no `.env` read loop or dotenv unquoting."""
     text = open(SCRIPT, encoding='utf-8').read()
