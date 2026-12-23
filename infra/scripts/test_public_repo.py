@@ -42,7 +42,8 @@ def assert_links_resolve(rel):
 
 def test_readme():
     text = read('README.md')
-    m = re.search(r'!\[[^\]]+\]\(([^)\s]+\.(?:gif|svg|webp|mp4))\)', text)
+    # a Markdown image, or (P25.01, ADR-0061) the <img> of a <picture> with a reduced-motion source
+    m = re.search(r'(?:!\[[^\]]+\]\(|<img src=")((?!docs/assets/brand/)[^)"\s]+\.(?:gif|svg|webp|mp4))[)"]', text)
     assert m, 'README has no demo animation'
     anim = read(m.group(1))
     assert '<animate' in anim or '@keyframes' in anim, f'{m.group(1)} is not animated'

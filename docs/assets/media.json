@@ -1,0 +1,71 @@
+{
+ "format": "mia-media-manifest",
+ "version": 1,
+ "_doc": "P25.01, ADR-0061: every README and site landing asset; checked by infra/scripts/gate media:check (infra/scripts/media.py, which documents the fields). Rebuild an entry with python3 infra/scripts/media.py --rebuild ID.",
+ "assets": [
+  {
+   "id": "logo",
+   "files": {
+    "light": "docs/assets/brand/mia-logo.svg",
+    "dark": "docs/assets/brand/mia-logo-dark.svg"
+   },
+   "generator": "python3 infra/scripts/brand_build.py",
+   "inputs": {
+    "docs/assets/brand/src/glyphs.json": "sha256:a8160a476592d8ca01202a307e7a4720ac9ba9de38ebf7bbb7b1cab611ee502a",
+    "docs/assets/brand/tokens.json": "sha256:dee833dcdf21014897b2767e004e1158f474d711bbabc7e0141ab5351a105fc7"
+   },
+   "demo_hash": null,
+   "truths_version": null,
+   "claims": [],
+   "budget_bytes": 16384,
+   "min_font_px": {
+    "desktop": 14,
+    "phone": 14
+   },
+   "alt": "MIA"
+  },
+  {
+   "id": "readme-install",
+   "files": {
+    "dark": "docs/assets/readme-install.svg",
+    "static-dark": "docs/assets/readme-install-static.svg"
+   },
+   "generator": null,
+   "inputs": {},
+   "demo_hash": null,
+   "truths_version": null,
+   "claims": [],
+   "budget_bytes": 8192,
+   "min_font_px": {
+    "desktop": 12,
+    "phone": 4
+   },
+   "alt": "MIA install in three steps: master key, docker compose up, connect your agent"
+  },
+  {
+   "id": "demo-session",
+   "files": {
+    "dark": "site/public/recordings/demo-session.svg",
+    "static-dark": "site/public/recordings/demo-session-static.svg"
+   },
+   "generator": "python3 infra/scripts/session_recording.py render --name demo-session",
+   "transcript": "site/recordings/demo-session.json",
+   "inputs": {
+    "site/recordings/demo-session.json": "sha256:d9cc5dbf06ffa7a272ef0da4ab7d88fb83b90af52f81ff38a315f413ec68d528",
+    "docs/assets/brand/tokens.json": "sha256:dee833dcdf21014897b2767e004e1158f474d711bbabc7e0141ab5351a105fc7"
+   },
+   "demo_hash": "sha256:9c591978b58c824482c04fe465eda66ee94148530a97e04898791329c57db2e4",
+   "truths_version": 4,
+   "claims": [
+    "Mossy Riddle ios sea",
+    "2026-10-01"
+   ],
+   "budget_bytes": 49152,
+   "min_font_px": {
+    "desktop": 14,
+    "phone": 14
+   },
+   "alt": "Claude Code asks MIA which Mossy Riddle campaigns lost installs: it resolves the project, reads the catalog, runs one SQL query through the sandbox, then answers with a small table, the tables it used and their caveats. Every MIA answer carries a provenance line."
+  }
+ ]
+}

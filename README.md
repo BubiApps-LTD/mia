@@ -9,7 +9,10 @@
 
 **All your app growth data. One MCP. Your server.**
 
-![MIA install in three steps: master key, docker compose up, connect your agent](docs/assets/readme-install.svg)
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-install-static.svg">
+  <img src="docs/assets/readme-install.svg" alt="MIA install in three steps: master key, docker compose up, connect your agent">
+</picture>
 
 MIA is a self-hosted, open-source data layer for mobile app developers. It pulls data from these sources into a local, versioned DuckDB + Parquet store on your own server:
 

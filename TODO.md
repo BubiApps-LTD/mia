@@ -38,7 +38,7 @@ Longer per-phase history: [status notes](docs/todo/status-notes.md).
 | P22 | DONE | Demo story | — (P22.01–P22.08 done; phase review r0–r2 fixed; the r2 K2 red `test_callers_use_the_name_constants` fixed in 654ee9f5) ([notes](docs/todo/status-notes.md#p22)) |
 | P23 | IN_PROGRESS | Brand system | open P23.05, P23.06, P23.07 (phase review; P23.01–P23.04 done: the nameplate files, one token set, vendor files or text tiles behind one flag, the brand page and the hashed forbidden-name scan) |
 | P24 | IN_PROGRESS | Panel console | open P24.10, then review follow-ups P24.13-P24.16 (P24.09 done: the System & security page, `GET /api/system/doctor` ⇄ `system_doctor` and the switch history; P24.03 done: the Activity stream, `activity_list` and its export; P24.01 done: the ADR-0060 sidebar, the freshness pill, the disabled primary pair, published time in UTC, state headers; P24.12 done: reject reason codes) |
-| P25 | NOT_STARTED | README, media, docs and discoverability | P25.01 (after P24, soft); P25.06 is the last README change; P25.09 and P25.10 (⏸M43) follow it |
+| P25 | IN_PROGRESS | README, media, docs and discoverability | open P25.02 (P25.01 done: `docs/assets/media.json`, `media:check`, named recordings); P25.06 is the last README change; P25.09 and P25.10 (⏸M43) follow it |
 
 ## Next task
 `infra/scripts/gate next` (one task) · `gate next --list` (everything an agent can do) · `gate next --summary` · workflow: `/isler` (chain plan), `/faz zincir`
@@ -462,7 +462,7 @@ pnpm -C panel budget
 - **Amaç:** A README whose every sentence and number is sourced and checked: a media manifest and `media:check`, recordings REC-0…REC-6 from real MCP sessions on pinned demo data, the hero and section visuals, linked docs pages, the README swap behind the `readme:truth` gate as the last README change, a video, the site, `llms.txt`, the MCP registry file and a launch kit. Nothing is published, uploaded, submitted or posted ([specs](docs/product/public-readiness-panel-readme-tasks.md#p2501), [ADR-0061](docs/architecture/adr/0061-readme-truth-gate-and-media-pipeline.md), [README draft](docs/research/public-readiness-2026-12/readme-draft.md)).
 
 ### Tasks
-- [ ] ⛓P23.02,P23.04,P22.07 **P25.01 — Media manifest, `media:check` gate and recorder upgrades.** Spec: [P25](docs/product/public-readiness-panel-readme-tasks.md#p2501).
+- [x] ⛓P23.02,P23.04,P22.07 **P25.01 — Media manifest, `media:check` gate and recorder upgrades.** Spec: [P25](docs/product/public-readiness-panel-readme-tasks.md#p2501).
 - [ ] ⛓P25.01,P22.07,P22.08,P22.06,P21.03,P17.21,P20.06 **P25.02 — Recordings REC-0…REC-6 from real MCP sessions on pinned demo data (J-37).** Spec: [P25](docs/product/public-readiness-panel-readme-tasks.md#p2502).
 - [ ] ⛓P25.01,P25.02,P23.01,P23.03 **P25.03 — Hero: desktop and phone animated SVGs with a complete first frame, static siblings and the mark flag.** Spec: [P25](docs/product/public-readiness-panel-readme-tasks.md#p2503).
 - [ ] ⛓P25.01,P25.02,P24.04,P24.05 **P25.04 — Section visuals from recordings and the scripted panel walk (J-35).** Spec: [P25](docs/product/public-readiness-panel-readme-tasks.md#p2504).

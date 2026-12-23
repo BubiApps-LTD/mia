@@ -1,20 +1,26 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
-"""The landing's session recording (P12.13, docs/product/launch.md block 4).
+"""Session recordings: the landing's recording (P12.13) and the named README recordings REC-n (P25.01, ADR-0061).
 
 A real Claude Code session against the demo data is captured once with `claude -p ... --output-format
 stream-json --verbose`, each line wrapped by the capture shell as {"t": seconds since start, "e": event}.
 `capture` keeps only what the viewer sees (the prompt, every MIA tool call with its provenance line, the
 agent's text) with the real timing, in a small transcript file that is committed. `render` turns that
-transcript into one self-contained animated SVG: CSS keyframes only, no script, no font or image from
-another host, no third-party player; under `prefers-reduced-motion` every line is shown at once.
+transcript into self-contained animated SVGs: CSS keyframes only, no script, no font or image from another
+host, no third-party player. Each recording has a name; its files are listed by its docs/assets/media.json entry
+(id = the name), else `docs/assets/recordings/<name>-<variant>.svg`. Variants: `dark` and `light` (a fixed
+838 x 524 window, the README column) and `phone-dark` and `phone-light` (a 324-wide card), each with a
+`static-<variant>` sibling (media.py static_of: the reduced-motion state, every line shown). Colours are the
+roles of docs/assets/brand/tokens.json; lines fade in, and the window scrolls once the text passes its last row.
 Client-internal steps (Claude Code's own tool lookups) are left out; MIA's answers are cut to their
 provenance line. The display paces the answer lines (LINE_STEP); every other time is the recorded one.
+The byte cap of a recording is its manifest entry's `budget_bytes`.
 
 Usage:
-  session_recording.py capture STREAM.jsonl --prompt TEXT   writes TRANSCRIPT from a captured stream
-  session_recording.py render                                writes SVG from TRANSCRIPT
-  session_recording.py --check                               SVG current, small, self-contained; landing uses it
+  session_recording.py capture STREAM.jsonl --prompt TEXT [--name N]   writes N's transcript from a stream
+  session_recording.py render [--name N]                               writes N's SVG files from its transcript
+  session_recording.py --check [--name N]                              N current, under budget, self-contained
+The default name is `demo-session`, the landing's recording (transcript site/recordings/demo-session.json).
 Exit: 0 clean · 1 problem
 """
 import argparse
@@ -27,25 +33,70 @@ from xml.sax.saxutils import escape
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, '../..'))
+DEFAULT_NAME = 'demo-session'
 TRANSCRIPT = 'site/recordings/demo-session.json'
 SVG = 'site/public/recordings/demo-session.svg'
+SVG_STATIC = 'site/public/recordings/demo-session-static.svg'
 SVG_URL = '/recordings/demo-session.svg'
 LANDING = 'site/src/content/docs/index.mdx'
 TOOL_REFERENCE = 'site/src/content/docs/reference/mcp-tools.md'
-MAX_BYTES = 48 * 1024
-COLS = 100
-LINE_H = 18
-CHAR_W = 7.8
-PAD = 16
+TOKENS = 'docs/assets/brand/tokens.json'
+MANIFEST = 'docs/assets/media.json'
+RECORDINGS = 'docs/assets/recordings'
+VARIANTS = ('dark', 'light', 'phone-dark', 'phone-light')
+# (width, height, font px, char width, padding, columns) per layout; the font is the brand mono stack's size
+LAYOUTS = {'window': (838, 524, 14, 8.4, 16, 95), 'phone': (324, 576, 14, 8.4, 12, 35)}
+LINE_H = 19
 TOP = 36
 LEAD = 1.0  # seconds before the prompt appears
 LINE_STEP = 0.08  # display pacing of the answer's lines
+FADE = 0.3  # seconds a line takes to fade in and the window to scroll one step
 HOLD = 8.0  # seconds the finished session stays on screen before the loop restarts
 TOKEN = re.compile(r'mia_[A-Za-z0-9_-]{20,}')
 MCP_PREFIX = 'mcp__mia__'
-# Dark-theme roles of docs/assets/brand/tokens.json (P23.02): ink ground, soft paper text, brass prompt.
-COLORS = {'bg': '#0b1220', 'bar': '#18233a', 'fg': '#dcd9cf', 'dim': '#97a2b4', 'accent': '#d2aa55',
-          'ok': '#5bc58f'}
+# The roles of docs/assets/brand/tokens.json each theme draws (P23.02): ground, title bar, text, dim text,
+# prompt (brass), success, warning and danger.
+ROLES = {
+    'dark': {'bg': 'ground', 'bar': 'raised', 'fg': 'text-soft', 'dim': 'muted', 'accent': 'signal-text',
+             'ok': 'success', 'warn': 'warning', 'err': 'danger'},
+    'light': {'bg': 'ground', 'bar': 'rule', 'fg': 'text', 'dim': 'muted', 'accent': 'signal-text',
+              'ok': 'success', 'warn': 'warning', 'err': 'danger'},
+}
+
+
+def media():
+    """infra/scripts/media.py (imported late: it imports this module for its re-render check)."""
+    if HERE not in sys.path:
+        sys.path.insert(0, HERE)
+    import media as m
+    return m
+
+
+def colours(theme, root=REPO):
+    with open(os.path.join(root, TOKENS), encoding='utf-8') as f:
+        tokens = json.load(f)
+    return {k: tokens[theme][role] for k, role in ROLES[theme].items()}
+
+
+def recording(root, name=DEFAULT_NAME):
+    """{'transcript', 'files', 'budget'} of a named recording: its manifest entry, else the default paths."""
+    entry = None
+    path = os.path.join(root, MANIFEST)
+    if os.path.isfile(path):
+        try:
+            with open(path, encoding='utf-8') as f:
+                entry = next((a for a in json.load(f).get('assets', []) if a.get('id') == name), None)
+        except (ValueError, AttributeError):
+            entry = None
+    if entry:
+        return {'transcript': entry.get('transcript') or f'{RECORDINGS}/{name}.json', 'files': dict(entry['files']),
+                'budget': entry.get('budget_bytes')}
+    files = {}
+    for v in VARIANTS:
+        files[v] = f'{RECORDINGS}/{name}-{v}.svg'
+        files[f'static-{v}'] = f'{RECORDINGS}/{name}-{v}-static.svg'
+    return {'transcript': TRANSCRIPT if name == DEFAULT_NAME else f'{RECORDINGS}/{name}.json', 'files': files,
+            'budget': None}
 
 
 def _args_summary(args):
@@ -119,7 +170,7 @@ def _table(rows):
     return out
 
 
-def _answer_lines(text):
+def _answer_lines(text, cols):
     out, table = [], []
     for raw in text.splitlines() + ['']:
         if raw.lstrip().startswith('|'):
@@ -131,7 +182,7 @@ def _answer_lines(text):
         line = _clean(raw)
         bullet = re.match(r'(\s*[-*] )', line)
         indent = ' ' * len(bullet.group(1)) if bullet else ''
-        out += textwrap.wrap(line, COLS - 2, subsequent_indent=indent) or ['']
+        out += textwrap.wrap(line, cols - 2, subsequent_indent=indent) or ['']
     while out and not out[-1]:
         out.pop()
     return out
@@ -141,23 +192,23 @@ def _cut(text, width):
     return text if len(text) <= width else text[:width - 1] + '…'
 
 
-def screen_lines(transcript):
+def screen_lines(transcript, cols=LAYOUTS['window'][5]):
     """(appear-at seconds, css class, text) per screen line."""
     lines = []
     for s in transcript['steps']:
         t = round(s['t'] + LEAD, 2)
         if s['kind'] == 'prompt':
-            for i, part in enumerate(textwrap.wrap(s['text'], COLS - 2)):
+            for i, part in enumerate(textwrap.wrap(s['text'], cols - 2)):
                 lines.append((t, 'p', ('> ' if i == 0 else '  ') + part))
             lines.append((t, 'n', ''))
         elif s['kind'] == 'tool':
-            lines.append((t, 't', _cut(f"● mia - {s['name']} ({s['args']})", COLS)))
+            lines.append((t, 't', _cut(f"● mia - {s['name']} ({s['args']})", cols)))
         elif s['kind'] == 'result':
-            lines.append((t, 'e' if s['error'] else 'r', _cut(f"  ⎿  {s['text']}", COLS)))
+            lines.append((t, 'e' if s['error'] else 'r', _cut(f"  ⎿  {s['text']}", cols)))
         else:
             if lines and lines[-1][2]:
                 lines.append((t, 'n', ''))
-            for i, part in enumerate(_answer_lines(s['text'])):
+            for i, part in enumerate(_answer_lines(s['text'], cols)):
                 lines.append((round(t + i * LINE_STEP, 2), 'a', ('● ' if i == 0 else '  ') + part))
             lines.append((t, 'n', ''))
     while lines and not lines[-1][2]:
@@ -165,44 +216,105 @@ def screen_lines(transcript):
     return lines
 
 
-def render(transcript):
-    lines = screen_lines(transcript)
+def _pct(t, total):
+    return round(min(t / total * 100, 99.9), 3)
+
+
+def _scroll_frames(lines, rows, total):
+    """Keyframes of the content group: it moves up one line height each time a line lands below the last row."""
+    shown, steps = -1, []
+    for i, (t, _, _) in enumerate(lines):
+        if i > shown:
+            shown = i
+            off = max(0, i - rows + 1) * LINE_H
+            if off and (not steps or off > steps[-1][1]):
+                steps.append((t, off))
+    if not steps:
+        return '', 0
+    points, prev = [(0.0, 0)], 0
+    for n, (t, off) in enumerate(steps):
+        end = t + FADE if n + 1 == len(steps) else min(t + FADE, steps[n + 1][0])
+        if _pct(t, total) > points[-1][0]:
+            points.append((_pct(t, total), prev))
+        points.append((max(_pct(end, total), points[-1][0] + 0.001), off))
+        prev = off
+    points.append((99.9, prev))
+    frames = ''.join(f'{round(p, 3)}%{{transform:translateY(-{o}px)}}' for p, o in points)
+    return f'@keyframes sc{{{frames}100%{{transform:translateY(0)}}}}.s{{animation:sc {total}s linear infinite}}', prev
+
+
+def render(transcript, theme='dark', layout='window', root=REPO):
+    """One SVG of a transcript: `layout` window (838 x 524) or phone (324-wide card), `theme` dark or light."""
+    width, height, font, _char_w, pad, cols = LAYOUTS[layout]
+    lines = screen_lines(transcript, cols)
     total = round(lines[-1][0] + HOLD, 2)
-    width = round(PAD * 2 + COLS * CHAR_W)
-    height = TOP + PAD + LINE_H * len(lines) + PAD
+    first = TOP + pad + font
+    rows = (height - pad - first) // LINE_H + 1
     times = sorted({t for t, _, _ in lines})
     frames = []
     for n, t in enumerate(times):
-        p = round(t / total * 100, 3)
-        frames.append(f'@keyframes k{n}{{0%,{p}%{{opacity:0}}{round(p + 0.01, 3)}%,99.9%{{opacity:1}}'
-                      f'100%{{opacity:0}}}}.g{n}{{animation:k{n} {total}s step-end infinite}}')
-    c = COLORS
-    style = (f'text{{font:13px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre;fill:{c["fg"]}}}'
-             f'.l{{opacity:0}}.p{{fill:{c["accent"]}}}.t{{fill:{c["fg"]};font-weight:600}}.r{{fill:{c["dim"]}}}'
-             f'.e{{fill:#f87171}}.h{{fill:{c["dim"]};font-size:12px}}' + ''.join(frames) +
-             '@media (prefers-reduced-motion:reduce){.l{animation:none;opacity:1}}')
+        p, q = _pct(t, total), _pct(t + FADE, total)
+        q = max(q, round(p + 0.001, 3))
+        frames.append(f'@keyframes k{n}{{0%,{p}%{{opacity:0}}{q}%,99.9%{{opacity:1}}'
+                      f'100%{{opacity:0}}}}.g{n}{{animation:k{n} {total}s linear infinite}}')
+    scroll, final = _scroll_frames(lines, rows, total)
+    c = colours(theme, root)
+    style = (f'text{{font:{font}px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre;'
+             f'fill:{c["fg"]}}}.l{{opacity:0}}.p{{fill:{c["accent"]}}}.t{{fill:{c["fg"]};font-weight:600}}'
+             f'.r{{fill:{c["dim"]}}}.e{{fill:{c["err"]}}}.h{{fill:{c["dim"]}}}' + ''.join(frames) + scroll +
+             '@media (prefers-reduced-motion:reduce){.l{animation:none;opacity:1}'
+             f'.s{{animation:none;transform:translateY(-{final}px)}}}}')
     title = 'A Claude Code session against the MIA demo data'
     desc = ' / '.join(text for _, _, text in lines if text)
+    name = transcript.get('name', DEFAULT_NAME)
     out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
            f'viewBox="0 0 {width} {height}" role="img" aria-labelledby="title desc">',
            '<!-- SPDX-License-Identifier: AGPL-3.0-only -->',
-           f'<!-- Generated by infra/scripts/session_recording.py from {TRANSCRIPT}; do not edit. -->',
+           # an XML comment may not hold "--": the command's option is spelled out instead
+           f'<!-- Generated by infra/scripts/session_recording.py render (name {escape(name)}, {theme}, {layout}) '
+           f'from {escape(transcript.get("source", "its transcript"))}; do not edit. -->',
            f'<title id="title">{escape(title)}</title>',
            f'<desc id="desc">{escape(desc)}</desc>',
            f'<style>{style}</style>',
            f'<rect width="{width}" height="{height}" rx="10" fill="{c["bg"]}"/>',
-           f'<path d="M0 10a10 10 0 0 1 10-10h{width - 20}a10 10 0 0 1 10 10v16h-{width}z" fill="{c["bar"]}"/>']
-    for i, color in enumerate(('#f87171', '#fbbf24', c['ok'])):
-        out.append(f'<circle cx="{18 + i * 18}" cy="13" r="5" fill="{color}"/>')
-    header = f"{transcript['client']} · {transcript['model']} · {transcript['data']}"
-    out.append(f'<text class="h" x="{PAD + 60}" y="17">{escape(header)}</text>')
+           '<g class="s">']
     for i, (t, cls, text) in enumerate(lines):
         if not text:
             continue
-        y = TOP + PAD + LINE_H * i
-        out.append(f'<text class="l {cls} g{times.index(t)}" x="{PAD}" y="{y}">{escape(text)}</text>')
+        y = first + LINE_H * i
+        out.append(f'<text class="l {cls} g{times.index(t)}" x="{pad}" y="{y}">{escape(text)}</text>')
+    out.append('</g>')
+    # the title bar is drawn over the content, so lines scrolled past the top row disappear under it
+    out.append(f'<rect y="10" width="{width}" height="{first - font - 1 - 10}" fill="{c["bg"]}"/>')
+    out.append(f'<path d="M0 10a10 10 0 0 1 10-10h{width - 20}a10 10 0 0 1 10 10v16h-{width}z" fill="{c["bar"]}"/>')
+    header = f"{transcript['client']} · {transcript['model']} · {transcript['data']}"
+    if layout == 'window':
+        for i, dot in enumerate(('err', 'warn', 'ok')):
+            out.append(f'<circle cx="{18 + i * 18}" cy="13" r="5" fill="{c[dot]}"/>')
+        out.append(f'<text class="h" x="{pad + 60}" y="18">{escape(_cut(header, cols - 8))}</text>')
+    else:
+        out.append(f'<text class="h" x="{pad}" y="18">{escape(_cut(header, cols))}</text>')
     out.append('</svg>')
     return '\n'.join(out) + '\n'
+
+
+def expected(root=REPO, name=DEFAULT_NAME):
+    """{path: text} of every file a recording's render writes (static siblings included)."""
+    rec = recording(root, name)
+    with open(os.path.join(root, rec['transcript']), encoding='utf-8') as f:
+        transcript = json.load(f)
+    transcript.setdefault('name', name)
+    transcript.setdefault('source', rec['transcript'])
+    out = {}
+    for variant, rel in rec['files'].items():
+        if variant.startswith('static-'):
+            continue
+        layout = 'phone' if variant.startswith('phone') else 'window'
+        out[rel] = render(transcript, variant.rsplit('-', 1)[-1], layout, root)
+    for variant, rel in rec['files'].items():
+        if variant.startswith('static-'):
+            out[rel] = media().static_of(out[rec['files'][variant[len('static-'):]]])
+    return out
 
 
 def read(rel):
@@ -210,76 +322,95 @@ def read(rel):
         return f.read()
 
 
-def problems(root=REPO):
+def problems(root=REPO, name=DEFAULT_NAME):
     def at(rel):
         return os.path.join(root, rel)
-    if not os.path.isfile(at(TRANSCRIPT)) or not os.path.isfile(at(SVG)):
-        return [f'{TRANSCRIPT} or {SVG} is missing']
-    with open(at(TRANSCRIPT), encoding='utf-8') as f:
+    rec = recording(root, name)
+    missing = [rel for rel in [rec['transcript'], *rec['files'].values()] if not os.path.isfile(at(rel))]
+    if missing:
+        return [f'{rel} is missing' for rel in missing]
+    with open(at(rec['transcript']), encoding='utf-8') as f:
         transcript = json.load(f)
-    with open(at(SVG), encoding='utf-8') as f:
-        svg = f.read()
     found = []
-    if svg != render(transcript):
-        found.append(f'{SVG}: differs from a render of {TRANSCRIPT} (run session_recording.py render)')
-    if len(svg.encode()) > MAX_BYTES:
-        found.append(f'{SVG}: {len(svg.encode())} bytes, over the {MAX_BYTES} byte budget')
-    if re.search(r'<script|<foreignObject|<image|<use\b|@import|url\(|href=|on\w+=', svg, re.I):
-        found.append(f'{SVG}: not self-contained (script, embed, link or external resource)')
-    for rel, text in ((TRANSCRIPT, json.dumps(transcript)), (SVG, svg)):
-        if TOKEN.search(text):
+    try:
+        fresh = expected(root, name)
+    except (KeyError, ValueError) as e:
+        return [f'{rec["transcript"]}: cannot be rendered ({e})']
+    if rec['budget'] is None:
+        found.append(f'{name}: no {MANIFEST} entry with this id (its byte budget)')
+    for rel, text in fresh.items():
+        with open(at(rel), encoding='utf-8') as f:
+            svg = f.read()
+        if svg != text:
+            found.append(f'{rel}: differs from a render of {rec["transcript"]} '
+                         f'(run session_recording.py render --name {name})')
+        if rec['budget'] is not None and len(svg.encode()) > rec['budget']:
+            found.append(f'{rel}: {len(svg.encode())} bytes, over the {rec["budget"]} byte budget')
+        if re.search(r'<script|<foreignObject|<image|<use\b|@import|url\(|href=|on\w+=', svg, re.I):
+            found.append(f'{rel}: not self-contained (script, embed, link or external resource)')
+        if TOKEN.search(svg):
             found.append(f'{rel}: contains an MCP token')
+    if TOKEN.search(json.dumps(transcript)):
+        found.append(f'{rec["transcript"]}: contains an MCP token')
     kinds = [s['kind'] for s in transcript.get('steps', [])]
     if kinds[:1] != ['prompt'] or 'tool' not in kinds or kinds[-1] != 'text':
-        found.append(f'{TRANSCRIPT}: needs a prompt, at least one MIA tool call and the agent\'s answer')
+        found.append(f'{rec["transcript"]}: needs a prompt, at least one MIA tool call and the agent\'s answer')
     if not transcript.get('client', '').startswith('Claude Code '):
-        found.append(f'{TRANSCRIPT}: not a Claude Code session')
+        found.append(f'{rec["transcript"]}: not a Claude Code session')
     with open(at(TOOL_REFERENCE), encoding='utf-8') as f:
         tools = set(re.findall(r'^## (\w+)$', f.read(), re.M))
     for s in transcript.get('steps', []):
         if s['kind'] == 'tool' and s['name'] not in tools:
-            found.append(f'{TRANSCRIPT}: {s["name"]} is not a MIA tool')
-    with open(at(LANDING), encoding='utf-8') as f:
-        landing = f.read()
-    block = landing.split('## Talk to your agent')[1].split('\n## ')[0] if '## Talk to your agent' in landing else ''
-    if SVG_URL not in block:
-        found.append(f'{LANDING}: "Talk to your agent" does not show {SVG_URL}')
-    if '```' in block:
-        found.append(f'{LANDING}: "Talk to your agent" still carries a text transcript')
+            found.append(f'{rec["transcript"]}: {s["name"]} is not a MIA tool')
+    if name == DEFAULT_NAME:
+        with open(at(LANDING), encoding='utf-8') as f:
+            landing = f.read()
+        block = landing.split('## Talk to your agent')[1].split('\n## ')[0] if '## Talk to your agent' in landing else ''
+        if SVG_URL not in block:
+            found.append(f'{LANDING}: "Talk to your agent" does not show {SVG_URL}')
+        if '```' in block:
+            found.append(f'{LANDING}: "Talk to your agent" still carries a text transcript')
     return found
 
 
-def main():
+def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument('command', nargs='?', choices=['capture', 'render'])
     ap.add_argument('stream', nargs='?')
     ap.add_argument('--prompt')
+    ap.add_argument('--name', default=DEFAULT_NAME, help='the recording, e.g. REC-1 (default: demo-session)')
+    ap.add_argument('--root', default=REPO, help=argparse.SUPPRESS)
     ap.add_argument('--check', action='store_true')
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
+    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]*', args.name):
+        ap.error('--name takes letters, digits, "-" and "_"')
+    root = os.path.abspath(args.root)
+    rec = recording(root, args.name)
     if args.command == 'capture':
         if not args.stream or not args.prompt:
             ap.error('capture needs STREAM and --prompt')
         with open(args.stream, encoding='utf-8') as f:
             transcript = transcript_from_stream(f, args.prompt)
-        os.makedirs(os.path.dirname(os.path.join(REPO, TRANSCRIPT)), exist_ok=True)
-        with open(os.path.join(REPO, TRANSCRIPT), 'w', encoding='utf-8') as f:
+        path = os.path.join(root, rec['transcript'])
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, 'w', encoding='utf-8') as f:
             json.dump(transcript, f, indent=1, ensure_ascii=False)
             f.write('\n')
-        print(f'wrote {TRANSCRIPT}: {len(transcript["steps"])} steps')
+        print(f'wrote {rec["transcript"]}: {len(transcript["steps"])} steps')
         return 0
     if args.command == 'render':
-        with open(os.path.join(REPO, TRANSCRIPT), encoding='utf-8') as f:
-            svg = render(json.load(f))
-        os.makedirs(os.path.dirname(os.path.join(REPO, SVG)), exist_ok=True)
-        with open(os.path.join(REPO, SVG), 'w', encoding='utf-8') as f:
-            f.write(svg)
-        print(f'wrote {SVG}: {len(svg.encode())} bytes')
+        for rel, text in expected(root, args.name).items():
+            path = os.path.join(root, rel)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, 'w', encoding='utf-8') as f:
+                f.write(text)
+            print(f'wrote {rel}: {len(text.encode())} bytes')
         return 0
-    found = problems()
+    found = problems(root, args.name)
     for p in found:
         print(f'FAIL {p}')
     if not found:
-        print('OK session recording: current, self-contained, under budget, shown on the landing')
+        print(f'OK session recording {args.name}: current, self-contained, under budget')
     return 1 if found else 0
 
 

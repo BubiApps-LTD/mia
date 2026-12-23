@@ -749,7 +749,8 @@ K2_ORDER = ['docs:check', 'blueprint:check', 'invariants:check', 'gates:test', '
             'egress:test', 'ssrf:test', 'oauth:test', 'replacement:test', 'erasure:test', 'writes:recovery',
             'mcp:budget', 'mcp:conformance', 'mcp:parity', 'isolation:test', 'memory:budget', 'connector:contract',
             'warehouse:rebuild', 'migrations:test', 'panel:security', 'repo:test', 'pytest', 'panel install',
-            'panel lint', 'panel typecheck', 'panel test', 'panel budget', 'site:check', 'deps:check', 'pytest perf']
+            'panel lint', 'panel typecheck', 'panel test', 'panel budget', 'site:check', 'media:check', 'deps:check',
+            'pytest perf']
 
 
 def _k2(root, jobs, fail='^$', slow='^uv run pytest -q -n'):
