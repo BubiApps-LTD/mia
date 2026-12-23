@@ -19,7 +19,8 @@
     "test": "vitest run",
     "api:generate": "vitest run src/api/schema.test.ts --update",
     "e2e": "playwright test",
-    "capture": "MIA_CAPTURE=1 playwright test"
+    "capture": "MIA_CAPTURE=1 playwright test",
+    "readme-stills": "MIA_README_STILLS_DIR=../docs/assets/readme playwright test --project readme"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.105.0",

@@ -588,11 +588,17 @@ def test_readme_shows_the_logo_and_uses_the_palette():
     vb = [float(v) for v in svg_root('mia-logo.svg').get('viewBox').split()]
     assert size and abs(int(size.group(1)) / int(size.group(2)) - vb[2] / vb[3]) < 0.01, \
         'the README logo gets the plate\'s width and height'
-    anim = read('docs/assets/readme-install.svg')
+    # P25.04: the setup figure (docs/assets/readme/setup.svg, from REC-0) replaces readme-install.svg; the
+    # README keeps showing the old file until the P25.06 swap, so both are held to the palette meanwhile
     colors = palette()
-    for c in HEX.findall(anim):
-        assert c.lower() in colors, f'readme-install.svg: {c} is not a brand color'
-    assert tokens()['--mia-font-mono'] in anim, 'readme-install.svg does not use the brand monospace stack'
+    figures = ['docs/assets/readme/setup.svg', 'docs/assets/readme/setup-dark.svg']
+    if 'docs/assets/readme-install.svg' in text:
+        figures.append('docs/assets/readme-install.svg')
+    for rel in figures:
+        anim = read(rel)
+        for c in HEX.findall(anim):
+            assert c.lower() in colors, f'{rel}: {c} is not a brand color'
+        assert tokens()['--mia-font-mono'] in anim, f'{rel} does not use the brand monospace stack'
 
 
 def test_brand_check_catches_drift():

@@ -18,6 +18,8 @@ import { defineConfig, devices, type PlaywrightTestConfig } from "@playwright/te
 // - "human-pages" (P24.07): the single-use pages an agent sends the human to (credential entry, review,
 //   confirm, admin setup) in every state at 390x844 and 320x640, both themes: no sideways scroll, the
 //   "M.I.A" lockup and the way back visible, axe clean; a page.route fixture on the static build.
+// - "readme" (P25.04): the README panel stills in light and dark from the same routed state, on the static
+//   build; `pnpm readme-stills` writes them to docs/assets/readme/, a plain run to captures/readme.
 // - "wizard" (P2.11): the setup wizard end to end in demo mode against the real backend. Locally
 //   scripts/e2e-server.sh starts it on a fresh data folder; verify:smoke sets MIA_E2E_BASE_URL to the
 //   smoke container and runs only this project (`--project wizard`), so no local server starts.
@@ -80,6 +82,14 @@ const DEFAULT_RUN: Run = {
       name: "human-pages",
       testMatch: "human-pages.spec.ts",
       use: { ...devices["Desktop Chrome"], channel: "chromium", baseURL: external ?? SHELL_URL },
+    },
+    {
+      // P25.04: the README panel stills (Home, the Approvals card, Memory) in both themes from one state, on
+      // the static build with the demo-and-recordings fixture (e2e/readme-fixture.ts); `pnpm readme-stills`
+      // writes them to docs/assets/readme/
+      name: "readme",
+      testMatch: "readme.spec.ts",
+      use: { ...devices["Desktop Chrome"], channel: "chromium", baseURL: SHELL_URL },
     },
     {
       name: "wizard",

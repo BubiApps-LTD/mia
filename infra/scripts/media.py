@@ -10,8 +10,10 @@ derived by static_of); `generator` (the command that writes the files, or null f
 `demo_hash` and `truths_version` (null for an asset that shows no demo data); `claims` (strings that must
 appear verbatim in the transcript or an input, and in every file of the asset); `budget_bytes` (per file);
 `min_font_px` ({"desktop": px, "phone": px}: smallest font-size x display width / viewBox width); `alt`; and
-optionally `display_px` ({"desktop": 838, "phone": 324} by default) and `kind` ("screenshot": an input drift
-is a warning unless --strict, so a CSS fix does not wait for a capture run; K2 runs --strict).
+optionally `display_px` ({"desktop": 838, "phone": 324} by default), `kind` ("screenshot": an input drift
+is a warning unless --strict, so a CSS fix does not wait for a capture run; K2 runs --strict; a screenshot has no
+re-render check, its capture spec asserts the state), `fold` (true: the asset loads on the README's first screen)
+and `readme` (true: a README asset, counted in the README total before the README references it; P25.04).
 
 The check fails on: an image the README or the landing references that is not in the manifest, or a manifest
 file that is missing (coverage); a generated file that differs from a fresh render; an input, the demo
@@ -23,7 +25,9 @@ well-formed XML; an animated SVG without a reduced-motion block or a static sibl
 source for an animated asset, the dark source with a light <img> for a themed one, alt text equal to the
 manifest, or with a <video> or an external image host; an MCP token, a home-directory path or a project that
 is not a demo project; a name on the forbidden-name list or a banned brand word in visible text
-(forbidden_names.py, P23.04); a transcript tool that is not in the MCP tool reference.
+(forbidden_names.py, P23.04); a transcript tool that is not in the MCP tool reference; the first README screen
+(the `fold` assets, the largest variant of each, since a browser loads one source of a picture) over FOLD_BYTES
+or every README asset together (referenced by the README or marked `readme`) over README_BYTES (P25.04).
 
 Usage: media.py [--check] [--strict]      the gate (default)
        media.py --rebuild ID              run ID's generator, write its static siblings, refresh its hashes
@@ -61,6 +65,8 @@ IDENTITY = 'backend/mia/demo/identity.py'
 REQUIRED = ('id', 'files', 'generator', 'inputs', 'demo_hash', 'truths_version', 'claims', 'budget_bytes',
             'min_font_px', 'alt')
 DISPLAY = {'desktop': 838, 'phone': 324}
+FOLD_BYTES = 400 * 1024              # the README's first screen: the hero and what loads above the fold
+README_BYTES = 2560 * 1024           # every README medium together (2.5 MB)
 TOKEN = re.compile(r'mia_[A-Za-z0-9_-]{20,}')
 HOME = re.compile(r'(?:/home/|/Users/|[A-Za-z]:\\\\?Users\\\\?)[A-Za-z0-9._-]+')
 PORTFOLIO = 'portfolio'  # MIA's all-projects view (an all-projects token), not a project
@@ -229,6 +235,12 @@ def _renderers(root, entry):
     if script.endswith('readme_hero.py'):
         import readme_hero
         return readme_hero.expected(root)
+    if script.endswith('readme_figures.py'):
+        import readme_figures
+        name = words[words.index('--name') + 1] if '--name' in words else None
+        return readme_figures.expected(root, name)
+    if entry.get('kind') == 'screenshot':
+        return {}  # a browser capture: its spec asserts the state; the input hashes say when it is stale
     if script.endswith('brand_build.py'):
         import brand_build
         built = brand_build.build(*brand_build.load(root if os.path.isdir(os.path.join(root, brand_build.BRAND))
@@ -478,6 +490,15 @@ def problems(root=REPO, strict=False):
                 found += readme_hero.problems(root)
             except (OSError, KeyError, ValueError, SystemExit) as e:
                 found.append(f'{MANIFEST}: "{aid}" cannot be checked ({e})')
+        # the section figures' own rules: the 324 px column, recorded numbers only, the source map (P25.04)
+        if 'readme_figures.py' in (a['generator'] or ''):
+            import readme_figures
+            words = shlex.split(a['generator'])
+            figures = (words[words.index('--name') + 1],) if '--name' in words else readme_figures.NAMES
+            try:
+                found += readme_figures.problems(root, figures)
+            except (OSError, KeyError, ValueError, SystemExit) as e:
+                found.append(f'{MANIFEST}: "{aid}" cannot be checked ({e})')
         # claims, transcript tools and hygiene
         sources = []
         if a.get('transcript'):
@@ -517,7 +538,36 @@ def problems(root=REPO, strict=False):
                 if _norm(claim) not in _norm(' '.join(visible_text(svg))):
                     found.append(f'{files[variant]}: claim "{claim}" of "{aid}" is not in the asset')
     found += _markup(root, by_file, animated)
+    found += budget_problems(root, entries)
     return found, warnings
+
+
+def _largest(root, entry):
+    sizes = [os.path.getsize(os.path.join(root, rel)) for rel in entry['files'].values()
+             if os.path.isfile(os.path.join(root, rel))]
+    return max(sizes) if sizes else 0
+
+
+def budget_problems(root, entries):
+    """P25.04: the first README screen and all README media within their budgets. A <picture> loads one of its
+    sources, so an asset counts with its largest variant."""
+    found = []
+    fold = sum(_largest(root, a) for a in entries if a.get('fold'))
+    if fold > FOLD_BYTES:
+        names = ', '.join(a['id'] for a in entries if a.get('fold'))
+        found.append(f'{MANIFEST}: the README first screen ({names}) is {fold} bytes, over {FOLD_BYTES}')
+    referenced = set()
+    path = os.path.join(root, README)
+    if os.path.isfile(path):
+        with open(path, encoding='utf-8') as f:
+            text = f.read()
+        refs = {_resolve(README, src) for src, _, _ in _images(text)}
+        refs |= {_resolve(README, s) for s in re.findall(r'\bsrcset="([^"]*)"', text)}
+        referenced = {a['id'] for a in entries if refs & set(a['files'].values())}
+    total = sum(_largest(root, a) for a in entries if a.get('readme') or a.get('fold') or a['id'] in referenced)
+    if total > README_BYTES:
+        found.append(f'{MANIFEST}: the README media are {total} bytes together, over {README_BYTES}')
+    return found
 
 
 def rebuild(root, asset_id):

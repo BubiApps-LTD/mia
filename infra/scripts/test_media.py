@@ -257,6 +257,43 @@ def test_a_rebuild_never_marks_an_old_recording_current_with_new_demo_data():
         assert 'not the demo its transcript was recorded on' in errors(d), errors(d)
 
 
+def _padded(size):
+    """The fixture SVG padded with a comment to exactly `size` bytes."""
+    base = SVG.replace('{body}', BODY)
+    pad = size - len(base.encode()) - len('<!--  -->\n')
+    return base.replace('</svg>\n', '</svg>\n<!-- ' + 'x' * pad + ' -->\n')
+
+
+def test_the_first_readme_screen_is_held_to_400_kb():
+    """P25.04: the fold assets together (the largest variant of each) at most media.FOLD_BYTES."""
+    assert media.FOLD_BYTES == 400 * 1024 and media.README_BYTES == 2560 * 1024
+    for size, ok in ((media.FOLD_BYTES, True), (media.FOLD_BYTES + 1, False)):
+        with tempfile.TemporaryDirectory() as d:
+            svg = _padded(size)
+            assert len(svg.encode()) == size
+            manifest = build(d, svg=svg)
+            manifest['assets'][0]['fold'] = True
+            write(d, media.MANIFEST, json.dumps(manifest, indent=1) + '\n')
+            found = errors(d)
+            assert ('first screen' not in found) if ok else ('first screen' in found and str(size) in found), \
+                (size, found)
+
+
+def test_every_readme_medium_together_is_held_to_2_5_mb():
+    with tempfile.TemporaryDirectory() as d:
+        manifest = build(d)
+        big = _padded(media.README_BYTES + 1 - len(SVG.replace('{body}', BODY).encode()))
+        write(d, 'docs/assets/big.svg', big)
+        manifest['assets'].append({**manifest['assets'][0], 'id': 'big', 'files': {'default': 'docs/assets/big.svg'},
+                                   'claims': [], 'transcript': None, 'inputs': {},
+                                   'budget_bytes': len(big.encode()), 'readme': True})
+        write(d, media.MANIFEST, json.dumps(manifest, indent=1) + '\n')
+        assert 'README media are' in errors(d), errors(d)
+        manifest['assets'][1]['readme'] = False  # not a README asset: not counted
+        write(d, media.MANIFEST, json.dumps(manifest, indent=1) + '\n')
+        assert 'README media are' not in errors(d), errors(d)
+
+
 if __name__ == '__main__':
     tests = [v for k, v in sorted(globals().items()) if k.startswith('test_') and callable(v)]
     failed = 0
