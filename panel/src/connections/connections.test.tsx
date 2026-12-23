@@ -80,6 +80,8 @@ class FakeConnections {
   listed: ConnectionSummary[] | null = null;
   unassignedCampaigns = 0;
   status = "active";
+  /** P24.32: the connection is the demo's, on sample data. */
+  demo = false;
   expiresAt: string | null = "2026-12-01T00:00:00Z";
   lastSyncAt: string | null = "2026-10-31T11:00:00Z";
   warehouse: WarehousePublish = PUBLISHING_OK;
@@ -145,8 +147,8 @@ class FakeConnections {
       expires_at: this.expiresAt,
       credential_set: this.credential !== null,
       needs_sign_in: this.needsSignIn,
-      demo: false,
-      demo_data: false,
+      demo: this.demo,
+      demo_data: this.demo,
       writes_available: this.writesAvailable,
       writes_enabled: this.writeCredential !== null,
       projects: [
@@ -842,6 +844,50 @@ describe("connections", () => {
       { history_depth_days: 90 },
       { history_paused: false },
     ]);
+    await expectAccessible();
+  });
+
+  // P24.32 (OPS-03, OPS-23): a demo connection runs on sample data; no control suggests its sync changes
+  it("a demo connection reads Sample data, never syncs, with sync, history and key controls off", async () => {
+    const server = new FakeConnections();
+    server.demo = true;
+    server.streams = server.streams.map((st) => ({
+      ...st,
+      last_success_at: "2026-10-31T10:00:00Z",
+    }));
+    renderPanel(server, "/connections/conn-ex");
+    await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
+    for (const name of [
+      "Pause history import",
+      "Save depth",
+      "Save interval",
+      "Edit schedules",
+      "Add credential",
+      "Change credential",
+    ]) {
+      expect(screen.queryByRole("button", { name })).toBeNull();
+    }
+    const switches = screen.getAllByRole("switch", { name: /^Sync / });
+    expect(switches).toHaveLength(2);
+    for (const s of switches) {
+      expect(s).toBeDisabled();
+      expect(s).toHaveAccessibleDescription(
+        "Sample data never syncs, so these settings do nothing.",
+      );
+    }
+    const statuses = document.querySelectorAll("[data-feed-status]");
+    expect(statuses).toHaveLength(2);
+    for (const cell of statuses) expect(cell).toHaveTextContent(/^Sample data, never syncs$/);
+    const table = screen.getByRole("table", { name: "Data feeds" });
+    for (const row of within(table).getAllByRole("row").slice(1)) {
+      expect(within(row).getAllByRole("cell")[3]).toHaveTextContent(/^—$/);
+    }
+    const summary = screen.getByLabelText("Status summary");
+    expect(summary).toHaveTextContent("Last successful syncSample data");
+    expect(summary).toHaveTextContent("Next syncSample data, never syncs");
+    expect(
+      screen.getByText("Demo connections run on sample data; no key can be saved."),
+    ).toBeInTheDocument();
     await expectAccessible();
   });
 

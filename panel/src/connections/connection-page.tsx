@@ -67,6 +67,8 @@ import {
   TestOutcome,
 } from "@/connections/parts";
 import {
+  DEMO_FEED_TEXT,
+  DEMO_SETTINGS_TEXT,
   feedHint,
   feedName,
   feedStatus,
@@ -268,23 +270,25 @@ function StatusSummary({ detail }: { detail: ConnectionDetail }) {
         },
     // P24.31: the last success and the last attempt are two facts; a failed attempt never hides behind
     // a recent success
+    // P24.32: a demo connection's rows were loaded, never synced
     {
       term: "Last successful sync",
-      value: ageText(lastSync),
+      value: c.demo ? "Sample data" : ageText(lastSync),
       ...(lastSync === null ? {} : { title: ageTitle(lastSync) }),
     },
     lastAttempt(detail.recent_runs ?? []),
     {
       term: "Next sync",
-      value:
-        next !== null
+      value: c.demo
+        ? DEMO_FEED_TEXT
+        : next !== null
           ? next.text
           : lane === "running"
             ? "Syncing now"
             : lane === "queued"
               ? "Queued"
               : (noSyncReason(c) ?? "Not planned yet"),
-      ...(next?.title === undefined ? {} : { title: next.title }),
+      ...(c.demo || next?.title === undefined ? {} : { title: next.title }),
     },
   ];
   // nothing syncs before the sign-in, so the card says nothing about sync errors then (P13.31)
@@ -340,7 +344,8 @@ function HistoryImport({ detail }: { detail: ConnectionDetail }) {
   const update = useConnectionUpdate();
   const c = detail.connection;
   const line = historyLine(c.sync);
-  const controls = detail.connector_available && showsHistoryControls(c);
+  // P24.32: a demo connection never imports history, so its controls would do nothing
+  const controls = detail.connector_available && !c.demo && showsHistoryControls(c);
   if (line === null && !controls) return null;
   return (
     <section className="space-y-2" aria-label="History import">
@@ -606,6 +611,8 @@ function sourceName(source: string): string {
   return isProviderId(source) ? PROVIDER_MARKS[source].name : source;
 }
 
+const DEMO_CREDENTIAL_TEXT = "Demo connections run on sample data; no key can be saved.";
+
 /** The credential is never shown (U-08): the page says whether one is saved and offers to replace it. */
 function CredentialSection({ detail }: { detail: ConnectionDetail }) {
   const client = useApi();
@@ -657,7 +664,10 @@ function CredentialSection({ detail }: { detail: ConnectionDetail }) {
       {detail.user_oauth && c.credential_set && !c.needs_sign_in ? (
         <SignInSection connectionId={c.connection_id} source={c.source} />
       ) : null}
-      {!detail.connector_available ? (
+      {c.demo ? (
+        // P24.32: the backend refuses a key for a demo connection (mia/state/demo.py)
+        <p className="text-sm text-muted-foreground">{DEMO_CREDENTIAL_TEXT}</p>
+      ) : !detail.connector_available ? (
         <p className="text-sm text-muted-foreground">
           MIA can&apos;t sync {c.source} yet; its credential form arrives with that support.
         </p>
@@ -1049,7 +1059,11 @@ function StreamsSection({ detail }: { detail: ConnectionDetail }) {
       <p className="text-sm text-muted-foreground">
         What MIA pulls from {c.display_name} and how often.
       </p>
-      {detail.connector_available ? (
+      {c.demo ? (
+        <p id="connection-demo-feeds" className="text-sm text-muted-foreground">
+          {DEMO_SETTINGS_TEXT}
+        </p>
+      ) : detail.connector_available ? (
         <SyncEveryControl connectionId={c.connection_id} value={c.sync_every} onSaved={update} />
       ) : null}
       {detail.streams.length === 0 ? (
@@ -1079,6 +1093,8 @@ function StreamsSection({ detail }: { detail: ConnectionDetail }) {
                       <Switch
                         checked={s.enabled}
                         aria-label={`Sync ${feedName(s.name)}`}
+                        disabled={c.demo}
+                        {...(c.demo ? { "aria-describedby": "connection-demo-feeds" } : {})}
                         onCheckedChange={(checked) => {
                           setError(null);
                           void change(s.name, { enabled: checked });
@@ -1099,14 +1115,18 @@ function StreamsSection({ detail }: { detail: ConnectionDetail }) {
                         failed={detail.connection.sync.history?.streams?.[s.name]?.failed ?? 0}
                       />
                     </TableCell>
-                    <TableCell
-                      className="px-3"
-                      {...(s.last_success_at === null
-                        ? {}
-                        : { title: ageTitle(s.last_success_at) })}
-                    >
-                      {ageText(s.last_success_at)}
-                    </TableCell>
+                    {c.demo ? (
+                      <TableCell className="px-3">—</TableCell>
+                    ) : (
+                      <TableCell
+                        className="px-3"
+                        {...(s.last_success_at === null
+                          ? {}
+                          : { title: ageTitle(s.last_success_at) })}
+                      >
+                        {ageText(s.last_success_at)}
+                      </TableCell>
+                    )}
                     <TableCell className="px-3" data-feed-interval="">
                       <FeedInterval stream={s} syncEvery={c.sync_every} />
                     </TableCell>
@@ -1115,35 +1135,37 @@ function StreamsSection({ detail }: { detail: ConnectionDetail }) {
               </TableBody>
             </Table>
           </div>
-          <Collapsible open={editing} onOpenChange={setEditing}>
-            <CollapsibleTrigger asChild>
-              <Button variant="outline">
-                <ChevronDownIcon
-                  aria-hidden="true"
-                  className={editing ? "rotate-180 transition-transform" : "transition-transform"}
-                />
-                Edit schedules
-              </Button>
-            </CollapsibleTrigger>
-            <CollapsibleContent>
-              {editing ? (
-                <ScheduleForm
-                  streams={detail.streams}
-                  onSave={async (changes) => {
-                    setError(null);
-                    for (const [stream, every] of changes) {
-                      if (!(await change(stream, { every }))) return;
-                    }
-                    setEditing(false);
-                  }}
-                  onCancel={() => {
-                    setError(null);
-                    setEditing(false);
-                  }}
-                />
-              ) : null}
-            </CollapsibleContent>
-          </Collapsible>
+          {c.demo ? null : (
+            <Collapsible open={editing} onOpenChange={setEditing}>
+              <CollapsibleTrigger asChild>
+                <Button variant="outline">
+                  <ChevronDownIcon
+                    aria-hidden="true"
+                    className={editing ? "rotate-180 transition-transform" : "transition-transform"}
+                  />
+                  Edit schedules
+                </Button>
+              </CollapsibleTrigger>
+              <CollapsibleContent>
+                {editing ? (
+                  <ScheduleForm
+                    streams={detail.streams}
+                    onSave={async (changes) => {
+                      setError(null);
+                      for (const [stream, every] of changes) {
+                        if (!(await change(stream, { every }))) return;
+                      }
+                      setEditing(false);
+                    }}
+                    onCancel={() => {
+                      setError(null);
+                      setEditing(false);
+                    }}
+                  />
+                ) : null}
+              </CollapsibleContent>
+            </Collapsible>
+          )}
         </>
       )}
       {error === null ? null : <ErrorText>{error}</ErrorText>}

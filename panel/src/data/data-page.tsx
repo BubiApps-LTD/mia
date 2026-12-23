@@ -35,8 +35,11 @@ import {
 } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { UtcTime } from "@/components/utc-time";
-import { utcInText } from "@/lib/time";
+import { ageTitle, utcInText } from "@/lib/time";
+import { DEMO_FEED_TEXT } from "@/connections/feeds";
+import { StatusBadge } from "@/connections/parts";
 import { publishedText } from "@/connections/shared";
+import { STATUS_WORDS } from "@/connections/state";
 import { ProviderMark } from "@/sources/provider-mark";
 import { demoWindowLabel } from "@/setup/steps";
 import { isProviderId } from "@/sources/shared";
@@ -560,6 +563,8 @@ interface FeedGroup {
   name: string;
   project: string;
   source: string;
+  /** P24.32: the demo's connection, on sample data that never syncs. */
+  demo: boolean;
   streams: Stream[];
 }
 
@@ -591,6 +596,7 @@ function feedGroups(
         project,
         label: `${name} · ${project}`,
         source: c?.source ?? s.source,
+        demo: c?.demo === true,
         streams: [],
       };
       groups.set(key, group);
@@ -650,7 +656,13 @@ function FreshnessPanel({
                     ) : null}
                     <span>{g.name}</span>
                     <span className="font-normal text-muted-foreground">· {g.project}</span>
+                    {g.demo ? (
+                      <StatusBadge health={{ kind: "demo", text: STATUS_WORDS.demo }} />
+                    ) : null}
                   </h3>
+                  {g.demo ? (
+                    <p className="text-xs text-muted-foreground">{DEMO_FEED_TEXT}</p>
+                  ) : null}
                   <div className={FRAME}>
                     <Table aria-label={`Data feeds of ${g.label}`}>
                       <TableHeader className="bg-muted/50">
@@ -675,16 +687,34 @@ function FreshnessPanel({
                             <TableCell className={`${CELL} font-mono text-xs`}>
                               {s.stream}
                             </TableCell>
-                            <TableCell className={CELL}>
-                              {s.last_complete_pull === null ? (
-                                "not yet"
-                              ) : (
-                                <When value={s.last_complete_pull} />
-                              )}
-                            </TableCell>
+                            {g.demo ? (
+                              // P24.32: loaded once, never synced; the load time is the title
+                              <TableCell
+                                className={CELL}
+                                {...(s.last_complete_pull === null
+                                  ? {}
+                                  : { title: `Loaded ${ageTitle(s.last_complete_pull)}` })}
+                              >
+                                Sample data
+                              </TableCell>
+                            ) : (
+                              <TableCell className={CELL}>
+                                {s.last_complete_pull === null ? (
+                                  "not yet"
+                                ) : (
+                                  <When value={s.last_complete_pull} />
+                                )}
+                              </TableCell>
+                            )}
                             <TableCell className={CELL}>{s.covered_through ?? ""}</TableCell>
                             <TableCell className={CELL}>
-                              {s.next_due === null ? "" : <When value={s.next_due} />}
+                              {g.demo ? (
+                                "Never"
+                              ) : s.next_due === null ? (
+                                ""
+                              ) : (
+                                <When value={s.next_due} />
+                              )}
                             </TableCell>
                             <TableCell className={CELL}>
                               {s.open_gaps === 0 && s.permanent_gaps === 0

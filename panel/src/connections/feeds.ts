@@ -179,21 +179,30 @@ export function refreshText(stream: StreamInfo): string | null {
  */
 export type FeedRow = StreamInfo & { reason?: string | null; hint?: string | null };
 
+/** What a demo connection's feeds and sync read (P24.32): sample data, never a sync. */
+export const DEMO_FEED_TEXT = "Sample data, never syncs";
+
+/** Why a demo connection's sync settings are off (P24.32). */
+export const DEMO_SETTINGS_TEXT = "Sample data never syncs, so these settings do nothing.";
+
 /**
  * A feed's state in the table (P13.25, R-05; P11.54): the same words and the same rule as the header,
  * per feed. Off, waits for the sign-in, needs attention (with the reason), failed or retrying (from the
  * feed's `health`: its newest scheduled or manual pull, never a backfill part and never a window of
  * recent errors), syncing now, not scheduled (P11.52), importing its history, queued, waiting for its
- * first sync, or synced; plus "History import: N parts failed" when history parts failed, and the
+ * first sync, or synced (a demo feed: "Sample data, never syncs", P24.32); plus "History import: N parts failed" when history parts failed, and the
  * feed's open sync errors (P24.31).
  */
 export function feedStatus(
   stream: FeedRow,
-  connection?: Pick<ConnectionSummary, "needs_sign_in" | "source">,
+  connection?: Pick<ConnectionSummary, "needs_sign_in" | "source"> &
+    Partial<Pick<ConnectionSummary, "demo">>,
   history?: HistoryCounts,
   errors?: readonly FeedError[],
 ): string {
   if (!stream.enabled) return "Off";
+  // P24.32: a demo feed runs on sample data and never syncs
+  if (connection?.demo === true) return DEMO_FEED_TEXT;
   if (connection?.needs_sign_in === true)
     return `Waits for ${signInProvider(connection.source)} sign-in`;
   const parts = [feedState(stream)];

@@ -748,6 +748,45 @@ describe("data page: freshness tab (P20.05)", () => {
   });
 });
 
+describe("data page: demo freshness (P24.32)", () => {
+  // OPS-03: a demo feed showed a sync time and a next sync, as if it synced
+  it("a demo connection's feeds read Sample data and Next sync Never; a real one keeps its times", async () => {
+    const server = new FakeData();
+    server.connections = [
+      { ...connection("conn-demo", "revenuecat", "RevenueCat demo", "p-snap"), demo: true },
+      connection("conn-meta", "meta_ads", "Meta Ads", "p-snap"),
+    ];
+    server.streams = [
+      stream("conn-demo", "revenuecat", "transactions"),
+      stream("conn-demo", "revenuecat", "customers"),
+      stream("conn-meta", "meta_ads", "campaigns"),
+    ];
+    renderPanel(server, "/data?tab=freshness");
+    const demo = await screen.findByRole("region", { name: "RevenueCat demo · Snap Notes" });
+    expect(demo).toHaveTextContent("Demo data");
+    expect(demo).toHaveTextContent("Sample data, never syncs");
+    const rows = within(demo).getAllByRole("row").slice(1);
+    expect(rows).toHaveLength(2);
+    for (const row of rows) {
+      const cells = within(row).getAllByRole("cell");
+      expect(cells[1]?.querySelector("time")).toBeNull();
+      expect(cells[1]).toHaveTextContent(/^Sample data$/);
+      expect(cells[1]).toHaveAttribute("title", expect.stringContaining("2026-10-30 05:05 UTC"));
+      expect(cells[2]).toHaveTextContent("2026-10-29");
+      expect(cells[3]).toHaveTextContent(/^Never$/);
+      expect(cells[4]).toHaveTextContent("0 open, 1 permanent");
+    }
+    const real = screen.getByRole("region", { name: "Meta Ads · Snap Notes" });
+    expect(real).not.toHaveTextContent("Sample data");
+    const [realRow] = within(real).getAllByRole("row").slice(1);
+    if (realRow === undefined) throw new Error("no real row");
+    const realCells = within(realRow).getAllByRole("cell");
+    expect(realCells[1]?.querySelector("time")).not.toBeNull();
+    expect(realCells[1]).toHaveTextContent("2026-10-30 05:05 UTC");
+    expect(realCells[3]).toHaveTextContent("2026-10-31 05:00 UTC");
+  });
+});
+
 describe("data page: SQL tab", () => {
   it("runs read-only SQL in the chosen scope and shows why a query was refused", async () => {
     const server = new FakeData();
