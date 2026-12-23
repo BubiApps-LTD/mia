@@ -113,6 +113,7 @@ from sqlalchemy import Engine
 
 from mia.manage.activity import (
     ActivityActor,
+    ActivityCall,
     ActivityCursorError,
     ActivityEvent,
     ActivityFilters,
@@ -826,6 +827,22 @@ def _safe_event(event: ActivityEvent) -> tuple[ActivityEvent, bool]:
     return safe, cut
 
 
+def _fit_calls(event: ActivityEvent) -> tuple[ActivityEvent, int]:
+    """A session whose JSON alone is over the budget keeps its newest calls that fit (at least one); the
+    number of calls left out (P24 review r1: one busy session must not break the budget)."""
+    if len(event.model_dump_json().encode("utf-8")) <= FIT_BYTES or len(event.calls) <= 1:
+        return event, 0
+    bare = len(event.model_copy(update={"calls": []}).model_dump_json().encode("utf-8"))
+    kept: list[ActivityCall] = []
+    size = bare
+    for call in event.calls:  # newest first
+        size += len(call.model_dump_json().encode("utf-8")) + 1
+        if kept and size > FIT_BYTES:
+            break
+        kept.append(call)
+    return event.model_copy(update={"calls": kept}), len(event.calls) - len(kept)
+
+
 class ActivityToolService:
     """Scope and project checks around the Activity stream (``mia.manage.activity``)."""
 
@@ -867,13 +884,21 @@ class ActivityToolService:
         for event in page.events:
             safe, long = _safe_event(event)
             cut |= long
-            events.append(safe)
+            events.append(_fit_calls(safe)[0])
         kept, left_out = _fit(events)
+        calls_left_out = sum(  # only the calls of the events this page keeps
+            len(raw.calls) - len(shown.calls) for raw, shown in zip(page.events, kept, strict=False)
+        )
         next_cursor = encode_cursor(page.events[len(kept) - 1]) if left_out else page.next_cursor
         notes = []
         if left_out:
             notes.append(
                 f"{left_out} older events left out to fit the token budget; pass next_cursor for them"
+            )
+        if calls_left_out:
+            notes.append(
+                f"{calls_left_out} older calls of a session left out to fit the token budget; "
+                f"{MCP_CALLS_LIST} (admin) lists calls one by one, the panel's Activity page shows them all"
             )
         if cut:
             notes.append(

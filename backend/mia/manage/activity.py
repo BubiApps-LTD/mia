@@ -17,6 +17,11 @@
 - ``sign_in``: panel sign-ins (``panel_sessions``), actor "Admin"; an access event.
 - ``human_link``: outcomes of single-use human links (``human_links``); an access event.
 
+A pull belongs to the projects its connection owned or was bound to when the pull was queued: a binding made
+later (a campaign moved to another project) does not hand older pulls to the new project (P24 review r1).
+Free text (``detail``) is masked for secrets before any reader sees it: the values this process's redactor
+knows and the credential shapes MIA refuses in tool arguments (P24 review r1).
+
 Summaries are built only from tool names, kinds, statuses and validated identifiers (project, table, slug,
 action ID; ``IDENTIFIER``); SQL text is never parsed. Text an agent, a person or a source wrote (call
 arguments, errors, notes, token names, reasons) is in ``detail`` or ``calls[]``: untrusted (S-08), shown in
@@ -45,6 +50,7 @@ from typing import Final, Literal, get_args
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import Engine, select
 
+from mia.mcp.secret_guard import secret_shapes
 from mia.state.schema import (
     action_events,
     connections,
@@ -66,6 +72,8 @@ from mia.state.schema import (
 from mia.state.schema import (
     jobs as jobs_table,
 )
+from mia.vault import REDACTOR
+from mia.vault.redact import REDACTED
 
 __all__ = [
     "ACCESS_KINDS",
@@ -139,6 +147,12 @@ class ActivityCall(_Body):
         default=None, description="The redacted argument summary; null when the caller may not see it."
     )
     error: str | None = Field(default=None, description="The error the agent saw; null on success or hidden.")
+    duration_ms: int | None = Field(
+        default=None, description="How long the call took; null when the caller may not see it."
+    )
+    row_count: int | None = Field(
+        default=None, description="Rows the call returned on a result page; null for other results or hidden."
+    )
 
 
 class ActivityEvent(_Body):
@@ -248,8 +262,16 @@ class _Lookup:
     project_names: dict[str, str]
     token_names: dict[str, str]
     token_projects: dict[str, list[str]]
-    connection_projects: dict[str, list[str]]
-    source_projects: dict[str, list[str]]
+    connection_projects: dict[str, list[tuple[str, str]]]
+    """Per connection: (project, since) pairs; an owner's since is "" (always), a binding's its creation."""
+    source_projects: dict[str, list[tuple[str, str]]]
+
+    def pull_projects(self, source_id: str, queued: str) -> list[str]:
+        """The projects of a pull queued at ``queued`` (ISO UTC): owners, and bindings made by then."""
+        pairs = self.connection_projects.get(source_id)
+        if pairs is None:  # an older record names the connector
+            pairs = self.source_projects.get(source_id, [])
+        return sorted({project for project, since in pairs if since <= queued})
 
     def projects(self, ids: Iterable[str | None]) -> list[ActivityProject]:
         seen = sorted({i for i in ids if i})
@@ -282,8 +304,8 @@ def _lookup(engine: Engine) -> _Lookup:
         token_projects: dict[str, list[str]] = {}
         for r in conn.execute(select(mcp_token_projects)):
             token_projects.setdefault(r.token_id, []).append(r.project_id)
-        conn_projects: dict[str, set[str]] = {}
-        source_projects: dict[str, set[str]] = {}
+        conn_projects: dict[str, set[tuple[str, str]]] = {}
+        source_projects: dict[str, set[tuple[str, str]]] = {}
         sources: dict[str, str] = {}
         for c in conn.execute(
             select(connections.c.connection_id, connections.c.source, connections.c.owner_project_id)
@@ -291,9 +313,13 @@ def _lookup(engine: Engine) -> _Lookup:
             sources[c.connection_id] = c.source
             conn_projects.setdefault(c.connection_id, set())
             if c.owner_project_id:
-                conn_projects[c.connection_id].add(c.owner_project_id)
-        for r in conn.execute(select(project_bindings.c.connection_id, project_bindings.c.project_id)):
-            conn_projects.setdefault(r.connection_id, set()).add(r.project_id)
+                conn_projects[c.connection_id].add((c.owner_project_id, ""))
+        bound = select(
+            project_bindings.c.connection_id, project_bindings.c.project_id, project_bindings.c.created_at
+        )
+        for b in conn.execute(bound):
+            since = _norm(b.created_at) or "9999"  # an unreadable time gives no older pull away
+            conn_projects.setdefault(b.connection_id, set()).add((b.project_id, since))
         for connection_id, owned in conn_projects.items():
             source = sources.get(connection_id)
             if source is not None:
@@ -316,6 +342,8 @@ class _Call:
     tool: str
     arguments: str
     error: str | None
+    duration_ms: int | None = None
+    row_count: int | None = None
 
 
 def _sessions(calls: list[_Call], look: _Lookup) -> list[ActivityEvent]:
@@ -357,6 +385,8 @@ def _sessions(calls: list[_Call], look: _Lookup) -> list[ActivityEvent]:
                             summary=call_summary(c.tool, c.arguments),
                             arguments=c.arguments,
                             error=c.error,
+                            duration_ms=c.duration_ms,
+                            row_count=c.row_count,
                         )
                         for c in reversed(group[-SESSION_CALLS:])
                     ],
@@ -371,7 +401,9 @@ def _agent_events(engine: Engine, look: _Lookup) -> list[ActivityEvent]:
     with engine.connect() as conn:
         rows = conn.execute(query).all()
     calls = [
-        _Call(r.call_id, at, r.token_id, r.project_id, r.tool, r.arguments, r.error)
+        _Call(
+            r.call_id, at, r.token_id, r.project_id, r.tool, r.arguments, r.error, r.duration_ms, r.row_count
+        )
         for r in rows
         if (at := _parse(r.called_at)) is not None
     ]
@@ -501,9 +533,7 @@ def _pull_events(engine: Engine, look: _Lookup) -> list[ActivityEvent]:
             at = _norm(r.finished_at)
             if at is None:
                 continue
-            owners = look.connection_projects.get(r.source_id)
-            if owners is None:  # an older record names the connector
-                owners = look.source_projects.get(r.source_id, [])
+            owners = look.pull_projects(r.source_id, _norm(r.created_at) or at)
             failed = r.status == "failed"
             source = _ident(r.source_id) or "source"
             stream = _ident(r.stream) or "stream"
@@ -686,12 +716,35 @@ def _visible(event: ActivityEvent, viewer: Viewer) -> ActivityEvent | None:
             token_id=None,
             calls=[
                 c.model_copy(
-                    update={"summary": _ident(c.tool) or "unknown tool", "arguments": None, "error": None}
+                    update={
+                        "summary": _ident(c.tool) or "unknown tool",
+                        "arguments": None,
+                        "error": None,
+                        "duration_ms": None,
+                        "row_count": None,
+                    }
                 )
                 for c in event.calls
             ],
         )
     return event.model_copy(update=update) if update else event
+
+
+def scrub(text: str | None) -> str | None:
+    """``text`` with every value the process redactor knows and every credential shape masked (P24 r1)."""
+    if text is None:
+        return None
+    text = REDACTOR.redact(text)
+    for shape in secret_shapes():
+        text = shape.sub(REDACTED, text)
+    return text
+
+
+def _scrubbed(event: ActivityEvent) -> ActivityEvent:
+    if event.detail is None:
+        return event
+    clean = scrub(event.detail)
+    return event if clean == event.detail else event.model_copy(update={"detail": clean})
 
 
 def _matches(event: ActivityEvent, filters: ActivityFilters) -> bool:
@@ -740,7 +793,7 @@ def activity_events(
     for event in _all_events(engine, filters):
         seen = _visible(event, viewer)
         if seen is not None and _matches(seen, filters) and (after is None or _key(seen) < after):
-            shown.append(seen)
+            shown.append(_scrubbed(seen))
     shown.sort(key=_key, reverse=True)
     yield from shown
 

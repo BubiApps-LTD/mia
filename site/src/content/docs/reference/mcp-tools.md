@@ -2794,6 +2794,32 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
             "default": null,
             "description": "The error the agent saw; null on success or hidden.",
             "title": "Error"
+          },
+          "duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "How long the call took; null when the caller may not see it.",
+            "title": "Duration Ms"
+          },
+          "row_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Rows the call returned on a result page; null for other results or hidden.",
+            "title": "Row Count"
           }
         },
         "required": [

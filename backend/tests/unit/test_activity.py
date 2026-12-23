@@ -396,3 +396,86 @@ def test_the_panel_routes_list_and_export_with_the_filters(engine: Engine, tmp_p
         "/api/activity/export", params={"format": "jsonl", "kind": "publish"}
     ).text.splitlines()
     assert [json.loads(line)["kind"] for line in lines] == ["publish"]
+
+
+# --- P24 review r1 ------------------------------------------------------------------------------------------
+
+
+def test_a_secret_in_stored_free_text_is_masked_in_every_reader(engine: Engine) -> None:
+    """P24-R0-1: a credential pasted into a rejection note (stored before the reject route screened it) or a
+    value the vault opened in this process never reaches a reader in clear."""
+    from mia.vault import REDACTOR
+
+    shaped = "mia_" + "Xk7Pq2Rw9Lm4Tz8Vb3Nc6Hd1Gf5Js0Ya" * 2
+    opened = "rcsk_Q7vYp2LmZx9KwT4bHn8RsJ3d"
+    REDACTOR.register(opened)
+    try:
+        _put(engine, memory_proposals, proposal_id="mp_1", project_id="p1", slug="overview", action="update",
+             author_kind="agent", actor="tok-1", reason="why", status="active", links="[]", sources="[]",
+             created_at=_iso(T0), proposal_status="rejected", decided_at=_iso(T0 + timedelta(minutes=1)),
+             decided_by="sess-1", decision_note=f"wrong: {shaped} and {opened}")  # fmt: skip
+        panel = activity_page(engine).model_dump_json()
+        tool = ActivityToolService(lambda: engine).list(Caller("tok-p1", ("read",), ("p1",)))
+        exported = ActivityToolService(lambda: engine).list(
+            Caller("tok-all", ("read",), None), export_format="csv"
+        )
+    finally:
+        REDACTOR.clear()
+    for text in (panel, tool.model_dump_json(), exported.export or ""):
+        assert shaped not in text
+        assert opened not in text
+        assert "wrong: [REDACTED]" in text
+
+
+def test_a_pull_belongs_only_to_the_projects_bound_when_it_ran(engine: Engine) -> None:
+    """P24-R0-2: a campaign moved from p2 to p1 after a failed pull leaves that pull out of p1's stream."""
+    from mia.state.schema import project_bindings
+
+    ProjectStore(engine).add_connection("conn-g", source="google_ads", level="account", display_name="G")
+    _put(engine, jobs, kind="pull", source_id="conn-g", stream="campaigns", priority=1, status="failed",
+         attempts=1, not_before=_iso(T0), dedupe_key="d1", created_at=_iso(T0),
+         finished_at=_iso(T0 + timedelta(minutes=1)), error="HTTP 401 for p2",
+         requested_by="mcp:tok-p2")  # fmt: skip
+    _put(engine, jobs, kind="pull", source_id="conn-g", stream="campaigns", priority=1, status="done",
+         attempts=1, not_before=_iso(T0), dedupe_key="d2", created_at=_iso(T0 + timedelta(hours=2)),
+         finished_at=_iso(T0 + timedelta(hours=2, minutes=1)))  # fmt: skip
+    # the binding to p2 was replaced by one to p1, made after the first pull
+    _put(engine, project_bindings, project_id="p1", connection_id="conn-g", selector_type="campaign",
+         selector_value="c-1", method="manual", created_at=_iso(T0 + timedelta(hours=1)))  # fmt: skip
+    only_p1 = Viewer(projects=frozenset({"p1"}), admin=True, token_id="tok-p1")  # noqa: S106 - a token ID
+    shown = activity_page(engine, only_p1, ActivityFilters(kind="pull")).events
+    assert [e.at for e in shown] == ["2026-12-21T11:01:00Z"]  # only the pull made after the binding
+    assert "HTTP 401 for p2" not in activity_page(engine, only_p1).model_dump_json()
+    everything = activity_page(engine, filters=ActivityFilters(kind="pull")).events
+    assert [[p.project_id for p in e.projects] for e in everything] == [["p1"], []]
+
+
+def test_a_call_carries_its_duration_and_row_count(engine: Engine) -> None:
+    """P24-R0-3: Activity keeps what the removed Recent calls tab showed; another token's call hides them."""
+    AuditLog(engine).record(tool="sql_query", arguments={"project": "p1"}, token_id="tok-1",  # noqa: S106
+                            duration_ms=1234,
+                            row_count=57, called_at=T0, project="p1")  # fmt: skip
+    AuditLog(engine).record(tool="project_overview", arguments={"project": "p1"}, token_id="tok-1",  # noqa: S106
+                            duration_ms=8, called_at=T0 + timedelta(minutes=1), project="p1")  # fmt: skip
+    [event] = activity_page(engine).events
+    assert [(c.duration_ms, c.row_count) for c in event.calls] == [(8, None), (1234, 57)]
+    other = Viewer(projects=None, admin=False, token_id="tok-2")  # noqa: S106 - a token ID
+    [seen] = activity_page(engine, other).events
+    assert [(c.duration_ms, c.row_count) for c in seen.calls] == [(None, None), (None, None)]
+
+
+def test_one_busy_session_still_fits_the_tool_budget(engine: Engine) -> None:
+    """P24-R0-6: 50 calls of about 2,000 characters each in one session; ``limit=1`` stays within budget and
+    says how many calls of the session it left out."""
+    from mia.mcp.admin_tools import FIT_BYTES
+
+    for n in range(50):
+        _call(engine, "tok-1", T0 + timedelta(minutes=n), project="p1", sql="SELECT '" + "y" * 1_990 + "'")
+    result = ActivityToolService(lambda: engine).list(Caller("tok-all", ("read", "admin"), None), limit=1)
+    assert len(result.model_dump_json().encode("utf-8")) <= FIT_BYTES
+    [event] = result.events
+    assert event.call_count == 50
+    assert 0 < len(event.calls) < 50
+    assert event.calls[0].at == "2026-12-21T09:49:00Z"  # the newest calls are the ones kept
+    assert result.note is not None
+    assert f"{50 - len(event.calls)} older calls of a session left out" in result.note

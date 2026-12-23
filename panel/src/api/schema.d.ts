@@ -2520,10 +2520,20 @@ export interface components {
             /** At */
             at: string;
             /**
+             * Duration Ms
+             * @description How long the call took; null when the caller may not see it.
+             */
+            duration_ms?: number | null;
+            /**
              * Error
              * @description The error the agent saw; null on success or hidden.
              */
             error?: string | null;
+            /**
+             * Row Count
+             * @description Rows the call returned on a result page; null for other results or hidden.
+             */
+            row_count?: number | null;
             /**
              * Summary
              * @description The tool name and validated identifiers only.
@@ -4091,6 +4101,8 @@ export interface components {
             current_verified_at: string | null;
             /** Decided At */
             decided_at: string | null;
+            /** Decision Code */
+            decision_code?: string | null;
             /** Decision Note */
             decision_note: string | null;
             /** Diff */
@@ -4143,8 +4155,10 @@ export interface components {
         };
         /** MemoryRejection */
         MemoryRejection: {
+            /** Code */
+            code?: ("too_large" | "wrong_target" | "stale_data" | "not_now" | "other") | null;
             /** Reason */
-            reason: string;
+            reason?: string | null;
         };
         /** MemoryRevert */
         MemoryRevert: {

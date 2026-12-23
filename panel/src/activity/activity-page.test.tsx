@@ -53,6 +53,8 @@ const SESSION = event({
       summary: "sql_query (project p-puzzle)",
       arguments: '{"sql": "<script>alert(1)</script>"}',
       error: null,
+      duration_ms: 1234,
+      row_count: 57,
     },
     {
       at: "2026-12-21T13:48:00Z",
@@ -60,6 +62,8 @@ const SESSION = event({
       summary: "project_overview (project p-puzzle)",
       arguments: "{}",
       error: null,
+      duration_ms: 8,
+      row_count: null,
     },
   ],
 });
@@ -154,6 +158,12 @@ describe("activity page (P24.03)", () => {
     expect(within(session).getByText(/<script>alert\(1\)<\/script>/)).toBeInTheDocument();
     expect(container.querySelector("script")).toBeNull();
     expect(document.body).not.toHaveTextContent(/\bAM\b|\bPM\b/);
+    // P24 review r1 (P24-R0-3): what the removed Recent calls tab showed, per request
+    const requests = within(session).getByRole("list", { name: "Requests in this session" });
+    const calls = within(requests).getAllByRole("listitem");
+    expect(calls[0]).toHaveTextContent("1,234 ms · 57 rows");
+    expect(calls[1]).toHaveTextContent("8 ms");
+    expect(calls[1]).not.toHaveTextContent("rows");
 
     fireEvent.click(screen.getByRole("button", { name: "Show older events" }));
     await screen.findByText("Sync of revenue from revenuecat failed");

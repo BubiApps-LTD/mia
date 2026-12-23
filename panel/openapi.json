@@ -598,6 +598,18 @@
             "title": "At",
             "type": "string"
           },
+          "duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How long the call took; null when the caller may not see it.",
+            "title": "Duration Ms"
+          },
           "error": {
             "anyOf": [
               {
@@ -609,6 +621,18 @@
             ],
             "description": "The error the agent saw; null on success or hidden.",
             "title": "Error"
+          },
+          "row_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Rows the call returned on a result page; null for other results or hidden.",
+            "title": "Row Count"
           },
           "summary": {
             "description": "The tool name and validated identifiers only.",
@@ -5429,6 +5453,17 @@
             ],
             "title": "Decided At"
           },
+          "decision_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision Code"
+          },
           "decision_note": {
             "anyOf": [
               {
@@ -5633,16 +5668,37 @@
       "MemoryRejection": {
         "additionalProperties": false,
         "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "enum": [
+                  "too_large",
+                  "wrong_target",
+                  "stale_data",
+                  "not_now",
+                  "other"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
           "reason": {
-            "maxLength": 500,
-            "minLength": 1,
-            "title": "Reason",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
           }
         },
-        "required": [
-          "reason"
-        ],
         "title": "MemoryRejection",
         "type": "object"
       },

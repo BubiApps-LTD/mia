@@ -3,7 +3,7 @@
 import { ActivityIcon, DownloadIcon } from "lucide-react";
 import { useId, useState } from "react";
 
-import type { ActivityEvent } from "@/api/client";
+import type { ActivityCall, ActivityEvent } from "@/api/client";
 import { type ActivityFilters, activityQuery, useActivity, useProjects } from "@/api/queries";
 import { EmptyState, QueryFallback } from "@/components/states";
 import { Badge } from "@/components/ui/badge";
@@ -62,6 +62,12 @@ function Untrusted({ label, text }: { label: string; text: string }) {
   );
 }
 
+/** How long a call took and the rows it returned (P24 review r1: what the Recent calls tab showed). */
+function callCost({ duration_ms: ms, row_count: rows }: ActivityCall): string {
+  if (ms == null) return "";
+  return ` · ${ms.toLocaleString("en-US")} ms${rows == null ? "" : ` · ${rows.toLocaleString("en-US")} ${rows === 1 ? "row" : "rows"}`}`;
+}
+
 function SessionCalls({ event }: { event: ActivityEvent }) {
   const calls = event.calls ?? [];
   if (calls.length === 0) return null;
@@ -81,6 +87,7 @@ function SessionCalls({ event }: { event: ActivityEvent }) {
           <li key={`${call.at}-${String(n)}`} className="space-y-1">
             <p>
               <time dateTime={call.at}>{formatUtc(call.at)}</time> · <code>{call.summary}</code>
+              {callCost(call)}
             </p>
             {call.arguments === undefined || call.arguments === null ? null : (
               <Untrusted label="Sent by the agent" text={call.arguments} />
