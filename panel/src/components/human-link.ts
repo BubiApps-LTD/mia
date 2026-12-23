@@ -105,12 +105,15 @@ export function linkFailure(status: number, message: string): Error {
 /** Six digits are an authenticator code; anything else is the password (the password has 8 or more). */
 const CODE = /^\d{6}$/;
 
-/** The re-authentication body from the one input: `totp_code` for a code (TOTP on), else `password`. */
+/**
+ * The re-authentication body from the one input: `totp_code` for a code (TOTP on), else `password`. The
+ * value is never trimmed: a password may begin or end with spaces (" 123456 " is a valid password), so only
+ * exactly six digits as typed count as a code.
+ */
 export function reauthBody(
   value: string,
   totp: boolean,
 ): { password?: string; totp_code?: string } {
-  const typed = value.trim();
-  if (totp && CODE.test(typed)) return { totp_code: typed };
+  if (totp && CODE.test(value)) return { totp_code: value };
   return { password: value };
 }
