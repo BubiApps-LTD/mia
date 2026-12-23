@@ -334,6 +334,29 @@ def test_the_recorder_never_removes_a_mia_container_it_did_not_start():
     assert f'{rs.OWNER_LABEL}={rs.OWNER_VALUE}' in rs.DOCKER_RUN, 'the recorder marks the container it starts'
 
 
+def test_a_table_wider_than_the_phone_is_shown_row_by_row_and_nothing_runs_past_the_edge():
+    t = {'client': 'Claude Code 9', 'model': 'm', 'data': 'd', 'steps': [
+        {'t': 0.0, 'kind': 'prompt', 'text': 'How much is left?'},
+        {'t': 1.0, 'kind': 'text', 'text': '| App | Revenue (before refunds) | Refunds | Ad spend | **Left** |\n'
+                                           '|---|---:|---:|---:|---:|\n'
+                                           '| Cedar Ritual | $2,831.25 | −$363.67 | $1,334.66 | **$1,132.92** |\n'
+                                           '| | – | – | $543.87 | −$543.87 |'}]}
+    cols = sr.LAYOUTS['phone'][5]
+    lines = [text for _, _, text in sr.screen_lines(t, cols)]
+    assert all(len(x) <= cols for x in lines), [x for x in lines if len(x) > cols]
+    assert any('Left: $1,132.92' in x for x in lines), lines
+    assert any('Cedar Ritual' in x for x in lines) and any('Ad spend: $543.87' in x for x in lines), lines
+    wide = [text for _, _, text in sr.screen_lines(t, sr.LAYOUTS['window'][5])]
+    assert any('│ Cedar Ritual │' in x for x in wide), 'a table that fits stays a table'
+    for name in sr.RECS + (sr.DEFAULT_NAME,):
+        rec = sr.recording(sr.REPO, name)
+        with open(os.path.join(sr.REPO, rec['transcript']), encoding='utf-8') as f:
+            transcript = json.load(f)
+        for layout, (*_, cols) in sr.LAYOUTS.items():
+            over = [x for _, _, x in sr.screen_lines(transcript, cols) if len(x) > cols]
+            assert not over, (name, layout, over[:2])
+
+
 if __name__ == '__main__':
     tests = [v for k, v in sorted(globals().items()) if k.startswith('test_') and callable(v)]
     failed = 0

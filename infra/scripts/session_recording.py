@@ -192,10 +192,27 @@ def _clean(text):
     return text.replace('**', '').replace('`', '').replace('\\*', '*')
 
 
-def _table(rows):
+def _table(rows, width=None):
+    """A markdown table as a terminal table; one wider than `width` columns (a five-column answer on the phone)
+    is shown row by row instead: the row's first cell, then one "header: value" line per other column, so no
+    cell runs past the right edge."""
     cells = [[_clean(c.strip()) for c in r.strip().strip('|').split('|')] for r in rows
              if not re.fullmatch(r'\|?[\s|:-]+\|?', r.strip())]
     widths = [max(len(r[i]) if i < len(r) else 0 for r in cells) for i in range(len(cells[0]))]
+    if width is not None and sum(widths) + 3 * len(widths) + 1 > width:
+        head, out = cells[0], []
+        for r in cells[1:]:
+            if out:
+                out.append('')
+            label = r[0] if r else ''
+            if label:
+                out += textwrap.wrap(label, width) or ['']
+            for i in range(1, len(head)):
+                value = r[i] if i < len(r) else ''
+                name = head[i] or f'column {i + 1}'
+                out += textwrap.wrap(f'{name}: {value}', width, initial_indent='  ' if label else '',
+                                     subsequent_indent='    ' if label else '  ') or ['']
+        return out
     out = []
     for n, r in enumerate(cells):
         out.append('│ ' + ' │ '.join(r[i].ljust(w) if i < len(r) else ' ' * w for i, w in enumerate(widths)) + ' │')
@@ -211,7 +228,7 @@ def _answer_lines(text, cols):
             table.append(raw)
             continue
         if table:
-            out += _table(table)
+            out += _table(table, cols - 2)
             table = []
         line = _clean(raw)
         bullet = re.match(r'(\s*[-*] )', line)
@@ -421,6 +438,11 @@ def problems(root=REPO, name=DEFAULT_NAME):
             found.append(f'{rel}: contains an MCP token')
     if TOKEN.search(json.dumps(transcript)):
         found.append(f'{rec["transcript"]}: contains an MCP token')
+    for layout, (*_, cols) in LAYOUTS.items():
+        over = [text for _, _, text in screen_lines(transcript, cols) if len(text) > cols]
+        if over:
+            found.append(f'{rec["transcript"]}: {len(over)} line(s) run past the right edge of the {layout} '
+                         f'({cols} columns), e.g. "{over[0][:40]}…"')
     kinds = [s['kind'] for s in transcript.get('steps', [])]
     if kinds[:1] not in (['prompt'], ['shell'], ['human']) or 'tool' not in kinds or kinds[-1:] not in (['text'], ['card']):
         found.append(f'{rec["transcript"]}: needs a prompt, at least one MIA tool call and the agent\'s answer')
