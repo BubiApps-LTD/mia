@@ -80,7 +80,8 @@ test("the setup wizard completes end to end in demo mode", async ({ page }) => {
   // P11.18: "Finish later" keeps the session and opens Projects; "Continue setup" returns to this step
   await page.getByRole("button", { name: "Finish later" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Projects" })).toBeVisible();
-  await expect(page).toHaveURL(/\/$/);
+  // P24.02: Home is at /, Projects at /projects
+  await expect(page).toHaveURL(/\/projects$/);
   const resume = page
     .getByRole("list", { name: "Setup steps" })
     .getByRole("link", { name: "Continue setup" });
