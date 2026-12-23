@@ -8,6 +8,16 @@ import { errorMessage, useApi } from "@/api/context";
 import { AUTH_QUERY_KEY, useAuthStatus } from "@/api/queries";
 import { BrandLogo } from "@/components/brand-logo";
 import { ErrorText } from "@/components/form";
+import {
+  type GoneKind,
+  goneKind,
+  LinkGoneError,
+  linkFailure,
+  markLinkUsed,
+  useSessionEnded,
+  useSessionEndedQuery,
+} from "@/components/human-link";
+import { LinkGone } from "@/components/human-page";
 import { LoginForm } from "@/components/login-form";
 import { QueryFallback } from "@/components/states";
 import { Button } from "@/components/ui/button";
@@ -81,30 +91,49 @@ function RevealRequest({ linkId }: { linkId: string }) {
     queryKey: ["reveal", linkId],
     retry: false,
     queryFn: async (): Promise<RevealForm> => {
-      const { data, error } = await client.GET("/api/reveal/{link_id}", {
+      const { data, error, response } = await client.GET("/api/reveal/{link_id}", {
         params: { path: { link_id: linkId } },
       });
-      if (data === undefined) throw new Error(errorMessage(error, GONE));
+      if (data === undefined) throw linkFailure(response.status, errorMessage(error, GONE));
       return data;
     },
   });
   const [issued, setIssued] = useState<Issued | null>(null);
+  const [gone, setGone] = useState<GoneKind | null>(null);
+  useSessionEndedQuery(form.error);
 
   if (issued !== null) return <ShownOnce issued={issued} />;
+  if (gone !== null) return <LinkGone kind={gone} headingId="reveal-gone" />;
+  if (form.error instanceof LinkGoneError) {
+    return <LinkGone kind={goneKind(linkId, null)} headingId="reveal-gone" />;
+  }
   if (form.data === undefined) return <QueryFallback query={form} label="the request" />;
-  return <RevealChoice linkId={linkId} detail={form.data} onIssued={setIssued} />;
+  return (
+    <RevealChoice
+      linkId={linkId}
+      detail={form.data}
+      onIssued={(created) => {
+        markLinkUsed(linkId);
+        setIssued(created);
+      }}
+      onGone={setGone}
+    />
+  );
 }
 
 function RevealChoice({
   linkId,
   detail,
   onIssued,
+  onGone,
 }: {
   linkId: string;
   detail: RevealForm;
   onIssued: (issued: Issued) => void;
+  onGone: (kind: GoneKind) => void;
 }) {
   const client = useApi();
+  const ended = useSessionEnded();
   const [scopes, setScopes] = useState<Permission[]>(detail.scopes);
   const asked = detail.projects;
   const [selected, setSelected] = useState<string[]>(
@@ -126,7 +155,11 @@ function RevealChoice({
       return;
     }
     setBusy(true);
-    const { data, error: failure } = await client.POST("/api/reveal/{link_id}", {
+    const {
+      data,
+      error: failure,
+      response,
+    } = await client.POST("/api/reveal/{link_id}", {
       params: { path: { link_id: linkId } },
       body: {
         scopes: detail.scopes.filter((s) => scopes.includes(s)),
@@ -135,6 +168,15 @@ function RevealChoice({
     });
     setBusy(false);
     if (data === undefined) {
+      // the link died while the page was open, or the session ended: the shared single-use states
+      if (response.status === 404) {
+        onGone(goneKind(linkId, detail.expires_at));
+        return;
+      }
+      if (response.status === 401) {
+        ended();
+        return;
+      }
       setError(errorMessage(failure, "The token could not be created."));
       return;
     }

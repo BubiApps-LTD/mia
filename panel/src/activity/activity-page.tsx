@@ -104,6 +104,15 @@ function SessionCalls({ event }: { event: ActivityEvent }) {
   );
 }
 
+/** Who wrote the quoted text of an event, so the reader knows whose words they are (P24.37). */
+function detailLabel(event: ActivityEvent): string {
+  if (event.kind === "pull") return "Error the source returned";
+  if (event.kind === "token") return "Token name you typed";
+  if (event.actor_kind === "agent") return `Written by the agent ${event.actor}`;
+  if (event.actor_kind === "admin") return "Written by you (Admin)";
+  return "Recorded by MIA; it may quote the source or ad platform";
+}
+
 function EventRow({ event }: { event: ActivityEvent }) {
   const when =
     event.first_at !== undefined && event.first_at !== null && event.first_at !== event.at
@@ -124,7 +133,7 @@ function EventRow({ event }: { event: ActivityEvent }) {
       </div>
       <p className="text-sm">{plainSummary(event.summary)}</p>
       {event.detail === undefined || event.detail === null ? null : (
-        <Untrusted label="Text from an agent, a person or a source" text={event.detail} />
+        <Untrusted label={detailLabel(event)} text={event.detail} />
       )}
       {event.kind === "agent" ? <SessionCalls event={event} /> : null}
     </li>

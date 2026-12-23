@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 
 import { createApiClient } from "@/api/client";
 import { App } from "@/app";
@@ -41,7 +41,12 @@ const ISSUED = {
   snippets: { claude_code: `claude mcp add --transport http mia ... ${TOKEN}` },
 };
 
-function panel(authenticated: boolean, posted: unknown[] = [], form: object = FORM) {
+function panel(
+  authenticated: boolean,
+  posted: unknown[] = [],
+  form: object = FORM,
+  gone: { get?: boolean; post?: boolean } = {},
+) {
   return createApiClient({
     baseUrl: "http://panel.test",
     fetch: async (input: RequestInfo | URL) => {
@@ -54,9 +59,13 @@ function panel(authenticated: boolean, posted: unknown[] = [], form: object = FO
       } else if (path === `/api/reveal/${LINK}` && !authenticated) {
         status = 401;
         body = { detail: "login required" };
-      } else if (path === `/api/reveal/${LINK}` && request.method === "GET") {
+      } else if (path === `/api/reveal/${LINK}` && request.method === "GET" && gone.get !== true) {
         body = form;
-      } else if (path === `/api/reveal/${LINK}` && request.method === "POST") {
+      } else if (
+        path === `/api/reveal/${LINK}` &&
+        request.method === "POST" &&
+        gone.post !== true
+      ) {
         posted.push(await request.json());
         body = ISSUED;
       } else {
@@ -70,6 +79,10 @@ function panel(authenticated: boolean, posted: unknown[] = [], form: object = FO
     },
   });
 }
+
+beforeEach(() => {
+  window.sessionStorage.clear();
+});
 
 describe("single-use token reveal page (P17.21)", () => {
   it("asks a signed-out browser to sign in and never shows the request", async () => {
@@ -141,5 +154,60 @@ describe("single-use token reveal page (P17.21)", () => {
 
     fireEvent.click(screen.getByLabelText("Read data"));
     expect(access).toHaveTextContent("Every table");
+  });
+});
+
+describe("the reveal link that no longer opens (P24.37)", () => {
+  it("shows the shared gone page for a signed-in GET 404, with no retry", async () => {
+    const router = createAppRouter({ initialPath: `/reveal/${LINK}` });
+    render(<App router={router} client={panel(true, [], FORM, { get: true })} />);
+
+    expect(
+      await screen.findByRole("heading", {
+        level: 1,
+        name: "This link has expired or was already used",
+      }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Retry/ })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Couldn.t load the request/)).not.toBeInTheDocument();
+  });
+
+  it("says the link was already used once this browser created the token", async () => {
+    const first = createAppRouter({ initialPath: `/reveal/${LINK}` });
+    const { unmount } = render(<App router={first} client={panel(true)} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Create and show the token" }));
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Copy this token now" }),
+    ).toBeInTheDocument();
+    unmount();
+
+    const again = createAppRouter({ initialPath: `/reveal/${LINK}` });
+    render(<App router={again} client={panel(true, [], FORM, { get: true })} />);
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "This link was already used" }),
+    ).toBeInTheDocument();
+  });
+
+  it("switches to the gone page when the create request finds the link gone", async () => {
+    const open = { ...FORM, expires_at: "2999-01-01T00:00:00Z" };
+    const router = createAppRouter({ initialPath: `/reveal/${LINK}` });
+    render(<App router={router} client={panel(true, [], open, { post: true })} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Create and show the token" }));
+    expect(
+      await screen.findByRole("heading", {
+        level: 1,
+        name: "This link has expired or was already used",
+      }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("The token could not be created.")).not.toBeInTheDocument();
+  });
+
+  it("says the link expired when the create request finds it gone after its expiry", async () => {
+    const router = createAppRouter({ initialPath: `/reveal/${LINK}` });
+    render(<App router={router} client={panel(true, [], FORM, { post: true })} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Create and show the token" }));
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "This link has expired" }),
+    ).toBeInTheDocument();
   });
 });

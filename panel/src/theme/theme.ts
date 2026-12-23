@@ -48,18 +48,33 @@ export function applyTheme(preference: ThemePreference = readPreference()): Them
   return theme;
 }
 
+/**
+ * Keep `<html data-theme>` in step with the stored choice and the OS setting on every page, whatever is
+ * mounted (P24.37: below 1024 px the account menu lives in a closed drawer). Called once from main.tsx
+ * after applyTheme(); it applies readPreference() on an OS scheme change and on a choice stored in
+ * another tab. Returns the function that stops following (tests).
+ */
+export function followSystemTheme(): () => void {
+  const follow = () => {
+    applyTheme(readPreference());
+  };
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === null || event.key === THEME_STORAGE_KEY) follow();
+  };
+  const query = typeof window.matchMedia === "function" ? window.matchMedia(DARK_QUERY) : null;
+  query?.addEventListener("change", follow);
+  window.addEventListener("storage", onStorage);
+  return () => {
+    query?.removeEventListener("change", follow);
+    window.removeEventListener("storage", onStorage);
+  };
+}
+
 export function useThemePreference(): [ThemePreference, (next: ThemePreference) => void] {
   const [preference, setPreference] = useState<ThemePreference>(readPreference);
 
   useEffect(() => {
     applyTheme(preference);
-    if (preference !== "system" || typeof window.matchMedia !== "function") return;
-    const query = window.matchMedia(DARK_QUERY);
-    const follow = () => applyTheme("system");
-    query.addEventListener("change", follow);
-    return () => {
-      query.removeEventListener("change", follow);
-    };
   }, [preference]);
 
   const choose = useCallback((next: ThemePreference) => {

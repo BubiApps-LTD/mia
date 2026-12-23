@@ -58,7 +58,7 @@ const PAGES: Record<string, { path: string; text: string; signedOut?: true }> = 
   "/login": { path: "/login", text: "Sign in to MIA", signedOut: true },
   "/connect/$linkId": { path: "/connect/l1", text: "This link has expired or was already used" },
   "/confirm/$linkId": { path: "/confirm/l1", text: "This link has expired or was already used" },
-  "/reveal/$linkId": { path: "/reveal/l1", text: "Couldn't load the request" },
+  "/reveal/$linkId": { path: "/reveal/l1", text: "This link has expired or was already used" },
   "/review/$linkId": { path: "/review/l1", text: "This link has expired or was already used" },
   "/admin-setup/$linkId": { path: "/admin-setup/l1", text: "Set up MIA's admin account" },
   "/": { path: "/", text: "Projects" },

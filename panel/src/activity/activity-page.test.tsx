@@ -217,3 +217,57 @@ describe("activity page (P24.03)", () => {
     expect(screen.queryByRole("button", { name: "Show older events" })).toBeNull();
   });
 });
+
+describe("who wrote the quoted text (P24.37)", () => {
+  it("names the author of each untrusted text box", async () => {
+    const server = new FakeActivity();
+    server.pages = [
+      {
+        events: [
+          event({
+            event_id: "memory:1",
+            kind: "memory",
+            actor_kind: "agent",
+            actor: "Claude Code",
+            summary: "Memory note proposed",
+            detail: "Launch week starts Monday",
+          }),
+          event({
+            event_id: "action:1",
+            kind: "action",
+            actor_kind: "admin",
+            actor: "Admin",
+            summary: "Ad change rejected",
+            detail: "Too early in the week",
+          }),
+          event({
+            event_id: "pull:9",
+            kind: "pull",
+            actor_kind: "mia",
+            actor: "MIA",
+            summary: "Sync of revenue from revenuecat failed",
+            detail: "HTTP 401",
+            error: true,
+          }),
+          event({
+            event_id: "memory:2",
+            kind: "memory",
+            actor_kind: "agent",
+            actor: "<b>x</b>",
+            summary: "Memory note proposed",
+            detail: "Unicode 東京 note",
+          }),
+        ],
+        next_cursor: null,
+      },
+    ];
+    const { container } = renderPanel(server);
+    await screen.findByText("Launch week starts Monday");
+    expect(screen.getByText("Written by the agent Claude Code")).toBeInTheDocument();
+    expect(screen.getByText("Written by you (Admin)")).toBeInTheDocument();
+    expect(screen.getByText("Error the source returned")).toBeInTheDocument();
+    expect(screen.getByText("Written by the agent <b>x</b>")).toBeInTheDocument();
+    expect(container.querySelector("figcaption b")).toBeNull();
+    expect(screen.queryByText("Text from an agent, a person or a source")).not.toBeInTheDocument();
+  });
+});
