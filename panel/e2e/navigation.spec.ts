@@ -518,10 +518,10 @@ test("Agents connects a client with numbered steps and waits for the first call 
   page,
 }) => {
   await openAt(page, "/agents");
+  // P24.06: what agents did moved to Activity, so Agents & access keeps two tabs
   await expect(page.getByRole("tablist", { name: "Agents sections" }).getByRole("tab")).toHaveText([
     "Connect your agent",
     "Access tokens",
-    "Recent calls",
   ]);
   // P20.04 (X-26): the client comes first and the place follows it
   await expect(page.getByRole("radio", { name: /^On this computer/ })).toBeChecked();
@@ -573,7 +573,8 @@ test("Guardrails turns writes on only through the confirm dialog; Settings has s
   await page.goto("/settings");
   await expect(page).toHaveURL(/\/settings\/general$/);
   const sections = page.getByRole("navigation", { name: "Settings sections" });
-  await sections.getByRole("link", { name: "Security" }).click();
+  // P24.09 added "System & security": the Security sub-page is named exactly
+  await sections.getByRole("link", { name: "Security", exact: true }).click();
   await expect(page).toHaveURL(/\/settings\/security$/);
   await expect(page.getByRole("region", { name: "Encryption key" })).toContainText(
     "/run/secrets/mia_master_key",
