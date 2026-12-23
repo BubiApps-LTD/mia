@@ -37,7 +37,7 @@ Longer per-phase history: [status notes](docs/todo/status-notes.md).
 | P21 | DONE | Agent-first setup | — (phase review r0: no findings, K2 PASS; P21.06 done with the smoke measurement; P21.09–P21.14 done) ([notes](docs/todo/status-notes.md#p21)) |
 | P22 | DONE | Demo story | — (P22.01–P22.08 done; phase review r0–r2 fixed; the r2 K2 red `test_callers_use_the_name_constants` fixed in 654ee9f5) ([notes](docs/todo/status-notes.md#p22)) |
 | P23 | IN_PROGRESS | Brand system | open P23.05, P23.06, P23.07 (phase review; P23.01–P23.04 done: the nameplate files, one token set, vendor files or text tiles behind one flag, the brand page and the hashed forbidden-name scan) |
-| P24 | IN_PROGRESS | Panel console | open P24.10, then review follow-ups P24.13-P24.16 (P24.09 done: the System & security page, `GET /api/system/doctor` ⇄ `system_doctor` and the switch history; P24.03 done: the Activity stream, `activity_list` and its export; P24.01 done: the ADR-0060 sidebar, the freshness pill, the disabled primary pair, published time in UTC, state headers; P24.12 done: reject reason codes) |
+| P24 | IN_PROGRESS | Panel console | P24.17 (the budget decision KR46–KR48), then P24.10, P24.07, P24.11, P24.02, P24.05, P24.08 and the review follow-ups P24.13-P24.16 (P24.09 done: the System & security page, `GET /api/system/doctor` ⇄ `system_doctor` and the switch history; P24.03 done: the Activity stream, `activity_list` and its export; P24.01 done: the ADR-0060 sidebar, the freshness pill, the disabled primary pair, published time in UTC, state headers; P24.12 done: reject reason codes) |
 | P25 | IN_PROGRESS | README, media, docs and discoverability | open P25.04, then review follow-ups P25.11-P25.14 (P25.01 done: `docs/assets/media.json`, `media:check`, named recordings; P25.02 done: REC-0…REC-6 in `docs/assets/recordings/`; P25.03 done: the hero in `docs/assets/readme/`, MV-14 open; P25.05 done: the linked pages and `docs/assets/readme-claims.json`); P25.06 is the last README change; P25.09 and P25.10 (⏸M43) follow it |
 
 ## Next task
@@ -229,6 +229,7 @@ infra/scripts/gate verify:smoke
 - **Amaç:** An installer can set MIA up with an agent over MCP alone: new scopes, bootstrap token, human pages reached through URL elicitation for secrets and approvals, generated guide resources and instructions, and the `mcp:parity` gate ([specs](docs/product/mcp-panel-parity-tasks.md), [parity table](docs/mcp/panel-parity.md), ADR-0043…0047).
 
 ### Tasks
+- 19 closed tasks of P16, P19, P23, P24 and P25 moved to [docs/todo/archive.md](docs/todo/archive.md#closed-tasks-of-p16-p19-p23-p24-p25-moved-2026-12-23) for the TODO budget.
 - 12 closed leftover tasks of P16–P21 moved to [docs/todo/archive.md](docs/todo/archive.md#p16p21-leftover-tasks-closed-moved-2026-12-22) for the TODO budget.
 - 6 closed tasks of the 2026-12-21 chain moved to [docs/todo/archive.md](docs/todo/archive.md#p16-p17-p18-p19-p20-chain-tasks-closed-moved-2026-12-21) for the TODO budget.
 - 19 closed tasks moved to [docs/todo/archive.md](docs/todo/archive.md#p0-p10-p16-p17-p18-p19-closed-tasks-moved-2026-12-21) on 2026-12-21 for the TODO budget.
@@ -264,11 +265,6 @@ infra/scripts/gate verify:smoke
 - 13 closed tasks moved to [docs/todo/archive.md](docs/todo/archive.md#p0-p10-p16-p17-p18-p19-closed-tasks-moved-2026-12-21) on 2026-12-21 for the TODO budget.
 - 6 closed tasks (P19.16–P19.21) moved to [docs/todo/archive.md](docs/todo/archive.md#p19-phase-review-leftovers-closed-moved-2026-12-22) for the TODO budget.
 
-- [x] **P19.25 — The Facts to check card shows the text it verifies; Still true confirms exactly the shown revision (root cause of P19.21, P19.23, P19.25, P19.27).** [Design](docs/product/project-memory-tasks.md#p1925-review). Kaynak: P19 faz review.
-- [x] **P19.26 — Edit and approve shows the dates the owner's own save will set, not the held update's.** `panel/src/projects/memory/memory-review.tsx:247`, [scenario](docs/product/project-memory-tasks.md#p1926-review). Kaynak: P19 faz review.
-- [x] **P19.28 — A failed refetch disables both review actions and shows the read error.** `panel/src/projects/memory/memory-review.tsx:574`: React Query keeps the loaded revision next to the refetch error, so Still true and Archive stay enabled and the error is hidden. Kaynak: P19 faz review.
-- [x] **P19.29 — Edit and approve shows today's dates on the day the owner saves.** `panel/src/projects/memory/memory-review.tsx:165`: a queue loaded before midnight UTC keeps yesterday's dates in the form, while the save stamps the server clock. Kaynak: P19 faz review.
-- [x] **P19.30 — Still true checks `base_created_at` before it validates the note's links.** `backend/mia/memory/service.py:436`: an obsolete link in a replaced note returns `memory_link` instead of `memory_conflict`. Kaynak: P19 faz review.
 - [ ] **P19.31 — A failed midnight refetch leaves Edit and approve showing yesterday's dates with approval enabled.** `panel/src/api/queries.ts:263`: when the post-midnight proposals read and its retry return 503 the cached proposal stays, the read error is hidden and the next periodic read is a night away, so the owner can approve under the 22 December dates while the server stamps 23 December. Kaynak: P19 faz review.
 
 ### Kabul kriterleri
@@ -283,99 +279,15 @@ infra/scripts/gate verify:smoke
 
 ## P20 — Public-readiness UX blockers
 
-- **Durum:** NOT_STARTED
-- **Bağımlılık:** P15
-- **Amaç:** Remove the blockers between a newcomer and a first answer that need no owner decision: a capture pipeline that calls no real API, credential and confirm links that work on a loopback install, the host port and the container name `mia`, token presets whose default can set MIA up, a Data page that fits two screens, a demo window that ends yesterday and an admin-password precondition on `complete` ([specs](docs/product/public-readiness-setup-tasks.md), [research](docs/research/public-readiness-2026-12/README.md), [decisions](docs/research/public-readiness-2026-12/decisions.md); owner-approved plan of 2026-12-21).
-
-### Tasks
-- 7 closed tasks of the 2026-12-21 chain moved to [docs/todo/archive.md](docs/todo/archive.md#p16-p17-p18-p19-p20-chain-tasks-closed-moved-2026-12-21) for the TODO budget.
-- 7 closed tasks (P20.10–P20.16) moved to [docs/todo/archive.md](docs/todo/archive.md#p20-phase-review-follow-ups-closed-moved-2026-12-22) for the TODO budget.
-- [x] ⛓P20.09,P21.09 **P20.17 — The installer asks compose for the port and parses no `.env` (root cause of P20.14–P20.17).** Spec: [P20](docs/product/public-readiness-setup-tasks.md#p2017). Kaynak: P20 faz review.
-- [x] ⛓P20.17 **P20.18 — An empty exported `MIA_PORT` must fall through to the free-port search.** `deploy/install.sh:50`: `MIA_PORT= sh install.sh` with 8790 taken dies with "port 8790 (MIA_PORT) is taken" because the guard `[ -z "${MIA_PORT+x}" ]` treats set-but-empty as given; use `[ -z "${MIA_PORT:-}" ]`. Kaynak: P20 faz review.
-
-### Kabul kriterleri
-- No capture or test sends a request outside the machine; the capture tripwire was red once (RUNLOG) and both capture walks pass.
-- On the default loopback install an agent hands the human MIA's key page and confirm page; no human-page link is built from the public URL alone (static test).
-- A non-default host port appears in every link, client line, hint and setting; `docker exec mia …` works on a compose install.
-- A token made with the form's defaults can create a project and connect a source (scenario); revoking a token asks first.
-- The Data page is at most two screens at 1440×900 on every tab; J-19 (a)–(d) are closed.
-- A demo loaded today returns rows for the last 30 days; the window shows in the panel and in `setup_status`; `--end` pins it.
-- `complete` is refused without an admin password, and the agent keeps its access.
-- UX-audit blockers X-14, X-18, X-25 and majors X-15, X-16, X-26, X-38 are closed; every changed route, wizard step or CLI command has its parity row, tools row and instructions (`mcp:parity`). No business metric (U-01), no outbound call (U-05), no saved credential shown again (U-08).
-
-### Doğrulama
-```bash
-infra/scripts/gate verify:batch
-infra/scripts/gate verify:smoke
-cd panel && pnpm capture
-```
+- **Durum:** DONE · 2 iş · ayrıntı: [docs/todo/archive.md](docs/todo/archive.md#p20)
 
 ## P21 — Agent-first setup
 
-- **Durum:** DONE
-- **Bağımlılık:** P20, P16
-- **Amaç:** A local install reaches a first demo answer with one `docker run` line, one client line and one sentence: the key in a volume, a first-start banner without a secret, the token-less `agent-header` helper, demo reads for the setup principal, a setup paragraph in the instructions, a measured time to the first answer and true install docs. The owner decisions of 2026-12-21 (M31 option 1, M32 option 1, M33 option 2 with the helper and demo-only reads) release P16.01–P16.03, P16.10, P16.14, P16.15, P17.21, P17.27, P17.32 and P17.33, which stay where they are ([specs](docs/product/public-readiness-setup-tasks.md#p2101), [ADR-0058](docs/architecture/adr/0058-agent-header-helper-and-demo-reads-for-setup.md)).
-
-### Tasks
-- 7 closed tasks (P21.01–P21.05, P21.07, P21.08) moved to [docs/todo/archive.md](docs/todo/archive.md#p21-tasks-closed-before-the-root-cause-task-moved-2026-12-22) for the TODO budget.
-
-- [x] ⛓P21.09 **P21.12 — An apostrophe in the configured key path breaks the printed backup command.** `deploy/install.sh:119`: compose accepts `/home/operator/keys/owner's.key`, the installer puts it in single quotes unescaped, so the pasted command is a shell syntax error and makes no backup. Kaynak: P21 faz review.
-- [x] ⛓P21.09 **P21.13 — An exported CDPATH breaks installation into a relative MIA_DIR.** `deploy/install.sh:73`: from `/srv` with `MIA_DIR=mia` and `CDPATH=/srv`, `cd` prints `/srv/mia` and `pwd` prints it again, so MIA_DIR holds two lines and curl writes the Compose file to a path with a newline. Kaynak: P21 faz review.
-- [x] ⛓P21.13 **P21.14 — The CDPATH test must canonicalize its temp folder.** `infra/scripts/test_install_sh.py:423`: with `TMPDIR` behind a symlink the test expects the alias path while `/bin/sh` prints the physical path, so the exact stdout assertion fails; resolve the fixture path before building the expected value. Kaynak: P21 faz review.
-
-### Kabul kriterleri
-- The one-line `docker run` with two named volumes starts healthy without a hand-made key; the same line after `docker rm -f` reuses the key.
-- The first start prints the banner once with client lines and never a token (M33 option 2).
-- Claude Code and Codex reach MCP through `agent-header` without a copied token; an expired token answers 401 and the next helper run recovers; Codex's value type was verified against the installed CLI (or is reported NOT RUN, never PASS); the real-client check is a K4 row.
-- The setup principal reads the demo only while the install holds only demo data, and is refused once real data could exist (`isolation:test`).
-- The server instructions stay under 4,000 characters, their first 512 characters start setup, and `prompts/list` has `setup`.
-- `scn_time_to_first_answer` passes with 3 human actions on the demo path (stubbed load); the measured seconds of the real load in `verify:smoke` are recorded; the `tools/list` size is generated into the docs. Targets are stated as measured values only.
-- Install docs: pinned tag, hardened compose, throwaway demo, SSH-tunnel remote path and the trust-boundary paragraph.
-- The released tasks P16.01–P16.03, P16.10, P16.14, P16.15, P17.21, P17.27, P17.32 and P17.33 are closed by their own specs with the owner's options.
-- No secret passes through the LLM (U-08, S-01), no approve tool in MCP (U-02), no telemetry (U-05), every new CLI command has its parity row (R-MCP).
-
-### Doğrulama
-```bash
-infra/scripts/gate verify:batch
-infra/scripts/gate verify:smoke
-infra/scripts/gate mcp:parity
-infra/scripts/gate secrets:test
-```
+- **Durum:** DONE · 3 iş · ayrıntı: [docs/todo/archive.md](docs/todo/archive.md#p21)
 
 ## P22 — Demo story
 
-- **Durum:** IN_PROGRESS
-- **Bağımlılık:** P21
-- **Amaç:** The demo holds one planted main story and six secondary stories as seeded parameters with known truths (version 4): coined app names, trials and offerings, store releases and GA4 events, spend model v2 with weekly pulls, a local demo repository the planner skips, demo ad accounts on in-process fake platforms with the approval loop end to end, a memory seed, the story eval and the `mia demo` starter questions. MIA computes none of the story (U-01) ([specs](docs/product/public-readiness-demo-brand-tasks.md#p2201), [ADR-0059](docs/architecture/adr/0059-demo-story-rolling-window-local-repo-and-sandbox-platforms.md), [demo story](docs/research/public-readiness-2026-12/demo-story.md)).
-
-### Tasks
-- [x] **P22.01 — Coined names for the three demo apps.** Spec: [P22](docs/product/public-readiness-demo-brand-tasks.md#p2201).
-- [x] ⛓P20.06,P22.01 **P22.02 — The recipe app's trial model, offerings and the refund story; truths version 4.** Spec: [P22](docs/product/public-readiness-demo-brand-tasks.md#p2202).
-- [x] ⛓P22.02,P21.04 **P22.03 — Store releases for every demo app and GA4 `events_daily` for the recipe app.** Spec: [P22](docs/product/public-readiness-demo-brand-tasks.md#p2203). Kritik yol.
-- [x] ⛓P22.02 **P22.04 — Spend model v2, portfolio calibration and weekly pulls in the last month.** Spec: [P22](docs/product/public-readiness-demo-brand-tasks.md#p2204).
-- [x] ⛓P22.01,P22.03 **P22.05 — The demo repository as a local copy that the planner skips.** Spec: [P22](docs/product/public-readiness-demo-brand-tasks.md#p2205). Kritik yol.
-- [x] ⛓P22.03 **P22.06 — Demo ad accounts on in-process fake platforms; the approval loop end to end.** Spec: [P22](docs/product/public-readiness-demo-brand-tasks.md#p2206). Kritik yol.
-- [x] ⛓P22.02,P22.03,P22.04,P22.05,P22.06 **P22.07 — Memory seed and the story eval (S0 and S1–S6).** Spec: [P22](docs/product/public-readiness-demo-brand-tasks.md#p2207).
-- [x] ⛓P20.06,P22.07 **P22.08 — `mia demo` output and the starter questions in `setup_status` and the panel.** Spec: [P22](docs/product/public-readiness-demo-brand-tasks.md#p2208). Kritik yol.
-
-### Kabul kriterleri
-- Every task's red-first test was red before its code and is green; `metrics:guard`, `warehouse:rebuild`, `replacement:test`, `egress:test` (zero outbound in demo mode), `writes:guard`, `writes:recovery`, `repo:test`, `isolation:test`, `mcp:conformance`, `mcp:parity` and `docs:check` are green.
-- The story eval passes S0 and S1–S6 on `--end 2026-09-30` within 60 s, asserting only on tool outputs against the truths version 4; no MIA code computes a rate, and `hist.app_builds.repo_commit` is NULL in every demo row (U-01, V-07).
-- On a fresh demo with the default window, a "last 30 days" question returns rows, `sync_status` shows no red source and no repository job, and the demo repository answers `repo_log`/`repo_read` without network.
-- The approval loop runs on the demo sandbox: refused while the master switch is off, applied after the human's re-authenticated approval, read back as applied; no real connection can reach a fake platform and no demo connection a real API.
-- The three demo apps carry the cleared coined names, with the search evidence in the research folder; budgets hold (`build_world()` ≤ 5 s, ≤ 450 pulls, ≤ 250,000 raw rows; repository ≤ 1 s and ≤ 300 KB; `mia demo` + `mia rebuild-warehouse` ≤ 60 s) and two runs are byte-identical.
-
-### Doğrulama
-```bash
-infra/scripts/gate verify:batch
-infra/scripts/gate verify:smoke
-infra/scripts/gate writes:guard
-infra/scripts/gate writes:recovery
-infra/scripts/gate egress:test
-infra/scripts/gate repo:test
-infra/scripts/gate mcp:parity
-infra/scripts/gate perf:bench
-```
+- **Durum:** DONE · 8 iş · ayrıntı: [docs/todo/archive.md](docs/todo/archive.md#p22)
 
 ## P23 — Brand system
 
@@ -384,10 +296,6 @@ infra/scripts/gate perf:bench
 - **Amaç:** One brand system before any later surface is drawn: the owner's nameplate (`M.I.A` in heavy condensed capitals over MOBILE INTELLIGENCE AGENT in a double-ruled rectangle) in every needed form, one ink/paper/brass token set with violet retired, real vendor source marks behind one text-tile flag with a trademark footnote and no Apple logo, a brand guidelines page and a hashed forbidden-name scan ([specs](docs/product/public-readiness-demo-brand-tasks.md#p2301), [ADR-0057](docs/architecture/adr/0057-brand-system-nameplate-and-source-marks.md)).
 
 ### Tasks
-- [x] ⛓P23.02 **P23.01 — Nameplate logo files from the owner's concept (J-01, J-02, J-03, J-38 re-read for the nameplate).** Spec: [P23](docs/product/public-readiness-demo-brand-tasks.md#p2301).
-- [x] **P23.02 — One token set across panel and site; violet removed.** Spec: [P23](docs/product/public-readiness-demo-brand-tasks.md#p2302).
-- [x] ⛓P23.02 **P23.03 — Source marks policy, `NOTICE`, trademark footnote and the one-flag fallback (J-10).** Spec: [P23](docs/product/public-readiness-demo-brand-tasks.md#p2303).
-- [x] ⛓P23.01,P23.03 **P23.04 — Brand guidelines page and the forbidden-name test.** Spec: [P23](docs/product/public-readiness-demo-brand-tasks.md#p2304).
 - [ ] **P23.05 — The forbidden-name scan finds a dotted abbreviation before a file extension.** `infra/scripts/forbidden_names.py:47`: the pattern takes the extension's first letter into the match, so `X.Q.Z.md` is dropped by the boundary check and the abbreviation is never tried alone. Kaynak: P23 faz review.
 - [ ] **P23.06 — Source marks that fill their box stay under the MIA mark in the panel.** `panel/src/sources/provider-mark.tsx:45`: in logos mode the TikTok Ads image fills the 40 px box (border included) and is larger than the 32 px sidebar MIA mark, against the P23.03 size rule. Kaynak: P23 faz review.
 - [ ] **P23.07 — ECB and GitHub cards follow the source-marks flag on the site home page.** `site/src/content/docs/index.mdx:67`: both sources stay plain text under the grid in `logos` mode and are no text cards in `text` mode, and `site:check` builds its expected cards from the same grid, so it misses them. Kaynak: P23 faz review.
@@ -416,18 +324,13 @@ cd panel && pnpm exec playwright test e2e/brand.spec.ts e2e/contrast-rendered.sp
 - **Amaç:** The panel becomes a console that answers "is MIA working, what did my agent do, does anything need me": one shell with two themes and a freshness pill, Home at `/`, an Activity stream with `activity_list`, one Approvals inbox with every state, the project, Connections and Memory screens, Agents & access with expiry and last call, human pages at 390 px, a command palette and a System & security page, each with its MCP counterpart or documented exception (R-MCP) ([specs](docs/product/public-readiness-panel-readme-tasks.md#p2401), [ADR-0060](docs/architecture/adr/0060-panel-information-architecture-home-activity-system.md), [mockups](docs/research/public-readiness-2026-12/panel-mockups/README.md)).
 
 ### Tasks
-- [x] ⛓P23.01,P23.02,P20.01 **P24.01 — Shell: two themes, a freshness pill, the new nav and state headers.** Spec: [P24](docs/product/public-readiness-panel-readme-tasks.md#p2401). Kritik yol.
-- [ ] ⛓P24.01,P24.03,P24.04,P24.09,P24.10,P22.08,P20.06 **P24.02 — Home at `/`: needs you, freshness, agent activity, memory changes.** Spec: [P24](docs/product/public-readiness-panel-readme-tasks.md#p2402). Kritik yol.
-- [x] ⛓P24.01 **P24.03 — Activity page and `activity_list` with export.** Spec: [P24](docs/product/public-readiness-panel-readme-tasks.md#p2403). Kritik yol.
-- [x] ⛓P24.01,P24.12,P19.04,P17.27,P22.06 **P24.04 — One Approvals inbox: ad proposals and held memory edits, every state, the reject sheet and the trail.** Spec: [P24](docs/product/public-readiness-panel-readme-tasks.md#p2404). Kritik yol.
-- [ ] ⛓P24.01,P24.02,P24.04,P20.05 **P24.05 — Project overview, Connections with run history, and Memory.** Spec: [P24](docs/product/public-readiness-panel-readme-tasks.md#p2405). Kritik yol.
-- [x] ⛓P24.01,P21.03,P21.08,P20.04,P17.21 **P24.06 — Agents & access: presets, expiry, last call, revoke with confirmation, hand-over prompt.** Spec: [P24](docs/product/public-readiness-panel-readme-tasks.md#p2406). Kritik yol.
-- [ ] ⛓P24.01,P24.04,P16.10,P16.15,P17.27 **P24.07 — Human pages work at 390 px with every state.** Spec: [P24](docs/product/public-readiness-panel-readme-tasks.md#p2407). Kritik yol.
-- [ ] ⛓P24.02,P24.03,P24.04,P24.05,P24.06,P24.07,P24.09,P24.10,P24.11 **P24.08 — Command palette, empty states and operator microcopy without internal words.** Spec: [P24](docs/product/public-readiness-panel-readme-tasks.md#p2408).
-- [x] ⛓P24.01 **P24.09 — System & security page and its MCP counterpart.** Spec: [P24](docs/product/public-readiness-panel-readme-tasks.md#p2409). Kritik yol.
-- [ ] ⛓P24.01,P16.10,P17.27 **P24.10 — Open key and review requests: the panel list and `human_requests_list`.** Spec: [P24](docs/product/public-readiness-panel-readme-tasks.md#p2410). Kritik yol.
-- [ ] ⛓P24.01,P16.15,P21.08 **P24.11 — `/setup` keeps only the human steps (X-31).** Spec: [P24](docs/product/public-readiness-panel-readme-tasks.md#p2411). Kritik yol.
-- [x] **P24.12 — Reject reason codes: backend, migration and the agent's read.** Spec: [P24](docs/product/public-readiness-panel-readme-tasks.md#p2412). Kritik yol.
+- [ ] ⛓P24.01,P24.03,P24.04,P24.09,P24.10,P22.08,P20.06,P24.17 **P24.02 — Home at `/`: needs you, freshness, agent activity, memory changes.** Spec: [P24](docs/product/public-readiness-panel-readme-tasks.md#p2402). Kritik yol.
+- [ ] ⛓P24.01,P24.02,P24.04,P20.05,P24.17 **P24.05 — Project overview, Connections with run history, and Memory.** Spec: [P24](docs/product/public-readiness-panel-readme-tasks.md#p2405). Kritik yol.
+- [ ] ⛓P24.01,P24.04,P16.10,P16.15,P17.27,P24.17 **P24.07 — Human pages work at 390 px with every state.** Spec: [P24](docs/product/public-readiness-panel-readme-tasks.md#p2407). Kritik yol.
+- [ ] ⛓P24.02,P24.03,P24.04,P24.05,P24.06,P24.07,P24.09,P24.10,P24.11,P24.17 **P24.08 — Command palette, empty states and operator microcopy without internal words.** Spec: [P24](docs/product/public-readiness-panel-readme-tasks.md#p2408).
+- [ ] ⛓P24.01 **P24.17 — Pages load on demand; the budget measures the first load (KR46, KR47, KR48).** Spec: [P24](docs/product/public-readiness-panel-readme-tasks.md#p2417).
+- [ ] ⛓P24.01,P16.10,P17.27,P24.17 **P24.10 — Open key and review requests: the panel list and `human_requests_list`.** Spec: [P24](docs/product/public-readiness-panel-readme-tasks.md#p2410). Kritik yol.
+- [ ] ⛓P24.01,P16.15,P21.08,P24.17 **P24.11 — `/setup` keeps only the human steps (X-31).** Spec: [P24](docs/product/public-readiness-panel-readme-tasks.md#p2411). Kritik yol.
 - [ ] **P24.13 — Bilinen sorun: a single-use review note can carry the panel password.** `backend/mia/actions/approval.py:328`: a valid word-based panel password pasted into the reject note passes the credential check (it is stored only as an Argon2id digest and matches no credential shape), lands in the audit trail, and an authorised read token gets it in clear text from `actions_get`. Kaynak: P24 faz review.
 - [ ] **P24.14 — Activity paging repeats an entry after a session cleanup.** `backend/mia/manage/activity.py:603`: a page ending on the newest of two same-second entries, then an older panel session is cleaned up before the next page, shifts the `enumerate` ids down by one and the last entry of page one shows again on page two. Kaynak: P24 faz review.
 - [ ] **P24.15 — Activity serves some stored secrets in old reject notes.** `backend/mia/manage/activity.py:737`: the vault scan added for new rejects is not applied to notes stored before it, so a vault refresh token pasted earlier (process redactor has no pattern for it) is returned by `activity_list`. Kaynak: P24 faz review.
@@ -462,11 +365,7 @@ pnpm -C panel budget
 - **Amaç:** A README whose every sentence and number is sourced and checked: a media manifest and `media:check`, recordings REC-0…REC-6 from real MCP sessions on pinned demo data, the hero and section visuals, linked docs pages, the README swap behind the `readme:truth` gate as the last README change, a video, the site, `llms.txt`, the MCP registry file and a launch kit. Nothing is published, uploaded, submitted or posted ([specs](docs/product/public-readiness-panel-readme-tasks.md#p2501), [ADR-0061](docs/architecture/adr/0061-readme-truth-gate-and-media-pipeline.md), [README draft](docs/research/public-readiness-2026-12/readme-draft.md)).
 
 ### Tasks
-- [x] ⛓P23.02,P23.04,P22.07 **P25.01 — Media manifest, `media:check` gate and recorder upgrades.** Spec: [P25](docs/product/public-readiness-panel-readme-tasks.md#p2501).
-- [x] ⛓P25.01,P22.07,P22.08,P22.06,P21.03,P17.21,P20.06 **P25.02 — Recordings REC-0…REC-6 from real MCP sessions on pinned demo data (J-37).** Spec: [P25](docs/product/public-readiness-panel-readme-tasks.md#p2502).
-- [x] ⛓P25.01,P25.02,P23.01,P23.03 **P25.03 — Hero: desktop and phone animated SVGs with a complete first frame, static siblings and the mark flag.** Spec: [P25](docs/product/public-readiness-panel-readme-tasks.md#p2503).
 - [ ] ⛓P25.01,P25.02,P24.04,P24.05 **P25.04 — Section visuals from recordings and the scripted panel walk (J-35).** Spec: [P25](docs/product/public-readiness-panel-readme-tasks.md#p2504).
-- [x] ⛓P25.02,P21.07,P22.07 **P25.05 — Linked pages: quick start, questions, memory, alternatives, security model, FAQ and the use-case page.** Spec: [P25](docs/product/public-readiness-panel-readme-tasks.md#p2505).
 - [ ] ⛓P21.06,P22.07,P23.01,P24.01,P24.02,P24.03,P24.04,P24.05,P24.06,P24.07,P24.08,P24.09,P25.02,P25.03,P25.04,P25.05,P20.07,P23.04,P25.07,P25.08 **P25.06 — README swap behind the truth gate (last README change of the round).** Spec: [P25](docs/product/public-readiness-panel-readme-tasks.md#p2506).
 - [ ] ⛓P25.02,P25.04 **P25.07 — Video (60–90 s) and a 15 s loop from real recordings and the panel.** Spec: [P25](docs/product/public-readiness-panel-readme-tasks.md#p2507).
 - [ ] ⛓P25.03,P25.05,P25.07 **P25.08 — Site landing, comparison page, `llms.txt` and the MCP registry file.** Spec: [P25](docs/product/public-readiness-panel-readme-tasks.md#p2508).
