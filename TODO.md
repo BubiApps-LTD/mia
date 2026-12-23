@@ -38,7 +38,7 @@ Longer per-phase history: [status notes](docs/todo/status-notes.md).
 | P22 | DONE | Demo story | — (P22.01–P22.08 done; phase review r0–r2 fixed; the r2 K2 red `test_callers_use_the_name_constants` fixed in 654ee9f5) ([notes](docs/todo/status-notes.md#p22)) |
 | P23 | IN_PROGRESS | Brand system | open P23.05, P23.06, P23.07 (phase review; P23.01–P23.04 done: the nameplate files, one token set, vendor files or text tiles behind one flag, the brand page and the hashed forbidden-name scan) |
 | P24 | IN_PROGRESS | Panel console | open P24.10, then review follow-ups P24.13-P24.16 (P24.09 done: the System & security page, `GET /api/system/doctor` ⇄ `system_doctor` and the switch history; P24.03 done: the Activity stream, `activity_list` and its export; P24.01 done: the ADR-0060 sidebar, the freshness pill, the disabled primary pair, published time in UTC, state headers; P24.12 done: reject reason codes) |
-| P25 | IN_PROGRESS | README, media, docs and discoverability | open P25.03 (P25.01 done: `docs/assets/media.json`, `media:check`, named recordings; P25.02 done: REC-0…REC-6 in `docs/assets/recordings/`); P25.06 is the last README change; P25.09 and P25.10 (⏸M43) follow it |
+| P25 | IN_PROGRESS | README, media, docs and discoverability | open P25.04 (P25.01 done: `docs/assets/media.json`, `media:check`, named recordings; P25.02 done: REC-0…REC-6 in `docs/assets/recordings/`; P25.03 done: the hero in `docs/assets/readme/`, MV-14 open); P25.06 is the last README change; P25.09 and P25.10 (⏸M43) follow it |
 
 ## Next task
 `infra/scripts/gate next` (one task) · `gate next --list` (everything an agent can do) · `gate next --summary` · workflow: `/isler` (chain plan), `/faz zincir`
@@ -464,7 +464,7 @@ pnpm -C panel budget
 ### Tasks
 - [x] ⛓P23.02,P23.04,P22.07 **P25.01 — Media manifest, `media:check` gate and recorder upgrades.** Spec: [P25](docs/product/public-readiness-panel-readme-tasks.md#p2501).
 - [x] ⛓P25.01,P22.07,P22.08,P22.06,P21.03,P17.21,P20.06 **P25.02 — Recordings REC-0…REC-6 from real MCP sessions on pinned demo data (J-37).** Spec: [P25](docs/product/public-readiness-panel-readme-tasks.md#p2502).
-- [ ] ⛓P25.01,P25.02,P23.01,P23.03 **P25.03 — Hero: desktop and phone animated SVGs with a complete first frame, static siblings and the mark flag.** Spec: [P25](docs/product/public-readiness-panel-readme-tasks.md#p2503).
+- [x] ⛓P25.01,P25.02,P23.01,P23.03 **P25.03 — Hero: desktop and phone animated SVGs with a complete first frame, static siblings and the mark flag.** Spec: [P25](docs/product/public-readiness-panel-readme-tasks.md#p2503).
 - [ ] ⛓P25.01,P25.02,P24.04,P24.05 **P25.04 — Section visuals from recordings and the scripted panel walk (J-35).** Spec: [P25](docs/product/public-readiness-panel-readme-tasks.md#p2504).
 - [ ] ⛓P25.02,P21.07,P22.07 **P25.05 — Linked pages: quick start, questions, memory, alternatives, security model, FAQ and the use-case page.** Spec: [P25](docs/product/public-readiness-panel-readme-tasks.md#p2505).
 - [ ] ⛓P21.06,P22.07,P23.01,P24.01,P24.02,P24.03,P24.04,P24.05,P24.06,P24.07,P24.08,P24.09,P25.02,P25.03,P25.04,P25.05,P20.07,P23.04,P25.07,P25.08 **P25.06 — README swap behind the truth gate (last README change of the round).** Spec: [P25](docs/product/public-readiness-panel-readme-tasks.md#p2506).
@@ -542,6 +542,7 @@ infra/scripts/gate docs:check
 | MV-11 | P11.05 | Judge the Q-08 answer: correct, provenance enough, unsupported parts right? ([Q sessions](docs/product/pilot-apps.md#q-sessions), transcript `Q-08.md`) | desktop | OPEN |
 | MV-12 | P21.03 | Claude Code and Codex reach a clean install via `agent-header`, no copied token; recover after 401 | desktop | OPEN |
 | MV-13 | P21.06 | Clean VM: time demo `docker run` to answer | desktop | OPEN |
+| MV-14 | P25.03 | K4 (G-VISUAL): open `docs/assets/readme/hero-dark.svg`, `hero-light.svg` and the phone files in Safari on the Mac mini, and the README hero in the GitHub iOS or Android app once P25.06 swaps it in; each shows the complete frame (question, five rows, finding) at rest | desktop + phone | OPEN |
 
 ## Release blockers above phases
 - A `metrics:guard`, `writes:guard`, `sandbox:test`, `isolation:test` or `secrets:test` violation on the main branch.

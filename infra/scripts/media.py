@@ -63,8 +63,9 @@ TOKEN = re.compile(r'mia_[A-Za-z0-9_-]{20,}')
 HOME = re.compile(r'(?:/home/|/Users/|[A-Za-z]:\\\\?Users\\\\?)[A-Za-z0-9._-]+')
 PORTFOLIO = 'portfolio'  # MIA's all-projects view (an all-projects token), not a project
 PROJECT_ID = re.compile(r'\bprj-[a-z0-9][a-z0-9-]*')
-NOT_SELF_CONTAINED = re.compile(r'<script|<foreignObject|<image\b|@import|@font-face|url\(|\son\w+\s*=|'
-                                r'href\s*=\s*["\'](?!#)', re.I)
+# url(#id) points inside the file (a vendor file's own gradient or clip path, nested as delivered, P25.03)
+NOT_SELF_CONTAINED = re.compile(r'<script|<foreignObject|<image\b|@import|@font-face|url\((?!\s*["\']?#)|'
+                                r'\son\w+\s*=|href\s*=\s*["\'](?!#)', re.I)
 REDUCED = re.compile(r'@media\s*\(\s*prefers-reduced-motion\s*:\s*reduce\s*\)\s*\{')
 FONT = re.compile(r'font(?:-size)?\s*[:=]\s*["\']?\s*(?:[a-z-]+\s+)*?(\d+(?:\.\d+)?)px', re.I)
 FONT_ATTR = re.compile(r'font-size\s*=\s*"(\d+(?:\.\d+)?)(?:px)?"')
@@ -206,6 +207,9 @@ def _renderers(root, entry):
         import session_recording
         name = words[words.index('--name') + 1] if '--name' in words else session_recording.DEFAULT_NAME
         return session_recording.expected(root, name)
+    if script.endswith('readme_hero.py'):
+        import readme_hero
+        return readme_hero.expected(root)
     if script.endswith('brand_build.py'):
         import brand_build
         built = brand_build.build(*brand_build.load(root if os.path.isdir(os.path.join(root, brand_build.BRAND))
@@ -444,6 +448,13 @@ def problems(root=REPO, strict=False):
                 with open(path, encoding='utf-8') as f:
                     if f.read() != text:
                         found.append(f'{rel}: differs from a fresh render (run {rebuild})')
+        # the README hero's own rules: frame 0, motion, labels, wording, vendor files and the ADR-0057 flag
+        if 'readme_hero.py' in (a['generator'] or ''):
+            import readme_hero
+            try:
+                found += readme_hero.problems(root)
+            except (OSError, KeyError, ValueError, SystemExit) as e:
+                found.append(f'{MANIFEST}: "{aid}" cannot be checked ({e})')
         # claims, transcript tools and hygiene
         sources = []
         if a.get('transcript'):
