@@ -30,7 +30,7 @@ TOOL = "mcp_token_create"
 REQUEST = {"name": "printed agent", "scopes": ["read"]}
 
 
-def _call(client: TestClient, token: str) -> dict[str, Any]:
+def _call(client: TestClient, token: str, *, new_link: bool = False) -> dict[str, Any]:
     """One ``mcp_token_create`` call from a 2026 client that declares form mode only (no URL mode)."""
     meta = {
         "io.modelcontextprotocol/protocolVersion": "2026-07-28",
@@ -43,7 +43,11 @@ def _call(client: TestClient, token: str) -> dict[str, Any]:
             "jsonrpc": "2.0",
             "id": 1,
             "method": "tools/call",
-            "params": {"name": TOOL, "arguments": REQUEST, "_meta": meta},
+            "params": {
+                "name": TOOL,
+                "arguments": {**REQUEST, "new_link": True} if new_link else REQUEST,
+                "_meta": meta,
+            },
         },
         headers={
             "Accept": "application/json, text/event-stream",
@@ -203,4 +207,49 @@ def test_a_second_pending_poll_makes_no_live_link_after_the_first_replacement_fi
                 )
             ).all()
         assert live == []
+        assert _call(client, admin)["outcome"] == "done"
+
+
+def test_a_finished_reveal_is_never_reported_for_a_fresh_link_made_in_the_same_second() -> None:
+    """P16.32: the human finished a reveal and the agent asked ``new_link`` for another token with the same
+    arguments in the same UTC second (times are stored at whole seconds); the next poll reports the fresh
+    link's step, still pending, never the older finished one."""
+    app = create_app()
+    with TestClient(app, base_url=ORIGIN) as client:
+        engine = app.state.state_engine
+        boot = setup_code(client)
+        assert client.post("/api/auth/setup", json={"password": PASSWORD, "code": boot}).status_code == 201
+        set_public_url(engine, ORIGIN)
+        apply_public_url(app.state.mcp_server, ORIGIN)
+        admin = TokenStore(engine).create("admin agent", scopes=["read", "admin"]).token
+
+        first = _printed(client, admin)
+        assert client.post("/api/auth/login", json={"password": PASSWORD}).status_code == 200
+        session = client.cookies.get(SESSION_COOKIE)
+        assert session is not None
+        headers = {CSRF_HEADER: csrf_token(session)}
+        revealed = client.post(f"/api/reveal/{first}", json={"scopes": ["read"]}, headers=headers)
+        assert revealed.status_code == 200, revealed.text
+        assert _call(client, admin)["outcome"] == "done"
+
+        shown = _call(client, admin, new_link=True)
+        assert shown["outcome"] == "pending", shown
+        fresh = shown["link"].rsplit("/", 1)[1]
+        assert fresh != first
+        h = human_links.c
+        with engine.begin() as conn:
+            used_at = conn.execute(select(h.used_at).where(h.link_hash == link_hash(first))).scalar_one()
+            assert used_at is not None
+            # the fresh link was made in the second the first one was used
+            conn.execute(
+                update(human_links).where(h.link_hash == link_hash(fresh)).values(created_at=used_at)
+            )
+
+        polled = _call(client, admin)
+        assert polled["outcome"] == "pending", polled
+        assert polled["link"] is None
+        # the fresh page still works and its token is the step the next poll reports
+        assert client.get(f"/api/reveal/{fresh}").status_code == 200
+        again = client.post(f"/api/reveal/{fresh}", json={"scopes": ["read"]}, headers=headers)
+        assert again.status_code == 200, again.text
         assert _call(client, admin)["outcome"] == "done"
