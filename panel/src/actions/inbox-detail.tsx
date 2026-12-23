@@ -3,7 +3,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { ShieldCheck } from "lucide-react";
-import { type KeyboardEvent, type SyntheticEvent, useState } from "react";
+import { type KeyboardEvent, useState } from "react";
 
 import type { ActionReview, ProposalReview } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
@@ -17,12 +17,13 @@ import {
   actionLabel,
   platformLabel,
   REJECT_CODES,
-  REJECT_TEXT_MAX,
   type RejectCode,
   rejectCodeLabel,
   valueText,
   words,
 } from "@/actions/shared";
+import { RejectNote } from "@/actions/proposal-page";
+import { useRejectChoice } from "@/actions/reject-choice";
 import {
   actorName,
   adState,
@@ -32,7 +33,7 @@ import {
   memoryState,
   memoryTitle,
 } from "@/actions/inbox";
-import { ErrorText, Field } from "@/components/form";
+import { ErrorText } from "@/components/form";
 import { LocalTime } from "@/components/local-time";
 import { QueryFallback } from "@/components/states";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -64,7 +65,6 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { Textarea } from "@/components/ui/textarea";
 
 /** A state's icon and word (P24.04): the word carries the state, the tone only repeats it. */
 export function InboxStateBadge({ state }: { state: InboxState }) {
@@ -110,20 +110,7 @@ function RejectSheet({
   onOpenChange: (open: boolean) => void;
   onReject: (code: RejectCode, text: string) => void;
 }) {
-  const [code, setCode] = useState<RejectCode>("not_now");
-  const [text, setText] = useState("");
-  const [missing, setMissing] = useState(false);
-
-  function submit(e: SyntheticEvent) {
-    e.preventDefault();
-    const trimmed = text.trim();
-    if (code === "other" && trimmed === "") {
-      setMissing(true);
-      return;
-    }
-    setMissing(false);
-    onReject(code, trimmed);
-  }
+  const { code, setCode, text, setText, missing, submit } = useRejectChoice(onReject);
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -152,22 +139,7 @@ function RejectSheet({
               </label>
             ))}
           </fieldset>
-          <Field
-            label="Note for your agent"
-            hint={`Optional, needed for Other; at most ${String(REJECT_TEXT_MAX)} characters.`}
-          >
-            {(id, hintId) => (
-              <Textarea
-                id={id}
-                aria-describedby={hintId}
-                maxLength={REJECT_TEXT_MAX}
-                value={text}
-                onChange={(e) => {
-                  setText(e.target.value);
-                }}
-              />
-            )}
-          </Field>
+          <RejectNote hint="" text={text} setText={setText} />
           {missing ? <ErrorText>Say why you reject it.</ErrorText> : null}
           {error === null ? null : <ErrorText>{error}</ErrorText>}
           <SheetFooter className="flex-row gap-2 px-0">
@@ -575,11 +547,10 @@ function MemoryDetail({ item }: { item: Extract<InboxItem, { kind: "memory" }> }
   async function reject(code: RejectCode, text: string) {
     setBusy(true);
     setError(null);
-    const label = rejectCodeLabel(code);
-    const reason = text === "" ? label : code === "other" ? text : `${label}: ${text}`;
+    // P24 review r1: the code travels apart from the note, so the note keeps all 500 characters
     const { error: failure, response } = await client.POST(
       "/api/projects/{project_id}/memory/proposals/{proposal_id}/reject",
-      { ...path, body: { reason } },
+      { ...path, body: text === "" ? { code } : { code, reason: text } },
     );
     setBusy(false);
     if (!response.ok) {

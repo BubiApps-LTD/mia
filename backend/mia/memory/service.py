@@ -74,7 +74,7 @@ from mia.memory.kinds import (
     check_note,
     link_targets,
 )
-from mia.memory.screen import Finding, MemoryScreenError, find, screen, vault_matcher
+from mia.memory.screen import Finding, MemoryScreenError, find, screen, screen_secrets, vault_matcher
 from mia.memory.store import (
     MAX_CLIENT_NAME_BYTES,
     Guard,
@@ -766,17 +766,28 @@ class MemoryService:
             return decided, note
 
     def reject(
-        self, project_id: str, proposal_id: str, meta: WriteMeta, *, now: datetime, reason: str
+        self,
+        project_id: str,
+        proposal_id: str,
+        meta: WriteMeta,
+        *,
+        now: datetime,
+        reason: str | None,
+        code: str | None = None,
     ) -> Proposal:
-        """Close a pending held write as rejected with the owner's reason; the note does not change."""
+        """Close a pending held write as rejected with the owner's code and/or reason; the note does not
+        change. The reason is screened for secrets first (P24 review r1): Activity shows it to agents."""
         _owner_only(meta, "rejects a held write")
-        if not reason.strip():
+        text = (reason or "").strip() or None
+        if text is None and code is None:
             raise MemoryStoreError("memory_reason: a rejection needs a reason")
+        if text is not None:
+            screen_secrets("reason", text, matchers=self._matchers())
         now = now.astimezone(UTC)
         with self.store.begin() as conn:
             proposal = self._pending_in(conn, project_id, proposal_id)
             return self.store.decide_in(
-                conn, proposal, "rejected", decided_by=meta.actor, now=now, note=reason.strip()
+                conn, proposal, "rejected", decided_by=meta.actor, now=now, note=text, code=code
             )
 
     def _pending_in(self, conn: Connection, project_id: str, proposal_id: str) -> Proposal:

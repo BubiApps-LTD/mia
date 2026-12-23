@@ -229,6 +229,7 @@ class Proposal:
     decided_at: str | None = None
     decided_by: str | None = None
     decision_note: str | None = None
+    decision_code: str | None = None  # a rejection's code (P24 review r1); NULL otherwise
     distinct_from: tuple[str, ...] = ()  # a held create's near-duplicate exception (P19 review r1)
     rotated: tuple[str, ...] = ()  # the runlog entries a held append rotated out (P19 review r2)
 
@@ -760,15 +761,21 @@ class MemoryStore:
         decided_by: str | None,
         now: datetime,
         note: str | None,
+        code: str | None = None,
     ) -> Proposal:
-        """Close a pending held write as ``approved`` or ``rejected`` (the owner's decision, P19.04)."""
+        """Close a pending held write as ``approved`` or ``rejected`` (the owner's decision, P19.04); a
+        rejection may carry its code (P24 review r1)."""
         if status not in ("approved", "rejected"):
             raise MemoryStoreError(f"unknown decision {status!r}")
         conn.execute(
             update(memory_proposals)
             .where(memory_proposals.c.proposal_id == proposal.proposal_id)
             .values(
-                proposal_status=status, decided_at=now.isoformat(), decided_by=decided_by, decision_note=note
+                proposal_status=status,
+                decided_at=now.isoformat(),
+                decided_by=decided_by,
+                decision_note=note,
+                decision_code=code if status == "rejected" else None,
             )
         )
         return self.proposal_in(conn, proposal.project_id, proposal.proposal_id)

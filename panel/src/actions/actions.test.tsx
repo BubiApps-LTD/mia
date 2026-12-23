@@ -1249,12 +1249,37 @@ describe("Approvals inbox (P24.04)", () => {
     const sheet = await screen.findByRole("dialog", { name: "Reject this edit" });
     fireEvent.click(within(sheet).getByRole("radio", { name: "Not now" }));
     fireEvent.click(within(sheet).getByRole("button", { name: "Reject" }));
+    // P24 review r1 (P24-R0-4): the code travels apart from the note, so the inbox reads it back
     await waitFor(() => {
       expect(server.requests).toEqual([
         {
           method: "POST",
           path: "/api/projects/p1/memory/proposals/mp_2/reject",
-          body: { reason: "Not now" },
+          body: { code: "not_now" },
+        },
+      ]);
+    });
+  });
+
+  it("rejects a held memory edit with a full-length note and its code kept apart (P24 review r1)", async () => {
+    const server = new FakeActions();
+    server.memory = [heldWrite("mp_1")];
+    renderPanel(server, "/actions?kind=memory&item=memory.p1.mp_1");
+    const detail = await screen.findByRole("region", { name: "Selected item" });
+    fireEvent.click(await within(detail).findByRole("button", { name: "Keep the note as it is" }));
+    const sheet = await screen.findByRole("dialog", { name: "Reject this edit" });
+    fireEvent.click(within(sheet).getByRole("radio", { name: "Wrong campaign or ad set" }));
+    const note = "n".repeat(500); // the most the form allows
+    fireEvent.change(within(sheet).getByLabelText("Note for your agent"), {
+      target: { value: note },
+    });
+    fireEvent.click(within(sheet).getByRole("button", { name: "Reject" }));
+    await waitFor(() => {
+      expect(server.requests).toEqual([
+        {
+          method: "POST",
+          path: "/api/projects/p1/memory/proposals/mp_1/reject",
+          body: { code: "wrong_target", reason: note },
         },
       ]);
     });

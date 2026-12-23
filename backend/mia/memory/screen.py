@@ -43,6 +43,7 @@ __all__ = [
     "MemoryScreenError",
     "find",
     "screen",
+    "screen_secrets",
     "vault_matcher",
 ]
 
@@ -231,6 +232,20 @@ def find(
                 findings.append(Finding(field, number, "secret"))
             findings += [Finding(field, number, rule) for rule in _line_rules(line, allowed)]
     return findings
+
+
+def screen_secrets(field: str, text: str, *, matchers: Iterable[Redactor] = ()) -> None:
+    """Raise ``MemoryScreenError`` when ``text`` holds a stored credential or a credential shape (P24 review
+    r1): the owner's reason for rejecting a held write is kept and shown to agents in Activity."""
+    matchers = tuple(matchers)
+    findings: list[Finding] = []
+    for number, line in enumerate(text.split("\n"), start=1):
+        if any(matcher.find(line) is not None for matcher in matchers):
+            findings.append(Finding(field, number, "secret"))
+        if _CREDENTIAL.search(line) or any(_assignment(m) for m in _ASSIGNMENT.finditer(line)):
+            findings.append(Finding(field, number, "credential"))
+    if findings:
+        raise MemoryScreenError(findings)
 
 
 def screen(

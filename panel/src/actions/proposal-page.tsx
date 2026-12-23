@@ -17,6 +17,7 @@ import {
   valueText,
   words,
 } from "@/actions/shared";
+import { useRejectChoice } from "@/actions/reject-choice";
 import { StatusBadge } from "@/actions/status-badge";
 import { QueryFallback } from "@/components/states";
 import { ErrorText, Field } from "@/components/form";
@@ -35,8 +36,38 @@ import {
 } from "@/components/ui/table";
 import { LocalTime } from "@/components/local-time";
 
+/** The note for the agent under a reject choice, at most `REJECT_TEXT_MAX` characters. */
+export function RejectNote({
+  hint,
+  text,
+  setText,
+}: {
+  hint: string;
+  text: string;
+  setText: (text: string) => void;
+}) {
+  return (
+    <Field
+      label="Note for your agent"
+      hint={`Optional, needed for Other; at most ${String(REJECT_TEXT_MAX)} characters.${hint}`}
+    >
+      {(id, hintId) => (
+        <Textarea
+          id={id}
+          aria-describedby={hintId}
+          maxLength={REJECT_TEXT_MAX}
+          value={text}
+          onChange={(e) => {
+            setText(e.target.value);
+          }}
+        />
+      )}
+    </Field>
+  );
+}
+
 /** Rejecting asks for one code and optional text (`other` needs text); the agent reads both. */
-function RejectForm({
+export function RejectForm({
   label,
   busy,
   onCancel,
@@ -47,20 +78,7 @@ function RejectForm({
   onCancel: () => void;
   onReject: (code: RejectCode, text: string) => void;
 }) {
-  const [code, setCode] = useState<RejectCode>("not_now");
-  const [text, setText] = useState("");
-  const [missing, setMissing] = useState(false);
-
-  function submit(e: SyntheticEvent) {
-    e.preventDefault();
-    const trimmed = text.trim();
-    if (code === "other" && trimmed === "") {
-      setMissing(true);
-      return;
-    }
-    setMissing(false);
-    onReject(code, trimmed);
-  }
+  const { code, setCode, text, setText, missing, submit } = useRejectChoice(onReject);
 
   return (
     <form className="space-y-2 rounded-md border border-border p-3" onSubmit={submit}>
@@ -81,22 +99,7 @@ function RejectForm({
           </NativeSelect>
         )}
       </Field>
-      <Field
-        label="Note for your agent"
-        hint={`Optional, needed for Other; at most ${String(REJECT_TEXT_MAX)} characters. Your agent reads it.`}
-      >
-        {(id, hintId) => (
-          <Textarea
-            id={id}
-            aria-describedby={hintId}
-            maxLength={REJECT_TEXT_MAX}
-            value={text}
-            onChange={(e) => {
-              setText(e.target.value);
-            }}
-          />
-        )}
-      </Field>
+      <RejectNote hint=" Your agent reads it." text={text} setText={setText} />
       {missing ? <ErrorText>Say why you reject it.</ErrorText> : null}
       <div className="flex flex-wrap gap-2">
         <Button

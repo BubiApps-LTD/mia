@@ -46,9 +46,10 @@ from datetime import UTC, date, datetime
 from typing import Annotated, Final, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response, status
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import Engine
 
+from mia.actions.catalog import REJECT_CODE_OTHER, RejectCode
 from mia.mcp.memory_tools import RULES_URI, Kind, matching_line, revision_diff
 from mia.mcp.resources import load_memory_rules
 from mia.memory import settings as memory_settings
@@ -360,6 +361,8 @@ class MemoryProposalView(_Body):
     proposal_status: Literal["pending", "approved", "rejected"]
     decided_at: str | None
     decision_note: str | None
+    decision_code: str | None = None
+    """A rejection's code (P24 review r1); null for an approval or a rejection without one."""
 
 
 class MemoryProposals(_Body):
@@ -385,7 +388,16 @@ class MemoryApproval(_Body):
 
 
 class MemoryRejection(_Body):
-    reason: str = Field(min_length=1, max_length=500)
+    code: RejectCode | None = None
+    """Why, as one of the reject codes the Approvals inbox offers (P24 review r1), apart from the note."""
+    reason: str | None = Field(default=None, max_length=500)
+    """The owner's note; needed without a code and with ``other``. Screened for secrets before it is kept."""
+
+    @model_validator(mode="after")
+    def _other_needs_text(self) -> "MemoryRejection":
+        if self.code == REJECT_CODE_OTHER and not (self.reason or "").strip():
+            raise ValueError("a rejection with the code other needs a text")
+        return self
 
 
 class MemoryDecision(_Body):
@@ -588,6 +600,7 @@ def _proposal_view(proposal: Proposal, note: Note | None, now: datetime) -> Memo
         proposal_status=proposal.proposal_status,  # type: ignore[arg-type]
         decided_at=proposal.decided_at,
         decision_note=proposal.decision_note,
+        decision_code=proposal.decision_code,
     )
 
 
@@ -1041,7 +1054,7 @@ async def reject_memory_proposal(
 ) -> MemoryDecision:
     """Reject the held write with a reason; the note does not change."""
     engine, _name = _project(request, project_id)
-    if not body.reason.strip():
+    if body.code is None and not (body.reason or "").strip():
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
             {"code": "memory_reason", "message": "memory_reason: a rejection needs a reason"},
@@ -1049,7 +1062,9 @@ async def reject_memory_proposal(
     service = _service(request, engine)
     meta = _owner(session, None)
     _at_text, now = _at(request)
-    proposal = _run(lambda: service.reject(project_id, proposal_id, meta, now=now, reason=body.reason))
+    proposal = _run(
+        lambda: service.reject(project_id, proposal_id, meta, now=now, reason=body.reason, code=body.code)
+    )
     return _decided(request, engine, project_id, proposal, None)
 
 

@@ -1102,6 +1102,54 @@ async def test_edit_and_approve_shows_the_dates_the_owners_save_sets(site: TestC
     assert approved["note"]["author_kind"] == "owner"
 
 
+async def test_a_rejection_keeps_its_code_apart_and_refuses_a_secret_in_its_note(site: TestClient) -> None:
+    """P24 review r1 (P24-R0-1, P24-R0-4): the code travels apart from the note, so a note of the form's full
+    500 characters is taken and ``decision_code`` is kept; a stored credential or a credential shape pasted
+    into the note is refused (``memory_screen``) and never stored, so no Activity reader sees it."""
+    import json
+
+    from mia.panel_api.connections import vault_of
+    from mia.state.records import credential_record_id
+
+    saved = "rcsk_Q7vYp2LmZx9KwT4bHn8RsJ3d"
+    vault_of(site).put(credential_record_id("conn-rc-x"), json.dumps({"secret_key": saved}))  # type: ignore[arg-type]
+    ads = _store(site).get(PUZZLE, "ads")
+    _ok(site, "POST", f"{BASE}/notes/ads/confirm", {"base_revision": ads.current_revision})
+    edit = {
+        "project": PUZZLE,
+        "slug": "ads",
+        "old_text": "Apple Ads for search on iOS",
+        "new_text": "Apple Ads for search on iOS and iPadOS",
+        "base_revision": ads.current_revision,
+        "reason": "the owner added iPadOS",
+    }
+    held = (await _tool(site, WRITER, "memory_edit", edit)).structured_content
+    assert held["outcome"] == "pending_review"
+    reject = f"{BASE}/proposals/{held['proposal_id']}/reject"
+    shaped = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
+    for leaked in (f"oops, the key is {saved}", f"token {shaped}"):
+        refused = _send(site, "POST", reject, {"code": "wrong_target", "reason": leaked})
+        assert refused.status_code == 422, refused.text
+        assert refused.json()["detail"]["code"] == "memory_screen"
+        assert saved not in refused.text
+        assert shaped not in refused.text
+    with _engine(site).connect() as conn:
+        dumped = str(conn.execute(select(memory_proposals)).all())
+    assert saved not in dumped
+    assert shaped not in dumped
+    bad = _send(site, "POST", reject, {"code": "nope", "reason": "x"})
+    assert bad.status_code == 422
+    other = _send(site, "POST", reject, {"code": "other"})
+    assert other.status_code == 422  # other needs a note
+    note = "n" * 500
+    rejected = _ok(site, "POST", reject, {"code": "wrong_target", "reason": note})
+    assert rejected["proposal"]["proposal_status"] == "rejected"
+    assert (rejected["proposal"]["decision_code"], rejected["proposal"]["decision_note"]) == (
+        "wrong_target",
+        note,
+    )
+
+
 def test_no_memory_tool_confirms_or_decides() -> None:
     """Confirm and the decisions on held writes are panel-only (ADR-0052): no memory tool does them."""
     memory = [name for name in TOOLS if name.startswith("memory_")]
