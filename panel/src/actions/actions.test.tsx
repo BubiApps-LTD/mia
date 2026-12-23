@@ -444,7 +444,7 @@ describe("Approvals page", () => {
         "Ad changes your agent suggests and memory edits held for you wait here for your decision. MIA re-checks each ad change against your guardrails before sending it.",
       ),
     ).toBeInTheDocument();
-    expect(await screen.findByText(/Nothing waits for you\./)).toBeInTheDocument();
+    expect(await screen.findByText("Nothing waits for you")).toBeInTheDocument();
     expect(screen.queryByText(/wait for you:/)).toBeNull();
     // the switch itself is no longer on the list page
     expect(screen.queryByRole("switch")).toBeNull();

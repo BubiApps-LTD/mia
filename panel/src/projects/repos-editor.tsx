@@ -18,7 +18,7 @@ import {
   useGitHubConnections,
   useProjectRepos,
 } from "@/api/queries";
-import { QueryFallback } from "@/components/states";
+import { EmptyState, QueryFallback } from "@/components/states";
 import { ErrorText, Field } from "@/components/form";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -26,6 +26,15 @@ import { Input } from "@/components/ui/input";
 import { cn, splitList } from "@/lib/utils";
 import { type CitedRepoFile, githubFileUrl } from "@/projects/repo-source";
 import { SELECT_CLASS } from "@/projects/shared";
+import {
+  Table,
+  TableHeader,
+  TableBody,
+  TableRow,
+  TableHead,
+  TableCell,
+  TableCaption,
+} from "@/components/ui/table";
 
 type Role = ProjectRepoCreate["role"];
 const ROLES: Record<Role, string> = { app: "App", backend: "Backend", shared: "Shared package" };
@@ -175,37 +184,45 @@ function RepoTable({
   }
   return (
     <>
-      <table className="w-full text-left text-sm">
-        <caption className="sr-only">Repositories of this project</caption>
-        <thead>
-          <tr className="border-b border-border">
-            <th scope="col" className="py-2">
+      <Table className="w-full text-left text-sm">
+        <TableCaption className="sr-only">Repositories of this project</TableCaption>
+        <TableHeader>
+          <TableRow className="border-b border-border">
+            <TableHead scope="col" className="py-2 whitespace-normal">
               Repository
-            </th>
-            <th scope="col">Role</th>
-            <th scope="col">Paths</th>
-            <th scope="col">Default branch</th>
-            <th scope="col">Token</th>
-            <th scope="col">
+            </TableHead>
+            <TableHead className="whitespace-normal" scope="col">
+              Role
+            </TableHead>
+            <TableHead className="whitespace-normal" scope="col">
+              Paths
+            </TableHead>
+            <TableHead className="whitespace-normal" scope="col">
+              Default branch
+            </TableHead>
+            <TableHead className="whitespace-normal" scope="col">
+              Token
+            </TableHead>
+            <TableHead className="whitespace-normal" scope="col">
               <span className="sr-only">Actions</span>
-            </th>
-          </tr>
-        </thead>
-        <tbody>
+            </TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
           {repos.map((r) => (
-            <tr
+            <TableRow
               key={r.repo}
               aria-current={r.repo === citedRepo ? "true" : undefined}
               className={cn("border-b border-border", r.repo === citedRepo && "bg-primary/10")}
             >
-              <td className="py-2 font-mono">{r.repo}</td>
-              <td>{ROLES[r.role]}</td>
-              <td className="font-mono">
+              <TableCell className="py-2 font-mono whitespace-normal">{r.repo}</TableCell>
+              <TableCell className="whitespace-normal">{ROLES[r.role]}</TableCell>
+              <TableCell className="font-mono whitespace-normal">
                 {r.paths.length === 0 ? "whole repository" : r.paths.join(", ")}
-              </td>
-              <td className="font-mono">{r.default_branch}</td>
-              <td>{r.connection_name}</td>
-              <td className="text-right">
+              </TableCell>
+              <TableCell className="font-mono whitespace-normal">{r.default_branch}</TableCell>
+              <TableCell className="whitespace-normal">{r.connection_name}</TableCell>
+              <TableCell className="text-right whitespace-normal">
                 <Button
                   variant="outline"
                   size="sm"
@@ -214,11 +231,11 @@ function RepoTable({
                 >
                   Remove
                 </Button>
-              </td>
-            </tr>
+              </TableCell>
+            </TableRow>
           ))}
-        </tbody>
-      </table>
+        </TableBody>
+      </Table>
       {error === null ? null : <ErrorText>{error}</ErrorText>}
     </>
   );
@@ -412,7 +429,12 @@ function TokenSection({ connections }: { connections: GitHubConnectionInfo[] }) 
         GitHub tokens
       </h3>
       {connections.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No GitHub token is connected yet.</p>
+        <EmptyState
+          compact
+          title="No GitHub token is connected yet"
+          ask="Ask your agent to connect GitHub; it sends you a page for a read-only token."
+          steps={["Or add a token yourself with the form below."]}
+        />
       ) : (
         <ul className="space-y-1 text-sm" aria-label="GitHub tokens">
           {connections.map((c) => (

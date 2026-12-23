@@ -511,7 +511,7 @@ describe("Memory tab: views (P24.05)", () => {
 
   it("History says so when nothing changed yet", async () => {
     renderAt(new FakeMemory(), "/projects/p-1/memory?view=history");
-    expect(await screen.findByText("No memory changes in this project yet.")).toBeInTheDocument();
+    expect(await screen.findByText("No memory changes in this project yet")).toBeInTheDocument();
   });
 });
 

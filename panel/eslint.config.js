@@ -16,6 +16,8 @@ export default tseslint.config(
       "test-results",
       "captures",
       "src/api/schema.d.ts",
+      // the ad-hoc markup the X-42 rule must refuse (src/test/kit-markup.test.ts lints it on purpose)
+      "src/test/fixtures/**",
     ],
   },
   {
@@ -35,6 +37,39 @@ export default tseslint.config(
   {
     files: ["src/components/ui/**/*.tsx", "**/*.test.tsx"],
     rules: { "react-refresh/only-export-components": "off" },
+  },
+  // P24.08 (ux-audit X-42): one empty state and one table kit. Pages use `EmptyState`
+  // (src/components/states.tsx, the agent line first) and the `Table` kit (src/components/ui/table.tsx);
+  // raw table markup, the bare `Empty` parts, a dashed box or a "No … yet." paragraph are refused.
+  {
+    files: ["src/**/*.tsx"],
+    ignores: ["src/components/ui/**", "src/components/states.tsx", "**/*.test.tsx"],
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector: "JSXOpeningElement[name.name=/^(table|thead|tbody|tfoot|tr|th|td|caption)$/]",
+          message: "Use the Table kit from @/components/ui/table (X-42).",
+        },
+        {
+          selector:
+            "JSXOpeningElement[name.name=/^Empty(Header|Title|Description|Content|Media)?$/]",
+          message:
+            "Use EmptyState from @/components/states: the agent line first, then 1-3 next steps (X-42).",
+        },
+        {
+          selector:
+            "JSXOpeningElement[name.name!='figure'] > JSXAttribute[name.name='className'] Literal[value=/\\bborder-dashed\\b/]",
+          message:
+            "A dashed box is the empty state: use EmptyState from @/components/states (X-42).",
+        },
+        {
+          selector: "JSXText[value=/^\\s*No\\s[^]*\\byet\\.\\s*$/]",
+          message:
+            "An empty list says what to do next: use EmptyState from @/components/states (X-42).",
+        },
+      ],
+    },
   },
   prettier,
 );

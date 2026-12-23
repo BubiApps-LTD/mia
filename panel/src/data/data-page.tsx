@@ -626,7 +626,20 @@ function FreshnessPanel({
           <>
             <p className="text-xs text-muted-foreground">{f.provenance}</p>
             {groups.length === 0 ? (
-              <p className="text-muted-foreground">No data feed has synced here yet.</p>
+              <EmptyState
+                compact
+                title="No data feed has synced here yet"
+                ask="Ask your agent to read the sync status and tell you when the first sync ends."
+                steps={[
+                  <Link
+                    key="connections"
+                    to="/connections"
+                    className="font-medium text-primary underline"
+                  >
+                    View sync status
+                  </Link>,
+                ]}
+              />
             ) : (
               groups.map((g) => (
                 <section key={g.key} aria-label={g.label} className="space-y-1">
@@ -839,11 +852,15 @@ function NoDataYet({ connections }: { connections: readonly ConnectionSummary[] 
       <EmptyState
         icon={DatabaseIcon}
         title="No data yet"
-        action={
-          <Button asChild>
+        ask="Ask your agent to connect your first source."
+        steps={[
+          <Button key="connect" asChild>
             <Link to="/connections">Connect a source</Link>
-          </Button>
-        }
+          </Button>,
+          <Link key="agent" to="/agents" className="font-medium text-primary underline">
+            Connect your agent
+          </Link>,
+        ]}
       >
         No data yet. Connect a source and MIA starts the first sync; tables appear here after it.
       </EmptyState>
@@ -853,8 +870,9 @@ function NoDataYet({ connections }: { connections: readonly ConnectionSummary[] 
     <EmptyState
       icon={DatabaseIcon}
       title="The first sync is running"
-      action={
-        <Button asChild>
+      ask="Ask your agent to read the sync status and tell you when the first tables arrive."
+      steps={[
+        <Button key="status" asChild>
           {connected.length === 1 ? (
             <Link to="/connections/$connectionId" params={{ connectionId: first.connection_id }}>
               View sync status
@@ -862,8 +880,8 @@ function NoDataYet({ connections }: { connections: readonly ConnectionSummary[] 
           ) : (
             <Link to="/connections">View sync status</Link>
           )}
-        </Button>
-      }
+        </Button>,
+      ]}
     >
       {connected.length === 1
         ? `${first.display_name} is connected. Its first sync hasn't finished yet; tables appear here when it does.`

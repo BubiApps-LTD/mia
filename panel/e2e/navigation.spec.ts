@@ -1101,3 +1101,81 @@ for (const theme of ["light", "dark"] as const) {
     });
   }
 }
+
+// P24.08 (G-A11Y, docs/panel/panel.md#command-palette): a keyboard-only walk through the panel. Ctrl K opens
+// the palette, typing and Enter open a page, G then a letter reaches every sidebar page without a pointer,
+// and the palette passes axe in both themes; its captures go to captures/p2408/<theme>/ (or
+// MIA_P2408_CAPTURE_DIR) for G-VISUAL.
+const P2408_OUT =
+  process.env["MIA_P2408_CAPTURE_DIR"] ||
+  join(dirname(fileURLToPath(import.meta.url)), "..", "captures", "p2408");
+
+test("keyboard only: the palette and G sequences reach every sidebar page (P24.08)", async ({
+  page,
+}) => {
+  await openAt(page, "/");
+  await page.keyboard.press("Control+k");
+  const palette = page.getByRole("dialog", { name: "Command palette" });
+  await expect(palette).toBeVisible();
+  await expect(palette.getByRole("combobox")).toBeFocused();
+  await page.keyboard.type("approvals");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL((url) => url.pathname === "/actions");
+  await expect(palette).toBeHidden();
+  const keys: [string, string][] = [
+    ["h", "/"],
+    ["y", "/activity"],
+    ["p", "/projects"],
+    ["d", "/data"],
+    ["c", "/connections"],
+    ["k", "/agents"],
+    ["s", "/settings/general"],
+    ["a", "/actions"],
+  ];
+  for (const [key, target] of keys) {
+    // the page area must not hold the focus in a field, where G is a letter
+    await page.getByRole("main").focus();
+    await page.keyboard.press("g");
+    await page.keyboard.press(key);
+    await expect(page).toHaveURL((url) => url.pathname === target);
+    await expectShell(page, target);
+  }
+  // G then an unknown key stays put
+  await page.getByRole("main").focus();
+  await page.keyboard.press("g");
+  await page.keyboard.press("x");
+  await expect(page).toHaveURL((url) => url.pathname === "/actions");
+  // the top bar's Search button opens the same palette, and Escape closes it
+  await page.getByRole("button", { name: "Search" }).click();
+  await expect(palette).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(palette).toBeHidden();
+});
+
+for (const theme of ["light", "dark"] as const) {
+  test(`P24.08 the command palette (${theme}) is captured and passes axe`, async ({ page }) => {
+    await page.addInitScript((value) => {
+      (
+        globalThis as unknown as { localStorage: { setItem: (k: string, v: string) => void } }
+      ).localStorage.setItem("mia.theme", value);
+    }, theme);
+    await openAt(page, "/");
+    await page.keyboard.press("Control+k");
+    const palette = page.getByRole("dialog", { name: "Command palette" });
+    await expect(palette.getByText("Go to", { exact: true })).toBeVisible();
+    expect(await blockingFindings(page), `axe on the palette (${theme})`).toEqual([]);
+    const folder = join(P2408_OUT, theme);
+    mkdirSync(folder, { recursive: true });
+    await page.screenshot({ path: join(folder, "palette.png") });
+    await page.keyboard.type("snap");
+    await expect(palette.getByRole("option", { name: /^Snap Notes/ }).first()).toBeVisible();
+    expect(await blockingFindings(page), `axe on the palette search (${theme})`).toEqual([]);
+    await page.screenshot({ path: join(folder, "palette-search.png") });
+    await page.keyboard.press("Escape");
+    // an empty list: the agent line first, then the next steps
+    await openAt(page, "/activity");
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: join(folder, "activity-empty.png"), fullPage: true });
+    expect(existsSync(join(folder, "palette.png")), "G-VISUAL capture").toBe(true);
+  });
+}

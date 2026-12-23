@@ -6,7 +6,7 @@ import { useState } from "react";
 import type { McpIssuedToken, McpTab, McpTokenInfo } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
 import { MCP_QUERY_KEY, useMcpTab } from "@/api/queries";
-import { QueryFallback } from "@/components/states";
+import { EmptyState, QueryFallback } from "@/components/states";
 import { ErrorText } from "@/components/form";
 import {
   AlertDialog,
@@ -198,11 +198,27 @@ export function McpPage() {
                 Tokens ({ownTokens.length})
               </h2>
               {ownTokens.length === 0 ? (
-                <p className="text-muted-foreground">
+                <EmptyState
+                  compact
+                  title={helperTokens.length === 0 ? "No token yet" : "No token made here yet"}
+                  ask="Ask your agent to connect to MIA once you have set up its client."
+                  steps={[
+                    <Button
+                      key="connect"
+                      type="button"
+                      variant="outline"
+                      onClick={() => {
+                        setSection("connect");
+                      }}
+                    >
+                      Connect your agent
+                    </Button>,
+                  ]}
+                >
                   {helperTokens.length === 0
-                    ? "No token yet; MIA refuses every agent request. Create one under Connect your agent."
-                    : "No token made here yet; only the header helper tokens below reach MIA."}
-                </p>
+                    ? "MIA refuses every agent request until a token exists."
+                    : "Only the header helper tokens below reach MIA."}
+                </EmptyState>
               ) : (
                 <ul className="space-y-2" aria-label="Tokens">
                   {ownTokens.map((token) => (

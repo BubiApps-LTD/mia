@@ -16,7 +16,7 @@ import {
   memoryTitle,
 } from "@/actions/inbox";
 import { InboxDetail, InboxStateBadge } from "@/actions/inbox-detail";
-import { QueryFallback } from "@/components/states";
+import { EmptyState, QueryFallback } from "@/components/states";
 import { StatusHeader } from "@/components/status-header";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -218,15 +218,32 @@ export function ActionsPage({ search }: { search: InboxSearch }) {
           {list.data === undefined ? null : (
             <div className="grid gap-4 lg:grid-cols-[minmax(0,24rem)_minmax(0,1fr)]">
               {shown.length === 0 ? (
-                <p className="rounded-lg border border-dashed border-border p-6 text-center text-muted-foreground">
+                <EmptyState
+                  compact
+                  title={
+                    view === "open"
+                      ? kind === "all"
+                        ? "Nothing waits for you"
+                        : "Nothing of this kind waits for you"
+                      : kind === "memory"
+                        ? "Decided memory edits are in each note's History"
+                        : "No decided ad changes yet"
+                  }
+                  ask="Ask your agent to look for ad changes worth making and suggest them here."
+                  steps={[
+                    <Link
+                      key="activity"
+                      to="/activity"
+                      className="font-medium text-primary underline"
+                    >
+                      See what your agent did
+                    </Link>,
+                  ]}
+                >
                   {view === "open"
-                    ? kind === "all"
-                      ? "Nothing waits for you. When your agent suggests an ad change or holds a memory edit for you, it shows up here."
-                      : "Nothing of this kind waits for you."
-                    : kind === "memory"
-                      ? "Decided memory edits are in each note's History and in Activity."
-                      : "No decided ad changes yet."}
-                </p>
+                    ? "When your agent suggests an ad change or holds a memory edit for you, it shows up here."
+                    : "Every decision is also in Activity."}
+                </EmptyState>
               ) : (
                 <ul className="min-w-0 space-y-2" aria-label="Inbox">
                   {shown.map((item) => (

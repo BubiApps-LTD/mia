@@ -254,7 +254,7 @@ export function clientSteps(client: ClientId, ctx: ClientContext): ClientStep[] 
         },
         {
           title: "Check the connection",
-          text: "Ask your agent which tools MIA has. It lists tools such as projects_list and sql_query.",
+          text: "Ask your agent what MIA can do. It answers with things like listing your projects and running a query on your data.",
           check: true,
         },
       ];
@@ -269,8 +269,8 @@ export function handOverPrompt(client: ClientId, endpoint: string): string {
   const label = CLIENTS.find((c) => c.id === client)?.label ?? "Other";
   return `Connect to my MIA server at ${endpoint}.
 Client: ${label}. I set up the client myself; never ask me to paste a token or a key into this chat.
-Call setup_status first and tell me what is missing.
-For a source key, use connection_credential_link and send me the link.`;
+First check MIA's setup status and tell me what is missing.
+When a source needs a key, make a one-time key entry page and send me its link.`;
 }
 
 /** "Waiting for first call…" until the call log has a call, then "Last call 12 min ago". */

@@ -23,7 +23,8 @@ import { cn } from "@/lib/utils";
 // - Loading: a skeleton shaped like the content, shown only after 300 ms so a fast answer never
 //   flashes; never a full-page spinner.
 // - Error: what happened + Retry, in a danger callout. Errors are never toasts.
-// - Empty: an icon tile, a title, one or two sentences and one action.
+// - Empty: an icon tile, a title, one or two sentences and two to four next steps, the agent line first
+//   (P24.08).
 
 export type SkeletonShape = "rows" | "cards" | "detail";
 
@@ -119,30 +120,61 @@ export function ErrorState({
   );
 }
 
-/** The one empty state of a region: icon tile, title, a sentence or two and one action. */
+/** The next steps of an empty state besides the agent line: one to three (P24.08, 2–4 in all). */
+export type NextSteps =
+  | readonly [ReactNode]
+  | readonly [ReactNode, ReactNode]
+  | readonly [ReactNode, ReactNode, ReactNode];
+
+/**
+ * The one empty state of a list or region (P24.08, ux-audit X-42): an icon tile, a title, a sentence or
+ * two, then the next steps, the agent path first: `ask` is the "Ask your agent to …" line, `steps` the
+ * one to three things the person can do here. `compact` drops the icon tile and the large padding, for
+ * a list inside a card or a form.
+ */
 export function EmptyState({
   icon: Icon,
   title,
   children,
-  action,
+  ask,
+  steps,
+  compact = false,
   className,
 }: {
-  icon: LucideIcon;
+  icon?: LucideIcon;
   title: string;
   children?: ReactNode;
-  action?: ReactNode;
+  ask: `Ask your agent ${string}`;
+  steps: NextSteps;
+  compact?: boolean;
   className?: string;
 }) {
   return (
-    <Empty data-state="empty" className={cn("border border-dashed border-border", className)}>
+    <Empty
+      data-state="empty"
+      className={cn("border border-dashed border-border", compact && "gap-3 p-4 md:p-6", className)}
+    >
       <EmptyHeader>
-        <EmptyMedia variant="icon">
-          <Icon aria-hidden="true" />
-        </EmptyMedia>
+        {Icon === undefined || compact ? null : (
+          <EmptyMedia variant="icon">
+            <Icon aria-hidden="true" />
+          </EmptyMedia>
+        )}
         <EmptyTitle>{title}</EmptyTitle>
         {children === undefined ? null : <EmptyDescription>{children}</EmptyDescription>}
       </EmptyHeader>
-      {action === undefined ? null : <EmptyContent>{action}</EmptyContent>}
+      <EmptyContent>
+        <ul aria-label="Next steps" className="flex w-full flex-col items-center gap-3">
+          <li data-step="agent" className="text-muted-foreground">
+            {ask}
+          </li>
+          {steps.map((step, n) => (
+            <li key={n} data-step="person">
+              {step}
+            </li>
+          ))}
+        </ul>
+      </EmptyContent>
     </Empty>
   );
 }

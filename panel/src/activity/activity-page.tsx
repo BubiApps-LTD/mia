@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { Link } from "@tanstack/react-router";
 import { ActivityIcon, DownloadIcon } from "lucide-react";
 import { useId, useState } from "react";
 
@@ -9,6 +10,7 @@ import { EmptyState, QueryFallback } from "@/components/states";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { formatUtc } from "@/connections/shared";
+import { plainSummary } from "@/lib/tool-words";
 import { SELECT_CLASS } from "@/projects/shared";
 
 type Kind = NonNullable<ActivityFilters["kind"]>;
@@ -86,7 +88,7 @@ function SessionCalls({ event }: { event: ActivityEvent }) {
         {calls.map((call, n) => (
           <li key={`${call.at}-${String(n)}`} className="space-y-1">
             <p>
-              <time dateTime={call.at}>{formatUtc(call.at)}</time> · <code>{call.summary}</code>
+              <time dateTime={call.at}>{formatUtc(call.at)}</time> · {plainSummary(call.summary)}
               {callCost(call)}
             </p>
             {call.arguments === undefined || call.arguments === null ? null : (
@@ -120,7 +122,7 @@ function EventRow({ event }: { event: ActivityEvent }) {
           <Projects event={event} />
         </span>
       </div>
-      <p className="text-sm">{event.summary}</p>
+      <p className="text-sm">{plainSummary(event.summary)}</p>
       {event.detail === undefined || event.detail === null ? null : (
         <Untrusted label="Text from an agent, a person or a source" text={event.detail} />
       )}
@@ -285,10 +287,24 @@ export function ActivityPage() {
         <EmptyState
           icon={ActivityIcon}
           title={filtered ? "Nothing matches these filters" : "Nothing happened yet"}
+          ask={
+            filtered
+              ? "Ask your agent to read the activity for the days you need."
+              : "Ask your agent a question about your apps; its requests show up here."
+          }
+          steps={
+            filtered
+              ? ["Clear a filter or pick other days."]
+              : [
+                  <Link key="agent" to="/agents" className="font-medium text-primary underline">
+                    Connect your agent
+                  </Link>,
+                ]
+          }
         >
           {filtered
-            ? "Clear a filter or pick other days."
-            : "Ask your agent a question about your apps; its requests show up here, with your own steps and MIA's syncs."}
+            ? "No activity matches the project, kind, person and days you chose."
+            : "Your agent's requests, your own steps and MIA's syncs show up here."}
         </EmptyState>
       ) : (
         <>

@@ -16,7 +16,7 @@ import {
   words,
 } from "@/actions/shared";
 import { accountLabel } from "@/lib/ad-account";
-import { QueryFallback } from "@/components/states";
+import { EmptyState, QueryFallback } from "@/components/states";
 import { ErrorText, Field } from "@/components/form";
 import { SwitchField } from "@/components/switch-field";
 import {
@@ -517,7 +517,12 @@ function Ceilings({ settings }: { settings: WriteSettings }) {
         a campaign without one.
       </p>
       {settings.ceilings.length === 0 ? (
-        <p className="text-sm">No ceiling yet.</p>
+        <EmptyState
+          compact
+          title="No ceiling yet"
+          ask="Ask your agent to list your campaigns' daily budgets so you can pick the ceilings."
+          steps={["Then set a ceiling per campaign with the form below."]}
+        />
       ) : (
         <ul className="space-y-1 text-sm" aria-label="Budget ceilings">
           {settings.ceilings.map((c) => {
@@ -760,7 +765,13 @@ export function GuardrailsPage() {
               Recent changes to these settings
             </summary>
             {data.events.length === 0 ? (
-              <p className="mt-1">No change yet.</p>
+              <EmptyState
+                compact
+                className="mt-1"
+                title="No change yet"
+                ask="Ask your agent to read the guardrails and explain each limit."
+                steps={["Changes you make on this page show up here."]}
+              />
             ) : (
               <ul className="mt-1 space-y-1" aria-label="Setting changes">
                 {data.events.map((e, n) => (

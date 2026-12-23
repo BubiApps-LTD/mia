@@ -7,6 +7,15 @@ import type { OpenRequest } from "@/api/client";
 import { useOpenRequests } from "@/api/queries";
 import { EmptyState, QueryState } from "@/components/states";
 import { formatUtc } from "@/connections/shared";
+import {
+  Table,
+  TableHeader,
+  TableBody,
+  TableRow,
+  TableHead,
+  TableCell,
+  TableCaption,
+} from "@/components/ui/table";
 
 /** What the open page asks the human to do, in the panel's words (P24.10). */
 function requestPurposeText(request: OpenRequest): string {
@@ -54,45 +63,66 @@ export function OpenRequests() {
       <QueryState query={requests} label="open requests">
         {({ requests: list }) =>
           list.length === 0 ? (
-            <EmptyState icon={KeyRoundIcon} title="No open requests">
+            <EmptyState
+              icon={KeyRoundIcon}
+              title="No open requests"
+              ask="Ask your agent to check which of your sources still need a key."
+              steps={[
+                <Link key="activity" to="/activity" className="font-medium text-primary underline">
+                  See what your agent did
+                </Link>,
+              ]}
+            >
               When your agent needs a key, a sign-in or your review, its page waits here until you
               use it or it expires.
             </EmptyState>
           ) : (
-            <table className="w-full text-left text-sm">
-              <caption className="sr-only">Open key, sign-in and review requests</caption>
-              <thead>
-                <tr className="border-b-2 border-border">
-                  <th scope="col" className="py-2">
+            <Table className="w-full text-left text-sm">
+              <TableCaption className="sr-only">Open key, sign-in and review requests</TableCaption>
+              <TableHeader>
+                <TableRow className="border-b-2 border-border">
+                  <TableHead scope="col" className="py-2 whitespace-normal">
                     Request
-                  </th>
-                  <th scope="col">For</th>
-                  <th scope="col">Asked by</th>
-                  <th scope="col">Project</th>
-                  <th scope="col">Expires</th>
-                </tr>
-              </thead>
-              <tbody>
+                  </TableHead>
+                  <TableHead className="whitespace-normal" scope="col">
+                    For
+                  </TableHead>
+                  <TableHead className="whitespace-normal" scope="col">
+                    Asked by
+                  </TableHead>
+                  <TableHead className="whitespace-normal" scope="col">
+                    Project
+                  </TableHead>
+                  <TableHead className="whitespace-normal" scope="col">
+                    Expires
+                  </TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
                 {list.map((r) => (
-                  <tr
+                  <TableRow
                     key={`${r.purpose}:${r.connection_id ?? r.action_id ?? ""}:${r.created_at}:${r.expires_at}`}
                     className="border-b border-border"
                   >
-                    <td className="py-2 pr-3 font-medium">{requestPurposeText(r)}</td>
-                    <td className="pr-3 break-words">
+                    <TableCell className="py-2 pr-3 font-medium whitespace-normal">
+                      {requestPurposeText(r)}
+                    </TableCell>
+                    <TableCell className="pr-3 break-words whitespace-normal">
                       <RequestTarget request={r} />
-                    </td>
-                    <td className="pr-3 break-words">{r.requester}</td>
-                    <td className="pr-3 break-words">
+                    </TableCell>
+                    <TableCell className="pr-3 break-words whitespace-normal">
+                      {r.requester}
+                    </TableCell>
+                    <TableCell className="pr-3 break-words whitespace-normal">
                       {r.project_name ?? <span className="text-muted-foreground">No project</span>}
-                    </td>
-                    <td>
+                    </TableCell>
+                    <TableCell className="whitespace-normal">
                       <time dateTime={r.expires_at}>{formatUtc(r.expires_at)}</time>
-                    </td>
-                  </tr>
+                    </TableCell>
+                  </TableRow>
                 ))}
-              </tbody>
-            </table>
+              </TableBody>
+            </Table>
           )
         }
       </QueryState>

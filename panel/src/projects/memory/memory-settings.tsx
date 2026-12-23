@@ -12,6 +12,15 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { renderMarkdown } from "@/projects/memory/markdown";
+import {
+  Table,
+  TableHeader,
+  TableBody,
+  TableRow,
+  TableHead,
+  TableCell,
+  TableCaption,
+} from "@/components/ui/table";
 
 // P19.05 (docs/panel/panel.md#settings-tab): the project Settings tab's Memory card. Memory on or off and the
 // support e-mail agents can also set (`memory_settings_set`); "Review every agent write" stays with the
@@ -198,29 +207,32 @@ function MemorySettingsForm({
         <p className="text-sm text-muted-foreground">
           MIA refuses any write, yours or an agent&apos;s, that would pass these limits.
         </p>
-        <table className="w-full text-sm">
-          <caption className="sr-only">Memory limits</caption>
-          <thead>
-            <tr className="border-b border-border text-left">
-              <th scope="col" className="py-1 pr-3 font-medium">
+        <Table className="w-full text-sm">
+          <TableCaption className="sr-only">Memory limits</TableCaption>
+          <TableHeader>
+            <TableRow className="border-b border-border text-left">
+              <TableHead scope="col" className="py-1 pr-3 font-medium whitespace-normal">
                 Limit
-              </th>
-              <th scope="col" className="py-1 font-medium">
+              </TableHead>
+              <TableHead scope="col" className="py-1 font-medium whitespace-normal">
                 Value
-              </th>
-            </tr>
-          </thead>
-          <tbody>
+              </TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
             {settings.limits.map((row) => (
-              <tr key={row.limit} className="border-b border-border/60 align-top">
-                <th scope="row" className="py-1 pr-3 text-left font-normal">
+              <TableRow key={row.limit} className="border-b border-border/60 align-top">
+                <TableHead
+                  scope="row"
+                  className="py-1 pr-3 text-left font-normal whitespace-normal"
+                >
                   {row.limit}
-                </th>
-                <td className="py-1 tabular-nums">{row.value}</td>
-              </tr>
+                </TableHead>
+                <TableCell className="py-1 whitespace-normal tabular-nums">{row.value}</TableCell>
+              </TableRow>
             ))}
-          </tbody>
-        </table>
+          </TableBody>
+        </Table>
       </div>
 
       <details className="rounded-md border border-border p-3">

@@ -33,6 +33,15 @@ import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { lineDiff, revisionText, sideBySide } from "@/projects/memory/editing";
 import { parseRepoSource } from "@/projects/repo-source";
+import {
+  Table,
+  TableHeader,
+  TableBody,
+  TableRow,
+  TableHead,
+  TableCell,
+  TableCaption,
+} from "@/components/ui/table";
 
 // P19.03 (docs/panel/panel.md#memory-tab): every change to a note can be inspected and undone in two
 // clicks. The history drawer (`?history=true`) lists the kept revisions newest first with who wrote them,
@@ -144,21 +153,25 @@ function SideBySide({
   const rows = sideBySide(before === undefined ? "" : revisionText(before), revisionText(after));
   const cell = "w-1/2 px-2 align-top font-mono text-xs leading-5 whitespace-pre-wrap break-words";
   return (
-    <table className="w-full table-fixed border-collapse rounded-md border">
-      <caption className="sr-only">{diffName(before, after)}</caption>
-      <thead>
-        <tr className="border-b text-left text-xs text-muted-foreground">
-          <th scope="col" className="px-2 py-1 font-medium">
+    <Table className="w-full table-fixed border-collapse rounded-md border">
+      <TableCaption className="sr-only">{diffName(before, after)}</TableCaption>
+      <TableHeader>
+        <TableRow className="border-b text-left text-xs text-muted-foreground">
+          <TableHead scope="col" className="px-2 py-1 font-medium whitespace-normal">
             {before === undefined ? "Before (none)" : `r${String(before.revision)}`}
-          </th>
-          <th scope="col" className="px-2 py-1 font-medium">{`r${String(after.revision)}`}</th>
-        </tr>
-      </thead>
-      <tbody>
+          </TableHead>
+          <TableHead
+            scope="col"
+            className="px-2 py-1 font-medium whitespace-normal"
+          >{`r${String(after.revision)}`}</TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
         {rows.map((row, i) => (
-          <tr key={i} data-change={row.change}>
-            <td
+          <TableRow key={i} data-change={row.change}>
+            <TableCell
               className={cn(
+                "whitespace-normal",
                 cell,
                 (row.change === "removed" || row.change === "changed") && "bg-destructive/15",
               )}
@@ -169,9 +182,10 @@ function SideBySide({
                   {row.left}
                 </>
               )}
-            </td>
-            <td
+            </TableCell>
+            <TableCell
               className={cn(
+                "whitespace-normal",
                 cell,
                 (row.change === "added" || row.change === "changed") && "bg-success/15",
               )}
@@ -182,11 +196,11 @@ function SideBySide({
                   {row.right}
                 </>
               )}
-            </td>
-          </tr>
+            </TableCell>
+          </TableRow>
         ))}
-      </tbody>
-    </table>
+      </TableBody>
+    </Table>
   );
 }
 

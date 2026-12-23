@@ -23,6 +23,15 @@ import { isProviderId } from "@/sources/shared";
 import { groupByState } from "@/connections/groups";
 import { FRESHNESS_WORDS, summarizeFreshness } from "@/shell/freshness";
 import { SourceCatalogDialog } from "@/sources/source-catalog";
+import {
+  Table,
+  TableHeader,
+  TableBody,
+  TableRow,
+  TableHead,
+  TableCell,
+  TableCaption,
+} from "@/components/ui/table";
 
 function ConnectionMark({ connection }: { connection: ConnectionSummary }) {
   return isProviderId(connection.source) ? (
@@ -117,42 +126,56 @@ export function ConnectionsList() {
             <EmptyState
               icon={PlugIcon}
               title="No connections yet"
-              action={<SourceCatalogDialog projectId={null} />}
+              ask="Ask your agent to connect your first source; it sends you a page for the key."
+              steps={[
+                <SourceCatalogDialog key="catalog" projectId={null} />,
+                <Link key="agent" to="/agents" className="font-medium text-primary underline">
+                  Connect your agent first
+                </Link>,
+              ]}
             >
               Connect a source to start pulling its data. A shared account is connected once and
               then assigned to your projects.
             </EmptyState>
           ) : (
-            <table className="w-full text-left text-sm">
-              <caption className="sr-only">Saved connections</caption>
-              <thead>
-                <tr className="border-b-2 border-border">
-                  <th scope="col" className="py-2">
+            <Table className="w-full text-left text-sm">
+              <TableCaption className="sr-only">Saved connections</TableCaption>
+              <TableHeader>
+                <TableRow className="border-b-2 border-border">
+                  <TableHead scope="col" className="py-2 whitespace-normal">
                     Connection
-                  </th>
-                  <th scope="col">Kind</th>
-                  <th scope="col">Status</th>
-                  <th scope="col">Sync</th>
-                  <th scope="col">Projects</th>
-                </tr>
-              </thead>
+                  </TableHead>
+                  <TableHead className="whitespace-normal" scope="col">
+                    Kind
+                  </TableHead>
+                  <TableHead className="whitespace-normal" scope="col">
+                    Status
+                  </TableHead>
+                  <TableHead className="whitespace-normal" scope="col">
+                    Sync
+                  </TableHead>
+                  <TableHead className="whitespace-normal" scope="col">
+                    Projects
+                  </TableHead>
+                </TableRow>
+              </TableHeader>
               {groupByState(list).map(({ bucket, connections: group }) => (
-                <tbody
+                <TableBody
                   key={bucket}
                   aria-label={`${FRESHNESS_WORDS[bucket]} (${String(group.length)})`}
                 >
-                  <tr className="border-b border-border">
-                    <th
+                  <TableRow className="border-b border-border">
+                    <TableHead
                       scope="rowgroup"
                       colSpan={5}
-                      className="pt-4 pb-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase"
+                      className="pt-4 pb-1 text-xs font-semibold tracking-wide whitespace-normal text-muted-foreground uppercase"
                     >
                       {FRESHNESS_WORDS[bucket]} · {String(group.length)}
-                    </th>
-                  </tr>
+                    </TableHead>
+                  </TableRow>
                   {group.map((c) => (
-                    <tr key={c.connection_id} className="border-b border-border">
-                      <td className="py-2 pr-3">
+                    <TableRow key={c.connection_id} className="border-b border-border">
+                      <TableCell className="py-2 pr-3 whitespace-normal">
                         <span className="flex items-center gap-3">
                           <ConnectionMark connection={c} />
                           <Link
@@ -163,28 +186,28 @@ export function ConnectionsList() {
                             {c.display_name}
                           </Link>
                         </span>
-                      </td>
-                      <td className="pr-3">
+                      </TableCell>
+                      <TableCell className="pr-3 whitespace-normal">
                         <KindBadge level={c.level} />
-                      </td>
-                      <td className="pr-3">
+                      </TableCell>
+                      <TableCell className="pr-3 whitespace-normal">
                         <HealthBadge connection={c} />
-                      </td>
-                      <td className="pr-3">
+                      </TableCell>
+                      <TableCell className="pr-3 whitespace-normal">
                         <SyncLine
                           connection={c}
                           className="text-sm"
                           fallback={noSyncReason(c) ?? "Not syncing"}
                         />
-                      </td>
-                      <td>
+                      </TableCell>
+                      <TableCell className="whitespace-normal">
                         <AssignedProjects connection={c} projectNames={projectNames} />
-                      </td>
-                    </tr>
+                      </TableCell>
+                    </TableRow>
                   ))}
-                </tbody>
+                </TableBody>
               ))}
-            </table>
+            </Table>
           )
         }
       </QueryState>

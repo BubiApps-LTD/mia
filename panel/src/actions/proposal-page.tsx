@@ -157,9 +157,9 @@ export function DiffTable({ action }: { action: ActionReview }) {
         <TableBody>
           {action.diff.map((row) => (
             <TableRow key={row.field}>
-              <th scope="row" className="px-2 py-1 text-left font-mono text-xs font-medium">
+              <TableHead scope="row" className="h-auto px-2 py-1 font-mono text-xs">
                 {row.field}
-              </th>
+              </TableHead>
               <TableCell className="py-1">{valueText(row.before)}</TableCell>
               <TableCell className="py-1 font-medium">{valueText(row.after)}</TableCell>
             </TableRow>

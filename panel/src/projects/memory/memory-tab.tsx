@@ -20,7 +20,7 @@ import {
 } from "@/api/queries";
 import { ErrorText } from "@/components/form";
 import { ListSearch, NoMatches } from "@/components/list-search";
-import { QueryFallback } from "@/components/states";
+import { EmptyState, QueryFallback } from "@/components/states";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { formatUtc } from "@/connections/shared";
@@ -389,7 +389,12 @@ function Changes({ projectId }: { projectId: string }) {
       {events === undefined ? (
         <QueryFallback query={activity} label="the memory changes" />
       ) : events.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No memory changes in this project yet.</p>
+        <EmptyState
+          compact
+          title="No memory changes in this project yet"
+          ask="Ask your agent to write down what it learned about this project in its memory."
+          steps={["Notes you write or edit on the Notes view show up here too."]}
+        />
       ) : (
         <>
           <ul aria-label="Memory changes" className="divide-y divide-border">

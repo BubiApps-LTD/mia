@@ -8,7 +8,7 @@ import { useState } from "react";
 import type { ActivityEvent, SetupState } from "@/api/client";
 import { useActivity, useConnections, useMcpTab, useProjects, useSetupState } from "@/api/queries";
 import { CopyCommand } from "@/components/copy-command";
-import { ErrorState, LoadingState, QueryFallback } from "@/components/states";
+import { EmptyState, ErrorState, LoadingState, QueryFallback } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { formatUtc } from "@/connections/shared";
 import {
@@ -18,6 +18,7 @@ import {
   projectFreshness,
 } from "@/home/needs-you";
 import { useNeedsYou } from "@/home/use-needs-you";
+import { plainSummary } from "@/lib/tool-words";
 import { cn } from "@/lib/utils";
 import { FreshnessIcon } from "@/shell/freshness-pill";
 import { FRESHNESS_TONE_CLASS } from "@/shell/freshness";
@@ -168,8 +169,11 @@ function AgentActivity({ query }: { query: ReturnType<typeof useActivity> }) {
                 {projectsText(s)} · {s.call_count ?? s.calls?.length ?? 0}{" "}
                 {(s.call_count ?? 0) === 1 ? "call" : "calls"}
               </p>
-              <p className={cn("text-sm text-muted-foreground", WHOLE)} title={s.summary}>
-                {s.summary}
+              <p
+                className={cn("text-sm text-muted-foreground", WHOLE)}
+                title={plainSummary(s.summary)}
+              >
+                {plainSummary(s.summary)}
               </p>
             </li>
           ))}
@@ -190,13 +194,22 @@ function MemoryChanges() {
       {events === undefined ? (
         <QueryFallback query={query} label="memory changes" />
       ) : events.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No memory changes yet.</p>
+        <EmptyState
+          compact
+          title="No memory changes yet"
+          ask="Ask your agent to write down what it learns about each project in its memory."
+          steps={[
+            <Link key="projects" to="/projects" className="font-medium text-primary underline">
+              Open a project&apos;s Memory tab
+            </Link>,
+          ]}
+        />
       ) : (
         <ul aria-label="Memory changes" className="divide-y divide-border">
           {events.map((e) => (
             <li key={e.event_id} className="space-y-0.5 py-2">
-              <p className={cn("text-sm", WHOLE)} title={`${e.actor}: ${e.summary}`}>
-                <span className="font-medium">{e.actor}</span> {e.summary}
+              <p className={cn("text-sm", WHOLE)} title={`${e.actor}: ${plainSummary(e.summary)}`}>
+                <span className="font-medium">{e.actor}</span> {plainSummary(e.summary)}
               </p>
               <p className="text-xs text-muted-foreground">
                 {e.projects.map((p) => p.name).join(", ") || "All projects"} · {formatUtc(e.at)}
@@ -233,7 +246,20 @@ function FreshnessSection() {
           <QueryFallback query={projects} label="freshness" />
         )
       ) : rows.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No source is connected to a project yet.</p>
+        <EmptyState
+          compact
+          title="No source is connected to a project yet"
+          ask="Ask your agent to connect your sources; it sends you a page for each key."
+          steps={[
+            <Link
+              key="connections"
+              to="/connections"
+              className="font-medium text-primary underline"
+            >
+              Connect a source
+            </Link>,
+          ]}
+        />
       ) : (
         <ul aria-label="Freshness by project and source" className="space-y-3">
           {rows.map((row) => (

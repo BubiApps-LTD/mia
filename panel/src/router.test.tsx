@@ -70,7 +70,7 @@ const PAGES: Record<string, { path: string; text: string; signedOut?: true }> = 
     text: "All good: nothing needs your attention.",
   },
   "/projects/$projectId/sources": { path: "/projects/p-1/sources", text: "Add more sources" },
-  "/projects/$projectId/apps": { path: "/projects/p-1/apps", text: "No apps yet." },
+  "/projects/$projectId/apps": { path: "/projects/p-1/apps", text: "No apps yet" },
   "/projects/$projectId/repos": { path: "/projects/p-1/repos", text: "Loading repositories…" },
   "/projects/$projectId/skan": {
     path: "/projects/p-1/skan",

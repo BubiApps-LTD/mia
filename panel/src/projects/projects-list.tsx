@@ -119,13 +119,17 @@ export function ProjectsList() {
         <EmptyState
           icon={BoxesIcon}
           title="Create your first project"
-          action={
-            <Button asChild>
+          ask="Ask your agent to set up MIA for your apps; it creates the projects."
+          steps={[
+            <Button key="new" asChild>
               <Link to="/projects" hash="new-project">
                 New project
               </Link>
-            </Button>
-          }
+            </Button>,
+            <Link key="agent" to="/agents" className="font-medium text-primary underline">
+              Connect your agent
+            </Link>,
+          ]}
         >
           A project groups the apps whose data your agent should see together.
         </EmptyState>

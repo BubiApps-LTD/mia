@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 import { type SyntheticEvent, useState } from "react";
 
-import { ErrorState, LoadingState } from "@/components/states";
+import { EmptyState, ErrorState, LoadingState } from "@/components/states";
 import type { ConnectionDetail, DiscoveredPartInfo, StreamInfo } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
 import { useConnection, useProjects, useWriteSettings } from "@/api/queries";
@@ -31,13 +31,6 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Empty,
-  EmptyContent,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyTitle,
-} from "@/components/ui/empty";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
@@ -45,11 +38,12 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import {
   Table,
-  TableBody,
-  TableCell,
-  TableHead,
   TableHeader,
+  TableBody,
   TableRow,
+  TableHead,
+  TableCell,
+  TableCaption,
 } from "@/components/ui/table";
 import { AssignDialog } from "@/connections/assign";
 import { HistoryImportControls } from "@/connections/history-import";
@@ -399,16 +393,14 @@ function AssignmentsSection({
           . Everything this key reads goes to that project, so there is nothing to assign.
         </p>
       ) : detail.bindings.length === 0 ? (
-        <Empty className="border border-dashed border-border p-6">
-          <EmptyHeader>
-            <EmptyTitle>Not assigned to a project yet</EmptyTitle>
-            <EmptyDescription>
-              Until a part of this connection is in a project, its data goes to no project.
-            </EmptyDescription>
-          </EmptyHeader>
-          <EmptyContent>
-            {canAssign ? (
+        <EmptyState
+          compact
+          title="Not assigned to a project yet"
+          ask="Ask your agent to assign this connection's accounts and apps to your projects."
+          steps={[
+            canAssign ? (
               <Button
+                key="assign"
                 onClick={() => {
                   onAssign(null);
                 }}
@@ -416,31 +408,39 @@ function AssignmentsSection({
                 Assign to a project
               </Button>
             ) : (
-              <p className="text-sm text-muted-foreground">Save a credential first.</p>
-            )}
-          </EmptyContent>
-        </Empty>
+              <span key="save" className="text-sm text-muted-foreground">
+                Save a credential first.
+              </span>
+            ),
+          ]}
+        >
+          Until a part of this connection is in a project, its data goes to no project.
+        </EmptyState>
       ) : (
-        <table className="w-full text-left text-sm">
-          <caption className="sr-only">
+        <Table className="w-full text-left text-sm">
+          <TableCaption className="sr-only">
             Accounts and apps of this connection and their projects
-          </caption>
-          <thead>
-            <tr className="border-b-2 border-border">
-              <th scope="col" className="py-2">
+          </TableCaption>
+          <TableHeader>
+            <TableRow className="border-b-2 border-border">
+              <TableHead scope="col" className="py-2 whitespace-normal">
                 Project
-              </th>
-              <th scope="col">Account or app</th>
-              <th scope="col">Added by</th>
-            </tr>
-          </thead>
-          <tbody>
+              </TableHead>
+              <TableHead className="whitespace-normal" scope="col">
+                Account or app
+              </TableHead>
+              <TableHead className="whitespace-normal" scope="col">
+                Added by
+              </TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
             {detail.bindings.map((b) => (
-              <tr
+              <TableRow
                 key={`${b.project_id}/${b.selector_type}/${b.selector_value}`}
                 className="border-b border-border"
               >
-                <td className="py-2">
+                <TableCell className="py-2 whitespace-normal">
                   <Link
                     to="/projects/$projectId"
                     params={{ projectId: b.project_id }}
@@ -448,13 +448,17 @@ function AssignmentsSection({
                   >
                     {b.project_name}
                   </Link>
-                </td>
-                <td>{partText(detail.connection.source, b)}</td>
-                <td>{b.method === "auto" ? "MIA" : "You"}</td>
-              </tr>
+                </TableCell>
+                <TableCell className="whitespace-normal">
+                  {partText(detail.connection.source, b)}
+                </TableCell>
+                <TableCell className="whitespace-normal">
+                  {b.method === "auto" ? "MIA" : "You"}
+                </TableCell>
+              </TableRow>
             ))}
-          </tbody>
-        </table>
+          </TableBody>
+        </Table>
       )}
       {discovery.busy ? (
         <p role="status" className="text-sm">
@@ -472,24 +476,28 @@ function AssignmentsSection({
           {pages.total === 0 ? (
             <NoMatches query={pages.query} />
           ) : (
-            <table className="w-full text-left text-sm">
-              <caption className="sr-only">Found with this credential</caption>
-              <thead>
-                <tr className="border-b-2 border-border">
-                  <th scope="col" className="py-2">
+            <Table className="w-full text-left text-sm">
+              <TableCaption className="sr-only">Found with this credential</TableCaption>
+              <TableHeader>
+                <TableRow className="border-b-2 border-border">
+                  <TableHead scope="col" className="py-2 whitespace-normal">
                     Account or app
-                  </th>
-                  <th scope="col">Project</th>
-                </tr>
-              </thead>
-              <tbody>
+                  </TableHead>
+                  <TableHead className="whitespace-normal" scope="col">
+                    Project
+                  </TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
                 {pages.items.map((part) => (
-                  <tr
+                  <TableRow
                     key={`${part.selector_type}/${part.selector_value}`}
                     className="border-b border-border"
                   >
-                    <td className="py-2">{discoveredText(detail.connection.source, part)}</td>
-                    <td>
+                    <TableCell className="py-2 whitespace-normal">
+                      {discoveredText(detail.connection.source, part)}
+                    </TableCell>
+                    <TableCell className="whitespace-normal">
                       {part.project_id !== null ? (
                         (part.project_name ?? part.project_id)
                       ) : (
@@ -504,11 +512,11 @@ function AssignmentsSection({
                           Assign
                         </Button>
                       )}
-                    </td>
-                  </tr>
+                    </TableCell>
+                  </TableRow>
                 ))}
-              </tbody>
-            </table>
+              </TableBody>
+            </Table>
           )}
           <ListPager pages={pages} label="Pages of what this credential sees" />
         </div>

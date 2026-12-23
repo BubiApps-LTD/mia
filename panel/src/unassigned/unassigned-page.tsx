@@ -8,17 +8,9 @@ import { type SyntheticEvent, useId, useState } from "react";
 import type { UnassignedItem, UnassignedList } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
 import { PROJECTS_QUERY_KEY, UNASSIGNED_QUERY_KEY, useUnassigned } from "@/api/queries";
-import { QueryFallback } from "@/components/states";
+import { EmptyState, QueryFallback } from "@/components/states";
 import { ErrorText } from "@/components/form";
 import { Button } from "@/components/ui/button";
-import {
-  Empty,
-  EmptyContent,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from "@/components/ui/empty";
 import { unassignedCount } from "@/connections/state";
 import { SELECT_CLASS } from "@/projects/shared";
 import { publishedText } from "@/connections/shared";
@@ -214,22 +206,19 @@ function UnassignedEmpty({
   title: string;
   text: string;
 }) {
-  const Icon = icon === "inbox" ? InboxIcon : CircleCheckIcon;
   return (
-    <Empty className="border border-dashed border-border">
-      <EmptyHeader>
-        <EmptyMedia variant="icon">
-          <Icon aria-hidden="true" />
-        </EmptyMedia>
-        <EmptyTitle>{title}</EmptyTitle>
-        <EmptyDescription>{text}</EmptyDescription>
-      </EmptyHeader>
-      <EmptyContent>
-        <Button asChild variant="outline">
+    <EmptyState
+      icon={icon === "inbox" ? InboxIcon : CircleCheckIcon}
+      title={title}
+      ask="Ask your agent to list the items without a project and suggest where each belongs."
+      steps={[
+        <Button key="connections" asChild variant="outline">
           <Link to="/connections">Go to connections</Link>
-        </Button>
-      </EmptyContent>
-    </Empty>
+        </Button>,
+      ]}
+    >
+      {text}
+    </EmptyState>
   );
 }
 

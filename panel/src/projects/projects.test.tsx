@@ -468,7 +468,7 @@ describe("projects", () => {
       expect(screen.queryByRole("dialog")).toBeNull();
     });
     click("Remove Snap Notes (iOS)");
-    await screen.findByText("No apps yet.");
+    await screen.findByText("No apps yet");
 
     // Sources (P13.20): one row per connected source in plain words, no slug, "Part" or "By you"
     await openTab("Sources");
@@ -592,7 +592,7 @@ describe("projects", () => {
     renderPanel(server, "/projects/p-1");
     await screen.findByRole("heading", { level: 1, name: "Snap Notes" });
     await openTab("SKAN");
-    expect(await screen.findByText("No schemas entered yet.")).toBeInTheDocument();
+    expect(await screen.findByText("No schemas yet")).toBeInTheDocument();
     click("Save schema");
     expect(await screen.findByRole("alert")).toHaveTextContent("first day");
     type("Start date", "2026-01-01");
@@ -610,7 +610,7 @@ describe("projects", () => {
     expect(within(list).getByText("Window 2 · coarse medium: Second session")).toBeInTheDocument();
     expect(server.requests).toContain("POST /api/projects/p-1/cv-schemas");
     click(/Remove schema for Snap Notes/);
-    expect(await screen.findByText("No schemas entered yet.")).toBeInTheDocument();
+    expect(await screen.findByText("No schemas yet")).toBeInTheDocument();
   });
 
   it("edits the name and aliases", async () => {

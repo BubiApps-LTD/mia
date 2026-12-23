@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
@@ -182,6 +185,24 @@ describe("panel copy (P13.14)", () => {
     const offending = copy
       .filter((c) => c.value.length <= 40 && ARTICLE_BUTTON.test(c.value))
       .filter((c) => !GLOSSARY_ACTIONS.has(c.value))
+      .map((c) => `${c.where} "${c.value}"`);
+    expect(offending).toEqual([]);
+  });
+
+  // P24.08 (J-18): no copy names an MCP tool; agent-facing hints say "ask your agent to …" in plain words.
+  // The tool words of src/lib/tool-words.ts are the one place that knows the names, as map keys.
+  it("names no MCP tool", () => {
+    const schemas = readFileSync(
+      resolve(import.meta.dirname, "../../../docs/mcp/tool-schemas.md"),
+      "utf8",
+    );
+    const tools = [...schemas.matchAll(/^## ([a-z][a-z0-9_]+)$/gm)].map((m) => m[1] ?? "");
+    expect(tools.length).toBeGreaterThan(90);
+    const pattern = new RegExp(`(^|[^A-Za-z0-9_])(${tools.join("|")})($|[^A-Za-z0-9_])`);
+    const offending = copy
+      // test fixtures play the server, whose summaries do name tools
+      .filter((c) => !/^(\.\/|src\/test\/)|-fixture\.ts:/.test(c.where))
+      .filter((c) => pattern.test(c.value))
       .map((c) => `${c.where} "${c.value}"`);
     expect(offending).toEqual([]);
   });

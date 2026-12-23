@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { KEY_LOSS_LINE } from "@/lib/key-loss";
 import { LocalTime } from "@/components/local-time";
+import { EmptyState } from "@/components/states";
 import { Section, Outcome } from "./shared";
 import { formatBytes, useSettingsUpdate } from "./settings-utils";
 
@@ -74,7 +75,12 @@ export function BackupsSection({ state }: { state: SettingsState }) {
       </form>
       <Outcome saved={saved} error={error} />
       {backups.files.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No local backup yet.</p>
+        <EmptyState
+          compact
+          title="No local backup yet"
+          ask="Ask your agent to start a backup now and tell you where it went."
+          steps={["Or save a schedule above; the first backup runs at its next time."]}
+        />
       ) : (
         <ul aria-label="Local backups" className="space-y-1 text-sm">
           {backups.files.map((file) => (

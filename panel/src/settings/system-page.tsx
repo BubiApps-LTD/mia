@@ -95,8 +95,8 @@ export function SettingsSystemPage() {
   return (
     <div className="space-y-6">
       <p className="text-sm text-muted-foreground">
-        How this installation is protected. Your agent reads the same report with{" "}
-        <code className="font-mono">system_doctor</code>.
+        How this installation is protected. Ask your agent to run MIA&apos;s system check: it reads
+        the same report.
       </p>
       <QueryState query={settings} label="the settings" shape="detail">
         {(state) => (

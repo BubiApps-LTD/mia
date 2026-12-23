@@ -29,6 +29,7 @@ import {
 import { BrandLogo } from "@/components/brand-logo";
 import { parseDataSearch } from "@/data/search";
 import { useNeedsYou } from "@/home/use-needs-you";
+import { CommandPalette } from "@/shell/command-palette";
 import { FreshnessPill } from "@/shell/freshness-pill";
 import { SignOutButton } from "@/components/sign-out-button";
 import { useSignOut } from "@/components/use-sign-out";
@@ -179,7 +180,8 @@ function AppShell({ children }: { children: ReactNode }) {
         <header className="flex h-14 items-center gap-3 border-b border-border px-6">
           <SidebarTrigger />
           <ShellBreadcrumb crumbs={crumbs} />
-          <div className="ml-auto">
+          <div className="ml-auto flex items-center gap-3">
+            <CommandPalette />
             <FreshnessPill />
           </div>
         </header>

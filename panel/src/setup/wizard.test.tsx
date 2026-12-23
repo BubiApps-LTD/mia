@@ -819,7 +819,7 @@ describe("setup wizard", () => {
 
     // step 7: the same editor as the project's Repos tab; skippable until a repository is added
     await step("GitHub");
-    expect(await screen.findByText("No GitHub token is connected yet.")).toBeInTheDocument();
+    expect(await screen.findByText("No GitHub token is connected yet")).toBeInTheDocument();
     type("Token", "github_pat_11ACME_synthetic");
     click("Connect token");
     await screen.findByRole("list", { name: "GitHub tokens" });

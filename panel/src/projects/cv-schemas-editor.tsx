@@ -6,7 +6,7 @@ import { type SyntheticEvent, useState } from "react";
 import type { AppInfo, CvEntry, CvSchemaInfo, ProjectDetail } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
 import { cvSchemasQueryKey, useCvSchemas } from "@/api/queries";
-import { QueryFallback } from "@/components/states";
+import { EmptyState, QueryFallback } from "@/components/states";
 import { ErrorText, Field } from "@/components/form";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -127,7 +127,18 @@ function SchemaList({
     update(data);
   }
 
-  if (schemas.length === 0) return <p className="text-muted-foreground">No schemas entered yet.</p>;
+  if (schemas.length === 0) {
+    return (
+      <EmptyState
+        compact
+        title="No schemas yet"
+        ask="Ask your agent to read your app's conversion value code and draft the schema."
+        steps={["Or enter one yourself with the form below."]}
+      >
+        A schema says what each SKAdNetwork conversion value of this app means.
+      </EmptyState>
+    );
+  }
   return (
     <>
       <ul

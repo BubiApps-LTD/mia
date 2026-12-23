@@ -5,7 +5,7 @@ import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { createContext, type ReactNode, type SyntheticEvent, useContext, useState } from "react";
 
 import { PublishBanner } from "@/components/publish-banner";
-import { ErrorState, LoadingState, QueryFallback } from "@/components/states";
+import { EmptyState, ErrorState, LoadingState, QueryFallback } from "@/components/states";
 import type { ProjectDetail } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
 import {
@@ -29,13 +29,6 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
-import {
-  Empty,
-  EmptyContent,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyTitle,
-} from "@/components/ui/empty";
 import { Input } from "@/components/ui/input";
 import { splitList } from "@/lib/utils";
 import { AppsEditor } from "@/projects/apps-editor";
@@ -268,17 +261,18 @@ export function ProjectOverviewTab() {
           )}
         </div>
         {project.apps.length === 0 ? (
-          <Empty className="border border-dashed border-border md:p-6">
-            <EmptyHeader>
-              <EmptyTitle>No apps yet</EmptyTitle>
-              <EmptyDescription>
-                Add the iOS and Android apps of this project so its data can be matched to them.
-              </EmptyDescription>
-            </EmptyHeader>
-            <EmptyContent>
-              <FixLink target={{ to: "/projects/$projectId/apps", projectId }}>Add app</FixLink>
-            </EmptyContent>
-          </Empty>
+          <EmptyState
+            compact
+            title="No apps yet"
+            ask="Ask your agent to find this project's apps in your store accounts and add them."
+            steps={[
+              <FixLink key="add" target={{ to: "/projects/$projectId/apps", projectId }}>
+                Add app
+              </FixLink>,
+            ]}
+          >
+            Add the iOS and Android apps of this project so its data can be matched to them.
+          </EmptyState>
         ) : (
           <ul className="space-y-2" aria-label="Apps of this project">
             {project.apps.map((app) => (
@@ -304,19 +298,18 @@ export function ProjectOverviewTab() {
           )}
         </div>
         {sources === undefined ? null : sources.length === 0 ? (
-          <Empty className="border border-dashed border-border md:p-6">
-            <EmptyHeader>
-              <EmptyTitle>No source connected</EmptyTitle>
-              <EmptyDescription>
-                Connect a store, ad network or revenue source so your agent has data to read.
-              </EmptyDescription>
-            </EmptyHeader>
-            <EmptyContent>
-              <FixLink target={{ to: "/projects/$projectId/sources", projectId }}>
+          <EmptyState
+            compact
+            title="No source connected"
+            ask="Ask your agent to connect this project's sources; it sends you a page for each key."
+            steps={[
+              <FixLink key="connect" target={{ to: "/projects/$projectId/sources", projectId }}>
                 Connect a source
-              </FixLink>
-            </EmptyContent>
-          </Empty>
+              </FixLink>,
+            ]}
+          >
+            Connect a store, ad network or revenue source so your agent has data to read.
+          </EmptyState>
         ) : (
           <ul className="space-y-2" aria-label="Sources of this project">
             {sources.map((source) => (

@@ -10,7 +10,15 @@ import {
   createRouter,
   RouterProvider,
 } from "@tanstack/react-router";
-import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { PlugIcon } from "lucide-react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -169,16 +177,47 @@ describe("error and empty states", () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  it("an empty state has an icon tile, a title, a sentence and one action", async () => {
+  it("an empty state has an icon tile, a title, a sentence and its next steps, the agent line first", async () => {
     render(
-      <EmptyState icon={PlugIcon} title="No connections yet" action={<button>Connect</button>}>
+      <EmptyState
+        icon={PlugIcon}
+        title="No connections yet"
+        ask="Ask your agent to connect your first source."
+        steps={[<button key="c">Connect</button>]}
+      >
         Connect a source to start pulling its data.
       </EmptyState>,
     );
     expect(screen.getByText("No connections yet")).toBeInTheDocument();
     expect(screen.getAllByRole("button")).toHaveLength(1);
     expect(document.querySelector('[data-state="empty"] [data-slot="empty-icon"]')).not.toBeNull();
+    const steps = within(screen.getByRole("list", { name: "Next steps" })).getAllByRole("listitem");
+    expect(steps.map((s) => s.textContent)).toEqual([
+      "Ask your agent to connect your first source.",
+      "Connect",
+    ]);
     await expectAccessible();
+  });
+
+  it("a compact empty state has no icon tile", () => {
+    render(
+      <EmptyState
+        compact
+        icon={PlugIcon}
+        title="No apps yet"
+        ask="Ask your agent to add this project's apps."
+        steps={[
+          <a key="a" href="#apps">
+            Add app
+          </a>,
+          <a key="b" href="#help">
+            Help
+          </a>,
+        ]}
+      />,
+    );
+    expect(document.querySelector('[data-slot="empty-icon"]')).toBeNull();
+    expect(screen.getAllByRole("listitem")).toHaveLength(3);
   });
 
   it("ErrorState without a retry has no button", () => {
