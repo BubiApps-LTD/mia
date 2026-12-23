@@ -155,9 +155,15 @@ export function useProjects(enabled = true) {
 }
 
 /** One project with its apps, source bindings and the connections it may use. */
-export function useProject(projectId: string, enabled = true) {
+/** `poll`: read again on an interval (the wizard's agent progress, P24.11). */
+export interface Poll {
+  refetchInterval?: number | false;
+}
+
+export function useProject(projectId: string, enabled = true, poll: Poll = {}) {
   const client = useApi();
   return useQuery({
+    ...poll,
     queryKey: projectQueryKey(projectId),
     enabled,
     retry: false, // a missing project is shown at once; the next mount or focus asks again
@@ -186,9 +192,10 @@ export function useGitHubConnections() {
 }
 
 /** The project's repositories with their role and monorepo paths (P8.01). */
-export function useProjectRepos(projectId: string, enabled = true) {
+export function useProjectRepos(projectId: string, enabled = true, poll: Poll = {}) {
   const client = useApi();
   return useQuery({
+    ...poll,
     queryKey: projectReposQueryKey(projectId),
     enabled,
     queryFn: async (): Promise<ProjectRepoInfo[]> => {

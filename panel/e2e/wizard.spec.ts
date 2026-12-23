@@ -59,7 +59,7 @@ test("the setup wizard completes end to end in demo mode", async ({ page }) => {
 
   // 4. How to start comes right after the key (P13.22, V-13): demo data loads in the background while
   // the page polls, and no project of the owner's is created.
-  await expectStep(page, 4, "How do you want to start?");
+  await expectStep(page, 4, "Let your agent set up MIA");
   await page.getByRole("button", { name: "Try with demo data" }).click();
   await expect(page.getByText(/^The demo data is loaded/)).toBeVisible({
     timeout: DEMO_LOAD_TIMEOUT,
@@ -74,7 +74,7 @@ test("the setup wizard completes end to end in demo mode", async ({ page }) => {
   await expect(progress.getByText("Not needed for the demo")).toHaveCount(3);
   // Back goes to the choice and never deletes anything; browser Back stays in the wizard
   await page.getByRole("button", { name: "Back" }).click();
-  await expectStep(page, 4, "How do you want to start?");
+  await expectStep(page, 4, "Let your agent set up MIA");
   await page.goBack();
   await expectStep(page, 8, "Connect your agent");
   // P11.18: "Finish later" keeps the session and opens Projects; "Continue setup" returns to this step

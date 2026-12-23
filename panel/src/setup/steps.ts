@@ -6,12 +6,14 @@ import type { AuthStatus, SetupState } from "@/api/client";
  * The nine steps of the first-launch wizard (docs/panel/panel.md#setup-wizard-first-launch). Since P13.22
  * the demo-or-your-apps choice comes right after the encryption key (V-13): demo data goes straight to
  * the agent step and creates no project of the owner's; "Set up my apps" goes on to the first project.
+ * Since P24.11 (X-31) step 4 is agent-first: the human connects the agent and watches it do the steps MCP
+ * already does; steps 5-7 stay reachable under "Set up by hand".
  */
 export const STEPS = [
   "Welcome",
   "Admin password",
   "Encryption key",
-  "Demo or your apps",
+  "Your agent sets up",
   "First project",
   "Sources",
   "GitHub",
@@ -23,18 +25,105 @@ export type StepNumber = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
 
 /** A step's page heading where it differs from its short name in the stepper. */
 export const STEP_HEADINGS: Partial<Record<StepNumber, string>> = {
-  4: "How do you want to start?",
+  4: "Let your agent set up MIA",
 };
 
 /** The page heading of the two-factor sub-step of step 2 (U-16). */
 export const TOTP_HEADING = "Secure your account";
 
-/** The grouped vertical stepper (ADR-0035, graft from direction A). */
+/**
+ * The grouped vertical stepper (ADR-0035, graft from direction A). P24.11 (X-31): agent-first order, the
+ * human's server steps, then the agent's part, then the by-hand steps 5-7 last.
+ */
 export const STEP_GROUPS: readonly { label: string; steps: readonly StepNumber[] }[] = [
   { label: "Set up your server", steps: [1, 2, 3] },
-  { label: "Add your data", steps: [4, 5, 6, 7] },
-  { label: "Connect your agent", steps: [8, 9] },
+  { label: "Let your agent do the rest", steps: [4, 8, 9] },
+  { label: "Or set up by hand", steps: [5, 6, 7] },
 ];
+
+/** The sentence the owner gives the agent on step 4 (P24.11, copy-only). */
+export const AGENT_SETUP_ASK = "Set up MIA for my apps.";
+
+/** The command a local Claude Code or Codex runs for its auth header (P21.03, no token in it). */
+export const HELPER_COMMAND = "docker exec mia agent-header";
+
+/** The token-less Claude Code line of `mia.mcp.tokens.helper_client_snippets` for the panel's endpoint. */
+export function helperClientLine(url: string): string {
+  return `claude mcp add-json mia '{"type": "http", "url": ${JSON.stringify(url)}, "headersHelper": "${HELPER_COMMAND}"}'`;
+}
+
+/** The token-less Codex block of `mia.mcp.tokens.helper_client_snippets` for the panel's endpoint. */
+export function helperCodexConfig(url: string): string {
+  return `# ~/.codex/config.toml\n[mcp_servers.mia]\nurl = ${JSON.stringify(url)}\nhttp_headers_helper = ${JSON.stringify(HELPER_COMMAND)}`;
+}
+
+/** Whether the encryption key needs nothing more from the human: confirmed, or supplied by the owner. */
+export function keyClosed(setup: SetupState): boolean {
+  return !setup.master_key.generated || setup.master_key.downloaded_at !== null;
+}
+
+/** One line of step 4's progress list: a step the agent does over MCP (`setup_status`, P24.11). */
+export interface AgentStep {
+  id: string;
+  label: string;
+  /** What to ask the agent, in plain words. */
+  ask: string;
+  /** `not_needed`: the demo data brings its own projects, apps and sources. */
+  state: "done" | "waiting" | "running" | "failed" | "not_needed";
+  /** What was made, e.g. the project's name; source text, rendered escaped. */
+  detail?: string | null;
+}
+
+/** The project steps after the mode: id, label, what to ask the agent. */
+const PROJECT_STEPS = [
+  ["first_project", "First project", "create a project for your app"],
+  ["apps", "Apps", "add your iOS and Android apps"],
+  ["sources", "Sources", "connect your sources. You type each key on a MIA page it opens for you"],
+  ["repository", "Repository (optional)", "add your app's GitHub repository"],
+] as const;
+
+/**
+ * The steps MCP already does (mode, demo load or first project, apps, sources, repository) with their
+ * state, from the same setup state `setup_status` returns (`GET /api/setup`) and the first project's read:
+ * `counts` are its apps, sources and repositories (null while unknown).
+ */
+export function agentSteps(
+  setup: SetupState,
+  projectName: string | null,
+  counts: readonly (number | null)[],
+): AgentStep[] {
+  const demo = setup.mode === "demo";
+  const made = setup.project_id !== null;
+  const steps: AgentStep[] = [
+    {
+      id: "mode",
+      label: "Your apps or the demo data",
+      ask: "set up MIA for your apps, or to load the demo data",
+      state: setup.mode === null ? "waiting" : "done",
+    },
+  ];
+  if (demo) {
+    const status = setup.demo.status;
+    steps.push({
+      id: "demo_load",
+      label: "Demo data",
+      ask: "load the demo data",
+      state: status === "idle" ? "waiting" : status,
+    });
+  }
+  PROJECT_STEPS.forEach(([id, label, ask], index) => {
+    const count = index === 0 ? Number(made) : (counts[index - 1] ?? 0);
+    steps.push({
+      id,
+      label,
+      ask,
+      // the demo brings its own projects, apps and sources
+      state: demo ? "not_needed" : made && count > 0 ? "done" : "waiting",
+      detail: !demo && index === 0 && made ? projectName : null,
+    });
+  });
+  return steps;
+}
 
 /** Steps 5-7 set up the owner's own project; in demo mode the demo data brings its own projects and sources. */
 export const DEMO_SKIPPED_STEPS: readonly StepNumber[] = [5, 6, 7];

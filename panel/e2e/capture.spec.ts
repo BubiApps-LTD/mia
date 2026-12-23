@@ -284,8 +284,9 @@ async function walkSetup(page: Page): Promise<void> {
   await page.getByRole("button", { name: "Continue" }).click();
 
   // P13.22 (V-13): how to start comes right after the key
-  await heading(page, "How do you want to start?");
+  await heading(page, "Let your agent set up MIA");
   await shoot(page, "setup-demo-or-your-apps");
+  await page.getByText("Set up by hand", { exact: true }).click(); // P24.11: the by-hand steps sit collapsed
   await page.getByRole("button", { name: "Set up my apps" }).click();
 
   await heading(page, "First project");
@@ -550,7 +551,7 @@ async function walkDemo(page: Page): Promise<void> {
   await page.getByLabel("I saved the key file somewhere other than this server").check();
   await page.getByRole("button", { name: "Continue" }).click();
 
-  await heading(page, "How do you want to start?");
+  await heading(page, "Let your agent set up MIA");
   await page.getByRole("button", { name: "Try with demo data" }).click();
   // the load polls every second on purpose, so this one capture does not wait for a quiet API
   await shoot(page, "demo-loading", "page", {

@@ -34,6 +34,7 @@ import { firstSyncLine } from "@/connections/state";
 import { CHECK_DRAW_CLASS, stepMotion, useDirection } from "@/lib/motion";
 import { cn, splitList } from "@/lib/utils";
 import { CodeBlock, ConnectTab } from "@/mcp/connect-tab";
+import { AllowAgent } from "@/mcp/allow-agent";
 import { lastCallText } from "@/mcp/clients";
 import { AppsEditor } from "@/projects/apps-editor";
 import { projectConnections } from "@/projects/overview-state";
@@ -44,10 +45,16 @@ import { KeyStep } from "@/setup/key-step";
 import { StarterQuestions } from "@/setup/starter-questions";
 import { StepActions } from "@/setup/step-actions";
 import {
+  AGENT_SETUP_ASK,
+  agentSteps,
   DEMO_SKIPPED_STEPS,
   demoWindowLabel,
   FOUNDER_QUESTION,
   HEALTH_QUESTION,
+  type AgentStep,
+  helperClientLine,
+  helperCodexConfig,
+  keyClosed,
   parseStep,
   previousStep,
   resumeStep,
@@ -71,12 +78,15 @@ function Stepper({
   furthest,
   demo,
   passedOver,
+  hidden,
 }: {
   step: StepNumber;
   furthest: StepNumber;
   demo: boolean;
   /** Steps the owner went past without doing them (no source, no repository): a dash, never a check. */
   passedOver: readonly StepNumber[];
+  /** Human steps already done before this wizard opened (the admin setup page, P16.15): not listed. */
+  hidden: readonly StepNumber[];
 }) {
   const id = useId();
   return (
@@ -90,16 +100,18 @@ function Stepper({
             {group.label}
           </p>
           <ol aria-labelledby={`${id}-${String(index)}`} className="space-y-1">
-            {group.steps.map((number) => (
-              <StepperItem
-                key={number}
-                number={number}
-                step={step}
-                furthest={furthest}
-                skipped={demo && DEMO_SKIPPED_STEPS.includes(number)}
-                passedOver={passedOver.includes(number)}
-              />
-            ))}
+            {group.steps
+              .filter((number) => number === step || !hidden.includes(number))
+              .map((number) => (
+                <StepperItem
+                  key={number}
+                  number={number}
+                  step={step}
+                  furthest={furthest}
+                  skipped={demo && DEMO_SKIPPED_STEPS.includes(number)}
+                  passedOver={passedOver.includes(number)}
+                />
+              ))}
           </ol>
         </div>
       ))}
@@ -467,36 +479,167 @@ export function TotpOffer({ password, onNext }: { password: string; onNext: () =
   );
 }
 
-// --- 4. demo or your apps ------------------------------------------------------------------------------
+// --- 4. let your agent set up MIA ------------------------------------------------------------------------
 
 /** The demo card's promise (V-13); MIA has no "remove demo data" yet, so the card does not offer it. */
 const DEMO_CARD_TEXT =
   "Three sample app projects with ads, revenue and store data. Ask your agent questions in a couple of minutes.";
 
-function ModeStep({
-  setup,
-  onNext,
-}: {
-  setup: SetupState;
-  onNext: (mode: "demo" | "connect") => void;
-}) {
+/** How often step 4 reads the setup state while the agent works (P24.11). */
+const AGENT_POLL_MS = 5_000;
+
+/** Where step 4 goes next: the demo or the agent's own path to the agent step, by hand to the first project. */
+type ModeNext = "demo" | "connect" | "agent";
+
+/**
+ * P24.11 (X-31): the steps MCP already does, as one progress list from the setup state `setup_status`
+ * returns, each open line with what to ask the agent in plain words.
+ */
+function AgentProgressList({ setup }: { setup: SetupState }) {
+  const projectId = setup.project_id ?? "";
+  const own = projectId !== "" && setup.mode !== "demo";
+  // the project's reads follow the polled setup state, so what the agent adds shows up too
+  const poll = { refetchInterval: setup.completed ? false : AGENT_POLL_MS } as const;
+  const project = useProject(projectId, own, poll);
+  const repos = useProjectRepos(projectId, own, poll);
+  const detail = project.data;
+  const steps = agentSteps(setup, detail?.project.name ?? null, [
+    detail?.project.apps.length ?? null,
+    detail === undefined ? null : projectSourceCount(detail),
+    repos.data?.length ?? null,
+  ]);
+  return (
+    <section aria-labelledby="agent-progress" className="space-y-2">
+      <h2 id="agent-progress" className="text-lg font-semibold">
+        What your agent does
+      </h2>
+      <ul aria-labelledby="agent-progress" className="space-y-1 break-words">
+        {steps.map((item) => (
+          <AgentStepRow key={item.id} item={item} />
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** What an agent step's state reads as; an open step also says what to ask the agent. */
+const AGENT_STATE_TEXT: Record<AgentStep["state"], string> = {
+  done: "Done",
+  waiting: "Waiting for your agent",
+  running: "Loading…",
+  failed: "Failed; ask your agent to try again",
+  not_needed: "Not needed for the demo",
+};
+
+function AgentStepRow({ item }: { item: AgentStep }) {
+  const open = item.state === "waiting" || item.state === "failed";
+  return (
+    <li
+      className="flex flex-wrap items-center gap-2"
+      aria-live="polite"
+      data-agent-step={item.id}
+      data-state={item.state}
+    >
+      {item.state === "done" ? (
+        <CircleCheckIcon className="size-4 text-success" aria-hidden="true" />
+      ) : item.state === "running" ? (
+        <Loader2Icon className="size-4 animate-spin text-muted-foreground" aria-hidden="true" />
+      ) : item.state === "not_needed" ? (
+        <MinusIcon className="size-4 text-muted-foreground" aria-hidden="true" />
+      ) : (
+        <CircleIcon className="size-4 text-muted-foreground" aria-hidden="true" />
+      )}
+      <span>
+        {item.label}
+        {item.detail == null ? null : `: ${item.detail}`}
+        {` · ${AGENT_STATE_TEXT[item.state]}`}
+        {open ? ` · Ask your agent to ${item.ask}.` : null}
+      </span>
+    </li>
+  );
+}
+
+/** The sentence to give the agent, with its own copy button (P24.11). */
+function AskLine() {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <p className="font-mono text-sm break-words">{AGENT_SETUP_ASK}</p>
+      <Button
+        size="sm"
+        variant="outline"
+        aria-label={`Copy: ${AGENT_SETUP_ASK}`}
+        onClick={() => {
+          void navigator.clipboard.writeText(AGENT_SETUP_ASK).then(() => {
+            setCopied(true);
+          });
+        }}
+      >
+        {copied ? "Copied" : "Copy"}
+      </Button>
+      <span role="status" className="sr-only">
+        {copied ? "Copied" : ""}
+      </span>
+    </div>
+  );
+}
+
+/** P24.11: until a local agent grant exists, the human may allow this machine's agent (collapsed). */
+function AllowAgentLater() {
+  const tab = useMcpTab();
+  if (tab.data === undefined || tab.data.tokens.some((t) => t.kind === "grant" && t.active))
+    return null;
+  return (
+    <details className="text-sm">
+      <summary className="cursor-pointer">Allow the agent on this machine</summary>
+      <AllowAgent onNext={() => undefined} />
+    </details>
+  );
+}
+
+/**
+ * P24.11: connect the agent first. Claude Code and Codex on this machine need no token (the `agent-header`
+ * helper, P21.03); other clients get one on Agents & access. Copy-only lines.
+ */
+function ConnectAgentFirst() {
+  const tab = useMcpTab();
+  if (tab.data === undefined) return <QueryFallback query={tab} label="the agent settings" />;
+  return (
+    <section aria-labelledby="agent-connect" className="space-y-3">
+      <h2 id="agent-connect" className="text-lg font-semibold">
+        1. Connect your agent
+      </h2>
+      <p className="text-sm">
+        Claude Code on this machine needs no token. Other clients get one on Agents &amp; access.
+      </p>
+      <CodeBlock
+        code={{ label: "Claude Code command", text: helperClientLine(tab.data.endpoint) }}
+      />
+      <CodeBlock code={{ label: "Codex config", text: helperCodexConfig(tab.data.endpoint) }} />
+    </section>
+  );
+}
+
+function ModeStep({ setup, onNext }: { setup: SetupState; onNext: (next: ModeNext) => void }) {
   const client = useApi();
   const queryClient = useQueryClient();
   const [error, setError] = useState<string | null>(null);
-  const loading = setup.mode === "demo" && setup.demo.status === "running";
-  // Poll while the demo data loads in the background.
-  const { data: polled } = useQuery({
+  const hintId = useId();
+  // Poll while the demo data loads in the background, and slowly while the agent works (P24.11).
+  const { data: current } = useQuery({
     queryKey: SETUP_QUERY_KEY,
     queryFn: async () => {
       const { data, error: failure } = await client.GET("/api/setup");
       if (data === undefined) throw new Error(errorMessage(failure, "setup state unavailable"));
       return data;
     },
-    enabled: loading,
-    refetchInterval: (query) => (query.state.data?.demo.status === "running" ? 1000 : false),
+    refetchInterval: (query) => {
+      const state = query.state.data;
+      if (state === undefined || state.completed) return false;
+      return state.mode === "demo" && state.demo.status === "running" ? 1000 : AGENT_POLL_MS;
+    },
     initialData: setup,
   });
-  const current = loading ? polled : setup;
   const demo = current.mode === "demo" ? current.demo : null;
 
   async function choose(mode: "demo" | "connect") {
@@ -563,27 +706,38 @@ function ModeStep({
       </>
     );
   }
+  // the agent chose your apps and made the first project: the rest is its work, the human goes on
+  const agentReady = current.mode === "connect" && current.project_id !== null;
   return (
     <>
+      <p>Your agent can set MIA up for you: connect it, ask it, and watch its progress here.</p>
+      <ConnectAgentFirst />
+      <section aria-labelledby="agent-ask" className="space-y-2">
+        <h2 id="agent-ask" className="text-lg font-semibold">
+          2. Ask your agent
+        </h2>
+        <AskLine />
+      </section>
+      <AgentProgressList setup={current} />
+      <AllowAgentLater />
       {demo !== null && demo.status === "failed" ? (
         <ErrorText>The demo data could not be loaded: {demo.error ?? "unknown error"}</ErrorText>
       ) : null}
       {error === null ? null : <ErrorText>{error}</ErrorText>}
-      <div className="grid gap-3 sm:grid-cols-2">
-        <div className="space-y-2 rounded-lg border border-border p-4">
-          <h2 className="font-semibold">Explore with demo data</h2>
-          <p className="text-sm text-muted-foreground">{DEMO_CARD_TEXT}</p>
-          <Button onClick={() => void choose("demo")}>
-            {demo !== null && demo.status === "failed"
-              ? "Try the demo data again"
-              : "Try with demo data"}
-          </Button>
-        </div>
-        <div className="space-y-2 rounded-lg border border-border p-4">
-          <h2 className="font-semibold">Set up my apps</h2>
+      <div className="space-y-2 rounded-lg border border-border p-4">
+        <h2 className="font-semibold">Explore the demo</h2>
+        <p className="text-sm text-muted-foreground">{DEMO_CARD_TEXT}</p>
+        <Button variant="outline" onClick={() => void choose("demo")}>
+          {demo !== null && demo.status === "failed"
+            ? "Try the demo data again"
+            : "Try with demo data"}
+        </Button>
+      </div>
+      <details className="rounded-lg border border-border p-4">
+        <summary className="cursor-pointer font-semibold">Set up by hand</summary>
+        <div className="mt-2 space-y-2">
           <p className="text-sm text-muted-foreground">
-            Create your first project, add your apps, then connect RevenueCat, App Store Connect, ad
-            networks and more.
+            Create your first project, add its apps, sources and repository yourself.
           </p>
           <Button
             variant={current.mode === "connect" ? "default" : "outline"}
@@ -592,8 +746,23 @@ function ModeStep({
             Set up my apps
           </Button>
         </div>
-      </div>
-      <StepActions />
+      </details>
+      <StepActions>
+        <Button
+          disabled={!agentReady}
+          aria-describedby={agentReady ? undefined : hintId}
+          onClick={() => {
+            onNext("agent");
+          }}
+        >
+          Continue
+        </Button>
+        {agentReady ? null : (
+          <p id={hintId} className="text-sm text-muted-foreground">
+            Continue opens once your agent has created the first project.
+          </p>
+        )}
+      </StepActions>
     </>
   );
 }
@@ -1095,6 +1264,13 @@ export function SetupWizard({
   const [passwordSaved, setPasswordSaved] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const first = useRef(true);
+  // P24.11: human steps done before this wizard opened (the P16.15 admin setup page, or an earlier visit)
+  // leave the stepper; the password counts only if it was set before, the key only together with it
+  const [passwordAtOpen] = useState(() => !auth.setup_required);
+  const [keyAtOpen, setKeyAtOpen] = useState<boolean | null>(() =>
+    setup === null ? null : keyClosed(setup),
+  );
+  if (keyAtOpen === null && setup !== null) setKeyAtOpen(keyClosed(setup));
 
   const signedIn = auth.authenticated && !auth.setup_required;
   const waiting = (signedIn || passwordSaved) && setup === null && requested !== 2;
@@ -1109,6 +1285,11 @@ export function SetupWizard({
   const step = shownStep(requested ?? fallback, furthest, demo);
   const direction = useDirection(step);
   const passedOver = usePassedOverSteps(setup, furthest, demo);
+  const hidden: StepNumber[] = [];
+  if (passwordAtOpen && !passwordSaved) {
+    hidden.push(2);
+    if (keyAtOpen === true) hidden.push(3);
+  }
 
   useEffect(() => {
     // Back in the wizard: the home page sends an unfinished setup here again until the next "Finish later".
@@ -1183,8 +1364,8 @@ export function SetupWizard({
     body = (
       <ModeStep
         setup={setup}
-        onNext={(mode) => {
-          goTo(mode === "demo" ? 8 : 5);
+        onNext={(next) => {
+          goTo(next === "connect" ? 5 : 8);
         }}
       />
     );
@@ -1234,7 +1415,13 @@ export function SetupWizard({
   return (
     <div className="grid gap-8 md:grid-cols-[15rem_1fr]">
       <aside className="space-y-4">
-        <Stepper step={step} furthest={furthest} demo={demo} passedOver={passedOver} />
+        <Stepper
+          step={step}
+          furthest={furthest}
+          demo={demo}
+          passedOver={passedOver}
+          hidden={hidden}
+        />
         {signedIn && setup !== null && !setup.completed ? <FinishLater step={step} /> : null}
       </aside>
       <section className="min-w-0 space-y-6" aria-labelledby="setup-step-heading">

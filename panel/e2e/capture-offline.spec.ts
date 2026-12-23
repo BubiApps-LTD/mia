@@ -68,7 +68,8 @@ async function toSources(page: Page): Promise<void> {
     .getByRole("alertdialog")
     .getByRole("button", { name: "Continue without a backup" })
     .click();
-  await heading(page, "How do you want to start?");
+  await heading(page, "Let your agent set up MIA");
+  await page.getByText("Set up by hand", { exact: true }).click(); // P24.11: the by-hand steps sit collapsed
   await page.getByRole("button", { name: "Set up my apps" }).click();
   await heading(page, "First project");
   await page.getByLabel("Project name", { exact: true }).fill("Snap Notes");

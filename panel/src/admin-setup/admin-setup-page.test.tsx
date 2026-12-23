@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { AllowAgent } from "@/admin-setup/admin-setup-page";
+import { AllowAgent } from "@/mcp/allow-agent";
 import { createApiClient } from "@/api/client";
 import { ApiContext } from "@/api/context";
 import { App } from "@/app";

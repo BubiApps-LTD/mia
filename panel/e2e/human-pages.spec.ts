@@ -13,7 +13,7 @@ import { blockingFindings } from "./axe";
 // state of every page has no sideways scroll (scrollWidth <= clientWidth), shows the drawn lockup named
 // "M.I.A" and the way back to the panel, and passes axe. The panel API is answered by page.route, so the
 // spec runs on the static build. Each state is captured into the git-ignored panel/captures/p2407 folder
-// (or MIA_CAPTURE_DIR) for G-VISUAL.
+// (or MIA_CAPTURE_DIR) for G-VISUAL. P24.11 (X-31): the agent-first `/setup` step at the same widths.
 
 const PANEL = join(dirname(fileURLToPath(import.meta.url)), "..");
 const OUT = process.env["MIA_CAPTURE_DIR"] || join(PANEL, "captures", "p2407");
@@ -508,4 +508,81 @@ for (const viewport of VIEWPORTS) {
       }
     });
   }
+}
+
+// P24.11 (X-31): the admin setup page set the password and closed the key backup, so `/setup` opens on the
+// agent-first step: connect lines, the ask, the agent's progress list, the demo and a collapsed by-hand part.
+const AGENT_FIRST: Scenario = {
+  name: "setup-agent-first",
+  path: "/setup",
+  auth: { ...SIGNED_IN, totp_enabled: false },
+  routes: {
+    "GET /api/system": { json: { name: "MIA", version: "0.0.0-e2e" } },
+    "GET /api/setup": {
+      json: {
+        completed: false,
+        completed_at: null,
+        starter_questions: [],
+        mode: null,
+        project_id: null,
+        demo: { status: "idle", error: null, window_start: null, window_end: null },
+        master_key: {
+          key_id: "mk_e2e",
+          generated: true,
+          served_at: "2026-12-22T12:00:00Z",
+          downloadable: false,
+          downloaded_at: "2026-12-22T12:01:00Z",
+        },
+      },
+    },
+    "GET /api/mcp": {
+      json: {
+        endpoint: "http://127.0.0.1:8790/mcp",
+        public_url: null,
+        tokens: [],
+        projects: [],
+        presets: [
+          {
+            id: "setup",
+            label: "Set up MIA with my agent",
+            scopes: ["read", "sync", "memory", "configure", "secrets"],
+          },
+        ],
+        default_preset: "setup",
+      },
+    },
+  },
+  heading: /Let your agent set up MIA/,
+};
+
+for (const viewport of VIEWPORTS) {
+  test(`/setup keeps only the human steps at ${String(viewport.width)} px`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await fakeApi(page, AGENT_FIRST);
+    await page.goto(AGENT_FIRST.path);
+    await expect(page.getByRole("heading", { level: 1, name: AGENT_FIRST.heading })).toBeVisible();
+    const progress = page.getByRole("navigation", { name: "Setup progress" });
+    await expect(progress.getByText("Admin password")).toHaveCount(0);
+    await expect(progress.getByText("Encryption key")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Copy Claude Code command" })).toBeVisible();
+    await expect(page.getByRole("list", { name: "What your agent does" })).toBeVisible();
+    const noSideways = async () =>
+      page.evaluate(() => {
+        const root = (
+          globalThis as unknown as {
+            document: { scrollingElement: { scrollWidth: number; clientWidth: number } };
+          }
+        ).document.scrollingElement;
+        return root.scrollWidth - root.clientWidth;
+      });
+    expect(await noSideways(), "horizontal overflow in CSS pixels").toBeLessThanOrEqual(0);
+    // the way out: "Finish later" leaves the wizard for the panel
+    await expect(page.getByRole("button", { name: "Finish later" })).toBeVisible();
+    await page.getByText("Set up by hand", { exact: true }).click();
+    await expect(page.getByRole("button", { name: "Set up my apps" })).toBeVisible();
+    expect(await noSideways(), "horizontal overflow with Set up by hand open").toBeLessThanOrEqual(
+      0,
+    );
+    expect(await blockingFindings(page), "axe on /setup").toEqual([]);
+  });
 }

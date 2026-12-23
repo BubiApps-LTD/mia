@@ -1,6 +1,6 @@
 # ADR-0063: The panel budget measures the first load; pages load on demand
 
-> Last updated: 2026-12-23 — P24.07 (built as decided); 2026-12-23 — P24.10 (built as decided); 2026-12-23 — P24.17 review (fails closed on no JavaScript, symlinked call); 2026-12-23 — P24.17 · Status: Accepted (owner decision 2026-12-23: KR46 option 1 for KR46, KR47 and KR48) · Source: P24.17 ([spec](../../product/public-readiness-panel-readme-tasks.md#p2417)), blueprint §17, [performance](../../operations/performance.md) · Touches U-06 (one container, one static handler)
+> Last updated: 2026-12-23 — P24.11 (built as decided); 2026-12-23 — P24.07 (built as decided); 2026-12-23 — P24.10 (built as decided); 2026-12-23 — P24.17 review (fails closed on no JavaScript, symlinked call); 2026-12-23 — P24.17 · Status: Accepted (owner decision 2026-12-23: KR46 option 1 for KR46, KR47 and KR48) · Source: P24.17 ([spec](../../product/public-readiness-panel-readme-tasks.md#p2417)), blueprint §17, [performance](../../operations/performance.md) · Touches U-06 (one container, one static handler)
 
 ## Context
 - The blueprint (§17) and [performance](../../operations/performance.md) set "Panel first load < 300 KB JS (gzip)". `panel/scripts/bundle-budget.mjs` (P2.10) summed every JavaScript file of `panel/dist/`, which was the same number while the panel was one bundle.
@@ -23,6 +23,7 @@
 - A new page joins an area chunk or gets its own lazy import in `router.tsx`; `panel/src/router.test.tsx` fails until the route has a render case.
 - P24.10 (KR46) was built as decided: its Open requests section lives in the Connections chunk that `lazyPage` loads on demand, with the 300 KB first-load limit unchanged (first load 210.1 KB, all chunks 333.6 KB of 450 KB).
 - P24.07 (KR47) was built as decided: the phone-ready human pages stay in the on-demand human-pages chunk that `lazyPage` loads, with no library replaced and the 300 KB first-load limit unchanged (first load 210.1 KB, all chunks 337.2 KB of 450 KB).
+- P24.11 (KR48) was built as decided: the agent-first `/setup` step stays in the on-demand setup chunk that `lazyPage` loads, with no library replaced, the modulepreload polyfill kept and the 300 KB first-load limit unchanged (first load 210.6 KB, all chunks 338.4 KB of 450 KB).
 
 ## Enforcement
 - `panel/scripts/bundle-budget.test.mjs` (vitest, fixture manifests): a static chain summed once per chunk, also when two chunks import the same third; a dynamic import outside the first load but inside the total; a first load at the limit and a total at the cap fail; a missing manifest, no entry, a missing entry or import and a CSS-only entry fail with a message; an `.mjs` entry is counted; a run through a symlinked path still reports (P24.17 review).

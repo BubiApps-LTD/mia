@@ -16,6 +16,7 @@ import { KEY_LOSS_LINE } from "@/lib/key-loss";
 import { createAppRouter } from "@/router";
 import { forgetFinishLater } from "@/setup/finish-later";
 import {
+  AGENT_SETUP_ASK,
   demoWindowLabel,
   FOUNDER_QUESTION,
   HEALTH_QUESTION,
@@ -54,6 +55,8 @@ class FakePanel {
   mode: "demo" | "connect" | null = null;
   demo: SetupState["demo"]["status"] = "idle";
   projectId: string | null = null;
+  /** The first project's name; the agent may give any script (P24.11). */
+  projectName = "Snap Notes";
   completed = false;
   /** What GET /api/setup lists once the demo load is done (P22.08); always empty on the connect path. */
   starterQuestions: SetupState["starter_questions"] = DEMO_QUESTIONS;
@@ -104,7 +107,7 @@ class FakePanel {
     return {
       project: {
         project_id: "p-abc",
-        name: "Snap Notes",
+        name: this.projectName,
         aliases: ["notes", "snap"],
         description: null,
         reporting_currency_hint: null,
@@ -500,7 +503,7 @@ function type(label: string, value: string) {
 }
 
 const KEY_BOX = "I saved the key file somewhere other than this server";
-const CHOICE = "How do you want to start?";
+const CHOICE = "Let your agent set up MIA";
 
 /** The names of the buttons in the step's button row, left to right (V-24: Back first). */
 function actionRow(): string[] {
@@ -643,7 +646,9 @@ describe("setup wizard", () => {
         "Three sample app projects with ads, revenue and store data. Ask your agent questions in a couple of minutes.",
       ),
     ).toBeInTheDocument();
-    expect(screen.getByRole("heading", { level: 2, name: "Set up my apps" })).toBeInTheDocument();
+    // P24.11 (X-31): agent first; the demo is one choice and the by-hand steps sit collapsed
+    expect(screen.getByRole("heading", { level: 2, name: "Explore the demo" })).toBeInTheDocument();
+    expect(screen.getByText("Set up by hand").closest("details")).not.toHaveAttribute("open");
     click("Try with demo data");
     // P13.27 (R-24): a spinner and the time it takes; Back waits until the load is done
     const loading = await screen.findByText("Loading demo data… about a minute.");
@@ -743,6 +748,8 @@ describe("setup wizard", () => {
     click("Continue");
 
     await step(CHOICE);
+    // P24.11: today's steps 5-7 sit under the collapsed "Set up by hand"
+    fireEvent.click(screen.getByText("Set up by hand"));
     click("Set up my apps");
 
     await step("First project");
@@ -1004,8 +1011,20 @@ describe("setup wizard", () => {
     // completed steps are links in the grouped stepper; future steps are not
     const progress = screen.getByRole("navigation", { name: "Setup progress" });
     expect(within(progress).getByRole("list", { name: "Set up your server" })).toBeInTheDocument();
-    expect(within(progress).getByRole("list", { name: "Add your data" })).toBeInTheDocument();
-    expect(within(progress).getByRole("list", { name: "Connect your agent" })).toBeInTheDocument();
+    // P24.11 (X-31): agent-first order, the by-hand steps last
+    expect(
+      within(progress)
+        .getAllByRole("list")
+        .map((list) => list.getAttribute("aria-labelledby")),
+    ).toHaveLength(3);
+    expect(
+      within(progress)
+        .getAllByRole("list")
+        .map(
+          (list) =>
+            document.getElementById(list.getAttribute("aria-labelledby") ?? "")?.textContent,
+        ),
+    ).toEqual(["Set up your server", "Let your agent do the rest", "Or set up by hand"]);
     expect(within(progress).queryByRole("link", { name: /Connect your agent/ })).toBeNull();
     const projectLink = within(progress).getByRole("link", { name: /^First project/ });
     expect(projectLink).toHaveTextContent("First project (completed)");
@@ -1134,6 +1153,127 @@ describe("setup wizard", () => {
     click("Back");
     await step(CHOICE);
     expect(screen.getByText(/The demo data is loaded/)).toBeInTheDocument();
+  });
+
+  // P24.11 (X-31): the admin setup page (P16.15) did the password and the key; the wizard keeps only what a
+  // human must do and shows the agent's steps as progress read from the setup state (setup_status).
+  it("keeps only the human steps once the admin setup page did them, agent first", async () => {
+    const panel = signedInPanel();
+    panel.keyServed = true;
+    panel.keyConfirmed = true;
+    renderPanel(panel);
+    await step(CHOICE);
+    const progress = screen.getByRole("navigation", { name: "Setup progress" });
+    expect(within(progress).queryByText("Admin password")).toBeNull();
+    expect(within(progress).queryByText("Encryption key")).toBeNull();
+    expect(screen.queryByLabelText("Password")).toBeNull();
+    // connect the agent first: token-less helper lines, the same as the first-start banner prints
+    const sections = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
+    expect(sections.slice(0, 3)).toEqual([
+      "1. Connect your agent",
+      "2. Ask your agent",
+      "What your agent does",
+    ]);
+    click("Copy Claude Code command");
+    expect(writeText).toHaveBeenLastCalledWith(
+      `claude mcp add-json mia '{"type": "http", "url": "http://127.0.0.1:8080/mcp", "headersHelper": "docker exec mia agent-header"}'`,
+    );
+    click("Copy Codex config");
+    expect(writeText).toHaveBeenLastCalledWith(
+      '# ~/.codex/config.toml\n[mcp_servers.mia]\nurl = "http://127.0.0.1:8080/mcp"\nhttp_headers_helper = "docker exec mia agent-header"',
+    );
+    expect(screen.queryByText(/mia_secret_token/)).toBeNull();
+    click(`Copy: ${AGENT_SETUP_ASK}`);
+    expect(writeText).toHaveBeenLastCalledWith("Set up MIA for my apps.");
+    // nothing done yet: every agent step waits, each with what to ask in plain words
+    const list = screen.getByRole("list", { name: "What your agent does" });
+    const rows = within(list).getAllByRole("listitem");
+    expect(rows.map((row) => row.dataset.agentStep)).toEqual([
+      "mode",
+      "first_project",
+      "apps",
+      "sources",
+      "repository",
+    ]);
+    expect(rows.map((row) => row.dataset.state)).toEqual([
+      "waiting",
+      "waiting",
+      "waiting",
+      "waiting",
+      "waiting",
+    ]);
+    expect(rows[0]).toHaveTextContent(
+      "Waiting for your agent · Ask your agent to set up MIA for your apps, or to load the demo data.",
+    );
+    expect(rows[3]).toHaveTextContent("You type each key on a MIA page it opens for you.");
+    expect(list).not.toHaveTextContent(/setup_step|connection_create|project_repo_add/);
+    expect(button("Continue")).toBeDisabled();
+    expect(button("Continue")).toHaveAccessibleDescription(
+      "Continue opens once your agent has created the first project.",
+    );
+
+    // the agent works over MCP: the list follows the setup state without a reload
+    panel.mode = "connect";
+    panel.projectId = "p-abc";
+    panel.projectName = "Проект 東京";
+    panel.apps.push({ platform: "ios", name: "東京", bundle_id: "com.example.tokyo" });
+    await waitFor(
+      () => {
+        expect(
+          within(list)
+            .getAllByRole("listitem")
+            .map((row) => row.dataset.state),
+        ).toEqual(["done", "done", "done", "waiting", "waiting"]);
+      },
+      { timeout: 12_000 },
+    );
+    // the project's name renders whole, as text
+    const project = list.querySelector('[data-agent-step="first_project"]') as HTMLElement;
+    expect(project).toHaveTextContent("First project: Проект 東京");
+    expect(button("Continue")).toBeEnabled();
+    click("Continue");
+    await step("Connect your agent");
+  }, 30_000);
+
+  it("keeps today's steps 5-7 reachable under Set up by hand", async () => {
+    const panel = projectPanel();
+    panel.projectId = null;
+    renderPanel(panel);
+    await step(CHOICE);
+    const byHand = screen.getByText("Set up by hand").closest("details") as HTMLElement;
+    expect(byHand).not.toHaveAttribute("open");
+    fireEvent.click(screen.getByText("Set up by hand"));
+    expect(byHand).toHaveAttribute("open");
+    click("Set up my apps");
+    await step("First project");
+    expect(panel.mode).toBe("connect");
+    const progress = screen.getByRole("navigation", { name: "Setup progress" });
+    expect(within(progress).getByRole("list", { name: "Or set up by hand" })).toHaveTextContent(
+      "First project",
+    );
+  });
+
+  it("lists the demo load as the agent's step and the project steps as not needed", async () => {
+    const panel = projectPanel();
+    panel.projectId = null;
+    panel.mode = "demo";
+    panel.demo = "failed";
+    renderPanel(panel, "/setup?step=4");
+    await step(CHOICE);
+    const list = screen.getByRole("list", { name: "What your agent does" });
+    const rows = within(list).getAllByRole("listitem");
+    expect(rows.map((row) => [row.dataset.agentStep, row.dataset.state])).toEqual([
+      ["mode", "done"],
+      ["demo_load", "failed"],
+      ["first_project", "not_needed"],
+      ["apps", "not_needed"],
+      ["sources", "not_needed"],
+      ["repository", "not_needed"],
+    ]);
+    expect(rows[1]).toHaveTextContent(
+      "Failed; ask your agent to try again · Ask your agent to load the demo data.",
+    );
+    expect(button("Try the demo data again")).toBeInTheDocument();
   });
 
   it("opens a step from the URL, never past where the setup stands", async () => {
