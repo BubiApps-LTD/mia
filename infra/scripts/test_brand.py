@@ -655,7 +655,9 @@ def claim_text_files():
 
 
 def claim_problems(text, names, rel='text'):
-    """A claim word ("official", "certified", "partner", "powered by") within three words of a vendor name."""
+    """A claim word ("official", "certified", "partner", "powered by") within three words of a vendor name. A
+    Markdown link target is not visible text (an anchor slug such as `#2b-official-vendor-…`, P25.08)."""
+    text = re.sub(r'\]\([^)\s]*\)', ']', text)
     words = re.findall(r"[\w'’.-]+", text)
     lowered = [w.lower().strip('.') for w in words]
     hits = []
@@ -717,6 +719,8 @@ def test_source_marks_flag_and_footnote():
     assert claim_problems('works as a RevenueCat partner today', names)
     assert claim_problems('powered by GitHub', names)
     assert not claim_problems('the official docs say that, and much later on, after more words, Google Ads', names)
+    assert not claim_problems('[side by side](https://e.example/a.md#2b-official-vendor-mcp) (Google Ads, Meta)', names)
+    assert claim_problems('[the official Google Ads tool](https://e.example/a.md)', names)
 
 
 

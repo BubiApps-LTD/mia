@@ -199,13 +199,14 @@ case "$mode" in
       changed_has "^backend/(migrations/|mia/(state|memory)/|$R|tests/gates/test_migrations)" \
         && run "migrations:test" $G migrations:test
     fi
-    if changed_has '^(Dockerfile|\.dockerignore|deploy/)'; then
+    if changed_has '^(Dockerfile|\.dockerignore|deploy/|server\.json$|infra/scripts/server_json\.py)'; then
       run "container:check" $G container:check
       if docker info >/dev/null 2>&1; then run "image:size" $G image:size
       else skip "image:size (docker daemon not reachable)"; fi
     fi
     # P12.05: the site's generated pages follow the catalog, the MCP tools and connector.yaml; P12.06: brand copies.
-    changed_has '^(site/|docs/assets/brand/|warehouse/catalog/|deploy/install\.sh|backend/mia/(sitegen|cli|mcp/|connectors/[^/]+/connector\.yaml|connectors/registry|warehouse/catalog))' \
+    # P25.08: the comparison page, llms.txt and the media copies (site_pages.py) follow their sources.
+    changed_has '^(site/|docs/assets/brand/|docs/assets/media\.json|docs/alternatives\.md|docs/assets/readme/hero|infra/scripts/(site_check|site_pages)\.py|warehouse/catalog/|deploy/install\.sh|backend/mia/(sitegen|cli|mcp/|connectors/[^/]+/connector\.yaml|connectors/registry|warehouse/catalog))' \
       && run "site:check" $G site:check
     # P25.01 (ADR-0061): README and landing media, their generators, the brand tokens, the panel and the demo.
     changed_has '^(docs/assets/|README\.md|site/src/content/docs/index\.mdx|site/(public/)?recordings/|infra/scripts/(session_recording|readme_hero|readme_figures|video|media|brand_build|forbidden_names)\.py|infra/scripts/forbidden-names|panel/src/|backend/mia/demo/)' \

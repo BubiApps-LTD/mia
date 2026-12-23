@@ -44,7 +44,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /
 FROM python:3.13-slim AS runtime
 LABEL org.opencontainers.image.title="MIA" \
       org.opencontainers.image.source="https://github.com/BubiApps-LTD/mia" \
-      org.opencontainers.image.licenses="AGPL-3.0-only"
+      org.opencontainers.image.licenses="AGPL-3.0-only" \
+      io.modelcontextprotocol.server.name="io.github.BubiApps-LTD/mia"
 ENV PATH=/app/.venv/bin:$PATH \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \

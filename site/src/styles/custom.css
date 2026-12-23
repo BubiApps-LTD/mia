@@ -34,3 +34,36 @@
   max-width: 812px;
   height: auto;
 }
+
+/* P25.08: the README hero (one picture per site theme; the <picture> sources pick the phone file and the static
+   still) and the 15 s loop, whose poster replaces it under reduced motion. Self-hosted files only. */
+.mia-hero img,
+.mia-loop video,
+.mia-loop img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+:root[data-theme="light"] .mia-hero-dark,
+:root:not([data-theme="light"]) .mia-hero-light {
+  display: none;
+}
+
+.mia-loop {
+  margin: 1rem 0 0;
+}
+
+.mia-loop img {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mia-loop video {
+    display: none;
+  }
+
+  .mia-loop img {
+    display: block;
+  }
+}

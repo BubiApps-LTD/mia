@@ -9,11 +9,13 @@
    a broken internal link or anchor (starlight-links-validator).
 3. The brand assets (P12.06, P13.03): the site's and the panel's logo, favicon and token copies equal
    docs/assets/brand/.
-4. The session recording (P12.13): the landing's SVG equals a render of its committed transcript, is small and
+4. The generated pages and media copies (P25.08, site_pages.py): the comparison page and llms.txt equal a fresh
+   generation, site/public/media/ holds byte-equal copies of the manifest's hero, loop and poster files.
+5. The session recording (P12.13): the landing's SVG equals a render of its committed transcript, is small and
    self-contained (session_recording.py).
-5. The built site: every required page exists, the landing's source grid follows the source-marks flag
-   (P23.03), no script or stylesheet is loaded from another host (no analytics, U-05; the site counter is M-02)
-   and dist/install.sh equals deploy/install.sh.
+6. The built site: every required page exists (dist/llms.txt included), the landing's source grid follows the
+   source-marks flag (P23.03), no script, stylesheet, frame, video or poster is loaded from another host (no
+   analytics, U-05; the site counter is M-02) and dist/install.sh equals deploy/install.sh.
 
 Usage: site_check.py [--no-build]   Exit: 0 clean · 1 problem
 """
@@ -31,12 +33,13 @@ SITE = os.path.join(REPO, 'site')
 sys.path.insert(0, HERE)
 
 import session_recording  # noqa: E402
+import site_pages  # noqa: E402
 
 REQUIRED = ['index.html', 'install/index.html', 'install/vps/index.html', 'install/macos/index.html',
             'install/windows/index.html', 'remote-access/index.html', 'connect-agents/index.html',
             'sources/index.html', 'reference/data-dictionary/index.html', 'reference/mcp-tools/index.html',
             'writes/index.html', 'backup-upgrade/index.html', 'connector-development/index.html',
-            'faq/index.html']
+            'faq/index.html', 'compare/index.html']
 # Site and panel copy -> canonical brand asset (docs/product/launch.md, Brand). Edit the canonical file, then copy.
 BRAND_COPIES = {
     'site/src/assets/mia-logo.svg': 'docs/assets/brand/mia-logo.svg',
@@ -51,7 +54,9 @@ BRAND_COPIES = {
     'panel/src/sources/source-marks.json': 'docs/assets/brand/source-marks.json',
     'site/src/data/source-marks.json': 'docs/assets/brand/source-marks.json',
 }
-EXTERNAL = re.compile(r'<(?:script|link|iframe|img)\b[^>]*\b(?:src|href)=["\'](?:https?:)?//', re.I)
+# P25.08: video, its sources and poster, embeds and frames are self-hosted too (no YouTube embed, media plan A13)
+EXTERNAL = re.compile(r'<(?:script|link|iframe|img|video|audio|source|track|embed|object)\b[^>]*'
+                      r'\b(?:src|href|poster|data)=["\'](?:https?:)?//', re.I)
 
 
 def brand_problems(root):
@@ -76,6 +81,10 @@ def dist_problems(dist):
                 if 'rel="sitemap"' in tag or 'rel="canonical"' in tag or 'rel="alternate"' in tag:
                     continue
                 problems.append(f'{os.path.relpath(path, dist)}: loads a third-party resource ({tag[:60]})')
+    llms = os.path.join(dist, 'llms.txt')
+    source = os.path.join(REPO, site_pages.LLMS)
+    if not os.path.isfile(llms) or not os.path.isfile(source) or open(llms, 'rb').read() != open(source, 'rb').read():
+        problems.append('llms.txt: missing or different from site/public/llms.txt')
     script = os.path.join(dist, 'install.sh')
     expected = open(os.path.join(REPO, 'deploy/install.sh'), 'rb').read()
     if not os.path.isfile(script) or open(script, 'rb').read() != expected:
@@ -123,6 +132,11 @@ def main():
     for p in brand:
         print(f'FAIL {p}')
     if brand:
+        return 1
+    pages = site_pages.problems(REPO)
+    for p in pages:
+        print(f'FAIL {p}')
+    if pages:
         return 1
     recording = session_recording.problems(REPO)
     for p in recording:

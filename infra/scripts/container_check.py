@@ -12,6 +12,8 @@ deploy/compose.yaml, service `mia`:
   the image default (`${MIA_IMAGE:-…}`) is ghcr.io/bubiapps-ltd/mia pinned to `[project].version` of
   backend/pyproject.toml, never `latest` or untagged (P21.07).
 Dockerfile: multi-stage, the last stage runs as USER 10001, EXPOSE 8790.
+MCP registry (P25.08): when server.json exists, server_json.py's rules hold (name, description, the ghcr package
+pinned to the project version, the runtime label io.modelcontextprotocol.server.name equal to the name).
 Remote access (P10.04, S-09, U-06): `mia` belongs to no profile and every other service declares one, so a
 plain `docker compose up` starts one container. Service `caddy` runs only under the `public` profile, with a
 read-only root, no-new-privileges, cap_drop ALL, not privileged, without the master key or the `mia-data`
@@ -24,6 +26,8 @@ import argparse
 import os
 import re
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 COMPOSE = 'deploy/compose.yaml'
 CADDYFILE = 'deploy/Caddyfile'
@@ -305,8 +309,14 @@ def check_dockerfile(root):
     return p
 
 
+def check_registry(root):
+    """P25.08: the MCP registry file and the Dockerfile label that names the image, when server.json exists."""
+    import server_json
+    return server_json.problems(root) if os.path.isfile(os.path.join(root, server_json.FILE)) else []
+
+
 def check(root):
-    return check_compose(root) + check_caddyfile(root) + check_dockerfile(root)
+    return check_compose(root) + check_caddyfile(root) + check_dockerfile(root) + check_registry(root)
 
 
 def main():

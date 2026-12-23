@@ -1,0 +1,31 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.BubiApps-LTD/mia",
+  "title": "MIA (Mobile Intelligence Agent)",
+  "description": "Self-hosted MCP data layer for mobile apps: ads, revenue, stores, analytics and code on your server.",
+  "version": "0.0.0",
+  "repository": {
+    "url": "https://github.com/BubiApps-LTD/mia",
+    "source": "github"
+  },
+  "websiteUrl": "https://getmia.dev",
+  "packages": [
+    {
+      "registryType": "oci",
+      "identifier": "ghcr.io/bubiapps-ltd/mia:0.0.0",
+      "transport": {
+        "type": "streamable-http",
+        "url": "http://127.0.0.1:8790/mcp",
+        "headers": [
+          {
+            "name": "Authorization",
+            "description": "A MIA token from the panel (Agents & access), sent as \"Bearer <token>\".",
+            "isRequired": true,
+            "isSecret": true,
+            "format": "string"
+          }
+        ]
+      }
+    }
+  ]
+}

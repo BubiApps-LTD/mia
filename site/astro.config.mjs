@@ -52,6 +52,7 @@ export default defineConfig({
         },
         { label: "Operate", items: ["writes", "backup-upgrade"] },
         { label: "Contribute", items: ["connector-development"] },
+        { label: "Compare", items: ["compare"] },
         { label: "FAQ", items: ["faq"] },
       ],
     }),

@@ -14,7 +14,9 @@ optionally `display_px` ({"desktop": 838, "phone": 324} by default), `kind` ("sc
 is a warning unless --strict, so a CSS fix does not wait for a capture run; K2 runs --strict; a screenshot has no
 re-render check, its capture spec asserts the state; "video": a HyperFrames project from video.py, P25.07, whose
 renders are git-ignored and named under `renders`), `fold` (true: the asset loads on the README's first screen)
-and `readme` (true: a README asset, counted in the README total before the README references it; P25.04).
+and `readme` (true: a README asset, counted in the README total before the README references it; P25.04), and
+`site` ({site/public/media/ copy: file of this entry or of its renders}: the landing's byte-equal copies, P25.08;
+site:check compares the bytes, site_pages.py writes them; the landing names a copy and it counts as its file).
 
 The check fails on: an image the README or the landing references that is not in the manifest, or a manifest
 file that is missing (coverage); a generated file that differs from a fresh render; an input, the demo
@@ -24,7 +26,8 @@ viewBox or below its minimum type size, a PNG whose header cannot be read; an SV
 (script, foreignObject, image, @import, @font-face, url(), an event handler or a non-internal href) or not
 well-formed XML; an animated SVG without a reduced-motion block or a static sibling; README markup without the reduced-motion
 source for an animated asset, the dark source with a light <img> for a themed one, alt text equal to the
-manifest, or with a <video> or an external image host; an MCP token, a home-directory path or a project that
+manifest, or with a <video> or an external image host (the landing may hold a <video> of a site copy: muted,
+with a site-copy poster and the entry's alt as its aria-label; never an <iframe>, P25.08); an MCP token, a home-directory path or a project that
 is not a demo project; a name on the forbidden-name list or a banned brand word in visible text
 (forbidden_names.py, P23.04); a transcript tool that is not in the MCP tool reference; the first README screen
 (the `fold` assets, the largest variant of each, since a browser loads one source of a picture) over FOLD_BYTES
@@ -336,6 +339,58 @@ def _resolve(doc, src):
         else src.lstrip('/')
 
 
+def files_by_path(entries):
+    """{path: (entry, variant)} of every manifest file and every site copy (a copy counts as its file, P25.08)."""
+    by_file = {}
+    for a in entries:
+        for variant, rel in a['files'].items():
+            by_file[rel] = (a, variant)
+        variants = {rel: v for v, rel in a['files'].items()}
+        renders = {rel: k for k, rel in (a.get('renders') or {}).items() if isinstance(rel, str)}
+        for copy, src in (a.get('site') or {}).items():
+            by_file[copy] = (a, variants.get(src) or renders.get(src) or src)
+    return by_file
+
+
+def _attr(tag, name):
+    m = re.search(rf'\b{name}="([^"]*)"', tag, re.I)
+    return html.unescape(m.group(1)) if m else None
+
+
+def _landing_video(doc, text, by_file):
+    """P25.08 (media plan A13): the landing's <video> plays a site copy, muted, with a site-copy poster; no
+    external source and no <iframe> (U-05: no third-party load)."""
+    found = [f'{doc}: has an <iframe> (no third-party embed; use a self-hosted <video>)'
+             for _ in re.finditer(r'<iframe\b', text, re.I)]
+    for m in re.finditer(r'<video\b[^>]*>(.*?)</video>', text, re.I | re.S):
+        tag = m.group(0)[:m.group(0).index('>') + 1]
+        srcs = [s for s in [_attr(tag, 'src')] if s] + re.findall(r'<source\b[^>]*\bsrc="([^"]*)"', m.group(1), re.I)
+        if not srcs:
+            found.append(f'{doc}: a <video> without a source')
+        entry = None
+        for src in srcs:
+            if re.match(r'(?:[a-z]+:)?//', src, re.I):
+                found.append(f'{doc}: video from an external host: {src}')
+                continue
+            hit = by_file.get(_resolve(doc, src))
+            if not hit:
+                found.append(f'{doc}: video {_resolve(doc, src)} is not in {MANIFEST} (a `site` copy)')
+            else:
+                entry = hit[0]
+        if not re.search(r'\bmuted\b', tag, re.I):
+            found.append(f'{doc}: a <video> must be muted')
+        poster = _attr(tag, 'poster')
+        if not poster:
+            found.append(f'{doc}: a <video> needs a poster (the reduced-motion still)')
+        elif re.match(r'(?:[a-z]+:)?//', poster, re.I):
+            found.append(f'{doc}: video poster from an external host: {poster}')
+        elif not by_file.get(_resolve(doc, poster)):
+            found.append(f'{doc}: video poster {_resolve(doc, poster)} is not in {MANIFEST} (a `site` copy)')
+        if entry is not None and _attr(tag, 'aria-label') != entry['alt']:
+            found.append(f'{doc}: the aria-label of the video differs from the manifest entry "{entry["id"]}"')
+    return found
+
+
 def _markup(root, by_file, animated):
     found = []
     for doc in (README, LANDING):
@@ -344,7 +399,9 @@ def _markup(root, by_file, animated):
             continue
         with open(path, encoding='utf-8') as f:
             text = f.read()
-        if re.search(r'<video\b', text, re.I):
+        if doc == LANDING:
+            found += _landing_video(doc, text, by_file)
+        elif re.search(r'<video\b', text, re.I):
             found.append(f'{doc}: has a <video> tag (video never autoplays; link the release asset)')
         for src, alt, sources in _images(text):
             if re.match(r'(?:https?:)?//', src):
@@ -388,12 +445,10 @@ def problems(root=REPO, strict=False):
     if os.path.isfile(tool_ref):
         with open(tool_ref, encoding='utf-8') as f:
             tools = set(re.findall(r'^## (\w+)$', f.read(), re.M))
-    by_file, animated = {}, set()
+    by_file, animated = files_by_path(entries), set()
     current_demo, current_truths = None, None
     for a in entries:
         aid, files = a['id'], a['files']
-        for variant, rel in files.items():
-            by_file[rel] = (a, variant)
         rebuild = rebuild_command(aid)
         # input, demo and truths drift
         drift = []

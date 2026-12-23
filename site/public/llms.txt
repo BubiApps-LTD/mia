@@ -1,0 +1,46 @@
+# MIA (Mobile Intelligence Agent)
+
+> MIA is a self-hosted, open-source (AGPL-3.0) MCP server for mobile app developers. It pulls ad, revenue, store, analytics, ad-revenue and attribution data into a versioned DuckDB + Parquet store on the developer's own server, links each project to its GitHub repositories, keeps a per-project memory for the agent, and serves it all to any AI agent over one MCP endpoint. MIA does not compute metrics; the agent does. Ad-account changes need per-action human approval in the panel. No telemetry.
+
+Not to be confused with other projects named MIA: here MIA means Mobile Intelligence Agent, a data layer for mobile apps. MCP endpoint on a default install: http://127.0.0.1:8790/mcp (bearer token).
+
+## Start
+- [Install with Docker](https://getmia.dev/install/): install MIA with Docker Compose in three steps
+- [Connecting agents](https://getmia.dev/connect-agents/): connect Claude Code, Cursor, Codex, Gemini CLI and more
+- [Remote access](https://getmia.dev/remote-access/): put HTTPS in front of MIA for claude.ai, ChatGPT and other remote agents
+
+## Sources
+- [Adapty](https://getmia.dev/sources/adapty/): Revenue; checked against the vendor's API documentation, not yet on a real account
+- [Adjust](https://getmia.dev/sources/adjust/): Attribution (MMP); checked against the vendor's API documentation, not yet on a real account
+- [AdMob](https://getmia.dev/sources/admob/): Ad revenue; checked against the vendor's API documentation, not yet on a real account
+- [App Store Connect](https://getmia.dev/sources/app-store-connect/): Stores; checked on a real account
+- [Apple Ads](https://getmia.dev/sources/apple-ads/): Ads; checked on a real account
+- [AppLovin MAX](https://getmia.dev/sources/applovin-max/): Ad revenue; checked on a real account
+- [AppsFlyer](https://getmia.dev/sources/appsflyer/): Attribution (MMP); checked against the vendor's API documentation, not yet on a real account
+- [Firebase raw events (BigQuery)](https://getmia.dev/sources/bigquery-bridge/): Analytics; checked against the vendor's API documentation, not yet on a real account
+- [ECB exchange rates](https://getmia.dev/sources/ecb-fx/): Reference data; checked on a real account
+- [GA4 (Firebase Analytics)](https://getmia.dev/sources/ga4/): Analytics; checked on a real account
+- [Google Ads](https://getmia.dev/sources/google-ads/): Ads; checked on a real account
+- [Google Play](https://getmia.dev/sources/google-play/): Stores; checked on a real account
+- [Meta Ads](https://getmia.dev/sources/meta-ads/): Ads; checked against the vendor's API documentation, not yet on a real account
+- [RevenueCat](https://getmia.dev/sources/revenuecat/): Revenue; checked on a real account
+- [Superwall](https://getmia.dev/sources/superwall/): Revenue; checked against the vendor's API documentation, not yet on a real account
+- [Tenjin](https://getmia.dev/sources/tenjin/): Attribution (MMP); checked against the vendor's API documentation, not yet on a real account
+- [TikTok Ads](https://getmia.dev/sources/tiktok-ads/): Ads; checked against the vendor's API documentation, not yet on a real account
+
+## MCP reference
+- [MCP tool reference](https://getmia.dev/reference/mcp-tools/): every MIA MCP tool with its arguments and result schema
+- [Data dictionary](https://getmia.dev/reference/data-dictionary/): every table and column of the MIA warehouse
+
+## Trust
+- [Write actions and guardrails](https://getmia.dev/writes/): how an agent proposes ad changes and how MIA applies only what you approve
+- [Security model](https://github.com/BubiApps-LTD/mia/blob/main/docs/security-model.md): the trust boundary, where your data goes, no telemetry, secrets never shown again
+
+## Compare
+- [MIA and its alternatives](https://getmia.dev/compare/): how MIA compares with vendor MCP servers, hosted marketing-data and app-data MCPs, PostHog and building it yourself
+
+## Optional
+- [FAQ](https://getmia.dev/faq/): common questions about MIA
+- [Backup and upgrade](https://getmia.dev/backup-upgrade/): back up MIA, restore it, upgrade it and check an installation with mia doctor
+- [Connector development](https://getmia.dev/connector-development/): add a source to MIA
+- [GitHub](https://github.com/BubiApps-LTD/mia): source code, issues and releases

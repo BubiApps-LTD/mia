@@ -8,10 +8,14 @@ star). Docs: a page for every documentation item, the generated pages (data dict
 source guides, client snippets) marked generated. Privacy: no analytics or third-party script anywhere in the
 site sources (the counter is M-02, never product telemetry, U-05), Astro's build telemetry off. Build: exact
 dependency pins, pnpm pinned, the link validator on, install.sh copied from deploy/ and site:check wired into
-the gate. dist_problems() is the post-build check site_check.py runs. Run: python3 this file"""
+the gate. dist_problems() is the post-build check site_check.py runs.
+P25.08: the landing shows the README hero and the 15 s loop from site/public/media/, byte-equal copies of the
+manifest's files (site_pages.py); no external <iframe>, video or poster URL; site/public/llms.txt and the
+comparison page are fresh generations from the docs. Run: python3 this file"""
 import json
 import os
 import re
+import shutil
 import sys
 import tempfile
 
@@ -20,7 +24,9 @@ REPO = os.path.abspath(os.path.join(HERE, '../..'))
 DOCS = 'site/src/content/docs'
 sys.path.insert(0, HERE)
 
+import media  # noqa: E402
 import site_check  # noqa: E402
+import site_pages  # noqa: E402
 
 LANDING_BLOCKS = ['## The problem', '## How it works', '## Talk to your agent', '## Sources', '## Security',
                   '## Install in three steps']
@@ -105,10 +111,13 @@ def test_generated_pages_are_marked_and_cover_their_sources():
 
 def test_no_analytics_or_third_party_script():
     for rel in site_files():
-        if rel.endswith(('.lock', 'pnpm-lock.yaml')):
-            continue
+        if rel.endswith(('.lock', 'pnpm-lock.yaml', '.mp4', '.png')):
+            continue  # lockfiles and the binary media copies (site_pages.copy_problems compares those)
         text = read(rel)
-        assert not TRACKERS.search(text), f'{rel}: analytics or tracker reference'
+        # the comparison page and llms.txt name PostHog as an alternative product (from docs/alternatives.md);
+        # a script tag there is still refused below and by dist_problems() after the build
+        if rel not in (site_pages.COMPARE, site_pages.LLMS):
+            assert not TRACKERS.search(text), f'{rel}: analytics or tracker reference'
         assert not re.search(r'<script[^>]+src=["\']https?:', text), f'{rel}: third-party script'
     config = read('site/astro.config.mjs')
     assert 'head:' not in config, 'no extra head tags (scripts, trackers) in the Starlight config'
@@ -148,6 +157,151 @@ def test_dist_check_catches_drift():
         assert 'third-party' in problems, problems
         assert 'install.sh' in problems, problems
         assert 'connect-agents' in problems, problems  # a required page that was not built
+
+
+def _tmp():
+    return tempfile.TemporaryDirectory(dir=os.environ.get('TMPDIR'))
+
+
+def test_landing_media_are_byte_equal_copies_of_the_readme_assets():
+    copies = site_pages.site_copies(REPO)
+    hero = [c for c, src in copies.items() if src.startswith('docs/assets/readme/hero-')]
+    assert len(hero) == 8, f'the landing needs the eight hero files, found {sorted(hero)}'
+    assert 'site/public/media/loop15.mp4' in copies and 'site/public/media/loop15-poster.png' in copies
+    assert site_pages.copy_problems(REPO) == [], site_pages.copy_problems(REPO)
+    landing = read(f'{DOCS}/index.mdx')
+    for copy in copies:
+        assert copy.startswith('site/public/media/'), copy
+        assert copy[len('site/public'):] in landing, f'the landing does not use {copy}'
+    with _tmp() as d:
+        for copy, src in copies.items():
+            for rel in (copy, src):
+                os.makedirs(os.path.dirname(os.path.join(d, rel)), exist_ok=True)
+            with open(os.path.join(REPO, src if os.path.isfile(os.path.join(REPO, src)) else copy), 'rb') as f:
+                data = f.read()
+            open(os.path.join(d, src), 'wb').write(data)
+            open(os.path.join(d, copy), 'wb').write(data)
+        os.makedirs(os.path.join(d, 'docs/assets'), exist_ok=True)
+        shutil.copy(os.path.join(REPO, media.MANIFEST), os.path.join(d, media.MANIFEST))
+        assert site_pages.copy_problems(d) == [], site_pages.copy_problems(d)
+        # one byte off in a hero copy fails
+        rel = 'site/public/media/hero-dark.svg'
+        with open(os.path.join(d, rel), 'ab') as f:
+            f.write(b' ')
+        problems = '\n'.join(site_pages.copy_problems(d))
+        assert rel in problems and 'not byte-equal' in problems, problems
+        # a missing copy fails
+        os.remove(os.path.join(d, rel))
+        assert rel in '\n'.join(site_pages.copy_problems(d))
+        # a git-ignored render that is not built here (CI) is not compared, the committed copy stays
+        os.remove(os.path.join(d, copies['site/public/media/loop15.mp4']))
+        assert not any('loop15.mp4' in p for p in site_pages.copy_problems(d))
+        # a site file under media/ that no manifest entry names fails (an untracked visual)
+        open(os.path.join(d, 'site/public/media/extra.png'), 'wb').write(b'x')
+        assert 'extra.png' in '\n'.join(site_pages.copy_problems(d))
+
+
+def test_site_media_budget():
+    assert site_pages.SITE_MEDIA_BYTES == 3 * 1024 * 1024
+    total = sum(os.path.getsize(os.path.join(REPO, c)) for c in site_pages.site_copies(REPO))
+    assert total <= site_pages.SITE_MEDIA_BYTES, total
+
+
+def test_external_iframe_video_or_poster_fails():
+    for tag in ('<iframe src="https://www.youtube.com/embed/x"></iframe>',
+                '<video src="https://cdn.example.com/loop.mp4" muted></video>',
+                '<video src="/media/loop15.mp4" poster="//cdn.example.com/p.png" muted></video>',
+                '<video muted><source src="https://cdn.example.com/loop.webm"></video>',
+                '<embed src="https://cdn.example.com/x.swf">'):
+        with _tmp() as d:
+            open(os.path.join(d, 'index.html'), 'w').write(f'<html>{tag}</html>')
+            problems = '\n'.join(site_check.dist_problems(d))
+            assert 'third-party' in problems, (tag, problems)
+    with _tmp() as d:
+        open(os.path.join(d, 'index.html'), 'w').write(
+            '<html><video src="/media/loop15.mp4" poster="/media/loop15-poster.png" muted></video></html>')
+        assert not any('third-party' in p for p in site_check.dist_problems(d))
+
+
+def test_landing_video_rules_in_media_check():
+    entries, _ = media.load(REPO)
+    by_file = media.files_by_path(entries)
+    alt = next(a['alt'] for a in entries if a['id'] == 'video-loop')
+    ok = ('<video class="mia-loop" src="/media/loop15.mp4" poster="/media/loop15-poster.png" autoplay muted loop '
+          f'playsinline aria-label="{alt}"></video>')
+    cases = {
+        ok: None,
+        ok.replace('/media/loop15.mp4', 'https://cdn.example.com/loop15.mp4'): 'external',
+        ok.replace(' muted', ''): 'muted',
+        ok.replace(' poster="/media/loop15-poster.png"', ''): 'poster',
+        ok.replace('/media/loop15.mp4', '/media/other.mp4'): 'not in',
+        '<iframe src="https://www.youtube.com/embed/x"></iframe>': 'iframe',
+    }
+    for markup, needle in cases.items():
+        with _tmp() as d:
+            os.makedirs(os.path.join(d, os.path.dirname(media.LANDING)))
+            open(os.path.join(d, media.LANDING), 'w').write(markup + '\n')
+            problems = '\n'.join(media._markup(d, by_file, set()))
+            if needle is None:
+                assert problems == '', problems
+            else:
+                assert needle in problems, (needle, problems)
+    # the README keeps its rule: a <video> tag never autoplays there
+    with _tmp() as d:
+        open(os.path.join(d, media.README), 'w').write(ok + '\n')
+        assert '<video>' in '\n'.join(media._markup(d, by_file, set()))
+
+
+def test_llms_txt_equals_a_fresh_generation():
+    expected = site_pages.expected(REPO)
+    text = read(site_pages.LLMS)
+    assert text == expected[site_pages.LLMS], 'site/public/llms.txt is stale (python3 infra/scripts/site_pages.py)'
+    lines = text.splitlines()
+    assert lines[0] == '# MIA (Mobile Intelligence Agent)'
+    assert lines[2].startswith('> ') and 'does not compute metrics' in text
+    for h in ('## Start', '## Sources', '## MCP reference', '## Trust', '## Compare', '## Optional'):
+        assert h in lines, f'llms.txt lacks {h}'
+    assert 'Not to be confused with other projects named MIA' in text
+    # every source guide is listed with its verification, read from the generated source pages
+    guides = sorted(f[:-3] for f in os.listdir(os.path.join(REPO, DOCS, 'sources'))
+                    if f.endswith('.md') and f != 'index.md')
+    for g in guides:
+        assert f'(https://getmia.dev/sources/{g}/)' in text, f'llms.txt lacks the {g} guide'
+    assert re.search(r'\[App Store Connect\]\(https://getmia\.dev/sources/app-store-connect/\): .*real account', text)
+    assert re.search(r'\[AdMob\]\(https://getmia\.dev/sources/admob/\): .*documentation', text)
+    for link in re.findall(r'\]\((https://getmia\.dev/[^)]*)\)', text):
+        page = link[len('https://getmia.dev/'):].strip('/')
+        assert (os.path.isfile(os.path.join(REPO, DOCS, page + '.md')) or
+                os.path.isfile(os.path.join(REPO, DOCS, page, 'index.md')) or
+                os.path.isfile(os.path.join(REPO, DOCS, page + '.mdx')) or page == ''), f'llms.txt links {link}'
+    # a drifted page title shows up as a stale llms.txt
+    with _tmp() as d:
+        shutil.copytree(os.path.join(REPO, DOCS), os.path.join(d, DOCS))
+        shutil.copy(os.path.join(REPO, 'docs/alternatives.md'), d)
+        os.makedirs(os.path.join(d, 'docs'), exist_ok=True)
+        shutil.move(os.path.join(d, 'alternatives.md'), os.path.join(d, 'docs/alternatives.md'))
+        os.makedirs(os.path.join(d, 'site/public'))
+        shutil.copy(os.path.join(REPO, site_pages.LLMS), os.path.join(d, site_pages.LLMS))
+        assert site_pages.generated_problems(d) == [], site_pages.generated_problems(d)
+        p = os.path.join(d, DOCS, 'writes.md')
+        text = open(p).read()
+        open(p, 'w').write(text.replace('title: ', 'title: Changed ', 1))
+        assert any("llms.txt" in x for x in site_pages.generated_problems(d))
+
+
+def test_comparison_page_is_generated_from_alternatives():
+    expected = site_pages.expected(REPO)
+    text = read(site_pages.COMPARE)
+    assert text == expected[site_pages.COMPARE], 'compare.md is stale (python3 infra/scripts/site_pages.py)'
+    assert 'Generated by `infra/scripts/site_pages.py` from `docs/alternatives.md`' in text
+    source = read('docs/alternatives.md')
+    assert '## Comparison' in text and source.split('## Comparison')[1].split('\n## ')[0].count('|') == \
+        text.split('## Comparison')[1].split('\n## ')[0].count('|'), 'the comparison table changed on the way'
+    # links that leave the docs tree go to the repository, never to a missing site page
+    for link in re.findall(r'\]\(([^)]+)\)', text):
+        assert link.startswith(('https://', '/')), f'compare.md keeps a relative link {link}'
+    assert 'compare' in read('site/astro.config.mjs'), 'the comparison page is not in the sidebar'
+    assert 'compare/index.html' in site_check.REQUIRED
 
 
 if __name__ == '__main__':

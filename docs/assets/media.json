@@ -317,7 +317,17 @@
     "phone": 11
    },
    "alt": "MIA's app data sources feed MIA on your server; one MCP channel leads to your agent. Asked why Saffron Ladder earns less than the other demo apps, Claude Code read RevenueCat rows through MIA: net revenue 4,210 to 3,331 EUR from July to September 2026, trial starts 423 to 307. The problem is fewer people starting trials, not worse conversion.",
-   "fold": true
+   "fold": true,
+   "site": {
+    "site/public/media/hero-dark.svg": "docs/assets/readme/hero-dark.svg",
+    "site/public/media/hero-light.svg": "docs/assets/readme/hero-light.svg",
+    "site/public/media/hero-phone-dark.svg": "docs/assets/readme/hero-phone-dark.svg",
+    "site/public/media/hero-phone-light.svg": "docs/assets/readme/hero-phone-light.svg",
+    "site/public/media/hero-dark-static.svg": "docs/assets/readme/hero-dark-static.svg",
+    "site/public/media/hero-light-static.svg": "docs/assets/readme/hero-light-static.svg",
+    "site/public/media/hero-phone-dark-static.svg": "docs/assets/readme/hero-phone-dark-static.svg",
+    "site/public/media/hero-phone-light-static.svg": "docs/assets/readme/hero-phone-light-static.svg"
+   }
   },
   {
    "id": "readme-questions",
@@ -625,7 +635,11 @@
     "desktop": 26,
     "phone": 26
    },
-   "renderer": "hyperframes@0.10.46 (HYPERFRAMES_NO_TELEMETRY=1)"
+   "renderer": "hyperframes@0.10.46 (HYPERFRAMES_NO_TELEMETRY=1)",
+   "site": {
+    "site/public/media/loop15.mp4": "docs/assets/video/build/loop15.mp4",
+    "site/public/media/loop15-poster.png": "docs/assets/video/build/loop15-poster.png"
+   }
   }
  ]
 }
