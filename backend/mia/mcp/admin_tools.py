@@ -90,6 +90,7 @@ bundle: ``tokens_list``, ``token_revoke`` and ``mcp_bundle_get`` (P17.20), and i
 
 import base64
 import hashlib
+import json
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from datetime import UTC, datetime
@@ -600,13 +601,20 @@ def _cut(text: str) -> tuple[str, bool]:
     return f"{safe[:TEXT_CHARS]}…(+{len(safe) - TEXT_CHARS} chars)", True
 
 
-def _fit[T: BaseModel](items: list[T]) -> tuple[list[T], int]:
-    """The newest items whose JSON fits the default token budget; at least one is kept."""
+def _json_bytes(item: BaseModel) -> int:
+    return len(item.model_dump_json().encode("utf-8"))
+
+
+def _fit[T: BaseModel](
+    items: list[T], measure: Callable[[T], int] = _json_bytes, room: int = FIT_BYTES
+) -> tuple[list[T], int]:
+    """The newest items whose size (``measure``; their JSON by default) fits ``room`` (the default token
+    budget); at least one is kept."""
     kept: list[T] = []
     size = 0
     for item in items:
-        size += len(item.model_dump_json().encode("utf-8")) + 1
-        if kept and size > FIT_BYTES:
+        size += measure(item) + 1
+        if kept and size > room:
             break
         kept.append(item)
     return kept, len(items) - len(kept)
@@ -827,17 +835,50 @@ def _safe_event(event: ActivityEvent) -> tuple[ActivityEvent, bool]:
     return safe, cut
 
 
-def _fit_calls(event: ActivityEvent) -> tuple[ActivityEvent, int]:
-    """A session whose JSON alone is over the budget keeps its newest calls that fit (at least one); the
-    number of calls left out (P24 review r1: one busy session must not break the budget)."""
-    if len(event.model_dump_json().encode("utf-8")) <= FIT_BYTES or len(event.calls) <= 1:
+ACTIVITY_ENVELOPE_BYTES: Final = 2_000
+"""What ``activity_list``'s result holds besides its events or export: provenance, the untrusted list, the
+cursor and the notes (about 1,300 bytes at most); kept free so the whole result fits (P24 review r2)."""
+ACTIVITY_ROOM: Final = FIT_BYTES - ACTIVITY_ENVELOPE_BYTES
+
+
+def _quoted_bytes(text: str) -> int:
+    """The bytes ``text`` takes as a JSON string inside the tool's result (its escapes counted again)."""
+    return len(json.dumps(text, ensure_ascii=False).encode("utf-8")) - 2
+
+
+def _export_bytes(export_format: ExportFormat) -> Callable[[ActivityEvent], int]:
+    """An event's size as its export line in the result's ``export`` string (P24 review r2): an escape in
+    the event's JSON (``\\``, ``\"``) or a CSV-doubled quote is escaped once more there."""
+
+    def size(event: ActivityEvent) -> int:
+        *_header, line = render_export([event], export_format)
+        return _quoted_bytes(line)
+
+    return size
+
+
+def _export_call_bytes(export_format: ExportFormat) -> Callable[[ActivityCall], int]:
+    if export_format == "jsonl":
+        return lambda call: _quoted_bytes(call.model_dump_json())
+    return lambda call: 0  # a CSV row holds no calls
+
+
+def _fit_calls(
+    event: ActivityEvent,
+    measure: Callable[[ActivityEvent], int] = _json_bytes,
+    measure_call: Callable[[ActivityCall], int] = _json_bytes,
+) -> tuple[ActivityEvent, int]:
+    """A session whose size alone (``measure``; its JSON by default, its export line in an export) is over
+    the budget keeps its newest calls that fit (at least one); the number of calls left out (P24 review r1:
+    one busy session must not break the budget)."""
+    if measure(event) <= ACTIVITY_ROOM or len(event.calls) <= 1:
         return event, 0
-    bare = len(event.model_copy(update={"calls": []}).model_dump_json().encode("utf-8"))
+    bare = measure(event.model_copy(update={"calls": []}))
     kept: list[ActivityCall] = []
     size = bare
     for call in event.calls:  # newest first
-        size += len(call.model_dump_json().encode("utf-8")) + 1
-        if kept and size > FIT_BYTES:
+        size += measure_call(call) + 1
+        if kept and size > ACTIVITY_ROOM:
             break
         kept.append(call)
     return event.model_copy(update={"calls": kept}), len(event.calls) - len(kept)
@@ -879,13 +920,17 @@ class ActivityToolService:
             page = activity_page(engine, viewer, filters, cursor=cursor, limit=limit)
         except ActivityCursorError as exc:
             raise ReadError(str(exc)) from exc
+        measure: Callable[[ActivityEvent], int] = _json_bytes
+        measure_call: Callable[[ActivityCall], int] = _json_bytes
+        if export_format is not None:  # the export string is what is sent: count it as sent (P24 review r2)
+            measure, measure_call = _export_bytes(export_format), _export_call_bytes(export_format)
         cut = False
         events = []
         for event in page.events:
             safe, long = _safe_event(event)
             cut |= long
-            events.append(_fit_calls(safe)[0])
-        kept, left_out = _fit(events)
+            events.append(_fit_calls(safe, measure, measure_call)[0])
+        kept, left_out = _fit(events, measure, ACTIVITY_ROOM)
         calls_left_out = sum(  # only the calls of the events this page keeps
             len(raw.calls) - len(shown.calls) for raw, shown in zip(page.events, kept, strict=False)
         )

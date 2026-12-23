@@ -503,3 +503,27 @@ def test_a_binding_made_later_in_the_same_second_does_not_claim_the_pull(engine:
     assert "HTTP 401 for p2" not in activity_page(engine, only_p1).model_dump_json()
     [event] = activity_page(engine, filters=ActivityFilters(kind="pull")).events
     assert event.projects == []
+
+
+@pytest.mark.parametrize("export_format", ["jsonl", "csv"])
+def test_an_export_fits_the_tool_budget_after_its_own_escaping(engine: Engine, export_format: str) -> None:
+    """P24-R1-4: escaped text grows again when the event becomes an export line inside the JSON result (a
+    backslash is 2 bytes in the event's JSON, 4 in the export; a quote 2 and up to 4 in CSV), so the budget
+    counts the export as sent: ten calls of about 950 backslashes, and 30 pulls whose errors are quotes."""
+    from mia.mcp.admin_tools import FIT_BYTES
+
+    for n in range(10):
+        _call(engine, "tok-1", T0 + timedelta(minutes=n), project="p1", sql="\\" * 950)
+    for n in range(30):
+        _put(engine, jobs, kind="pull", source_id="conn-x", stream="s", priority=1, status="failed",
+             attempts=1, not_before=_iso(T0), dedupe_key=f"q{n}", created_at=_iso(T0),
+             finished_at=_iso(T0 - timedelta(minutes=n + 1)), error='"' * 1_900)  # fmt: skip
+    service = ActivityToolService(lambda: engine)
+    caller = Caller("tok-all", ("read", "admin"), None)
+    for limit, kind in ((1, None), (50, None), (50, "pull")):
+        result = service.list(caller, kind=kind, limit=limit, export_format=export_format)  # type: ignore[arg-type]
+        assert len(result.model_dump_json().encode("utf-8")) <= FIT_BYTES, (limit, kind)
+        assert result.export
+        if limit > 1:
+            assert result.note is not None
+            assert "older events left out to fit the token budget" in result.note
