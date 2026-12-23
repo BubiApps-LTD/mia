@@ -313,3 +313,125 @@ describe("single-use action review page (P17.27)", () => {
     expect(screen.queryByRole("button", { name: "Reject it" })).toBeNull();
   });
 });
+
+describe("the review outcome restates the change (P24.27)", () => {
+  const BUDGET = {
+    ...FORM,
+    action: {
+      ...FORM.action,
+      source: "google_ads",
+      connection_name: "Spring Ads",
+      action_type: "set_daily_budget",
+      params: { amount: "45.00", currency: "USD" },
+      diff: [{ field: "daily_budget", before: "30.00", after: "45.00" }],
+      before: { daily_budget: "30.00", currency: "USD" },
+    },
+  };
+
+  function decided(outcome: unknown) {
+    return createApiClient({
+      baseUrl: "http://panel.test",
+      fetch: (input: RequestInfo | URL) => {
+        const request = input instanceof Request ? input : new Request(input);
+        const path = new URL(request.url).pathname;
+        let body: unknown = { detail: "Not Found" };
+        let status = 200;
+        if (path === "/api/auth/status") {
+          body = {
+            setup_required: false,
+            authenticated: true,
+            totp_enabled: false,
+            csrf_token: "t",
+          };
+        } else if (path === `/api/review/${LINK}`) {
+          body = request.method === "GET" ? BUDGET : outcome;
+        } else {
+          status = 404;
+        }
+        return Promise.resolve(
+          new Response(JSON.stringify(body), {
+            status,
+            headers: { "Content-Type": "application/json" },
+          }),
+        );
+      },
+    });
+  }
+
+  async function approve(outcome: unknown) {
+    render(
+      <App
+        router={createAppRouter({ initialPath: `/review/${LINK}` })}
+        client={decided(outcome)}
+      />,
+    );
+    await screen.findByRole("heading", { level: 1, name: "Review a suggested change" });
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "secret pass" } });
+    fireEvent.click(screen.getByRole("button", { name: "Approve and apply" }));
+  }
+
+  function paragraphs(): string[] {
+    return [...document.querySelectorAll("p")].map((p) => p.textContent.trim());
+  }
+
+  it("after Approved and applied: the change line, the account and that the read-back matches", async () => {
+    await approve({
+      action_id: "act_pause",
+      outcome: "approved_and_applied",
+      status: "applied",
+      detail: "read-back at 2026-12-21T09:01:00+00:00 matches every changed field",
+    });
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Approved and applied" }),
+    ).toBeInTheDocument();
+    const change = screen.getByLabelText("The decided change");
+    expect(change).toHaveTextContent(
+      "Daily budget 30.00 USD → 45.00 USD on Campaign c1 (Google Ads)",
+    );
+    expect(change).toHaveTextContent("Spring Ads");
+    expect(screen.getByText(/MIA read it back from Google Ads/)).toHaveTextContent("it matches");
+    expect(paragraphs()).not.toContain("Applied");
+    expect(paragraphs().some((p) => /^Applied\b/.test(p))).toBe(false);
+  });
+
+  it("after Rejected with Not now: the change line and the reason in words", async () => {
+    render(
+      <App
+        router={createAppRouter({ initialPath: `/review/${LINK}` })}
+        client={decided({
+          action_id: "act_pause",
+          outcome: "rejected",
+          status: "rejected",
+          detail: null,
+        })}
+      />,
+    );
+    await screen.findByRole("heading", { level: 1, name: "Review a suggested change" });
+    fireEvent.click(screen.getByRole("button", { name: "Reject" }));
+    fireEvent.click(await screen.findByRole("radio", { name: "Not now" }));
+    fireEvent.click(screen.getByRole("button", { name: "Reject this change" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Rejected" })).toBeInTheDocument();
+    expect(screen.getByLabelText("The decided change")).toHaveTextContent(
+      "Daily budget 30.00 USD → 45.00 USD",
+    );
+    expect(screen.getByText(/Your reason/)).toHaveTextContent("Not now");
+    expect(paragraphs()).not.toContain("Rejected");
+  });
+
+  it("after a failed apply: the change line and the engine's sentence", async () => {
+    await approve({
+      action_id: "act_pause",
+      outcome: "failed",
+      status: "failed",
+      detail: "the platform refused it: budget too low; nothing was sent",
+    });
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Approved, but not applied" }),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText("The decided change")).toHaveTextContent(
+      "Daily budget 30.00 USD → 45.00 USD",
+    );
+    expect(screen.getByText(/Google Ads refused it/)).toHaveTextContent("Nothing was sent.");
+    expect(paragraphs().some((p) => /^Failed\b/.test(p))).toBe(false);
+  });
+});

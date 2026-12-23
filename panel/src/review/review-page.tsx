@@ -14,12 +14,15 @@ import { Guardrails } from "@/actions/proposal-page";
 import {
   actionCurrency,
   actionLabel,
+  changeText,
   engineDetailText,
   entityLabel,
   fieldLabel,
   fieldValueText,
   platformLabel,
+  readBackMatchText,
   type RejectCode,
+  rejectCodeLabel,
   statusLabel,
   UNDO_NOTICE,
   useCampaignNames,
@@ -51,6 +54,8 @@ import { Button } from "@/components/ui/button";
 
 type ReviewForm = components["schemas"]["ReviewForm"];
 type ReviewOutcome = components["schemas"]["ReviewOutcome"];
+/** The reason the human gave on this page, kept for the outcome screen (P24.27). */
+type RejectReason = { code: RejectCode; text: string };
 
 const OUTCOME_TITLES: Record<ReviewOutcome["outcome"], string> = {
   approved_and_applied: "Approved and applied",
@@ -105,12 +110,12 @@ function ReviewRequest({ linkId, totp }: { linkId: string; totp: boolean }) {
     },
   });
   const [outcome, setOutcome] = useState<ReviewOutcome | null>(null);
+  const [reason, setReason] = useState<RejectReason | null>(null);
   const [gone, setGone] = useState<GoneKind | null>(null);
   useSessionEndedQuery(form.error);
 
   if (gone !== null) return <LinkGone kind={gone} headingId="review-gone" />;
-  if (outcome !== null)
-    return <Decided outcome={outcome} source={form.data?.action.source ?? ""} />;
+  if (outcome !== null) return <Decided outcome={outcome} detail={form.data} reason={reason} />;
   if (form.error instanceof LinkGoneError) {
     return <LinkGone kind={goneKind(linkId, null)} headingId="review-gone" />;
   }
@@ -120,8 +125,9 @@ function ReviewRequest({ linkId, totp }: { linkId: string; totp: boolean }) {
       linkId={linkId}
       totp={totp}
       detail={form.data}
-      onDecided={(decided) => {
+      onDecided={(decided, given) => {
         markLinkUsed(linkId);
+        setReason(given ?? null);
         setOutcome(decided);
       }}
       onGone={setGone}
@@ -209,7 +215,7 @@ function ReviewDecision({
   linkId: string;
   totp: boolean;
   detail: ReviewForm;
-  onDecided: (outcome: ReviewOutcome) => void;
+  onDecided: (outcome: ReviewOutcome, reason?: RejectReason) => void;
   onGone: (kind: GoneKind) => void;
 }) {
   const client = useApi();
@@ -289,7 +295,7 @@ function ReviewDecision({
       return;
     }
     setRejecting(false);
-    onDecided(data);
+    onDecided(data, { code, text });
   }
 
   return (
@@ -389,6 +395,7 @@ function ReviewDecision({
       </form>
       <RejectSheet
         title="Reject this change"
+        summary={changeText(action, names)}
         submitLabel="Reject this change"
         open={rejecting}
         busy={busy}
@@ -402,8 +409,22 @@ function ReviewDecision({
   );
 }
 
-function Decided({ outcome, source }: { outcome: ReviewOutcome; source: string }) {
+/**
+ * The outcome screen (P24.27): it restates the change it decided on, the account and the project, then
+ * what happened in words: the read-back matched, the reason given, or the engine's sentence on a failure.
+ */
+function Decided({
+  outcome,
+  detail,
+  reason,
+}: {
+  outcome: ReviewOutcome;
+  detail: ReviewForm | undefined;
+  reason: RejectReason | null;
+}) {
+  const names = useCampaignNames();
   const failed = outcome.outcome === "failed";
+  const platform = platformLabel(detail?.action.source ?? "");
   const Icon =
     outcome.outcome === "approved_and_applied"
       ? CircleCheckIcon
@@ -420,14 +441,30 @@ function Decided({ outcome, source }: { outcome: ReviewOutcome; source: string }
           />
           {OUTCOME_TITLES[outcome.outcome]}
         </h1>
-        <p className="break-words">
-          {statusLabel(outcome.status)}
-          {outcome.detail === null
-            ? ""
-            : `. ${engineDetailText(utcInText(outcome.detail), platformLabel(source))}`}
-        </p>
+        {detail === undefined ? null : (
+          <div aria-label="The decided change" className="space-y-0.5">
+            <p className="font-medium break-words">{changeText(detail.action, names)}</p>
+            <p className="text-sm break-words text-muted-foreground">
+              {platform} account {detail.action.connection_name ?? detail.action.connection_id} ·
+              project {detail.project_name}
+            </p>
+          </div>
+        )}
+        {outcome.outcome === "approved_and_applied" ? (
+          <p className="break-words">{readBackMatchText(outcome.detail, platform)}</p>
+        ) : null}
+        {outcome.outcome === "rejected" ? (
+          <p className="break-words">
+            {reason === null
+              ? "Nothing was sent."
+              : `Your reason: ${rejectCodeLabel(reason.code)}${reason.text === "" ? "" : ` (${reason.text})`}. Nothing was sent.`}
+          </p>
+        ) : null}
         {failed ? (
           <>
+            {outcome.detail === null ? null : (
+              <p className="break-words">{engineDetailText(utcInText(outcome.detail), platform)}</p>
+            )}
             <p>
               The change was approved, but the platform did not end up as approved: either the send
               failed or the read-back after it does not match. The full trail and the next step are

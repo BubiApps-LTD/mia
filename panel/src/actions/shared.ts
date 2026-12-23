@@ -277,6 +277,42 @@ export function fieldValueText(field: string, value: unknown, currency: string |
   return valueText(value);
 }
 
+/**
+ * One ad change in one line (P24.27): every diff field with its value before and after, then the entity and
+ * the platform: "Daily budget 40.00 USD → 45.00 USD on Kite Notes android us (Google Ads)". The reject sheet
+ * and the review outcome restate the change with it. Values as the platform reported them (U-01).
+ */
+export function changeText(
+  action: Pick<
+    ActionReview,
+    "diff" | "before" | "params" | "entity" | "campaign_id" | "connection_id" | "source"
+  >,
+  names: CampaignNames,
+): string {
+  const currency = actionCurrency(action);
+  const fields = action.diff
+    .map(
+      (d) =>
+        `${fieldLabel(d.field)} ${fieldValueText(d.field, d.before, currency)} → ${fieldValueText(d.field, d.after, currency)}`,
+    )
+    .join("; ");
+  const target = entityLabel(action.entity, action.campaign_id, action.connection_id, names);
+  return `${fields} on ${target} (${platformLabel(action.source)})`;
+}
+
+/**
+ * The applied outcome's read-back in words (P24.27). The engine reports applied only when every changed
+ * field holds on the platform (approval.py), so the page says so; a read-back time it recorded is shown.
+ */
+export function readBackMatchText(detail: string | null, platform: string): string {
+  const m =
+    detail === null ? null : /^read-back at (.+?) matches every changed field$/.exec(detail.trim());
+  if (m !== null)
+    return `MIA read it back from ${platform} at ${utcInText(m[1] ?? "")} and it matches.`;
+  const plain = `MIA read it back from ${platform} and it matches.`;
+  return detail === null ? plain : `${plain} ${engineDetailText(utcInText(detail), platform)}`;
+}
+
 /** Each guardrail rule (actions/guardrails.py) and settings limit in the panel's words (V-15). */
 export const RULE_LABELS: Record<string, string> = {
   budget_increase_per_action: "Max budget increase per change",

@@ -1719,6 +1719,39 @@ function namedServer(): FakeActions {
   return server;
 }
 
+describe("The reject sheet restates the change it decides on (P24.27)", () => {
+  it("opens with the field, both values with currency, the campaign and the platform", async () => {
+    const server = vocabularyServer();
+    const words = server.proposals.prop_words as ProposalReview;
+    words.actions = words.actions.map((a) =>
+      a.action_id === "act_eur"
+        ? {
+            ...a,
+            params: { amount: "45.00", currency: "USD" },
+            before: { ...(a.before as Record<string, unknown>), currency: "USD" },
+          }
+        : a,
+    );
+    renderPanel(server, "/actions?item=act_eur");
+    const detail = await screen.findByRole("region", { name: "Selected item" });
+    fireEvent.click(await within(detail).findByRole("button", { name: "Keep 40.00 USD" }));
+    const sheet = await screen.findByRole("dialog", { name: "Reject this change" });
+    expect(sheet).toHaveTextContent(
+      "Daily budget 40.00 USD → 45.00 USD on Run Club iOS (Google Ads)",
+    );
+  });
+
+  it("opens a held memory edit's sheet with its title", async () => {
+    const server = new FakeActions();
+    server.memory = [heldWrite("mp_1")];
+    renderPanel(server, "/actions?kind=memory&item=memory.p1.mp_1");
+    const detail = await screen.findByRole("region", { name: "Selected item" });
+    fireEvent.click(await within(detail).findByRole("button", { name: "Keep the note as it is" }));
+    const sheet = await screen.findByRole("dialog", { name: "Reject this edit" });
+    expect(sheet).toHaveTextContent("Edit to the note Overview");
+  });
+});
+
 describe("Ad changes are named by their synced campaign (P24.26)", () => {
   it("names each change by its own connection's campaign in the list row and the detail", async () => {
     renderPanel(namedServer(), "/actions?kind=ad&item=act_a");

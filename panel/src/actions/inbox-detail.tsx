@@ -17,6 +17,7 @@ import {
   actionCurrency,
   actionLabel,
   campaignNamesOf,
+  changeText,
   engineDetailText,
   entityLabel,
   fieldLabel,
@@ -103,6 +104,7 @@ function TrailStep({ text, at }: { text: string; at: string | null }) {
  */
 export function RejectSheet({
   title,
+  summary,
   submitLabel = "Reject",
   open,
   busy,
@@ -111,6 +113,8 @@ export function RejectSheet({
   onReject,
 }: {
   title: string;
+  /** The change it decides on, first in the sheet (P24.27): the ad change line or the memory edit's title. */
+  summary: string;
   submitLabel?: string;
   open: boolean;
   busy: boolean;
@@ -126,7 +130,10 @@ export function RejectSheet({
         <SheetHeader>
           <SheetTitle>{title}</SheetTitle>
           <SheetDescription>
-            Your agent reads the reason and your note on its next call.
+            <span className="block font-medium break-words text-foreground">{summary}</span>
+            <span className="block">
+              Your agent reads the reason and your note on its next call.
+            </span>
           </SheetDescription>
         </SheetHeader>
         <form className="space-y-4 px-4" onSubmit={submit}>
@@ -507,6 +514,7 @@ function AdDetail({ item }: { item: Extract<InboxItem, { kind: "ad" }> }) {
           </AlertDialog>
           <RejectSheet
             title="Reject this change"
+            summary={changeText(action, names)}
             submitLabel="Reject this change"
             open={rejecting}
             busy={busy}
@@ -658,6 +666,7 @@ function MemoryDetail({ item }: { item: Extract<InboxItem, { kind: "memory" }> }
           </AlertDialog>
           <RejectSheet
             title="Reject this edit"
+            summary={title}
             open={rejecting}
             busy={busy}
             error={error}
