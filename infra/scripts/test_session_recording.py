@@ -295,6 +295,45 @@ def test_a_long_wait_is_shortened_and_labelled_with_its_real_duration():
     assert lines[-1][0] < 15, 'the wait is shown at most IDLE_CAP long'
 
 
+def _docker(labels):
+    """A fake `docker`: `inspect` answers with the container's labels (None: no such container)."""
+    calls = []
+
+    class Done:
+        def __init__(self, code, out=''):
+            self.returncode, self.stdout, self.stderr = code, out, ''
+
+    def run(cmd, **kw):
+        calls.append(cmd)
+        if cmd[:2] == ['docker', 'inspect']:
+            return Done(1) if labels is None else Done(0, json.dumps(labels))
+        return Done(0)
+    return calls, run
+
+
+def test_the_recorder_never_removes_a_mia_container_it_did_not_start():
+    import record_sessions as rs
+    keep = rs.subprocess.run
+    try:
+        for labels in ({}, {'t3.project': 'mia'}, {rs.OWNER_LABEL: 'someone else'}):
+            calls, rs.subprocess.run = _docker(labels)
+            try:
+                rs.stop()
+                raise AssertionError(f'removed a container with labels {labels}')
+            except SystemExit as e:
+                assert 'not started by record_sessions' in str(e), e
+            assert not [c for c in calls if c[:2] == ['docker', 'rm']], calls
+        calls, rs.subprocess.run = _docker({rs.OWNER_LABEL: rs.OWNER_VALUE})
+        rs.stop()
+        assert ['docker', 'rm', '-fv', rs.CONTAINER] in calls, calls
+        calls, rs.subprocess.run = _docker(None)
+        rs.stop()
+        assert not [c for c in calls if c[:2] == ['docker', 'rm']], calls
+    finally:
+        rs.subprocess.run = keep
+    assert f'{rs.OWNER_LABEL}={rs.OWNER_VALUE}' in rs.DOCKER_RUN, 'the recorder marks the container it starts'
+
+
 if __name__ == '__main__':
     tests = [v for k, v in sorted(globals().items()) if k.startswith('test_') and callable(v)]
     failed = 0

@@ -27,7 +27,7 @@ comes last (it writes to the demo's sandbox ad accounts).
 
 Usage: record_sessions.py record NAME [NAME ...]    record and capture (REC-0 first: it makes the instance)
        record_sessions.py human                     the Elicitation hook (reads the hook's JSON on stdin)
-       record_sessions.py stop                      remove the container and its volumes
+       record_sessions.py stop                      remove the recorder's own container and its volumes
 """
 import argparse
 import json
@@ -53,7 +53,12 @@ PORT = 8797
 ORIGIN = f'http://127.0.0.1:{PORT}'
 DEMO_END = '2026-09-30'
 PASSWORD = 'a panel password for the demo recordings'  # noqa: S105 - a throwaway demo instance
+# the label the recorder puts on the container it starts: `stop` removes a `mia` container only with it, so an
+# install of MIA on the same Docker daemon (also named `mia`, the one-line install) is never touched
+OWNER_LABEL = 'mia.recorder'
+OWNER_VALUE = 'record_sessions'
 DOCKER_RUN = ['docker', 'run', '-d', '--name', CONTAINER, '--label', 't3.project=mia',
+              '--label', f'{OWNER_LABEL}={OWNER_VALUE}',
               '-p', f'127.0.0.1:{PORT}:8790', '-e', f'MIA_LOCAL_URL={ORIGIN}', '-e', 'MIA_TRY=demo',
               '-v', '/data', '-v', '/keys', IMAGE]
 HELPER_SERVER = {'type': 'http', 'url': f'{ORIGIN}/mcp', 'headersHelper': sr.HELPER}
@@ -217,6 +222,19 @@ def wait_healthy():
 
 
 def stop():
+    """Remove the recorder's container and its anonymous volumes; refuse any other container named `mia`."""
+    r = subprocess.run(['docker', 'inspect', '--format', '{{json .Config.Labels}}', CONTAINER],
+                       capture_output=True, text=True)
+    if r.returncode:
+        return  # no container of that name
+    try:
+        labels = json.loads(r.stdout or 'null') or {}
+    except ValueError:
+        labels = {}
+    if labels.get(OWNER_LABEL) != OWNER_VALUE:
+        raise SystemExit(f'record_sessions: a container named {CONTAINER!r} exists that was not started by '
+                         f'record_sessions (no {OWNER_LABEL}={OWNER_VALUE} label); it may be a MIA install. '
+                         'Nothing was removed: stop it yourself or record on another Docker daemon.')
     subprocess.run(['docker', 'rm', '-fv', CONTAINER], capture_output=True)
 
 
