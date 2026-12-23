@@ -13,8 +13,11 @@ scripted human:
   page: password, encryption key backup, "Allow this agent"; the review page: the action card, then approve
   with the password again) and answers `accept`. Each page is logged as a `human` step (the approval page
   also as the `card` step REC-4 ends on).
-- The panel steps of REC-4 (the token page, the write master switch and the action type) run before its
-  session; the token goes into the client's MCP config as a static bearer header, as a person pastes it.
+- REC-4's token comes from P17.21's single-use reveal page: its unrecorded setup session (REC-4-setup) asks
+  `mcp_token_create` for a read + propose token while the setup token is open, the hook opens the reveal
+  page (sign in, the request, create) and keeps the token shown once in a raw file; then the panel steps
+  (the write master switch and the action type) run and the token goes into the client's MCP config as a
+  static bearer header, as a person pastes it.
 
 Every stream line is wrapped as {"t": seconds on the recording's clock, "e": event} in
 docs/assets/recordings/raw/ (git-ignored; never committed). `session_recording.py` turns the stream into the
@@ -67,6 +70,7 @@ DATA = 'MIA demo data (3 synthetic projects, 12 months to 2026-09-30)'
 HUMAN_PAUSE = 20.0  # seconds the scripted human spends reading and filling one of MIA's pages, as a person does
 ADMIN_STEP = 'admin setup page: set the password, saved and confirmed the key backup, allowed this agent'
 PERIOD = 'The demo data ends on 2026-09-30.'
+REC4_AGENT = 'REC-4 agent'
 
 PLANS = {
     'REC-0': [f'Set up MIA with the demo data, with the demo window pinned to end on {DEMO_END}. Start the load '
@@ -80,6 +84,14 @@ PLANS = {
     'REC-3a': ['Why did Saffron Ladder\'s revenue drop since August 2026? We decide to hold Android ad spend '
                'until the paywall fix ships. Save that decision and why as a note for next time.'],
     'REC-3': ['What should I change in Saffron Ladder\'s ads this week? This week is 2026-09-24 to 2026-09-30.'],
+    # REC-4's own instance (not recorded): set up as in REC-0, and the narrow token REC-4 runs with, asked with
+    # mcp_token_create while the setup token is open and made by the human on the single-use reveal page
+    'REC-4-setup': [f'Set up MIA with the demo data, with the demo window pinned to end on {DEMO_END}. First, '
+                    'while the setup token is still open, call mcp_token_create for a separate agent token named '
+                    f'"{REC4_AGENT}" with the read and propose scopes for all projects; I will create it on MIA\'s '
+                    'page once I have set my password. Then start the load and send me what I have to do on '
+                    'MIA\'s page; I will tell you when the load is done.',
+                    'The demo data has loaded. Finish the setup.'],
     'REC-4': ['Which Mossy Riddle campaign should I pause? Look at the ninety days to 2026-09-30. If one '
               'clearly should be paused, propose pausing it and send me MIA\'s review page for it.'],
     'REC-5': ['What changed in Cedar Ritual last week? Last week is 2026-09-21 to 2026-09-27; use as_of to '
@@ -189,6 +201,30 @@ def review(name, url):
     log_event(name, {'kind': 'card', 'lines': card_lines(form, outcome)})
 
 
+def reveal_token(name, url):
+    """P17.21's single-use reveal page: sign in, read what the agent asked for, create the token with the
+    scopes asked (read + propose, all projects) and keep the token shown once in a raw file (never logged)."""
+    b = Browser()
+    b.sign_in()
+    path = urlsplit(url).path
+    form = must(*b.send('GET', '/api' + path), 200)
+    if form['name'] != REC4_AGENT or sorted(form['scopes']) != ['propose', 'read']:
+        raise SystemExit(f'record_sessions: the agent asked for {form["name"]!r} with {form["scopes"]}, not '
+                         f'{REC4_AGENT!r} with read + propose')
+    issued = must(*b.send('POST', '/api' + path, {'scopes': form['scopes'], 'projects': None}), 200)
+    token_file = raw(name, 'token')
+    fd = os.open(token_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, 'w', encoding='utf-8') as f:
+        f.write(issued['token'])
+    log_event(name, {'kind': 'human', 'text': 'opened MIA\'s token reveal page, created the read + propose '
+                                              'token and copied it once'})
+
+
+def keep_reveal_link(name, url):
+    with open(raw(name, 'reveal-url'), 'w', encoding='utf-8') as f:
+        f.write(url)
+
+
 def human_hook():
     event = json.load(sys.stdin)
     name = os.environ['MIA_REC_NAME']
@@ -199,6 +235,10 @@ def human_hook():
         admin_setup(name, url)
     elif path.startswith('/review/'):
         review(name, url)
+    elif path.startswith('/reveal/'):
+        # asked under the setup token, before the admin setup page set the password the reveal page signs in
+        # with: the human keeps the link and opens it once the password exists (record, after the setup)
+        keep_reveal_link(name, url)
     else:
         print(json.dumps({'hookSpecificOutput': {'hookEventName': 'Elicitation', 'action': 'decline'}}))
         return 0
@@ -296,14 +336,11 @@ def start(name):
         f.write(str(time.time()))
 
 
-def token_page(name):
-    """REC-4's panel steps: the token page (a read + propose token for the puzzle game) and the write
-    switches of System & security."""
+def write_switches(name):
+    """REC-4's panel steps after the token: the write master switch and pausing a campaign enabled for the
+    demo sandbox (System & security)."""
     b = Browser()
     b.sign_in()
-    issued = must(*b.send('POST', '/api/mcp/tokens', {'name': 'REC-4 agent', 'scopes': ['read', 'propose'],
-                                                      'projects': None}), 201)
-    log_event(name, {'kind': 'human', 'text': 'made a read + propose token on the token page'})
     must(*b.send('PUT', '/api/actions/settings/master-switch', {'on': True}), 200)
     settings = must(*b.send('GET', '/api/actions/settings'), 200)
     with open(raw(name, 'settings.json'), 'w', encoding='utf-8') as f:
@@ -317,7 +354,6 @@ def token_page(name):
                      {'platform': platform, 'action_type': 'set_status', 'enabled': True}), 200)
     log_event(name, {'kind': 'human', 'text': 'turned the write master switch on and enabled pausing a '
                                               'campaign for the demo sandbox (System & security)'})
-    return issued['token']
 
 
 def approve_notes(name, project):
@@ -361,7 +397,8 @@ def capture(name, prompts, server_shown, token, events_first=()):
         'token': token,
         'human_steps': HUMAN.get(name, ['none in this session (the instance and the agent REC-0 set up)']),
         'instance': ('its own fresh container, set up by the agent as in REC-0 (admin setup page, demo pinned '
-                     f'to {DEMO_END}) before this session' if name == 'REC-4' else
+                     f'to {DEMO_END}, the token asked with mcp_token_create and made on the reveal page) before '
+                     'this session' if name == 'REC-4' else
                      'fresh container of REC-0' if name == 'REC-0' else 'the container REC-0 set up'),
         'captured': time.strftime('%Y-%m-%d', time.gmtime()),
         'steps': t['steps'],
@@ -399,15 +436,30 @@ def record(name):
         # its own fresh instance (REC-4 pauses a sandbox campaign): set up as in REC-0, not recorded
         stop()
         start('REC-4-setup')
+        token_file, link_file = raw('REC-4-setup', 'token'), raw('REC-4-setup', 'reveal-url')
+        for leftover in (token_file, link_file):
+            if os.path.exists(leftover):
+                os.remove(leftover)
         subprocess.run(DOCKER_RUN, capture_output=True, text=True, check=True)
         wait_healthy()
-        run_turns('REC-4-setup', HELPER_SERVER, PLANS['REC-0'], between=wait_for_demo)
+        run_turns('REC-4-setup', HELPER_SERVER, PLANS['REC-4-setup'], between=wait_for_demo)
+        if not os.path.exists(link_file):
+            raise SystemExit('record_sessions: the setup session asked for no token (no reveal page link)')
+        with open(link_file, encoding='utf-8') as f:
+            reveal_token('REC-4-setup', f.read().strip())
+        os.remove(link_file)
+        if not os.path.exists(token_file):
+            raise SystemExit('record_sessions: the setup session made no token on the reveal page')
+        with open(token_file, encoding='utf-8') as f:
+            token = f.read().strip()
+        os.remove(token_file)
         start(name)
-        token = token_page(name)
+        write_switches(name)
         server = {'type': 'http', 'url': f'{ORIGIN}/mcp', 'headers': {'Authorization': f'Bearer {token}'}}
         run_turns(name, server, PLANS[name])
-        capture(name, PLANS[name], dict(SHOWN_CONFIG, headers={'Authorization': 'Bearer <token from the token page>'}),
-                {'source': 'token page', 'scopes': ['read', 'propose'], 'projects': 'all'})
+        capture(name, PLANS[name],
+                dict(SHOWN_CONFIG, headers={'Authorization': 'Bearer <token from the reveal page>'}),
+                {'source': sr.REC4_TOKEN_SOURCE, 'scopes': ['read', 'propose'], 'projects': 'all'})
         return
     run_turns(name, HELPER_SERVER, PLANS[name])
     capture(name, PLANS[name], shown_helper, helper_token)

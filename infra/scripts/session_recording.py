@@ -66,8 +66,10 @@ FIXED_MODEL = 'claude-opus-5-5'
 HELPER = 'docker exec mia agent-header'
 MCP_URL = '<MIA_LOCAL_URL>/mcp'
 WEEKLY_QUESTION = 'How much is left this week after ad spend and refunds?'
-REC4_HUMAN_STEPS = ('admin setup page', 'token page', 'write master switch and action type enabled for the demo '
-                    'sandbox (System & security)', 'approval page with re-authentication')
+REC4_HUMAN_STEPS = ('admin setup page', 'token reveal page (P17.21, the token shown once)',
+                    'write master switch and action type enabled for the demo sandbox (System & security)',
+                    'approval page with re-authentication')
+REC4_TOKEN_SOURCE = 'reveal page'  # P25.02: the propose token is made on P17.21's single-use reveal page
 IPV4 = re.compile(r'(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])')
 LOOPBACK = '127.0.0.1'  # the documented install address (README, deployment guide); no other address may appear
 REFUSAL = re.compile(r"\b(?:I can(?:no|')t (?:access|help|do|see|read)|I(?:'m| am) (?:unable|not able)|I don't have "
@@ -547,9 +549,10 @@ def recording_problems(t, name, claims=(), root=REPO, rel=None):
         found.append(f'{rel}: the MCP config is not the fixed one (http, {MCP_URL})')
     if name == 'REC-4':
         if cfg.get('headersHelper') or token.get('source') == 'agent-header' or 'propose' not in token.get(
-                'scopes', []) or token.get('source') != 'token page':
-            found.append(f'{rel}: REC-4 runs with a propose token from the token page as a static bearer header, '
-                         'never a helper token')
+                'scopes', []) or token.get('source') != REC4_TOKEN_SOURCE:
+            found.append(f'{rel}: REC-4 runs with a propose token from the single-use {REC4_TOKEN_SOURCE} '
+                         '(mcp_token_create, P17.21) as a static bearer header, never a helper token or one '
+                         'minted by the panel API')
         if [h for h in REC4_HUMAN_STEPS if h not in t.get('human_steps', [])]:
             found.append(f'{rel}: the header does not list the four human steps of REC-4')
         if not steps or steps[-1]['kind'] != 'card':

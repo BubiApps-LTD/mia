@@ -175,7 +175,7 @@ def _rec(name='REC-1'):
              token={'source': 'agent-header', 'scopes': ['read']})
     if name == 'REC-4':
         t['mcp_config'] = {'type': 'http', 'url': sr.MCP_URL, 'headers': {'Authorization': 'Bearer <token>'}}
-        t['token'] = {'source': 'token page', 'scopes': ['read', 'propose']}
+        t['token'] = {'source': 'reveal page', 'scopes': ['read', 'propose']}
         t['human_steps'] = list(sr.REC4_HUMAN_STEPS)
         t['steps'].append({'t': 9.0, 'kind': 'card', 'lines': ['MIA · Review · Mossy Riddle', 'Approved · applied']})
     return t
@@ -410,6 +410,38 @@ def test_a_capture_records_the_demo_it_was_recorded_on():
         finally:
             rs.REPO, rs.RAW = keep
     assert demo['hash'] == media.demo_hash(sr.REPO) and demo['truths_version'] == media.truths_version(sr.REPO), demo
+
+
+def test_rec4_takes_its_token_from_the_single_use_reveal_page():
+    t = _rec('REC-4')
+    assert 'never a helper token' not in _found(t, 'REC-4'), _found(t, 'REC-4')
+    t['token'] = {'source': 'token page', 'scopes': ['read', 'propose']}  # minted by the panel API directly
+    assert 'reveal page' in _found(t, 'REC-4'), _found(t, 'REC-4')
+    assert any('reveal page' in h for h in sr.REC4_HUMAN_STEPS), sr.REC4_HUMAN_STEPS
+    import record_sessions as rs
+    assert 'mcp_token_create' in ' '.join(rs.PLANS['REC-4-setup']), 'the setup session asks for the token'
+    source = open(rs.__file__, encoding='utf-8').read()
+    assert "'/api/mcp/tokens'" not in source, 'the recorder must not mint the REC-4 token through the panel API'
+    assert "reveal_token('REC-4-setup'" in source, 'the kept link is opened on the reveal page'
+    calls = []
+    keep = rs.keep_reveal_link
+    try:
+        rs.keep_reveal_link = lambda name, url: calls.append((name, url))
+        import io
+        stdin, stdout = sys.stdin, sys.stdout
+        sys.stdin, sys.stdout = io.StringIO(json.dumps({'url': 'http://127.0.0.1:8797/reveal/abcdefghijklmnop'})), \
+            io.StringIO()
+        os.environ['MIA_REC_NAME'], pause = 'REC-4-setup', rs.HUMAN_PAUSE
+        rs.HUMAN_PAUSE = 0
+        try:
+            rs.human_hook()
+            answer = sys.stdout.getvalue()
+        finally:
+            sys.stdin, sys.stdout, rs.HUMAN_PAUSE = stdin, stdout, pause
+    finally:
+        rs.keep_reveal_link = keep
+    assert calls == [('REC-4-setup', 'http://127.0.0.1:8797/reveal/abcdefghijklmnop')], calls
+    assert '"accept"' in answer, answer
 
 
 if __name__ == '__main__':
