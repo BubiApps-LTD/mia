@@ -34,7 +34,7 @@ Longer per-phase history: [status notes](docs/todo/status-notes.md).
 | P18 | DONE | Project memory: store, budgets and agent access | — (phase review: no open findings; P18.19–P18.25 done; P18.07 figure check built, ADR-0053) ([notes](docs/todo/status-notes.md#p18)) |
 | P19 | IN_PROGRESS | Project memory: panel, curation and portability | — (phase review: P19.16–P19.26 done, P19.27 covered by P19.25; P19.28–P19.30 done; open P19.31) ([notes](docs/todo/status-notes.md#p19)) |
 | P20 | DONE | Public-readiness UX blockers | — (phase review r0: no findings; P20.18 done: an exported empty `MIA_PORT` counts as no port given; P20.17 done: the installer takes the port from `docker compose config` and parses no `.env`; P20.01–P20.16 done) |
-| P21 | IN_PROGRESS | Agent-first setup | phase review tasks done (P21.06 done with the smoke measurement; P21.09–P21.14 done) ([notes](docs/todo/status-notes.md#p21)) |
+| P21 | DONE | Agent-first setup | — (phase review r0: no findings, K2 PASS; P21.06 done with the smoke measurement; P21.09–P21.14 done) ([notes](docs/todo/status-notes.md#p21)) |
 | P22 | DONE | Demo story | — (P22.01–P22.08 done; phase review r0–r2 fixed; the r2 K2 red `test_callers_use_the_name_constants` fixed in 654ee9f5) ([notes](docs/todo/status-notes.md#p22)) |
 | P23 | IN_PROGRESS | Brand system | open P23.05, P23.06, P23.07 (phase review; P23.01–P23.04 done: the nameplate files, one token set, vendor files or text tiles behind one flag, the brand page and the hashed forbidden-name scan) |
 | P24 | IN_PROGRESS | Panel console | open P24.10, then review follow-ups P24.13-P24.16 (P24.09 done: the System & security page, `GET /api/system/doctor` ⇄ `system_doctor` and the switch history; P24.03 done: the Activity stream, `activity_list` and its export; P24.01 done: the ADR-0060 sidebar, the freshness pill, the disabled primary pair, published time in UTC, state headers; P24.12 done: reject reason codes) |
@@ -312,7 +312,7 @@ cd panel && pnpm capture
 
 ## P21 — Agent-first setup
 
-- **Durum:** IN_PROGRESS
+- **Durum:** DONE
 - **Bağımlılık:** P20, P16
 - **Amaç:** A local install reaches a first demo answer with one `docker run` line, one client line and one sentence: the key in a volume, a first-start banner without a secret, the token-less `agent-header` helper, demo reads for the setup principal, a setup paragraph in the instructions, a measured time to the first answer and true install docs. The owner decisions of 2026-12-21 (M31 option 1, M32 option 1, M33 option 2 with the helper and demo-only reads) release P16.01–P16.03, P16.10, P16.14, P16.15, P17.21, P17.27, P17.32 and P17.33, which stay where they are ([specs](docs/product/public-readiness-setup-tasks.md#p2101), [ADR-0058](docs/architecture/adr/0058-agent-header-helper-and-demo-reads-for-setup.md)).
 
