@@ -652,6 +652,35 @@ describe("Memory review queue", () => {
       expect(stillTrueBases(fake)).toEqual([]);
     });
 
+    it("(6) a failed refetch keeps the text but turns Still true and Archive off and shows the error (P19.28)", async () => {
+      const fake = new FakeReview();
+      renderAt(fake, "/projects/p-1/memory?review=true");
+      const stale = await card(/^Competitors/);
+      await shownAt(stale, 4);
+      expect(within(stale).getByRole("button", { name: "Still true" })).toBeEnabled();
+      expect(within(stale).getByRole("button", { name: "Archive" })).toBeEnabled();
+      // the store fails; confirming another note refreshes the project's memory and reads the note again
+      fake.readFailure = { status: 503, body: { detail: "The memory store is not available." } };
+      const other = await card(/^ASO keywords/);
+      fireEvent.click(within(other).getByRole("button", { name: "Confirm" }));
+      expect(
+        await within(stale).findByText("The memory store is not available."),
+      ).toBeInTheDocument();
+      expect(within(stale).getByRole("button", { name: "Still true" })).toBeDisabled();
+      expect(within(stale).getByRole("button", { name: "Archive" })).toBeDisabled();
+      fireEvent.click(within(stale).getByRole("button", { name: "Still true" }));
+      fireEvent.click(within(stale).getByRole("button", { name: "Archive" }));
+      expect(stillTrueBases(fake)).toEqual([]);
+      expect(fake.sent.some((s) => s.path.endsWith("/competitors/archive"))).toBe(false);
+      // Retry reads the note again; a successful read turns both back on
+      fake.readFailure = null;
+      fireEvent.click(within(stale).getByRole("button", { name: "Retry" }));
+      await waitFor(() => {
+        expect(within(stale).getByRole("button", { name: "Still true" })).toBeEnabled();
+      });
+      expect(within(stale).queryByText("The memory store is not available.")).toBeNull();
+    });
+
     it("(5) renders a body with markup as text", async () => {
       const fake = new FakeReview();
       setStale(fake, 4, '# competitors\n\n<img src="x" onerror="alert(1)"> <b>Rival A</b>\n');

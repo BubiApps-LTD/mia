@@ -13,7 +13,7 @@ import type {
 import { errorMessage, useApi } from "@/api/context";
 import { memoryQueryKey, useMemoryProposals } from "@/api/queries";
 import { ErrorText, Field } from "@/components/form";
-import { QueryFallback } from "@/components/states";
+import { ErrorState, QueryFallback } from "@/components/states";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -538,7 +538,8 @@ function ConfirmNote({ projectId, note }: { projectId: string; note: MemoryIndex
 // remembers nothing between mounts. It reads the note when it mounts, shows its summary and body, and Still
 // true sends exactly the shown revision as `base_revision` with the shown fields, with no read of its own.
 // A `memory_conflict`, or an index refetch naming a newer revision than the one on screen, reads the note
-// again and shows the new text before Still true applies to it.
+// again and shows the new text before Still true applies to it. A failed read, a refetch included, turns
+// Still true and Archive off and shows the error with Retry (P19.28).
 function StaleNote({ projectId, note }: { projectId: string; note: MemoryIndexNote }) {
   const client = useApi();
   const refresh = useRefresh(projectId);
@@ -576,7 +577,9 @@ function StaleNote({ projectId, note }: { projectId: string; note: MemoryIndexNo
     first !== null &&
     (shown.revision !== first.revision || shown.created_at !== first.createdAt);
 
-  const ready = shown !== undefined && !busy;
+  // A failed read, even a refetch while an older text is still on screen (React Query keeps the loaded data
+  // next to the error, P19.28), turns both actions off and shows the error until a read succeeds.
+  const ready = shown !== undefined && !read.isError && !busy;
 
   /** After a refused write: a conflict reads the note again and shows the new text; else the refusal. */
   async function refused(failure: unknown, fallback: string) {
@@ -696,7 +699,15 @@ function StaleNote({ projectId, note }: { projectId: string; note: MemoryIndexNo
           Archive
         </Button>
       </div>
-      {read.isError && shown === undefined ? <ErrorText>{read.error.message}</ErrorText> : null}
+      {read.isError ? (
+        <ErrorState
+          title="The note was not read"
+          message={read.error.message}
+          onRetry={() => {
+            void read.refetch();
+          }}
+        />
+      ) : null}
       {error === null ? null : <ErrorText>{error}</ErrorText>}
     </Card>
   );
