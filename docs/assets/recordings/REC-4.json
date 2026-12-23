@@ -1,0 +1,288 @@
+{
+ "format": "mia-session-recording",
+ "version": 1,
+ "client": "Claude Code 2.1.354",
+ "model": "claude-opus-5-5",
+ "name": "REC-4",
+ "data": "MIA demo data (3 synthetic projects, 12 months to 2026-09-30)",
+ "demo": {
+  "end": "2026-09-30",
+  "pinned_by": "setup_step(mode=demo, end=2026-09-30) in REC-0, like mia demo --end 2026-09-30"
+ },
+ "mcp_config": {
+  "type": "http",
+  "url": "<MIA_LOCAL_URL>/mcp",
+  "headers": {
+   "Authorization": "Bearer <token from the token page>"
+  }
+ },
+ "token": {
+  "source": "token page",
+  "scopes": [
+   "read",
+   "propose"
+  ],
+  "projects": "all"
+ },
+ "human_steps": [
+  "admin setup page",
+  "token page",
+  "write master switch and action type enabled for the demo sandbox (System & security)",
+  "approval page with re-authentication"
+ ],
+ "instance": "its own fresh container, set up by the agent as in REC-0 (admin setup page, demo pinned to 2026-09-30) before this session",
+ "captured": "2026-12-23",
+ "steps": [
+  {
+   "kind": "human",
+   "text": "made a read + propose token on the token page",
+   "t": 0.0
+  },
+  {
+   "kind": "human",
+   "text": "turned the write master switch on and enabled pausing a campaign for the demo sandbox (System & security)",
+   "t": 0.11
+  },
+  {
+   "t": 0.39,
+   "kind": "prompt",
+   "text": "Which Mossy Riddle campaign should I pause? Look at the ninety days to 2026-09-30. If one clearly should be paused, propose pausing it and send me MIA's review page for it."
+  },
+  {
+   "t": 5.08,
+   "kind": "tool",
+   "name": "setup_status",
+   "args": ""
+  },
+  {
+   "t": 5.11,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: MIA's own setup state in state.sqlite, read by MIA at 2026-12-23T07:32:30Z; the encryption key and the admin password are never shown"
+  },
+  {
+   "t": 5.32,
+   "kind": "tool",
+   "name": "project_resolve",
+   "args": "text: \"Mossy Riddle\""
+  },
+  {
+   "t": 5.34,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: MIA project model and sync state (state.sqlite), read 2026-12-23T07:32:30Z"
+  },
+  {
+   "t": 6.73,
+   "kind": "tool",
+   "name": "project_overview",
+   "args": "project: \"prj-mossy-riddle\""
+  },
+  {
+   "t": 6.78,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: MIA project model and sync state (state.sqlite), read 2026-12-23T07:32:31Z; warehouse generation 1 published 2026-12-23T07:31:41Z"
+  },
+  {
+   "t": 6.98,
+   "kind": "tool",
+   "name": "catalog_list",
+   "args": "project: \"prj-mossy-riddle\""
+  },
+  {
+   "t": 9.82,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: catalog of warehouse generation 1 published 2026-12-23T07:31:41Z (meta.datasets, meta.columns, meta.pulls)"
+  },
+  {
+   "t": 14.84,
+   "kind": "tool",
+   "name": "sql_query",
+   "args": "project: \"prj-mossy-riddle\", sql: \"SELECT c.platform, c.campaign_id, c.name, c.status, c.daily_budget, c.currency AS camp_ccy, p.ccy, p.spend, p.impressions, p.clicks, p.installs, p.days, p.min_d, p.max_d, p.tzs FROM core.ad_campaigns c LEFT JOIN ( SELECT platform, campaign_id, any_value(currency) ccy, count(DISTINCT currency) nccy, sum(spend) spend, sum(impressions) impressions, sum(clicks) clicks, sum(installs_reported) installs, count(DISTINCT source_date) days, min(source_date) min_d, max(source_date) max_d, string_agg(DISTINCT source_tz, ',') tzs FROM core.ad_perf_campaign_country_daily WHERE source_date BETWEEN DATE '2026-07-03' AND DATE '2026-09-30' GROUP BY 1,2) p USING (platform, campaign_id) ORDER BY spend DESC NULLS LAST\""
+  },
+  {
+   "t": 14.91,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: core.ad_campaigns (pulled 2026-10-01T00:00Z), core.ad_perf_campaign_country_daily (pulled 2026-10-01T00:00Z, restated 28 d), 11 caveats"
+  },
+  {
+   "t": 18.26,
+   "kind": "tool",
+   "name": "sql_query",
+   "args": "project: \"prj-mossy-riddle\", sql: \"SELECT claim_source, platform, media_source, campaign_id, campaign, count(*) n, count(DISTINCT user_key) users, min(claimed_at), max(claimed_at) FROM link.attribution_claims GROUP BY ALL ORDER BY n DESC\""
+  },
+  {
+   "t": 18.31,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: link.attribution_claims (pulled 2026-10-01T00:00Z), 5 caveats"
+  },
+  {
+   "t": 18.66,
+   "kind": "tool",
+   "name": "sync_status",
+   "args": "project: \"prj-mossy-riddle\", source: \"revenuecat\""
+  },
+  {
+   "t": 18.72,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: MIA project model and sync state (state.sqlite), read 2026-12-23T07:32:43Z; warehouse generation 1 published 2026-12-23T07:31:41Z"
+  },
+  {
+   "t": 23.61,
+   "kind": "text",
+   "text": "Data is complete through 2026-09-30. Spend per campaign is in hand. Next I'm matching revenue to campaigns by network and platform."
+  },
+  {
+   "t": 28.67,
+   "kind": "tool",
+   "name": "sql_query",
+   "args": "project: \"prj-mossy-riddle\", sql: \"WITH cl AS ( SELECT user_key, any_value(media_source) ms, count(DISTINCT media_source) nms, min(claimed_at) claimed_at FROM link.attribution_claims WHERE claim_source='revenuecat_attr' GROUP BY 1), cust AS (SELECT user_key, last_seen_platform FROM core.customers), rev AS ( SELECT user_key, any_value(store) store, sum(price_usd) FILTER (WHERE source_date BETWEEN DATE '2026-07-03' AND DATE '2026-09-30') rev_win, count(*) FILTER (WHERE event_type IS NOT NULL AND source_date BETWEEN DATE '2026-07-03' AND DATE '2026-09-30') ev_win FROM core.revenue_events WHERE environment IS DISTINCT FROM 'SANDBOX' GROUP BY 1) SELECT cl.ms, coalesce(rev.store, cust.last_seen_platform) plat, max(nms) maxnms, count(*) users_all, count(*) FILTER (WHERE claimed_at >= TIMESTAMPTZ '2026-07-03' AND claimed_at < TIMESTAMPTZ '2026-10-01') users_acq_win, round(sum(rev_win),2) rev_in_window_usd, round(sum(rev_win) FILTER (WHERE claimed_at >= TIMESTAMPTZ '2026-07-03' AND claimed_at < TIMESTAMPTZ '2026-10-01'),2) rev_win_from_win_cohort FROM cl LEFT JOIN rev USING (user_key) LEFT JOIN cust USING (user_key) GROUP BY ALL ORDER BY 1,2\""
+  },
+  {
+   "t": 28.73,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: core.customers (pulled 2026-10-01T00:00Z), core.revenue_events (pulled 2026-10-01T00:00Z), link.attribution_claims (pulled 2026-10-01T00:00Z), 19 caveats"
+  },
+  {
+   "t": 31.45,
+   "kind": "tool",
+   "name": "catalog_describe",
+   "args": "table: \"core.transactions\""
+  },
+  {
+   "t": 31.48,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: core.transactions (pulled 2026-10-01T00:00Z), 12 caveats"
+  },
+  {
+   "t": 35.06,
+   "kind": "tool",
+   "name": "sql_query",
+   "args": "project: \"prj-mossy-riddle\", sql: \"WITH cl AS ( SELECT user_key, any_value(media_source) ms, min(claimed_at) claimed_at FROM link.attribution_claims WHERE claim_source='revenuecat_attr' GROUP BY 1), tx AS ( SELECT rc_last_seen_app_user_id_alias user_key, store, sum(price_usd) rev, count(*) n FROM core.transactions WHERE environment='production' AND source_date BETWEEN DATE '2026-07-03' AND DATE '2026-09-30' GROUP BY 1,2) SELECT coalesce(cl.ms,'(no claim)') ms, tx.store, count(DISTINCT tx.user_key) payers, sum(n) txs, round(sum(rev),2) rev_usd FROM tx LEFT JOIN cl USING (user_key) GROUP BY ALL ORDER BY 1,2\""
+  },
+  {
+   "t": 35.11,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: core.transactions (pulled 2026-10-01T00:00Z), link.attribution_claims (pulled 2026-10-01T00:00Z), 17 caveats"
+  },
+  {
+   "t": 37.8,
+   "kind": "tool",
+   "name": "sql_query",
+   "args": "project: \"prj-mossy-riddle\", sql: \"SELECT 'tx' t, observation_source, environment, store, count(*) n, min(source_date) mi, max(source_date) ma, sum(price_usd) usd FROM core.transactions GROUP BY ALL UNION ALL SELECT 'ev', observation_source, environment, store, count(*), min(source_date), max(source_date), sum(price_usd) FROM core.revenue_events GROUP BY ALL\""
+  },
+  {
+   "t": 37.83,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: core.revenue_events (pulled 2026-10-01T00:00Z), core.transactions (pulled 2026-10-01T00:00Z), 23 caveats"
+  },
+  {
+   "t": 41.66,
+   "kind": "tool",
+   "name": "sql_query",
+   "args": "project: \"prj-mossy-riddle\", sql: \"SELECT 'ev' t, event_type k, product_id, count(*) n, NULL::DOUBLE usd FROM core.revenue_events WHERE source_date BETWEEN DATE '2026-07-03' AND DATE '2026-09-30' GROUP BY ALL UNION ALL SELECT 'sub', status, product_id, count(*), sum(total_revenue_usd_gross) FROM core.subscriptions GROUP BY ALL UNION ALL SELECT 'prod', type || '/' || coalesce(period,''), product_id, count(*), NULL FROM core.products GROUP BY ALL ORDER BY 1,2\""
+  },
+  {
+   "t": 41.71,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: core.products (pulled 2026-10-01T00:00Z), core.revenue_events (pulled 2026-10-01T00:00Z), core.subscriptions (pulled 2026-10-01T00:00Z), 21 caveats"
+  },
+  {
+   "t": 48.93,
+   "kind": "tool",
+   "name": "sql_query",
+   "args": "project: \"prj-mossy-riddle\", sql: \"WITH cl AS ( SELECT user_key, any_value(media_source) ms, min(claimed_at) claimed_at FROM link.attribution_claims WHERE claim_source='revenuecat_attr' GROUP BY 1), ev AS (SELECT * FROM core.revenue_events WHERE source_date BETWEEN DATE '2026-07-03' AND DATE '2026-09-30') SELECT coalesce(cl.ms,'(no claim)') ms, ev.store, count(DISTINCT ev.user_key) FILTER (WHERE event_type='initial_purchase') new_payers, count(*) FILTER (WHERE event_type='initial_purchase') initial_purchases, count(*) FILTER (WHERE event_type='renewal') renewals, count(*) FILTER (WHERE event_type='refund') refunds FROM ev LEFT JOIN cl USING (user_key) GROUP BY ALL ORDER BY 1,2\""
+  },
+  {
+   "t": 48.99,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: core.revenue_events (pulled 2026-10-01T00:00Z), link.attribution_claims (pulled 2026-10-01T00:00Z), 16 caveats"
+  },
+  {
+   "t": 50.14,
+   "kind": "tool",
+   "name": "sql_query",
+   "args": "project: \"prj-mossy-riddle\", sql: \"SELECT platform, campaign_id, country, round(sum(spend),2) spend, sum(installs_reported) inst FROM core.ad_perf_campaign_country_daily WHERE source_date BETWEEN DATE '2026-07-03' AND DATE '2026-09-30' GROUP BY ALL ORDER BY campaign_id, spend DESC\""
+  },
+  {
+   "t": 50.17,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: core.ad_perf_campaign_country_daily (pulled 2026-10-01T00:00Z, restated 28 d), 6 caveats"
+  },
+  {
+   "t": 55.27,
+   "kind": "text",
+   "text": "TikTok's \"android sea\" campaign stands out: the most spend and almost no subscribers. Next I'll check its live state and what MIA can propose."
+  },
+  {
+   "t": 55.62,
+   "kind": "tool",
+   "name": "actions_capabilities",
+   "args": "project: \"prj-mossy-riddle\""
+  },
+  {
+   "t": 55.65,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: MIA's proposal records in state.sqlite; before values are the platform's live state at live_read_at, evidence rows are snapshots from the published warehouse"
+  },
+  {
+   "t": 56.28,
+   "kind": "tool",
+   "name": "live_entity_get",
+   "args": "project: \"prj-mossy-riddle\", source: \"tiktok_ads\", entity: \"campaign/1675261267476625535\""
+  },
+  {
+   "t": 56.46,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: live read from the tiktok_ads API through connection conn-tiktok_ads at 2026-12-23T07:33:21Z (UTC), not from the warehouse; kept as read read_289a05300a49810f in hist.live_entity_reads from the next warehouse run"
+  },
+  {
+   "t": 66.59,
+   "kind": "tool",
+   "name": "actions_propose",
+   "args": "project: \"prj-mossy-riddle\", idempotency_key: \"mossy-pause-tiktok-android-sea-2026q3\", actions: [{'source': 'tiktok_ads', 'entity': 'campaign/1675261267476625535', 'action_type': 'set_status', 'params': {'status': 'paused'}}], rationale: \"Pause the TikTok campaign \"Mossy Riddle android sea\". It is the project's largest spender and the weakest by far. In the 90 days 2026-07-03 to 2026-09-30 (account days in Asia/Singapore) it spent 5,404.74 USD, 23% of all Mossy Riddle ad spend. TikTok claimed 2,936 installs for it. RevenueCat attributes only 6 new Play Store payers in that window to TikTok Ads, about 900 USD per payer. Google Ads Android spent 1,618 USD for 110 payers (about 15 USD each). Meta Android spent 1,529 USD for 116 payers (about 13 USD each). Attribution is at network level: RevenueCat's $mediaSource with the store, because the campaign attribute carries no campaign ID. android sea is TikTok's only Android campaign, so the Play Store payers map to it. The campaign spends in DE, JP and TR, not the US audience the app is built for. Live state at 2026-12-23T07:33Z: enabled, daily budget 50 USD (campaign-level CBO). Undo cannot recover money already spent or the learning state.\", evidence: [{'label': 'Spend and network-claimed installs per campaign, 2026-07-03..2026-09-30', 'sql': \"SELECT platform, campaign_id, round(sum(spend),2) spend_usd, sum(installs_reported) installs_claimed FROM core.ad_perf_campaign_country_daily WHERE source_date BETWEEN DATE '2026-07-03' AND DATE '2026-09-30' GROUP BY ALL ORDER BY spend_usd DESC\"}, {'label': 'New payers, renewals and refunds by RevenueCat media source and store, 2026-07-03..2026-09-30', 'sql': \"WITH cl AS (SELECT user_key, any_value(media_source) ms FROM link.attribution_claims WHERE claim_source='revenuecat_attr' GROUP BY 1) SELECT coalesce(cl.ms,'(no claim)') ms, e.store, count(DISTINCT e.user_key) FILTER (WHERE event_type='initial_purchase') new_payers, count(*) FILTER (WHERE event_type='renewal') renewals, count(*) FILTER (WHERE event_type='refund') refunds FROM core.revenue_events e LEFT JOIN cl USING (user_key) WHERE e.source_date BETWEEN DATE '2026-07-03' AND DATE '2026-09-30' GROUP BY ALL ORDER BY 1,2\"}, {'label': 'Spend by country for the TikTok android sea campaign', 'sql': \"SELECT country, round(sum(spend),2) spend_usd, sum(installs_reported) installs_claimed FROM core.ad_perf_campaign_country_daily WHERE campaign_id='1675261267476625535' AND source_date BETWEEN DATE '2026-07-03' AND DATE '2026-09-30' GROUP BY 1 ORDER BY 2 DESC\"}]"
+  },
+  {
+   "t": 66.86,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: MIA's proposal records in state.sqlite; before values are the platform's live state at live_read_at, evidence rows are snapshots from the published warehouse"
+  },
+  {
+   "t": 68.5,
+   "kind": "tool",
+   "name": "actions_review_link",
+   "args": "project: \"prj-mossy-riddle\", action_id: \"act_b3734788c0a8255d\""
+  },
+  {
+   "kind": "human",
+   "text": "opened MIA's review page and approved with the password again",
+   "t": 88.68
+  },
+  {
+   "kind": "card",
+   "lines": [
+    "MIA · Review · Mossy Riddle",
+    "tiktok_ads: set_status campaign/1675261267476625535",
+    "status: ENABLE → DISABLE",
+    "Approve (password asked again)",
+    "Approved · applied"
+   ],
+   "t": 89.25
+  }
+ ]
+}

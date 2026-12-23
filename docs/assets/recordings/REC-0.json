@@ -1,0 +1,255 @@
+{
+ "format": "mia-session-recording",
+ "version": 1,
+ "client": "Claude Code 2.1.354",
+ "model": "claude-opus-5-5",
+ "name": "REC-0",
+ "data": "MIA demo data (3 synthetic projects, 12 months to 2026-09-30)",
+ "demo": {
+  "end": "2026-09-30",
+  "pinned_by": "setup_step(mode=demo, end=2026-09-30) in REC-0, like mia demo --end 2026-09-30"
+ },
+ "mcp_config": {
+  "type": "http",
+  "url": "<MIA_LOCAL_URL>/mcp",
+  "headersHelper": "docker exec mia agent-header"
+ },
+ "token": {
+  "source": "agent-header",
+  "scopes": [
+   "setup token while setup is open",
+   "then the setup-preset grant"
+  ]
+ },
+ "human_steps": [
+  "ran the docker run line",
+  "admin setup page: set the password, saved and confirmed the key backup, allowed this agent",
+  "waited for the demo load on MIA's setup page"
+ ],
+ "captured": "2026-12-23",
+ "steps": [
+  {
+   "t": 0.0,
+   "kind": "shell",
+   "cmd": "docker run -d --name mia --label t3.project=mia -p 127.0.0.1:8797:8790 -e MIA_LOCAL_URL=http://127.0.0.1:8797 -e MIA_TRY=demo -v /data -v /keys mia:dev",
+   "out": [
+    "b364fcc5c9d3076f1865d1caebc1a049ea6128d0896e7520fc41de0e28c583d2"
+   ]
+  },
+  {
+   "t": 7.0,
+   "kind": "prompt",
+   "text": "Set up MIA with the demo data, with the demo window pinned to end on 2026-09-30. Start the load and send me what I have to do on MIA's page; I will tell you when the load is done."
+  },
+  {
+   "t": 12.35,
+   "kind": "tool",
+   "name": "setup_step",
+   "args": "step: \"mode\", mode: \"demo\", end: \"2026-09-30\""
+  },
+  {
+   "t": 12.45,
+   "kind": "tool",
+   "name": "setup_admin_link",
+   "args": ""
+  },
+  {
+   "t": 12.82,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: MIA's own setup state in state.sqlite, read by MIA at 2026-12-23T07:18:45Z; the encryption key and the admin password are never shown"
+  },
+  {
+   "kind": "human",
+   "text": "opened MIA's setup page: set the password, saved the key backup, allowed this agent",
+   "t": 33.24
+  },
+  {
+   "t": 33.28,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: the state of MIA's single-use admin setup link and MIA's own setup state, read by MIA at 2026-12-23T07:19:05Z; the password, the TOTP secret and the encryption key are never shown"
+  },
+  {
+   "t": 35.19,
+   "kind": "tool",
+   "name": "setup_status",
+   "args": ""
+  },
+  {
+   "t": 35.23,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: MIA's own setup state in state.sqlite, read by MIA at 2026-12-23T07:19:07Z; the encryption key and the admin password are never shown"
+  },
+  {
+   "t": 42.1,
+   "kind": "text",
+   "text": "The demo load is running, and MIA shows nothing left for you to do on its page.\n\n**Done so far**\n- **Demo mode is on.** The window runs from 2025-10-01 to 2026-09-30. You can't change the end date after this first load.\n- **The load is running in the background.** MIA reports no errors so far.\n- **Your two steps were already recorded as done.** I sent the single-use setup page through your client's link prompt. When I checked about 20 seconds later, MIA already showed the admin password as set and the key backup as done. It recorded the key backup as served and downloaded in the same second, 07:19:05Z. If you didn't go through that page yourself, tell me: that would mean something else did.\n\n**What's left for you**\n- **Nothing required.** Two-factor sign-in (TOTP) is still off. It's optional, and you can turn it on later at http://127.0.0.1:8797/settings/security.\n- **Make sure you saved the encryption key file.** MIA won't offer that download again.\n\nWhen you tell me the load is done, I'll check MIA's setup status and finish the setup wizard."
+  },
+  {
+   "kind": "human",
+   "text": "watched MIA's setup page until the demo load was done",
+   "t": 42.87
+  },
+  {
+   "t": 46.14,
+   "kind": "prompt",
+   "text": "The demo data has loaded. Finish the setup, then tell me which demo app earned the most in September 2026, in two lines."
+  },
+  {
+   "t": 47.52,
+   "kind": "tool",
+   "name": "setup_status",
+   "args": ""
+  },
+  {
+   "t": 47.55,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: MIA's own setup state in state.sqlite, read by MIA at 2026-12-23T07:19:20Z; the encryption key and the admin password are never shown"
+  },
+  {
+   "t": 49.1,
+   "kind": "tool",
+   "name": "setup_step",
+   "args": "step: \"complete\""
+  },
+  {
+   "t": 49.14,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: MIA's own setup state in state.sqlite, read by MIA at 2026-12-23T07:19:21Z; the encryption key and the admin password are never shown"
+  },
+  {
+   "t": 51.73,
+   "kind": "tool",
+   "name": "catalog_describe",
+   "args": "table: \"core.transactions\""
+  },
+  {
+   "t": 51.77,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: core.transactions (pulled 2026-10-01T00:00Z), 12 caveats"
+  },
+  {
+   "t": 52.14,
+   "kind": "tool",
+   "name": "catalog_describe",
+   "args": "table: \"core.ad_revenue_daily\""
+  },
+  {
+   "t": 52.15,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: core.ad_revenue_daily (no pull yet), 10 caveats"
+  },
+  {
+   "t": 52.19,
+   "kind": "tool",
+   "name": "projects_list",
+   "args": ""
+  },
+  {
+   "t": 52.2,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: MIA project model and sync state (state.sqlite), read 2026-12-23T07:19:24Z"
+  },
+  {
+   "t": 55.53,
+   "kind": "tool",
+   "name": "sql_query",
+   "args": "project: \"portfolio\", sql: \"SELECT project_id, observation_source, count(*) n, sum(price_usd) gross_usd_net_of_refunds, sum(purchase_price_usd) paid_usd, count(DISTINCT currency) currencies FROM core.transactions WHERE environment='production' AND source_date BETWEEN DATE '2026-09-01' AND DATE '2026-09-30' GROUP BY ALL ORDER BY gross_usd_net_of_refunds DESC\""
+  },
+  {
+   "t": 55.57,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: core.transactions (pulled 2026-10-01T00:00Z), 12 caveats"
+  },
+  {
+   "t": 56.03,
+   "kind": "tool",
+   "name": "sql_query",
+   "args": "project: \"portfolio\", sql: \"SELECT count(*) n FROM core.ad_revenue_daily\""
+  },
+  {
+   "t": 56.05,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: core.ad_revenue_daily (no pull yet), 10 caveats"
+  },
+  {
+   "t": 58.28,
+   "kind": "tool",
+   "name": "sql_query",
+   "args": "project: \"portfolio\", sql: \"SELECT project_id, environment, observation_source, min(source_date) d0, max(source_date) d1, count(*) n FROM core.transactions GROUP BY ALL ORDER BY 1,2\""
+  },
+  {
+   "t": 58.31,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: core.transactions (pulled 2026-10-01T00:00Z), 12 caveats"
+  },
+  {
+   "t": 60.76,
+   "kind": "text",
+   "text": "Setup is finished. Checking revenue now: the portfolio view of the transactions table came back empty, so I'm querying each project on its own."
+  },
+  {
+   "t": 61.61,
+   "kind": "tool",
+   "name": "sql_query",
+   "args": "project: \"prj-cedar-ritual\", sql: \"SELECT environment, observation_source, min(source_date) d0, max(source_date) d1, count(*) n FROM core.transactions GROUP BY ALL\""
+  },
+  {
+   "t": 61.64,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: core.transactions (pulled 2026-10-01T00:00Z), 12 caveats"
+  },
+  {
+   "t": 61.96,
+   "kind": "tool",
+   "name": "catalog_list",
+   "args": "project: \"portfolio\", layer: \"core\""
+  },
+  {
+   "t": 62.07,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: catalog of warehouse generation 1 published 2026-12-23T07:19:08Z (meta.datasets, meta.columns, meta.pulls)"
+  },
+  {
+   "t": 65.12,
+   "kind": "tool",
+   "name": "sql_query",
+   "args": "project: \"portfolio\", sql: \"SELECT project_id, event_type, amount_semantics, currency, environment, count(*) n, sum(price) amt, sum(price_usd) usd FROM core.revenue_events WHERE source_date BETWEEN DATE '2026-09-01' AND DATE '2026-09-30' GROUP BY ALL ORDER BY project_id, event_type, currency\""
+  },
+  {
+   "t": 65.16,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: core.revenue_events (pulled 2026-10-01T00:00Z), 11 caveats"
+  },
+  {
+   "t": 70.58,
+   "kind": "tool",
+   "name": "sql_query",
+   "args": "project: \"portfolio\", sql: \"WITH ev AS ( SELECT project_id, source_date, currency, price FROM core.revenue_events WHERE source_date BETWEEN DATE '2026-09-01' AND DATE '2026-09-30' AND price IS NOT NULL AND price <> 0 ), fx AS (SELECT source_date, quote, rate FROM core.fx_rates WHERE base='EUR') SELECT ev.project_id, round(sum(CASE WHEN ev.currency='EUR' THEN ev.price ELSE ev.price / fx.rate END), 2) AS net_eur, count(*) FILTER (WHERE ev.currency<>'EUR' AND fx.rate IS NULL) AS unconverted, min(fx.source_date) AS fx_first, max(fx.source_date) AS fx_last FROM ev ASOF LEFT JOIN fx ON fx.quote = ev.currency AND fx.source_date <= ev.source_date GROUP BY 1 ORDER BY net_eur DESC\""
+  },
+  {
+   "t": 70.63,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: core.fx_rates (pulled 2026-10-01T00:00Z), core.revenue_events (pulled 2026-10-01T00:00Z), 14 caveats"
+  },
+  {
+   "t": 73.87,
+   "kind": "text",
+   "text": "Setup is finished: MIA marked the wizard complete at 07:19:21Z.\n\n**Cedar Ritual earned the most in September 2026: about €10,144 net of refunds, just ahead of Mossy Riddle (€9,583) and well ahead of Saffron Ladder (€3,331).**\nThis is RevenueCat in-app revenue on UTC days, converted to euros at each day's ECB rate (weekends use the previous business day), with every customer read and no ad revenue source connected."
+  }
+ ]
+}

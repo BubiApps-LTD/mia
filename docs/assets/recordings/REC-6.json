@@ -1,0 +1,132 @@
+{
+ "format": "mia-session-recording",
+ "version": 1,
+ "client": "Claude Code 2.1.354",
+ "model": "claude-opus-5-5",
+ "name": "REC-6",
+ "data": "MIA demo data (3 synthetic projects, 12 months to 2026-09-30)",
+ "demo": {
+  "end": "2026-09-30",
+  "pinned_by": "setup_step(mode=demo, end=2026-09-30) in REC-0, like mia demo --end 2026-09-30"
+ },
+ "mcp_config": {
+  "type": "http",
+  "url": "<MIA_LOCAL_URL>/mcp",
+  "headersHelper": "docker exec mia agent-header"
+ },
+ "token": {
+  "source": "agent-header",
+  "scopes": [
+   "read",
+   "sync",
+   "memory",
+   "configure",
+   "secrets"
+  ]
+ },
+ "human_steps": [
+  "none in this session (the instance and the agent REC-0 set up)"
+ ],
+ "captured": "2026-12-23",
+ "steps": [
+  {
+   "t": 0.0,
+   "kind": "prompt",
+   "text": "How much is left this week after ad spend and refunds? This week is 2026-09-24 to 2026-09-30, for each of my apps."
+  },
+  {
+   "t": 3.83,
+   "kind": "tool",
+   "name": "setup_status",
+   "args": ""
+  },
+  {
+   "t": 3.88,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: MIA's own setup state in state.sqlite, read by MIA at 2026-12-23T07:19:59Z; the encryption key and the admin password are never shown"
+  },
+  {
+   "t": 3.88,
+   "kind": "tool",
+   "name": "projects_list",
+   "args": ""
+  },
+  {
+   "t": 3.9,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: MIA project model and sync state (state.sqlite), read 2026-12-23T07:19:59Z"
+  },
+  {
+   "t": 5.44,
+   "kind": "tool",
+   "name": "catalog_list",
+   "args": "project: \"portfolio\", layer: \"core\""
+  },
+  {
+   "t": 5.47,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: catalog of warehouse generation 1 published 2026-12-23T07:19:08Z (meta.datasets, meta.columns, meta.pulls)"
+  },
+  {
+   "t": 7.24,
+   "kind": "tool",
+   "name": "catalog_describe",
+   "args": "table: \"core.revenue_events\", project: \"portfolio\""
+  },
+  {
+   "t": 7.3,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: core.revenue_events (pulled 2026-10-01T00:00Z), 11 caveats"
+  },
+  {
+   "t": 11.79,
+   "kind": "tool",
+   "name": "sql_query",
+   "args": "project: \"portfolio\", sql: \"SELECT project_id, provider, observation_source, amount_semantics, event_type, currency, count(*) n, sum(price) amt, count(price) n_priced FROM core.revenue_events WHERE source_date BETWEEN DATE '2026-09-24' AND DATE '2026-09-30' GROUP BY ALL ORDER BY project_id, event_type, currency\", budget: 12000"
+  },
+  {
+   "t": 11.83,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: core.revenue_events (pulled 2026-10-01T00:00Z), 11 caveats"
+  },
+  {
+   "t": 13.04,
+   "kind": "tool",
+   "name": "sql_query",
+   "args": "project: \"portfolio\", sql: \"SELECT project_id, platform, currency, source_tz, count(DISTINCT source_date) days, min(source_date) d0, max(source_date) d1, sum(spend) spend FROM core.ad_perf_campaign_country_daily WHERE source_date BETWEEN DATE '2026-09-24' AND DATE '2026-09-30' GROUP BY ALL ORDER BY ALL\""
+  },
+  {
+   "t": 13.08,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: core.ad_perf_campaign_country_daily (pulled 2026-10-01T00:00Z, restated 28 d), 6 caveats"
+  },
+  {
+   "t": 16.76,
+   "kind": "text",
+   "text": "I've pulled this week's revenue, refunds and ad spend for all three apps. Next I'm converting the different currencies to USD at the ECB rate for each day."
+  },
+  {
+   "t": 23.47,
+   "kind": "tool",
+   "name": "sql_query",
+   "args": "project: \"portfolio\", sql: \"WITH fx AS (SELECT source_date, quote, rate FROM core.fx_rates WHERE base='EUR' AND source_date BETWEEN DATE '2026-09-15' AND DATE '2026-09-30' UNION ALL SELECT DISTINCT source_date, 'EUR', 1.0 FROM core.fx_rates WHERE base='EUR' AND source_date BETWEEN DATE '2026-09-15' AND DATE '2026-09-30'), usd AS (SELECT source_date, rate usd_rate FROM fx WHERE quote='USD'), cx AS (SELECT f.source_date, f.quote, u.usd_rate / f.rate AS to_usd FROM fx f JOIN usd u USING (source_date)), rev AS ( SELECT e.project_id, e.event_type, e.price * c.to_usd AS usd, c.source_date fx_day FROM core.revenue_events e ASOF JOIN cx c ON e.currency = c.quote AND e.source_date >= c.source_date WHERE e.source_date BETWEEN DATE '2026-09-24' AND DATE '2026-09-30' AND e.price <> 0), ads AS ( SELECT coalesce(a.project_id,'(unassigned)') project_id, a.spend * c.to_usd AS usd FROM core.ad_perf_campaign_country_daily a ASOF JOIN cx c ON a.currency = c.quote AND a.source_date >= c.source_date WHERE a.source_date BETWEEN DATE '2026-09-24' AND DATE '2026-09-30') SELECT p.project_id, round(sum(r.gross),2) gross_usd, round(sum(r.refunds),2) refunds_usd, round(max(a.spend),2) ad_spend_usd, round(coalesce(sum(r.gross),0)+coalesce(sum(r.refunds),0)-coalesce(max(a.spend),0),2) left_usd FROM (SELECT DISTINCT project_id FROM ads UNION SELECT DISTINCT project_id FROM rev) p LEFT JOIN (SELECT project_id, sum(CASE WHEN event_type<>'refund' THEN usd END) gross, sum(CASE WHEN event_type='refund' THEN usd END) refunds FROM rev GROUP BY 1) r USING (project_id) LEFT JOIN (SELECT project_id, sum(usd) spend FROM ads GROUP BY 1) a USING (project_id) GROUP BY 1 ORDER BY 1\""
+  },
+  {
+   "t": 23.54,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: core.ad_perf_campaign_country_daily (pulled 2026-10-01T00:00Z, restated 28 d), core.fx_rates (pulled 2026-10-01T00:00Z), core.revenue_events (pulled 2026-10-01T00:00Z), 20 caveats"
+  },
+  {
+   "t": 34.19,
+   "kind": "text",
+   "text": "After ad spend and refunds, **Cedar Ritual kept about $1,133, Saffron Ladder about $430 and Mossy Riddle about $255** for 2026-09-24 to 2026-09-30. All figures are in USD.\n\n| App | Revenue (before refunds) | Refunds | Ad spend | **Left** |\n|---|---:|---:|---:|---:|\n| Cedar Ritual | $2,831.25 | −$363.67 | $1,334.66 | **$1,132.92** |\n| Mossy Riddle | $2,644.07 | −$185.91 | $2,202.70 | **$255.47** |\n| Saffron Ladder | $965.84 | −$28.55 | $506.96 | **$430.33** |\n| *Not assigned to an app* | – | – | $543.87 | −$543.87 |\n\n- **Mossy Riddle has the thinnest margin.** Ad spend takes about 90% of its revenue after refunds. TikTok is its biggest channel at $845, ahead of Apple Ads at $557.\n- **Cedar Ritual has the most refunds** at 12.8% of revenue. Mossy Riddle is at 7% and Saffron Ladder at 3%.\n- **$544 of spend isn't linked to any app yet.** It comes from Google Ads ($278) and Meta ($266) campaigns. If it belongs to one of these apps, that app's \"Left\" figure is overstated by that amount. I can show you the campaigns and link them to the right apps if you like.\n\n**What these numbers cover:**\n- **Revenue is the price customers paid, as reported by RevenueCat.** It's before the app stores' 15–30% cut and before tax, so what reaches your bank will be noticeably lower. RevenueCat had read every customer (15,067 of 15,067), so the revenue isn't partial.\n- **There's no in-app ad revenue.** That data source isn't connected, so it isn't counted.\n- **Refunds are counted in the week they happened,** not the week of the original purchase.\n- **Currencies were converted with the European Central Bank's rate for each day.** Revenue came in BRL, EUR, JPY, TRY and USD, and spend in USD, TRY (Cedar Ritual's Meta account) and EUR (Saffron Ladder's Google Ads). 26–27 Sep was a weekend, so those days use Friday 25 Sep's rate.\n- **Days don't line up exactly across sources.** Revenue days are in UTC, while each ad account uses its own time zone (Los Angeles, New York, Istanbul, Berlin or Singapore). So the week's edges are a few hours apart between sources.\n- **The data was last updated on 2026-10-01.** Ad platforms can revise the last 28 days, so spend for this week may still change slightly."
+  }
+ ]
+}

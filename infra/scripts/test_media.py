@@ -182,6 +182,18 @@ def test_hygiene_tokens_home_paths_and_project_names():
             assert word in found, (bad, found)
 
 
+def test_hygiene_takes_the_portfolio_view_and_names_cut_to_the_window():
+    # P25.02: an all-projects query names `project: "portfolio"`; a tool line cut to the window ends in "…"
+    ids, names = media.demo_projects()
+    ok = ('sql_query (project: "portfolio", sql: "SELECT 1")', 'sql_query (project: "prj-cedar-ritua…',
+          'sql_query (project: "portf…', 'project_resolve (text: "Cedar Rit…')
+    for text in ok:
+        assert media._hygiene('x.svg', text, ids, names) == [], text
+    for text in ('sql_query (project: "prj-real-customer")', 'project_resolve (text: "Acme Fit…',
+                 'sql_query (project: "Real App", sql: "x")'):
+        assert media._hygiene('x.svg', text, ids, names), text
+
+
 def test_animated_assets_need_a_static_sibling_and_a_reduced_motion_source():
     anim = SVG.replace('{body}', BODY).replace(
         '</style>', '@keyframes k{0%{opacity:0}100%{opacity:1}}.l{animation:k 2s infinite}'

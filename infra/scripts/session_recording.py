@@ -54,6 +54,22 @@ FADE = 0.3  # seconds a line takes to fade in and the window to scroll one step
 HOLD = 8.0  # seconds the finished session stays on screen before the loop restarts
 TOKEN = re.compile(r'mia_[A-Za-z0-9_-]{20,}')
 MCP_PREFIX = 'mcp__mia__'
+IDLE_CAP = 1.5  # seconds: a longer wait is shown this long, labelled with its real duration
+# The README recordings (P25.02, J-37): real Claude Code sessions on the demo data, recorded by
+# infra/scripts/record_sessions.py and held to the rules of recording_problems.
+RECS = tuple(f'REC-{n}' for n in range(7))
+TOOLS_FILE = 'backend/mia/mcp/tools.py'
+FIXED_CLIENT = 'Claude Code'
+FIXED_MODEL = 'claude-opus-5-5'
+HELPER = 'docker exec mia agent-header'
+MCP_URL = '<MIA_LOCAL_URL>/mcp'
+WEEKLY_QUESTION = 'How much is left this week after ad spend and refunds?'
+REC4_HUMAN_STEPS = ('admin setup page', 'token page', 'write master switch and action type enabled for the demo '
+                    'sandbox (System & security)', 'approval page with re-authentication')
+IPV4 = re.compile(r'(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])')
+LOOPBACK = '127.0.0.1'  # the documented install address (README, deployment guide); no other address may appear
+REFUSAL = re.compile(r"\b(?:I can(?:no|')t (?:access|help|do|see|read)|I(?:'m| am) (?:unable|not able)|I don't have "
+                     r"access|permission denied|tool (?:call )?failed|returned an error)\b", re.I)
 # The roles of docs/assets/brand/tokens.json each theme draws (P23.02): ground, title bar, text, dim text,
 # prompt (brass), success, warning and danger.
 ROLES = {
@@ -90,13 +106,13 @@ def recording(root, name=DEFAULT_NAME):
             entry = None
     if entry:
         return {'transcript': entry.get('transcript') or f'{RECORDINGS}/{name}.json', 'files': dict(entry['files']),
-                'budget': entry.get('budget_bytes')}
+                'budget': entry.get('budget_bytes'), 'claims': list(entry.get('claims') or [])}
     files = {}
     for v in VARIANTS:
         files[v] = f'{RECORDINGS}/{name}-{v}.svg'
         files[f'static-{v}'] = f'{RECORDINGS}/{name}-{v}-static.svg'
     return {'transcript': TRANSCRIPT if name == DEFAULT_NAME else f'{RECORDINGS}/{name}.json', 'files': files,
-            'budget': None}
+            'budget': None, 'claims': []}
 
 
 def _args_summary(args):
@@ -120,18 +136,33 @@ def _provenance(content):
     return prov if isinstance(prov, str) else None
 
 
-def transcript_from_stream(lines, prompt):
-    """The viewer-facing steps of a captured stream-json session (see the module docstring)."""
+def transcript_from_stream(lines, prompt, *, start=None, events=()):
+    """The viewer-facing steps of a captured stream-json session (see the module docstring).
+
+    `prompt` is one prompt or a list with one prompt per turn: each `init` event of the stream starts the next
+    turn (`claude -p --resume`). `start` is the recording's zero on the capture clock (default: the first
+    `init`); `events` are steps the recorder made beside the client (a `shell` line, a `human` page, the
+    approval `card`), each with its `t` on the same clock. They are merged in time order."""
+    prompts = [prompt] if isinstance(prompt, str) else list(prompt)
     records = [json.loads(line) for line in lines if line.strip()]
-    init = next((r for r in records if r['e'].get('type') == 'system' and r['e'].get('subtype') == 'init'), None)
-    if init is None:
+    inits = [r for r in records if r['e'].get('type') == 'system' and r['e'].get('subtype') == 'init']
+    if not inits:
         raise ValueError('no init event: not a Claude Code stream-json capture')
-    t0 = init['t']
+    if len(inits) != len(prompts):
+        raise ValueError(f'{len(inits)} turns in the stream, {len(prompts)} prompts')
+    init = inits[0]
+    t0 = init['t'] if start is None else start
+
+    def at(t):
+        return round(max(t - t0, 0.0), 2)
     mia_calls = set()
-    steps = [{'t': 0.0, 'kind': 'prompt', 'text': prompt}]
+    steps, turn = [], 0
     for r in records:
-        e, t = r['e'], round(max(r['t'] - t0, 0.0), 2)
-        if e.get('type') == 'assistant':
+        e, t = r['e'], at(r['t'])
+        if e.get('type') == 'system' and e.get('subtype') == 'init':
+            steps.append({'t': t, 'kind': 'prompt', 'text': prompts[turn]})
+            turn += 1
+        elif e.get('type') == 'assistant':
             for c in e['message']['content']:
                 if c['type'] == 'tool_use' and c['name'].startswith(MCP_PREFIX):
                     mia_calls.add(c['id'])
@@ -144,6 +175,9 @@ def transcript_from_stream(lines, prompt):
                 if isinstance(c, dict) and c.get('type') == 'tool_result' and c.get('tool_use_id') in mia_calls:
                     steps.append({'t': t, 'kind': 'result', 'error': bool(c.get('is_error')),
                                   'text': _provenance(c.get('content')) or 'answer without provenance'})
+    for ev in events:
+        steps.append(dict(ev, t=at(ev['t'])))
+    steps.sort(key=lambda s: s['t'])  # stable: a stream step keeps its order within one instant
     return {
         'format': 'mia-session-recording',
         'version': 1,
@@ -192,15 +226,49 @@ def _cut(text, width):
     return text if len(text) <= width else text[:width - 1] + '…'
 
 
+def _gap(seconds):
+    return f'{seconds:.0f} s' if seconds >= 10 else f'{seconds:.1f} s'
+
+
+def _box(lines, cols):
+    """The approval card: a framed block, each line cut to the window."""
+    inner = min(max(len(x) for x in lines), cols - 4)
+    out = ['┌' + '─' * (inner + 2) + '┐']
+    out += ['│ ' + _cut(x, inner).ljust(inner) + ' │' for x in lines]
+    return out + ['└' + '─' * (inner + 2) + '┘']
+
+
 def screen_lines(transcript, cols=LAYOUTS['window'][5]):
-    """(appear-at seconds, css class, text) per screen line."""
+    """(appear-at seconds, css class, text) per screen line.
+
+    A wait longer than IDLE_CAP between two steps is shown IDLE_CAP long, and a dim line gives its real
+    duration ("· 9.9 s"), so a shortened span is always labelled."""
     lines = []
+    shown, last = LEAD, None
     for s in transcript['steps']:
-        t = round(s['t'] + LEAD, 2)
+        gap = 0.0 if last is None else max(s['t'] - last, 0.0)
+        last = s['t']
+        if gap > IDLE_CAP:
+            shown += IDLE_CAP
+            lines.append((round(shown - IDLE_CAP / 2, 2), 'w', f'  · {_gap(gap)}'))
+        else:
+            shown += gap
+        t = round(shown, 2)
         if s['kind'] == 'prompt':
+            if lines and lines[-1][2]:
+                lines.append((t, 'n', ''))
             for i, part in enumerate(textwrap.wrap(s['text'], cols - 2)):
                 lines.append((t, 'p', ('> ' if i == 0 else '  ') + part))
             lines.append((t, 'n', ''))
+        elif s['kind'] == 'shell':
+            lines.append((t, 'p', _cut(f"$ {s['cmd']}", cols)))
+            for out in s.get('out', []):
+                lines.append((t, 'r', _cut(f'  {out}', cols)))
+        elif s['kind'] == 'human':
+            lines.append((t, 'u', _cut(f"◆ you: {s['text']}", cols)))
+        elif s['kind'] == 'card':
+            for part in _box(s['lines'], cols):
+                lines.append((t, 'c', part))
         elif s['kind'] == 'tool':
             lines.append((t, 't', _cut(f"● mia - {s['name']} ({s['args']})", cols)))
         elif s['kind'] == 'result':
@@ -261,7 +329,8 @@ def render(transcript, theme='dark', layout='window', root=REPO):
     c = colours(theme, root)
     style = (f'text{{font:{font}px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre;'
              f'fill:{c["fg"]}}}.l{{opacity:0}}.p{{fill:{c["accent"]}}}.t{{fill:{c["fg"]};font-weight:600}}'
-             f'.r{{fill:{c["dim"]}}}.e{{fill:{c["err"]}}}.h{{fill:{c["dim"]}}}' + ''.join(frames) + scroll +
+             f'.r{{fill:{c["dim"]}}}.e{{fill:{c["err"]}}}.h{{fill:{c["dim"]}}}.w{{fill:{c["dim"]}}}'
+             f'.u{{fill:{c["warn"]}}}.c{{fill:{c["ok"]}}}' + ''.join(frames) + scroll +
              '@media (prefers-reduced-motion:reduce){.l{animation:none;opacity:1}'
              f'.s{{animation:none;transform:translateY(-{final}px)}}}}')
     title = 'A Claude Code session against the MIA demo data'
@@ -353,7 +422,7 @@ def problems(root=REPO, name=DEFAULT_NAME):
     if TOKEN.search(json.dumps(transcript)):
         found.append(f'{rec["transcript"]}: contains an MCP token')
     kinds = [s['kind'] for s in transcript.get('steps', [])]
-    if kinds[:1] != ['prompt'] or 'tool' not in kinds or kinds[-1] != 'text':
+    if kinds[:1] not in (['prompt'], ['shell'], ['human']) or 'tool' not in kinds or kinds[-1:] not in (['text'], ['card']):
         found.append(f'{rec["transcript"]}: needs a prompt, at least one MIA tool call and the agent\'s answer')
     if not transcript.get('client', '').startswith('Claude Code '):
         found.append(f'{rec["transcript"]}: not a Claude Code session')
@@ -362,6 +431,8 @@ def problems(root=REPO, name=DEFAULT_NAME):
     for s in transcript.get('steps', []):
         if s['kind'] == 'tool' and s['name'] not in tools:
             found.append(f'{rec["transcript"]}: {s["name"]} is not a MIA tool')
+    if name in RECS:
+        found += recording_problems(transcript, name, rec['claims'], root, rec['transcript'])
     if name == DEFAULT_NAME:
         with open(at(LANDING), encoding='utf-8') as f:
             landing = f.read()
@@ -370,6 +441,97 @@ def problems(root=REPO, name=DEFAULT_NAME):
             found.append(f'{LANDING}: "Talk to your agent" does not show {SVG_URL}')
         if '```' in block:
             found.append(f'{LANDING}: "Talk to your agent" still carries a text transcript')
+    return found
+
+
+def registered_tools(root=REPO):
+    """The tool names of `TOOLS` in backend/mia/mcp/tools.py (read as text: this script never imports mia)."""
+    path = os.path.join(root, TOOLS_FILE)
+    if not os.path.isfile(path):
+        path = os.path.join(REPO, TOOLS_FILE)
+    with open(path, encoding='utf-8') as f:
+        m = re.search(r'^TOOLS: tuple\[str, \.\.\.\] = \((.*?)^\)', f.read(), re.M | re.S)
+    return set(re.findall(r'"(\w+)"', m.group(1))) if m else set()
+
+
+def _norm(text):
+    return ' '.join(text.split())
+
+
+def recording_problems(t, name, claims=(), root=REPO, rel=None):
+    """The rules of a README recording REC-n (P25.02): a real, whole session of the fixed client on the demo."""
+    rel = rel or f'{RECORDINGS}/{name}.json'
+    found = []
+    steps = t.get('steps', [])
+    raw = json.dumps(t, ensure_ascii=False)
+    if TOKEN.search(raw):
+        found.append(f'{rel}: contains a token')
+    if any(ip != LOOPBACK for ip in IPV4.findall(raw)):
+        found.append(f'{rel}: contains an IP address')
+    if '/home/' in raw or '/Users/' in raw:
+        found.append(f'{rel}: contains a home path')
+    if not t.get('client', '').startswith(FIXED_CLIENT + ' ') or t.get('model') != FIXED_MODEL:
+        found.append(f'{rel}: not the fixed client ({FIXED_CLIENT}, model {FIXED_MODEL})')
+    cfg, token = t.get('mcp_config') or {}, t.get('token') or {}
+    if cfg.get('type') != 'http' or cfg.get('url') != MCP_URL:
+        found.append(f'{rel}: the MCP config is not the fixed one (http, {MCP_URL})')
+    if name == 'REC-4':
+        if cfg.get('headersHelper') or token.get('source') == 'agent-header' or 'propose' not in token.get(
+                'scopes', []) or token.get('source') != 'token page':
+            found.append(f'{rel}: REC-4 runs with a propose token from the token page as a static bearer header, '
+                         'never a helper token')
+        if [h for h in REC4_HUMAN_STEPS if h not in t.get('human_steps', [])]:
+            found.append(f'{rel}: the header does not list the four human steps of REC-4')
+        if not steps or steps[-1]['kind'] != 'card':
+            found.append(f'{rel}: REC-4 does not end on the approval card')
+    elif cfg.get('headersHelper') != HELPER or token.get('source') != 'agent-header':
+        found.append(f'{rel}: the client does not take its token from `{HELPER}`')
+    if not t.get('demo', {}).get('end'):
+        found.append(f'{rel}: the header does not name the pinned demo end')
+    if 'human_steps' not in t:
+        found.append(f'{rel}: the header does not list the human steps')
+    prompts = [s['text'] for s in steps if s['kind'] == 'prompt']
+    if name == 'REC-6' and not (prompts and prompts[0].startswith(WEEKLY_QUESTION)):
+        found.append(f'{rel}: REC-6 does not ask the weekly question "{WEEKLY_QUESTION}"')
+    tools = registered_tools(root)
+    last, open_calls, results_in_turn = -1.0, 0, 0
+    for i, s in enumerate(steps):
+        if s['t'] < last:
+            found.append(f'{rel}: step {i} goes back in time')
+        last = s['t']
+        kind = s['kind']
+        if kind == 'prompt':
+            if open_calls:
+                found.append(f'{rel}: a tool call before step {i} has no result (cut by hand?)')
+            open_calls, results_in_turn = 0, 0
+        elif kind == 'tool':
+            open_calls += 1
+            if s['name'] not in tools:
+                found.append(f'{rel}: {s["name"]} is not in TOOLS ({TOOLS_FILE})')
+        elif kind == 'result':
+            if s.get('error') or s['text'].lower().startswith('error'):
+                found.append(f'{rel}: step {i} is an error result')
+            if not open_calls:
+                found.append(f'{rel}: step {i} is a result without its tool call (cut by hand?)')
+            open_calls, results_in_turn = max(open_calls - 1, 0), results_in_turn + 1
+        elif kind == 'text':
+            if REFUSAL.search(s['text']):
+                found.append(f'{rel}: step {i} is a refusal or error line')
+            # the turn's answer: the last text before the next prompt, page or the end
+            nxt = steps[i + 1]['kind'] if i + 1 < len(steps) else None
+            answer = nxt not in ('tool', 'result', 'text')
+            if answer and not results_in_turn:
+                found.append(f'{rel}: the answer at step {i} has no tool result before it (cut by hand?)')
+    # REC-4 stops on MIA's page while the call that opened it waits for the human: that one call stays open
+    opened_card = steps and steps[-1]['kind'] == 'card' and [
+        s['name'] for s in steps if s['kind'] == 'tool'][-1:] == ['actions_review_link']
+    if open_calls > (1 if opened_card else 0):
+        found.append(f'{rel}: a tool call has no result (cut by hand?)')
+    text = _norm(' '.join(str(v) for s in steps for v in s.values() if isinstance(v, str)) + ' ' +
+                 ' '.join(x for s in steps for x in s.get('lines', []) + s.get('out', [])))
+    for claim in claims:
+        if _norm(claim) not in text:
+            found.append(f'{rel}: claim "{claim}" is not in the transcript')
     return found
 
 

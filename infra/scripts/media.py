@@ -61,6 +61,7 @@ REQUIRED = ('id', 'files', 'generator', 'inputs', 'demo_hash', 'truths_version',
 DISPLAY = {'desktop': 838, 'phone': 324}
 TOKEN = re.compile(r'mia_[A-Za-z0-9_-]{20,}')
 HOME = re.compile(r'(?:/home/|/Users/|[A-Za-z]:\\\\?Users\\\\?)[A-Za-z0-9._-]+')
+PORTFOLIO = 'portfolio'  # MIA's all-projects view (an all-projects token), not a project
 PROJECT_ID = re.compile(r'\bprj-[a-z0-9][a-z0-9-]*')
 NOT_SELF_CONTAINED = re.compile(r'<script|<foreignObject|<image\b|@import|@font-face|url\(|\son\w+\s*=|'
                                 r'href\s*=\s*["\'](?!#)', re.I)
@@ -252,11 +253,16 @@ def _hygiene(rel, text, ids, names):
         out.append(f'{rel}: contains an MCP token')
     if HOME.search(text):
         out.append(f'{rel}: contains a home path')
-    for pid in sorted(set(PROJECT_ID.findall(text)) - ids):
+    # an ID cut to the window ("prj-cedar-ritua…") is the start of a demo ID, not another project
+    found_ids = {m.group() for m in PROJECT_ID.finditer(text) if text[m.end():m.end() + 1] != '…'}
+    for pid in sorted(found_ids - ids):
         out.append(f'{rel}: names {pid}, not a demo project')
-    for m in re.finditer(r'\bproject: "([^"]+)"|\bproject_resolve \(text: "([^"]+)"', text):
-        value = m.group(1) or m.group(2)
-        if value not in ids | names:
+    known = ids | names | {PORTFOLIO}
+    for m in re.finditer(r'\b(?:project: |project_resolve \(text: )"([^"\n<…]*)(…?)', text):
+        value, cut = m.group(1), m.group(2)
+        if cut and any(k.startswith(value) for k in known):
+            continue  # a tool line cut to the window: the start of a known name
+        if value not in known:
             out.append(f'{rel}: names the project "{value}", not a demo project')
     return out
 
@@ -456,6 +462,9 @@ def problems(root=REPO, strict=False):
                 calls = '\n'.join(f'{s.get("name")} ({s.get("args", "")})' for s in steps if s.get('kind') == 'tool')
                 found += _hygiene(a['transcript'], raw + '\n' + calls, ids, names)
                 sources.append(' '.join(str(v) for s in steps for v in s.values() if isinstance(v, str)))
+                # a recorder step's lines (a shell command's output, the approval card, P25.02)
+                sources.append(' '.join(x for s in steps for v in s.values() if isinstance(v, list)
+                                        for x in v if isinstance(x, str)))
                 if tools is not None:
                     for s in steps:
                         if s.get('kind') == 'tool' and s.get('name') not in tools:

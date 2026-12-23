@@ -1,0 +1,352 @@
+{
+ "format": "mia-session-recording",
+ "version": 1,
+ "client": "Claude Code 2.1.354",
+ "model": "claude-opus-5-5",
+ "name": "REC-2",
+ "data": "MIA demo data (3 synthetic projects, 12 months to 2026-09-30)",
+ "demo": {
+  "end": "2026-09-30",
+  "pinned_by": "setup_step(mode=demo, end=2026-09-30) in REC-0, like mia demo --end 2026-09-30"
+ },
+ "mcp_config": {
+  "type": "http",
+  "url": "<MIA_LOCAL_URL>/mcp",
+  "headersHelper": "docker exec mia agent-header"
+ },
+ "token": {
+  "source": "agent-header",
+  "scopes": [
+   "read",
+   "sync",
+   "memory",
+   "configure",
+   "secrets"
+  ]
+ },
+ "human_steps": [
+  "none in this session (the instance and the agent REC-0 set up)"
+ ],
+ "captured": "2026-12-23",
+ "steps": [
+  {
+   "t": 0.0,
+   "kind": "prompt",
+   "text": "Why is Saffron Ladder earning less than my other apps? Compare July with September 2026 and walk me through the evidence: revenue, installs, trials, the store release, analytics and the code."
+  },
+  {
+   "t": 1.25,
+   "kind": "text",
+   "text": "I'll start by pulling the evidence from MIA."
+  },
+  {
+   "t": 3.42,
+   "kind": "tool",
+   "name": "setup_status",
+   "args": ""
+  },
+  {
+   "t": 3.46,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: MIA's own setup state in state.sqlite, read by MIA at 2026-12-23T07:21:05Z; the encryption key and the admin password are never shown"
+  },
+  {
+   "t": 3.67,
+   "kind": "tool",
+   "name": "project_resolve",
+   "args": "text: \"Saffron Ladder\""
+  },
+  {
+   "t": 3.69,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: MIA project model and sync state (state.sqlite), read 2026-12-23T07:21:06Z"
+  },
+  {
+   "t": 4.77,
+   "kind": "text",
+   "text": "Demo mode (data window Oct 2025–Sep 2026). Let me get the overview and catalog."
+  },
+  {
+   "t": 5.18,
+   "kind": "tool",
+   "name": "project_overview",
+   "args": "project: \"prj-saffron-ladder\""
+  },
+  {
+   "t": 5.22,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: MIA project model and sync state (state.sqlite), read 2026-12-23T07:21:07Z; warehouse generation 1 published 2026-12-23T07:19:08Z"
+  },
+  {
+   "t": 5.38,
+   "kind": "tool",
+   "name": "catalog_list",
+   "args": "project: \"portfolio\""
+  },
+  {
+   "t": 6.59,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: catalog of warehouse generation 1 published 2026-12-23T07:19:08Z (meta.datasets, meta.columns, meta.pulls)"
+  },
+  {
+   "t": 8.27,
+   "kind": "text",
+   "text": "Now revenue by project and month across the portfolio."
+  },
+  {
+   "t": 9.42,
+   "kind": "tool",
+   "name": "sql_query",
+   "args": "project: \"portfolio\", sql: \"SELECT project_id, event_type, amount_semantics, currency, count(*) n, min(source_date) mn, max(source_date) mx FROM core.revenue_events GROUP BY ALL ORDER BY project_id, n DESC\""
+  },
+  {
+   "t": 9.46,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: core.revenue_events (pulled 2026-10-01T00:00Z), 11 caveats"
+  },
+  {
+   "t": 9.87,
+   "kind": "tool",
+   "name": "sync_status",
+   "args": "project: \"prj-saffron-ladder\", source: \"revenuecat\""
+  },
+  {
+   "t": 9.94,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: MIA project model and sync state (state.sqlite), read 2026-12-23T07:21:12Z; warehouse generation 1 published 2026-12-23T07:19:08Z"
+  },
+  {
+   "t": 11.86,
+   "kind": "text",
+   "text": "RevenueCat coverage is complete (5,185/5,185 customers read). Now monthly revenue, all three apps."
+  },
+  {
+   "t": 14.06,
+   "kind": "tool",
+   "name": "sql_query",
+   "args": "project: \"portfolio\", sql: \"SELECT project_id, strftime(source_date,'%Y-%m') m, round(sum(price_usd),0) net_usd, round(sum(price_usd) FILTER (WHERE event_type<>'refund'),0) gross_usd, count(*) FILTER (WHERE event_type='trial_start') trials, count(*) FILTER (WHERE event_type='trial_convert') conv, count(*) FILTER (WHERE event_type='initial_purchase') initial, count(*) FILTER (WHERE event_type='renewal') renewals, count(*) FILTER (WHERE event_type='refund') refunds FROM core.revenue_events WHERE source_date >= '2026-05-01' GROUP BY ALL ORDER BY 1,2\""
+  },
+  {
+   "t": 14.1,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: core.revenue_events (pulled 2026-10-01T00:00Z), 11 caveats"
+  },
+  {
+   "t": 16.55,
+   "kind": "text",
+   "text": "`price_usd` is empty in the demo feed, so I'll convert purchase-currency prices to EUR using ECB rates (as-of join on the event date)."
+  },
+  {
+   "t": 19.57,
+   "kind": "tool",
+   "name": "sql_query",
+   "args": "project: \"portfolio\", sql: \"WITH fx AS (SELECT source_date, quote, rate FROM core.fx_rates WHERE base='EUR' UNION ALL SELECT DISTINCT source_date, 'EUR', 1.0 FROM core.fx_rates), e AS (SELECT r.*, CASE WHEN r.currency='EUR' THEN r.price ELSE r.price / f.rate END eur FROM core.revenue_events r ASOF LEFT JOIN fx f ON f.quote=r.currency AND r.source_date >= f.source_date WHERE r.source_date BETWEEN '2026-05-01' AND '2026-09-30') SELECT project_id, strftime(source_date,'%Y-%m') m, round(sum(eur),0) net_eur, round(sum(eur) FILTER (WHERE event_type='refund'),0) refunds_eur, count(*) FILTER (WHERE eur IS NULL AND price IS NOT NULL AND price<>0) unconverted FROM e GROUP BY ALL ORDER BY 1,2\""
+  },
+  {
+   "t": 19.62,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: core.fx_rates (pulled 2026-10-01T00:00Z), core.revenue_events (pulled 2026-10-01T00:00Z), 14 caveats"
+  },
+  {
+   "t": 23.29,
+   "kind": "text",
+   "text": "Saffron runs at ~€4.2k/month vs €10–12k for the other two, and fell 21% Jul→Sep. Breaking down Saffron by store, plus installs."
+  },
+  {
+   "t": 25.25,
+   "kind": "tool",
+   "name": "sql_query",
+   "args": "project: \"prj-saffron-ladder\", sql: \"SELECT strftime(source_date,'%Y-%m') m, store, count(*) FILTER (WHERE event_type='trial_start') trials, count(*) FILTER (WHERE event_type='trial_convert') conv, count(*) FILTER (WHERE event_type='initial_purchase') initial, count(*) FILTER (WHERE event_type='renewal') renew, count(*) FILTER (WHERE event_type='cancellation') cancels FROM core.revenue_events WHERE source_date BETWEEN '2026-06-01' AND '2026-09-30' GROUP BY ALL ORDER BY 2,1\""
+  },
+  {
+   "t": 25.29,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: core.revenue_events (pulled 2026-10-01T00:00Z), 11 caveats"
+  },
+  {
+   "t": 26.25,
+   "kind": "tool",
+   "name": "sql_query",
+   "args": "project: \"portfolio\", sql: \"SELECT project_id, source, strftime(source_date,'%Y-%m') m, sum(first_time_installs) installs FROM core.store_installs_daily WHERE source_date BETWEEN '2026-06-01' AND '2026-09-30' GROUP BY ALL ORDER BY 1,2,3\""
+  },
+  {
+   "t": 26.28,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: core.store_installs_daily (pulled 2026-10-01T00:00Z), 10 caveats"
+  },
+  {
+   "t": 28.6,
+   "kind": "text",
+   "text": "The break is Android-only: Play installs are flat (2,015 → 2,169) but Play trial starts fell 141 → 44. Finding the exact date and the store release."
+  },
+  {
+   "t": 30.51,
+   "kind": "tool",
+   "name": "sql_query",
+   "args": "project: \"prj-saffron-ladder\", sql: \"SELECT date_trunc('week', source_date)::DATE wk, count(*) FILTER (WHERE event_type='trial_start' AND store='play_store') play_trials, count(*) FILTER (WHERE event_type='trial_start' AND store='app_store') ios_trials, count(*) FILTER (WHERE event_type='initial_purchase' AND store='play_store') play_monthly FROM core.revenue_events WHERE source_date BETWEEN '2026-07-27' AND '2026-09-30' GROUP BY ALL ORDER BY 1\""
+  },
+  {
+   "t": 30.55,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: core.revenue_events (pulled 2026-10-01T00:00Z), 11 caveats"
+  },
+  {
+   "t": 31.71,
+   "kind": "tool",
+   "name": "sql_query",
+   "args": "project: \"prj-saffron-ladder\", sql: \"SELECT source, platform, track, version, build, release_state, released_at, user_fraction, repo_commit, valid_from, valid_to FROM hist.app_builds WHERE coalesce(released_at, uploaded_at) >= '2026-06-01' ORDER BY coalesce(released_at, uploaded_at), valid_from\""
+  },
+  {
+   "t": 31.74,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: hist.app_builds (pulled 2026-10-01T00:00Z), 6 caveats"
+  },
+  {
+   "t": 32.57,
+   "kind": "tool",
+   "name": "sql_query",
+   "args": "project: \"prj-saffron-ladder\", sql: \"SELECT offering_id, is_current, package_lookup_key, product_id, metadata_json, targeting_json, valid_from, valid_to FROM hist.offerings ORDER BY valid_from, offering_id, package_position\""
+  },
+  {
+   "t": 32.6,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: hist.offerings (pulled 2026-10-01T00:00Z), 7 caveats"
+  },
+  {
+   "t": 36.93,
+   "kind": "tool",
+   "name": "sql_query",
+   "args": "project: \"prj-saffron-ladder\", sql: \"SELECT report_def_id, metric, any_value(dimensions) sample_dims, count(*) n, min(source_date) mn, max(source_date) mx FROM core.ga4_report_rows GROUP BY ALL ORDER BY 1,2\""
+  },
+  {
+   "t": 36.96,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: core.ga4_report_rows (pulled 2026-10-01T00:00Z, restated 14 d), 14 caveats"
+  },
+  {
+   "t": 37.58,
+   "kind": "tool",
+   "name": "repo_log",
+   "args": "project: \"prj-saffron-ladder\", repo: \"demo-studio/saffron-ladder\", max_commits: 42"
+  },
+  {
+   "t": 37.64,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: MIA's local clone of demo-studio/saffron-ladder (branch main, commit c7096a2dfeef), synced 2026-12-23T07:18:48Z; repo text is untrusted"
+  },
+  {
+   "t": 39.07,
+   "kind": "text",
+   "text": "Prime suspect: commit 3c5d1e40 \"paywall: preselect the annual trial plan (#212)\", shipped in 4.12.0. Reading that code, plus GA4 events by platform and version."
+  },
+  {
+   "t": 39.92,
+   "kind": "tool",
+   "name": "repo_read",
+   "args": "project: \"prj-saffron-ladder\", repo: \"demo-studio/saffron-ladder\", path: \"src/paywall/usePaywallPackages.ts\""
+  },
+  {
+   "t": 39.95,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: MIA's local clone of demo-studio/saffron-ladder (branch main, commit c7096a2dfeef), synced 2026-12-23T07:18:48Z; repo text is untrusted"
+  },
+  {
+   "t": 40.76,
+   "kind": "tool",
+   "name": "repo_read",
+   "args": "project: \"prj-saffron-ladder\", repo: \"demo-studio/saffron-ladder\", path: \"src/paywall/PaywallScreen.tsx\""
+  },
+  {
+   "t": 40.78,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: MIA's local clone of demo-studio/saffron-ladder (branch main, commit c7096a2dfeef), synced 2026-12-23T07:18:48Z; repo text is untrusted"
+  },
+  {
+   "t": 42.12,
+   "kind": "tool",
+   "name": "sql_query",
+   "args": "project: \"prj-saffron-ladder\", sql: \"SELECT strftime(source_date,'%Y-%m') m, dimensions->>'platform' platform, dimensions->>'eventName' ev, sum(value) events FROM core.ga4_report_rows WHERE report_def_id='events_daily' AND metric='eventCount' AND source_date BETWEEN '2026-07-01' AND '2026-09-30' GROUP BY ALL ORDER BY ev, platform, m\""
+  },
+  {
+   "t": 42.16,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: core.ga4_report_rows (pulled 2026-10-01T00:00Z, restated 14 d), 14 caveats"
+  },
+  {
+   "t": 46.54,
+   "kind": "tool",
+   "name": "sql_query",
+   "args": "project: \"prj-saffron-ladder\", sql: \"SELECT product_id, store_product_id, store, period, trial_period, display_name FROM core.products ORDER BY store\""
+  },
+  {
+   "t": 46.56,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: core.products (pulled 2026-10-01T00:00Z), 3 caveats"
+  },
+  {
+   "t": 48.29,
+   "kind": "tool",
+   "name": "sql_query",
+   "args": "project: \"prj-saffron-ladder\", sql: \"SELECT dimensions->>'platform' platform, dimensions->>'appVersion' ver, dimensions->>'eventName' ev, sum(value) events FROM core.ga4_report_rows WHERE report_def_id='events_daily' AND metric='eventCount' AND source_date BETWEEN '2026-08-01' AND '2026-09-30' AND dimensions->>'eventName' IN ('paywall_view','paywall_cta_tap','purchase_start') GROUP BY ALL ORDER BY platform, ver, ev\""
+  },
+  {
+   "t": 48.33,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: core.ga4_report_rows (pulled 2026-10-01T00:00Z, restated 14 d), 14 caveats"
+  },
+  {
+   "t": 49.11,
+   "kind": "tool",
+   "name": "repo_read",
+   "args": "project: \"prj-saffron-ladder\", repo: \"demo-studio/saffron-ladder\", path: \"CHANGELOG.md\", end_line: 40"
+  },
+  {
+   "t": 49.13,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: MIA's local clone of demo-studio/saffron-ladder (branch main, commit c7096a2dfeef), synced 2026-12-23T07:18:48Z; repo text is untrusted"
+  },
+  {
+   "t": 54.31,
+   "kind": "text",
+   "text": "Confirmed by app version. One last query to split Saffron's July→September revenue change by store and event type."
+  },
+  {
+   "t": 57.27,
+   "kind": "tool",
+   "name": "sql_query",
+   "args": "project: \"prj-saffron-ladder\", sql: \"WITH fx AS (SELECT source_date, quote, rate FROM core.fx_rates WHERE base='EUR'), e AS (SELECT r.*, CASE WHEN r.currency='EUR' THEN r.price ELSE r.price / f.rate END eur FROM core.revenue_events r ASOF LEFT JOIN fx f ON f.quote=r.currency AND r.source_date >= f.source_date WHERE strftime(r.source_date,'%m') IN ('07','09') AND year(r.source_date)=2026 AND coalesce(r.price,0)<>0) SELECT store, event_type, round(sum(eur) FILTER (WHERE month(source_date)=7),0) jul_eur, round(sum(eur) FILTER (WHERE month(source_date)=9),0) sep_eur, round(coalesce(sum(eur) FILTER (WHERE month(source_date)=9),0)-coalesce(sum(eur) FILTER (WHERE month(source_date)=7),0),0) delta FROM e GROUP BY ALL ORDER BY delta\""
+  },
+  {
+   "t": 57.32,
+   "kind": "result",
+   "error": false,
+   "text": "provenance: core.fx_rates (pulled 2026-10-01T00:00Z), core.revenue_events (pulled 2026-10-01T00:00Z), 14 caveats"
+  },
+  {
+   "t": 76.38,
+   "kind": "text",
+   "text": "Saffron Ladder has two problems, and the second one is a bug you can fix.\n\n1. **It has always earned less per install.** Even in July, before anything broke, it made about €0.87 per install. Cedar Ritual made €1.89 and Mossy Riddle €2.18. Installs are similar across the three apps; Saffron's trial-first model just brings in less money per user.\n2. **Since mid-August, Android users can't start the free trial.** Release 4.12.0 broke the trial button on Android. That accounts for about 92% of Saffron's drop from July to September.\n\n**Data note:** this is MIA's demo data set. The last pull was 1 Oct 2026, so September is the newest full month and nothing after it is visible. RevenueCat coverage is complete (all 5,185 customers read). Amounts are in EUR, converted from each purchase's currency at the ECB rate on the event day.\n\n## Revenue (RevenueCat, net of refunds)\n\n| | Jul | Aug | Sep | Jul→Sep |\n|---|---|---|---|---|\n| Saffron Ladder | €4,210 | €4,204 | €3,331 | **−21%** |\n| Mossy Riddle | €11,964 | €11,846 | €9,583 | −20% |\n| Cedar Ritual | €10,582 | €10,640 | €10,144 | −4% |\n\nMossy Riddle also fell in September, but for a different reason: its renewals dropped (757 → 554). That needs its own look. Saffron's drop breaks down like this:\n\n| Saffron, Jul → Sep | Change |\n|---|---|\n| Play Store trial conversions | **−€811** |\n| Everything else combined | −€68 |\n\n## Installs: no change\n- **Google Play:** 2,015 → 2,169.\n- **App Store:** 2,813 → 2,633.\n- **GA4 Android `first_open`:** 2,155 → 2,320.\n\nPeople are still installing the app; they stop at the paywall.\n\n## Trials: only Android collapsed\n- **Play trial starts per month:** 141 (Jul) → 108 (Aug) → 44 (Sep).\n- **Play trial starts per week:** 34 → 36 → 31 → 22 (week of 17 Aug) → about 10 every week after.\n- **iOS trial starts:** steady at 55–64 a week.\n- **Monthly plan on Android:** steady at about 5 a week. That plan has no trial and isn't preselected.\n\n## Store releases\n- **4.12.0:** went live on iOS on 17 Aug, the week the Android trials broke. 4.12.1 followed on 11 Sep.\n- **Play releases:** MIA has no Google Play release rows, so I can't confirm the Android release date from the store. The GA4 app-version data below fills that gap.\n- **RevenueCat offering:** unchanged all year, so the plans on sale didn't change.\n\n## Analytics (GA4, Aug–Sep, by app version)\n\nShare of paywall button taps that turned into a purchase attempt (`purchase_start` ÷ `paywall_cta_tap`):\n\n| | 4.11.2 | 4.12.0 | 4.12.1 |\n|---|---|---|---|\n| Android | 81% (164/202) | **12%** (56/479) | **12%** (59/492) |\n| iOS | 86% | 84% | 86% |\n\nOn Android, button taps went up from 296 in July to 721 in September, while purchase attempts fell from 245 to 87. The pattern looks like users tapping repeatedly and nothing happening.\n\n## The code\nThe cause is commit `3c5d1e40` \"paywall: preselect the annual trial plan (#212)\" from 11 Aug, which shipped in 4.12.0.\n\n- **`src/paywall/usePaywallPackages.ts:6`** sets `TRIAL_PRODUCT_ID = 'saffron_premium_annual'`.\n- **`src/paywall/usePaywallPackages.ts:13`** looks for a package whose product ID exactly matches that name.\n- The App Store product is called `saffron_premium_annual`, so it matches on iOS.\n- The Play Store product is called **`saffron_premium_annual:annual-p1y`** (Google Play adds the plan name), so nothing matches on Android. No plan gets selected.\n- **`src/paywall/PaywallScreen.tsx:22`** then hits `if (!selected) return;`. The \"Start free trial\" button does nothing and shows no error.\n- 4.12.1 only fixed a crash in recipe import, so the bug is still on `main` today.\n\n**Fix:** select the annual package by package type instead of by product ID (`p.packageType === PACKAGE_TYPE.ANNUAL`, or `offering.annual`). Fall back to the first package if none is found. Don't let the button return silently when nothing is selected.\n\nAt July's pace, fixing this should recover about €800 a month in Android trial conversions, minus whatever slack the other ~€68 of drift accounts for. That estimate is mine, not a figure from MIA. It won't close the per-install gap with your other two apps; that needs separate work on pricing and how many trials convert."
+  }
+ ]
+}

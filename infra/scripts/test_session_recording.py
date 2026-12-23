@@ -161,6 +161,140 @@ def test_site_check_runs_the_recording_check():
     assert 'session_recording' in open(os.path.join(HERE, 'site_check.py'), encoding='utf-8').read()
 
 
+# --- P25.02: the README recordings REC-0...REC-6 ----------------------------------------------------------
+
+
+def _rec(name='REC-1'):
+    """A transcript of a README recording that holds every rule (built from a synthetic stream)."""
+    t = sr.transcript_from_stream(_stream(), sr.WEEKLY_QUESTION + ' This week is 2026-09-24 to 2026-09-30.')
+    t['steps'][1]['args'] = 'project: "Mossy Riddle", sql: "SELECT 1"'
+    t['steps'][1]['name'] = 'sql_query'
+    t['model'] = sr.FIXED_MODEL
+    t.update(name=name, demo={'end': '2026-09-30'}, human_steps=[],
+             mcp_config={'type': 'http', 'url': sr.MCP_URL, 'headersHelper': sr.HELPER},
+             token={'source': 'agent-header', 'scopes': ['read']})
+    if name == 'REC-4':
+        t['mcp_config'] = {'type': 'http', 'url': sr.MCP_URL, 'headers': {'Authorization': 'Bearer <token>'}}
+        t['token'] = {'source': 'token page', 'scopes': ['read', 'propose']}
+        t['human_steps'] = list(sr.REC4_HUMAN_STEPS)
+        t['steps'].append({'t': 9.0, 'kind': 'card', 'lines': ['MIA · Review · Mossy Riddle', 'Approved · applied']})
+    return t
+
+
+def _found(t, name='REC-1', claims=()):
+    return '\n'.join(sr.recording_problems(t, name, claims))
+
+
+def test_every_readme_recording_is_a_clean_real_session():
+    manifest = json.load(open(os.path.join(sr.REPO, sr.MANIFEST), encoding='utf-8'))
+    ids = {a['id'] for a in manifest['assets']}
+    for name in sr.RECS:
+        assert name in ids, f'{name} has no media.json entry'
+        found = sr.problems(sr.REPO, name)
+        assert not found, found
+        t = json.load(open(os.path.join(sr.REPO, sr.recording(sr.REPO, name)['transcript']), encoding='utf-8'))
+        assert t['demo']['end'] == '2026-09-30' and t['client'].startswith('Claude Code ')
+    rec4 = json.load(open(os.path.join(sr.REPO, sr.recording(sr.REPO, 'REC-4')['transcript']), encoding='utf-8'))
+    assert rec4['steps'][-1]['kind'] == 'card', 'REC-4 ends on the approval card'
+    rec6 = json.load(open(os.path.join(sr.REPO, sr.recording(sr.REPO, 'REC-6')['transcript']), encoding='utf-8'))
+    assert rec6['steps'][0]['text'].startswith(sr.WEEKLY_QUESTION)
+
+
+def test_a_clean_recording_passes_every_rule():
+    assert _found(_rec()) == ''
+    assert _found(_rec('REC-4'), 'REC-4') == ''
+    assert _found(_rec('REC-6'), 'REC-6', ['provenance: core.x']) == ''
+
+
+def test_refusals_errors_and_unknown_tools_fail():
+    t = _rec()
+    t['steps'][-1]['text'] = "I can't access the revenue table from here."
+    assert 'refusal' in _found(t)
+    t = _rec()
+    t['steps'][2]['error'] = True
+    assert 'error result' in _found(t)
+    t = _rec()
+    t['steps'][1]['name'] = 'actions_approve'
+    assert 'is not in TOOLS' in _found(t)
+
+
+def test_tokens_addresses_and_home_paths_fail():
+    for leak, why in (('mia_' + 'Q' * 30, 'token'), ('10.20.30.40', 'IP address'), ('/home/dev/mia', 'home path')):
+        t = _rec()
+        t['steps'][-1]['text'] += ' ' + leak
+        assert why in _found(t), leak
+    t = _rec()
+    t['steps'][-1]['text'] += ' panel on 127.0.0.1:8790'  # the documented loopback install address
+    assert _found(t) == ''
+
+
+def test_only_the_fixed_client_counts():
+    t = _rec()
+    t['client'] = 'Cursor 1.0'
+    assert 'fixed client' in _found(t)
+    t = _rec()
+    t['model'] = 'another-model'
+    assert 'fixed client' in _found(t)
+    t = _rec()
+    t['mcp_config'] = {'type': 'http', 'url': sr.MCP_URL, 'headers': {'Authorization': 'Bearer x'}}
+    assert sr.HELPER in _found(t)
+
+
+def test_claims_must_appear_verbatim():
+    assert 'claim "Saffron Ladder lost 42%"' in _found(_rec(), claims=['Saffron Ladder lost 42%'])
+
+
+def test_rec4_ends_on_the_card_with_its_four_human_steps_and_a_token_page_token():
+    t = _rec('REC-4')
+    t['steps'].pop()
+    assert 'does not end on the approval card' in _found(t, 'REC-4')
+    t = _rec('REC-4')
+    t['human_steps'] = t['human_steps'][:2]
+    assert 'four human steps' in _found(t, 'REC-4')
+    t = _rec('REC-4')
+    t['mcp_config'] = {'type': 'http', 'url': sr.MCP_URL, 'headersHelper': sr.HELPER}
+    t['token'] = {'source': 'agent-header', 'scopes': ['read', 'propose']}
+    assert 'never a helper token' in _found(t, 'REC-4')
+
+
+def test_rec6_asks_the_weekly_question():
+    t = _rec('REC-6')
+    t['steps'][0]['text'] = "What's my ROAS by country for Mossy Riddle?"
+    assert 'weekly question' in _found(t, 'REC-6')
+
+
+def test_a_transcript_cut_by_hand_fails():
+    t = _rec()
+    del t['steps'][2]  # the tool result: the answer now follows a call without its result
+    found = _found(t)
+    assert 'cut by hand' in found, found
+    t = _rec()
+    del t['steps'][1:3]  # the call and its result: an answer with no tool result before it
+    assert 'no tool result before it' in _found(t)
+
+
+def test_capture_merges_turns_and_the_recorders_steps():
+    stream = _stream()
+    again = [json.dumps({'t': 20.0 + json.loads(x)['t'], 'e': json.loads(x)['e']}) for x in stream]
+    events = [{'t': 12.0, 'kind': 'human', 'text': 'opened the page'},
+              {'t': 30.0, 'kind': 'card', 'lines': ['MIA · Review', 'Approved']}]
+    t = sr.transcript_from_stream(stream + again, ['first?', 'second?'], start=0.0, events=events)
+    kinds = [s['kind'] for s in t['steps']]
+    assert kinds == ['prompt', 'tool', 'result', 'text', 'human', 'prompt', 'tool', 'result', 'text', 'card'], kinds
+    assert t['steps'][0]['t'] == 1.0 and t['steps'][5]['text'] == 'second?'
+    svg = sr.render(t)
+    assert '◆ you: opened the page' in svg and '│ MIA · Review │' in svg
+
+
+def test_a_long_wait_is_shortened_and_labelled_with_its_real_duration():
+    t = _rec()
+    t['steps'][2]['t'] = 42.5  # the tool ran 39.5 s
+    t['steps'][3]['t'] = 44.0
+    lines = sr.screen_lines(t)
+    assert any(text == '  · 39.5 s'.replace('39.5 s', '40 s') for _, _, text in lines), lines
+    assert lines[-1][0] < 15, 'the wait is shown at most IDLE_CAP long'
+
+
 if __name__ == '__main__':
     tests = [v for k, v in sorted(globals().items()) if k.startswith('test_') and callable(v)]
     failed = 0

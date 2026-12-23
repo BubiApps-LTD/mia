@@ -1,0 +1,413 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Record the README recordings REC-0...REC-6 (P25.02, J-37): real Claude Code sessions against MIA's demo data.
+
+Dev box only; never a gate (it needs Docker, the `mia:dev` image and a signed-in Claude Code). It runs MIA as
+the one-line install does (a container named `mia` on a fresh pair of anonymous volumes, published on
+127.0.0.1), the client `claude -p ... --output-format stream-json --verbose` with a fixed model and MCP
+configuration (`--restricted --strict-mcp-config`: no other server, no shell tool, no user settings), and a
+scripted human:
+
+- The client's URL elicitations (MIA's single-use pages) reach the human through Claude Code's `Elicitation`
+  hook, which runs `record_sessions.py human`: it opens the page over HTTP as the panel does (the admin setup
+  page: password, encryption key backup, "Allow this agent"; the review page: the action card, then approve
+  with the password again) and answers `accept`. Each page is logged as a `human` step (the approval page
+  also as the `card` step REC-4 ends on).
+- The panel steps of REC-4 (the token page, the write master switch and the action type) run before its
+  session; the token goes into the client's MCP config as a static bearer header, as a person pastes it.
+
+Every stream line is wrapped as {"t": seconds on the recording's clock, "e": event} in
+docs/assets/recordings/raw/ (git-ignored; never committed). `session_recording.py` turns the stream into the
+committed transcript; this script adds the header: the client, model, MCP config (the URL written as
+`<MIA_LOCAL_URL>/mcp`), the token's source and scopes, the pinned demo end and the human steps.
+
+Order: REC-0 starts a fresh container and sets MIA up with the demo pinned to end on DEMO_END; REC-1, REC-2,
+REC-5, REC-6 and REC-3 (its conversation one first) use that instance with the agent REC-0 allowed; REC-4
+comes last (it writes to the demo's sandbox ad accounts).
+
+Usage: record_sessions.py record NAME [NAME ...]    record and capture (REC-0 first: it makes the instance)
+       record_sessions.py human                     the Elicitation hook (reads the hook's JSON on stdin)
+       record_sessions.py stop                      remove the container and its volumes
+"""
+import argparse
+import json
+import os
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from http.cookiejar import CookieJar
+from urllib.parse import urlsplit
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.abspath(os.path.join(HERE, '../..'))
+sys.path.insert(0, HERE)
+
+import session_recording as sr  # noqa: E402
+
+RAW = os.path.join(REPO, 'docs/assets/recordings/raw')
+CONTAINER = 'mia'
+IMAGE = 'mia:dev'
+PORT = 8797
+ORIGIN = f'http://127.0.0.1:{PORT}'
+DEMO_END = '2026-09-30'
+PASSWORD = 'a panel password for the demo recordings'  # noqa: S105 - a throwaway demo instance
+DOCKER_RUN = ['docker', 'run', '-d', '--name', CONTAINER, '--label', 't3.project=mia',
+              '-p', f'127.0.0.1:{PORT}:8790', '-e', f'MIA_LOCAL_URL={ORIGIN}', '-e', 'MIA_TRY=demo',
+              '-v', '/data', '-v', '/keys', IMAGE]
+HELPER_SERVER = {'type': 'http', 'url': f'{ORIGIN}/mcp', 'headersHelper': sr.HELPER}
+SHOWN_CONFIG = {'type': 'http', 'url': sr.MCP_URL}
+DATA = 'MIA demo data (3 synthetic projects, 12 months to 2026-09-30)'
+HUMAN_PAUSE = 20.0  # seconds the scripted human spends reading and filling one of MIA's pages, as a person does
+ADMIN_STEP = 'admin setup page: set the password, saved and confirmed the key backup, allowed this agent'
+PERIOD = 'The demo data ends on 2026-09-30.'
+
+PLANS = {
+    'REC-0': [f'Set up MIA with the demo data, with the demo window pinned to end on {DEMO_END}. Start the load '
+              'and send me what I have to do on MIA\'s page; I will tell you when the load is done.',
+              'The demo data has loaded. Finish the setup, then tell me which demo app earned the most in '
+              'September 2026, in two lines.'],
+    'REC-1': ['Why is Saffron Ladder earning less than my other apps? Compare July with September 2026. '
+              'Answer in at most six short lines.'],
+    'REC-2': ['Why is Saffron Ladder earning less than my other apps? Compare July with September 2026 and '
+              'walk me through the evidence: revenue, installs, trials, the store release, analytics and the code.'],
+    'REC-3a': ['Why did Saffron Ladder\'s revenue drop since August 2026? We decide to hold Android ad spend '
+               'until the paywall fix ships. Save that decision and why as a note for next time.'],
+    'REC-3': ['What should I change in Saffron Ladder\'s ads this week? This week is 2026-09-24 to 2026-09-30.'],
+    'REC-4': ['Which Mossy Riddle campaign should I pause? Look at the ninety days to 2026-09-30. If one '
+              'clearly should be paused, propose pausing it and send me MIA\'s review page for it.'],
+    'REC-5': ['What changed in Cedar Ritual last week? Last week is 2026-09-21 to 2026-09-27; use as_of to '
+              'show what MIA knew before and after.'],
+    'REC-6': [f'{sr.WEEKLY_QUESTION} This week is 2026-09-24 to 2026-09-30, for each of my apps.'],
+}
+# the steps a human did for each recording beyond typing the prompts (the transcript header)
+HUMAN = {
+    'REC-0': ['ran the docker run line', ADMIN_STEP, 'waited for the demo load on MIA\'s setup page'],
+    'REC-3': ['conversation one (not shown) asked why the revenue dropped and saved the decision as a note',
+              'approved the note on MIA\'s Memory page'],
+    'REC-4': list(sr.REC4_HUMAN_STEPS),
+}
+
+
+def _env():
+    return dict(os.environ, MIA_REC_RAW=RAW)
+
+
+def raw(name, suffix):
+    return os.path.join(RAW, f'{name}.{suffix}')
+
+
+def clock(name):
+    """Seconds on the recording's clock (its zero is written when the recording starts)."""
+    with open(raw(name, 't0'), encoding='utf-8') as f:
+        return time.time() - float(f.read())
+
+
+def log_event(name, event):
+    event = dict(event, t=round(clock(name), 3))
+    with open(raw(name, 'events.jsonl'), 'a', encoding='utf-8') as f:
+        f.write(json.dumps(event, ensure_ascii=False) + '\n')
+
+
+# --- the human, over HTTP as the panel does -------------------------------------------------------------
+
+
+class Browser:
+    def __init__(self):
+        self.jar = CookieJar()
+        self.http = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(self.jar))
+
+    def send(self, method, path, body=None, csrf=True):
+        headers = {'Origin': ORIGIN, 'Content-Type': 'application/json'}
+        if csrf and any(c.name for c in self.jar):
+            headers['X-CSRF-Token'] = self.csrf()
+        data = None if body is None else json.dumps(body).encode()
+        req = urllib.request.Request(ORIGIN + path, data=data, method=method, headers=headers)
+        try:
+            with self.http.open(req, timeout=60) as r:
+                text = r.read()
+                return r.status, (json.loads(text) if text[:1] in (b'{', b'[') else text)
+        except urllib.error.HTTPError as e:
+            return e.code, e.read().decode('utf-8', 'replace')
+
+    def csrf(self):
+        req = urllib.request.Request(ORIGIN + '/api/auth/status', headers={'Origin': ORIGIN})
+        with self.http.open(req, timeout=30) as r:
+            return json.loads(r.read())['csrf_token']
+
+    def sign_in(self):
+        status, body = self.send('POST', '/api/auth/login', {'password': PASSWORD}, csrf=False)
+        assert status == 200, (status, body)
+
+
+def must(status, body, *ok):
+    if status not in ok:
+        raise SystemExit(f'record_sessions: unexpected {status}: {body}')
+    return body
+
+
+def admin_setup(name, url):
+    b = Browser()
+    path = urlsplit(url).path
+    must(*b.send('GET', '/api' + path, csrf=False), 200)
+    must(*b.send('POST', '/api' + path, {'password': PASSWORD}, csrf=False), 201)
+    status, body = b.send('POST', '/api/setup/master-key')
+    if status == 200:
+        must(*b.send('POST', '/api/setup/master-key/confirm'), 200)
+    grant = {'scopes': ['read', 'sync', 'memory', 'configure', 'secrets'], 'projects': None}
+    must(*b.send('PUT', '/api/mcp/agent-grant', grant), 200)
+    log_event(name, {'kind': 'human', 'text': 'opened MIA\'s setup page: set the password, saved the key '
+                                              'backup, allowed this agent'})
+
+
+def card_lines(form, outcome):
+    a = form['action']
+    change = a.get('summary') or a.get('title') or f"{a.get('action_type')} {a.get('entity')}"
+    lines = [f"MIA · Review · {form['project_name']}", f"{a.get('platform') or a.get('source')}: {change}"]
+    for d in a.get('diff') or []:
+        lines.append(f"{d.get('field')}: {d.get('before')} → {d.get('after')}")
+    lines.append('Approve (password asked again)')
+    lines.append(f"Approved · {outcome['status']}")
+    return lines
+
+
+def review(name, url):
+    b = Browser()
+    b.sign_in()
+    path = urlsplit(url).path
+    form = must(*b.send('GET', '/api' + path), 200)
+    with open(raw(name, 'review.json'), 'w', encoding='utf-8') as f:
+        json.dump(form, f, indent=1)
+    log_event(name, {'kind': 'human', 'text': 'opened MIA\'s review page and approved with the password again'})
+    outcome = must(*b.send('POST', '/api' + path, {'decision': 'approve', 'password': PASSWORD}), 200)
+    log_event(name, {'kind': 'card', 'lines': card_lines(form, outcome)})
+
+
+def human_hook():
+    event = json.load(sys.stdin)
+    name = os.environ['MIA_REC_NAME']
+    url = event.get('url') or ''
+    path = urlsplit(url).path
+    time.sleep(HUMAN_PAUSE)
+    if path.startswith('/admin-setup/'):
+        admin_setup(name, url)
+    elif path.startswith('/review/'):
+        review(name, url)
+    else:
+        print(json.dumps({'hookSpecificOutput': {'hookEventName': 'Elicitation', 'action': 'decline'}}))
+        return 0
+    print(json.dumps({'hookSpecificOutput': {'hookEventName': 'Elicitation', 'action': 'accept'}}))
+    return 0
+
+
+# --- the instance and the client ------------------------------------------------------------------------
+
+
+def wait_healthy():
+    for _ in range(240):
+        try:
+            with urllib.request.urlopen(ORIGIN + '/healthz', timeout=1) as r:
+                if r.status == 200:
+                    return
+        except (urllib.error.URLError, OSError):
+            pass
+        time.sleep(0.25)
+    raise SystemExit('record_sessions: MIA did not become healthy')
+
+
+def stop():
+    subprocess.run(['docker', 'rm', '-fv', CONTAINER], capture_output=True)
+
+
+def wait_for_demo(name):
+    """REC-0, between its turns: the human watches MIA's setup page until the demo load is done."""
+    b = Browser()
+    b.sign_in()
+    for _ in range(1200):
+        demo = must(*b.send('GET', '/api/setup'), 200)['demo']
+        if demo['status'] == 'done':
+            log_event(name, {'kind': 'human', 'text': 'watched MIA\'s setup page until the demo load was done'})
+            return
+        if demo['status'] == 'failed':
+            raise SystemExit(f'record_sessions: the demo load failed: {demo["error"]}')
+        time.sleep(0.5)
+    raise SystemExit('record_sessions: the demo load did not finish')
+
+
+def run_turns(name, server, prompts, between=None):
+    cwd = os.path.join(RAW, 'cwd')
+    os.makedirs(cwd, exist_ok=True)
+    mcp = raw(name, 'mcp.json')
+    with open(mcp, 'w', encoding='utf-8') as f:
+        json.dump({'mcpServers': {'mia': server}}, f)
+    os.chmod(mcp, 0o600)
+    hooks = {'hooks': {'Elicitation': [{'hooks': [{'type': 'command', 'command':
+                                                  f'python3 {os.path.abspath(__file__)} human'}]}]}}
+    session = None
+    env = dict(_env(), MIA_REC_NAME=name)
+    for n, prompt in enumerate(prompts):
+        if n and between:
+            between(name)
+        cmd = ['claude', '-p', prompt, '--output-format', 'stream-json', '--verbose', '--restricted',
+               '--strict-mcp-config', '--mcp-config', mcp, '--settings', json.dumps(hooks),
+               '--model', sr.FIXED_MODEL, '--allowedTools', 'mcp__mia', '--permission-mode', 'dontAsk']
+        if session:
+            cmd += ['--resume', session]
+        p = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stdin=subprocess.DEVNULL, text=True)
+        with open(raw(name, 'jsonl'), 'a', encoding='utf-8') as out:
+            for line in p.stdout:
+                if not line.strip():
+                    continue
+                e = json.loads(line)
+                out.write(json.dumps({'t': round(clock(name), 3), 'e': e}) + '\n')
+                if e.get('type') == 'system' and e.get('subtype') == 'init':
+                    session = e['session_id']
+                if e.get('type') == 'result':
+                    print(f'{name}: turn {e.get("subtype")}, {e.get("total_cost_usd")} USD', flush=True)
+        if p.wait():
+            raise SystemExit(f'record_sessions: claude exited {p.returncode} in {name}')
+    os.remove(mcp)
+
+
+def start(name):
+    for suffix in ('jsonl', 'events.jsonl', 't0', 'review.json'):
+        if os.path.exists(raw(name, suffix)):
+            os.remove(raw(name, suffix))
+    with open(raw(name, 't0'), 'w', encoding='utf-8') as f:
+        f.write(str(time.time()))
+
+
+def token_page(name):
+    """REC-4's panel steps: the token page (a read + propose token for the puzzle game) and the write
+    switches of System & security."""
+    b = Browser()
+    b.sign_in()
+    issued = must(*b.send('POST', '/api/mcp/tokens', {'name': 'REC-4 agent', 'scopes': ['read', 'propose'],
+                                                      'projects': None}), 201)
+    log_event(name, {'kind': 'human', 'text': 'made a read + propose token on the token page'})
+    must(*b.send('PUT', '/api/actions/settings/master-switch', {'on': True}), 200)
+    settings = must(*b.send('GET', '/api/actions/settings'), 200)
+    with open(raw(name, 'settings.json'), 'w', encoding='utf-8') as f:
+        json.dump(settings, f, indent=1)
+    platforms = sorted(p['platform'] for p in settings['platforms'] if p['accounts'] and any(
+        a.get('action_type') == 'set_status' for a in p['actions']))
+    if not platforms:
+        raise SystemExit('record_sessions: no demo sandbox ad account offers set_status')
+    for platform in platforms:
+        must(*b.send('PUT', '/api/actions/settings/enablement',
+                     {'platform': platform, 'action_type': 'set_status', 'enabled': True}), 200)
+    log_event(name, {'kind': 'human', 'text': 'turned the write master switch on and enabled pausing a '
+                                              'campaign for the demo sandbox (System & security)'})
+    return issued['token']
+
+
+def approve_notes(name, project):
+    """REC-3, between its conversations: the owner approves the note conversation one wrote (a decision note
+    waits for the owner's review on the project's Memory page)."""
+    b = Browser()
+    b.sign_in()
+    held = must(*b.send('GET', f'/api/projects/{project}/memory/proposals'), 200)['proposals']
+    if not held:
+        raise SystemExit('record_sessions: conversation one left no note to approve')
+    for p in held:
+        must(*b.send('POST', f'/api/projects/{project}/memory/proposals/{p["proposal_id"]}/approve', {}), 200)
+    log_event(name, {'kind': 'human', 'text': 'approved the decision note on MIA\'s Memory page'})
+
+
+def capture(name, prompts, server_shown, token, events_first=()):
+    with open(raw(name, 'jsonl'), encoding='utf-8') as f:
+        lines = f.readlines()
+    events = list(events_first)
+    if os.path.exists(raw(name, 'events.jsonl')):
+        with open(raw(name, 'events.jsonl'), encoding='utf-8') as f:
+            events += [json.loads(x) for x in f if x.strip()]
+    if name == 'REC-4':  # the recording ends on the approval card on MIA's page
+        card = next(e['t'] for e in events if e['kind'] == 'card')
+        lines = [x for x in lines if json.loads(x)['t'] <= card]
+    start_at = 0.0 if name == 'REC-0' else None
+    first = [e for e in events if e['t'] < (json.loads(lines[0])['t'] if lines else 0)]
+    if start_at is None and first:
+        start_at = min(e['t'] for e in first)
+    t = sr.transcript_from_stream(lines, prompts, start=start_at, events=events)
+    head = {k: t[k] for k in ('format', 'version', 'client', 'model')}
+    head.update({
+        'name': name,
+        'data': DATA,
+        'demo': {'end': DEMO_END, 'pinned_by': f'setup_step(mode=demo, end={DEMO_END}) in REC-0, like '
+                                               f'mia demo --end {DEMO_END}'},
+        'mcp_config': server_shown,
+        'token': token,
+        'human_steps': HUMAN.get(name, ['none in this session (the instance and the agent REC-0 set up)']),
+        'instance': ('its own fresh container, set up by the agent as in REC-0 (admin setup page, demo pinned '
+                     f'to {DEMO_END}) before this session' if name == 'REC-4' else
+                     'fresh container of REC-0' if name == 'REC-0' else 'the container REC-0 set up'),
+        'captured': time.strftime('%Y-%m-%d', time.gmtime()),
+        'steps': t['steps'],
+    })
+    path = os.path.join(REPO, sr.recording(REPO, name)['transcript'])
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, 'w', encoding='utf-8') as f:
+        json.dump(head, f, indent=1, ensure_ascii=False)
+        f.write('\n')
+    print(f'wrote {os.path.relpath(path, REPO)}: {len(head["steps"])} steps')
+
+
+def record(name):
+    os.makedirs(RAW, exist_ok=True)
+    shown_helper = dict(SHOWN_CONFIG, headersHelper=sr.HELPER)
+    helper_token = {'source': 'agent-header', 'scopes': ['read', 'sync', 'memory', 'configure', 'secrets']}
+    if name == 'REC-0':
+        stop()
+        start(name)
+        r = subprocess.run(DOCKER_RUN, capture_output=True, text=True, check=True)
+        shell = {'t': 0.0, 'kind': 'shell', 'cmd': ' '.join(DOCKER_RUN), 'out': [r.stdout.strip()]}
+        wait_healthy()
+        run_turns(name, HELPER_SERVER, PLANS[name], between=wait_for_demo)
+        capture(name, PLANS[name], shown_helper,
+                dict(helper_token, scopes=['setup token while setup is open', 'then the setup-preset grant']),
+                [shell])
+        return
+    if name == 'REC-3' and not os.path.exists(raw('REC-3a', 'jsonl')):
+        start('REC-3a')
+        run_turns('REC-3a', HELPER_SERVER, PLANS['REC-3a'])
+    start(name)
+    if name == 'REC-3':
+        approve_notes(name, 'prj-saffron-ladder')
+    if name == 'REC-4':
+        # its own fresh instance (REC-4 pauses a sandbox campaign): set up as in REC-0, not recorded
+        stop()
+        start('REC-4-setup')
+        subprocess.run(DOCKER_RUN, capture_output=True, text=True, check=True)
+        wait_healthy()
+        run_turns('REC-4-setup', HELPER_SERVER, PLANS['REC-0'], between=wait_for_demo)
+        start(name)
+        token = token_page(name)
+        server = {'type': 'http', 'url': f'{ORIGIN}/mcp', 'headers': {'Authorization': f'Bearer {token}'}}
+        run_turns(name, server, PLANS[name])
+        capture(name, PLANS[name], dict(SHOWN_CONFIG, headers={'Authorization': 'Bearer <token from the token page>'}),
+                {'source': 'token page', 'scopes': ['read', 'propose'], 'projects': 'all'})
+        return
+    run_turns(name, HELPER_SERVER, PLANS[name])
+    capture(name, PLANS[name], shown_helper, helper_token)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument('command', choices=['record', 'human', 'stop', 'capture'])
+    ap.add_argument('names', nargs='*')
+    a = ap.parse_args(argv)
+    if a.command == 'human':
+        return human_hook()
+    if a.command == 'stop':
+        stop()
+        return 0
+    for name in a.names:
+        if name not in sr.RECS:
+            ap.error(f'unknown recording {name}')
+        record(name)
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
