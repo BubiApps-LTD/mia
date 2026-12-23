@@ -16,6 +16,7 @@ import {
 } from "@/api/queries";
 import { ErrorText, Field } from "@/components/form";
 import { EmptyState, ErrorState, LoadingState } from "@/components/states";
+import { queryErrorText } from "@/lib/query-error";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -85,7 +86,7 @@ export function ProjectsList() {
       {projects.isError && list === undefined ? (
         <ErrorState
           title="Couldn't load projects"
-          message={projects.error.message}
+          message={queryErrorText(projects.error)}
           onRetry={() => {
             void projects.refetch();
           }}
@@ -94,7 +95,7 @@ export function ProjectsList() {
       {connections.isError && connected === undefined ? (
         <ErrorState
           title="Couldn't load connections"
-          message={connections.error.message}
+          message={queryErrorText(connections.error)}
           onRetry={() => {
             void connections.refetch();
           }}

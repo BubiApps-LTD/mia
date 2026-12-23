@@ -17,6 +17,7 @@ import {
 } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useDelayedFlag } from "@/hooks/use-delayed-flag";
+import { queryErrorText } from "@/lib/query-error";
 import { cn } from "@/lib/utils";
 
 // The shared empty, loading and error states of every page (P13.13, design-mobbin §2.11):
@@ -205,7 +206,7 @@ export function QueryFallback<T>({
     return (
       <ErrorState
         title={`Couldn't load ${label}`}
-        message={query.error?.message ?? "The server did not answer."}
+        message={queryErrorText(query.error)}
         onRetry={() => {
           void query.refetch();
         }}

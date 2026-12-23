@@ -36,12 +36,24 @@ class FakePanel {
   calls: string[] = [];
   /** P24.01: the connections the freshness pill counts. */
   connections: unknown[] = [];
+  /** P24.35: every read but the session check rejects the way a browser does when the server is gone. */
+  offline = false;
+  /** P24.35: a path that answers 500 (a server-side error, not an unreachable server). */
+  failing: string | null = null;
 
   client() {
     return createApiClient({
       baseUrl: "http://panel.test",
       fetch: (input: RequestInfo | URL) => {
         const request = input instanceof Request ? input : new Request(input);
+        const path = new URL(request.url).pathname;
+        if (this.offline && path !== "/api/auth/status") {
+          return Promise.reject(new TypeError("Failed to fetch"));
+        }
+        if (path === this.failing) {
+          this.calls.push(`${request.method} ${path}`);
+          return Promise.resolve(json({ detail: "Internal Server Error" }, 500));
+        }
         return Promise.resolve(this.handle(request));
       },
       csrfToken: getCsrfToken,
@@ -491,6 +503,64 @@ describe("freshness pill (P24.01, J-16, J-21)", () => {
       ).toHaveAttribute("data-freshness", "fresh");
       unmount();
     }
+  });
+});
+
+describe("server reachability (P24.35, OPS-17)", () => {
+  function topBar() {
+    const header = screen.getByRole("navigation", { name: "Breadcrumb" }).closest("header");
+    expect(header).not.toBeNull();
+    return header as HTMLElement;
+  }
+
+  it("says once, at shell level, that the server cannot be reached, and the pill reads 'Connections: not loaded'", async () => {
+    const panel = new FakePanel();
+    panel.connections = [connection("a")];
+    panel.offline = true;
+    renderAt(panel, "/data");
+    await sidebarNav();
+    const banner = await screen.findByText(/^Can't reach the MIA server since /);
+    expect(banner.closest('[role="status"]')).not.toBeNull();
+    expect(screen.getAllByText(/Can't reach the MIA server/)).toHaveLength(1);
+    expect(banner).toHaveTextContent(
+      /^Can't reach the MIA server since \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC\. The panel tries again every 30 seconds; what you see may be out of date\.$/,
+    );
+    const pill = await within(topBar()).findByRole("link", { name: "Connections: not loaded" });
+    expect(pill).toHaveAttribute("href", "/connections");
+    expect(pill).toHaveAttribute("data-freshness", "unknown");
+    expect(screen.queryByText("Failed to fetch")).toBeNull();
+  });
+
+  it("clears the banner and brings the normal pill back once the server answers and 'Try now' is clicked", async () => {
+    const panel = new FakePanel();
+    panel.connections = [connection("a")];
+    panel.offline = true;
+    renderAt(panel, "/data");
+    await sidebarNav();
+    await screen.findByText(/^Can't reach the MIA server/);
+    panel.offline = false;
+    fireEvent.click(screen.getByRole("button", { name: "Try now" }));
+    await waitFor(() => {
+      expect(screen.queryByText(/Can't reach the MIA server/)).toBeNull();
+    });
+    expect(
+      await within(topBar()).findByRole("link", { name: "Freshness: 1 connection · 1 Fresh" }),
+    ).toHaveAttribute("data-freshness", "fresh");
+  });
+
+  it("does not call a server-side error (HTTP 500) offline", async () => {
+    const panel = new FakePanel();
+    panel.connections = [connection("a")];
+    panel.failing = "/api/data/catalog";
+    renderAt(panel, "/data");
+    await sidebarNav();
+    await waitFor(() => {
+      expect(panel.calls.filter((c) => c === "GET /api/data/catalog").length).toBe(2);
+    });
+    expect(
+      await within(topBar()).findByRole("link", { name: "Freshness: 1 connection · 1 Fresh" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Can't reach the MIA server/)).toBeNull();
   });
 });
 

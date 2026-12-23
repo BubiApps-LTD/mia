@@ -31,6 +31,7 @@ import { parseDataSearch } from "@/data/search";
 import { useNeedsYou } from "@/home/use-needs-you";
 import { CommandPalette } from "@/shell/command-palette";
 import { FreshnessPill } from "@/shell/freshness-pill";
+import { ServerUnreachableBanner } from "@/shell/server-unreachable-banner";
 import { SignOutButton } from "@/components/sign-out-button";
 import { useSignOut } from "@/components/use-sign-out";
 import {
@@ -185,6 +186,7 @@ function AppShell({ children }: { children: ReactNode }) {
             <FreshnessPill />
           </div>
         </header>
+        <ServerUnreachableBanner />
         <main
           id="main"
           tabIndex={-1}

@@ -166,6 +166,25 @@ describe("error and empty states", () => {
     await expectAccessible();
   });
 
+  it("says the server did not answer for a network failure, never the browser's 'Failed to fetch' (P24.35)", () => {
+    render(
+      <QueryFallback
+        query={{
+          data: undefined,
+          error: new TypeError("Failed to fetch"),
+          isError: true,
+          fetchStatus: "idle",
+          refetch: vi.fn(),
+        }}
+        label="connections"
+      />,
+    );
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent("Couldn't load connections");
+    expect(alert).toHaveTextContent("The MIA server did not answer.");
+    expect(alert).not.toHaveTextContent("Failed to fetch");
+  });
+
   it("shows nothing once data is there or while the query is switched off", () => {
     const base = { error: null, isError: false, refetch: vi.fn() } as const;
     const { container } = render(

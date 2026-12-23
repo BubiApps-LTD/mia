@@ -8,6 +8,7 @@ import {
   ClockIcon,
   FlaskConicalIcon,
   type LucideIcon,
+  TriangleAlertIcon,
 } from "lucide-react";
 import { Fragment } from "react";
 
@@ -55,7 +56,20 @@ export function FreshnessIcon({ bucket }: { bucket: FreshnessBucketKey }) {
  */
 export function FreshnessPill() {
   const connections = useConnections();
-  if (connections.data === undefined) return null;
+  if (connections.data === undefined) {
+    // P24.35: a failed read says so; only a read still loading shows nothing
+    if (!connections.isError) return null;
+    return (
+      <Link
+        to="/connections"
+        data-freshness="unknown"
+        className="inline-flex items-center gap-1 text-xs text-muted-foreground underline-offset-4 hover:underline"
+      >
+        <TriangleAlertIcon aria-hidden="true" className="size-3.5 shrink-0" />
+        Connections: not loaded
+      </Link>
+    );
+  }
   const summary = summarizeFreshness(connections.data.map((c) => connectionHealth(c).kind));
   if (summary.state === null) {
     return (
