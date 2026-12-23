@@ -83,7 +83,7 @@ def _put(engine: Engine, table: Any, **values: Any) -> None:
 def engine(tmp_path: Path) -> Iterator[Engine]:
     engine = open_state(tmp_path / "state.sqlite")
     store = ProjectStore(engine)
-    store.create_project("Puzzle Pals", project_id="p1")
+    store.create_project("Project One", project_id="p1")
     store.create_project(CAFE, project_id="p2")
     yield engine
     engine.dispose()
@@ -260,6 +260,21 @@ def test_a_cursor_from_a_deleted_row_continues_from_the_next_row(engine: Engine)
     assert rest.next_cursor is None
     with pytest.raises(ActivityCursorError):
         activity_page(engine, cursor="not-a-cursor")
+
+
+def test_walking_the_pages_returns_every_event_once(engine: Engine) -> None:
+    # a cursor from a row that still exists: the next page starts after it, never repeats it
+    for n in range(5):
+        _call(engine, f"tok-{n}", T0 + timedelta(minutes=n), project="p1")
+    seen: list[str | None] = []
+    cursor = None
+    for _ in range(5):
+        page = activity_page(engine, cursor=cursor, limit=2)
+        seen += [e.token_id for e in page.events]
+        cursor = page.next_cursor
+        if cursor is None:
+            break
+    assert seen == ["tok-4", "tok-3", "tok-2", "tok-1", "tok-0"]
 
 
 def test_filters_narrow_the_stream(engine: Engine) -> None:
