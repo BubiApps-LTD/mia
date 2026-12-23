@@ -501,15 +501,20 @@ async function walkPages(page: Page, fake: Fake): Promise<void> {
   await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
   await expect(page.getByRole("alertdialog")).toHaveCount(0);
 
+  // P24.06 (ADR-0060): two tabs (the Recent calls tab moved to Activity); token rows with expiry and last
+  // call, and the revoke dialog that names who stops and the last call, Cancel focused
   await visit(page, "/agents", "agents-connect-your-agent");
-  for (const [tab, name] of [
-    ["Access tokens", "agents-access-tokens"],
-    ["Recent calls", "agents-recent-calls"],
-  ] as const) {
-    await page.getByRole("tab", { name: tab }).click();
-    await page.waitForLoadState("networkidle");
-    await shoot(page, name);
-  }
+  await page.getByRole("tab", { name: "Access tokens" }).click();
+  await page.waitForLoadState("networkidle");
+  await shoot(page, "agents-access-tokens");
+  await page
+    .getByRole("list", { name: "Tokens" })
+    .getByRole("button", { name: /^Revoke / })
+    .first()
+    .click();
+  await shoot(page, "dialog-revoke-token", "dialog");
+  await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
 
   for (const section of ["general", "system", "security", "backups", "repos", "logs", "about"]) {
     await visit(page, `/settings/${section}`, `settings-${section}`);
