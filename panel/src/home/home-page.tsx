@@ -259,7 +259,7 @@ function FreshnessSection() {
         </ul>
       )}
       <p className="text-xs text-muted-foreground">
-        Fresh = the last pull worked. Stores report a day or more late; each source&apos;s
+        Fresh = the last sync worked. Stores report a day or more late; each source&apos;s
         data-through date is on its row in Data.
       </p>
     </section>

@@ -353,6 +353,18 @@ describe("Memory tab: history drawer", () => {
     expect(within(sources).queryByRole("link", { name: "TikTok UI" })).toBeNull();
     expect(within(sources).getByText("TikTok UI")).toBeInTheDocument();
 
+    // P24.05 (X-11): the diff is inline by default; side by side is an option
+    const inline = within(drawer).getByRole("list", { name: "Changes from r2 to r3" });
+    expect(
+      Array.from(inline.querySelectorAll("[data-op='-'], [data-op='+']")).map(
+        (l) => l.lastElementChild?.textContent,
+      ),
+    ).toEqual(["Removed: TikTok paused in November.", "Added: TikTok stopped for good."]);
+    fireEvent.click(within(drawer).getByRole("button", { name: "Side by side" }));
+    expect(within(drawer).getByRole("button", { name: "Side by side" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
     // the current revision is chosen first: r2 on the left, r3 on the right
     const table = within(drawer).getByRole("table", { name: "Changes from r2 to r3" });
     const changed = Array.from(table.querySelectorAll("tbody tr[data-change='changed']"));
@@ -379,6 +391,41 @@ describe("Memory tab: history drawer", () => {
       within(drawer).getByRole("table", { name: "Revision r1, the first one" }),
     ).toBeInTheDocument();
     await expectAccessible(document.body);
+  });
+
+  it("renders an inline diff of non-Latin text with the client that wrote it (P24.05)", async () => {
+    const fake = new FakeMemory();
+    fake.revisions = [
+      revision(2, "# Ads\n\n\u0412\u044b\u0440\u0443\u0447\u043a\u0430 \u2014 \u6771\u4eac\n", {
+        author_kind: "agent",
+        client_name: "Claude Desktop",
+      }),
+      revision(1, "# Ads\n\n\u6771\u4eac\n"),
+    ];
+    renderAt(fake, "/projects/p-1/memory?note=ads&history=true");
+    const drawer = await screen.findByRole("dialog", { name: "History of Ads" });
+    const inline = await within(drawer).findByRole("list", { name: "Changes from r1 to r2" });
+    const added = inline.querySelector("[data-op='+']");
+    expect(added).toHaveTextContent(
+      "Added: \u0412\u044b\u0440\u0443\u0447\u043a\u0430 \u2014 \u6771\u4eac",
+    );
+    expect(inline.querySelector("[data-op='-']")).toHaveTextContent("Removed: \u6771\u4eac");
+    const list = within(drawer).getByRole("list", { name: "Revisions" });
+    expect(list).toHaveTextContent("by Claude Desktop");
+    await expectAccessible(document.body);
+  });
+
+  it("says what history means when a note has no revision kept yet", async () => {
+    const fake = new FakeMemory();
+    fake.revisions = [];
+    renderAt(fake, "/projects/p-1/memory?note=ads&history=true");
+    const drawer = await screen.findByRole("dialog", { name: "History of Ads" });
+    expect(
+      await within(drawer).findByText(
+        "No revisions kept yet. Every later change by you or an agent is kept here as a revision.",
+      ),
+    ).toBeInTheDocument();
+    expect(within(drawer).queryByRole("list", { name: "Revisions" })).toBeNull();
   });
 
   it("restores a version only with a reason and sends the chosen revision and the current base", async () => {

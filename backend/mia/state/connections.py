@@ -88,6 +88,7 @@ from mia.state.settings import get_setting, set_setting
 __all__ = [
     "FAILING",
     "RECENT_ERRORS",
+    "RECENT_RUNS",
     "BackfillProgress",
     "ConnectionActivity",
     "ConnectionStreamStore",
@@ -95,6 +96,7 @@ __all__ = [
     "HistorySettings",
     "IntervalReason",
     "JobFailure",
+    "JobRun",
     "StreamHealth",
     "StreamSetting",
     "SyncActivity",
@@ -111,6 +113,8 @@ __all__ = [
 
 RECENT_ERRORS: Final = 10
 """The newest resolved sync errors a connection page lists (P15.05)."""
+RECENT_RUNS: Final = 10
+"""The newest runs a connection page and ``connection_get`` list (P24.05)."""
 OPEN_ERRORS: Final = 20
 """The most open sync errors a connection page lists; resolved ones never push an open one out (P15.05)."""
 RESOLVED_ERRORS_FOR: Final = timedelta(days=7)
@@ -302,6 +306,22 @@ class SyncActivity:
     """Per stream, the newest finished successful scheduled or manual pull."""
     history: Mapping[str, HistoryProgress] = field(default_factory=dict)
     """Per stream, its backfill and gap-fill parts."""
+
+
+@dataclass(frozen=True)
+class JobRun:
+    """One started job of a connection, as its run history lists it (P24.05); ``error`` is stored redacted."""
+
+    job_id: int
+    stream: str
+    kind: str
+    status: str
+    window_start: str | None
+    window_end: str | None
+    started_at: datetime | None
+    finished_at: datetime | None
+    error_kind: str | None
+    error: str | None
 
 
 @dataclass(frozen=True)
@@ -498,6 +518,45 @@ class ConnectionStreamStore:
             for r in conn.execute(select(la.connection_id, la.source, la.account_id)):
                 out.setdefault(r.connection_id, set()).add((r.source, r.account_id))
         return {k: frozenset(v) for k, v in out.items()}
+
+    def recent_runs(self, connection_id: str, limit: int = RECENT_RUNS) -> tuple[JobRun, ...]:
+        """The newest ``limit`` started jobs of the connection (running, done or failed), newest first by
+        finish (a running job by start); one indexed read, bounded by ``limit`` (P24.05)."""
+        j = jobs.c
+        moment = func.coalesce(j.finished_at, j.started_at)
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                select(
+                    j.job_id,
+                    j.stream,
+                    j.kind,
+                    j.status,
+                    j.window_start,
+                    j.window_end,
+                    j.started_at,
+                    j.finished_at,
+                    j.error_kind,
+                    j.error,
+                )
+                .where(j.source_id == connection_id, j.started_at.is_not(None))
+                .order_by(moment.desc(), j.job_id.desc())
+                .limit(limit)
+            ).all()
+        return tuple(
+            JobRun(
+                job_id=int(r.job_id),
+                stream=r.stream,
+                kind=r.kind,
+                status=r.status,
+                window_start=r.window_start,
+                window_end=r.window_end,
+                started_at=from_text(r.started_at) if r.started_at is not None else None,
+                finished_at=from_text(r.finished_at) if r.finished_at is not None else None,
+                error_kind=r.error_kind,
+                error=r.error,
+            )
+            for r in rows
+        )
 
     def last_syncs(self) -> dict[str, datetime]:
         """The newest finished successful pull of every connection that has one (the list's "Last sync")."""

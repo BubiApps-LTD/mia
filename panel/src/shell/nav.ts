@@ -53,18 +53,35 @@ export const NAV_GROUPS: readonly NavGroup[] = [
   { label: "System", items: [{ key: "settings", label: "Settings", to: "/settings/general" }] },
 ];
 
-/** The project tabs, in order; each one is a URL (`/projects/$projectId/<tab>`). */
+/**
+ * The project tabs, in order of value (P24.05, ux-audit X-05); each one is a URL
+ * (`/projects/$projectId/<tab>`). Apps, Repositories and SKAN are the sections of "Apps & code".
+ */
 export const PROJECT_TABS = [
   { tab: "overview", label: "Overview" },
-  { tab: "sources", label: "Sources" },
-  { tab: "apps", label: "Apps" },
-  { tab: "repos", label: "Repositories" },
-  { tab: "skan", label: "SKAN" },
   { tab: "memory", label: "Memory" },
+  { tab: "sources", label: "Sources" },
+  { tab: "apps", label: "Apps & code" },
   { tab: "settings", label: "Settings" },
 ] as const;
 
-export type ProjectTab = (typeof PROJECT_TABS)[number]["tab"];
+/** The sections of "Apps & code" (P24.05), each its own URL so deep links keep working. */
+export const APPS_SECTIONS = [
+  { tab: "apps", label: "Apps" },
+  { tab: "repos", label: "Repositories" },
+  { tab: "skan", label: "SKAN" },
+] as const;
+
+/** The project tab a path segment belongs to: a section of Apps & code is that tab. */
+export function projectTabOf(
+  segment: string | undefined,
+): (typeof PROJECT_TABS)[number] | undefined {
+  if (APPS_SECTIONS.some((s) => s.tab === segment)) return PROJECT_TABS[3];
+  return PROJECT_TABS.find((t) => t.tab === segment);
+}
+
+export type ProjectTab =
+  (typeof PROJECT_TABS)[number]["tab"] | (typeof APPS_SECTIONS)[number]["tab"];
 
 /** The Settings sub-pages (P13.12), in order; each one is a URL (`/settings/<page>`). */
 export const SETTINGS_PAGES = [
@@ -121,7 +138,9 @@ export function crumbsFor(pathname: string, names: CrumbNames = {}): Crumb[] {
   if (path === "/activity") return [{ label: "Activity" }];
   if (first === "projects" && second !== undefined) {
     const name = names.project?.(second) ?? second;
-    const tab = PROJECT_TABS.find((t) => t.tab === third);
+    // the crumb names the page itself: a section of Apps & code by its own name
+    const tab =
+      APPS_SECTIONS.find((t) => t.tab === third) ?? PROJECT_TABS.find((t) => t.tab === third);
     if (tab === undefined)
       return [{ label: "Projects", link: { to: "/projects" } }, { label: name }];
     return [

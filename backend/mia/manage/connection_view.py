@@ -48,7 +48,7 @@ from mia.state.demo import demo_connections
 from mia.state.holds import StreamHold, StreamHoldStore
 from mia.state.part_names import PartNameStore
 from mia.state.projects import Connection, ProjectSnapshot, ProjectStore
-from mia.vault import Vault
+from mia.vault import REDACTED, REDACTOR, Vault
 
 __all__ = [
     "BackfillInfo",
@@ -62,6 +62,7 @@ __all__ = [
     "HistoryCounts",
     "HistoryLane",
     "IncrementalLane",
+    "RunInfo",
     "StreamInfo",
     "SyncInfo",
     "bound_selectors",
@@ -298,6 +299,46 @@ class ErrorInfo(_Body):
     while the error is open. Open errors are listed first."""
 
 
+class RunInfo(_Body):
+    """One of the connection's last runs (P24.05): the panel's run history and ``connection_get``'s
+    ``recent_runs``. Queue state only; no row count is stored per job (U-01: nothing computed)."""
+
+    stream: str
+    kind: str
+    """``pull``, ``backfill``, ``gap_fill`` or ``gap_scan``."""
+    status: Literal["running", "done", "failed", "queued"]
+    window_start: str | None
+    window_end: str | None
+    started_at: str | None
+    finished_at: str | None
+    error_kind: str | None
+    """A failed run's error kind (``auth``, ``permission``...); ``None`` otherwise."""
+    error: str | None
+    """A failed run's error, first line, at most ``RUN_ERROR_CHARS`` characters, every credential shape
+    masked (S-01; untrusted source text, S-08); ``None`` for a run without one."""
+
+
+RUN_ERROR_CHARS = 200
+"""The most characters of a run's error the run history serves: a summary line, never a raw body."""
+
+
+def scrub_secrets(text: str) -> str:
+    """``text`` with every value the process redactor knows and every credential shape masked (P24.05)."""
+    from mia.mcp.secret_guard import secret_shapes  # the shapes come from the connector registry
+
+    text = REDACTOR.redact(text)
+    for shape in secret_shapes():
+        text = shape.sub(REDACTED, text)
+    return text
+
+
+def _run_error(error: str | None) -> str | None:
+    if not error:
+        return None
+    first = scrub_secrets(error).strip().splitlines()[0] if error.strip() else ""
+    return (first[: RUN_ERROR_CHARS - 1] + "…") if len(first) > RUN_ERROR_CHARS else (first or None)
+
+
 class ConnectionDetail(_Body):
     connection: ConnectionSummary
     connector_available: bool
@@ -309,6 +350,8 @@ class ConnectionDetail(_Body):
     bindings: list[ConnectionBindingInfo]
     streams: list[StreamInfo]
     errors: list[ErrorInfo]
+    recent_runs: list[RunInfo] = Field(default_factory=list)
+    """The connection's last ``RECENT_RUNS`` started jobs, newest first (P24.05)."""
 
 
 # --- builders ---------------------------------------------------------------------------------------------
@@ -640,11 +683,25 @@ def connection_detail(view: ConnectionView, connection_id: str) -> ConnectionDet
                 window_start=e.window_start,
                 window_end=e.window_end,
                 failed_at=_iso(e.failed_at),
-                error=e.error,
+                error=scrub_secrets(e.error),
                 error_kind=e.error_kind,
                 resolved_at=_iso(e.resolved_at),
             )
             for e in activity.errors
+        ],
+        recent_runs=[
+            RunInfo(
+                stream=r.stream,
+                kind=r.kind,
+                status=r.status,  # type: ignore[arg-type]  # the scheduler writes only JobStatus values
+                window_start=r.window_start,
+                window_end=r.window_end,
+                started_at=_iso(r.started_at),
+                finished_at=_iso(r.finished_at),
+                error_kind=r.error_kind,
+                error=_run_error(r.error),
+            )
+            for r in streams_store.recent_runs(connection_id)
         ],
     )
 

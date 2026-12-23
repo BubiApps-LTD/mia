@@ -87,3 +87,22 @@ export function assignedParts(
         : b.selector_value,
   }));
 }
+
+const PART_PLURAL: Readonly<Record<string, string>> = {
+  Campaign: "campaigns",
+  App: "apps",
+  "Ad unit": "ad units",
+  Repository: "repositories",
+};
+
+/**
+ * A source row's assigned parts as one count when there are more than two (P24.05, ux-audit X-06):
+ * "3 campaigns", or "4 parts" for mixed kinds; `null` when the parts are few enough to list inline.
+ */
+export function partsSummary(parts: readonly AssignedPart[]): string | null {
+  if (parts.length <= 2) return null;
+  const words = new Set(parts.map((p) => p.words));
+  const [only] = words;
+  const plural = words.size === 1 && only !== undefined ? PART_PLURAL[only] : undefined;
+  return `${String(parts.length)} ${plural ?? "parts"}`;
+}

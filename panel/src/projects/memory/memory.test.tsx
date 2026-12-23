@@ -262,17 +262,24 @@ describe("Memory tab: index", () => {
     expect(within(index).getByRole("link", { name: /^Runlog/ })).toHaveTextContent("by MIA");
   });
 
-  it("shows the usage line and turns the bar amber past 80 %", async () => {
+  it("keeps the usage line in the tab footer and warns only past 80 % (P24.05, X-13)", async () => {
     const fake = new FakeMemory();
     renderAt(fake, "/projects/p-1/memory");
-    expect(await screen.findByText("38,400 of 80,000 bytes · 4 of 30 notes")).toBeInTheDocument();
-    expect(screen.getByTestId("memory-usage-bar")).toHaveAttribute("data-level", "normal");
+    const line = await screen.findByText("38,400 of 80,000 bytes · 4 of 30 notes");
+    const footer = screen.getByRole("region", { name: "Memory usage" });
+    expect(footer).toContainElement(line);
+    // the footer comes after the notes, not ahead of them
+    const index = screen.getByRole("searchbox", { name: "Search notes" });
+    expect(index.compareDocumentPosition(footer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByTestId("memory-usage-bar")).toBeNull();
+    expect(within(footer).queryByRole("status")).toBeNull();
     cleanup();
     const full = new FakeMemory();
     full.overview.usage = { ...full.overview.usage, bytes_used: 66_000 };
     renderAt(full, "/projects/p-1/memory");
     expect(await screen.findByText("66,000 of 80,000 bytes · 4 of 30 notes")).toBeInTheDocument();
     expect(screen.getByTestId("memory-usage-bar")).toHaveAttribute("data-level", "warning");
+    expect(screen.getByRole("status")).toHaveTextContent("The memory is almost full.");
   });
 
   it("searches the notes and lists the hits instead of the index", async () => {

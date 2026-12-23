@@ -127,13 +127,18 @@ export function SourceCatalog({
   const total = all.length + (inWizard ? 1 : 2); // and the built-in ECB (and GitHub) tiles
   const connectedCount = all.filter((c) => connectedOf(c).length > 0).length;
   const recommended = (card: SourceCard) => inWizard && RECOMMENDED.includes(card.source);
-  const shown = all
+  const matching = all
     .filter((c) => (filter === "all" || c.category === filter) && matchesSearch(c, query))
     .sort(
       (a, b) =>
         Number(connectedOf(b).length > 0) - Number(connectedOf(a).length > 0) ||
         Number(recommended(b)) - Number(recommended(a)),
     );
+  // P24.05 (X-33): a source MIA cannot pull yet (the connector's `schedulable = False`, `syncs: false`)
+  // and that has no connection is listed apart under "Coming", so the first screen offers what works
+  const isComing = (card: SourceCard) => !card.syncs && connectedOf(card).length === 0;
+  const shown = matching.filter((c) => !isComing(c));
+  const coming = matching.filter(isComing);
   const q = query.trim().toLowerCase();
   const showEcb = filter === "all" && (q === "" || ECB_WORDS.some((w) => w.includes(q)));
   const showGithub =
@@ -210,7 +215,7 @@ export function SourceCatalog({
       {inWizard ? (
         <p className="text-sm">Most studios start with RevenueCat and App Store Connect.</p>
       ) : null}
-      {shown.length === 0 && !showEcb && !showGithub ? (
+      {shown.length === 0 && coming.length === 0 && !showEcb && !showGithub ? (
         <div className="space-y-2 rounded-md border border-border p-4 text-sm" role="status">
           <p>
             No sources match &ldquo;{query.trim()}&rdquo;
@@ -257,6 +262,30 @@ export function SourceCatalog({
             </li>
           ) : null}
         </ul>
+      )}
+      {coming.length === 0 ? null : (
+        <section aria-labelledby="catalog-coming" className="space-y-2 pt-2">
+          <h3 id="catalog-coming" className="text-sm font-semibold">
+            Coming in a later version
+          </h3>
+          <p className="text-sm text-muted-foreground">
+            MIA has no scheduled pull for these sources yet, so their keys cannot be saved.
+          </p>
+          <ul className="grid gap-2 @lg:grid-cols-2 @2xl:grid-cols-3 @4xl:grid-cols-4">
+            {coming.map((card) => (
+              <li key={card.source}>
+                <Tile
+                  card={card}
+                  summaries={summaries}
+                  recommended={false}
+                  onOpen={() => {
+                    setOpen(card.source);
+                  }}
+                />
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
       {inWizard ? null : <TrademarkLine />}
       {selected === undefined ? null : (

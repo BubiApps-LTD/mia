@@ -560,12 +560,11 @@ describe("project switcher and tabs (P13.04)", () => {
     const tabs = await screen.findByRole("navigation", { name: "Project sections" });
     const links = within(tabs).getAllByRole("link");
     expect(links.map((l) => [l.textContent, l.getAttribute("href")])).toEqual([
+      // P24.05 (X-05): by value, Memory second; Apps, Repositories and SKAN are sections of Apps & code
       ["Overview", "/projects/p-1/overview"],
-      ["Sources", "/projects/p-1/sources"],
-      ["Apps", "/projects/p-1/apps"],
-      ["Repositories", "/projects/p-1/repos"],
-      ["SKAN", "/projects/p-1/skan"],
       ["Memory", "/projects/p-1/memory"],
+      ["Sources", "/projects/p-1/sources"],
+      ["Apps & code", "/projects/p-1/apps"],
       ["Settings", "/projects/p-1/settings"],
     ]);
     fireEvent.click(within(tabs).getByRole("link", { name: "Sources" }));
@@ -793,5 +792,30 @@ describe("navigation model", () => {
     expect(activeNav("/actions/guardrails")).toBe("approvals");
     expect(activeNav("/settings/security")).toBe("settings");
     expect(activeNav("/nope")).toBeNull();
+  });
+});
+
+describe("Apps & code sections (P24.05, X-05)", () => {
+  it("keeps Apps & code current on Repositories and SKAN, each a section with its own URL", async () => {
+    renderAt(new FakePanel(), "/projects/p-1/skan");
+    const tabs = await screen.findByRole("navigation", { name: "Project sections" });
+    expect(within(tabs).getByRole("link", { name: "Apps & code" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    const sections = screen.getByRole("navigation", { name: "Apps & code sections" });
+    expect(
+      within(sections)
+        .getAllByRole("link")
+        .map((l) => [l.textContent, l.getAttribute("href")]),
+    ).toEqual([
+      ["Apps", "/projects/p-1/apps"],
+      ["Repositories", "/projects/p-1/repos"],
+      ["SKAN", "/projects/p-1/skan"],
+    ]);
+    expect(within(sections).getByRole("link", { name: "SKAN" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
   });
 });

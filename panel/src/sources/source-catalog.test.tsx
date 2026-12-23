@@ -74,6 +74,29 @@ describe("source catalog", () => {
     expect(revenue).toHaveTextContent("~2 min");
   });
 
+  it("lists a source that cannot sync apart, under Coming, and says why (P24.05, X-33)", async () => {
+    const fake = new FakeSources();
+    fake.cards = [{ ...adsCard(), syncs: false }, revenueCard()];
+    renderCatalog(fake);
+    await screen.findByRole("button", { name: /RevenueCat/ });
+    expect(tileNames()).not.toContain("example_ads");
+    const coming = screen.getByRole("region", { name: "Coming in a later version" });
+    expect(coming).toHaveTextContent(
+      "MIA has no scheduled pull for these sources yet, so their keys cannot be saved.",
+    );
+    const list = within(coming).getByRole("list");
+    expect(within(list).getByRole("button", { name: /Example Ads/ })).toHaveTextContent(
+      "Not syncing in this version",
+    );
+  });
+
+  it("has no Coming section when every source syncs (the label follows the connector only)", async () => {
+    renderCatalog(catalogFake());
+    await screen.findByRole("button", { name: /RevenueCat/ });
+    expect(screen.queryByRole("region", { name: "Coming in a later version" })).toBeNull();
+    expect(screen.queryByText("Not syncing in this version")).toBeNull();
+  });
+
   it("shows search, category chips with counts, the legend, tiles and the built-in ECB tile", async () => {
     renderCatalog(catalogFake());
     const search = await screen.findByRole("searchbox", { name: "Search sources" });

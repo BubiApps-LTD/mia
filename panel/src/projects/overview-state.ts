@@ -10,6 +10,7 @@ import type {
 } from "@/api/client";
 import {
   combinedHealth,
+  connectionHealth,
   firstSyncLine,
   type Health,
   signInProvider,
@@ -17,6 +18,7 @@ import {
 } from "@/connections/state";
 import { STEPS, type StepNumber } from "@/setup/steps";
 import { connectionsState, EXPIRY_WARNING_DAYS } from "@/sources/shared";
+import { FRESHNESS_WORDS, summarizeFreshness } from "@/shell/freshness";
 
 // The Projects page and a project's Overview tab (P13.08) show setup and sync state only: what is
 // connected, what is broken and what to do next. No business number is computed here (U-01); the
@@ -252,7 +254,14 @@ export type FixTarget =
   | { to: "/setup"; step?: StepNumber }
   | { to: "/projects"; hash: "new-project" }
   | { to: "/connections/$connectionId"; connectionId: string }
-  | { to: "/projects/$projectId/apps" | "/projects/$projectId/sources"; projectId: string };
+  | {
+      to:
+        | "/projects/$projectId/apps"
+        | "/projects/$projectId/sources"
+        | "/projects/$projectId/repos"
+        | "/projects/$projectId/memory";
+      projectId: string;
+    };
 
 export interface ChecklistItem {
   id: "wizard" | "key" | "project" | "app" | "source" | "agent";
@@ -513,4 +522,164 @@ export function appIconPath(projectId: string, appId: string): string {
 
 export function platformLabel(platform: string): string {
   return platform === "ios" ? "iOS" : "Android";
+}
+
+// --- P24.05: the project dossier (mockup 03, ux-audit X-04) ----------------------------------------------
+
+/** One tile of the Overview's "Project at a glance" row: operational counts only (U-01). */
+export interface OverviewTile {
+  key: "sources" | "code" | "memory" | "approvals";
+  title: string;
+  /** The tile's count line, e.g. "3 connected"; `null` while its data loads. */
+  value: string | null;
+  /** The second line: states, held edits or what waits. */
+  detail: string | null;
+  target: FixTarget;
+}
+
+export interface TilesInput {
+  projectId: string;
+  connections: readonly ConnectionSummary[] | undefined;
+  /** The project's repositories (`undefined` while loading or unavailable). */
+  repos: readonly unknown[] | undefined;
+  /** The memory's usage (`undefined` while loading or unavailable). */
+  memory: { notes: number; to_review: number } | undefined;
+  pending: number;
+  now?: Date;
+}
+
+function count(n: number, one: string, many: string): string {
+  return `${String(n)} ${n === 1 ? one : many}`;
+}
+
+/** The four tiles: sources by state, repositories, memory notes and held edits, approvals waiting. */
+export function overviewTiles({
+  projectId,
+  connections,
+  repos,
+  memory,
+  pending,
+  now = new Date(),
+}: TilesInput): OverviewTile[] {
+  const own = connections === undefined ? undefined : projectConnections(projectId, connections);
+  const states =
+    own === undefined
+      ? null
+      : summarizeFreshness(own.map((c) => connectionHealth(c, now).kind))
+          .segments.map(
+            (seg) => `${String(seg.count)} ${FRESHNESS_WORDS[seg.bucket].toLowerCase()}`,
+          )
+          .join(" · ");
+  return [
+    {
+      key: "sources",
+      title: "Sources",
+      value:
+        own === undefined
+          ? null
+          : own.length === 0
+            ? "None connected"
+            : `${String(own.length)} connected`,
+      detail: states === "" ? null : states,
+      target: { to: "/projects/$projectId/sources", projectId },
+    },
+    {
+      key: "code",
+      title: "Code",
+      value:
+        repos === undefined
+          ? null
+          : repos.length === 0
+            ? "No repository"
+            : count(repos.length, "repository", "repositories"),
+      detail: null,
+      target: { to: "/projects/$projectId/repos", projectId },
+    },
+    {
+      key: "memory",
+      title: "Memory",
+      value: memory === undefined ? null : count(memory.notes, "note", "notes"),
+      detail:
+        memory === undefined
+          ? null
+          : memory.to_review === 0
+            ? "Nothing held"
+            : `${String(memory.to_review)} held for you`,
+      target: { to: "/projects/$projectId/memory", projectId },
+    },
+    {
+      key: "approvals",
+      title: "Approvals",
+      value: pending === 0 ? "None waiting" : `${String(pending)} waiting for you`,
+      detail: null,
+      target: { to: "/actions" },
+    },
+  ];
+}
+
+export interface ReadyItem {
+  id: "app" | "source" | "code" | "memory";
+  label: string;
+  done: boolean;
+  action: { label: string; target: FixTarget };
+}
+
+/**
+ * "Ready for your agent" (P24.05): what an agent needs from this project, each open step with one fix.
+ * `null` while a part's data has not loaded, so the list never says "missing" before it knows.
+ */
+export function readyChecklist({
+  projectId,
+  apps,
+  connections,
+  repos,
+  memory,
+}: {
+  projectId: string;
+  apps: number;
+  connections: readonly ConnectionSummary[] | undefined;
+  repos: readonly unknown[] | undefined;
+  memory: { notes: number } | undefined;
+}): ReadyItem[] | null {
+  if (connections === undefined || repos === undefined || memory === undefined) return null;
+  return [
+    {
+      id: "app",
+      label: "Apps added",
+      done: apps > 0,
+      action: { label: "Add app", target: { to: "/projects/$projectId/apps", projectId } },
+    },
+    {
+      id: "source",
+      label: "A source connected",
+      done: projectConnections(projectId, connections).length > 0,
+      action: {
+        label: "Connect a source",
+        target: { to: "/projects/$projectId/sources", projectId },
+      },
+    },
+    {
+      id: "code",
+      label: "A repository added",
+      done: repos.length > 0,
+      action: {
+        label: "Add repository",
+        target: { to: "/projects/$projectId/repos", projectId },
+      },
+    },
+    {
+      id: "memory",
+      label: "Memory started",
+      done: memory.notes > 0,
+      action: { label: "Open memory", target: { to: "/projects/$projectId/memory", projectId } },
+    },
+  ];
+}
+
+/** Copy-only questions for the owner's agent (P5): about this project's state, never a number of ours. */
+export function askQuestions(name: string): string[] {
+  return [
+    `What changed in ${name} since last week? Use MIA.`,
+    `Is ${name}'s data fresh, and what does its memory say? Use MIA.`,
+  ];
 }

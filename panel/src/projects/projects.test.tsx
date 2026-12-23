@@ -22,6 +22,7 @@ import {
   type ProjectRepoInfo,
   setCsrfToken,
 } from "@/api/client";
+import { assignedParts, partsSummary } from "@/projects/shared";
 import { createAppRouter } from "@/router";
 import { expectAccessible } from "@/test/axe";
 import { adsCard, connection as cardConnection, revenueCard } from "@/test/sources";
@@ -333,8 +334,18 @@ function type(label: string, value: string) {
   fireEvent.change(screen.getByLabelText(label), { target: { value } });
 }
 
-/** Open a project tab: each tab is a link with its own URL (P13.04). */
+/** Open a project tab: each tab is a link with its own URL (P13.04); Repositories and SKAN are sections
+ * of Apps & code (P24.05, X-05), each with its own URL too. */
 async function openTab(name: string) {
+  if (name === "Repositories" || name === "SKAN") {
+    await openTab("Apps & code");
+    const sections = await screen.findByRole("navigation", { name: "Apps & code sections" });
+    fireEvent.click(within(sections).getByRole("link", { name }));
+    await waitFor(() => {
+      expect(within(sections).getByRole("link", { name })).toHaveAttribute("aria-current", "page");
+    });
+    return;
+  }
   const tabs = await screen.findByRole("navigation", { name: "Project sections" });
   fireEvent.click(within(tabs).getByRole("link", { name }));
   await waitFor(() => {
@@ -389,7 +400,7 @@ describe("projects", () => {
     click("Create project");
     await screen.findByRole("heading", { level: 1, name: "Example Habits" });
     expect(screen.getByText("Also called: habits, hh")).toBeInTheDocument();
-    await openTab("Apps");
+    await openTab("Apps & code");
     // no store account yet: the dialog says what connecting one brings and offers no dropdown (U-20)
     click("Add app");
     expect(await screen.findByText(/Once you connect App Store Connect/)).toBeInTheDocument();
@@ -424,12 +435,12 @@ describe("projects", () => {
       within(tabs)
         .getAllByRole("link")
         .map((t) => t.textContent),
-    ).toEqual(["Overview", "Sources", "Apps", "Repositories", "SKAN", "Memory", "Settings"]);
+    ).toEqual(["Overview", "Memory", "Sources", "Apps & code", "Settings"]); // P24.05 (X-05)
     expect(within(tabs).getByRole("link", { name: "Overview" })).toHaveAttribute(
       "aria-current",
       "page",
     );
-    await openTab("Apps");
+    await openTab("Apps & code");
 
     // Apps: the dialog opens empty; an empty key is caught before the request; then an iOS app
     click("Add app");
@@ -722,7 +733,7 @@ describe("projects accessibility (P2.10)", () => {
     renderPanel(server, "/projects/p-1");
     await screen.findByRole("heading", { level: 1, name: "Snap Notes" });
     await expectAccessible();
-    for (const tab of ["Sources", "Apps", "Repositories", "SKAN", "Settings"]) {
+    for (const tab of ["Sources", "Apps & code", "Settings"]) {
       await openTab(tab);
       await expectAccessible();
     }
@@ -861,5 +872,25 @@ describe("apps dialog (P13.09)", () => {
     });
     expect(server.patches).toEqual([{ name: "Snap Notes" }]);
     expect(within(apps).getByText("Snap Notes")).toBeInTheDocument();
+  });
+});
+
+describe("assigned parts on a source row (P24.05, X-06)", () => {
+  it("collapses more than two parts into a count with the IDs in a disclosure", () => {
+    const campaign = (id: string) => ({ selector_type: "campaign", selector_value: id });
+    expect(partsSummary(assignedParts([campaign("1"), campaign("2"), campaign("3")]))).toBe(
+      "3 campaigns",
+    );
+    expect(
+      partsSummary(
+        assignedParts([
+          campaign("1"),
+          { selector_type: "store_app", selector_value: "a" },
+          campaign("2"),
+        ]),
+      ),
+    ).toBe("3 parts");
+    expect(partsSummary(assignedParts([campaign("1"), campaign("2")]))).toBeNull();
+    expect(partsSummary([])).toBeNull();
   });
 });

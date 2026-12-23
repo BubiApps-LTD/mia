@@ -12,7 +12,7 @@ import {
   RefreshCwIcon,
   TriangleAlertIcon,
 } from "lucide-react";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 
 import type { AppInfo } from "@/api/client";
 import { Badge } from "@/components/ui/badge";
@@ -24,6 +24,8 @@ import {
   type AttentionItem,
   type ChecklistItem,
   type FixTarget,
+  type OverviewTile,
+  type ReadyItem,
   type ProjectSource,
   type ProjectStatus,
   type StatusKind,
@@ -67,6 +69,8 @@ export function FixLink({ target, children }: { target: FixTarget; children: Rea
       );
     case "/projects/$projectId/apps":
     case "/projects/$projectId/sources":
+    case "/projects/$projectId/repos":
+    case "/projects/$projectId/memory":
       return (
         <Link to={target.to} params={{ projectId: target.projectId }} className={LINK_CLASS}>
           {children}
@@ -247,6 +251,117 @@ export function AttentionList({
         ))}
       </ul>
       {waiting.length === 0 ? null : <WaitingSyncs waiting={waiting} />}
+    </section>
+  );
+}
+
+const TILE_CLASS =
+  "flex h-full flex-col gap-1 rounded-xl border border-border bg-card p-4 hover:shadow-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
+
+function TileLink({ target, children }: { target: FixTarget; children: ReactNode }) {
+  if (target.to === "/actions") {
+    return (
+      <Link to="/actions" className={TILE_CLASS}>
+        {children}
+      </Link>
+    );
+  }
+  if ("projectId" in target) {
+    return (
+      <Link to={target.to} params={{ projectId: target.projectId }} className={TILE_CLASS}>
+        {children}
+      </Link>
+    );
+  }
+  return null;
+}
+
+/** P24.05 (mockup 03, X-04): sources, code, memory and approvals at a glance; counts of state only. */
+export function OverviewTiles({ tiles }: { tiles: readonly OverviewTile[] }) {
+  return (
+    <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4" aria-label="Project at a glance">
+      {tiles.map((tile) => (
+        <li key={tile.key} data-tile={tile.key}>
+          <TileLink target={tile.target}>
+            <span className="text-sm font-semibold">{tile.title}</span>
+            <span>{tile.value ?? "…"}</span>
+            {tile.detail === null ? null : (
+              <span className="text-sm text-muted-foreground">{tile.detail}</span>
+            )}
+          </TileLink>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** P24.05: "Ready for your agent", every step with its state; an open one has its one fix. */
+export function ReadyList({ items }: { items: readonly ReadyItem[] }) {
+  const done = items.filter((item) => item.done).length;
+  return (
+    <section aria-labelledby="overview-ready" className="space-y-2">
+      <div className="flex flex-wrap items-baseline gap-3">
+        <h2 id="overview-ready" className="text-lg font-semibold">
+          Ready for your agent
+        </h2>
+        <p className="text-sm text-muted-foreground">{`${String(done)} of ${String(items.length)} ready`}</p>
+      </div>
+      <ul className="flex flex-wrap gap-x-5 gap-y-2" aria-label="Ready steps">
+        {items.map((item) => (
+          <li key={item.id} className="flex items-center gap-2 text-sm" data-ready={item.id}>
+            {item.done ? (
+              <CircleCheckIcon className="size-4 text-success" aria-hidden="true" />
+            ) : (
+              <CircleIcon className="size-4 text-muted-foreground" aria-hidden="true" />
+            )}
+            <span className={item.done ? "text-muted-foreground" : undefined}>{item.label}</span>
+            <span className="sr-only">{item.done ? "(done)" : "(to do)"}</span>
+            {item.done ? null : <FixLink target={item.action.target}>{item.action.label}</FixLink>}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function CopyQuestion({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <li className="flex flex-wrap items-center gap-2 rounded-md border border-border p-2 text-sm">
+      <span className="flex-1">{text}</span>
+      <button
+        type="button"
+        className="rounded-md border-2 border-border px-2 py-0.5 text-xs font-semibold focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+        onClick={() => {
+          void navigator.clipboard.writeText(text).then(() => {
+            setCopied(true);
+          });
+        }}
+      >
+        Copy
+      </button>
+      <span role="status" className="sr-only">
+        {copied ? "Copied" : ""}
+      </span>
+    </li>
+  );
+}
+
+/** P24.05 (owner decision P5): questions to paste into the agent; copy only, MIA answers nothing here. */
+export function AskYourAgent({ questions }: { questions: readonly string[] }) {
+  return (
+    <section aria-labelledby="overview-ask" className="space-y-2">
+      <div className="flex flex-wrap items-baseline gap-3">
+        <h2 id="overview-ask" className="text-lg font-semibold">
+          Ask your agent
+        </h2>
+        <p className="text-sm text-muted-foreground">Copy only: MIA does not answer.</p>
+      </div>
+      <ul className="space-y-2">
+        {questions.map((q) => (
+          <CopyQuestion key={q} text={q} />
+        ))}
+      </ul>
     </section>
   );
 }

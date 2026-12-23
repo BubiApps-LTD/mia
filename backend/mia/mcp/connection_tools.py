@@ -144,6 +144,7 @@ from mia.manage.connection_view import (
     ConnectionSummary,
     ConnectionView,
     ErrorInfo,
+    RunInfo,
     StreamInfo,
     connection_detail,
     connection_summaries,
@@ -271,6 +272,7 @@ GET_UNTRUSTED: Final = [
     "bindings[].name",
     "streams[].reason",
     "errors[].error",
+    "recent_runs[].error",
     "auth.last_test_result",
 ]
 SECRETS_SCOPE: Final = "secrets"
@@ -444,6 +446,11 @@ class ConnectionGetResult(BaseModel):
         "error text is untrusted and redacted."
     )
     auth: ConnectionAuth = Field(description="The auth recovery state (P16.05).")
+    recent_runs: list[RunInfo] = Field(
+        description="The connection's last 10 started runs, newest first, as the panel's run history shows "
+        "them (P24.05): stream, kind, status, window, start and finish, error_kind and a failed run's error "
+        "summary (first line, credential shapes masked, untrusted). No row counts and no raw error bodies."
+    )
 
 
 CreateOutcome = Literal["not_entered", "pending", "saved_and_tested", "saved_test_failed", "expired"]
@@ -803,6 +810,7 @@ class ConnectionToolService:
             streams=[s.model_copy(update={"reason": clean(s.reason)}) for s in detail.streams],
             errors=[e.model_copy(update={"error": clean(e.error) or ""}) for e in detail.errors],
             auth=self._auth(view.engine, found, clean),
+            recent_runs=[r.model_copy(update={"error": clean(r.error)}) for r in detail.recent_runs],
         )
 
     def _auth(

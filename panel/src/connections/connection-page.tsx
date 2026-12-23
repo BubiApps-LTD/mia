@@ -55,6 +55,7 @@ import { AssignDialog } from "@/connections/assign";
 import { HistoryImportControls } from "@/connections/history-import";
 import { showsHistoryControls } from "@/connections/history-text";
 import { SyncEveryControl } from "@/connections/sync-every";
+import { errorKindText, fixAction, runStatusText, runTime } from "@/connections/fix";
 import {
   type Discovery,
   discoveredSearchTexts,
@@ -214,6 +215,7 @@ function ConnectionView({ detail }: { detail: ConnectionDetail }) {
       </header>
       <ErrorsSection detail={detail} />
       <StreamsSection detail={detail} key={`feeds-${c.connection_id}`} />
+      <RecentRuns detail={detail} />
       <AssignmentsSection
         detail={detail}
         ownerName={
@@ -1197,11 +1199,7 @@ function ErrorsSection({ detail }: { detail: ConnectionDetail }) {
               ? `${c.display_name} rejected the saved key, so MIA stopped syncing it. Replace the key below; MIA then fills in the days it missed.`
               : "MIA retries a failed sync on its own. Use Sync now to try again at once."}
           </p>
-          {c.status === "auth_error" ? (
-            <Button variant="outline" asChild>
-              <a href="#connection-credential">Replace key</a>
-            </Button>
-          ) : null}
+          <FixIt detail={detail} errorKind={open[0]?.error_kind ?? null} />
           <ul className="space-y-2 text-sm" aria-label="Sync errors">
             {open.map((e, index) => (
               <li
@@ -1217,6 +1215,110 @@ function ErrorsSection({ detail }: { detail: ConnectionDetail }) {
       )}
       {resolved.length === 0 ? null : <ResolvedErrors errors={resolved} />}
     </>
+  );
+}
+
+/**
+ * P24.05 (mockup 05b): the cause in words, when data last arrived and exactly one fix for the error kind
+ * of the newest open error (`fixAction`).
+ */
+function FixIt({ detail, errorKind }: { detail: ConnectionDetail; errorKind: string | null }) {
+  const c = detail.connection;
+  const fix = fixAction(errorKind, c.status);
+  const lastSync =
+    c.sync.incremental?.last_success_at ?? newestFeedSync(detail.streams) ?? c.last_sync_at;
+  return (
+    <div role="group" aria-label="Fix it" className="space-y-2 rounded-md bg-muted p-3 text-sm">
+      <p>
+        <strong>{fix.cause}</strong>{" "}
+        {lastSync === null
+          ? "No sync has succeeded yet."
+          : `Last successful sync ${runTime(lastSync)}.`}
+      </p>
+      {fix.kind === "sync" ? (
+        <SyncNowButton connection={c} label={fix.label} />
+      ) : fix.href.startsWith("#") ? (
+        <Button variant="outline" asChild>
+          <a href={fix.href}>{fix.label}</a>
+        </Button>
+      ) : (
+        <Button variant="outline" asChild>
+          <Link to={fix.href}>{fix.label}</Link>
+        </Button>
+      )}
+    </div>
+  );
+}
+
+/**
+ * P24.05: the connection's last runs (`recent_runs`, the same list `connection_get` serves): when, which
+ * feed, which kind of pull, the outcome and a failed run's error kind and source text. Queue state only;
+ * MIA stores no row count per run, so none is shown (U-01).
+ */
+function RecentRuns({ detail }: { detail: ConnectionDetail }) {
+  const runs = detail.recent_runs ?? [];
+  return (
+    <section className="space-y-3" aria-labelledby="connection-runs">
+      <h2 id="connection-runs" className="text-lg font-semibold">
+        Recent runs
+      </h2>
+      {runs.length === 0 ? (
+        <p className="text-sm text-muted-foreground">
+          No runs yet. The first sync shows up here when it starts.
+        </p>
+      ) : (
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Finished</TableHead>
+              <TableHead>Data feed</TableHead>
+              <TableHead>Kind</TableHead>
+              <TableHead>Result</TableHead>
+              <TableHead>Note</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {runs.map((r, index) => {
+              const at = r.finished_at ?? r.started_at;
+              const kindText = errorKindText(r.error_kind);
+              return (
+                <TableRow key={`${r.stream}/${String(index)}`}>
+                  <TableCell className="font-mono whitespace-nowrap">
+                    {at === null ? "—" : runTime(at)}
+                  </TableCell>
+                  <TableCell>{feedName(r.stream)}</TableCell>
+                  <TableCell>
+                    {pullKindText(r.kind)}
+                    {r.window_start === null
+                      ? null
+                      : ` · ${r.window_start} to ${r.window_end ?? "…"}`}
+                  </TableCell>
+                  <TableCell>
+                    <Badge
+                      variant={
+                        r.status === "failed"
+                          ? "destructive"
+                          : r.status === "done"
+                            ? "success"
+                            : "muted"
+                      }
+                    >
+                      {runStatusText(r.status)}
+                    </Badge>
+                  </TableCell>
+                  <TableCell className="text-sm break-words">
+                    {kindText === null ? null : <span className="font-medium">{kindText}</span>}
+                    {r.error === null ? null : (
+                      <span className="block font-mono text-muted-foreground">{r.error}</span>
+                    )}
+                  </TableCell>
+                </TableRow>
+              );
+            })}
+          </TableBody>
+        </Table>
+      )}
+    </section>
   );
 }
 

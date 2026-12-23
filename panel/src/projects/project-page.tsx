@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { createContext, type ReactNode, type SyntheticEvent, useContext, useState } from "react";
 
 import { PublishBanner } from "@/components/publish-banner";
@@ -14,6 +14,7 @@ import {
   useConnections,
   useProject,
   useProjectMemory,
+  useProjectRepos,
 } from "@/api/queries";
 import { ErrorText, Field } from "@/components/form";
 import {
@@ -40,13 +41,25 @@ import { splitList } from "@/lib/utils";
 import { AppsEditor } from "@/projects/apps-editor";
 import { ConnectedSources } from "@/projects/connected-sources";
 import { CvSchemasEditor } from "@/projects/cv-schemas-editor";
-import { AppChip, AttentionList, FixLink, SourceRow, StatusLine } from "@/projects/overview-parts";
 import {
+  AppChip,
+  AskYourAgent,
+  AttentionList,
+  FixLink,
+  OverviewTiles,
+  ReadyList,
+  SourceRow,
+  StatusLine,
+} from "@/projects/overview-parts";
+import {
+  askQuestions,
   attentionItems,
+  overviewTiles,
   pendingApprovals,
   projectConnections,
   projectSources,
   projectStatus,
+  readyChecklist,
   statusRepeated,
   shownAliases,
   waitingSyncs,
@@ -58,7 +71,7 @@ import { Badge } from "@/components/ui/badge";
 import { ReposEditor } from "@/projects/repos-editor";
 import type { CitedRepoFile } from "@/projects/repo-source";
 import { useProjectUpdate } from "@/projects/shared";
-import { PROJECT_TABS } from "@/shell/nav";
+import { APPS_SECTIONS, PROJECT_TABS, projectTabOf } from "@/shell/nav";
 import { SourceCatalog } from "@/sources/source-catalog";
 
 const ProjectContext = createContext<ProjectDetail | null>(null);
@@ -75,6 +88,8 @@ function useProjectDetail(): ProjectDetail {
  */
 export function ProjectLayout({ projectId, children }: { projectId: string; children: ReactNode }) {
   const project = useProject(projectId);
+  // the path segment after the project ID: which tab (or Apps & code section) is open
+  const section = useRouterState({ select: (s) => s.location.pathname.split("/")[3] });
   if (project.isError) {
     return (
       <section className="space-y-2">
@@ -94,6 +109,7 @@ export function ProjectLayout({ projectId, children }: { projectId: string; chil
   }
   if (project.data === undefined) return <LoadingState label="the project" shape="detail" />;
   const { project: info } = project.data;
+  const appsSection = projectTabOf(section) === PROJECT_TABS[3];
   return (
     <section className="space-y-6">
       <header className="space-y-1">
@@ -112,6 +128,7 @@ export function ProjectLayout({ projectId, children }: { projectId: string; chil
                 to={`/projects/$projectId/${tab}`}
                 params={{ projectId: info.project_id }}
                 activeOptions={{ exact: true, includeHash: false, includeSearch: false }}
+                {...(tab === "apps" && appsSection ? { "aria-current": "page" as const } : {})}
                 className="inline-flex h-9 items-center border-b-2 border-transparent px-3 text-sm font-medium text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none aria-[current=page]:border-primary aria-[current=page]:text-foreground"
               >
                 {label}
@@ -121,8 +138,31 @@ export function ProjectLayout({ projectId, children }: { projectId: string; chil
           ))}
         </ul>
       </nav>
+      {appsSection ? <AppsSections projectId={info.project_id} /> : null}
       <ProjectContext.Provider value={project.data}>{children}</ProjectContext.Provider>
     </section>
+  );
+}
+
+/** P24.05 (X-05): Apps, Repositories and SKAN as the sections of Apps & code, each its own URL. */
+function AppsSections({ projectId }: { projectId: string }) {
+  return (
+    <nav aria-label="Apps & code sections">
+      <ul className="flex flex-wrap gap-1">
+        {APPS_SECTIONS.map(({ tab, label }) => (
+          <li key={tab}>
+            <Link
+              to={`/projects/$projectId/${tab}`}
+              params={{ projectId }}
+              activeOptions={{ exact: true, includeHash: false, includeSearch: false }}
+              className="inline-flex h-8 items-center rounded-md px-3 text-sm font-medium text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none aria-[current=page]:bg-muted aria-[current=page]:text-foreground"
+            >
+              {label}
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </nav>
   );
 }
 
@@ -176,6 +216,15 @@ export function ProjectOverviewTab() {
         );
   const waiting = connections.data === undefined ? [] : waitingSyncs(connections.data, projectId);
   const status = sources === undefined ? undefined : projectStatus(project, sources);
+  const repos = useProjectRepos(projectId);
+  const memory = useProjectMemory(projectId);
+  const ready = readyChecklist({
+    projectId,
+    apps: project.apps.length,
+    connections: connections.data,
+    repos: repos.data,
+    memory: memory.data?.usage,
+  });
   return (
     <div className="space-y-8">
       {project.description === null ? null : <p>{project.description}</p>}
@@ -197,8 +246,18 @@ export function ProjectOverviewTab() {
           ) : null}
         </div>
       )}
+      <OverviewTiles
+        tiles={overviewTiles({
+          projectId,
+          connections: connections.data,
+          repos: repos.data,
+          memory: memory.data?.usage,
+          pending,
+        })}
+      />
       {connections.data === undefined ? null : <AttentionList items={items} waiting={waiting} />}
       <MemoryReviewLine projectId={projectId} />
+      {ready === null ? null : <ReadyList items={ready} />}
       <section className="space-y-3" aria-labelledby="overview-apps">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h2 id="overview-apps" className="text-lg font-semibold">
@@ -268,6 +327,7 @@ export function ProjectOverviewTab() {
           </ul>
         )}
       </section>
+      <AskYourAgent questions={askQuestions(project.name)} />
     </div>
   );
 }

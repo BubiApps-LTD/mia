@@ -30,6 +30,7 @@ from mia.state import SqliteRecordStore
 from mia.state.connections import credential_record_id
 from mia.state.projects import ProjectStore
 from mia.vault import Secret, Vault
+from mia.vault.redact import REDACTED
 from tests._admin_setup import setup_code
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 - a test password
@@ -194,3 +195,74 @@ async def test_connections_over_mcp_match_the_panel_without_secrets(site: TestCl
     for caller, tool, args, reason in refused:
         with pytest.raises(ToolError, match=reason):
             await _call(site, caller, tool, args)
+
+
+# --- P24.05: recent_runs, the panel's run history over MCP -------------------------------------------------
+
+LEAKED = "mia_at_" + "Q" * 20 + "7" * 23  # a token-shaped string inside a stored error (never served)
+
+
+def _runs(engine: Engine, connection: str, count: int, *, error: str | None = None) -> None:
+    from sqlalchemy import insert
+
+    from mia.scheduler.model import to_text
+    from mia.state.schema import jobs
+
+    base = datetime(2026, 12, 1, tzinfo=UTC)
+    rows = []
+    for n in range(count):
+        at = to_text(base.replace(hour=n % 24, day=1 + n // 24))
+        failed = error is not None and n == count - 1
+        rows.append(
+            {
+                "kind": "pull",
+                "source_id": connection,
+                "stream": f"s{n:02d}",
+                "priority": 10,
+                "status": "failed" if failed else "done",
+                "attempts": 1,
+                "not_before": at,
+                "dedupe_key": f"{connection}:{n}",
+                "created_at": at,
+                "started_at": at,
+                "finished_at": at,
+                "error": error if failed else None,
+                "error_kind": "auth" if failed else None,
+            }
+        )
+    with engine.begin() as conn:
+        conn.execute(insert(jobs), rows)
+
+
+async def test_connection_get_returns_recent_runs(site: TestClient) -> None:
+    engine: Engine = site.app.state.state_engine  # type: ignore[attr-defined]
+    args = {"project": PROJECT_A, "connection": RC_A}
+    # zero runs: an empty list, in the panel and over MCP
+    assert (await _data(site, ONLY_A, "connection_get", args))["recent_runs"] == []
+    assert site.get(f"/api/connections/{RC_A}").json()["recent_runs"] == []
+
+    # 25 runs: the newest 10, newest first; the last one failed with a token-shaped string in its text
+    _runs(engine, RC_A, 25, error=f"401 from the API: bad key {LEAKED} rejected")
+    _runs(engine, RC_B, 3)
+    got = await _data(site, ONLY_A, "connection_get", args)
+    runs = got["recent_runs"]
+    assert [r["stream"] for r in runs] == [f"s{n:02d}" for n in range(24, 14, -1)]
+    newest = runs[0]
+    assert newest["status"] == "failed"
+    assert newest["error_kind"] == "auth"
+    assert newest["kind"] == "pull"
+    assert newest["finished_at"] == "2026-12-02T00:00:00Z"
+    assert LEAKED not in json.dumps(got)  # redacted (S-01), in errors too
+    assert newest["error"] == f"401 from the API: bad key {REDACTED} rejected"
+    assert all(r["status"] == "done" and r["error"] is None for r in runs[1:])
+    assert "recent_runs[].error" in got["untrusted"]["fields"]
+    panel = site.get(f"/api/connections/{RC_A}").json()
+    assert LEAKED not in json.dumps(panel)
+    assert [r["stream"] for r in panel["recent_runs"]] == [r["stream"] for r in runs]
+
+    # another project's connection: its runs are never served (U-09)
+    with pytest.raises(ToolError, match="not found"):
+        await _call(site, ONLY_A, "connection_get", {"project": PROJECT_A, "connection": RC_B})
+    other = await _data(site, ALL, "connection_get", {"project": PROJECT_B, "connection": RC_B})
+    assert len(other["recent_runs"]) == 3
+    assert [r["stream"] for r in other["recent_runs"]] == ["s02", "s01", "s00"]  # B's own runs only

@@ -29,8 +29,8 @@ import { expectAccessible } from "@/test/axe";
 // the page comes from the one Needs you selector the sidebar badges read.
 
 const PROJECTS = [
-  { project_id: "p-puzzle", name: "Puzzle Pals", apps: [] },
-  { project_id: "p-habit", name: "Habit Harbor", apps: [] },
+  { project_id: "p-puzzle", name: "Kite Notes", apps: [] },
+  { project_id: "p-habit", name: "Moss Tracker", apps: [] },
 ];
 
 const ENDPOINT = "http://127.0.0.1:8790/mcp";
@@ -267,10 +267,10 @@ describe("Home at / (P24.02)", () => {
       },
       starter_questions: [
         {
-          text: "Which Puzzle Pals campaigns brought the most installs in September 2026?",
+          text: "Which Kite Notes campaigns brought the most installs in September 2026?",
           needs: "all_projects",
         },
-        { text: "Compare refunds for Habit Harbor on iOS and Android in 2026.", needs: "project" },
+        { text: "Compare refunds for Moss Tracker on iOS and Android in 2026.", needs: "project" },
       ],
     };
     renderHome(server);
@@ -281,7 +281,7 @@ describe("Home at / (P24.02)", () => {
     expect(within(ask).getAllByRole("button")).toHaveLength(2);
     expect(
       within(ask).getByRole("button", {
-        name: "Copy: Compare refunds for Habit Harbor on iOS and Android in 2026.",
+        name: "Copy: Compare refunds for Moss Tracker on iOS and Android in 2026.",
       }),
     ).toBeInTheDocument();
     await screen.findByTestId("agent-count");

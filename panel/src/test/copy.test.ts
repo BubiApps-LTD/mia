@@ -158,6 +158,12 @@ describe("panel copy (P13.14)", () => {
         // P24.10: an open request's page stops opening at a UTC time, the same time human_requests_list
         // gives the agent
         .filter(({ at }) => !at.startsWith("src/connections/open-requests.tsx"))
+        // P24.05: a connection's run history and its last successful sync are UTC, the same times
+        // connection_get's recent_runs gives the agent; written by runTime only
+        .filter(({ at }) => !at.startsWith("src/connections/fix.ts"))
+        // P24.02: Home's agent sessions, freshness rows and memory changes are UTC, the same times
+        // activity_list and the Activity page carry
+        .filter(({ at }) => !at.startsWith("src/home/"))
         .map(({ at, line }) => `${at}: ${line.trim()}`),
     );
     expect(offending).toEqual([]);

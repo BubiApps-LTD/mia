@@ -31,7 +31,7 @@ import {
 } from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
-import { revisionText, sideBySide } from "@/projects/memory/editing";
+import { lineDiff, revisionText, sideBySide } from "@/projects/memory/editing";
 import { parseRepoSource } from "@/projects/repo-source";
 
 // P19.03 (docs/panel/panel.md#memory-tab): every change to a note can be inspected and undone in two
@@ -87,6 +87,53 @@ function Source({ projectId, source }: { projectId: string; source: string }) {
   return <span>{source}</span>;
 }
 
+function diffName(before: MemoryRevisionView | undefined, after: MemoryRevisionView): string {
+  return before === undefined
+    ? `Revision r${String(after.revision)}, the first one`
+    : `Changes from r${String(before.revision)} to r${String(after.revision)}`;
+}
+
+/**
+ * P24.05 (ux-audit X-11): the inline (unified) diff, the default: every line once, removed and added
+ * lines marked with a sign and words, never by colour alone. Agent text is plain text here.
+ */
+function Inline({
+  before,
+  after,
+}: {
+  before: MemoryRevisionView | undefined;
+  after: MemoryRevisionView;
+}) {
+  const lines = lineDiff(before === undefined ? "" : revisionText(before), revisionText(after));
+  return (
+    <ol
+      aria-label={diffName(before, after)}
+      className="rounded-md border py-1 font-mono text-xs leading-5"
+    >
+      {lines.map((line, i) => (
+        <li
+          key={i}
+          data-op={line.op}
+          className={cn(
+            "flex gap-2 px-2 break-words whitespace-pre-wrap",
+            line.op === "-" && "bg-destructive/15",
+            line.op === "+" && "bg-success/15",
+          )}
+        >
+          <span aria-hidden="true" className="w-3 shrink-0 text-muted-foreground">
+            {line.op === " " ? "" : line.op}
+          </span>
+          <span className="min-w-0">
+            {line.op === "-" ? <span className="sr-only">Removed: </span> : null}
+            {line.op === "+" ? <span className="sr-only">Added: </span> : null}
+            {line.text}
+          </span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 function SideBySide({
   before,
   after,
@@ -98,11 +145,7 @@ function SideBySide({
   const cell = "w-1/2 px-2 align-top font-mono text-xs leading-5 whitespace-pre-wrap break-words";
   return (
     <table className="w-full table-fixed border-collapse rounded-md border">
-      <caption className="sr-only">
-        {before === undefined
-          ? `Revision r${String(after.revision)}, the first one`
-          : `Changes from r${String(before.revision)} to r${String(after.revision)}`}
-      </caption>
+      <caption className="sr-only">{diffName(before, after)}</caption>
       <thead>
         <tr className="border-b text-left text-xs text-muted-foreground">
           <th scope="col" className="px-2 py-1 font-medium">
@@ -223,12 +266,17 @@ function RevisionDetail({
   revision,
   before,
   current,
+  view,
+  setView,
 }: {
   projectId: string;
   slug: string;
   revision: MemoryRevisionView;
   before: MemoryRevisionView | undefined;
   current: number;
+  /** The diff view, kept while another revision is chosen. */
+  view: "inline" | "side";
+  setView: (view: "inline" | "side") => void;
 }) {
   const [restoring, setRestoring] = useState(false);
   const [restored, setRestored] = useState<string | null>(null);
@@ -243,7 +291,31 @@ function RevisionDetail({
           {restored}
         </p>
       )}
-      <SideBySide before={before} after={revision} />
+      <div role="group" aria-label="Diff view" className="flex gap-1">
+        {(
+          [
+            ["inline", "Inline"],
+            ["side", "Side by side"],
+          ] as const
+        ).map(([key, label]) => (
+          <Button
+            key={key}
+            variant={view === key ? "secondary" : "ghost"}
+            size="sm"
+            aria-pressed={view === key}
+            onClick={() => {
+              setView(key);
+            }}
+          >
+            {label}
+          </Button>
+        ))}
+      </div>
+      {view === "inline" ? (
+        <Inline before={before} after={revision} />
+      ) : (
+        <SideBySide before={before} after={revision} />
+      )}
       {revision.revision === current ? (
         <p className="text-sm text-muted-foreground">This is the current version.</p>
       ) : restoring ? (
@@ -324,13 +396,18 @@ function RevisionList({
 function HistoryBody({ projectId, slug }: { projectId: string; slug: string }) {
   const history = useMemoryHistory(projectId, slug, true);
   const [chosen, setChosen] = useState<number | null>(null);
+  const [view, setView] = useState<"inline" | "side">("inline");
   if (history.data === undefined) return <QueryFallback query={history} label="the history" />;
   const { revisions, current_revision: current } = history.data;
   const selected = chosen ?? current;
   const index = revisions.findIndex((r) => r.revision === selected);
   const revision = revisions[index];
   if (revision === undefined)
-    return <p className="text-sm text-muted-foreground">No revisions kept.</p>;
+    return (
+      <p className="px-4 pb-4 text-sm text-muted-foreground">
+        No revisions kept yet. Every later change by you or an agent is kept here as a revision.
+      </p>
+    );
   // newest first: the revision before is the next one down the list (gaps are pruned revisions)
   const before = revisions[index + 1];
   return (
@@ -348,6 +425,8 @@ function HistoryBody({ projectId, slug }: { projectId: string; slug: string }) {
         revision={revision}
         before={before}
         current={current}
+        view={view}
+        setView={setView}
       />
     </div>
   );

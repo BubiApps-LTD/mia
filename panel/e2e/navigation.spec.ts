@@ -422,11 +422,11 @@ test("project tabs, the breadcrumb and the redirects move through the URL", asyn
   await page.goto("/projects/p-1");
   await expect(page).toHaveURL(/\/projects\/p-1\/overview$/);
   const tabs = page.getByRole("navigation", { name: "Project sections" });
+  // P24.05 (X-05): Overview · Memory · Sources · Apps & code · Settings; Repositories and SKAN are
+  // sections of Apps & code, each with its own URL
   for (const [label, tab] of [
     ["Sources", "sources"],
-    ["Apps", "apps"],
-    ["Repositories", "repos"],
-    ["SKAN", "skan"],
+    ["Apps & code", "apps"],
     ["Memory", "memory"],
     ["Settings", "settings"],
     ["Overview", "overview"],
@@ -434,6 +434,20 @@ test("project tabs, the breadcrumb and the redirects move through the URL", asyn
     await tabs.getByRole("link", { name: label, exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`/projects/p-1/${tab}$`));
     await expect(tabs.getByRole("link", { name: label, exact: true })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+  }
+  await tabs.getByRole("link", { name: "Apps & code", exact: true }).click();
+  const sections = page.getByRole("navigation", { name: "Apps & code sections" });
+  for (const [label, tab] of [
+    ["Repositories", "repos"],
+    ["SKAN", "skan"],
+    ["Apps", "apps"],
+  ] as const) {
+    await sections.getByRole("link", { name: label, exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`/projects/p-1/${tab}$`));
+    await expect(tabs.getByRole("link", { name: "Apps & code", exact: true })).toHaveAttribute(
       "aria-current",
       "page",
     );

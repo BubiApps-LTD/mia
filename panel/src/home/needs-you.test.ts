@@ -18,7 +18,7 @@ import { agentActivityLabel, needsYou, needsYouHeadline, projectFreshness } from
 
 const NOW = new Date("2026-12-21T14:12:00Z");
 
-const HELD = [{ projectId: "p-puzzle", projectName: "Puzzle Pals", proposals: [held("m-1")] }];
+const HELD = [{ projectId: "p-puzzle", projectName: "Kite Notes", proposals: [held("m-1")] }];
 
 describe("needsYou", () => {
   it("three proposals, one held write and one failing key: headline 5, five rows, badges sum 5", () => {
@@ -86,7 +86,7 @@ describe("needsYou", () => {
       held: [
         {
           projectId: "p-puzzle",
-          projectName: "Puzzle Pals",
+          projectName: "Kite Notes",
           proposals: [held("m-1", { proposal_status: "approved" })],
         },
       ],
@@ -115,7 +115,7 @@ describe("needsYou", () => {
             connection_id: "c-1",
             connection_name: "AdMob",
             project_id: "p-puzzle",
-            project_name: "Puzzle Pals",
+            project_name: "Kite Notes",
             action_id: null,
             created_at: "2026-12-21T14:00:00Z",
             expires_at: "2026-12-21T14:15:00Z",
@@ -127,7 +127,7 @@ describe("needsYou", () => {
             connection_id: null,
             connection_name: null,
             project_id: "p-puzzle",
-            project_name: "Puzzle Pals",
+            project_name: "Kite Notes",
             action_id: "a-1",
             created_at: "2026-12-21T14:00:00Z",
             expires_at: "2026-12-21T14:15:00Z",
@@ -206,8 +206,8 @@ describe("needsYou", () => {
 describe("projectFreshness", () => {
   it("counts one source in error on two projects once per project × source and labels the unit", () => {
     const projects = [
-      { project_id: "p-puzzle", name: "Puzzle Pals" },
-      { project_id: "p-habit", name: "Habit Harbor" },
+      { project_id: "p-puzzle", name: "Kite Notes" },
+      { project_id: "p-habit", name: "Moss Tracker" },
     ];
     const shared = failing("c-ads", {
       source: "google_ads",
@@ -215,12 +215,12 @@ describe("projectFreshness", () => {
       level: "account",
       owner_project_id: null,
       projects: [
-        { project_id: "p-puzzle", name: "Puzzle Pals", parts: 1 },
-        { project_id: "p-habit", name: "Habit Harbor", parts: 1 },
+        { project_id: "p-puzzle", name: "Kite Notes", parts: 1 },
+        { project_id: "p-habit", name: "Moss Tracker", parts: 1 },
       ],
     });
     const rows = projectFreshness([shared, connection("c-rc")], projects, NOW);
-    expect(rows.map((r) => r.name)).toEqual(["Puzzle Pals", "Habit Harbor"]);
+    expect(rows.map((r) => r.name)).toEqual(["Kite Notes", "Moss Tracker"]);
     expect(rows[0]?.label).toBe("2 project × source · 1 Fresh · 1 Failing");
     expect(rows[1]?.label).toBe("1 project × source · 1 Failing");
     const failingCells = rows.flatMap((r) => r.cells).filter((c) => c.bucket === "failing");
@@ -231,7 +231,7 @@ describe("projectFreshness", () => {
     const rows = projectFreshness(
       [connection("c-1"), failing("c-2")],
       [
-        { project_id: "p-puzzle", name: "Puzzle Pals" },
+        { project_id: "p-puzzle", name: "Kite Notes" },
         { project_id: "p-empty", name: "Empty" },
       ],
       NOW,

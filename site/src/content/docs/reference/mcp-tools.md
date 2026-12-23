@@ -6804,6 +6804,7 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
 | `streams` | array of StreamInfo | Each stream: on/off, effective schedule and why, history depth, backfill, last success, health and a held stream's error kind, reason (untrusted) and fix hint. |
 | `errors` | array of ErrorInfo | The most recent sync errors, open first, with error_kind and resolved_at (P15.05); error text is untrusted and redacted. |
 | `auth` | ConnectionAuth | The auth recovery state (P16.05). |
+| `recent_runs` | array of RunInfo | The connection's last 10 started runs, newest first, as the panel's run history shows them (P24.05): stream, kind, status, window, start and finish, error_kind and a failed run's error summary (first line, credential shapes masked, untrusted). No row counts and no raw error bodies. |
 
 <details>
 <summary>JSON schemas</summary>
@@ -7442,6 +7443,109 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
         "title": "IncrementalLane",
         "type": "object"
       },
+      "RunInfo": {
+        "additionalProperties": false,
+        "description": "One of the connection's last runs (P24.05): the panel's run history and ``connection_get``'s\n``recent_runs``. Queue state only; no row count is stored per job (U-01: nothing computed).",
+        "properties": {
+          "stream": {
+            "title": "Stream",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "running",
+              "done",
+              "failed",
+              "queued"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "window_start": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Window Start"
+          },
+          "window_end": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Window End"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "error_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Kind"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          }
+        },
+        "required": [
+          "stream",
+          "kind",
+          "status",
+          "window_start",
+          "window_end",
+          "started_at",
+          "finished_at",
+          "error_kind",
+          "error"
+        ],
+        "title": "RunInfo",
+        "type": "object"
+      },
       "StreamInfo": {
         "additionalProperties": false,
         "properties": {
@@ -7941,6 +8045,14 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
       "auth": {
         "$ref": "#/$defs/ConnectionAuth",
         "description": "The auth recovery state (P16.05)."
+      },
+      "recent_runs": {
+        "description": "The connection's last 10 started runs, newest first, as the panel's run history shows them (P24.05): stream, kind, status, window, start and finish, error_kind and a failed run's error summary (first line, credential shapes masked, untrusted). No row counts and no raw error bodies.",
+        "items": {
+          "$ref": "#/$defs/RunInfo"
+        },
+        "title": "Recent Runs",
+        "type": "array"
       }
     },
     "required": [
@@ -7953,7 +8065,8 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
       "bindings",
       "streams",
       "errors",
-      "auth"
+      "auth",
+      "recent_runs"
     ],
     "title": "ConnectionGetResult",
     "type": "object"
@@ -8174,6 +8287,7 @@ Annotations: read-only no, destructive no, idempotent yes, open world no.
 | `streams` | array of StreamInfo | Each stream: on/off, effective schedule and why, history depth, backfill, last success, health and a held stream's error kind, reason (untrusted) and fix hint. |
 | `errors` | array of ErrorInfo | The most recent sync errors, open first, with error_kind and resolved_at (P15.05); error text is untrusted and redacted. |
 | `auth` | ConnectionAuth | The auth recovery state (P16.05). |
+| `recent_runs` | array of RunInfo | The connection's last 10 started runs, newest first, as the panel's run history shows them (P24.05): stream, kind, status, window, start and finish, error_kind and a failed run's error summary (first line, credential shapes masked, untrusted). No row counts and no raw error bodies. |
 
 <details>
 <summary>JSON schemas</summary>
@@ -8855,6 +8969,109 @@ Annotations: read-only no, destructive no, idempotent yes, open world no.
         "title": "IncrementalLane",
         "type": "object"
       },
+      "RunInfo": {
+        "additionalProperties": false,
+        "description": "One of the connection's last runs (P24.05): the panel's run history and ``connection_get``'s\n``recent_runs``. Queue state only; no row count is stored per job (U-01: nothing computed).",
+        "properties": {
+          "stream": {
+            "title": "Stream",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "running",
+              "done",
+              "failed",
+              "queued"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "window_start": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Window Start"
+          },
+          "window_end": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Window End"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "error_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Kind"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          }
+        },
+        "required": [
+          "stream",
+          "kind",
+          "status",
+          "window_start",
+          "window_end",
+          "started_at",
+          "finished_at",
+          "error_kind",
+          "error"
+        ],
+        "title": "RunInfo",
+        "type": "object"
+      },
       "StreamInfo": {
         "additionalProperties": false,
         "properties": {
@@ -9354,6 +9571,14 @@ Annotations: read-only no, destructive no, idempotent yes, open world no.
       "auth": {
         "$ref": "#/$defs/ConnectionAuth",
         "description": "The auth recovery state (P16.05)."
+      },
+      "recent_runs": {
+        "description": "The connection's last 10 started runs, newest first, as the panel's run history shows them (P24.05): stream, kind, status, window, start and finish, error_kind and a failed run's error summary (first line, credential shapes masked, untrusted). No row counts and no raw error bodies.",
+        "items": {
+          "$ref": "#/$defs/RunInfo"
+        },
+        "title": "Recent Runs",
+        "type": "array"
       }
     },
     "required": [
@@ -9366,7 +9591,8 @@ Annotations: read-only no, destructive no, idempotent yes, open world no.
       "bindings",
       "streams",
       "errors",
-      "auth"
+      "auth",
+      "recent_runs"
     ],
     "title": "ConnectionGetResult",
     "type": "object"
@@ -9404,6 +9630,7 @@ Annotations: read-only no, destructive yes, idempotent yes, open world no.
 | `streams` | array of StreamInfo | Each stream: on/off, effective schedule and why, history depth, backfill, last success, health and a held stream's error kind, reason (untrusted) and fix hint. |
 | `errors` | array of ErrorInfo | The most recent sync errors, open first, with error_kind and resolved_at (P15.05); error text is untrusted and redacted. |
 | `auth` | ConnectionAuth | The auth recovery state (P16.05). |
+| `recent_runs` | array of RunInfo | The connection's last 10 started runs, newest first, as the panel's run history shows them (P24.05): stream, kind, status, window, start and finish, error_kind and a failed run's error summary (first line, credential shapes masked, untrusted). No row counts and no raw error bodies. |
 
 <details>
 <summary>JSON schemas</summary>
@@ -10042,6 +10269,109 @@ Annotations: read-only no, destructive yes, idempotent yes, open world no.
         "title": "IncrementalLane",
         "type": "object"
       },
+      "RunInfo": {
+        "additionalProperties": false,
+        "description": "One of the connection's last runs (P24.05): the panel's run history and ``connection_get``'s\n``recent_runs``. Queue state only; no row count is stored per job (U-01: nothing computed).",
+        "properties": {
+          "stream": {
+            "title": "Stream",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "running",
+              "done",
+              "failed",
+              "queued"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "window_start": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Window Start"
+          },
+          "window_end": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Window End"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "error_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Kind"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          }
+        },
+        "required": [
+          "stream",
+          "kind",
+          "status",
+          "window_start",
+          "window_end",
+          "started_at",
+          "finished_at",
+          "error_kind",
+          "error"
+        ],
+        "title": "RunInfo",
+        "type": "object"
+      },
       "StreamInfo": {
         "additionalProperties": false,
         "properties": {
@@ -10541,6 +10871,14 @@ Annotations: read-only no, destructive yes, idempotent yes, open world no.
       "auth": {
         "$ref": "#/$defs/ConnectionAuth",
         "description": "The auth recovery state (P16.05)."
+      },
+      "recent_runs": {
+        "description": "The connection's last 10 started runs, newest first, as the panel's run history shows them (P24.05): stream, kind, status, window, start and finish, error_kind and a failed run's error summary (first line, credential shapes masked, untrusted). No row counts and no raw error bodies.",
+        "items": {
+          "$ref": "#/$defs/RunInfo"
+        },
+        "title": "Recent Runs",
+        "type": "array"
       }
     },
     "required": [
@@ -10553,7 +10891,8 @@ Annotations: read-only no, destructive yes, idempotent yes, open world no.
       "bindings",
       "streams",
       "errors",
-      "auth"
+      "auth",
+      "recent_runs"
     ],
     "title": "ConnectionGetResult",
     "type": "object"
@@ -28329,6 +28668,7 @@ Annotations: read-only no, destructive no, idempotent yes, open world no.
 | `streams` | array of StreamInfo | Each stream: on/off, effective schedule and why, history depth, backfill, last success, health and a held stream's error kind, reason (untrusted) and fix hint. |
 | `errors` | array of ErrorInfo | The most recent sync errors, open first, with error_kind and resolved_at (P15.05); error text is untrusted and redacted. |
 | `auth` | ConnectionAuth | The auth recovery state (P16.05). |
+| `recent_runs` | array of RunInfo | The connection's last 10 started runs, newest first, as the panel's run history shows them (P24.05): stream, kind, status, window, start and finish, error_kind and a failed run's error summary (first line, credential shapes masked, untrusted). No row counts and no raw error bodies. |
 
 <details>
 <summary>JSON schemas</summary>
@@ -29003,6 +29343,109 @@ Annotations: read-only no, destructive no, idempotent yes, open world no.
         "title": "IncrementalLane",
         "type": "object"
       },
+      "RunInfo": {
+        "additionalProperties": false,
+        "description": "One of the connection's last runs (P24.05): the panel's run history and ``connection_get``'s\n``recent_runs``. Queue state only; no row count is stored per job (U-01: nothing computed).",
+        "properties": {
+          "stream": {
+            "title": "Stream",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "running",
+              "done",
+              "failed",
+              "queued"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "window_start": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Window Start"
+          },
+          "window_end": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Window End"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "error_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Kind"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          }
+        },
+        "required": [
+          "stream",
+          "kind",
+          "status",
+          "window_start",
+          "window_end",
+          "started_at",
+          "finished_at",
+          "error_kind",
+          "error"
+        ],
+        "title": "RunInfo",
+        "type": "object"
+      },
       "StreamInfo": {
         "additionalProperties": false,
         "properties": {
@@ -29502,6 +29945,14 @@ Annotations: read-only no, destructive no, idempotent yes, open world no.
       "auth": {
         "$ref": "#/$defs/ConnectionAuth",
         "description": "The auth recovery state (P16.05)."
+      },
+      "recent_runs": {
+        "description": "The connection's last 10 started runs, newest first, as the panel's run history shows them (P24.05): stream, kind, status, window, start and finish, error_kind and a failed run's error summary (first line, credential shapes masked, untrusted). No row counts and no raw error bodies.",
+        "items": {
+          "$ref": "#/$defs/RunInfo"
+        },
+        "title": "Recent Runs",
+        "type": "array"
       }
     },
     "required": [
@@ -29514,7 +29965,8 @@ Annotations: read-only no, destructive no, idempotent yes, open world no.
       "bindings",
       "streams",
       "errors",
-      "auth"
+      "auth",
+      "recent_runs"
     ],
     "title": "ConnectionGetResult",
     "type": "object"

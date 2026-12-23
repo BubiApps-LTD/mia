@@ -2251,6 +2251,13 @@
             "title": "Errors",
             "type": "array"
           },
+          "recent_runs": {
+            "items": {
+              "$ref": "#/components/schemas/RunInfo"
+            },
+            "title": "Recent Runs",
+            "type": "array"
+          },
           "streams": {
             "items": {
               "$ref": "#/components/schemas/StreamInfo"
@@ -7859,6 +7866,109 @@
           "detail"
         ],
         "title": "ReviewOutcome",
+        "type": "object"
+      },
+      "RunInfo": {
+        "additionalProperties": false,
+        "description": "One of the connection's last runs (P24.05): the panel's run history and ``connection_get``'s\n``recent_runs``. Queue state only; no row count is stored per job (U-01: nothing computed).",
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "error_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Kind"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "enum": [
+              "running",
+              "done",
+              "failed",
+              "queued"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "stream": {
+            "title": "Stream",
+            "type": "string"
+          },
+          "window_end": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Window End"
+          },
+          "window_start": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Window Start"
+          }
+        },
+        "required": [
+          "stream",
+          "kind",
+          "status",
+          "window_start",
+          "window_end",
+          "started_at",
+          "finished_at",
+          "error_kind",
+          "error"
+        ],
+        "title": "RunInfo",
         "type": "object"
       },
       "SecuritySettings": {

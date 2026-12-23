@@ -20,6 +20,7 @@ import {
 import { unassignedText } from "@/projects/overview-state";
 import { ProviderMark } from "@/sources/provider-mark";
 import { isProviderId } from "@/sources/shared";
+import { groupByState } from "@/connections/groups";
 import { FRESHNESS_WORDS, summarizeFreshness } from "@/shell/freshness";
 import { SourceCatalogDialog } from "@/sources/source-catalog";
 
@@ -135,40 +136,54 @@ export function ConnectionsList() {
                   <th scope="col">Projects</th>
                 </tr>
               </thead>
-              <tbody>
-                {list.map((c) => (
-                  <tr key={c.connection_id} className="border-b border-border">
-                    <td className="py-2 pr-3">
-                      <span className="flex items-center gap-3">
-                        <ConnectionMark connection={c} />
-                        <Link
-                          to="/connections/$connectionId"
-                          params={{ connectionId: c.connection_id }}
-                          className="font-medium underline-offset-4 hover:underline"
-                        >
-                          {c.display_name}
-                        </Link>
-                      </span>
-                    </td>
-                    <td className="pr-3">
-                      <KindBadge level={c.level} />
-                    </td>
-                    <td className="pr-3">
-                      <HealthBadge connection={c} />
-                    </td>
-                    <td className="pr-3">
-                      <SyncLine
-                        connection={c}
-                        className="text-sm"
-                        fallback={noSyncReason(c) ?? "Not syncing"}
-                      />
-                    </td>
-                    <td>
-                      <AssignedProjects connection={c} projectNames={projectNames} />
-                    </td>
+              {groupByState(list).map(({ bucket, connections: group }) => (
+                <tbody
+                  key={bucket}
+                  aria-label={`${FRESHNESS_WORDS[bucket]} (${String(group.length)})`}
+                >
+                  <tr className="border-b border-border">
+                    <th
+                      scope="rowgroup"
+                      colSpan={5}
+                      className="pt-4 pb-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase"
+                    >
+                      {FRESHNESS_WORDS[bucket]} · {String(group.length)}
+                    </th>
                   </tr>
-                ))}
-              </tbody>
+                  {group.map((c) => (
+                    <tr key={c.connection_id} className="border-b border-border">
+                      <td className="py-2 pr-3">
+                        <span className="flex items-center gap-3">
+                          <ConnectionMark connection={c} />
+                          <Link
+                            to="/connections/$connectionId"
+                            params={{ connectionId: c.connection_id }}
+                            className="font-medium underline-offset-4 hover:underline"
+                          >
+                            {c.display_name}
+                          </Link>
+                        </span>
+                      </td>
+                      <td className="pr-3">
+                        <KindBadge level={c.level} />
+                      </td>
+                      <td className="pr-3">
+                        <HealthBadge connection={c} />
+                      </td>
+                      <td className="pr-3">
+                        <SyncLine
+                          connection={c}
+                          className="text-sm"
+                          fallback={noSyncReason(c) ?? "Not syncing"}
+                        />
+                      </td>
+                      <td>
+                        <AssignedProjects connection={c} projectNames={projectNames} />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              ))}
             </table>
           )
         }

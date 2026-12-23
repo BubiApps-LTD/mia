@@ -629,6 +629,9 @@ class FakeHome {
   mcp = mcp(false);
   actions = actionsList({});
   unassigned = NO_UNASSIGNED;
+  /** P24.05: the project's memory and repositories, keyed by project ID (absent: the route 404s). */
+  memory: Record<string, unknown> = {};
+  repos: Record<string, unknown[]> = {};
 
   fetch = (input: RequestInfo | URL): Promise<Response> => {
     const request = input instanceof Request ? input : new Request(input);
@@ -654,6 +657,12 @@ class FakeHome {
       if (p !== undefined) {
         routes[path] = { project: p, bindings: [], connections: [] };
       }
+    }
+    const sub = /^\/api\/projects\/([^/]+)\/(memory|repos)$/.exec(path);
+    if (sub !== null) {
+      const [, id = "", kind] = sub;
+      const found = kind === "memory" ? this.memory[id] : this.repos[id];
+      if (found !== undefined) routes[path] = found;
     }
     const body = routes[path];
     if (body === undefined) return Promise.resolve(json({ detail: `unexpected ${path}` }, 404));
@@ -966,5 +975,107 @@ describe("project Overview tab", () => {
     );
     expect(screen.getByText("No apps or sources yet")).toBeInTheDocument();
     await expectAccessible();
+  });
+
+  it("leads with operational tiles, the Ready list and copy-only questions, no business number (P24.05, X-04)", async () => {
+    const server = new FakeHome();
+    server.projects = [project("p-1", "Kashbok", [app("a1", "Kashbok", "ios")])];
+    server.connections = [
+      connection({ connection_id: "rc", owner_project_id: "p-1", status: "auth_error" }),
+      connection({ connection_id: "rc2", owner_project_id: "p-1", display_name: "RC two" }),
+    ];
+    server.actions = actionsList({ "p-1": 2 });
+    server.memory["p-1"] = {
+      provenance: "MIA memory",
+      project_id: "p-1",
+      brief: "",
+      notes: [],
+      archived: [],
+      usage: {
+        bytes_used: 1200,
+        bytes_limit: 80000,
+        notes: 4,
+        note_limit: 30,
+        pending_review: 1,
+        to_review: 1,
+      },
+    };
+    server.repos["p-1"] = [];
+    renderPanel(server, "/projects/p-1/overview");
+
+    const tiles = await screen.findByRole("list", { name: "Project at a glance" });
+    await waitFor(() => {
+      expect(within(tiles).getByRole("link", { name: /^Memory/ })).toHaveTextContent(
+        "Memory4 notes1 held for you",
+      );
+    });
+    const sources = within(tiles).getByRole("link", { name: /^Sources/ });
+    expect(sources).toHaveTextContent("2 connected");
+    expect(sources).toHaveTextContent("1 failing");
+    expect(sources).toHaveAttribute("href", "/projects/p-1/sources");
+    expect(within(tiles).getByRole("link", { name: /^Approvals/ })).toHaveTextContent(
+      "2 waiting for you",
+    );
+    expect(within(tiles).getByRole("link", { name: /^Code/ })).toHaveTextContent("No repository");
+
+    const ready = screen.getByRole("region", { name: "Ready for your agent" });
+    expect(within(ready).getByText("3 of 4 ready")).toBeInTheDocument();
+    expect(within(ready).getByRole("link", { name: "Add repository" })).toHaveAttribute(
+      "href",
+      "/projects/p-1/repos",
+    );
+
+    const ask = screen.getByRole("region", { name: "Ask your agent" });
+    expect(ask).toHaveTextContent("Copy only: MIA does not answer.");
+    const copies = within(ask).getAllByRole("button");
+    expect(copies.length).toBeGreaterThan(0);
+    expect(copies.every((b) => b.textContent === "Copy")).toBe(true);
+    expect(ask).toHaveTextContent("Use MIA.");
+    expectNoBusinessNumbers();
+    await expectAccessible();
+  });
+
+  it("says every part is ready once apps, sources, code and memory are there", async () => {
+    const server = new FakeHome();
+    server.projects = [project("p-1", "Kashbok", [app("a1", "Kashbok", "ios")])];
+    server.connections = [connection({ connection_id: "rc", owner_project_id: "p-1" })];
+    server.memory["p-1"] = {
+      provenance: "MIA memory",
+      project_id: "p-1",
+      brief: "",
+      notes: [],
+      archived: [],
+      usage: {
+        bytes_used: 10,
+        bytes_limit: 80000,
+        notes: 1,
+        note_limit: 30,
+        pending_review: 0,
+        to_review: 0,
+      },
+    };
+    server.repos["p-1"] = [
+      {
+        connection_id: "gh",
+        connection_name: "GitHub",
+        created_at: "2026-11-01T12:00:00Z",
+        default_branch: "main",
+        paths: [],
+        repo: "\u4e1c\u4eac/app",
+        role: "app",
+      },
+    ];
+    renderPanel(server, "/projects/p-1/overview");
+    const ready = await screen.findByRole("region", { name: "Ready for your agent" });
+    await waitFor(() => {
+      expect(within(ready).getByText("4 of 4 ready")).toBeInTheDocument();
+    });
+    expect(within(ready).queryAllByRole("link")).toHaveLength(0);
+    const tiles = screen.getByRole("list", { name: "Project at a glance" });
+    expect(within(tiles).getByRole("link", { name: /^Code/ })).toHaveTextContent("1 repository");
+    expect(within(tiles).getByRole("link", { name: /^Approvals/ })).toHaveTextContent(
+      "None waiting",
+    );
+    expect(within(tiles).getByRole("link", { name: /^Memory/ })).toHaveTextContent("Nothing held");
   });
 });

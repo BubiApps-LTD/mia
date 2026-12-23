@@ -3104,6 +3104,8 @@ export interface components {
             credential_fields: components["schemas"]["CredentialField"][];
             /** Errors */
             errors: components["schemas"]["ErrorInfo"][];
+            /** Recent Runs */
+            recent_runs?: components["schemas"]["RunInfo"][];
             /** Streams */
             streams: components["schemas"]["StreamInfo"][];
             /** User Oauth */
@@ -4876,6 +4878,34 @@ export interface components {
             outcome: "approved_and_applied" | "rejected" | "failed";
             /** Status */
             status: string;
+        };
+        /**
+         * RunInfo
+         * @description One of the connection's last runs (P24.05): the panel's run history and ``connection_get``'s
+         *     ``recent_runs``. Queue state only; no row count is stored per job (U-01: nothing computed).
+         */
+        RunInfo: {
+            /** Error */
+            error: string | null;
+            /** Error Kind */
+            error_kind: string | null;
+            /** Finished At */
+            finished_at: string | null;
+            /** Kind */
+            kind: string;
+            /** Started At */
+            started_at: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "running" | "done" | "failed" | "queued";
+            /** Stream */
+            stream: string;
+            /** Window End */
+            window_end: string | null;
+            /** Window Start */
+            window_start: string | null;
         };
         /** SecuritySettings */
         SecuritySettings: {

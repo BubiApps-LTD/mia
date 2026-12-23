@@ -148,8 +148,7 @@ export function MemoryTab({
   ) : null;
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <Usage usage={overview.usage} />
+      <div className="flex flex-wrap items-end justify-end gap-4">
         <div className="flex flex-wrap gap-2">
           {empty ? null : (
             // P19.04: the review queue (held agent writes, unconfirmed and stale notes)
@@ -233,34 +232,44 @@ export function MemoryTab({
             ))}
         </div>
       )}
+      <Usage usage={overview.usage} />
     </div>
   );
 }
 
+/**
+ * The byte and note budget in the tab footer (P24.05, ux-audit X-13): an operational limit, useful only
+ * near the cap, so the bar and a warning appear only past `WARN_RATIO`.
+ */
 function Usage({ usage }: { usage: MemoryOverview["usage"] }) {
   const ratio = Math.max(
     usage.bytes_limit > 0 ? usage.bytes_used / usage.bytes_limit : 0,
     usage.note_limit > 0 ? usage.notes / usage.note_limit : 0,
   );
-  const level = ratio > WARN_RATIO ? "warning" : "normal";
+  const near = ratio > WARN_RATIO;
   const fmt = (n: number) => n.toLocaleString("en-US");
   return (
-    <div className="max-w-md space-y-1.5">
+    <section aria-label="Memory usage" className="max-w-md space-y-1.5 border-t border-border pt-3">
+      {near ? (
+        <p role="status" className="text-sm font-medium">
+          The memory is almost full. Archive notes you no longer need, or ask your agent to shorten
+          them.
+        </p>
+      ) : null}
       <p className="text-sm text-muted-foreground">
         {`${fmt(usage.bytes_used)} of ${fmt(usage.bytes_limit)} bytes · ${fmt(usage.notes)} of ${fmt(usage.note_limit)} notes`}
       </p>
-      <div className="h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden="true">
-        <div
-          data-testid="memory-usage-bar"
-          data-level={level}
-          className={cn(
-            "h-full rounded-full",
-            level === "warning" ? "bg-warning" : "bg-muted-foreground/40",
-          )}
-          style={{ width: `${String(Math.min(100, Math.round(ratio * 100)))}%` }}
-        />
-      </div>
-    </div>
+      {near ? (
+        <div className="h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden="true">
+          <div
+            data-testid="memory-usage-bar"
+            data-level="warning"
+            className="h-full rounded-full bg-warning"
+            style={{ width: `${String(Math.min(100, Math.round(ratio * 100)))}%` }}
+          />
+        </div>
+      ) : null}
+    </section>
   );
 }
 

@@ -4,7 +4,7 @@
 
 Each tool's `inputSchema` and `outputSchema` as the MIA MCP server lists them. The contracts, scopes and project rules are in [tools](tools.md); this page is only the machine schemas.
 
-Context cost: `tools/list`: 484,372 bytes, about 161,458 tokens (measured 2026-12-23); tokens are bytes / 3 rounded up, the `mcp:budget` convention. Which clients load the whole list: [server](server.md#context-cost).
+Context cost: `tools/list`: 490,192 bytes, about 163,398 tokens (measured 2026-12-23); tokens are bytes / 3 rounded up, the `mcp:budget` convention. Which clients load the whole list: [server](server.md#context-cost).
 
 ## action_verify_manual
 
@@ -6655,6 +6655,109 @@ Context cost: `tools/list`: 484,372 bytes, about 161,458 tokens (measured 2026-1
         "title": "IncrementalLane",
         "type": "object"
       },
+      "RunInfo": {
+        "additionalProperties": false,
+        "description": "One of the connection's last runs (P24.05): the panel's run history and ``connection_get``'s\n``recent_runs``. Queue state only; no row count is stored per job (U-01: nothing computed).",
+        "properties": {
+          "stream": {
+            "title": "Stream",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "running",
+              "done",
+              "failed",
+              "queued"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "window_start": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Window Start"
+          },
+          "window_end": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Window End"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "error_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Kind"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          }
+        },
+        "required": [
+          "stream",
+          "kind",
+          "status",
+          "window_start",
+          "window_end",
+          "started_at",
+          "finished_at",
+          "error_kind",
+          "error"
+        ],
+        "title": "RunInfo",
+        "type": "object"
+      },
       "StreamInfo": {
         "additionalProperties": false,
         "properties": {
@@ -7154,6 +7257,14 @@ Context cost: `tools/list`: 484,372 bytes, about 161,458 tokens (measured 2026-1
       "auth": {
         "$ref": "#/$defs/ConnectionAuth",
         "description": "The auth recovery state (P16.05)."
+      },
+      "recent_runs": {
+        "description": "The connection's last 10 started runs, newest first, as the panel's run history shows them (P24.05): stream, kind, status, window, start and finish, error_kind and a failed run's error summary (first line, credential shapes masked, untrusted). No row counts and no raw error bodies.",
+        "items": {
+          "$ref": "#/$defs/RunInfo"
+        },
+        "title": "Recent Runs",
+        "type": "array"
       }
     },
     "required": [
@@ -7166,7 +7277,8 @@ Context cost: `tools/list`: 484,372 bytes, about 161,458 tokens (measured 2026-1
       "bindings",
       "streams",
       "errors",
-      "auth"
+      "auth",
+      "recent_runs"
     ],
     "title": "ConnectionGetResult",
     "type": "object"
@@ -8008,6 +8120,109 @@ Context cost: `tools/list`: 484,372 bytes, about 161,458 tokens (measured 2026-1
         "title": "IncrementalLane",
         "type": "object"
       },
+      "RunInfo": {
+        "additionalProperties": false,
+        "description": "One of the connection's last runs (P24.05): the panel's run history and ``connection_get``'s\n``recent_runs``. Queue state only; no row count is stored per job (U-01: nothing computed).",
+        "properties": {
+          "stream": {
+            "title": "Stream",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "running",
+              "done",
+              "failed",
+              "queued"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "window_start": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Window Start"
+          },
+          "window_end": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Window End"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "error_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Kind"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          }
+        },
+        "required": [
+          "stream",
+          "kind",
+          "status",
+          "window_start",
+          "window_end",
+          "started_at",
+          "finished_at",
+          "error_kind",
+          "error"
+        ],
+        "title": "RunInfo",
+        "type": "object"
+      },
       "StreamInfo": {
         "additionalProperties": false,
         "properties": {
@@ -8507,6 +8722,14 @@ Context cost: `tools/list`: 484,372 bytes, about 161,458 tokens (measured 2026-1
       "auth": {
         "$ref": "#/$defs/ConnectionAuth",
         "description": "The auth recovery state (P16.05)."
+      },
+      "recent_runs": {
+        "description": "The connection's last 10 started runs, newest first, as the panel's run history shows them (P24.05): stream, kind, status, window, start and finish, error_kind and a failed run's error summary (first line, credential shapes masked, untrusted). No row counts and no raw error bodies.",
+        "items": {
+          "$ref": "#/$defs/RunInfo"
+        },
+        "title": "Recent Runs",
+        "type": "array"
       }
     },
     "required": [
@@ -8519,7 +8742,8 @@ Context cost: `tools/list`: 484,372 bytes, about 161,458 tokens (measured 2026-1
       "bindings",
       "streams",
       "errors",
-      "auth"
+      "auth",
+      "recent_runs"
     ],
     "title": "ConnectionGetResult",
     "type": "object"
@@ -9165,6 +9389,109 @@ Context cost: `tools/list`: 484,372 bytes, about 161,458 tokens (measured 2026-1
         "title": "IncrementalLane",
         "type": "object"
       },
+      "RunInfo": {
+        "additionalProperties": false,
+        "description": "One of the connection's last runs (P24.05): the panel's run history and ``connection_get``'s\n``recent_runs``. Queue state only; no row count is stored per job (U-01: nothing computed).",
+        "properties": {
+          "stream": {
+            "title": "Stream",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "running",
+              "done",
+              "failed",
+              "queued"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "window_start": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Window Start"
+          },
+          "window_end": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Window End"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "error_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Kind"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          }
+        },
+        "required": [
+          "stream",
+          "kind",
+          "status",
+          "window_start",
+          "window_end",
+          "started_at",
+          "finished_at",
+          "error_kind",
+          "error"
+        ],
+        "title": "RunInfo",
+        "type": "object"
+      },
       "StreamInfo": {
         "additionalProperties": false,
         "properties": {
@@ -9664,6 +9991,14 @@ Context cost: `tools/list`: 484,372 bytes, about 161,458 tokens (measured 2026-1
       "auth": {
         "$ref": "#/$defs/ConnectionAuth",
         "description": "The auth recovery state (P16.05)."
+      },
+      "recent_runs": {
+        "description": "The connection's last 10 started runs, newest first, as the panel's run history shows them (P24.05): stream, kind, status, window, start and finish, error_kind and a failed run's error summary (first line, credential shapes masked, untrusted). No row counts and no raw error bodies.",
+        "items": {
+          "$ref": "#/$defs/RunInfo"
+        },
+        "title": "Recent Runs",
+        "type": "array"
       }
     },
     "required": [
@@ -9676,7 +10011,8 @@ Context cost: `tools/list`: 484,372 bytes, about 161,458 tokens (measured 2026-1
       "bindings",
       "streams",
       "errors",
-      "auth"
+      "auth",
+      "recent_runs"
     ],
     "title": "ConnectionGetResult",
     "type": "object"
@@ -26237,6 +26573,109 @@ Context cost: `tools/list`: 484,372 bytes, about 161,458 tokens (measured 2026-1
         "title": "IncrementalLane",
         "type": "object"
       },
+      "RunInfo": {
+        "additionalProperties": false,
+        "description": "One of the connection's last runs (P24.05): the panel's run history and ``connection_get``'s\n``recent_runs``. Queue state only; no row count is stored per job (U-01: nothing computed).",
+        "properties": {
+          "stream": {
+            "title": "Stream",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "running",
+              "done",
+              "failed",
+              "queued"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "window_start": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Window Start"
+          },
+          "window_end": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Window End"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "error_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Kind"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          }
+        },
+        "required": [
+          "stream",
+          "kind",
+          "status",
+          "window_start",
+          "window_end",
+          "started_at",
+          "finished_at",
+          "error_kind",
+          "error"
+        ],
+        "title": "RunInfo",
+        "type": "object"
+      },
       "StreamInfo": {
         "additionalProperties": false,
         "properties": {
@@ -26736,6 +27175,14 @@ Context cost: `tools/list`: 484,372 bytes, about 161,458 tokens (measured 2026-1
       "auth": {
         "$ref": "#/$defs/ConnectionAuth",
         "description": "The auth recovery state (P16.05)."
+      },
+      "recent_runs": {
+        "description": "The connection's last 10 started runs, newest first, as the panel's run history shows them (P24.05): stream, kind, status, window, start and finish, error_kind and a failed run's error summary (first line, credential shapes masked, untrusted). No row counts and no raw error bodies.",
+        "items": {
+          "$ref": "#/$defs/RunInfo"
+        },
+        "title": "Recent Runs",
+        "type": "array"
       }
     },
     "required": [
@@ -26748,7 +27195,8 @@ Context cost: `tools/list`: 484,372 bytes, about 161,458 tokens (measured 2026-1
       "bindings",
       "streams",
       "errors",
-      "auth"
+      "auth",
+      "recent_runs"
     ],
     "title": "ConnectionGetResult",
     "type": "object"

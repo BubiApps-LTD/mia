@@ -33,6 +33,7 @@ import {
   scheduleText,
   zoneText,
 } from "@/connections/feeds";
+import { fixAction } from "@/connections/fix";
 import { SYNC_EVERY_HINT, SYNC_EVERY_RANGE_ERROR } from "@/connections/sync-every";
 import { SEARCH_LABEL } from "@/components/list-search";
 import { CREDENTIAL_SAVED_LINE, expiryText } from "@/connections/shared";
@@ -204,9 +205,12 @@ class FakeConnections {
       ],
       streams: this.streams,
       errors: this.errors,
+      recent_runs: this.runs,
     };
   }
 
+  /** P24.05: the connection's last runs (`recent_runs`). */
+  runs: NonNullable<ConnectionDetail["recent_runs"]> = [];
   errors: ConnectionDetail["errors"] = [
     {
       stream: "insights_daily",
@@ -567,6 +571,50 @@ describe("connections", () => {
     expect(row).not.toHaveTextContent("No credential");
   });
 
+  it("groups the list by state, failing first, with a count per group (P24.05, mockup 05a)", async () => {
+    const server = new FakeConnections();
+    const base = server.summary();
+    server.listed = [
+      {
+        ...base,
+        connection_id: "c-fresh",
+        display_name: "Fresh one",
+        credential_set: true,
+        expires_at: null,
+      },
+      {
+        ...base,
+        connection_id: "c-demo",
+        display_name: "Demo one",
+        credential_set: false,
+        demo: true,
+      },
+      { ...base, connection_id: "c-off", display_name: "Off one", credential_set: false },
+      {
+        ...base,
+        connection_id: "c-bad",
+        display_name: "Bad one",
+        credential_set: true,
+        status: "auth_error",
+      },
+    ];
+    renderPanel(server, "/connections");
+    const table = await screen.findByRole("table", { name: "Saved connections" });
+    const groups = within(table).getAllByRole("rowgroup").slice(1); // after the header
+    expect(groups.map((g) => g.getAttribute("aria-label"))).toEqual([
+      "Failing (1)",
+      "Fresh (1)",
+      "Off (1)",
+      "Demo data (1)",
+    ]);
+    expect(
+      within(groups[0] as HTMLElement).getByRole("row", { name: /Bad one/ }),
+    ).toBeInTheDocument();
+    expect(
+      within(groups[3] as HTMLElement).getByRole("row", { name: /Demo one/ }),
+    ).toBeInTheDocument();
+  });
+
   it("opens the catalog from the header in a dialog with Close and Esc", async () => {
     renderPanel(new FakeConnections(), "/connections");
     await screen.findByRole("table", { name: "Saved connections" });
@@ -874,6 +922,94 @@ describe("connections", () => {
     );
     // P15.06: the summary counts open errors only (requirement changed from "1 recent error")
     expect(screen.getByLabelText("Status summary")).toHaveTextContent("1 open error");
+  });
+
+  it("a failing connection says its cause, its last success and one fix action (P24.05)", async () => {
+    const server = new FakeConnections();
+    server.credential = { token: "x" };
+    server.status = "auth_error";
+    server.lastSyncAt = "2026-10-31T11:00:00Z";
+    const [first] = server.errors;
+    if (first === undefined) throw new Error("no fixture error");
+    server.errors = [{ ...first, error_kind: "auth" }];
+    renderPanel(server, "/connections/conn-ex");
+    await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
+    const section = screen.getByRole("region", { name: "Sync errors" });
+    const fix = within(section).getByRole("group", { name: "Fix it" });
+    expect(fix).toHaveTextContent("The source rejected the saved key.");
+    expect(fix).toHaveTextContent("Last successful sync 2026-10-31 11:00 UTC");
+    const actions = within(fix).getAllByRole("link");
+    expect(actions.map((a) => a.textContent)).toEqual(["Replace key"]);
+    expect(actions[0]).toHaveAttribute("href", "#connection-credential");
+  });
+
+  it("names one fix per error kind, never a bare retry for a key problem", () => {
+    expect(fixAction("auth", "active")).toMatchObject({
+      label: "Replace key",
+      href: "#connection-credential",
+    });
+    expect(fixAction(null, "auth_error")).toMatchObject({ label: "Replace key" });
+    expect(fixAction("permission", "active")).toMatchObject({ href: "#connection-credential" });
+    expect(fixAction("config_unbound", "active")).toMatchObject({
+      href: "#connection-assignments",
+    });
+    expect(fixAction("unknown_stream", "active")).toMatchObject({ href: "#connection-streams" });
+    expect(fixAction("request_rejected", "active")).toMatchObject({ href: "#connection-streams" });
+    expect(fixAction("egress", "active")).toMatchObject({ href: "/settings/system" });
+    expect(fixAction("transient_exhausted", "active")).toMatchObject({ kind: "sync" });
+    expect(fixAction(null, "active")).toMatchObject({ kind: "sync" });
+    expect(fixAction("something_new", "active")).toMatchObject({ kind: "sync" });
+  });
+
+  it("lists the last runs with time, feed, kind, result and error kind; none says so (P24.05)", async () => {
+    const server = new FakeConnections();
+    server.credential = { token: "x" };
+    renderPanel(server, "/connections/conn-ex");
+    await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
+    expect(screen.getByRole("region", { name: "Recent runs" })).toHaveTextContent("No runs yet");
+  });
+
+  it("shows each recent run as a row, the failed one with its error kind and source text", async () => {
+    const server = new FakeConnections();
+    server.credential = { token: "x" };
+    server.runs = [
+      {
+        stream: "insights_daily",
+        kind: "pull",
+        status: "failed",
+        window_start: null,
+        window_end: null,
+        started_at: "2026-12-21T09:58:00Z",
+        finished_at: "2026-12-21T09:58:01Z",
+        error_kind: "auth",
+        error: "HTTP 401 \u00b7 \u201cInvalid API key.\u201d \u041e\u0448\u0438\u0431\u043a\u0430",
+      },
+      {
+        stream: "campaigns",
+        kind: "backfill",
+        status: "done",
+        window_start: "2026-01-01",
+        window_end: "2026-01-30",
+        started_at: "2026-12-21T07:58:00Z",
+        finished_at: "2026-12-21T07:58:42Z",
+        error_kind: null,
+        error: null,
+      },
+    ];
+    renderPanel(server, "/connections/conn-ex");
+    await screen.findByRole("heading", { level: 1, name: "Example Ads (Studio)" });
+    const table = within(screen.getByRole("region", { name: "Recent runs" })).getByRole("table");
+    const rows = within(table).getAllByRole("row").slice(1);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toHaveTextContent("2026-12-21 09:58 UTC");
+    expect(rows[0]).toHaveTextContent("Insights (daily)");
+    expect(rows[0]).toHaveTextContent("Scheduled sync");
+    expect(rows[0]).toHaveTextContent("Failed");
+    expect(rows[0]).toHaveTextContent("Key rejected");
+    expect(rows[0]).toHaveTextContent("\u041e\u0448\u0438\u0431\u043a\u0430");
+    expect(rows[1]).toHaveTextContent("History import");
+    expect(rows[1]).toHaveTextContent("Done");
+    expect(rows[1]).toHaveTextContent("2026-01-01 to 2026-01-30");
   });
 
   it("lists open sync errors first and folds resolved ones with a badge and time (P15)", async () => {
@@ -1386,6 +1522,7 @@ describe("connection detail header and sections (P13.10)", () => {
     expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([
       "Sync errors",
       "Data feeds",
+      "Recent runs",
       "Assignments",
       "Credential",
       "Ad changes (optional)",
@@ -2074,9 +2211,13 @@ describe("one source state everywhere (P13.25)", () => {
     renderPanel(server, "/connections");
     const table = await screen.findByRole("table", { name: "Saved connections" });
     await waitFor(() => {
-      expect(within(table).getAllByRole("row")[1]).toHaveTextContent("Sync failed");
+      expect(within(table).getByRole("row", { name: /Example Ads/ })).toHaveTextContent(
+        "Sync failed",
+      );
     });
-    expect(within(table).getAllByRole("row")[1]).not.toHaveTextContent("Data available");
+    expect(within(table).getByRole("row", { name: /Example Ads/ })).not.toHaveTextContent(
+      "Data available",
+    );
   });
 
   it("lists the owning project of a project-only connection; Not assigned only for an unbound shared one (R-03)", () => {

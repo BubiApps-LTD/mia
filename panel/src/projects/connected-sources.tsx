@@ -35,7 +35,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { HealthBadge, KindBadge, SyncLine, SyncNowButton } from "@/connections/parts";
 import { projectConnections } from "@/projects/overview-state";
-import { assignedParts, useProjectUpdate } from "@/projects/shared";
+import { assignedParts, partsSummary, useProjectUpdate } from "@/projects/shared";
 import { ProviderDialog } from "@/sources/provider-dialog";
 import { ProviderMark } from "@/sources/provider-mark";
 import { isProviderId } from "@/sources/shared";
@@ -147,6 +147,7 @@ function SourceRow({
 }) {
   const shared = c.level === "account";
   const parts = assignedParts(bindings);
+  const summary = partsSummary(parts);
   return (
     <div
       className="flex items-start gap-3 rounded-lg border border-border p-3"
@@ -160,12 +161,31 @@ function SourceRow({
           <HealthBadge connection={c} />
         </div>
         <SyncLine connection={c} className="block text-sm text-muted-foreground" />
-        <p className="text-sm" data-assigned="">
-          {parts.length === 0
-            ? "Everything this key reads belongs to this project."
-            : parts.map((part, index) => (
-                <span key={`${part.words}/${part.id}`}>
-                  {index === 0 ? null : " · "}
+        {summary === null ? (
+          <p className="text-sm" data-assigned="">
+            {parts.length === 0
+              ? "Everything this key reads belongs to this project."
+              : parts.map((part, index) => (
+                  <span key={`${part.words}/${part.id}`}>
+                    {index === 0 ? null : " · "}
+                    {part.words}{" "}
+                    {part.name === null ? (
+                      <span className="font-mono text-muted-foreground">{part.id}</span>
+                    ) : (
+                      <>
+                        {part.name} <span className="text-muted-foreground">({part.id})</span>
+                      </>
+                    )}
+                  </span>
+                ))}
+          </p>
+        ) : (
+          // P24.05 (X-06): many parts read as a count; their names and IDs wait in the disclosure
+          <details className="text-sm" data-assigned="">
+            <summary className="cursor-pointer">{summary} assigned</summary>
+            <ul className="mt-1 space-y-0.5 pl-4">
+              {parts.map((part) => (
+                <li key={`${part.words}/${part.id}`}>
                   {part.words}{" "}
                   {part.name === null ? (
                     <span className="font-mono text-muted-foreground">{part.id}</span>
@@ -174,9 +194,11 @@ function SourceRow({
                       {part.name} <span className="text-muted-foreground">({part.id})</span>
                     </>
                   )}
-                </span>
+                </li>
               ))}
-        </p>
+            </ul>
+          </details>
+        )}
       </div>
       {/* R-06: Sync now on each row, so a first sync never waits on a trip to the connection page */}
       {c.sync.can_sync_now || c.sync.activity !== "idle" ? (

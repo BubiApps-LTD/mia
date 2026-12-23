@@ -18,7 +18,7 @@ export function proposal(id: string, overrides: Partial<Proposal> = {}): Proposa
   return {
     proposal_id: id,
     project_id: "p-puzzle",
-    project_name: "Puzzle Pals",
+    project_name: "Kite Notes",
     proposed_by: "Claude Code",
     created_at: "2026-12-21T14:00:00Z",
     expires_at: "2026-12-22T14:00:00Z",
@@ -27,7 +27,7 @@ export function proposal(id: string, overrides: Partial<Proposal> = {}): Proposa
       {
         action_id: `${id}-a1`,
         action_type: "set_budget",
-        entity: "Puzzle Pals android us",
+        entity: "Kite Notes android us",
         source: "google_ads",
         status: "pending_approval",
       },
@@ -154,7 +154,7 @@ export function session(
     actor_kind: "agent",
     actor: `Agent ${token}`,
     token_id: token,
-    projects: [{ project_id: "p-puzzle", name: "Puzzle Pals" }],
+    projects: [{ project_id: "p-puzzle", name: "Kite Notes" }],
     summary: `${String(calls)} calls: sql_query`,
     detail: null,
     error: false,
