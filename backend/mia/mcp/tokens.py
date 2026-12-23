@@ -81,12 +81,12 @@ from typing import Any, Final
 
 import anyio.to_thread
 from mcp.server.auth.provider import AccessToken
-from sqlalchemy import Connection, Engine, delete, insert, select, update
+from sqlalchemy import Connection, Engine, delete, func, insert, select, update
 from sqlalchemy.exc import IntegrityError
 
 from mia.mcp.sandbox.precheck import SCHEMAS
 from mia.state.db import immediate
-from mia.state.schema import mcp_token_projects, mcp_tokens
+from mia.state.schema import mcp_calls, mcp_token_projects, mcp_tokens
 from mia.state.schema import projects as projects_table
 from mia.state.settings import set_setting
 from mia.state.setup import setup_completed, store_setup_token, stored_setup_token
@@ -252,6 +252,9 @@ class TokenInfo:
     """ISO 8601 UTC; ``None`` = never."""
     expired: bool = False
     """The expiry has passed (at the time the list was read)."""
+    last_call_at: str | None = None
+    """The newest ``mcp_calls.called_at`` of the token (P24.06); ``None`` = no call yet. Read from the call
+    log in one grouped query, never stored on the token."""
 
     @property
     def active(self) -> bool:
@@ -448,6 +451,15 @@ class TokenStore:
                 ).order_by(mcp_tokens.c.created_at, mcp_tokens.c.token_id)
             ).all()
             bound = _projects_by_token(conn.execute(select(mcp_token_projects)).all())
+            # P24.06: the last call per token, one grouped query over the audit (ISO text sorts by time)
+            last_call = {
+                token_id: called_at
+                for token_id, called_at in conn.execute(
+                    select(mcp_calls.c.token_id, func.max(mcp_calls.c.called_at))
+                    .where(mcp_calls.c.token_id.is_not(None))
+                    .group_by(mcp_calls.c.token_id)
+                ).all()
+            }
         now = _iso(self._clock())
         return [
             TokenInfo(
@@ -462,6 +474,7 @@ class TokenStore:
                 r.kind,
                 r.expires_at,
                 r.expires_at is not None and now >= r.expires_at,
+                last_call.get(r.token_id),
             )
             for r in rows
         ]

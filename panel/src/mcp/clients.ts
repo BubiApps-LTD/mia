@@ -23,6 +23,7 @@ export const PLACES: readonly { id: AgentPlace; label: string; hint: string }[] 
 export const CLIENTS = [
   { id: "claude_desktop", label: "Claude Desktop" },
   { id: "claude_code", label: "Claude Code" },
+  { id: "codex", label: "Codex" },
   { id: "chatgpt", label: "ChatGPT" },
   { id: "cursor", label: "Cursor" },
   { id: "other", label: "Other" },
@@ -162,6 +163,26 @@ export function clientSteps(client: ClientId, ctx: ClientContext): ClientStep[] 
           check: true,
         },
       ];
+    case "codex":
+      return [
+        {
+          title: "Add MIA to Codex",
+          text: "Run these in a terminal.",
+          code: [
+            { label: "Codex token variable", text: `export MIA_MCP_TOKEN=${shellQuote(token)}` },
+            {
+              label: "Codex command",
+              text: `codex mcp add mia --url ${shellQuote(ctx.endpoint)} --bearer-token-env-var MIA_MCP_TOKEN`,
+            },
+          ],
+        },
+        {
+          title: "Check the connection",
+          text: "Start Codex, run /mcp and see mia listed.",
+          code: [{ label: "Codex check command", text: "/mcp" }],
+          check: true,
+        },
+      ];
     case "chatgpt":
       return [
         {
@@ -238,6 +259,18 @@ export function clientSteps(client: ClientId, ctx: ClientContext): ClientStep[] 
         },
       ];
   }
+}
+
+/**
+ * The hand-over prompt (P24.06): a fixed English prompt the human pastes into the agent. It names the MCP URL
+ * and the client, never a token (U-08): the human puts the token into the client's settings, not the chat.
+ */
+export function handOverPrompt(client: ClientId, endpoint: string): string {
+  const label = CLIENTS.find((c) => c.id === client)?.label ?? "Other";
+  return `Connect to my MIA server at ${endpoint}.
+Client: ${label}. I set up the client myself; never ask me to paste a token or a key into this chat.
+Call setup_status first and tell me what is missing.
+For a source key, use connection_credential_link and send me the link.`;
 }
 
 /** "Waiting for first call…" until the call log has a call, then "Last call 12 min ago". */

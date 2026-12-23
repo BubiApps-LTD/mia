@@ -133,7 +133,7 @@ S-08 (P3.10): free text from sources (campaign and ad names, reviews, event para
 ## Audit and observability
 
 - Each MCP call is written to `state.sqlite` → the `mcp_calls` table: time, token ID, tool, argument summary (including the full SQL text), duration, row count, error, and since P24.03 the call's project (the `project` argument when it names an existing project the token may read; NULL otherwise and for older calls). No field contains secrets.
-- Recent calls are visible in the "MCP" tab of the panel. The user can watch what the agent asks.
+- Every call is visible on the panel's Activity page (P24.03; the Agents & access page shows each token's last call, P24.06). The user can watch what the agent asks.
 
 **As built (P3.12):** `mia.mcp.audit` + revision `0007`.
 

@@ -17,6 +17,7 @@ import {
   type ClientId,
   clientSteps,
   defaultTokenName,
+  handOverPrompt,
   hasPlaceholder,
   lastCallText,
   placeFor,
@@ -288,6 +289,30 @@ function RemoteBlocker() {
 }
 
 /**
+ * "Hand over to your agent" (P24.06): one Copy button for a fixed prompt naming the MCP URL and the chosen
+ * client. The prompt never holds a token (U-08), so it is shown in full before it is copied.
+ */
+function HandOver({ client, endpoint }: { client: ClientId; endpoint: string }) {
+  const prompt = handOverPrompt(client, endpoint);
+  return (
+    <section className="space-y-3" aria-label="Hand over to your agent">
+      <h2 className="text-lg font-semibold">Hand over to your agent</h2>
+      {/* a quote, not a copy block: the endpoint's one copy block stays in the client's steps (V-26) */}
+      <blockquote className="rounded-md bg-muted p-3 text-sm break-words whitespace-pre-wrap">
+        {prompt}
+      </blockquote>
+      <Button
+        variant="outline"
+        size="sm"
+        onClick={() => void navigator.clipboard.writeText(prompt)}
+      >
+        Copy hand-over prompt
+      </Button>
+    </section>
+  );
+}
+
+/**
  * The connect flow (P13.11, reordered in P13.21 and P20.04), shared by the Agents page and the setup
  * wizard's agent step: 1) the client, 2) where it runs (inferred from the client, X-26), 3) a scoped token
  * named after both, 4) only that client's steps with the real endpoint and the new token filled in, ending
@@ -299,6 +324,7 @@ export function ConnectTab({
   onIssued,
   onSignsIn,
   tryAsking = true,
+  handOver = false,
 }: {
   tab: McpTab;
   issued: McpIssuedToken | null;
@@ -310,6 +336,8 @@ export function ConnectTab({
   onSignsIn?: (signsIn: boolean) => void;
   /** The Agents page ends with questions to try; the wizard's Done step has its own. */
   tryAsking?: boolean;
+  /** The Agents & access page offers the hand-over prompt after the client's steps (P24.06). */
+  handOver?: boolean;
 }) {
   const id = useId();
   const [client, setClient] = useState<ClientId>("claude_desktop");
@@ -379,6 +407,7 @@ export function ConnectTab({
             </h2>
             <ClientSteps client={client} tab={tab} token={issued?.token ?? null} />
           </section>
+          {handOver ? <HandOver client={client} endpoint={tab.endpoint} /> : null}
         </>
       )}
       {tryAsking ? (

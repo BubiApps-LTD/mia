@@ -4299,6 +4299,17 @@
             "title": "Kind",
             "type": "string"
           },
+          "last_call_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Call At"
+          },
           "name": {
             "title": "Name",
             "type": "string"

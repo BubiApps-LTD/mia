@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { useQueryClient } from "@tanstack/react-query";
-import { useId, useState } from "react";
+import { useState } from "react";
 
 import type { McpIssuedToken, McpTab, McpTokenInfo } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
-import { MCP_QUERY_KEY, useMcpCalls, useMcpTab } from "@/api/queries";
+import { MCP_QUERY_KEY, useMcpTab } from "@/api/queries";
 import { QueryFallback } from "@/components/states";
 import { ErrorText } from "@/components/form";
 import {
@@ -24,7 +24,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ConnectTab } from "@/mcp/connect-tab";
 import { OAuthClientsSection } from "@/mcp/oauth-section";
 import { PERMISSION_NAMES, tableAccessText } from "@/mcp/clients";
-import { SELECT_CLASS } from "@/projects/shared";
+import { formatDateTime } from "@/connections/shared";
 import { LocalTime } from "@/components/local-time";
 
 type Project = McpTab["projects"][number];
@@ -34,6 +34,18 @@ function projectsText(token: McpTokenInfo, projects: Project[]): string {
   return token.projects
     .map((id) => projects.find((p) => p.project_id === id)?.name ?? id)
     .join(", ");
+}
+
+/** The revoke dialog's last-call sentence (P24.06, X-24): which token is safe to revoke. */
+function lastCallSentence(at: string | null): string {
+  return at === null ? "No calls yet." : `Last call ${formatDateTime(at)}.`;
+}
+
+/** Who stops working when the token is revoked (P24.06). */
+function stopsSentence(kind: McpTokenInfo["kind"]): string {
+  return kind === "grant"
+    ? "The local agent loses access at its next call, and agent-header stops making tokens for it."
+    : "Every client set up with this token stops working at its next call.";
 }
 
 function TokenRow({ token, projects }: { token: McpTokenInfo; projects: Project[] }) {
@@ -57,10 +69,12 @@ function TokenRow({ token, projects }: { token: McpTokenInfo; projects: Project[
   }
 
   return (
-    <li className="space-y-2 rounded-md border border-border p-3">
+    <li
+      className={`space-y-2 rounded-md border border-border p-3${token.active ? "" : "text-muted-foreground"}`}
+    >
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <div>
-          <p className="font-medium">{token.name}</p>
+        <div className="min-w-0">
+          <p className="font-medium break-words">{token.name}</p>
           <p className="text-sm text-muted-foreground">
             {token.token_id} · created <LocalTime value={token.created_at} />
           </p>
@@ -82,9 +96,7 @@ function TokenRow({ token, projects }: { token: McpTokenInfo; projects: Project[
               <AlertDialogHeader>
                 <AlertDialogTitle>{`Revoke ${token.name}?`}</AlertDialogTitle>
                 <AlertDialogDescription>
-                  {token.kind === "grant"
-                    ? "The local agent loses access at its next call, and agent-header stops making tokens for it."
-                    : "The agent using it loses access at its next call."}
+                  {`${stopsSentence(token.kind)} ${lastCallSentence(token.last_call_at ?? null)} This cannot be undone.`}
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>
@@ -114,14 +126,14 @@ function TokenRow({ token, projects }: { token: McpTokenInfo; projects: Project[
             "Inactive"
           )}
         </dd>
-        {token.expires_at && token.active ? (
+        {token.active ? (
           <>
             <dt className="font-medium">Expires</dt>
-            <dd>
-              <LocalTime value={token.expires_at} />
-            </dd>
+            <dd>{token.expires_at ? <LocalTime value={token.expires_at} /> : "Never"}</dd>
           </>
         ) : null}
+        <dt className="font-medium">Last call</dt>
+        <dd>{token.last_call_at ? <LocalTime value={token.last_call_at} /> : "No calls yet"}</dd>
         <dt className="font-medium">Permissions</dt>
         <dd>{token.scopes.map((s) => PERMISSION_NAMES[s]).join(", ")}</dd>
         <dt className="font-medium">Projects</dt>
@@ -134,118 +146,12 @@ function TokenRow({ token, projects }: { token: McpTokenInfo; projects: Project[
   );
 }
 
-/** The recent MCP tool calls; arguments and errors are what the agent sent and saw (plain text, S-08). */
-export function RecentCalls({ tokens }: { tokens: McpTokenInfo[] }) {
-  const id = useId();
-  const [tokenId, setTokenId] = useState("");
-  // V-38: the list refreshes itself while the tab is open; "Updated …" says how fresh it is
-  const calls = useMcpCalls(tokenId, 15_000);
-  return (
-    <section className="space-y-3" aria-labelledby={`${id}-calls`}>
-      <h2 id={`${id}-calls`} className="text-lg font-semibold">
-        Recent calls
-      </h2>
-      <p className="text-sm text-muted-foreground">
-        What your agents asked MIA, newest first. Arguments are shown as the agent sent them.
-      </p>
-      <div className="flex flex-wrap items-end gap-2">
-        <div className="space-y-1">
-          <label htmlFor={`${id}-token`} className="block text-sm font-medium">
-            Token
-          </label>
-          <select
-            id={`${id}-token`}
-            className={SELECT_CLASS}
-            value={tokenId}
-            onChange={(e) => {
-              setTokenId(e.target.value);
-            }}
-          >
-            <option value="">All tokens</option>
-            {tokens.map((t) => (
-              <option key={t.token_id} value={t.token_id}>
-                {t.name}
-              </option>
-            ))}
-          </select>
-        </div>
-        <Button variant="outline" onClick={() => void calls.refetch()}>
-          Refresh
-        </Button>
-        {calls.dataUpdatedAt === 0 ? null : (
-          <p className="self-center text-sm text-muted-foreground">
-            Updated{" "}
-            {new Date(calls.dataUpdatedAt).toLocaleTimeString(undefined, {
-              hour: "numeric",
-              minute: "2-digit",
-            })}
-          </p>
-        )}
-      </div>
-      <QueryFallback query={calls} label="recent calls" />
-      {calls.data === undefined ? null : calls.data.calls.length === 0 ? (
-        <p className="text-muted-foreground">
-          No requests yet. Ask your agent a question and it shows up here.
-        </p>
-      ) : (
-        <div tabIndex={0} role="region" aria-label="Recent calls table" className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead>
-              <tr className="border-b border-border">
-                <th scope="col" className="p-2">
-                  Time
-                </th>
-                <th scope="col" className="p-2">
-                  Token
-                </th>
-                <th scope="col" className="p-2">
-                  Tool
-                </th>
-                <th scope="col" className="p-2">
-                  Arguments
-                </th>
-                <th scope="col" className="p-2">
-                  Duration
-                </th>
-                <th scope="col" className="p-2">
-                  Rows
-                </th>
-                <th scope="col" className="p-2">
-                  Error
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {calls.data.calls.map((call) => (
-                <tr key={call.call_id} className="border-b border-border align-top">
-                  <td className="p-2 whitespace-nowrap">
-                    <LocalTime value={call.called_at} />
-                  </td>
-                  <td className="p-2">{call.token_name ?? call.token_id ?? "none"}</td>
-                  <td className="p-2">
-                    <code>{call.tool}</code>
-                  </td>
-                  <td className="p-2">
-                    <code className="text-xs break-all whitespace-pre-wrap">{call.arguments}</code>
-                  </td>
-                  <td className="p-2 whitespace-nowrap">{call.duration_ms} ms</td>
-                  <td className="p-2">{call.row_count ?? ""}</td>
-                  <td className="p-2">{call.error ?? ""}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </section>
-  );
-}
-
-type Section = "connect" | "tokens" | "calls";
+type Section = "connect" | "tokens";
 
 /**
- * The Agents page (P13.11): tabs Connect a client (token, client steps, first call, try asking),
- * Access tokens (list, revoke, OAuth clients) and Recent calls. Path `/agents`; `/mcp` is the endpoint.
+ * The Agents & access page (P13.11, P24.06, ADR-0060): tabs Connect your agent (client, token, client steps,
+ * first call, hand-over prompt, try asking) and Access tokens (expiry, last call, revoke, OAuth clients). What
+ * agents did is the Activity page. Path `/agents`; `/mcp` is the endpoint.
  */
 export function McpPage() {
   const tab = useMcpTab();
@@ -258,7 +164,7 @@ export function McpPage() {
   const helperTokens = data?.tokens.filter((t) => t.kind === "helper") ?? [];
   return (
     <section className="space-y-6">
-      <h1 className="text-2xl font-semibold">Agents</h1>
+      <h1 className="text-2xl font-semibold">Agents &amp; access</h1>
       <p className="text-muted-foreground">
         Give each agent its own access token. Limit what it can see, and revoke it any time.
       </p>
@@ -273,12 +179,12 @@ export function McpPage() {
           <TabsList variant="line" aria-label="Agents sections">
             <TabsTrigger value="connect">Connect your agent</TabsTrigger>
             <TabsTrigger value="tokens">Access tokens</TabsTrigger>
-            <TabsTrigger value="calls">Recent calls</TabsTrigger>
           </TabsList>
           <TabsContent value="connect" className="pt-4">
             <ConnectTab
               tab={data}
               issued={issued}
+              handOver
               onIssued={(created) => {
                 setIssued(created);
                 if (created !== null)
@@ -340,9 +246,6 @@ export function McpPage() {
               </section>
             )}
             <OAuthClientsSection />
-          </TabsContent>
-          <TabsContent value="calls" className="pt-4">
-            <RecentCalls tokens={data.tokens} />
           </TabsContent>
         </Tabs>
       )}

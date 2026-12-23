@@ -3784,6 +3784,8 @@ export interface components {
              * @enum {string}
              */
             kind: "token" | "helper" | "grant";
+            /** Last Call At */
+            last_call_at?: string | null;
             /** Name */
             name: string;
             /** Projects */

@@ -18,7 +18,8 @@
   the deterministic Claude Desktop extension ``mia.mcpb`` (``mia.mcp.mcpb.build_mcpb``), the same bytes
   ``mia mcp-bundle`` writes. It holds no token and no user data.
 
-The models keep their names; P20.04 added ``McpPreset`` and the two preset fields of ``McpTab``.
+The models keep their names; P20.04 added ``McpPreset`` and the two preset fields of ``McpTab``; P24.06 added
+``McpTokenInfo.last_call_at`` (the token's newest ``mcp_calls`` row, computed when the list is read).
 
 Token reveal (P17.21, ADR-0045): ``mcp_token_create`` never returns a token. It seals the request (name,
 scopes, projects, tables, the user-level tables switch and whether the setup token asked) in the vault under
@@ -127,6 +128,9 @@ class McpTokenInfo(_Body):
     minted from it."""
     expires_at: str | None = None
     """ISO 8601 UTC; ``None`` = never. An expired token stays listed seven days, then the sweep removes it."""
+    last_call_at: str | None = None
+    """The newest call of this token in the call log (``mcp_calls``), ISO 8601 UTC; ``None`` = no call yet
+    (P24.06). A revoked or expired token keeps its last call."""
 
 
 class McpTab(_Body):
@@ -154,6 +158,7 @@ def token_info(token: TokenInfo) -> McpTokenInfo:
         active=token.active,
         kind=token.kind if token.kind in ("helper", "grant") else "token",  # type: ignore[arg-type]
         expires_at=token.expires_at,
+        last_call_at=token.last_call_at,
     )
 
 

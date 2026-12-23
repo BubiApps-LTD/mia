@@ -421,7 +421,7 @@ cd panel && pnpm exec playwright test e2e/brand.spec.ts e2e/contrast-rendered.sp
 - [x] ⛓P24.01 **P24.03 — Activity page and `activity_list` with export.** Spec: [P24](docs/product/public-readiness-panel-readme-tasks.md#p2403). Kritik yol.
 - [x] ⛓P24.01,P24.12,P19.04,P17.27,P22.06 **P24.04 — One Approvals inbox: ad proposals and held memory edits, every state, the reject sheet and the trail.** Spec: [P24](docs/product/public-readiness-panel-readme-tasks.md#p2404). Kritik yol.
 - [ ] ⛓P24.01,P24.02,P24.04,P20.05 **P24.05 — Project overview, Connections with run history, and Memory.** Spec: [P24](docs/product/public-readiness-panel-readme-tasks.md#p2405). Kritik yol.
-- [ ] ⛓P24.01,P21.03,P21.08,P20.04,P17.21 **P24.06 — Agents & access: presets, expiry, last call, revoke with confirmation, hand-over prompt.** Spec: [P24](docs/product/public-readiness-panel-readme-tasks.md#p2406). Kritik yol.
+- [x] ⛓P24.01,P21.03,P21.08,P20.04,P17.21 **P24.06 — Agents & access: presets, expiry, last call, revoke with confirmation, hand-over prompt.** Spec: [P24](docs/product/public-readiness-panel-readme-tasks.md#p2406). Kritik yol.
 - [ ] ⛓P24.01,P24.04,P16.10,P16.15,P17.27 **P24.07 — Human pages work at 390 px with every state.** Spec: [P24](docs/product/public-readiness-panel-readme-tasks.md#p2407). Kritik yol.
 - [ ] ⛓P24.02,P24.03,P24.04,P24.05,P24.06,P24.07,P24.09,P24.10,P24.11 **P24.08 — Command palette, empty states and operator microcopy without internal words.** Spec: [P24](docs/product/public-readiness-panel-readme-tasks.md#p2408).
 - [x] ⛓P24.01 **P24.09 — System & security page and its MCP counterpart.** Spec: [P24](docs/product/public-readiness-panel-readme-tasks.md#p2409). Kritik yol.

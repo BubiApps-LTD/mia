@@ -1288,3 +1288,71 @@ def test_activity_and_its_export_hold_no_token_session_id_or_link_secret(tmp_pat
     for leak in (issued.token, token_hash, session_id, cookie_hash, link.link_id, link.link_hash):
         assert leak not in everything
     engine.dispose()
+
+
+# --- the Agents & access page after a token is created (P24.06) -------------------------------------------
+
+
+def test_tokens_list_and_the_agents_page_hold_no_token_after_creation(tmp_path: Path) -> None:
+    """P24.06 (U-08): the panel shows a new token once, in the create answer; after that ``tokens_list``,
+    ``GET /api/mcp`` (the Agents & access page's body, with ``last_call_at``) and the ``/agents`` page hold
+    no ``mia_`` token shape and no token hash, even after the token made a call."""
+    import re
+
+    from mia.mcp.tokens import hash_token
+    from mia.panel_api.security import CSRF_HEADER, SESSION_COOKIE, csrf_token
+
+    token_shape = re.compile(r"mia_[A-Za-z0-9_-]{20,}")
+    password = "a panel password for the gate"  # noqa: S105 - a test password
+    spa = tmp_path / "panel"
+    spa.mkdir()
+    (spa / "index.html").write_text("<!doctype html><title>MIA</title><div id=root></div>", encoding="utf-8")
+    with TestClient(create_app(panel_dir=spa), base_url="http://127.0.0.1:8790") as client:
+        boot = setup_code(client)
+        assert client.post("/api/auth/setup", json={"password": password, "code": boot}).status_code == 201
+        session = client.cookies.get(SESSION_COOKIE)
+        assert session is not None
+        created = client.post(
+            "/api/mcp/tokens",
+            json={"name": "Агент 東京 build", "scopes": ["read", "admin"], "projects": None},
+            headers={CSRF_HEADER: csrf_token(session)},
+        )
+        assert created.status_code == 201, created.text
+        token = created.json()["token"]
+        assert token_shape.fullmatch(token)  # shown once, here
+        reply = client.post(
+            "/mcp",
+            json={
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {
+                    "name": "tokens_list",
+                    "arguments": {},
+                    "_meta": {
+                        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                        "io.modelcontextprotocol/clientInfo": {"name": "gate", "version": "0"},
+                        "io.modelcontextprotocol/clientCapabilities": {},
+                    },
+                },
+            },
+            headers={
+                "Accept": "application/json, text/event-stream",
+                "Authorization": f"Bearer {token}",
+                "MCP-Protocol-Version": "2026-07-28",
+                "Mcp-Method": "tools/call",
+                "Mcp-Name": "tokens_list",
+            },
+        )
+        assert reply.status_code == 200, reply.text
+        assert "structuredContent" in reply.json()["result"], reply.text
+        tab = client.get("/api/mcp")
+        assert tab.status_code == 200
+        [listed] = tab.json()["tokens"]
+        assert listed["last_call_at"] is not None  # the call above is the token's last call
+        page = client.get("/agents")
+        assert page.status_code == 200
+        for text in (reply.text, tab.text, page.text):
+            assert token_shape.search(text) is None
+            assert token not in text
+            assert hash_token(token) not in text
