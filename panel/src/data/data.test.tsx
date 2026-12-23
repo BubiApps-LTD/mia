@@ -344,14 +344,38 @@ describe("data page: one project scope (P24.05, ux-audit X-17)", () => {
   });
 });
 
+describe("data page: provenance lines read times in UTC (P24.23)", () => {
+  it("shows the pulled instant of a table's and a freshness provenance line in the one time format", async () => {
+    // OPS-06: the backend's U-03 line carries "2026-10-30T05:05Z"; the screen shows the UTC format
+    const server = new FakeData();
+    const base = server.freshness.bind(server);
+    server.freshness = (scope: string) => ({
+      ...base(scope),
+      provenance:
+        "provenance: MIA project model and sync state (state.sqlite), read 2026-10-31T09:00:00Z",
+    });
+    renderPanel(server, "/data?table=core.ad_campaigns");
+    const notes = await screen.findByRole("region", { name: "Column notes, scrollable" });
+    expect(await within(notes).findByText(/pulled 2026-10-30 05:05 UTC/)).toBeInTheDocument();
+    expect(notes.textContent).not.toMatch(/T\d{2}:\d{2}(:\d{2})?Z/);
+    cleanup();
+    renderPanel(server, "/data?tab=freshness");
+    const fresh = await screen.findByRole("region", {
+      name: "Freshness by connection, scrollable",
+    });
+    expect(
+      await within(fresh).findByText(/state\.sqlite\), read 2026-10-31 09:00 UTC$/),
+    ).toBeInTheDocument();
+    expect(fresh.textContent).not.toMatch(/T\d{2}:\d{2}(:\d{2})?Z/);
+  });
+});
+
 describe("data page: the demo window (P20.06)", () => {
   it("says which dates the demo covers once a demo load fixed them", async () => {
     const server = new FakeData();
     server.demo = { status: "done", window_start: "2025-12-21", window_end: "2026-12-20" };
     renderPanel(server);
-    expect(
-      await screen.findByText("Demo data: 21 Dec 2025 – 20 Dec 2026 (UTC)"),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("Demo data: 2025-12-21 – 2026-12-20 (UTC)")).toBeInTheDocument();
     cleanup();
 
     renderPanel(new FakeData());
@@ -382,7 +406,7 @@ describe("data page: the demo window (P20.06)", () => {
       },
       connection("conn-real", "revenuecat", "RevenueCat · My Real App", "p-real"),
     ];
-    const label = "Demo data: 21 Dec 2025 – 20 Dec 2026 (UTC)";
+    const label = "Demo data: 2025-12-21 – 2026-12-20 (UTC)";
 
     // a demo project's scope: the range shows (the setup state and the connections have both answered)
     renderPanel(server, "/data?project=p-habit");
@@ -433,7 +457,7 @@ describe("data page: the demo window (P20.06)", () => {
         status: "disconnected",
       },
     ];
-    const label = "Demo data: 21 Dec 2025 – 20 Dec 2026 (UTC)";
+    const label = "Demo data: 2025-12-21 – 2026-12-20 (UTC)";
 
     renderPanel(server, "/data?project=p-habit");
     expect(await screen.findByText(label)).toBeInTheDocument();

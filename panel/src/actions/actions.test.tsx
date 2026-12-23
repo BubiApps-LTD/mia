@@ -1154,6 +1154,43 @@ describe("Approvals inbox (P24.04)", () => {
     }
   });
 
+  it("shows MIA-written notes in the UTC time format and keeps an admin note verbatim (P24.23)", async () => {
+    // OPS-06: the engine's read-back note carries an ISO instant; the panel shows it as UTC like every
+    // other time. An admin's own reject note is user text and stays exactly as written (S-08).
+    const server = stateServer();
+    const review = server.proposals.prop_states as ProposalReview;
+    const stamped = "2026-12-21T14:11:00Z";
+    review.events = review.events.map((e) =>
+      e.action_id === "act_mismatch" && e.to_status === "failed"
+        ? { ...e, detail: `read-back at ${stamped}: not applied (daily_budget)` }
+        : e.action_id === "act_rejected" && e.to_status === "rejected"
+          ? { ...e, detail: `Retry after ${stamped}.` }
+          : e,
+    );
+    review.actions = review.actions.map((a) =>
+      a.action_id === "act_rejected" ? { ...a, reject_reason: `Retry after ${stamped}.` } : a,
+    );
+    renderPanel(server, "/actions?view=history&item=act_mismatch");
+    const failed = await screen.findByRole("region", { name: "Selected item" });
+    await within(failed).findByTestId("inbox-state");
+    expect(failed).toHaveTextContent(
+      "read-back at 2026-12-21 14:11 UTC: not applied (daily_budget)",
+    );
+    expect(failed.textContent).not.toContain("T14:11:00Z");
+    cleanup();
+    renderPanel(server, "/actions?view=history&item=act_rejected");
+    const rejected = await screen.findByRole("region", { name: "Selected item" });
+    await within(rejected).findByTestId("inbox-state");
+    expect(rejected).toHaveTextContent(`Your note: Retry after ${stamped}.`);
+    cleanup();
+    renderPanel(server, "/actions/prop_states");
+    const trail = await screen.findByRole("list", { name: "Audit trail" });
+    expect(trail).toHaveTextContent(
+      "read-back at 2026-12-21 14:11 UTC: not applied (daily_budget)",
+    );
+    expect(trail).toHaveTextContent(`Retry after ${stamped}.`);
+  });
+
   it("shows the live and proposed values side by side when blocked, and the switch's place when off", async () => {
     renderPanel(stateServer(), "/actions?view=history&item=act_stale");
     const detail = await screen.findByRole("region", { name: "Selected item" });

@@ -5,6 +5,7 @@ import { useLogs } from "@/api/queries";
 import { QueryFallback } from "@/components/states";
 import { Field } from "@/components/form";
 import { Button } from "@/components/ui/button";
+import { UtcTime } from "@/components/utc-time";
 import { Section } from "./shared";
 import { type LogLevel, LOG_LEVELS } from "./settings-utils";
 
@@ -48,7 +49,7 @@ export function LogsSection() {
           <ol aria-label="Log records" className="space-y-1 font-mono text-xs">
             {logs.data.records.map((record) => (
               <li key={record.seq} className="break-words whitespace-pre-wrap">
-                {record.time.slice(0, 19).replace("T", " ")} {record.level} {record.logger}:{" "}
+                <UtcTime value={record.time} seconds /> {record.level} {record.logger}:{" "}
                 {record.message}
               </li>
             ))}

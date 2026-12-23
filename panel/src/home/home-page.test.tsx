@@ -275,7 +275,7 @@ describe("Home at / (P24.02)", () => {
     };
     renderHome(server);
     expect(
-      await screen.findByRole("heading", { name: "Demo data: 1 Oct 2025 – 30 Sep 2026 (UTC)" }),
+      await screen.findByRole("heading", { name: "Demo data: 2025-10-01 – 2026-09-30 (UTC)" }),
     ).toBeInTheDocument();
     const ask = screen.getByRole("list", { name: "Ask your agent" });
     expect(within(ask).getAllByRole("button")).toHaveLength(2);

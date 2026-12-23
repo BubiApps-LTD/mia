@@ -20,6 +20,7 @@ import {
 
 import type { MemoryProposalView, ProposalListItem } from "@/api/client";
 import type { HeldWrites } from "@/api/queries";
+import { utcInText } from "@/lib/time";
 
 /** The Approvals inbox's URL state (P24.04, X-29): tab, kind filter and the selected item. */
 export interface InboxSearch {
@@ -52,6 +53,15 @@ function state(word: string, icon: LucideIcon, iconName: string, tone: InboxTone
 }
 
 /** A failed or partial outcome whose detail is the engine's read-back (`approval.py`): a mismatch. */
+/**
+ * An event's detail as the screen shows it (P24.23): a note MIA wrote (actor `system`: read-back, refusal,
+ * reconcile notes) has its instants in the one UTC format; an admin's or agent's own text stays verbatim (S-08).
+ */
+export function engineDetail(event: { actor: string; detail: string | null }): string | null {
+  if (event.detail === null) return null;
+  return event.actor === "system" ? utcInText(event.detail) : event.detail;
+}
+
 export function isReadBack(detail: string | null | undefined): boolean {
   return detail?.startsWith("read-back at ") === true;
 }

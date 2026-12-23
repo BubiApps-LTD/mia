@@ -53,6 +53,19 @@ export function utcRange(from: string, to: string): string {
     : `${utcText(from)} – ${utcText(to)}`;
 }
 
+/** An ISO-8601 instant inside free text: a day, "T", a clock (seconds and fraction optional) and a zone. */
+const INSTANT = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})/g;
+
+/**
+ * MIA-written text with its instants in the one format (P24.23): "read-back at 2026-12-21T14:11:00Z: not
+ * applied" → "read-back at 2026-12-21 14:11 UTC: not applied". Only an instant with a zone is rewritten; a
+ * bare day ("2026-12-21") and a zone-less clock stay. Use it only on engine text (system audit notes,
+ * outcomes, provenance lines), never on agent, admin or source free text, which stays as written (S-08).
+ */
+export function utcInText(text: string): string {
+  return text.replace(INSTANT, (instant) => utcText(instant));
+}
+
 /**
  * How long ago (the "Last sync" and "Last call" ages): "Never" before the first one, relative under 7 days
  * ("Just now", "12 min ago", "3 h ago", "2 days ago"), else the UTC day ("2026-10-02"). The exact UTC

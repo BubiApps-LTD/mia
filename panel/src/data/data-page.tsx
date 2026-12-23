@@ -35,6 +35,7 @@ import {
 } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { UtcTime } from "@/components/utc-time";
+import { utcInText } from "@/lib/time";
 import { publishedText } from "@/connections/shared";
 import { ProviderMark } from "@/sources/provider-mark";
 import { demoWindowLabel } from "@/setup/steps";
@@ -135,7 +136,7 @@ function scopeLabel(projects: DataCatalog["projects"], project: string): string 
 function ResultTable({ result, label }: { result: QueryRows; label: string }) {
   return (
     <div className="space-y-2">
-      <p className="text-sm text-muted-foreground">{result.provenance}</p>
+      <p className="text-sm text-muted-foreground">{utcInText(result.provenance)}</p>
       {result.rows.length === 0 ? (
         <p className="text-muted-foreground">No rows.</p>
       ) : (
@@ -475,7 +476,7 @@ function NotesPane({ table, scope }: { table: string; scope: string }) {
         <QueryFallback query={detail} label="the table" shape="detail" />
         {d === undefined ? null : (
           <>
-            <p className="text-xs text-muted-foreground">{d.provenance}</p>
+            <p className="text-xs text-muted-foreground">{utcInText(d.provenance)}</p>
             {d.description === null ? null : <p className="text-sm">{d.description}</p>}
             <dl className="grid grid-cols-[max-content_1fr] gap-x-3 gap-y-1 text-xs">
               <dt className="font-medium">Grain</dt>
@@ -624,7 +625,7 @@ function FreshnessPanel({
         <QueryFallback query={freshness} label="freshness" />
         {f === undefined ? null : (
           <>
-            <p className="text-xs text-muted-foreground">{f.provenance}</p>
+            <p className="text-xs text-muted-foreground">{utcInText(f.provenance)}</p>
             {groups.length === 0 ? (
               <EmptyState
                 compact

@@ -29,6 +29,7 @@ import {
   adState,
   type InboxItem,
   type InboxState,
+  engineDetail,
   isReadBack,
   memoryState,
   memoryTitle,
@@ -416,7 +417,8 @@ function AdDetail({ item }: { item: Extract<InboxItem, { kind: "ad" }> }) {
   }
   const data = review.data;
   const events = data.events.filter((e) => e.action_id === action.action_id);
-  const detail = [...events].reverse().find((e) => e.to_status === action.status)?.detail ?? null;
+  const setBy = [...events].reverse().find((e) => e.to_status === action.status);
+  const detail = setBy === undefined ? null : engineDetail(setBy);
   const state = adState(action.status, detail);
   const current = joined(action.diff.map((d) => d.before));
   const proposed = joined(action.diff.map((d) => d.after));

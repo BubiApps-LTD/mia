@@ -2,7 +2,16 @@
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { aheadText, ageText, localTitle, utcDay, utcRange, utcText, zoneText } from "@/lib/time";
+import {
+  aheadText,
+  ageText,
+  localTitle,
+  utcDay,
+  utcInText,
+  utcRange,
+  utcText,
+  zoneText,
+} from "@/lib/time";
 
 // P24.22 (INDIE-05, GROWTH-08, OPS-06): every time in the panel reads as UTC in one format, from this
 // one helper, with the reader's local time only on hover. No AM/PM, no zone-less clock.
@@ -116,5 +125,45 @@ describe("zoneText", () => {
   it("names a source's publication zone in its short form (V-03)", () => {
     expect(zoneText("America/Los_Angeles", new Date("2026-12-23T12:00:00Z"))).toBe("PST");
     expect(zoneText("Not/AZone")).toBe("Not/AZone");
+  });
+});
+
+// P24.23 (OPS-06, GROWTH-08, INDIE-05): MIA-written text (read-back and audit notes, provenance lines)
+// carries ISO instants; the panel shows them in the same UTC format as every other time.
+describe("utcInText", () => {
+  it("rewrites the instant of a read-back note", () => {
+    expect(utcInText("read-back at 2026-12-21T14:11:00Z: not applied (daily_budget)")).toBe(
+      "read-back at 2026-12-21 14:11 UTC: not applied (daily_budget)",
+    );
+  });
+
+  it("converts an offset instant with a fraction of a second", () => {
+    expect(
+      utcInText("dispatch intent k-1; live state checked at 2026-12-21T14:11:00.5+03:00"),
+    ).toBe("dispatch intent k-1; live state checked at 2026-12-21 11:11 UTC");
+  });
+
+  it("reads a minute-only instant and several instants in one line", () => {
+    expect(
+      utcInText("core.ad_campaigns (pulled 2026-10-30T05:05Z), ads (pulled 2026-10-31T23:59:59Z)"),
+    ).toBe("core.ad_campaigns (pulled 2026-10-30 05:05 UTC), ads (pulled 2026-10-31 23:59 UTC)");
+  });
+
+  it("leaves text without an instant unchanged", () => {
+    expect(utcInText("the platform refused it: quota; nothing was sent")).toBe(
+      "the platform refused it: quota; nothing was sent",
+    );
+    expect(utcInText("")).toBe("");
+  });
+
+  it("keeps Cyrillic and CJK neighbours intact", () => {
+    expect(utcInText("Кампания 2026-12-21T14:11:00Z 予算")).toBe(
+      "Кампания 2026-12-21 14:11 UTC 予算",
+    );
+  });
+
+  it("does not touch a bare day or a zone-less clock", () => {
+    expect(utcInText("window 2026-12-21 to 2026-12-22")).toBe("window 2026-12-21 to 2026-12-22");
+    expect(utcInText("local 2026-12-21T14:11:00 only")).toBe("local 2026-12-21T14:11:00 only");
   });
 });

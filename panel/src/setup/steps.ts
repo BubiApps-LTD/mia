@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import type { AuthStatus, SetupState } from "@/api/client";
+import { utcDay } from "@/lib/time";
 
 /**
  * The nine steps of the first-launch wizard (docs/panel/panel.md#setup-wizard-first-launch). Since P13.22
@@ -172,39 +173,20 @@ export function shownStep(
   return requested;
 }
 
-const MONTH_NAMES = [
-  "Jan",
-  "Feb",
-  "Mar",
-  "Apr",
-  "May",
-  "Jun",
-  "Jul",
-  "Aug",
-  "Sep",
-  "Oct",
-  "Nov",
-  "Dec",
-] as const;
-
-/** `2026-12-20` as "20 Dec 2026"; the date is a UTC day, so no time zone shifts it. */
-function utcDay(iso: string): string | null {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
-  if (match === null) return null;
-  const [, year, month, day] = match;
-  const name = MONTH_NAMES[Number(month) - 1];
-  return name === undefined ? null : `${String(Number(day))} ${name} ${year ?? ""}`;
+/** A `YYYY-MM-DD` UTC day as the panel writes days (`utcDay`, P24.23); null for anything else. */
+function demoDay(day: string): string | null {
+  return /^\d{4}-\d{2}-\d{2}$/.test(day) && !Number.isNaN(Date.parse(day)) ? utcDay(day) : null;
 }
 
 /**
  * The dates the demo covers (P20.06), as the wizard's step 4, Done and the Data page show them:
- * "Demo data: 21 Dec 2025 – 20 Dec 2026 (UTC)"; null before the first demo load fixed the window.
+ * "Demo data: 2025-12-21 – 2026-12-20 (UTC)"; null before the first demo load fixed the window.
  */
 export function demoWindowLabel(
   demo: { window_start?: string | null; window_end?: string | null } | undefined,
 ): string | null {
   if (demo?.window_start == null || demo.window_end == null) return null;
-  const start = utcDay(demo.window_start);
-  const end = utcDay(demo.window_end);
+  const start = demoDay(demo.window_start);
+  const end = demoDay(demo.window_end);
   return start === null || end === null ? null : `Demo data: ${start} – ${end} (UTC)`;
 }

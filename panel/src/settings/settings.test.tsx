@@ -90,7 +90,7 @@ class FakeSettings {
     const all = [
       {
         seq: 2,
-        time: "2026-10-31T09:01:00.000000Z",
+        time: "2026-12-23T18:42:51.123456Z",
         level: "ERROR",
         logger: "mia.sync",
         message: `pull failed: ${HOSTILE}`,
@@ -600,6 +600,19 @@ describe("settings page", () => {
       ).toHaveLength(1);
     });
     expect(server.requests.at(-1)?.path).toMatch(/^\/api\/settings\/logs\?.*level=ERROR/);
+  });
+
+  it("Logs show each record's time in UTC with seconds", async () => {
+    // P24.23 (OPS-06): a log line uses the panel's one time format, not a cut ISO string
+    const server = new FakeSettings();
+    renderPanel(server, "/settings/logs");
+    const records = await screen.findByRole("list", { name: "Log records" });
+    const [first] = within(records).getAllByRole("listitem");
+    expect(first).toHaveTextContent(/^2026-12-23 18:42:51 UTC ERROR mia\.sync:/);
+    expect(first?.querySelector("time")?.getAttribute("dateTime")).toBe(
+      "2026-12-23T18:42:51.123456Z",
+    );
+    expect(records.textContent).not.toMatch(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/);
   });
 
   it("shows about: version, license and the published generation", async () => {

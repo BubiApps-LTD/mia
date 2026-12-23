@@ -656,7 +656,7 @@ describe("setup wizard", () => {
     expect(button("Back")).toBeDisabled();
     await screen.findByText(/The demo data is loaded/);
     // P20.06: step 4's loaded state says which dates the demo covers
-    expect(screen.getByText("Demo data: 21 Dec 2025 – 20 Dec 2026 (UTC)")).toBeInTheDocument();
+    expect(screen.getByText("Demo data: 2025-12-21 – 2026-12-20 (UTC)")).toBeInTheDocument();
     // P22.08: the demo-ready screen lists the API's starter questions, each with its own copy button
     expectStarterQuestions();
     expect(screen.queryByText(FOUNDER_QUESTION)).toBeNull();
@@ -710,7 +710,7 @@ describe("setup wizard", () => {
     // path created no empty project of the owner's (V-13)
     await step("Done");
     expect(screen.getByText("You're set up.")).toBeInTheDocument();
-    expect(screen.getByText("Demo data: 21 Dec 2025 – 20 Dec 2026 (UTC)")).toBeInTheDocument();
+    expect(screen.getByText("Demo data: 2025-12-21 – 2026-12-20 (UTC)")).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "What the setup created" })).toBeNull();
     const checklist = screen.getByRole("region", { name: "Setup checklist" });
     expect(checklist).toHaveTextContent("Encryption key saved");
@@ -1574,10 +1574,10 @@ describe("previousStep and shownStep", () => {
 describe("demoWindowLabel", () => {
   it("shows the UTC days the demo covers, and nothing before the window is fixed", () => {
     expect(demoWindowLabel({ window_start: "2025-12-21", window_end: "2026-12-20" })).toBe(
-      "Demo data: 21 Dec 2025 – 20 Dec 2026 (UTC)",
+      "Demo data: 2025-12-21 – 2026-12-20 (UTC)",
     );
     expect(demoWindowLabel({ window_start: "2027-03-01", window_end: "2028-02-29" })).toBe(
-      "Demo data: 1 Mar 2027 – 29 Feb 2028 (UTC)",
+      "Demo data: 2027-03-01 – 2028-02-29 (UTC)",
     );
     expect(demoWindowLabel({ window_start: null, window_end: null })).toBeNull();
     expect(demoWindowLabel({})).toBeNull();

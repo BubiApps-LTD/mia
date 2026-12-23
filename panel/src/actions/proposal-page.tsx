@@ -17,6 +17,7 @@ import {
   valueText,
   words,
 } from "@/actions/shared";
+import { engineDetail } from "@/actions/inbox";
 import { useRejectChoice } from "@/actions/reject-choice";
 import { StatusBadge } from "@/actions/status-badge";
 import { QueryFallback } from "@/components/states";
@@ -35,6 +36,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { UtcTime } from "@/components/utc-time";
+import { utcInText } from "@/lib/time";
 
 /** The note for the agent under a reject choice, at most `REJECT_TEXT_MAX` characters. */
 export function RejectNote({
@@ -120,7 +122,8 @@ export function RejectForm({
 
 function outcomeText(outcome: ActionOutcome): string {
   const status = statusLabel(outcome.status);
-  return outcome.detail === null ? status : `${status}: ${outcome.detail}`;
+  // the outcome detail is the engine's own note (read-back, refusal): its instants read as UTC (P24.23)
+  return outcome.detail === null ? status : `${status}: ${utcInText(outcome.detail)}`;
 }
 
 /** Refreshes the proposal and the lists after a change. */
@@ -601,7 +604,7 @@ export function ProposalPage({ proposalId }: { proposalId: string }) {
                   <UtcTime value={e.at} /> · <span className="font-mono">{e.action_id}</span>:{" "}
                   {e.from_status ?? "new"} → {e.to_status} ·{" "}
                   <span className="font-mono">{e.actor}</span>
-                  {e.detail === null ? "" : ` · ${e.detail}`}
+                  {e.detail === null ? "" : ` · ${engineDetail(e) ?? ""}`}
                 </li>
               ))}
             </ul>
