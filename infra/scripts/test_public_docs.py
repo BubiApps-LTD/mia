@@ -124,6 +124,12 @@ def faq_problems(text):
                         ('(../LICENSE)', 'AGPL answers link the licence')):
         if needle not in text:
             p.append(f'docs/faq.md: lacks {needle!r} ({why})')
+    # AGPL-3.0 section 13 covers every user who interacts with a modified version over a network, staff included
+    if re.search(r'outside (?:your|the) (?:organi[sz]ation|company|team)', text, re.I):
+        p.append('docs/faq.md: the licence answer limits section 13 to users outside the organization; the '
+                 'licence covers all users interacting with a modified MIA over a network')
+    if 'section 13' not in text:
+        p.append('docs/faq.md: the licence answer does not name section 13 of the licence')
     return p
 
 
@@ -288,6 +294,8 @@ def test_checkers_catch_breaks():
     assert trust_problems('An agent with Docker access is an administrator.')
     assert len(data_location_problems('## Where does my data go?\n\nmia-data, mia-keys.\n')) == 4
     assert faq_problems('Who is right? days MIA recorded (../LICENSE) Why do they differ?')
+    assert faq_problems('Why do they differ? days MIA recorded (../LICENSE) section 13 only if people outside '
+                        'your organization use it')
     # memory constants
     env = doc_claims.constants(os.path.join(REPO, BUDGET))
     claims = {'claims': [{'page': 'docs/memory.md', 'values': ['8,400'],

@@ -18,7 +18,7 @@ They count different things: a network counts the installs it attributes to its 
 
 ## Can my company run it internally without publishing anything?
 
-Yes. Running MIA for your own team, even modified, publishes nothing. The licence asks for your changes only if you let people outside your organization use a modified MIA over a network. Your agent and your scripts talk to MIA over HTTP and keep their own licence. The terms are in the [licence](../LICENSE) (AGPL-3.0-only); this answer is not legal advice.
+Yes. Running MIA for your own team publishes nothing to the world. If you modify MIA, section 13 of the licence asks you to offer the source of your modified version to everyone who uses it over a network, your own staff included; running an unmodified MIA asks nothing of you. Your agent and your scripts talk to MIA over HTTP and keep their own licence. The terms are in the [licence](../LICENSE) (AGPL-3.0-only); this answer is not legal advice.
 
 ## Why do contributors sign a CLA?
 
