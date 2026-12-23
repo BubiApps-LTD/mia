@@ -157,7 +157,12 @@ class ProposalReview(_Body):
 class ActionBrief(_Body):
     action_id: str
     source: str
+    connection_id: str
+    """The ad connection the action targets, so the panel names the campaign from that connection's synced
+    campaigns (two platforms can share a campaign ID; P24.26)."""
     entity: str
+    campaign_id: str
+    """The campaign the entity belongs to, as the live read reported it at proposal time (P24.26)."""
     action_type: str
     status: str
 

@@ -102,7 +102,7 @@ const PAGES: Record<string, { path: string; text: string; signedOut?: true }> = 
   "/agents": { path: "/agents", text: "Agents & access" },
   "/actions": { path: "/actions", text: "Approvals" },
   "/actions/guardrails": { path: "/actions/guardrails", text: "Guardrails" },
-  "/actions/$proposalId": { path: "/actions/prop_1", text: "Suggested change prop_1" },
+  "/actions/$proposalId": { path: "/actions/prop_1", text: "Suggested change" },
   "/oauth/callback": { path: "/oauth/callback", text: "Signing in" },
 };
 

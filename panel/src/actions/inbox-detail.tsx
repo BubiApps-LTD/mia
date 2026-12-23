@@ -16,7 +16,9 @@ import {
 import {
   actionCurrency,
   actionLabel,
+  campaignNamesOf,
   engineDetailText,
+  entityLabel,
   fieldLabel,
   fieldValueText,
   platformLabel,
@@ -24,6 +26,7 @@ import {
   type RejectCode,
   rejectCodeLabel,
 } from "@/actions/shared";
+import { CampaignNote } from "@/actions/campaign-note";
 import { RejectNote } from "@/actions/proposal-page";
 import { useRejectChoice } from "@/actions/reject-choice";
 import {
@@ -413,6 +416,7 @@ function joined(action: ActionReview, side: "before" | "after"): string {
 function AdDetail({ item }: { item: Extract<InboxItem, { kind: "ad" }> }) {
   const review = useProposalReview(item.proposal.proposal_id);
   const settings = useWriteSettings();
+  const names = campaignNamesOf(settings.data);
   const client = useApi();
   const queryClient = useQueryClient();
   const [confirming, setConfirming] = useState(false);
@@ -453,8 +457,13 @@ function AdDetail({ item }: { item: Extract<InboxItem, { kind: "ad" }> }) {
       <header className="space-y-1">
         <InboxStateBadge state={state} />
         <h2 className="text-lg font-semibold break-words">
-          {`${actionLabel(action.action_type)} on ${action.entity}`}
+          {`${actionLabel(action.action_type)} on ${entityLabel(action.entity, action.campaign_id, action.connection_id, names)}`}
         </h2>
+        <CampaignNote
+          campaignId={action.campaign_id}
+          connectionId={action.connection_id}
+          names={names}
+        />
         <p className="text-sm break-words text-muted-foreground">
           {platformLabel(action.source)}
           {action.connection_name === null ? null : ` · ${action.connection_name}`} · project{" "}
@@ -474,7 +483,7 @@ function AdDetail({ item }: { item: Extract<InboxItem, { kind: "ad" }> }) {
             onApply={() => {
               setConfirming(true);
             }}
-            note="Enter never applies; click Apply or press Space on it. You approve on the full review, where MIA re-checks the guardrails and asks you to confirm it is you when needed."
+            note="Enter never applies; click Apply or press Space on it. You approve on the full review, where MIA checks the guardrails again and asks for your password when needed."
           />
           <AlertDialog open={confirming} onOpenChange={setConfirming}>
             <AlertDialogContent>

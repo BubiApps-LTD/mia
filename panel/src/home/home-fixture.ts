@@ -29,6 +29,8 @@ export function proposal(id: string, overrides: Partial<Proposal> = {}): Proposa
         action_type: "set_budget",
         entity: "Kite Notes android us",
         source: "google_ads",
+        connection_id: "conn-google",
+        campaign_id: "",
         status: "pending_approval",
       },
     ],

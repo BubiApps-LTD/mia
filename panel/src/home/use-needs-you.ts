@@ -7,6 +7,7 @@ import {
   useOpenRequests,
   useUnassigned,
 } from "@/api/queries";
+import { useCampaignNames } from "@/actions/shared";
 import { type NeedsYou, needsYou } from "@/home/needs-you";
 
 /**
@@ -19,6 +20,7 @@ export function useNeedsYou(): NeedsYou & { failed: string[] } {
   const connections = useConnections();
   const openRequests = useOpenRequests();
   const unassigned = useUnassigned();
+  const campaignNames = useCampaignNames();
   const failed = [
     ...(actions.isError ? ["approvals"] : []),
     ...held.failed.map((p) => `held memory edits of ${p}`),
@@ -33,6 +35,7 @@ export function useNeedsYou(): NeedsYou & { failed: string[] } {
       connections: connections.data,
       openRequests: openRequests.data,
       unassigned: unassigned.data,
+      campaignNames,
     }),
     failed,
   };

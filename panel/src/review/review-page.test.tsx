@@ -51,6 +51,21 @@ const FORM = {
   read_tables: ["core.fact_ad_spend_daily", "core.dim_campaign"],
 };
 
+/** The write settings' synced campaigns: only what the review page reads (P24.26). */
+const SETTINGS = {
+  platforms: [
+    {
+      platform: "meta_ads",
+      accounts: [
+        {
+          connection_id: "conn-meta",
+          campaigns: [{ campaign_id: "c1", name: "Kite Notes android us" }],
+        },
+      ],
+    },
+  ],
+};
+
 function panel(
   authenticated: boolean,
   posted: unknown[] = [],
@@ -69,6 +84,8 @@ function panel(
       let status = 200;
       if (path === "/api/auth/status") {
         body = { setup_required: false, authenticated, totp_enabled: totp, csrf_token: "t" };
+      } else if (path === "/api/actions/settings" && authenticated) {
+        body = SETTINGS; // P24.26: the synced campaign names
       } else if (path === `/api/review/${LINK}` && !authenticated) {
         status = 401;
         body = { detail: "login required" };
@@ -123,7 +140,13 @@ describe("single-use action review page (P17.27)", () => {
     // P17 review r1: the ad-account connection and the parent campaign, as the Actions page shows them
     const target = screen.getByLabelText("Account and campaign");
     expect(target).toHaveTextContent("Shared Meta");
+    // P24.26: the campaign by its synced name on the phone page, the ID small beneath it
+    expect(await screen.findByText("Kite Notes android us")).toBeInTheDocument();
+    expect(target).toHaveTextContent("Shared Meta · Kite Notes android us");
     expect(target).toHaveTextContent("campaign c1");
+    expect(
+      screen.getByText(/^Pause or resume a campaign on Kite Notes android us/),
+    ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /approve all/i })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Approve and apply" }));

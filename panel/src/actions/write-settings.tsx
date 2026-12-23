@@ -11,10 +11,13 @@ import {
   actionHint,
   actionLabel,
   constraintText,
+  campaignNamesOf,
+  ENTITY_WORDS,
+  entityName,
   platformLabel,
   RULE_LABELS,
+  sentence,
   UNDO_NOTICE,
-  words,
 } from "@/actions/shared";
 import { accountLabel } from "@/lib/ad-account";
 import { EmptyState, QueryFallback } from "@/components/states";
@@ -252,12 +255,6 @@ function AccountLimits({ platforms }: { platforms: PlatformSettings[] }) {
   );
 }
 
-/** "set_daily_budget" -> "Set daily budget". */
-function sentence(name: string): string {
-  const text = words(name);
-  return text.charAt(0).toUpperCase() + text.slice(1);
-}
-
 function Platform({ platform }: { platform: PlatformSettings }) {
   const client = useApi();
   const change = useSettingsChange();
@@ -421,26 +418,6 @@ function LimitsForm({ limits }: { limits: LimitInfo[] }) {
   );
 }
 
-/**
- * A ceiling's entity in words: the synced campaign's name, else "Campaign 123". `campaigns` is the ceiling's
- * own connection's campaigns, as two platforms can share a campaign ID (P13.29).
- */
-function entityName(entity: string, campaigns: Map<string, string | null> | undefined): string {
-  const slash = entity.indexOf("/");
-  if (slash < 0) return entity;
-  const kind = entity.slice(0, slash);
-  const id = entity.slice(slash + 1);
-  const name = kind === "campaign" ? campaigns?.get(id) : undefined;
-  if (name !== undefined && name !== null) return name;
-  return `${ENTITY_WORDS[kind] ?? sentence(kind)} ${id}`;
-}
-
-const ENTITY_WORDS: Record<string, string> = {
-  campaign: "Campaign",
-  adset: "Ad set",
-  adgroup: "Ad group",
-};
-
 /** The entity kinds a daily budget change targets on `platform` (Meta ad sets, TikTok ad groups too). */
 function budgetKinds(settings: WriteSettings, platform: string | undefined): string[] {
   const kinds = settings.platforms
@@ -478,11 +455,7 @@ function Ceilings({ settings }: { settings: WriteSettings }) {
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
   const nameOf = (id: string) => accounts.find((a) => a.connection_id === id)?.label ?? id;
-  const campaignNames = new Map(
-    accounts.map(
-      (a) => [a.connection_id, new Map(a.campaigns.map((c) => [c.campaign_id, c.name]))] as const,
-    ),
-  );
+  const campaignNames = campaignNamesOf(settings);
 
   async function save(
     body: { connection_id: string; entity: string; amount: string | null; currency: string | null },

@@ -2418,6 +2418,10 @@ export interface components {
             action_id: string;
             /** Action Type */
             action_type: string;
+            /** Campaign Id */
+            campaign_id: string;
+            /** Connection Id */
+            connection_id: string;
             /** Entity */
             entity: string;
             /** Source */

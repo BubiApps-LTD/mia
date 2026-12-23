@@ -159,7 +159,7 @@ export function crumbsFor(pathname: string, names: CrumbNames = {}): Crumb[] {
     return [{ label: "Connections", link: { to: "/connections" } }, { label: "Provider sign-in" }];
   if (first === "actions") {
     if (second === undefined) return [{ label: "Approvals" }];
-    const label = second === "guardrails" ? "Guardrails" : `Suggested change ${second}`;
+    const label = second === "guardrails" ? "Guardrails" : "Suggested change";
     return [{ label: "Approvals", link: { to: "/actions" } }, { label }];
   }
   if (path === "/data") return [{ label: "Data" }];

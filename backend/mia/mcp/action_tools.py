@@ -218,7 +218,11 @@ class _Out(BaseModel):
 class ActionSummary(BaseModel):
     action_id: str
     source: str
+    connection_id: str = Field(description="The ad connection the action targets.")
     entity: str
+    campaign_id: str = Field(
+        description="The campaign the entity belongs to, as the live read reported it when proposed."
+    )
     action_type: str
     status: str
 

@@ -573,6 +573,11 @@ async def test_the_tool_layer_runs_evidence_in_the_sandbox_and_matches_its_schem
         assert got.events[0].to_status == "pending_approval"
         listed = ListResult.model_validate(tools.list_actions(caller, "p1", None, None))
         assert [p.proposal_id for p in listed.proposals] == [pid]
+        # P24.26: the summary carries the action's stored connection and campaign, still project-scoped
+        (summary,) = listed.proposals[0].actions
+        assert (summary.connection_id, summary.campaign_id) == ("conn-shared-ads", "c-alpha")
+        assert summary.connection_id == got.actions[0].connection_id
+        assert listed.proposals[0].project_id == "p1"
         assert listed.pending_approval == 1
         Capabilities.model_validate(tools.capabilities(caller, "p1"))
         cancelled = CancelResult.model_validate(tools.cancel(caller, "p1", pid, None))

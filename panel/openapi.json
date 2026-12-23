@@ -214,6 +214,14 @@
             "title": "Action Type",
             "type": "string"
           },
+          "campaign_id": {
+            "title": "Campaign Id",
+            "type": "string"
+          },
+          "connection_id": {
+            "title": "Connection Id",
+            "type": "string"
+          },
           "entity": {
             "title": "Entity",
             "type": "string"
@@ -230,7 +238,9 @@
         "required": [
           "action_id",
           "source",
+          "connection_id",
           "entity",
+          "campaign_id",
           "action_type",
           "status"
         ],

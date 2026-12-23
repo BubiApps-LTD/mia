@@ -1348,8 +1348,18 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
             "title": "Source",
             "type": "string"
           },
+          "connection_id": {
+            "description": "The ad connection the action targets.",
+            "title": "Connection Id",
+            "type": "string"
+          },
           "entity": {
             "title": "Entity",
+            "type": "string"
+          },
+          "campaign_id": {
+            "description": "The campaign the entity belongs to, as the live read reported it when proposed.",
+            "title": "Campaign Id",
             "type": "string"
           },
           "action_type": {
@@ -1364,7 +1374,9 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
         "required": [
           "action_id",
           "source",
+          "connection_id",
           "entity",
+          "campaign_id",
           "action_type",
           "status"
         ],

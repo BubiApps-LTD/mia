@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import type { ActionReview } from "@/api/client";
+import type { ActionReview, WriteSettings } from "@/api/client";
+import { useWriteSettings } from "@/api/queries";
 import { adState } from "@/actions/inbox";
 import { utcInText } from "@/lib/time";
 
@@ -55,6 +56,83 @@ export function words(name: string): string {
   return name.replaceAll("_", " ");
 }
 
+/** "set_daily_budget" -> "Set daily budget". */
+export function sentence(name: string): string {
+  const text = words(name);
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/** The entity kinds in words: "adset/123" reads "Ad set 123". */
+export const ENTITY_WORDS: Record<string, string> = {
+  campaign: "Campaign",
+  adset: "Ad set",
+  adgroup: "Ad group",
+  ad: "Ad",
+};
+
+/** Per connection ID, its synced campaigns' names by campaign ID (P24.26). */
+export type CampaignNames = ReadonlyMap<string, ReadonlyMap<string, string | null>>;
+
+/** The synced campaign names of every ad account in the write settings (manage/guardrails.py). */
+export function campaignNamesOf(settings: WriteSettings | undefined): CampaignNames {
+  return new Map(
+    (settings?.platforms ?? []).flatMap((p) =>
+      p.accounts.map(
+        (a) => [a.connection_id, new Map(a.campaigns.map((c) => [c.campaign_id, c.name]))] as const,
+      ),
+    ),
+  );
+}
+
+/** The synced campaign names, empty until the write settings load (P24.26). */
+export function useCampaignNames(): CampaignNames {
+  return campaignNamesOf(useWriteSettings().data);
+}
+
+/**
+ * An entity in words: the synced campaign's name, else "Campaign 123". `campaigns` is the entity's own
+ * connection's campaigns, as two platforms can share a campaign ID (P13.29).
+ */
+export function entityName(
+  entity: string,
+  campaigns: ReadonlyMap<string, string | null> | undefined,
+): string {
+  const slash = entity.indexOf("/");
+  if (slash < 0) return entity;
+  const kind = entity.slice(0, slash);
+  const id = entity.slice(slash + 1);
+  const name = kind === "campaign" ? campaigns?.get(id) : undefined;
+  if (name !== undefined && name !== null && name.trim() !== "") return name;
+  return `${ENTITY_WORDS[kind] ?? sentence(kind)} ${id}`;
+}
+
+/** The synced name of the connection's campaign, or null when it was not synced (or has no name). */
+export function campaignName(
+  campaignId: string,
+  connectionId: string,
+  names: CampaignNames,
+): string | null {
+  const name = names.get(connectionId)?.get(campaignId);
+  return name === undefined || name === null || name.trim() === "" ? null : name;
+}
+
+/**
+ * The entity of an ad change in words (P24.26): a campaign by its synced name ("Kite Notes android us"),
+ * an ad set or ad group inside it ("Ad set 1202 in Kite Notes android us"), else "Campaign 123" /
+ * "Ad set 1202". Names are source text: shown as plain text, never cut (S-08).
+ */
+export function entityLabel(
+  entity: string,
+  campaignId: string,
+  connectionId: string,
+  names: CampaignNames,
+): string {
+  const own = entityName(entity, names.get(connectionId));
+  if (entity.startsWith("campaign/")) return own;
+  const parent = campaignName(campaignId, connectionId, names);
+  return parent === null ? own : `${own} in ${parent}`;
+}
+
 /**
  * The panel's plain words for each catalog action type (P13.26, R-07). The catalog's own descriptions carry
  * the parameter syntax agents need over MCP, so the panel never shows them; it uses this map instead.
@@ -85,10 +163,7 @@ const ACTION_TEXT: Record<string, { label: string; hint: string }> = {
 
 /** "Change a daily budget"; an action type the map does not know reads as its words. */
 export function actionLabel(actionType: string): string {
-  const known = ACTION_TEXT[actionType];
-  if (known !== undefined) return known.label;
-  const text = words(actionType);
-  return text.charAt(0).toUpperCase() + text.slice(1);
+  return ACTION_TEXT[actionType]?.label ?? sentence(actionType);
 }
 
 /** One plain sentence on what the action type does; never the catalog's parameter syntax. */

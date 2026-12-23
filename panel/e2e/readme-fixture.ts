@@ -200,6 +200,8 @@ const PENDING = {
       action_id: ACTION_ID,
       action_type: ACTION_TYPE,
       entity: ENTITY,
+      campaign_id: ENTITY.split("/")[1] ?? ENTITY,
+      connection_id: "tiktok-demo-1",
       source: SOURCE,
       status: "pending_approval",
     },
@@ -357,6 +359,33 @@ export function readmeApi(): Record<string, unknown> {
     "/api/projects": PROJECTS.map(([id]) => project(id)),
     "/api/actions": { pending_approval: 1, proposals: [PENDING] },
     [`/api/actions/proposals/${PROPOSAL_ID}`]: REVIEW,
+    // P24.26: the demo account's synced campaign, so the change reads by its name
+    "/api/actions/settings": {
+      master_switch: false,
+      platforms: [
+        {
+          platform: SOURCE,
+          constraints: [],
+          actions: [],
+          accounts: [
+            {
+              connection_id: "tiktok-demo-1",
+              display_name: "Demo sandbox",
+              daily_budget_increase_limit: null,
+              account_id: null,
+              account_name: null,
+              campaigns: [{ campaign_id: ENTITY.split("/")[1] ?? ENTITY, name: CAMPAIGN }],
+            },
+          ],
+        },
+      ],
+      limits: [],
+      ceilings: [],
+      events: [],
+      switch_history: [],
+      reauthentication: "",
+      notice: "",
+    },
     "/api/activity": { events: [AGENT, MEMORY_EVENT], next_cursor: null },
     "/api/activity?kind=agent": { events: [AGENT], next_cursor: null },
     "/api/activity?kind=memory": { events: [MEMORY_EVENT], next_cursor: null },

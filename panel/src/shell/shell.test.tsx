@@ -243,7 +243,7 @@ const PAGES: { path: string; crumbs: string[]; active: string | null }[] = [
   { path: "/actions", crumbs: ["Approvals"], active: "Approvals" },
   {
     path: "/actions/prop_1",
-    crumbs: ["Approvals", "Suggested change prop_1"],
+    crumbs: ["Approvals", "Suggested change"],
     active: "Approvals",
   },
   { path: "/actions/guardrails", crumbs: ["Approvals", "Guardrails"], active: "Approvals" },

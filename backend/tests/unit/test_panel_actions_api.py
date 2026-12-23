@@ -166,6 +166,11 @@ async def test_the_review_shows_the_platform_diff_guardrails_and_the_rationale_a
     assert item["proposal_id"] == proposal["proposal_id"]
     assert item["project_name"] == "Alpha"
     assert [a["status"] for a in item["actions"]] == ["pending_approval"] * 2
+    # P24.26: each action names its stored connection and campaign, so the panel shows the synced name
+    assert [(a["entity"], a["connection_id"], a["campaign_id"]) for a in item["actions"]] == [
+        ("campaign/c1", CONN, "c1"),
+        ("adset/s1", CONN, "c1"),
+    ]
     only_p2 = panel.client.get("/api/actions", params={"project": "p2"}).json()
     assert only_p2["proposals"] == []
     assert panel.client.get("/api/actions", params={"project": "p-gone"}).status_code == 404

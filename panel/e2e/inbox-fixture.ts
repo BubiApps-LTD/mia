@@ -180,7 +180,9 @@ export function inboxFixture(projectId: string, projectName: string) {
         actions: actions.map((a) => ({
           action_id: a.action_id,
           source: a.source,
+          connection_id: a.connection_id,
           entity: a.entity,
+          campaign_id: a.campaign_id,
           action_type: a.action_type,
           status: a.status,
         })),

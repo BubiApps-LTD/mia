@@ -109,6 +109,8 @@ describe("needsYou", () => {
                 action_type: "set_budget",
                 entity: "x",
                 source: "google_ads",
+                connection_id: "conn-google",
+                campaign_id: "",
                 status: "applied",
               },
             ],
@@ -219,6 +221,8 @@ describe("needsYou", () => {
                 action_type: "set_budget",
                 entity: long,
                 source: "google_ads",
+                connection_id: "conn-google",
+                campaign_id: "",
                 status: "pending_approval",
               },
             ],
@@ -232,6 +236,43 @@ describe("needsYou", () => {
       now: NOW,
     });
     expect(result.rows[0]?.detail).toBe(`Агент 東京 ✓ · ${long}`);
+  });
+
+  it("names an ad change by its own connection's synced campaign (P24.26)", () => {
+    const change = (id: string, connection: string, entity: string) => ({
+      action_id: id,
+      action_type: "set_status",
+      entity,
+      source: "google_ads",
+      connection_id: connection,
+      campaign_id: "40417736201",
+      status: "pending_approval",
+    });
+    const result = needsYou({
+      actions: {
+        pending_approval: 3,
+        proposals: [
+          proposal("p-1", {
+            actions: [
+              change("a", "conn-a", "campaign/40417736201"),
+              change("b", "conn-b", "campaign/40417736201"),
+              change("c", "conn-a", "adgroup/1202"),
+            ],
+          }),
+        ],
+      },
+      held: [],
+      connections: [],
+      openRequests: NO_REQUESTS,
+      unassigned: NO_UNASSIGNED,
+      campaignNames: new Map([["conn-a", new Map([["40417736201", "Kite Notes android us"]])]]),
+      now: NOW,
+    });
+    expect(result.rows.map((r) => r.detail)).toEqual([
+      "Claude Code · Kite Notes android us",
+      "Claude Code · Campaign 40417736201",
+      "Claude Code · Ad group 1202 in Kite Notes android us",
+    ]);
   });
 });
 

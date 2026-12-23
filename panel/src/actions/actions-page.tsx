@@ -5,7 +5,8 @@ import { ShieldCheck } from "lucide-react";
 
 import { useActions, useHeldWrites, useWriteSettings } from "@/api/queries";
 import { MasterSwitchBadge } from "@/actions/write-settings";
-import { actionLabel, platformLabel } from "@/actions/shared";
+import { actionLabel, entityLabel, platformLabel, useCampaignNames } from "@/actions/shared";
+import { CampaignNote } from "@/actions/campaign-note";
 import {
   adState,
   decisionsText,
@@ -39,9 +40,10 @@ function InboxRow({
 }) {
   const state =
     item.kind === "ad" ? adState(item.action.status) : memoryState(item.held.proposal_status);
+  const names = useCampaignNames();
   const title =
     item.kind === "ad"
-      ? `${actionLabel(item.action.action_type)} · ${item.action.entity}`
+      ? `${actionLabel(item.action.action_type)} · ${entityLabel(item.action.entity, item.action.campaign_id, item.action.connection_id, names)}`
       : memoryTitle(item.held);
   const who =
     item.kind === "ad"
@@ -66,6 +68,13 @@ function InboxRow({
           </span>
         </span>
         <span className="block text-sm font-medium break-words">{title}</span>
+        {item.kind === "ad" ? (
+          <CampaignNote
+            campaignId={item.action.campaign_id}
+            connectionId={item.action.connection_id}
+            names={names}
+          />
+        ) : null}
         <span className="block text-xs break-words text-muted-foreground">{who}</span>
       </Link>
     </li>

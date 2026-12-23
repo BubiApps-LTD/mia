@@ -13,15 +13,18 @@ import { actorName, adState } from "@/actions/inbox";
 import { Guardrails } from "@/actions/proposal-page";
 import {
   actionCurrency,
+  actionLabel,
   engineDetailText,
+  entityLabel,
   fieldLabel,
   fieldValueText,
   platformLabel,
   type RejectCode,
   statusLabel,
   UNDO_NOTICE,
-  words,
+  useCampaignNames,
 } from "@/actions/shared";
+import { CampaignNote } from "@/actions/campaign-note";
 import { ErrorText } from "@/components/form";
 import {
   type GoneKind,
@@ -217,6 +220,8 @@ function ReviewDecision({
   const [rejecting, setRejecting] = useState(false);
   const [busy, setBusy] = useState(false);
   const action = detail.action;
+  const names = useCampaignNames();
+  const target = entityLabel(action.entity, action.campaign_id, action.connection_id, names);
 
   /** A 401 or 404 of the decision: sign in again, or the link was used or expired in between. */
   function lost(status: number): boolean {
@@ -298,14 +303,19 @@ function ReviewDecision({
         in project {detail.project_name}. Nothing changes until you approve it here; this link works
         once.
       </p>
-      <p className="text-sm text-muted-foreground">
-        {words(action.action_type)} on <span className="font-mono break-all">{action.entity}</span>{" "}
-        · {statusLabel(action.status)} · link expires <UtcTime value={detail.expires_at} />
+      <p className="text-sm break-words text-muted-foreground">
+        {actionLabel(action.action_type)} on {target} · {statusLabel(action.status)} · link expires{" "}
+        <UtcTime value={detail.expires_at} />
       </p>
       <p className="text-sm break-words" aria-label="Account and campaign">
         {platformLabel(action.source)} account{" "}
-        <span className="font-medium">{action.connection_name ?? action.connection_id}</span> ·
-        campaign <span className="font-mono break-all">{action.campaign_id}</span>
+        <span className="font-medium">{action.connection_name ?? action.connection_id}</span> ·{" "}
+        <span className="font-medium">{target}</span>
+        <CampaignNote
+          campaignId={action.campaign_id}
+          connectionId={action.connection_id}
+          names={names}
+        />
       </p>
       <StackedDiff action={action} />
       <Guardrails action={action} />

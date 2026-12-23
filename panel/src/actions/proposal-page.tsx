@@ -9,7 +9,10 @@ import { errorMessage, useApi } from "@/api/context";
 import { ACTIONS_QUERY_KEY, useProposalReview } from "@/api/queries";
 import {
   actionCurrency,
+  actionLabel,
+  type CampaignNames,
   engineDetailText,
+  entityLabel,
   fieldLabel,
   fieldValueText,
   guardrailText,
@@ -19,9 +22,10 @@ import {
   type RejectCode,
   statusLabel,
   UNDO_NOTICE,
-  words,
+  useCampaignNames,
 } from "@/actions/shared";
-import { engineDetail } from "@/actions/inbox";
+import { CampaignNote } from "@/actions/campaign-note";
+import { actorName, adState, engineDetail } from "@/actions/inbox";
 import { useRejectChoice } from "@/actions/reject-choice";
 import { StatusBadge } from "@/actions/status-badge";
 import { QueryFallback } from "@/components/states";
@@ -415,13 +419,20 @@ function Decision({ action, onDone }: { action: ActionReview; onDone: () => void
   );
 }
 
-function ActionCard({ action, onDone }: { action: ActionReview; onDone: () => void }) {
+function ActionCard({
+  action,
+  names,
+  onDone,
+}: {
+  action: ActionReview;
+  names: CampaignNames;
+  onDone: () => void;
+}) {
   return (
     <li className="space-y-3 rounded-lg border border-border bg-card p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="font-semibold">
-          Action {action.seq}: {words(action.action_type)} on{" "}
-          <span className="font-mono">{action.entity}</span>
+          Action {action.seq}: {actionLabel(action.action_type)}
         </h3>
         <p className="flex flex-wrap items-center gap-2 text-sm">
           <span className="sr-only">Status: </span>
@@ -431,9 +442,16 @@ function ActionCard({ action, onDone }: { action: ActionReview; onDone: () => vo
           ) : null}
         </p>
       </div>
-      <p className="text-sm text-muted-foreground">
-        {platformLabel(action.source)} · {action.connection_name ?? action.connection_id} · campaign{" "}
-        <span className="font-mono">{action.campaign_id}</span>
+      <p className="text-sm break-words text-muted-foreground">
+        <span className="font-medium text-foreground">
+          {entityLabel(action.entity, action.campaign_id, action.connection_id, names)}
+        </span>{" "}
+        · {platformLabel(action.source)} · {action.connection_name ?? action.connection_id}
+        <CampaignNote
+          campaignId={action.campaign_id}
+          connectionId={action.connection_id}
+          names={names}
+        />
       </p>
       <DiffTable action={action} />
       {action.platform_notes.length === 0 ? null : (
@@ -462,7 +480,15 @@ function ActionCard({ action, onDone }: { action: ActionReview; onDone: () => vo
   );
 }
 
-function ApproveAll({ proposal, onDone }: { proposal: ProposalReview; onDone: () => void }) {
+function ApproveAll({
+  proposal,
+  names,
+  onDone,
+}: {
+  proposal: ProposalReview;
+  names: CampaignNames;
+  onDone: () => void;
+}) {
   const client = useApi();
   const [expanded, setExpanded] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -536,7 +562,8 @@ function ApproveAll({ proposal, onDone }: { proposal: ProposalReview; onDone: ()
               <ul className="list-disc pl-5 text-sm" aria-label="Changes this approval covers">
                 {eligible.map((a) => (
                   <li key={a.action_id}>
-                    Action {a.seq}: {words(a.action_type)} on {a.entity} (
+                    Action {a.seq}: {actionLabel(a.action_type)} on{" "}
+                    {entityLabel(a.entity, a.campaign_id, a.connection_id, names)} (
                     {a.diff
                       .map(
                         (d) =>
@@ -559,15 +586,37 @@ function ApproveAll({ proposal, onDone }: { proposal: ProposalReview; onDone: ()
   );
 }
 
+/**
+ * The page title in words (P24.26): one action reads "Pause or resume a campaign on Kite Notes android
+ * sea", several "2 suggested changes for Alpha"; never the proposal ID.
+ */
+function proposalTitle(proposal: ProposalReview, names: CampaignNames): string {
+  const [only, ...rest] = proposal.actions;
+  if (only === undefined || rest.length > 0) {
+    return `${String(proposal.actions.length)} suggested changes for ${proposal.project_name}`;
+  }
+  return `${actionLabel(only.action_type)} on ${entityLabel(only.entity, only.campaign_id, only.connection_id, names)}`;
+}
+
+type TrailEvent = ProposalReview["events"][number];
+
+/** "Action 1 · Waiting for you · Capture laptop": the action by its number, the state word, who did it. */
+function trailLine(proposal: ProposalReview, event: TrailEvent): string {
+  const seq = proposal.actions.find((a) => a.action_id === event.action_id)?.seq;
+  const which = seq === undefined ? "Action" : `Action ${String(seq)}`;
+  return `${which} · ${adState(event.to_status).word} · ${actorName(event.actor, proposal.proposed_by)}`;
+}
+
 /** One proposal under review: per action the platform diff first, the agent's rationale below it (S-08). */
 export function ProposalPage({ proposalId }: { proposalId: string }) {
   const review = useProposalReview(proposalId);
+  const names = useCampaignNames();
   const refresh = useRefresh();
   const data = review.data;
   return (
     <section className="space-y-6">
-      <h1 className="text-2xl font-semibold">
-        Suggested change <span className="font-mono">{proposalId}</span>
+      <h1 className="text-2xl font-semibold break-words">
+        {data === undefined ? "Suggested change" : proposalTitle(data, names)}
       </h1>
       <QueryFallback query={review} label="the suggested change" shape="detail" />
       {data === undefined ? null : (
@@ -578,10 +627,10 @@ export function ProposalPage({ proposalId }: { proposalId: string }) {
           </p>
           <ul className="space-y-4" aria-label="Suggested actions">
             {data.actions.map((action) => (
-              <ActionCard key={action.action_id} action={action} onDone={refresh} />
+              <ActionCard key={action.action_id} action={action} names={names} onDone={refresh} />
             ))}
           </ul>
-          <ApproveAll proposal={data} onDone={refresh} />
+          <ApproveAll proposal={data} names={names} onDone={refresh} />
           <p className="text-sm font-medium">{UNDO_NOTICE}</p>
           <section className="space-y-2" aria-labelledby="rationale">
             <h2 id="rationale" className="text-lg font-semibold">
@@ -617,14 +666,25 @@ export function ProposalPage({ proposalId }: { proposalId: string }) {
             </h2>
             <ul className="space-y-1 text-sm" aria-label="Audit trail">
               {data.events.map((e, n) => (
-                <li key={`${e.action_id}-${String(n)}`}>
-                  <UtcTime value={e.at} /> · <span className="font-mono">{e.action_id}</span>:{" "}
-                  {e.from_status ?? "new"} → {e.to_status} ·{" "}
-                  <span className="font-mono">{e.actor}</span>
+                <li key={`${e.action_id}-${String(n)}`} className="break-words">
+                  {trailLine(data, e)} · <UtcTime value={e.at} />
                   {e.detail === null ? "" : ` · ${engineDetail(e) ?? ""}`}
                 </li>
               ))}
             </ul>
+            <details className="text-sm">
+              <summary className="cursor-pointer text-muted-foreground">Technical details</summary>
+              <p className="mt-1 text-muted-foreground">
+                Suggested change ID <span className="font-mono break-all">{data.proposal_id}</span>
+              </p>
+              <ul className="mt-1 space-y-1" aria-label="Audit trail as recorded">
+                {data.events.map((e, n) => (
+                  <li key={`${e.action_id}-${String(n)}`} className="font-mono text-xs break-all">
+                    {e.at} {e.action_id}: {e.from_status ?? "new"} → {e.to_status} · {e.actor}
+                  </li>
+                ))}
+              </ul>
+            </details>
           </section>
         </>
       )}

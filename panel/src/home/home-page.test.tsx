@@ -207,6 +207,8 @@ describe("Home at / (P24.02)", () => {
               action_type: "set_budget",
               entity: long,
               source: "google_ads",
+              connection_id: "conn-google",
+              campaign_id: "",
               status: "pending_approval",
             },
           ],
