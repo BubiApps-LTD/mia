@@ -393,3 +393,66 @@ async def test_open_requests_list_has_no_secret_and_respects_projects(data_dir: 
             await _mcp_requests(client, restricted, project="p2")
         with pytest.raises(ToolError, match="read"):  # without the read scope the tool is refused
             await _mcp_requests(client, Caller("tok-sync", ("sync",), None))
+
+
+_PROPOSER = "tok-a"
+
+
+def _action(engine: Engine, action_id: str, status: str, now: datetime) -> None:
+    """One proposal with one action in ``status``, written straight to the state tables."""
+    from sqlalchemy import insert
+
+    from mia.state.schema import action_proposals, proposal_actions
+
+    at = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+    later = (now + timedelta(hours=24)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    with engine.begin() as conn:
+        conn.execute(
+            insert(action_proposals).values(
+                proposal_id=f"prop-{action_id}", project_id="p1", token_id=_PROPOSER, rationale="",
+                evidence="[]", created_at=at, expires_at=later,
+            )
+        )  # fmt: skip
+        conn.execute(
+            insert(proposal_actions).values(
+                action_id=action_id, proposal_id=f"prop-{action_id}", seq=1, project_id="p1",
+                connection_id="conn-1", source="google_ads", entity="campaign/1", entity_kind="campaign",
+                campaign_id="1", action_type="set_status", params="{}", before_state="{}", after_state="{}",
+                inverse="{}", warnings="[]", live_read_at=at, payload_digest="d" * 64, status=status,
+                updated_at=at,
+            )
+        )  # fmt: skip
+
+
+def test_open_requests_leave_out_pending_sign_ins_and_reviews_of_decided_actions(tmp_path: Path) -> None:
+    """KARAR review r1: the list holds only pages a human can still open. The pending OAuth sign-in row a
+    "Sign in with ..." writes for the provider's return (principal ``sign_in:...``, from the panel or from an
+    agent's page) is no page; a review link whose action was decided in Approvals no longer takes a decision.
+    The agent's own sign-in link and a review of a still pending action stay listed."""
+    from mia.manage.human_requests import open_requests
+
+    engine: Engine = open_state(tmp_path / "state.sqlite")
+    projects = ProjectStore(engine)
+    projects.create_project("Project One", project_id="p1")
+    projects.add_connection("conn-1", source="google_ads", level="account", display_name="Ads")
+    now = datetime.now(UTC)
+    _action(engine, "act_open", "pending_approval", now)
+    _action(engine, "act_rejected", "rejected", now)
+    links = HumanLinkStore(engine)
+    agent_sign_in = links.create("oauth", principal="tok-a", subject="conn-1", project_id="p1", now=now)
+    links.create("oauth", principal="sign_in:panel", subject="conn-1", now=now)
+    links.create(
+        "oauth", principal=f"sign_in:{agent_sign_in.link_hash}", subject="conn-1", project_id="p1", now=now
+    )
+    links.create(
+        "review", principal="tok-a", subject="act_open", payload_digest="d" * 64, project_id="p1", now=now
+    )
+    links.create(
+        "review", principal="tok-a", subject="act_rejected", payload_digest="d" * 64, project_id="p1", now=now
+    )
+
+    rows = open_requests(engine, now=now).requests
+    assert sorted((r.purpose, r.action_id or r.connection_id) for r in rows) == [
+        ("oauth", "conn-1"),
+        ("review", "act_open"),
+    ]

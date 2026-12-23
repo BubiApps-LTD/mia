@@ -7,7 +7,10 @@ and MCP (R-MCP).
 page's "Open requests" section) and of the MCP tool ``human_requests_list``; Home's "Needs you" count of open
 key links reads it too (P24.02). A request is a ``human_links`` row (``mia.state.human_links``) of purpose
 ``credential`` (key entry, a write key when its digest is ``WRITE_KEY_MARK``), ``oauth`` (a source sign-in)
-or ``review`` (one action's review page) that is still unused and unexpired.
+or ``review`` (one action's review page) that is still unused and unexpired. Only pages a human can still
+open count (KARAR review r1): the pending OAuth sign-in a "Sign in with ..." writes for the provider's return
+(principal ``sign_in:...``) is no page, and a review link whose action was decided elsewhere (Approvals) no
+longer takes a decision.
 
 - **No link secret (U-08):** a request carries its purpose, requester, project, what it is for (the
   connection or the action) and when it was made and expires; never the link's clear ID, its hash or its
@@ -23,10 +26,20 @@ from datetime import UTC, datetime
 from typing import Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import Engine, and_, literal_column, select
+from sqlalchemy import Engine, and_, literal_column, not_, or_, select
 
+from mia.actions.state_machine import PENDING
+from mia.manage.user_oauth import SIGN_IN_PREFIX
 from mia.state.human_links import WRITE_KEY_MARK
-from mia.state.schema import connections, human_links, mcp_tokens, oauth_clients, oauth_grants, projects
+from mia.state.schema import (
+    connections,
+    human_links,
+    mcp_tokens,
+    oauth_clients,
+    oauth_grants,
+    projects,
+    proposal_actions,
+)
 
 __all__ = [
     "OPEN_PURPOSES",
@@ -87,7 +100,13 @@ def open_requests(
     an all-projects token), else only links bound to one of those projects (U-09)."""
     at = _iso(datetime.now(UTC) if now is None else now)
     h = human_links.c
-    conditions = [h.purpose.in_(OPEN_PURPOSES), h.used_at.is_(None), h.expires_at > at]
+    conditions = [
+        h.purpose.in_(OPEN_PURPOSES),
+        h.used_at.is_(None),
+        h.expires_at > at,
+        not_(h.principal.startswith(SIGN_IN_PREFIX, autoescape=True)),
+        or_(proposal_actions.c.status.is_(None), proposal_actions.c.status == PENDING),
+    ]
     if project is not None:
         conditions.append(h.project_id == project)
     if projects_allowed is not None:
@@ -108,9 +127,14 @@ def open_requests(
                 connections.c.display_name.label("connection_name"),
             )
             .select_from(
-                human_links.outerjoin(projects, projects.c.project_id == h.project_id).outerjoin(
+                human_links.outerjoin(projects, projects.c.project_id == h.project_id)
+                .outerjoin(
                     connections,
                     and_(h.purpose != "review", connections.c.connection_id == h.subject),
+                )
+                .outerjoin(
+                    proposal_actions,
+                    and_(h.purpose == "review", proposal_actions.c.action_id == h.subject),
                 )
             )
             .where(*conditions)
