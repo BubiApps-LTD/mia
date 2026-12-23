@@ -2277,6 +2277,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/system/doctor": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get System Doctor
+         * @description The installation report of ``mia doctor --json``, secrets redacted (the MCP tool ``system_doctor``).
+         */
+        get: operations["getSystemDoctor"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/unassigned": {
         parameters: {
             query?: never;
@@ -3322,6 +3342,35 @@ export interface components {
         DismissRequest: {
             /** Reason */
             reason?: string | null;
+        };
+        /** DoctorCheck */
+        DoctorCheck: {
+            /** Detail */
+            detail: string;
+            /** Name */
+            name: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "info" | "warn" | "fail";
+        };
+        /**
+         * DoctorReport
+         * @description The JSON of ``mia doctor --json``.
+         */
+        DoctorReport: {
+            /** Build */
+            build: string;
+            /** Checks */
+            checks: components["schemas"]["DoctorCheck"][];
+            /**
+             * Result
+             * @enum {string}
+             */
+            result: "ok" | "fail";
+            /** Version */
+            version: string;
         };
         /**
          * DuplicateConnection
@@ -4975,6 +5024,20 @@ export interface components {
             every?: string | null;
         };
         /**
+         * SwitchChange
+         * @description One change of the write master switch (P24.09): when, from which state to which, and who.
+         */
+        SwitchChange: {
+            /** Actor */
+            actor: string;
+            /** At */
+            at: string;
+            /** From On */
+            from_on: boolean;
+            /** To On */
+            to_on: boolean;
+        };
+        /**
          * SyncInfo
          * @description The connection's data state (P13.18): separate from the credential state, never a metric (U-01).
          */
@@ -5222,6 +5285,8 @@ export interface components {
             platforms: components["schemas"]["PlatformSettings"][];
             /** Reauthentication */
             reauthentication: string;
+            /** Switch History */
+            switch_history: components["schemas"]["SwitchChange"][];
         };
         /** WritesEnable */
         WritesEnable: {
@@ -9305,6 +9370,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SystemInfo"];
+                };
+            };
+        };
+    };
+    getSystemDoctor: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DoctorReport"];
                 };
             };
         };

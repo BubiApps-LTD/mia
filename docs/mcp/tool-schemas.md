@@ -4,7 +4,7 @@
 
 Each tool's `inputSchema` and `outputSchema` as the MIA MCP server lists them. The contracts, scopes and project rules are in [tools](tools.md); this page is only the machine schemas.
 
-Context cost: `tools/list`: 478,461 bytes, about 159,487 tokens (measured 2026-12-23); tokens are bytes / 3 rounded up, the `mcp:budget` convention. Which clients load the whole list: [server](server.md#context-cost).
+Context cost: `tools/list`: 479,814 bytes, about 159,938 tokens (measured 2026-12-23); tokens are bytes / 3 rounded up, the `mcp:budget` convention. Which clients load the whole list: [server](server.md#context-cost).
 
 ## action_verify_manual
 
@@ -11716,6 +11716,36 @@ Context cost: `tools/list`: 478,461 bytes, about 159,487 tokens (measured 2026-1
         "title": "SettingEvent",
         "type": "object"
       },
+      "SwitchChange": {
+        "additionalProperties": false,
+        "description": "One change of the write master switch (P24.09): when, from which state to which, and who.",
+        "properties": {
+          "at": {
+            "title": "At",
+            "type": "string"
+          },
+          "from_on": {
+            "title": "From On",
+            "type": "boolean"
+          },
+          "to_on": {
+            "title": "To On",
+            "type": "boolean"
+          },
+          "actor": {
+            "title": "Actor",
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "from_on",
+          "to_on",
+          "actor"
+        ],
+        "title": "SwitchChange",
+        "type": "object"
+      },
       "UntrustedFields": {
         "description": "Which fields of a JSON result hold source or repo text (S-08).",
         "properties": {
@@ -11787,6 +11817,14 @@ Context cost: `tools/list`: 478,461 bytes, about 159,487 tokens (measured 2026-1
         "title": "Events",
         "type": "array"
       },
+      "switch_history": {
+        "description": "Every master switch change, newest first: at, from_on, to_on and actor (P24.09); [] before the first.",
+        "items": {
+          "$ref": "#/$defs/SwitchChange"
+        },
+        "title": "Switch History",
+        "type": "array"
+      },
       "reauthentication": {
         "title": "Reauthentication",
         "type": "string"
@@ -11809,6 +11847,7 @@ Context cost: `tools/list`: 478,461 bytes, about 159,487 tokens (measured 2026-1
       "limits",
       "ceilings",
       "events",
+      "switch_history",
       "reauthentication",
       "notice",
       "guardrails_page"
@@ -12269,6 +12308,36 @@ Context cost: `tools/list`: 478,461 bytes, about 159,487 tokens (measured 2026-1
         "title": "SettingEvent",
         "type": "object"
       },
+      "SwitchChange": {
+        "additionalProperties": false,
+        "description": "One change of the write master switch (P24.09): when, from which state to which, and who.",
+        "properties": {
+          "at": {
+            "title": "At",
+            "type": "string"
+          },
+          "from_on": {
+            "title": "From On",
+            "type": "boolean"
+          },
+          "to_on": {
+            "title": "To On",
+            "type": "boolean"
+          },
+          "actor": {
+            "title": "Actor",
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "from_on",
+          "to_on",
+          "actor"
+        ],
+        "title": "SwitchChange",
+        "type": "object"
+      },
       "UntrustedFields": {
         "description": "Which fields of a JSON result hold source or repo text (S-08).",
         "properties": {
@@ -12340,6 +12409,14 @@ Context cost: `tools/list`: 478,461 bytes, about 159,487 tokens (measured 2026-1
         "title": "Events",
         "type": "array"
       },
+      "switch_history": {
+        "description": "Every master switch change, newest first: at, from_on, to_on and actor (P24.09); [] before the first.",
+        "items": {
+          "$ref": "#/$defs/SwitchChange"
+        },
+        "title": "Switch History",
+        "type": "array"
+      },
       "reauthentication": {
         "title": "Reauthentication",
         "type": "string"
@@ -12387,6 +12464,7 @@ Context cost: `tools/list`: 478,461 bytes, about 159,487 tokens (measured 2026-1
       "limits",
       "ceilings",
       "events",
+      "switch_history",
       "reauthentication",
       "notice",
       "guardrails_page",

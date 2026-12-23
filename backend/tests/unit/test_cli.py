@@ -86,6 +86,7 @@ def test_doctor_on_fresh_install_passes(tmp_path: Path, capsys: pytest.CaptureFi
         "master key",
         "state database",
         "duckdb",
+        "backups",
         "sources",
         "ECB exchange rates",
         "ports",
@@ -94,6 +95,7 @@ def test_doctor_on_fresh_install_passes(tmp_path: Path, capsys: pytest.CaptureFi
     assert checks["state database"]["status"] == "ok"
     assert checks["duckdb"]["status"] == "info"  # not built yet
     assert checks["sources"]["detail"] == "no source has run yet"
+    assert (checks["backups"]["status"], checks["backups"]["detail"]) == ("info", "No backup yet")  # P24.09
     # P14.06: the built-in ECB connection is added at the first app start, not by ``mia init``
     assert checks["ECB exchange rates"]["status"] == "info"
 

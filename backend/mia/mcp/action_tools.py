@@ -9,7 +9,8 @@ read-only, open world): the current state of one bound ad entity from the platfo
 The Guardrails page (P17.24, ``mia.manage.guardrails``): ``guardrails_get`` (``read`` scope, read-only) is the
 panel's ``getWriteSettings`` for one project: the master switch, per platform the action types with their
 enablement and the project's accounts with their daily increase limit, the numeric limits with defaults and
-ranges, the project's budget ceilings and the newest setting changes. ``guardrails_set`` (``admin`` scope) is
+ranges, the project's budget ceilings, the newest setting changes and the master switch history (P24.09: time,
+from, to, actor; the System & security page shows it too). ``guardrails_set`` (``admin`` scope) is
 tighten-only (S-05): the master switch off, disabling an action type, a lower limit, ceiling or account limit
 apply at once with the actor ``mcp:<token_id>``; the switch on, enabling, raising, a first or removed ceiling
 change nothing and return the ``human_step_link(step=guardrails)`` page. The switch, the enablement and the
@@ -76,6 +77,7 @@ from mia.manage.guardrails import (
     CeilingInfo,
     LimitInfo,
     SettingEvent,
+    SwitchChange,
     project_connections,
     shared_connections,
     tighten,
@@ -184,6 +186,7 @@ GUARDRAILS_UNTRUSTED: Final = (
     "events[].actor",
     "events[].setting",
     "events[].value",
+    "switch_history[].actor",
 )
 GLOBAL_SETTINGS: Final = frozenset({"master_switch", "enablement", "limit"})
 ACTION_CLIP: Final = ("params", "before", "diff", "inverse", "warnings", "guardrails")
@@ -411,6 +414,10 @@ class GuardrailsGetResult(_Out):
         description="Absolute daily budget ceilings of this project's entities (none: no budget increase)."
     )
     events: list[SettingEvent] = Field(description="The newest setting changes first.")
+    switch_history: list[SwitchChange] = Field(
+        description="Every master switch change, newest first: at, from_on, to_on and actor (P24.09); [] "
+        "before the first."
+    )
     reauthentication: str
     notice: str
     guardrails_page: str = Field(description="The panel page where the human loosens a setting.")
@@ -911,6 +918,7 @@ class ActionToolService:
                 if visible(c.connection_id, c.entity)
             ],
             events=events,
+            switch_history=[c.model_copy(update={"actor": escape(c.actor)}) for c in full.switch_history],
             reauthentication=full.reauthentication,
             notice=full.notice,
             guardrails_page=f"{origin}{page}",
@@ -1310,8 +1318,8 @@ def register_action_tools(server: MCPServer, service: ActionToolService) -> None
         description=(
             "The write guardrails as the panel shows them, for the project: the master switch, per ad "
             "platform the action types with their enablement and the project's accounts with their daily "
-            "budget increase limit, the numeric limits with defaults and ranges, the budget ceilings and "
-            "the newest setting changes. Read-only."
+            "budget increase limit, the numeric limits with defaults and ranges, the budget ceilings, "
+            "the newest setting changes and the master switch history (when, from, to, who). Read-only."
         ),
         annotations=READ_ONLY,
         structured_output=True,

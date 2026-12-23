@@ -9,6 +9,7 @@ import {
   type ConnectionDetail,
   type ConnectionSummary,
   type CvSchemaInfo,
+  type DoctorReport,
   type DataCatalog,
   type DataFreshness,
   type GitHubConnectionInfo,
@@ -55,6 +56,7 @@ export const GITHUB_QUERY_KEY = ["github-connections"] as const;
 export const ACTIONS_QUERY_KEY = ["actions"] as const;
 export const WRITE_SETTINGS_QUERY_KEY = ["actions", "settings"] as const;
 export const SYSTEM_QUERY_KEY = ["system"] as const;
+export const SYSTEM_DOCTOR_QUERY_KEY = ["system-doctor"] as const;
 
 export function proposalQueryKey(proposalId: string) {
   return ["actions", "proposal", proposalId] as const;
@@ -99,6 +101,23 @@ export function useSystemInfo() {
     queryFn: async (): Promise<SystemInfo> => {
       const { data, error } = await client.GET("/api/system");
       if (data === undefined) throw new Error(errorMessage(error, "The version is not available."));
+      return data;
+    },
+  });
+}
+
+/**
+ * The installation report of the System & security page (P24.09): `mia doctor --json`, redacted, the same
+ * body the MCP tool `system_doctor` returns.
+ */
+export function useSystemDoctor() {
+  const client = useApi();
+  return useQuery({
+    queryKey: SYSTEM_DOCTOR_QUERY_KEY,
+    queryFn: async (): Promise<DoctorReport> => {
+      const { data, error } = await client.GET("/api/system/doctor");
+      if (data === undefined)
+        throw new Error(errorMessage(error, "The installation report is not available."));
       return data;
     },
   });

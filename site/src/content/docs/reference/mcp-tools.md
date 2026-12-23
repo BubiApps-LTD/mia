@@ -12487,7 +12487,7 @@ Annotations: read-only yes, destructive no, idempotent yes, open world yes.
 
 ## guardrails_get
 
-**Write guardrails.** The write guardrails as the panel shows them, for the project: the master switch, per ad platform the action types with their enablement and the project's accounts with their daily budget increase limit, the numeric limits with defaults and ranges, the budget ceilings and the newest setting changes. Read-only.
+**Write guardrails.** The write guardrails as the panel shows them, for the project: the master switch, per ad platform the action types with their enablement and the project's accounts with their daily budget increase limit, the numeric limits with defaults and ranges, the budget ceilings, the newest setting changes and the master switch history (when, from, to, who). Read-only.
 
 Annotations: read-only yes, destructive no, idempotent yes, open world no.
 
@@ -12509,6 +12509,7 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
 | `limits` | array of LimitInfo | Numeric limits: value, default, allowed range, percent. |
 | `ceilings` | array of CeilingInfo | Absolute daily budget ceilings of this project's entities (none: no budget increase). |
 | `events` | array of SettingEvent | The newest setting changes first. |
+| `switch_history` | array of SwitchChange | Every master switch change, newest first: at, from_on, to_on and actor (P24.09); [] before the first. |
 | `reauthentication` | string |  |
 | `notice` | string |  |
 | `guardrails_page` | string | The panel page where the human loosens a setting. |
@@ -12784,6 +12785,36 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
         "title": "SettingEvent",
         "type": "object"
       },
+      "SwitchChange": {
+        "additionalProperties": false,
+        "description": "One change of the write master switch (P24.09): when, from which state to which, and who.",
+        "properties": {
+          "at": {
+            "title": "At",
+            "type": "string"
+          },
+          "from_on": {
+            "title": "From On",
+            "type": "boolean"
+          },
+          "to_on": {
+            "title": "To On",
+            "type": "boolean"
+          },
+          "actor": {
+            "title": "Actor",
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "from_on",
+          "to_on",
+          "actor"
+        ],
+        "title": "SwitchChange",
+        "type": "object"
+      },
       "UntrustedFields": {
         "description": "Which fields of a JSON result hold source or repo text (S-08).",
         "properties": {
@@ -12855,6 +12886,14 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
         "title": "Events",
         "type": "array"
       },
+      "switch_history": {
+        "description": "Every master switch change, newest first: at, from_on, to_on and actor (P24.09); [] before the first.",
+        "items": {
+          "$ref": "#/$defs/SwitchChange"
+        },
+        "title": "Switch History",
+        "type": "array"
+      },
       "reauthentication": {
         "title": "Reauthentication",
         "type": "string"
@@ -12877,6 +12916,7 @@ Annotations: read-only yes, destructive no, idempotent yes, open world no.
       "limits",
       "ceilings",
       "events",
+      "switch_history",
       "reauthentication",
       "notice",
       "guardrails_page"
@@ -12914,6 +12954,7 @@ Annotations: read-only no, destructive no, idempotent yes, open world no.
 | `limits` | array of LimitInfo | Numeric limits: value, default, allowed range, percent. |
 | `ceilings` | array of CeilingInfo | Absolute daily budget ceilings of this project's entities (none: no budget increase). |
 | `events` | array of SettingEvent | The newest setting changes first. |
+| `switch_history` | array of SwitchChange | Every master switch change, newest first: at, from_on, to_on and actor (P24.09); [] before the first. |
 | `reauthentication` | string |  |
 | `notice` | string |  |
 | `guardrails_page` | string | The panel page where the human loosens a setting. |
@@ -13370,6 +13411,36 @@ Annotations: read-only no, destructive no, idempotent yes, open world no.
         "title": "SettingEvent",
         "type": "object"
       },
+      "SwitchChange": {
+        "additionalProperties": false,
+        "description": "One change of the write master switch (P24.09): when, from which state to which, and who.",
+        "properties": {
+          "at": {
+            "title": "At",
+            "type": "string"
+          },
+          "from_on": {
+            "title": "From On",
+            "type": "boolean"
+          },
+          "to_on": {
+            "title": "To On",
+            "type": "boolean"
+          },
+          "actor": {
+            "title": "Actor",
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "from_on",
+          "to_on",
+          "actor"
+        ],
+        "title": "SwitchChange",
+        "type": "object"
+      },
       "UntrustedFields": {
         "description": "Which fields of a JSON result hold source or repo text (S-08).",
         "properties": {
@@ -13441,6 +13512,14 @@ Annotations: read-only no, destructive no, idempotent yes, open world no.
         "title": "Events",
         "type": "array"
       },
+      "switch_history": {
+        "description": "Every master switch change, newest first: at, from_on, to_on and actor (P24.09); [] before the first.",
+        "items": {
+          "$ref": "#/$defs/SwitchChange"
+        },
+        "title": "Switch History",
+        "type": "array"
+      },
       "reauthentication": {
         "title": "Reauthentication",
         "type": "string"
@@ -13488,6 +13567,7 @@ Annotations: read-only no, destructive no, idempotent yes, open world no.
       "limits",
       "ceilings",
       "events",
+      "switch_history",
       "reauthentication",
       "notice",
       "guardrails_page",

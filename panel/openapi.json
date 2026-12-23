@@ -3080,6 +3080,73 @@
         "title": "DismissRequest",
         "type": "object"
       },
+      "DoctorCheck": {
+        "additionalProperties": false,
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "info",
+              "warn",
+              "fail"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "status",
+          "detail"
+        ],
+        "title": "DoctorCheck",
+        "type": "object"
+      },
+      "DoctorReport": {
+        "additionalProperties": false,
+        "description": "The JSON of ``mia doctor --json``.",
+        "properties": {
+          "build": {
+            "title": "Build",
+            "type": "string"
+          },
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/DoctorCheck"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
+          "result": {
+            "enum": [
+              "ok",
+              "fail"
+            ],
+            "title": "Result",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "build",
+          "result",
+          "checks"
+        ],
+        "title": "DoctorReport",
+        "type": "object"
+      },
       "DuplicateConnection": {
         "additionalProperties": false,
         "description": "The 409 of \"Test and save\" (P11.49): the key belongs to a connection that already exists.",
@@ -8414,6 +8481,36 @@
         "title": "StreamUpdate",
         "type": "object"
       },
+      "SwitchChange": {
+        "additionalProperties": false,
+        "description": "One change of the write master switch (P24.09): when, from which state to which, and who.",
+        "properties": {
+          "actor": {
+            "title": "Actor",
+            "type": "string"
+          },
+          "at": {
+            "title": "At",
+            "type": "string"
+          },
+          "from_on": {
+            "title": "From On",
+            "type": "boolean"
+          },
+          "to_on": {
+            "title": "To On",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "at",
+          "from_on",
+          "to_on",
+          "actor"
+        ],
+        "title": "SwitchChange",
+        "type": "object"
+      },
       "SyncInfo": {
         "additionalProperties": false,
         "description": "The connection's data state (P13.18): separate from the credential state, never a metric (U-01).",
@@ -9257,6 +9354,13 @@
           "reauthentication": {
             "title": "Reauthentication",
             "type": "string"
+          },
+          "switch_history": {
+            "items": {
+              "$ref": "#/components/schemas/SwitchChange"
+            },
+            "title": "Switch History",
+            "type": "array"
           }
         },
         "required": [
@@ -9265,6 +9369,7 @@
           "limits",
           "ceilings",
           "events",
+          "switch_history",
           "reauthentication",
           "notice"
         ],
@@ -15681,6 +15786,29 @@
         "summary": "System Info",
         "tags": [
           "panel"
+        ]
+      }
+    },
+    "/api/system/doctor": {
+      "get": {
+        "description": "The installation report of ``mia doctor --json``, secrets redacted (the MCP tool ``system_doctor``).",
+        "operationId": "getSystemDoctor",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DoctorReport"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get System Doctor",
+        "tags": [
+          "panel",
+          "system"
         ]
       }
     },

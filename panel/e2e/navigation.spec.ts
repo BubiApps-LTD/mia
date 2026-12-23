@@ -87,6 +87,13 @@ const API: Record<string, unknown> = {
     csrf_token: "csrf-e2e",
   },
   "/api/system": { name: "MIA", version: "0.0.0-e2e" },
+  // P24.09: the System & security page's installation report
+  "/api/system/doctor": {
+    version: "0.0.0-e2e",
+    build: "e2e",
+    result: "ok",
+    checks: [{ name: "backups", status: "info", detail: "No backup yet" }],
+  },
   "/api/setup": {
     completed: true,
     completed_at: "2026-10-31T12:05:00Z",
@@ -206,6 +213,7 @@ const API: Record<string, unknown> = {
     ],
     ceilings: [],
     events: [],
+    switch_history: [],
     reauthentication: "budget increase, adding countries, starting a paused campaign",
     notice: "Undo does not bring back money already spent.",
   },
@@ -311,6 +319,7 @@ const PAGES: { path: string; crumb: string; active: string | null }[] = [
   { path: "/actions/guardrails", crumb: "Guardrails", active: "Approvals" },
   { path: "/agents", crumb: "Agents & access", active: "Agents & access" },
   { path: "/settings/general", crumb: "General", active: "Settings" },
+  { path: "/settings/system", crumb: "System & security", active: "Settings" },
   { path: "/settings/security", crumb: "Security", active: "Settings" },
   { path: "/settings/backups", crumb: "Backups", active: "Settings" },
   { path: "/settings/repos", crumb: "Repositories", active: "Settings" },

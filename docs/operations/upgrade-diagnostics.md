@@ -1,6 +1,6 @@
 # Upgrade and diagnostics
 
-> Last updated: 2026-12-22 — P21.09 (compose keeps the file secret; the key volume is the `docker run` path, ADR-0062); 2026-12-22 — P21 root cause; 2026-12-22 — P21 review r2 (the host-key override is compose.override.yaml, which a plain `docker compose up` loads); 2026-12-22 — P21 review r1 (no new master key over saved credentials); 2026-12-10 — P17.28 (`system_doctor`); 2026-12-09 — P14.29 · Source: blueprint §16.3, §16.4 ([frozen copy](../blueprint/mia-blueprint-v1.md))
+> Last updated: 2026-12-23 — P24.09 (`backups` check; the panel's System & security page); 2026-12-22 — P21.09 (compose keeps the file secret; the key volume is the `docker run` path, ADR-0062); 2026-12-22 — P21 root cause; 2026-12-22 — P21 review r2 (the host-key override is compose.override.yaml, which a plain `docker compose up` loads); 2026-12-22 — P21 review r1 (no new master key over saved credentials); 2026-12-10 — P17.28 (`system_doctor`); 2026-12-09 — P14.29 · Source: blueprint §16.3, §16.4 ([frozen copy](../blueprint/mia-blueprint-v1.md))
 
 ## Upgrade
 
@@ -22,7 +22,7 @@
 
 ## Diagnostics
 
-`mia doctor` checks the following and produces a shareable report with secrets redacted: disk, memory, clock sync, master key access, DuckDB integrity, source statuses, the built-in ECB rates, open ports and bind address.
+`mia doctor` checks the following and produces a shareable report with secrets redacted: disk, memory, clock sync, master key access, DuckDB integrity, the local backups, source statuses, the built-in ECB rates, open ports and bind address.
 
 Built so far (P1.14, `backend/mia/doctor.py`): `mia doctor [--json] [--data-dir] [--key-file]` prints one line per check with a status (`ok`, `info`, `warn`, `fail`) and exits 1 when any check fails. The header and the JSON `build` field carry the build identity (`mia.build.build_id`, P14.05) next to the version. The doctor only reads: it never generates a master key, never creates or migrates `state.sqlite` and opens `mia.duckdb` read-only (a lock held by the writer is reported, not an error).
 
@@ -38,6 +38,6 @@ Built so far (P1.14, `backend/mia/doctor.py`): `mia doctor [--json] [--data-dir]
 | ECB exchange rates | the built-in `builtin-ecb-fx` connection (P14.06): demo or not added yet (info), held (hold kind only) or never pulled (warn), else its last finished pull | never |
 | ports | listening sockets from `/proc/net/tcp{,6}` | never (reports where 8790 is bound) |
 
-Over MCP (P17.28): `system_doctor` (scope `admin`, all-projects token, read-only) returns the same report as `mia doctor --json` (`mia.manage.ops.doctor_report`), run in the service process; the detail texts are served escaped and marked untrusted.
+Over MCP (P17.28): `system_doctor` (scope `admin`, all-projects token, read-only) returns the same report as `mia doctor --json` (`mia.manage.ops.doctor_report`), run in the service process; the detail texts are served escaped and marked untrusted. The panel's System & security page (`/settings/system`, P24.09) shows the same report through `GET /api/system/doctor`. The `backups` check (P24.09) is `ok` with the newest local backup's time, size and name and the number kept, or `info` "No backup yet" before the first one (not a failure).
 
 Every stored credential is opened once so that the redactor knows it, and the whole report passes the redactor before it is printed ([secrets](../security/secrets.md)). `mia init` prepares a data folder idempotently: the layout folders of the [directory layout](../architecture/overview.md#directory-layout-data-volume) (`0700`), the master key on first start and `state.sqlite` at the head revision. The service start creates the same layout folders (`datadir.ensure_layout`, P14.29), because a compose install never runs `mia init`. `verify:smoke` runs `mia doctor` first, requires an OK disk check from the compose start alone, then runs `mia init` through `docker exec`.

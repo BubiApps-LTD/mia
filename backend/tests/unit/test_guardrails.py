@@ -46,6 +46,7 @@ from mia.actions.proposals import ActionInput, ProposalError, ProposalService, P
 from mia.actions.spec import ActionRejectedError, Change, Impact, WriteSpec
 from mia.actions.store import ProposalStore
 from mia.connectors.base.live import EntityNotFoundError, LiveEntity
+from mia.manage.guardrails import SwitchChange, switch_history, write_settings
 from mia.state import open_state, state_path
 from mia.state.projects import ProjectStore
 from mia.state.schema import proposal_actions
@@ -312,6 +313,28 @@ def test_every_setting_change_is_audited_and_validated(site: Site) -> None:
         for sql in ("UPDATE write_setting_events SET actor = 'x'", "DELETE FROM write_setting_events"):
             with pytest.raises(sqlite3.IntegrityError, match="append-only"):
                 raw.execute(sql)
+
+
+def test_the_master_switch_history_lists_every_switch_change_newest_first(site: Site) -> None:
+    """P24.09: the System & security page and ``guardrails_get`` show the switch history (time, from, to,
+    actor); other setting changes are not in it, and no change yet is an empty list."""
+    assert switch_history(site.rules.events()) == []
+    assert write_settings(site.service, None).switch_history == []
+    site.rules.set_enabled("meta_ads", "set_status", True, actor="panel:s1")  # not a switch change
+    site.rules.set_master_switch(True, actor="panel:s1")
+    site.clock.now = T0 + timedelta(hours=1)
+    site.rules.set_limit("budget_increase_per_action", 20, actor="panel:s1")
+    site.clock.now = T0 + timedelta(hours=2)
+    site.rules.set_master_switch(False, actor="mcp:tok-1")  # the agent may only turn it off (S-05)
+    site.clock.now = T0 + timedelta(days=1)
+    site.rules.set_master_switch(True, actor="panel:s2")
+    expected = [
+        SwitchChange(at="2026-11-01T09:00:00Z", from_on=False, to_on=True, actor="panel:s2"),
+        SwitchChange(at="2026-10-31T11:00:00Z", from_on=True, to_on=False, actor="mcp:tok-1"),
+        SwitchChange(at="2026-10-31T09:00:00Z", from_on=False, to_on=True, actor="panel:s1"),
+    ]
+    assert switch_history(site.rules.events()) == expected
+    assert write_settings(site.service, None).switch_history == expected
 
 
 # --- per-action limits --------------------------------------------------------------------------------------

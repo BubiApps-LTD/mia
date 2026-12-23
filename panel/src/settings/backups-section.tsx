@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import { Link } from "@tanstack/react-router";
+import { TriangleAlert } from "lucide-react";
+import { type SyntheticEvent, useState } from "react";
+import type { SettingsState } from "@/api/client";
+import { errorMessage, useApi } from "@/api/context";
+import { Field } from "@/components/form";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { KEY_LOSS_LINE } from "@/lib/key-loss";
+import { LocalTime } from "@/components/local-time";
+import { Section, Outcome } from "./shared";
+import { formatBytes, useSettingsUpdate } from "./settings-utils";
+
+export function BackupsSection({ state }: { state: SettingsState }) {
+  const client = useApi();
+  const update = useSettingsUpdate();
+  const backups = state.backups;
+  const [keep, setKeep] = useState(String(backups.keep));
+  const [saved, setSaved] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function save(event: SyntheticEvent) {
+    event.preventDefault();
+    setSaved(null);
+    setError(null);
+    const { data, error: failure } = await client.PUT("/api/settings/backups", {
+      body: { keep: Number(keep) },
+    });
+    if (data === undefined) setError(errorMessage(failure, "The backup setting was not saved."));
+    else {
+      update({ backups: data });
+      setSaved("Backup setting saved.");
+    }
+  }
+
+  return (
+    <Section title="Backups">
+      <Alert variant="warning" role="note">
+        <TriangleAlert aria-hidden="true" />
+        <AlertTitle>Backups don&apos;t include your encryption key.</AlertTitle>
+        <AlertDescription>
+          <p data-key-loss="">{KEY_LOSS_LINE}</p>
+          <p>Keep a copy of the key file somewhere other than this server.</p>
+          <Link to="/settings/security" className="font-medium text-foreground underline">
+            Where&apos;s my encryption key?
+          </Link>
+        </AlertDescription>
+      </Alert>
+      <p className="text-sm">
+        Daily local backups are kept in{" "}
+        <code className="font-mono break-all">{backups.directory}</code>. They sit on the same disk;
+        copy them elsewhere for full recovery.
+      </p>
+      <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => void save(event)}>
+        <Field label="Local backups to keep">
+          {(id) => (
+            <Input
+              id={id}
+              type="number"
+              min={1}
+              max={backups.max_keep}
+              className="w-28"
+              value={keep}
+              onChange={(event) => {
+                setKeep(event.target.value);
+              }}
+            />
+          )}
+        </Field>
+        <Button type="submit">Save</Button>
+      </form>
+      <Outcome saved={saved} error={error} />
+      {backups.files.length === 0 ? (
+        <p className="text-sm text-muted-foreground">No local backup yet.</p>
+      ) : (
+        <ul aria-label="Local backups" className="space-y-1 text-sm">
+          {backups.files.map((file) => (
+            <li key={file.name}>
+              <LocalTime value={file.modified_at} /> · {formatBytes(file.size_bytes)} ·{" "}
+              <span className="font-mono text-muted-foreground">{file.name}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Section>
+  );
+}

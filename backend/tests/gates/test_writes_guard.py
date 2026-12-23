@@ -914,6 +914,12 @@ async def test_guardrails_over_mcp_only_tighten() -> None:
         assert switched["master_switch"] is False
         assert rules.settings().master_switch is False
         assert [e["actor"] for e in rules.events()[events:]] == ["mcp:tok-admin"]
+        # P24.09: the switch history names the change, newest first (time, from, to, actor)
+        history = (await call(reader, "guardrails_get", {"project": "p1"}))["switch_history"]
+        newest = history[0]
+        assert (newest["from_on"], newest["to_on"], newest["actor"]) == (True, False, "mcp:tok-admin")
+        assert history[0]["at"] == rules.events()[-1]["at"]
+        assert switched["switch_history"] == history
         pause = {"source": SOURCE, "entity": "campaign/c-alpha", "action_type": "set_status"}
         proposal = {"project": "p1", "actions": [{**pause, "params": {"status": "paused"}}], "rationale": "x"}
         assert "master switch is off" in await refused(admin, "actions_propose", proposal)

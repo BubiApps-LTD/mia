@@ -230,6 +230,7 @@ describe("settings sub-pages (P13.12)", () => {
     const links = within(nav).getAllByRole("link");
     expect(links.map((l) => [l.textContent, l.getAttribute("href")])).toEqual([
       ["General", "/settings/general"],
+      ["System & security", "/settings/system"],
       ["Security", "/settings/security"],
       ["Backups", "/settings/backups"],
       ["Repositories", "/settings/repos"],

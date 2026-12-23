@@ -32,6 +32,7 @@ from mia.panel_api import (
     settings,
     setup,
     sources,
+    system,
     unassigned,
     user_oauth,
     write_credentials,
@@ -80,6 +81,8 @@ router.include_router(data.router)
 router.include_router(settings.router)
 # P2.12: the MCP tab (tokens: create, list, revoke; recent calls); wizard step 8 uses the same routes.
 router.include_router(agents.router)
+# P24.09: the System & security page's doctor report (the MCP tool system_doctor's body).
+router.include_router(system.router)
 # P24.03: the Activity page (one stream of agent, human, memory, source and access events; export).
 router.include_router(activity.router)
 # P10.02: the MCP tab's OAuth section (pre-registered clients, the DCR switch, live grants).

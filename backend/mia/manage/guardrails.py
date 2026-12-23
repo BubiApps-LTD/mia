@@ -5,7 +5,8 @@
 - ``write_settings`` is the body of ``GET /api/actions/settings`` (``getWriteSettings``) and of every ``PUT
   /api/actions/settings/*`` answer: the master switch, per platform the action types with their enablement
   and the accounts with their daily increase limit, the numeric limits with defaults and ranges, the entity
-  budget ceilings and the newest setting changes (``write_setting_events``).
+  budget ceilings, the newest setting changes (``write_setting_events``) and the master switch history
+  (``switch_history``, P24.09: time, from, to, actor; the System & security page and ``guardrails_get``).
 - ``synced_campaigns`` reads the accounts' synced campaigns through the query worker (T-01).
 - ``tighten`` is ``guardrails_set``: ``GuardrailStore.tighten`` applies only what makes writes stricter
   (S-05).
@@ -13,7 +14,7 @@
   project uses too, so the MCP view and changes stay inside the project (U-09).
 
 This module imports neither ``mia.actions.approval`` nor the executor (``writes:guard``). The models keep
-their names and fields: ``panel/openapi.json`` does not change.
+their names (``panel/openapi.json``); P24.09 added ``WriteSettings.switch_history``.
 """
 
 import json
@@ -26,6 +27,7 @@ from mia.actions import catalog
 from mia.actions.guardrails import (
     LIMIT_DEFAULTS,
     LIMIT_RANGES,
+    MASTER_KEY,
     PERCENT_LIMITS,
     GuardrailChange,
     GuardrailStore,
@@ -47,10 +49,12 @@ __all__ = [
     "LimitInfo",
     "PlatformSettings",
     "SettingEvent",
+    "SwitchChange",
     "WriteSettings",
     "campaigns_sql",
     "project_connections",
     "shared_connections",
+    "switch_history",
     "synced_campaigns",
     "tighten",
     "write_settings",
@@ -126,6 +130,16 @@ class SettingEvent(_Body):
     """The new value as JSON text."""
 
 
+class SwitchChange(_Body):
+    """One change of the write master switch (P24.09): when, from which state to which, and who."""
+
+    at: str
+    from_on: bool
+    to_on: bool
+    actor: str
+    """``panel:<session>``, ``mcp:<token>``, ``cli`` or ``system`` (as ``write_setting_events.actor``)."""
+
+
 class WriteSettings(_Body):
     master_switch: bool
     platforms: list[PlatformSettings]
@@ -133,8 +147,26 @@ class WriteSettings(_Body):
     ceilings: list[CeilingInfo]
     events: list[SettingEvent]
     """The newest changes first."""
+    switch_history: list[SwitchChange]
+    """Every master switch change, newest first (at most ``EVENTS_SHOWN``); ``[]`` before the first."""
     reauthentication: str
     notice: str
+
+
+def switch_history(events: list[dict[str, Any]]) -> list[SwitchChange]:
+    """The master switch changes of ``events`` (``GuardrailStore.events``, oldest first), newest first.
+
+    ``from_on`` is the state before the change: off before the first one (S-05, off by default)."""
+    changes: list[SwitchChange] = []
+    current = False
+    for event in events:
+        if event["setting"] != MASTER_KEY or not isinstance(event["value"], bool):
+            continue
+        to_on = event["value"]
+        at, actor = str(event["at"]), str(event["actor"])
+        changes.append(SwitchChange(at=at, from_on=current, to_on=to_on, actor=actor))
+        current = to_on
+    return list(reversed(changes))[:EVENTS_SHOWN]
 
 
 # --- the page ------------------------------------------------------------------------------------------
@@ -303,7 +335,8 @@ def write_settings(service: ProposalService, worker: Any) -> WriteSettings:
                 accounts=accounts,
             )
         )
-    events = GuardrailStore(engine).events()[-EVENTS_SHOWN:]
+    every = GuardrailStore(engine).events()
+    events = every[-EVENTS_SHOWN:]
     return WriteSettings(
         master_switch=rules.master_switch,
         platforms=platforms,
@@ -331,6 +364,7 @@ def write_settings(service: ProposalService, worker: Any) -> WriteSettings:
             )
             for e in reversed(events)
         ],
+        switch_history=switch_history(every),
         reauthentication=dict(catalog.GUARDRAIL_DEFAULTS)["reauthentication"],
         notice=catalog.UNDO_NOTICE,
     )

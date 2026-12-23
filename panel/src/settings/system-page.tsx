@@ -1,0 +1,377 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import { Link } from "@tanstack/react-router";
+import {
+  CircleCheckIcon,
+  CircleXIcon,
+  InfoIcon,
+  type LucideIcon,
+  RefreshCwIcon,
+  TriangleAlertIcon,
+} from "lucide-react";
+import type { ReactNode } from "react";
+
+import type { DoctorCheck, SettingsState, SetupState, SwitchChange } from "@/api/client";
+import { useSettings, useSetupState, useSystemDoctor, useWriteSettings } from "@/api/queries";
+import { LocalTime } from "@/components/local-time";
+import { QueryFallback, QueryState } from "@/components/states";
+import { Button } from "@/components/ui/button";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { cn } from "@/lib/utils";
+import { visibleText } from "@/lib/visible-text";
+
+import { SessionsList } from "./sessions-list";
+import { Section } from "./shared";
+import { formatBytes } from "./settings-utils";
+import { actorWords, BACKUP_GUIDE_URL } from "./system-text";
+
+// P24.09 (docs/panel/panel.md#system--security, J-22, X-39): one page answers "is this installation
+// safe": where the backups go and when the last one ran, whether the encryption key has a copy off the
+// server, two-step sign-in, the signed-in browsers, the write master switch with its history, and the
+// `mia doctor` report. It changes nothing a human must decide elsewhere: enrolment and turning writes on
+// stay on their own pages (panel-only). The agent reads the same over MCP (`system_doctor`,
+// `backups_list`, `settings_get`, `setup_status`, `guardrails_get`).
+
+/** A state's tone: fine, worth knowing, needs the human, broken. Always an icon and a word too. */
+export type SystemTone = "ok" | "info" | "warn" | "fail";
+
+const TONE_ICON: Readonly<Record<SystemTone, LucideIcon>> = {
+  ok: CircleCheckIcon,
+  info: InfoIcon,
+  warn: TriangleAlertIcon,
+  fail: CircleXIcon,
+};
+
+const TONE_CLASS: Readonly<Record<SystemTone, string>> = {
+  ok: "text-success",
+  info: "text-muted-foreground",
+  warn: "text-warning",
+  fail: "text-destructive",
+};
+
+const CHECK_WORD: Readonly<Record<DoctorCheck["status"], string>> = {
+  ok: "OK",
+  info: "Info",
+  warn: "Warning",
+  fail: "Failed",
+};
+
+/** One state line: an icon and a word in the tone's colour, then the cause (never colour alone). */
+export function SystemState({
+  tone,
+  word,
+  children,
+}: {
+  tone: SystemTone;
+  word: string;
+  children?: ReactNode;
+}) {
+  const Icon = TONE_ICON[tone];
+  return (
+    <p data-system-state={tone} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+      <span className={cn("inline-flex items-center gap-1.5 font-semibold", TONE_CLASS[tone])}>
+        <Icon aria-hidden="true" data-icon={tone} className="size-4 shrink-0" />
+        <span>{word}</span>
+      </span>
+      {children === undefined ? null : <span className="text-muted-foreground">{children}</span>}
+    </p>
+  );
+}
+
+function onOff(on: boolean): string {
+  return on ? "On" : "Off";
+}
+
+/** The System & security page (`/settings/system`). */
+export function SettingsSystemPage() {
+  const settings = useSettings();
+  return (
+    <div className="space-y-6">
+      <p className="text-sm text-muted-foreground">
+        How this installation is protected. Your agent reads the same report with{" "}
+        <code className="font-mono">system_doctor</code>.
+      </p>
+      <QueryState query={settings} label="the settings" shape="detail">
+        {(state) => (
+          <>
+            <BackupsSummary state={state} />
+            <KeySummary state={state} />
+            <TwoStepSummary enabled={state.security.totp_enabled} />
+          </>
+        )}
+      </QueryState>
+      <Section title="Sessions">
+        <p className="text-sm">
+          The browsers signed in to this panel. Sign out one you don&apos;t know.
+        </p>
+        <SessionsList showAgent />
+      </Section>
+      <MasterSwitchSection />
+      <DoctorSection />
+    </div>
+  );
+}
+
+// --- backups -------------------------------------------------------------------------------------------
+
+function BackupsSummary({ state }: { state: SettingsState }) {
+  const doctor = useSystemDoctor();
+  const backups = state.backups;
+  const newest = backups.files[0];
+  const check = doctor.data?.checks.find((c) => c.name === "backups");
+  return (
+    <Section title="Backups">
+      {newest === undefined ? (
+        <SystemState tone="info" word="No backup yet">
+          MIA takes a local backup every night; the first one appears here.
+        </SystemState>
+      ) : (
+        <SystemState tone={check?.status === "fail" ? "fail" : "ok"} word="Backed up">
+          Last backup <LocalTime value={newest.modified_at} /> · {formatBytes(newest.size_bytes)}
+        </SystemState>
+      )}
+      <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
+        <dt className="text-muted-foreground">Target</dt>
+        <dd className="min-w-0 font-mono break-all">{backups.directory}</dd>
+        <dt className="text-muted-foreground">Kept</dt>
+        <dd>
+          {backups.files.length} of {backups.keep} local backups
+        </dd>
+      </dl>
+      <p className="text-sm">
+        They sit on this server&apos;s disk and don&apos;t include the encryption key. Copy both
+        elsewhere for full recovery.
+      </p>
+      <p className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
+        <Link to="/settings/backups" className="font-medium underline">
+          Backup settings
+        </Link>
+        <a
+          href={BACKUP_GUIDE_URL}
+          target="_blank"
+          rel="noreferrer"
+          className="font-medium underline"
+        >
+          How to back up and restore
+        </a>
+      </p>
+    </Section>
+  );
+}
+
+// --- the encryption key --------------------------------------------------------------------------------
+
+function keyState(setup: SetupState | undefined, check: DoctorCheck | undefined) {
+  if (check?.status === "fail") {
+    return {
+      tone: "fail" as const,
+      word: "Cannot open credentials",
+      cause: visibleText(check.detail),
+    };
+  }
+  if (setup === undefined) return null;
+  const key = setup.master_key;
+  if (!key.generated) {
+    return {
+      tone: "ok" as const,
+      word: "Supplied by you",
+      cause: "You gave MIA this key; keep your copy somewhere safe.",
+    };
+  }
+  if (key.downloaded_at === null) {
+    return {
+      tone: "warn" as const,
+      word: "Not backed up",
+      cause:
+        "MIA made this key and no copy off this server is confirmed. Without it, a restore can't open your saved credentials.",
+    };
+  }
+  return { tone: "ok" as const, word: "Backed up", cause: null, at: key.downloaded_at };
+}
+
+function KeySummary({ state }: { state: SettingsState }) {
+  const setup = useSetupState(true);
+  const doctor = useSystemDoctor();
+  const key = state.security.master_key;
+  const found = keyState(
+    setup.data,
+    doctor.data?.checks.find((c) => c.name === "master key"),
+  );
+  return (
+    <Section title="Encryption key">
+      {found === null ? (
+        <QueryFallback query={setup} label="the key backup state" />
+      ) : (
+        <SystemState tone={found.tone} word={found.word}>
+          {"at" in found ? (
+            <>
+              Copy confirmed <LocalTime value={found.at} />
+            </>
+          ) : (
+            found.cause
+          )}
+        </SystemState>
+      )}
+      <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
+        <dt className="text-muted-foreground">Key ID</dt>
+        <dd className="font-mono break-all">{key.key_id}</dd>
+        <dt className="text-muted-foreground">Kept in</dt>
+        <dd>
+          {key.source === "environment"
+            ? "The MIA_MASTER_KEY environment variable"
+            : "A key file on this server"}
+        </dd>
+      </dl>
+      <p className="text-sm">MIA never shows the key itself.</p>
+      <Link to="/settings/security" className="text-sm font-medium underline">
+        Where&apos;s my encryption key?
+      </Link>
+    </Section>
+  );
+}
+
+// --- two-step sign-in ----------------------------------------------------------------------------------
+
+function TwoStepSummary({ enabled }: { enabled: boolean }) {
+  return (
+    <Section title="Two-step sign-in">
+      {enabled ? (
+        <SystemState tone="ok" word="On">
+          Every sign-in asks for a code from your authenticator app.
+        </SystemState>
+      ) : (
+        <SystemState tone="warn" word="Off">
+          A stolen password alone opens this panel.
+        </SystemState>
+      )}
+      <Link to="/settings/security" className="text-sm font-medium underline">
+        {enabled ? "Manage two-step sign-in" : "Set up two-step sign-in"}
+      </Link>
+    </Section>
+  );
+}
+
+// --- the write master switch ---------------------------------------------------------------------------
+
+function MasterSwitchSection() {
+  const writes = useWriteSettings();
+  return (
+    <Section title="Write master switch">
+      <QueryState query={writes} label="the write settings" shape="detail">
+        {(data) => (
+          <div className="space-y-3">
+            {data.master_switch ? (
+              <SystemState tone="warn" word="On">
+                Ad-account changes you approve can be applied.
+              </SystemState>
+            ) : (
+              <SystemState tone="ok" word="Off">
+                No ad-account change can be applied.
+              </SystemState>
+            )}
+            <SwitchHistory history={data.switch_history} />
+            <Link to="/actions/guardrails" className="text-sm font-medium underline">
+              Change it on the Guardrails page
+            </Link>
+          </div>
+        )}
+      </QueryState>
+    </Section>
+  );
+}
+
+function SwitchHistory({ history }: { history: SwitchChange[] }) {
+  if (history.length === 0) {
+    return (
+      <p className="text-sm text-muted-foreground">
+        The switch has never been switched: writes have been off since setup.
+      </p>
+    );
+  }
+  return (
+    <Table aria-label="Master switch history">
+      <TableHeader>
+        <TableRow>
+          <TableHead>When</TableHead>
+          <TableHead>Change</TableHead>
+          <TableHead>By</TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {history.map((change, index) => (
+          <TableRow key={`${change.at}:${String(index)}`}>
+            <TableCell>
+              <LocalTime value={change.at} />
+            </TableCell>
+            <TableCell>
+              {onOff(change.from_on)} → {onOff(change.to_on)}
+            </TableCell>
+            <TableCell className="whitespace-normal">{actorWords(change.actor)}</TableCell>
+          </TableRow>
+        ))}
+      </TableBody>
+    </Table>
+  );
+}
+
+// --- the doctor report ---------------------------------------------------------------------------------
+
+function DoctorSection() {
+  const doctor = useSystemDoctor();
+  return (
+    <Section title="Installation report">
+      <QueryState query={doctor} label="the installation report" shape="rows" count={4}>
+        {(report) => (
+          <div className="space-y-3">
+            {report.result === "ok" ? (
+              <SystemState tone="ok" word="No failed check">
+                MIA {report.version} · build {report.build}
+              </SystemState>
+            ) : (
+              <SystemState tone="fail" word="A check failed">
+                MIA {report.version} · build {report.build}
+              </SystemState>
+            )}
+            <ul aria-label="Checks" className="divide-y divide-border text-sm">
+              {report.checks.map((check) => {
+                const Icon = TONE_ICON[check.status];
+                return (
+                  <li
+                    key={check.name}
+                    data-check={check.status}
+                    className="grid grid-cols-[6.5rem_1fr] gap-x-3 gap-y-0.5 py-2 sm:grid-cols-[6.5rem_12rem_1fr]"
+                  >
+                    <span
+                      className={cn(
+                        "inline-flex items-center gap-1.5 font-semibold",
+                        TONE_CLASS[check.status],
+                      )}
+                    >
+                      <Icon aria-hidden="true" className="size-4 shrink-0" />
+                      {CHECK_WORD[check.status]}
+                    </span>
+                    <span className="font-medium">{check.name}</span>
+                    <span className="col-span-2 min-w-0 break-words text-muted-foreground sm:col-span-1">
+                      {visibleText(check.detail)}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+            <Button variant="outline" onClick={() => void doctor.refetch()}>
+              <RefreshCwIcon aria-hidden="true" />
+              Run the checks again
+            </Button>
+          </div>
+        )}
+      </QueryState>
+    </Section>
+  );
+}

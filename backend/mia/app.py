@@ -732,6 +732,7 @@ def create_app(
         # S-01: load the master key on startup; the key file is generated on first start. A missing,
         # unreadable or malformed key stops startup instead of running without a vault.
         app.state.master_key = load_master_key(key_path, state_file=state_path(data_dir))
+        app.state.master_key_path = key_path  # P24.09: the doctor report of GET /api/system/doctor
         # P10.06: version check, pre-upgrade backup, lake format and migrations before the state opens; a
         # failed migration puts state.sqlite back and stops startup with the rollback instructions.
         app.state.upgrade = await anyio.to_thread.run_sync(prepare_startup, folder)

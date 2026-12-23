@@ -449,14 +449,16 @@ def setup_markdown(status: SetupStatusResult | None, why_not: str | None = None)
         "never a secret; `oauth_client_create` adds a public client; `oauth_client_revoke` and "
         "`oauth_grant_revoke` cut access; `oauth_dcr_set(enabled=false)` turns registration off. A "
         "confidential client or registration on is the human's step: the tool returns the Agents page.",
-        "- `guardrails_get` (scope `read`) shows the write guardrails for a project; `guardrails_set` (scope "
+        "- `guardrails_get` (scope `read`) shows the write guardrails for a project, with the master switch "
+        "history (when, from, to, who); `guardrails_set` (scope "
         "`admin`) only tightens: the master switch off, disabling, a lower limit, ceiling or account limit "
         "apply at once; switching on, enabling, raising or removing returns the Guardrails page for the "
         "human. The switch, enablement and numeric limits need an all-projects token.",
         "- `actions_undo_propose` (scope `propose`) proposes an applied action's undo as a new proposal the "
         "human approves in the panel; `action_verify_manual` (scope `propose`) reads a manual step back and "
         "marks it applied only when every field holds. Neither sends anything to the ad account.",
-        "- `system_doctor` (scope `admin`, all-projects token) returns the redacted `mia doctor` report; "
+        "- `system_doctor` (scope `admin`, all-projects token) returns the redacted `mia doctor` report, the "
+        "same one the panel's System & security page shows, with the newest local backup; "
         "`backup_create` queues `mia backup` (a local backup) in MIA's writer process once per generation "
         "and `backups_list` shows the backup files and the job's progress. A restore is a shell step "
         "(`mia restore`, service stopped).",

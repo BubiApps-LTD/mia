@@ -50,6 +50,7 @@ import {
   SettingsReposPage,
   SettingsSecurityPage,
 } from "@/settings/settings-page";
+import { SettingsSystemPage } from "@/settings/system-page";
 import { parseStep } from "@/setup/steps";
 import { OuterFrame, ShellGate } from "@/shell/app-shell";
 import { UnassignedPage } from "@/unassigned/unassigned-page";
@@ -357,6 +358,13 @@ const settingsGeneralRoute = createRoute({
   component: SettingsGeneralPage,
 });
 
+// P24.09: System & security (backups, key, two-step sign-in, sessions, the write switch, the report).
+const settingsSystemRoute = createRoute({
+  getParentRoute: () => settingsRoute,
+  path: "/system",
+  component: SettingsSystemPage,
+});
+
 const settingsSecurityRoute = createRoute({
   getParentRoute: () => settingsRoute,
   path: "/security",
@@ -460,6 +468,7 @@ const routeTree = rootRoute.addChildren([
     settingsRoute.addChildren([
       settingsIndexRoute,
       settingsGeneralRoute,
+      settingsSystemRoute,
       settingsSecurityRoute,
       settingsBackupsRoute,
       settingsReposRoute,

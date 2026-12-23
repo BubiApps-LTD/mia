@@ -69,6 +69,7 @@ export type ProjectTab = (typeof PROJECT_TABS)[number]["tab"];
 /** The Settings sub-pages (P13.12), in order; each one is a URL (`/settings/<page>`). */
 export const SETTINGS_PAGES = [
   { page: "general", label: "General" },
+  { page: "system", label: "System & security" },
   { page: "security", label: "Security" },
   { page: "backups", label: "Backups" },
   { page: "repos", label: "Repositories" },

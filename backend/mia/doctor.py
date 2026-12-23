@@ -2,11 +2,11 @@
 
 """``mia doctor``: a shareable health report of one installation (docs/operations/upgrade-diagnostics.md).
 
-Checks disk, memory, clock sync, master key access, the state database, DuckDB integrity, source
-statuses, open ports and the bind address. The doctor only reads: it never creates the master key,
-never migrates ``state.sqlite`` and opens ``mia.duckdb`` read-only. Every stored credential is opened
-once so that the redactor knows it, and the whole report is redacted before it is returned (S-01, U-08);
-no credential value, key material or raw error text from a source is printed.
+Checks disk, memory, clock sync, master key access, the state database, DuckDB integrity, the local
+backups (P24.09), source statuses, open ports and the bind address. The doctor only reads: it never creates
+the master key, never migrates ``state.sqlite`` and opens ``mia.duckdb`` read-only. Every stored credential
+is opened once so that the redactor knows it, and the whole report is redacted before it is returned (S-01,
+U-08); no credential value, key material or raw error text from a source is printed.
 """
 
 import ctypes
@@ -25,6 +25,7 @@ from sqlalchemy import Engine, func, select
 from sqlalchemy.exc import SQLAlchemyError
 
 from mia import __version__
+from mia.backup import BACKUPS_DIR, local_backups
 from mia.build import build_id
 from mia.datadir import LAYOUT, WAREHOUSE_FILE
 from mia.mcp.status import stream_health
@@ -266,6 +267,23 @@ def check_warehouse(folder: Path) -> Check:
     return Check("duckdb", Status.OK, f"{path} opens read-only, {found.tables} tables")
 
 
+def check_backups(folder: Path) -> Check:
+    """The local backups (P24.09): the newest archive's time, size and name, and how many are kept. No backup
+    yet is information, not a failure: the daily backup runs at the first night of the service."""
+    found = local_backups(folder)
+    if not found:
+        return Check("backups", Status.INFO, "No backup yet")
+    newest = found[0]
+    info = newest.stat()
+    at = datetime.fromtimestamp(info.st_mtime, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    count = f"{len(found)} local backup{'s' if len(found) != 1 else ''}"
+    return Check(
+        "backups",
+        Status.OK,
+        f"last backup {at} ({_size(info.st_size)}), {newest.name}; {count} in {folder / BACKUPS_DIR}",
+    )
+
+
 def check_sources(engine: Engine | None, now: datetime | None = None) -> Check:
     """The current health of every stream (P14.16): the shared stream health of ``sync_status`` and the
     overviews (``mia.mcp.status.stream_health``), not every failed job ever.
@@ -451,6 +469,7 @@ def run_doctor(
             check_master_key(key_path, store, redactor, env),
             state,
             check_warehouse(folder),
+            check_backups(folder),
             check_sources(usable),
             check_reference_rates(usable),
             check_ports(proc, local=_local(env)),

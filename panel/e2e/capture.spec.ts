@@ -511,7 +511,7 @@ async function walkPages(page: Page, fake: Fake): Promise<void> {
     await shoot(page, name);
   }
 
-  for (const section of ["general", "security", "backups", "repos", "logs", "about"]) {
+  for (const section of ["general", "system", "security", "backups", "repos", "logs", "about"]) {
     await visit(page, `/settings/${section}`, `settings-${section}`);
   }
   await visit(page, "/does-not-exist", "page-not-found");

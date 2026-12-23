@@ -108,6 +108,7 @@ function settings(): WriteSettings {
     ],
     ceilings: [],
     events: [],
+    switch_history: [],
     reauthentication: "budget increase, adding countries, starting a paused campaign",
     notice: "Undo does not bring back money already spent or the learning state.",
   };
