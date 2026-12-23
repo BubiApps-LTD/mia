@@ -94,6 +94,11 @@ class SqliteRecordStore:
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
 
+    @property
+    def engine(self) -> Engine:
+        """The state database the records live in."""
+        return self._engine
+
     def save_if_allowed(self, record: SealedRecord) -> bool:
         with self._engine.begin() as conn:
             return _save_if_allowed(conn, record)

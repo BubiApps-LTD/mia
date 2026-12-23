@@ -213,6 +213,31 @@ def test_cli_rotate_key_rewraps_records_stored_in_state(
         engine.dispose()
 
 
+def test_cli_rotate_key_marks_the_new_key_as_made_by_mia_and_not_backed_up(
+    tmp_path: Path, master_key_file: Path
+) -> None:
+    """P24 review r1 (P24-R0-7): after a rotation the key MIA made has no confirmed copy off the server; the
+    backup state must say "generated, not downloaded", never "supplied by you"."""
+    from mia.state.setup import confirm_master_key_backup, mark_master_key_generated, master_key_backup
+
+    old = read_key_file(master_key_file)
+    engine = open_state(state_path(tmp_path))
+    try:
+        mark_master_key_generated(engine, old.key_id)
+        assert confirm_master_key_backup(engine, old.key_id)
+        assert master_key_backup(engine, old.key_id).downloaded_at is not None
+    finally:
+        engine.dispose()
+    assert cli.main(["rotate-key", "--key-file", str(master_key_file), "--data-dir", str(tmp_path)]) == 0
+    new = read_key_file(master_key_file)
+    engine = open_state(state_path(tmp_path))
+    try:
+        backup = master_key_backup(engine, new.key_id)
+    finally:
+        engine.dispose()
+    assert (backup.generated, backup.downloaded_at) == (True, None)
+
+
 def test_sqlite_store_fences_credential_writes_by_master_key(tmp_path: Path) -> None:
     old, new = MasterKey.generate(), MasterKey.generate()
     engine = open_state(state_path(tmp_path))

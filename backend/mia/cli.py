@@ -107,6 +107,7 @@ from mia.state.live_reads import live_reads
 from mia.state.projects import ProjectModelError, ProjectStore
 from mia.state.schema import panel_admin
 from mia.state.settings import backup_keep, public_url
+from mia.state.setup import mark_master_key_generated
 from mia.vault import MasterKeyError, RecordStore, VaultError, master_key_path
 from mia.vault.rotate import rotate_key
 from mia.warehouse.catalog import CatalogError, catalog_dir, load_catalog
@@ -417,6 +418,10 @@ def _rotate_key(args: argparse.Namespace, store: RecordStore) -> int:
     key_path = Path(args.key_file) if args.key_file else master_key_path()
     staged = Path(args.new_key_file) if args.new_key_file else None
     result = rotate_key(key_path, store, keep_old=args.keep_old_key, new_key_path=staged)
+    if isinstance(store, SqliteRecordStore):
+        # P24 review r1: MIA made the new key and no copy of it is off this server yet; the backup state
+        # (System & security, setup checklist) says "not backed up" until the owner confirms a copy
+        mark_master_key_generated(store.engine, result.new_key_id)
     print(f"master key rotated: {result.old_key_id} -> {result.new_key_id} ({result.new_key_path})")
     print(f"data keys re-wrapped: {result.rewrapped}, already under the new key: {result.already_current}")
     if result.retired_key_path is not None:
