@@ -295,8 +295,8 @@ def test_a_long_wait_is_shortened_and_labelled_with_its_real_duration():
     assert lines[-1][0] < 15, 'the wait is shown at most IDLE_CAP long'
 
 
-def _docker(labels):
-    """A fake `docker`: `inspect` answers with the container's labels (None: no such container)."""
+def _docker(labels, cid='0f3c9a7d1e2b'):
+    """A fake `docker`: `inspect` answers with the container's id and labels (None: no such container)."""
     calls = []
 
     class Done:
@@ -306,7 +306,7 @@ def _docker(labels):
     def run(cmd, **kw):
         calls.append(cmd)
         if cmd[:2] == ['docker', 'inspect']:
-            return Done(1) if labels is None else Done(0, json.dumps(labels))
+            return Done(1) if labels is None else Done(0, json.dumps([{'Id': cid, 'Config': {'Labels': labels}}]))
         return Done(0)
     return calls, run
 
@@ -325,7 +325,9 @@ def test_the_recorder_never_removes_a_mia_container_it_did_not_start():
             assert not [c for c in calls if c[:2] == ['docker', 'rm']], calls
         calls, rs.subprocess.run = _docker({rs.OWNER_LABEL: rs.OWNER_VALUE})
         rs.stop()
-        assert ['docker', 'rm', '-fv', rs.CONTAINER] in calls, calls
+        # by the id of the container whose label was checked: a `mia` started by someone else in between is
+        # another id, so `docker rm` misses it instead of removing it and its volumes
+        assert [c for c in calls if c[:2] == ['docker', 'rm']] == [['docker', 'rm', '-fv', '0f3c9a7d1e2b']], calls
         calls, rs.subprocess.run = _docker(None)
         rs.stop()
         assert not [c for c in calls if c[:2] == ['docker', 'rm']], calls

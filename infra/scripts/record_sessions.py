@@ -262,20 +262,24 @@ def wait_healthy():
 
 
 def stop():
-    """Remove the recorder's container and its anonymous volumes; refuse any other container named `mia`."""
-    r = subprocess.run(['docker', 'inspect', '--format', '{{json .Config.Labels}}', CONTAINER],
+    """Remove the recorder's container and its anonymous volumes; refuse any other container named `mia`.
+
+    The removal names the id of the container whose label was checked, never the name: a `mia` someone else
+    starts after the check (a MIA install on the same daemon) has another id and is left alone."""
+    r = subprocess.run(['docker', 'inspect', '--type', 'container', CONTAINER],
                        capture_output=True, text=True)
     if r.returncode:
         return  # no container of that name
     try:
-        labels = json.loads(r.stdout or 'null') or {}
-    except ValueError:
-        labels = {}
-    if labels.get(OWNER_LABEL) != OWNER_VALUE:
+        found = (json.loads(r.stdout or 'null') or [{}])[0]
+        cid, labels = found.get('Id') or '', (found.get('Config') or {}).get('Labels') or {}
+    except (ValueError, IndexError, AttributeError, TypeError):
+        cid, labels = '', {}
+    if labels.get(OWNER_LABEL) != OWNER_VALUE or not cid:
         raise SystemExit(f'record_sessions: a container named {CONTAINER!r} exists that was not started by '
                          f'record_sessions (no {OWNER_LABEL}={OWNER_VALUE} label); it may be a MIA install. '
                          'Nothing was removed: stop it yourself or record on another Docker daemon.')
-    subprocess.run(['docker', 'rm', '-fv', CONTAINER], capture_output=True)
+    subprocess.run(['docker', 'rm', '-fv', cid], capture_output=True)
 
 
 def wait_for_demo(name):
