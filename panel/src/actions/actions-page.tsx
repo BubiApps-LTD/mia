@@ -22,7 +22,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { LocalTime } from "@/components/local-time";
+import { UtcTime } from "@/components/utc-time";
 import { cn } from "@/lib/utils";
 
 /** One row of the inbox list: state, what it is, project and agent, when. The whole row selects it. */
@@ -60,7 +60,7 @@ function InboxRow({
           <InboxStateBadge state={state} />
           <span className="text-xs text-muted-foreground">
             {item.kind === "ad" ? platformLabel(item.action.source) : "Memory"} ·{" "}
-            <LocalTime value={item.at} />
+            <UtcTime value={item.at} />
           </span>
         </span>
         <span className="block text-sm font-medium break-words">{title}</span>

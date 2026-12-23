@@ -10,7 +10,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { KEY_LOSS_LINE } from "@/lib/key-loss";
-import { LocalTime } from "@/components/local-time";
+import { UtcTime } from "@/components/utc-time";
 import { EmptyState } from "@/components/states";
 import { Section, Outcome } from "./shared";
 import { formatBytes, useSettingsUpdate } from "./settings-utils";
@@ -85,7 +85,7 @@ export function BackupsSection({ state }: { state: SettingsState }) {
         <ul aria-label="Local backups" className="space-y-1 text-sm">
           {backups.files.map((file) => (
             <li key={file.name}>
-              <LocalTime value={file.modified_at} /> · {formatBytes(file.size_bytes)} ·{" "}
+              <UtcTime value={file.modified_at} /> · {formatBytes(file.size_bytes)} ·{" "}
               <span className="font-mono text-muted-foreground">{file.name}</span>
             </li>
           ))}

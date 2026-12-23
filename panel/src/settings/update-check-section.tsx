@@ -5,7 +5,7 @@ import type { SettingsState } from "@/api/client";
 import { errorMessage, useApi } from "@/api/context";
 import { ErrorText } from "@/components/form";
 import { SwitchField } from "@/components/switch-field";
-import { LocalTime } from "@/components/local-time";
+import { UtcTime } from "@/components/utc-time";
 import { Section } from "./shared";
 import { useSettingsUpdate } from "./settings-utils";
 
@@ -44,7 +44,7 @@ function UpdateCheckAnswer({ check }: { check: SettingsState["update_check"] }) 
   if (!check.enabled || !check.checked_at) return null;
   const checked = (
     <>
-      checked <LocalTime value={check.checked_at} />
+      checked <UtcTime value={check.checked_at} />
     </>
   );
   if (check.error) {

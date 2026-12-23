@@ -41,9 +41,17 @@ export default tseslint.config(
   // P24.08 (ux-audit X-42): one empty state and one table kit. Pages use `EmptyState`
   // (src/components/states.tsx, the agent line first) and the `Table` kit (src/components/ui/table.tsx);
   // raw table markup, the bare `Empty` parts, a dashed box or a "No … yet." paragraph are refused.
+  // P24.22 (INDIE-05, GROWTH-08, OPS-06): one time formatter. Every time on screen comes from
+  // src/lib/time.ts (UTC in one format, the reader's time only on hover); a locale clock is refused.
+  // One block for both: a second `no-restricted-syntax` block would replace these selectors.
   {
-    files: ["src/**/*.tsx"],
-    ignores: ["src/components/ui/**", "src/components/states.tsx", "**/*.test.tsx"],
+    files: ["src/**/*.{ts,tsx}"],
+    ignores: [
+      "src/components/ui/**",
+      "src/components/states.tsx",
+      "src/lib/time.ts",
+      "**/*.test.{ts,tsx}",
+    ],
     rules: {
       "no-restricted-syntax": [
         "error",
@@ -67,6 +75,30 @@ export default tseslint.config(
           selector: "JSXText[value=/^\\s*No\\s[^]*\\byet\\.\\s*$/]",
           message:
             "An empty list says what to do next: use EmptyState from @/components/states (X-42).",
+        },
+        {
+          selector: "CallExpression[callee.property.name=/^toLocale(Date|Time)String$/]",
+          message: "Times read as UTC: use utcText or UtcTime from @/lib/time (P24.22).",
+        },
+        {
+          selector:
+            "CallExpression[callee.property.name='toLocaleString'][arguments.0.type='ObjectExpression']",
+          message: "Times read as UTC: use utcText or UtcTime from @/lib/time (P24.22).",
+        },
+        {
+          selector:
+            "CallExpression[callee.property.name='toLocaleString'][arguments.1.type='ObjectExpression']",
+          message: "Times read as UTC: use utcText or UtcTime from @/lib/time (P24.22).",
+        },
+        {
+          selector:
+            "CallExpression[callee.property.name='toLocaleString'] > Identifier.arguments:first-child[name='undefined']",
+          message: "Times read as UTC: use utcText or UtcTime from @/lib/time (P24.22).",
+        },
+        {
+          selector:
+            "NewExpression[callee.object.name='Intl'][callee.property.name=/^(DateTimeFormat|RelativeTimeFormat)$/]",
+          message: "The one Intl.DateTimeFormat lives in src/lib/time.ts (P24.22).",
         },
       ],
     },

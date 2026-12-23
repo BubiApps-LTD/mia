@@ -6,7 +6,7 @@ import { KeyRoundIcon } from "lucide-react";
 import type { OpenRequest } from "@/api/client";
 import { useOpenRequests } from "@/api/queries";
 import { EmptyState, QueryState } from "@/components/states";
-import { formatUtc } from "@/connections/shared";
+import { utcText } from "@/lib/time";
 import {
   Table,
   TableHeader,
@@ -117,7 +117,7 @@ export function OpenRequests() {
                       {r.project_name ?? <span className="text-muted-foreground">No project</span>}
                     </TableCell>
                     <TableCell className="whitespace-normal">
-                      <time dateTime={r.expires_at}>{formatUtc(r.expires_at)}</time>
+                      <time dateTime={r.expires_at}>{utcText(r.expires_at)}</time>
                     </TableCell>
                   </TableRow>
                 ))}

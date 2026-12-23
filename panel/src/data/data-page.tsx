@@ -34,7 +34,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { LocalTime } from "@/components/local-time";
+import { UtcTime } from "@/components/utc-time";
 import { publishedText } from "@/connections/shared";
 import { ProviderMark } from "@/sources/provider-mark";
 import { demoWindowLabel } from "@/setup/steps";
@@ -71,9 +71,9 @@ const STATE_SOURCES = [
 ];
 const DEMO_PREFIX = "demo/";
 
-/** A sync time in local time with UTC on hover (U-55). */
+/** A sync time in UTC with the reader's time on hover (P24.22). */
 function When({ value }: { value: string }) {
-  return <LocalTime value={value} />;
+  return <UtcTime value={value} />;
 }
 
 // Compact tables (P13.12): short rows, small headers, identifiers (tables, columns, types, streams) in mono.

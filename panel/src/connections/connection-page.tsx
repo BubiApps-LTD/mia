@@ -77,16 +77,10 @@ import {
   scheduleOptions,
   scheduleText,
 } from "@/connections/feeds";
-import {
-  CREDENTIAL_SAVED_LINE,
-  expiryText,
-  formatUtc,
-  useConnectionUpdate,
-} from "@/connections/shared";
+import { CREDENTIAL_SAVED_LINE, expiryText, useConnectionUpdate } from "@/connections/shared";
 import {
   historyLine,
   incrementalActivity,
-  lastSyncText,
   newestFeedSync,
   nextRunText,
   nextScheduled,
@@ -98,7 +92,8 @@ import { useSearchPages } from "@/hooks/use-search-pages";
 import { credentialLabel } from "@/sources/field-label";
 import { ProviderMark } from "@/sources/provider-mark";
 import { isProviderId } from "@/sources/shared";
-import { LocalTime } from "@/components/local-time";
+import { UtcTime } from "@/components/utc-time";
+import { ageText, ageTitle } from "@/lib/time";
 
 export function ConnectionPage({ connectionId }: { connectionId: string }) {
   const connection = useConnection(connectionId);
@@ -271,8 +266,8 @@ function StatusSummary({ detail }: { detail: ConnectionDetail }) {
         },
     {
       term: "Last sync",
-      value: lastSyncText(lastSync),
-      ...(lastSync === null ? {} : { title: formatUtc(lastSync) }),
+      value: ageText(lastSync),
+      ...(lastSync === null ? {} : { title: ageTitle(lastSync) }),
     },
     {
       term: "Next sync",
@@ -1021,9 +1016,9 @@ function StreamsSection({ detail }: { detail: ConnectionDetail }) {
                       className="px-3"
                       {...(s.last_success_at === null
                         ? {}
-                        : { title: formatUtc(s.last_success_at) })}
+                        : { title: ageTitle(s.last_success_at) })}
                     >
-                      {lastSyncText(s.last_success_at)}
+                      {ageText(s.last_success_at)}
                     </TableCell>
                     <TableCell className="px-3" data-feed-interval="">
                       <FeedInterval stream={s} syncEvery={c.sync_every} />
@@ -1341,7 +1336,7 @@ function ErrorLine({ error: e }: { error: SyncError }) {
       {e.failed_at === null ? null : (
         <>
           {" · "}
-          <LocalTime value={e.failed_at} />
+          <UtcTime value={e.failed_at} />
         </>
       )}
     </p>
@@ -1379,7 +1374,7 @@ function ResolvedErrors({ errors }: { errors: SyncError[] }) {
                 <Badge variant="muted">Resolved</Badge>
                 {e.resolved_at === null ? null : (
                   <span>
-                    resolved <LocalTime value={e.resolved_at} />
+                    resolved <UtcTime value={e.resolved_at} />
                   </span>
                 )}
               </div>

@@ -13,7 +13,7 @@ import type { ReactNode } from "react";
 
 import type { DoctorCheck, SettingsState, SetupState, SwitchChange } from "@/api/client";
 import { useSettings, useSetupState, useSystemDoctor, useWriteSettings } from "@/api/queries";
-import { LocalTime } from "@/components/local-time";
+import { UtcTime } from "@/components/utc-time";
 import { QueryFallback, QueryState } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import {
@@ -134,7 +134,7 @@ function BackupsSummary({ state }: { state: SettingsState }) {
         </SystemState>
       ) : (
         <SystemState tone={check?.status === "fail" ? "fail" : "ok"} word="Backed up">
-          Last backup <LocalTime value={newest.modified_at} /> · {formatBytes(newest.size_bytes)}
+          Last backup <UtcTime value={newest.modified_at} /> · {formatBytes(newest.size_bytes)}
         </SystemState>
       )}
       <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
@@ -212,7 +212,7 @@ function KeySummary({ state }: { state: SettingsState }) {
         <SystemState tone={found.tone} word={found.word}>
           {"at" in found ? (
             <>
-              Copy confirmed <LocalTime value={found.at} />
+              Copy confirmed <UtcTime value={found.at} />
             </>
           ) : (
             found.cause
@@ -308,7 +308,7 @@ function SwitchHistory({ history }: { history: SwitchChange[] }) {
         {history.map((change, index) => (
           <TableRow key={`${change.at}:${String(index)}`}>
             <TableCell>
-              <LocalTime value={change.at} />
+              <UtcTime value={change.at} />
             </TableCell>
             <TableCell>
               {onOff(change.from_on)} → {onOff(change.to_on)}

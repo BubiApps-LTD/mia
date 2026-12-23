@@ -2,6 +2,7 @@
 
 import type { ConnectionSummary, HistoryCounts, StreamInfo } from "@/api/client";
 import { signInProvider } from "@/connections/state";
+import { zoneText } from "@/lib/time";
 
 /**
  * How the connection page names and describes a data feed (P13.19, V-03): human words, never the
@@ -119,18 +120,6 @@ export function hoursText(every: string): string {
   const hours = syncEveryHours(every);
   if (hours === null) return scheduleText(every).toLowerCase();
   return hours === 1 ? "1 hour" : `${String(hours)} hours`;
-}
-
-/** "America/Los_Angeles" → "PST" (or "PDT"), the short name the browser knows; the zone id otherwise. */
-export function zoneText(zone: string, now: Date = new Date()): string {
-  try {
-    const part = new Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName: "short" })
-      .formatToParts(now)
-      .find((p) => p.type === "timeZoneName");
-    return part?.value ?? zone;
-  } catch {
-    return zone;
-  }
 }
 
 /**

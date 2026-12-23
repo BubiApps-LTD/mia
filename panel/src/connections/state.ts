@@ -7,7 +7,7 @@ import type {
   UnassignedList,
   WarehousePublish,
 } from "@/api/client";
-import { formatUtc } from "@/connections/shared";
+import { aheadText, ageText, localTitle } from "@/lib/time";
 import { connectionsState, LEVEL_TEXT } from "@/sources/shared";
 
 /**
@@ -319,35 +319,19 @@ export function cardHealth(
   return first ?? null;
 }
 
-/** A line of text with the exact UTC time for its title (hover), when it names a time. */
+/** A line of text with a hover title (the reader's own time, P24.22), when it names a time. */
 export interface TimedText {
   text: string;
   title?: string;
 }
 
 /**
- * When the next scheduled sync runs, in the reader's local time ("3:20 PM", or "Nov 7, 3:20 PM" when
- * not today) with how far off it is ("in about 20 min"); the title holds the UTC time. A moment that
- * has passed reads "any moment now": the scheduler queues it on its next tick.
+ * When the next scheduled sync runs (P24.22): the UTC time with how far off it is
+ * ("2026-12-23 12:48 UTC (in about 48 min)"); the title holds the reader's own time. A moment that has
+ * passed reads "any moment now": the scheduler queues it on its next tick.
  */
 export function nextRunText(at: string, now: Date = new Date()): TimedText {
-  const when = new Date(at);
-  const ahead = when.getTime() - now.getTime();
-  const title = formatUtc(at);
-  if (ahead <= MINUTE) return { text: "any moment now", title };
-  const sameDay = when.toDateString() === now.toDateString();
-  const clock = when.toLocaleString(undefined, {
-    ...(sameDay ? {} : { month: "short", day: "numeric" }),
-    hour: "numeric",
-    minute: "2-digit",
-  });
-  const relative =
-    ahead < HOUR
-      ? `in about ${String(Math.ceil(ahead / MINUTE))} min`
-      : ahead < DAY
-        ? `in about ${String(Math.round(ahead / HOUR))} h`
-        : `in about ${String(Math.round(ahead / DAY))} ${Math.round(ahead / DAY) === 1 ? "day" : "days"}`;
-  return { text: `${clock} (${relative})`, title };
+  return { text: aheadText(at, now), title: localTitle(at) };
 }
 
 /**
@@ -370,10 +354,10 @@ export function dayText(day: string): string {
  * itself is the problem (no credential, not tested, rejected, expired): the status badge says that.
  *
  * - needs sign-in: "Syncs after Google sign-in";
- * - first sync planned: "Starts 3:20 PM (in about 20 min)"; queued: "Starts in a moment" (the badge
+ * - first sync planned: "Starts 2026-12-23 15:20 UTC (in about 20 min)"; queued: "Starts in a moment" (the badge
  *   says "First sync queued", R-25); none planned: "Waiting for first sync" or "Paused…";
  * - running: "Syncing… 1 of 2 data feeds";
- * - data: "Data through Oct 30, 2026 · last sync 12 min ago · next sync 3:20 PM (in about 3 h)", or
+ * - data: "Data through Oct 30, 2026 · last sync 12 min ago · next sync 2026-12-23 15:20 UTC (in about 3 h)", or
  *   "· syncing now" while a sync runs.
  */
 export function syncLine(
@@ -435,7 +419,7 @@ export function syncLine(
   const last = sync.incremental?.last_success_at ?? c.last_sync_at;
   const parts: string[] = [];
   if (sync.covered_through !== null) parts.push(`Data through ${dayText(sync.covered_through)}`);
-  if (last !== null) parts.push(`last sync ${lastSyncText(last, now)}`);
+  if (last !== null) parts.push(`last sync ${ageText(last, now)}`);
   if (syncFailed(sync)) {
     parts.push(
       `${String(sync.feeds_failed)} data ${sync.feeds_failed === 1 ? "feed" : "feeds"} failed`,
@@ -454,7 +438,7 @@ export function syncLine(
 
 /**
  * The Done step's sync sentence (P13.18): from the connection's own state, never a promise the
- * scheduler has not made. The start time is the reader's local time.
+ * scheduler has not made. The start time reads in UTC (P24.22).
  */
 export function firstSyncText(sync: SyncInfo | undefined, now: Date = new Date()): string {
   if (sync === undefined) return "Checking when the first sync starts…";
@@ -508,8 +492,6 @@ export function kindText(level: ConnectionSummary["level"]): string {
 }
 
 const MINUTE = 60_000;
-const HOUR = 60 * MINUTE;
-const DAY = 24 * HOUR;
 const MONTHS = [
   "Jan",
   "Feb",
@@ -524,26 +506,6 @@ const MONTHS = [
   "Nov",
   "Dec",
 ] as const;
-
-/**
- * "Last sync": "Never" before the first successful pull, relative under 7 days ("Just now",
- * "12 min ago", "3 h ago", "2 days ago"), else the UTC date ("Oct 2, 2026"). The exact UTC time goes
- * in the element's title (`formatUtc`).
- */
-export function lastSyncText(at: string | null, now: Date = new Date()): string {
-  if (at === null) return "Never";
-  const when = new Date(at);
-  const age = now.getTime() - when.getTime();
-  if (age < MINUTE) return "Just now";
-  if (age < HOUR) return `${String(Math.floor(age / MINUTE))} min ago`;
-  if (age < DAY) return `${String(Math.floor(age / HOUR))} h ago`;
-  if (age < 7 * DAY) {
-    const days = Math.floor(age / DAY);
-    return `${String(days)} ${days === 1 ? "day" : "days"} ago`;
-  }
-  const month = MONTHS[when.getUTCMonth()] ?? "";
-  return `${month} ${String(when.getUTCDate())}, ${String(when.getUTCFullYear())}`;
-}
 
 /**
  * The projects a connection serves (P13.25, R-03): a project-only connection belongs to its owner

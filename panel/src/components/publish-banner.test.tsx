@@ -35,9 +35,14 @@ describe("publish banner (P11.50)", () => {
       "2026-11-26T00:40:31Z",
       "2026-11-26T00:22:45Z",
     ]);
-    expect([...times].map((t) => t.getAttribute("title"))).toEqual([
+    // P24.22: the UTC time on screen, the reader's time on hover (the test runs at TZ=UTC)
+    expect([...times].map((t) => t.textContent)).toEqual([
       "2026-11-26 00:40 UTC",
       "2026-11-26 00:22 UTC",
+    ]);
+    expect([...times].map((t) => t.getAttribute("title"))).toEqual([
+      "Your time: 2026-11-26 00:40 GMT",
+      "Your time: 2026-11-26 00:22 GMT",
     ]);
     // the stored, redacted error text sits behind a disclosure (S-01)
     expect(screen.getByText("Error details")).toBeInTheDocument();

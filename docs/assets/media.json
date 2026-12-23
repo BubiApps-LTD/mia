@@ -490,7 +490,7 @@
     "panel/e2e/readme-fixture.ts": "sha256:8bcc9beda2b69dbdb8b07a75e0343026006b4cf1fa2fd3f1c52d14b9d28df02d",
     "docs/assets/recordings/REC-3.json": "sha256:4054e29d66b014b6b361cb3f4d870cc978b020f4e633345bd4d7ee0cedb08ab7",
     "docs/assets/recordings/REC-4.json": "sha256:e1a7118ec2a1c2d3126c9002cc3166179a55489ff3be569d1d442b53e90deb22",
-    "panel/src/**/*.tsx": "sha256:db983f63360fdffa39e41f094205a195243e2f96965208a7b1e7e1cb39b380ba",
+    "panel/src/**/*.tsx": "sha256:780769addb3a84abd858fc01930ee6044fb6a9719f04566c0940047816f9a424",
     "panel/src/**/*.css": "sha256:5924e57ac142d457c5f3609e9f763001f75482fe6c880b68d62facbe464b5710"
    },
    "demo_hash": "sha256:9c591978b58c824482c04fe465eda66ee94148530a97e04898791329c57db2e4",
@@ -517,7 +517,7 @@
     "panel/e2e/readme-fixture.ts": "sha256:8bcc9beda2b69dbdb8b07a75e0343026006b4cf1fa2fd3f1c52d14b9d28df02d",
     "docs/assets/recordings/REC-3.json": "sha256:4054e29d66b014b6b361cb3f4d870cc978b020f4e633345bd4d7ee0cedb08ab7",
     "docs/assets/recordings/REC-4.json": "sha256:e1a7118ec2a1c2d3126c9002cc3166179a55489ff3be569d1d442b53e90deb22",
-    "panel/src/**/*.tsx": "sha256:db983f63360fdffa39e41f094205a195243e2f96965208a7b1e7e1cb39b380ba",
+    "panel/src/**/*.tsx": "sha256:780769addb3a84abd858fc01930ee6044fb6a9719f04566c0940047816f9a424",
     "panel/src/**/*.css": "sha256:5924e57ac142d457c5f3609e9f763001f75482fe6c880b68d62facbe464b5710"
    },
    "demo_hash": "sha256:9c591978b58c824482c04fe465eda66ee94148530a97e04898791329c57db2e4",
@@ -544,7 +544,7 @@
     "panel/e2e/readme-fixture.ts": "sha256:8bcc9beda2b69dbdb8b07a75e0343026006b4cf1fa2fd3f1c52d14b9d28df02d",
     "docs/assets/recordings/REC-3.json": "sha256:4054e29d66b014b6b361cb3f4d870cc978b020f4e633345bd4d7ee0cedb08ab7",
     "docs/assets/recordings/REC-4.json": "sha256:e1a7118ec2a1c2d3126c9002cc3166179a55489ff3be569d1d442b53e90deb22",
-    "panel/src/**/*.tsx": "sha256:db983f63360fdffa39e41f094205a195243e2f96965208a7b1e7e1cb39b380ba",
+    "panel/src/**/*.tsx": "sha256:780769addb3a84abd858fc01930ee6044fb6a9719f04566c0940047816f9a424",
     "panel/src/**/*.css": "sha256:5924e57ac142d457c5f3609e9f763001f75482fe6c880b68d62facbe464b5710"
    },
    "demo_hash": "sha256:9c591978b58c824482c04fe465eda66ee94148530a97e04898791329c57db2e4",
@@ -570,8 +570,8 @@
     "docs/assets/recordings/REC-2.json": "sha256:37ca49e34414e5626b2390a9bd583205a9639766c886c83fc751c351cf874ed1",
     "docs/assets/recordings/REC-3.json": "sha256:4054e29d66b014b6b361cb3f4d870cc978b020f4e633345bd4d7ee0cedb08ab7",
     "docs/assets/recordings/REC-4.json": "sha256:e1a7118ec2a1c2d3126c9002cc3166179a55489ff3be569d1d442b53e90deb22",
-    "docs/assets/readme/panel-memory-dark.png": "sha256:2e34430cfd19aab89068cc1a75b88027d49a63c4435315972d7125486caa1800",
-    "docs/assets/readme/panel-approvals-dark.png": "sha256:1b4b5d7581aa7a1f9c349a006d8befd834eebdec6c554d07b0ef26f18cf04c5e",
+    "docs/assets/readme/panel-memory-dark.png": "sha256:6714af6cf9092c5a9e2a64c37d1809eb80cbdc6aff4c38fa4976df9c57242e15",
+    "docs/assets/readme/panel-approvals-dark.png": "sha256:94c2eb5bda454db212ca23cbc8042e2d6d8e28e798f582499f6b71544204363b",
     "docs/assets/readme/sources-dark.svg": "sha256:025297b8513997393fb0f9e4245e915b96d7c2ecbfee58d3c1c00863368f9eab",
     "docs/assets/brand/mia-logo-dark.svg": "sha256:82939411ff2d58f2986a5b581505afb3cb3f2beaecfa6a22d4d5a21bd7cc446f",
     "docs/assets/brand/source-marks.json": "sha256:2ef936acbdcc0524084c78ec9bf692a714ebbcea40bfa43b3ec4fe66372ae08c",

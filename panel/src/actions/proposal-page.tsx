@@ -34,7 +34,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { LocalTime } from "@/components/local-time";
+import { UtcTime } from "@/components/utc-time";
 
 /** The note for the agent under a reject choice, at most `REJECT_TEXT_MAX` characters. */
 export function RejectNote({
@@ -139,7 +139,7 @@ export function DiffTable({ action }: { action: ActionReview }) {
     >
       <Table>
         <TableCaption className="mt-0 caption-top px-2 py-1 text-left text-xs">
-          Read from {platformLabel(action.source)} at <LocalTime value={action.live_read_at} />
+          Read from {platformLabel(action.source)} at <UtcTime value={action.live_read_at} />
         </TableCaption>
         <TableHeader className="bg-muted/50">
           <TableRow>
@@ -553,8 +553,8 @@ export function ProposalPage({ proposalId }: { proposalId: string }) {
       {data === undefined ? null : (
         <>
           <p className="text-muted-foreground">
-            Project {data.project_name} · suggested <LocalTime value={data.created_at} /> · pending
-            changes expire <LocalTime value={data.expires_at} />
+            Project {data.project_name} · suggested <UtcTime value={data.created_at} /> · pending
+            changes expire <UtcTime value={data.expires_at} />
           </p>
           <ul className="space-y-4" aria-label="Suggested actions">
             {data.actions.map((action) => (
@@ -598,7 +598,7 @@ export function ProposalPage({ proposalId }: { proposalId: string }) {
             <ul className="space-y-1 text-sm" aria-label="Audit trail">
               {data.events.map((e, n) => (
                 <li key={`${e.action_id}-${String(n)}`}>
-                  <LocalTime value={e.at} /> · <span className="font-mono">{e.action_id}</span>:{" "}
+                  <UtcTime value={e.at} /> · <span className="font-mono">{e.action_id}</span>:{" "}
                   {e.from_status ?? "new"} → {e.to_status} ·{" "}
                   <span className="font-mono">{e.actor}</span>
                   {e.detail === null ? "" : ` · ${e.detail}`}

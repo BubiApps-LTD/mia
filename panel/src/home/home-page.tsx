@@ -10,7 +10,7 @@ import { useActivity, useConnections, useMcpTab, useProjects, useSetupState } fr
 import { CopyCommand } from "@/components/copy-command";
 import { EmptyState, ErrorState, LoadingState, QueryFallback } from "@/components/states";
 import { Button } from "@/components/ui/button";
-import { formatUtc } from "@/connections/shared";
+import { utcRange, utcText } from "@/lib/time";
 import {
   agentActivityLabel,
   type NeedsYouRow,
@@ -34,9 +34,8 @@ const SECTION = "space-y-3 rounded-lg border border-border bg-card p-4";
 const WHOLE = "line-clamp-2 break-words whitespace-normal";
 
 function timeRange(event: ActivityEvent): string {
-  const end = formatUtc(event.at);
-  if (event.first_at == null || event.first_at === event.at) return end;
-  return `${formatUtc(event.first_at)} – ${end.slice(11)}`;
+  if (event.first_at == null || event.first_at === event.at) return utcText(event.at);
+  return utcRange(event.first_at, event.at);
 }
 
 function projectsText(event: ActivityEvent): string {
@@ -117,7 +116,7 @@ function NeedsYouSection({ needs }: { needs: ReturnType<typeof useNeedsYou> }) {
                 {row.detail}
               </p>
               <p className="text-xs text-muted-foreground">
-                {[row.project, row.since === null ? null : `since ${formatUtc(row.since)}`]
+                {[row.project, row.since === null ? null : `since ${utcText(row.since)}`]
                   .filter((part) => part !== null)
                   .join(" · ")}
               </p>
@@ -212,7 +211,7 @@ function MemoryChanges() {
                 <span className="font-medium">{e.actor}</span> {plainSummary(e.summary)}
               </p>
               <p className="text-xs text-muted-foreground">
-                {e.projects.map((p) => p.name).join(", ") || "All projects"} · {formatUtc(e.at)}
+                {e.projects.map((p) => p.name).join(", ") || "All projects"} · {utcText(e.at)}
               </p>
             </li>
           ))}

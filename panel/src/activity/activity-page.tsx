@@ -9,7 +9,7 @@ import { type ActivityFilters, activityQuery, useActivity, useProjects } from "@
 import { EmptyState, QueryFallback } from "@/components/states";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { formatUtc } from "@/connections/shared";
+import { utcRange, utcText } from "@/lib/time";
 import { plainSummary } from "@/lib/tool-words";
 import { SELECT_CLASS } from "@/projects/shared";
 
@@ -88,7 +88,7 @@ function SessionCalls({ event }: { event: ActivityEvent }) {
         {calls.map((call, n) => (
           <li key={`${call.at}-${String(n)}`} className="space-y-1">
             <p>
-              <time dateTime={call.at}>{formatUtc(call.at)}</time> · {plainSummary(call.summary)}
+              <time dateTime={call.at}>{utcText(call.at)}</time> · {plainSummary(call.summary)}
               {callCost(call)}
             </p>
             {call.arguments === undefined || call.arguments === null ? null : (
@@ -107,8 +107,8 @@ function SessionCalls({ event }: { event: ActivityEvent }) {
 function EventRow({ event }: { event: ActivityEvent }) {
   const when =
     event.first_at !== undefined && event.first_at !== null && event.first_at !== event.at
-      ? `${formatUtc(event.first_at)} – ${formatUtc(event.at).slice(11)}`
-      : formatUtc(event.at);
+      ? utcRange(event.first_at, event.at)
+      : utcText(event.at);
   return (
     <li className="space-y-2 border-b border-border py-3" data-kind={event.kind}>
       <div className="flex flex-wrap items-center gap-2 text-sm">

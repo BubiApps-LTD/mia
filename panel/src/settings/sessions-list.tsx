@@ -9,7 +9,7 @@ import { ErrorText } from "@/components/form";
 import { Button } from "@/components/ui/button";
 import { describeUserAgent } from "@/lib/user-agent";
 import { visibleText } from "@/lib/visible-text";
-import { LocalTime } from "@/components/local-time";
+import { UtcTime } from "@/components/utc-time";
 
 /**
  * The signed-in browsers (P2.09, P13.23): when each signed in and was last active, the browser as words,
@@ -55,13 +55,13 @@ export function SessionsList({ showAgent = false }: { showAgent?: boolean }) {
               <span className="min-w-0 flex-1">
                 <span className="font-medium">{describeUserAgent(session.user_agent)}</span>
                 {session.current ? " · This browser" : null} · Signed in{" "}
-                <LocalTime value={session.created_at} />
+                <UtcTime value={session.created_at} />
                 {session.current ? (
                   " · Active now"
                 ) : (
                   <>
                     {" "}
-                    · Last active <LocalTime value={session.last_seen_at} />
+                    · Last active <UtcTime value={session.last_seen_at} />
                   </>
                 )}
                 {!showAgent ||

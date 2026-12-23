@@ -3,7 +3,7 @@
 import { TriangleAlert } from "lucide-react";
 import type { SettingsState } from "@/api/client";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { LocalTime } from "@/components/local-time";
+import { UtcTime } from "@/components/utc-time";
 import { publishedText } from "@/connections/shared";
 import { Section } from "./shared";
 
@@ -36,7 +36,7 @@ export function AboutSection({ state }: { state: SettingsState }) {
             "None synced yet"
           ) : (
             <>
-              Last updated <LocalTime value={about.published_at} />
+              Last updated <UtcTime value={about.published_at} />
             </>
           )}
         </dd>

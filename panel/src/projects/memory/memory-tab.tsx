@@ -23,7 +23,7 @@ import { ListSearch, NoMatches } from "@/components/list-search";
 import { EmptyState, QueryFallback } from "@/components/states";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { formatUtc } from "@/connections/shared";
+import { utcText } from "@/lib/time";
 import { cn } from "@/lib/utils";
 import { renderMarkdown } from "@/projects/memory/markdown";
 import { NoteEditor } from "@/projects/memory/memory-editor";
@@ -405,7 +405,7 @@ function Changes({ projectId }: { projectId: string }) {
                   <span className="min-w-0 flex-1 text-sm break-words">
                     <span className="font-medium">{e.actor}</span> {e.summary}
                   </span>
-                  <span className="text-xs text-muted-foreground">{formatUtc(e.at)}</span>
+                  <span className="text-xs text-muted-foreground">{utcText(e.at)}</span>
                   {slug !== undefined ? (
                     <Link
                       to="/projects/$projectId/memory"

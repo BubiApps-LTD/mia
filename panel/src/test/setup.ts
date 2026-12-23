@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Dates are shown in the reader's local time (P13.23); the tests read them in UTC so expectations are stable.
+// Times show as UTC (P24.22) with the reader's own time on hover; the tests run in UTC so hover titles are stable.
 process.env.TZ = "UTC";
 
 import "@testing-library/jest-dom/vitest";

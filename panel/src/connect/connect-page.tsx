@@ -24,7 +24,7 @@ import {
   LinkGone,
   Requester,
 } from "@/components/human-page";
-import { LocalTime } from "@/components/local-time";
+import { UtcTime } from "@/components/utc-time";
 import { QueryFallback } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { credentialLabel } from "@/sources/field-label";
@@ -310,7 +310,7 @@ function CredentialEntry({ linkId }: { linkId: string }) {
         </form>
       )}
       <p className="text-sm text-muted-foreground">
-        This link works until <LocalTime value={detail.expires_at} />.
+        This link works until <UtcTime value={detail.expires_at} />.
       </p>
     </HumanPage>
   );

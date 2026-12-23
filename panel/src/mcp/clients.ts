@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { lastSyncText } from "@/connections/state";
+import { ageText } from "@/lib/time";
 import type { McpTokenInfo } from "@/api/client";
 
 /** Where the agent runs (P13.21): the first question of the connect flow. */
@@ -276,7 +276,7 @@ When a source needs a key, make a one-time key entry page and send me its link.`
 /** "Waiting for first call…" until the call log has a call, then "Last call 12 min ago". */
 export function lastCallText(at: string | null, now: Date = new Date()): string {
   if (at === null) return "Waiting for first call…";
-  const when = lastSyncText(at, now);
+  const when = ageText(at, now);
   if (when === "Just now") return "Last call just now";
   return when.endsWith(" ago") ? `Last call ${when}` : `Last call on ${when}`;
 }

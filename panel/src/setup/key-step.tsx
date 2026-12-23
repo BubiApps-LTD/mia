@@ -31,6 +31,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { utcText } from "@/lib/time";
 
 export const KEY_FILE_NAME = "mia_master_key";
 /** The object URL lives this long after `click()`, so the browser can start the download first (ADR-0034). */
@@ -65,13 +66,6 @@ function rememberDownload(keyId: string) {
   } catch {
     // storage blocked: the gate then holds for this page view only
   }
-}
-
-function formatWhen(iso: string): string {
-  const date = new Date(iso);
-  return Number.isNaN(date.getTime())
-    ? iso
-    : date.toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" });
 }
 
 type Fetched = { ok: true; blob: Blob } | { ok: false; status: number | null; message: string };
@@ -197,7 +191,7 @@ export function KeyStep({
           <CircleCheckIcon className="size-4 text-success" aria-hidden="true" />
           {key.downloaded_at === null
             ? "The key file download closed when the setup finished. The key itself stays on this server."
-            : `You confirmed the key file backup on ${formatWhen(key.downloaded_at)}.`}
+            : `You confirmed the key file backup on ${utcText(key.downloaded_at)}.`}
         </p>
         <StepActions>
           <Button onClick={onNext}>Continue</Button>

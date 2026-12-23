@@ -124,8 +124,8 @@ export function HealthBadge({ connection }: { connection: HealthInput }) {
 }
 
 /**
- * The connection's one sync line (P13.18): waiting with the next run in local time, queued, running
- * with feed progress, or the newest day of data with the last and next sync. The UTC time is in the
+ * The connection's one sync line (P13.18): waiting with the next run in UTC, queued, running
+ * with feed progress, or the newest day of data with the last and next sync. The reader's own time is in the
  * title. Nothing when the credential itself is the problem.
  */
 export function SyncLine({

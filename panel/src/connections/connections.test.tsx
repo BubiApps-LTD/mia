@@ -31,7 +31,6 @@ import {
   keyWorksText,
   scheduleOptions,
   scheduleText,
-  zoneText,
 } from "@/connections/feeds";
 import { fixAction } from "@/connections/fix";
 import { SYNC_EVERY_HINT, SYNC_EVERY_RANGE_ERROR } from "@/connections/sync-every";
@@ -47,12 +46,12 @@ import {
   firstSyncLine,
   firstSyncText,
   historyLine,
-  lastSyncText,
   nextRunText,
   noSyncReason,
   syncLine,
 } from "@/connections/state";
 import { useSearchPages } from "@/hooks/use-search-pages";
+import { ageText, zoneText } from "@/lib/time";
 import { createAppRouter } from "@/router";
 import {
   HISTORY_PAUSED_TEXT,
@@ -529,9 +528,12 @@ describe("connections", () => {
       // P13.18: the data state, never a bare "Connected"; the newest day and the next run in one line
       expect(ex.querySelector("[data-health]")).toHaveTextContent("Data available");
       expect(ex.querySelector("[data-sync-line]")).toHaveTextContent(
-        /^Data through Oct 30, 2026 · last sync 1 h ago · next sync .+\(in about 6 h\)$/,
+        /^Data through Oct 30, 2026 · last sync 1 h ago · next sync 2026-10-31 18:00 UTC \(in about 6 h\)$/,
       );
-      expect(ex.querySelector("[data-sync-line]")).toHaveAttribute("title", "2026-10-31 18:00 UTC");
+      expect(ex.querySelector("[data-sync-line]")).toHaveAttribute(
+        "title",
+        "Your time: 2026-10-31 18:00 GMT",
+      );
       const projects = within(ex).getByRole("list", { name: "Projects of Example Ads (Studio)" });
       expect(
         within(projects)
@@ -1225,7 +1227,7 @@ describe("connections", () => {
   it("shows token expiry in the past as expired", () => {
     expect(expiryText(null)).toBe("Never expires");
     expect(expiryText("2026-01-01T00:00:00Z", new Date("2026-10-31T00:00:00Z"))).toBe(
-      "Expired on Jan 1, 12:00 AM",
+      "Expired on 2026-01-01 00:00 UTC",
     );
   });
 });
@@ -1917,13 +1919,13 @@ describe("connection state words (P13.10)", () => {
   });
 
   it("says when the last sync was, relative within a week", () => {
-    expect(lastSyncText(null, now)).toBe("Never");
-    expect(lastSyncText("2026-10-31T11:59:40Z", now)).toBe("Just now");
-    expect(lastSyncText("2026-10-31T11:48:00Z", now)).toBe("12 min ago");
-    expect(lastSyncText("2026-10-31T09:00:00Z", now)).toBe("3 h ago");
-    expect(lastSyncText("2026-10-30T12:00:00Z", now)).toBe("1 day ago");
-    expect(lastSyncText("2026-10-26T12:00:00Z", now)).toBe("5 days ago");
-    expect(lastSyncText("2026-10-02T08:00:00Z", now)).toBe("Oct 2, 2026");
+    expect(ageText(null, now)).toBe("Never");
+    expect(ageText("2026-10-31T11:59:40Z", now)).toBe("Just now");
+    expect(ageText("2026-10-31T11:48:00Z", now)).toBe("12 min ago");
+    expect(ageText("2026-10-31T09:00:00Z", now)).toBe("3 h ago");
+    expect(ageText("2026-10-30T12:00:00Z", now)).toBe("1 day ago");
+    expect(ageText("2026-10-26T12:00:00Z", now)).toBe("5 days ago");
+    expect(ageText("2026-10-02T08:00:00Z", now)).toBe("2026-10-02");
   });
 });
 
@@ -1967,17 +1969,13 @@ describe("data readiness (P13.18)", () => {
     }
   });
 
-  it("one sync line per state, the next run in local time with UTC on hover", () => {
+  // P24.22: the next run reads in UTC with how far off it is; the reader's time is the hover title
+  it("one sync line per state, the next run in UTC with the reader's time on hover", () => {
     expect(syncLine(verified, now)).toEqual({ text: "Waiting for first sync" });
     const soon = { ...verified, sync: { ...IDLE, next_run_at: "2026-10-31T12:20:00Z" } };
     const waiting = syncLine(soon, now);
-    expect(waiting?.text).toMatch(/^Starts .+ \(in about 20 min\)$/);
-    expect(waiting?.title).toBe("2026-10-31 12:20 UTC");
-    const local = new Date("2026-10-31T12:20:00Z").toLocaleString(undefined, {
-      hour: "numeric",
-      minute: "2-digit",
-    });
-    expect(waiting?.text).toContain(local);
+    expect(waiting?.text).toBe("Starts 2026-10-31 12:20 UTC (in about 20 min)");
+    expect(waiting?.title).toBe("Your time: 2026-10-31 12:20 GMT");
     // R-25: the badge says "First sync queued"; the line says only when it starts
     expect(syncLine({ ...verified, sync: { ...IDLE, activity: "queued" } }, now)).toEqual({
       text: "Starts in a moment",
@@ -2008,9 +2006,9 @@ describe("data readiness (P13.18)", () => {
     };
     const line = syncLine(ready, now);
     expect(line?.text).toMatch(
-      /^Data through Oct 30, 2026 · last sync 12 min ago · next sync .+ \(in about 3 h\)$/,
+      /^Data through Oct 30, 2026 · last sync 12 min ago · next sync 2026-10-31 15:00 UTC \(in about 3 h\)$/,
     );
-    expect(line?.title).toBe("2026-10-31 15:00 UTC");
+    expect(line?.title).toBe("Your time: 2026-10-31 15:00 GMT");
     expect(syncLine({ ...ready, sync: { ...ready.sync, activity: "running" } }, now)?.text).toBe(
       "Data through Oct 30, 2026 · last sync 12 min ago · syncing now",
     );
@@ -2070,9 +2068,9 @@ describe("data readiness (P13.18)", () => {
       const header = within(banner);
       expect(header.getByText("First sync queued")).toBeInTheDocument();
       expect(header.queryByText("Connected")).toBeNull();
-      expect(header.getByText(/^Starts .+ \(in about 20 min\)$/)).toHaveAttribute(
+      expect(header.getByText("Starts 2026-10-31 12:20 UTC (in about 20 min)")).toHaveAttribute(
         "title",
-        "2026-10-31 12:20 UTC",
+        "Your time: 2026-10-31 12:20 GMT",
       );
       fireEvent.click(screen.getByRole("button", { name: "Sync now" }));
       expect(

@@ -28,7 +28,7 @@ import {
   ReauthField,
   Requester,
 } from "@/components/human-page";
-import { LocalTime } from "@/components/local-time";
+import { UtcTime } from "@/components/utc-time";
 import { QueryFallback } from "@/components/states";
 import { Button } from "@/components/ui/button";
 
@@ -173,7 +173,7 @@ function ConfirmRequest({ linkId, totp }: { linkId: string; totp: boolean }) {
           </Link>
         </div>
         <p className="text-sm text-muted-foreground">
-          This link works until <LocalTime value={detail.expires_at} />. If you leave, nothing runs.
+          This link works until <UtcTime value={detail.expires_at} />. If you leave, nothing runs.
         </p>
       </form>
     </HumanPage>

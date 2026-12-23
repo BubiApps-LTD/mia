@@ -388,7 +388,7 @@ describe("settings page", () => {
     await screen.findByRole("heading", { level: 1, name: "Settings" });
     const backups = await section("Backups");
     expect(within(backups).getByRole("list", { name: "Local backups" })).toHaveTextContent(
-      /Oct 30(, 2026)?, 3:00 AM · 2\.0 KB · mia-2026-10-30\.tar/,
+      "2026-10-30 03:00 UTC · 2.0 KB · mia-2026-10-30.tar",
     );
     fireEvent.change(within(backups).getByLabelText("Local backups to keep"), {
       target: { value: "14" },
@@ -535,18 +535,20 @@ describe("settings page", () => {
       await within(twoFactor).findByRole("button", { name: "Turn off two-factor sign-in" }),
     ).toBeInTheDocument();
 
-    // V-12: the browser in words, local times with UTC on hover, no raw user-agent string
+    // V-12: the browser in words, no raw user-agent string; P24.22: times in UTC, the reader's on hover
     const sessionsSection = await section("Sessions");
     const sessions = within(sessionsSection).getByRole("list", { name: "Sessions" });
     const rows = within(sessions).getAllByRole("listitem");
     expect(rows[0]).toHaveTextContent(
-      /^Chrome on Windows · This browser · Signed in Oct 31(, 2026)?, 8:00 AM · Active now$/,
+      /^Chrome on Windows · This browser · Signed in 2026-10-31 08:00 UTC · Active now$/,
     );
-    expect(within(rows[0] as HTMLElement).getByText(/Oct 31/)).toHaveAttribute(
+    expect(within(rows[0] as HTMLElement).getByText("2026-10-31 08:00 UTC")).toHaveAttribute(
       "title",
-      "2026-10-31 08:00 UTC",
+      "Your time: 2026-10-31 08:00 GMT",
     );
-    expect(rows[1]).toHaveTextContent(/^Safari on iOS · Signed in Oct 29(, 2026)?, 8:00 AM/);
+    expect(rows[1]).toHaveTextContent(
+      /^Safari on iOS · Signed in 2026-10-29 08:00 UTC · Last active 2026-10-30 09:00 UTC/,
+    );
     expect(sessions).not.toHaveTextContent("Mozilla");
     fireEvent.click(
       within(sessionsSection).getByRole("button", { name: "Sign out all other sessions" }),
@@ -607,7 +609,7 @@ describe("settings page", () => {
     expect(about).toHaveTextContent("VersionMIA 0.0.0");
     expect(about).toHaveTextContent("AGPL-3.0-only");
     // V-34: when the data was last updated, in words; the internals under "Technical details"
-    expect(about).toHaveTextContent(/DataLast updated Oct 31(, 2026)?, 9:00 AM/);
+    expect(about).toHaveTextContent("DataLast updated 2026-10-31 09:00 UTC");
     const details = within(about).getByText("Technical details").closest("details");
     expect(details).not.toBeNull();
     expect(details).toHaveTextContent("State schema");

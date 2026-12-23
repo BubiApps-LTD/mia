@@ -2,10 +2,10 @@
 
 import { describe, expect, it } from "vitest";
 
-import { formatDateTime } from "@/connections/shared";
 import { describeUserAgent } from "@/lib/user-agent";
 
-// P13.23 (V-12, U-55): sessions name the browser in words, and dates read as local time.
+// P13.23 (V-12): sessions name the browser in words. Their times read as UTC from src/lib/time.ts
+// (P24.22, tested in src/lib/time.test.ts).
 
 describe("describeUserAgent", () => {
   it.each([
@@ -34,21 +34,5 @@ describe("describeUserAgent", () => {
     [null, "Unknown browser"],
   ])("%s -> %s", (agent, words) => {
     expect(describeUserAgent(agent)).toBe(words);
-  });
-});
-
-describe("formatDateTime", () => {
-  const now = new Date("2026-11-05T12:00:00Z");
-
-  it("reads as local month, day and clock time, without the year in the current year", () => {
-    expect(formatDateTime("2026-11-05T04:50:00Z", now)).toBe("Nov 5, 4:50 AM");
-  });
-
-  it("adds the year when it differs", () => {
-    expect(formatDateTime("2025-12-31T23:05:00Z", now)).toBe("Dec 31, 2025, 11:05 PM");
-  });
-
-  it("leaves an unreadable value as it is", () => {
-    expect(formatDateTime("not a date", now)).toBe("not a date");
   });
 });

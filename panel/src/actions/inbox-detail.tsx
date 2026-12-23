@@ -34,7 +34,7 @@ import {
   memoryTitle,
 } from "@/actions/inbox";
 import { ErrorText } from "@/components/form";
-import { LocalTime } from "@/components/local-time";
+import { UtcTime } from "@/components/utc-time";
 import { QueryFallback } from "@/components/states";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
@@ -84,7 +84,7 @@ function TrailStep({ text, at }: { text: string; at: string | null }) {
       <span className="break-words">{text}</span>
       {at === null ? null : (
         <span className="text-xs text-muted-foreground">
-          <LocalTime value={at} />
+          <UtcTime value={at} />
         </span>
       )}
     </li>
@@ -241,7 +241,7 @@ function ValuesTable({ action, readBack }: { action: ActionReview; readBack: boo
         {readBack ? (
           <TableRow>
             <TableHead scope="row">
-              Read back <LocalTime value={action.updated_at} />
+              Read back <UtcTime value={action.updated_at} />
             </TableHead>
             {action.diff.map((d) => (
               <TableCell key={d.field} className="font-mono break-words whitespace-normal">

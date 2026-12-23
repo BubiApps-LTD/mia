@@ -464,7 +464,7 @@ describe("Approvals page", () => {
     const actions = await screen.findByRole("list", { name: "Suggested actions" });
     const diff = within(actions).getByRole("region", { name: "Change of action 1" });
     expect(diff).toHaveTextContent("statusACTIVEPAUSED");
-    expect(diff).toHaveTextContent("Read from Meta Ads at Oct 31, 9:00 AM");
+    expect(diff).toHaveTextContent("Read from Meta Ads at 2026-10-31 09:00 UTC");
     const rationale = screen.getByRole("heading", { name: "The agent's rationale" });
     // S-08: the rationale comes after the diff and is text, never markup
     expect(diff.compareDocumentPosition(rationale) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

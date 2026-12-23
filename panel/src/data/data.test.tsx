@@ -541,7 +541,8 @@ describe("data page: tables tab (P20.05)", () => {
     expect(summary).toHaveTextContent("Published 2026-10-31 09:00 UTC");
     expect(summary).not.toHaveTextContent(/snapshot/i);
     expect(summary).toHaveTextContent("1 caveat");
-    expect(summary).toHaveTextContent(/Last sync Oct 30(, 2026)?, 5:05 AM/);
+    // P24.22: every time in UTC in one format
+    expect(summary).toHaveTextContent("Last sync 2026-10-30 05:05 UTC");
   });
 
   it("shows an empty catalog as the shared empty state with a link to Connections", async () => {
@@ -612,7 +613,7 @@ describe("data page: tables tab (P20.05)", () => {
     const fields = synced.querySelectorAll("dd");
     expect(fields).toHaveLength(2);
     expect(synced.querySelector('[data-field="last-sync"]')).toHaveTextContent(
-      /Oct 30(, 2026)?, 5:05 AM/,
+      "2026-10-30 05:05 UTC",
     );
     expect(synced.querySelector('[data-field="restated"]')).toHaveTextContent("last 7 days");
     // the prose stays out of the tree
@@ -711,8 +712,10 @@ describe("data page: freshness tab (P20.05)", () => {
     if (third === undefined) throw new Error("no third group");
     expect(within(third).getAllByRole("row")).toHaveLength(3);
     expect(within(third).getByText("customers")).toHaveClass("font-mono");
-    expect(third).toHaveTextContent(/Oct 30(, 2026)?, 5:05 AM/);
-    expect(within(third).getAllByTitle("2026-10-30 05:05 UTC").length).toBeGreaterThan(0);
+    expect(third).toHaveTextContent("2026-10-30 05:05 UTC");
+    expect(within(third).getAllByTitle("Your time: 2026-10-30 05:05 GMT").length).toBeGreaterThan(
+      0,
+    );
     expect(third).toHaveTextContent("0 open, 1 permanent");
     const gaps = screen.getByRole("list", { name: "Gaps" });
     expect(gaps).toHaveTextContent("2026-09-20 · permanent · the source's retention window closed");

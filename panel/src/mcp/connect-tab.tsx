@@ -9,7 +9,7 @@ import { useMcpCalls } from "@/api/queries";
 import { QueryFallback } from "@/components/states";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { formatUtc } from "@/connections/shared";
+import { ageTitle } from "@/lib/time";
 import {
   type AgentPlace,
   CLIENTS,
@@ -108,7 +108,7 @@ function CallStatus() {
       ) : (
         <CircleCheck aria-hidden="true" className="size-4 text-success" />
       )}
-      <span title={last === null ? undefined : formatUtc(last.called_at)}>
+      <span title={last === null ? undefined : ageTitle(last.called_at)}>
         {last === null || last.token_name === null ? text : `${text} · ${last.token_name}`}
       </span>
     </p>

@@ -24,8 +24,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ConnectTab } from "@/mcp/connect-tab";
 import { OAuthClientsSection } from "@/mcp/oauth-section";
 import { PERMISSION_NAMES, tableAccessText } from "@/mcp/clients";
-import { formatDateTime } from "@/connections/shared";
-import { LocalTime } from "@/components/local-time";
+import { UtcTime } from "@/components/utc-time";
+import { utcText } from "@/lib/time";
 
 type Project = McpTab["projects"][number];
 
@@ -38,7 +38,7 @@ function projectsText(token: McpTokenInfo, projects: Project[]): string {
 
 /** The revoke dialog's last-call sentence (P24.06, X-24): which token is safe to revoke. */
 function lastCallSentence(at: string | null): string {
-  return at === null ? "No calls yet." : `Last call ${formatDateTime(at)}.`;
+  return at === null ? "No calls yet." : `Last call ${utcText(at)}.`;
 }
 
 /** Who stops working when the token is revoked (P24.06). */
@@ -76,7 +76,7 @@ function TokenRow({ token, projects }: { token: McpTokenInfo; projects: Project[
         <div className="min-w-0">
           <p className="font-medium break-words">{token.name}</p>
           <p className="text-sm text-muted-foreground">
-            {token.token_id} · created <LocalTime value={token.created_at} />
+            {token.token_id} · created <UtcTime value={token.created_at} />
           </p>
         </div>
         {token.active ? (
@@ -114,13 +114,13 @@ function TokenRow({ token, projects }: { token: McpTokenInfo; projects: Project[
         <dd>
           {token.revoked_at !== null ? (
             <>
-              Revoked <LocalTime value={token.revoked_at} />
+              Revoked <UtcTime value={token.revoked_at} />
             </>
           ) : token.active ? (
             "Active"
           ) : token.expires_at ? (
             <>
-              Expired <LocalTime value={token.expires_at} />
+              Expired <UtcTime value={token.expires_at} />
             </>
           ) : (
             "Inactive"
@@ -129,11 +129,11 @@ function TokenRow({ token, projects }: { token: McpTokenInfo; projects: Project[
         {token.active ? (
           <>
             <dt className="font-medium">Expires</dt>
-            <dd>{token.expires_at ? <LocalTime value={token.expires_at} /> : "Never"}</dd>
+            <dd>{token.expires_at ? <UtcTime value={token.expires_at} /> : "Never"}</dd>
           </>
         ) : null}
         <dt className="font-medium">Last call</dt>
-        <dd>{token.last_call_at ? <LocalTime value={token.last_call_at} /> : "No calls yet"}</dd>
+        <dd>{token.last_call_at ? <UtcTime value={token.last_call_at} /> : "No calls yet"}</dd>
         <dt className="font-medium">Permissions</dt>
         <dd>{token.scopes.map((s) => PERMISSION_NAMES[s]).join(", ")}</dd>
         <dt className="font-medium">Projects</dt>

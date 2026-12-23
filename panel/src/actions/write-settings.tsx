@@ -33,7 +33,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SELECT_CLASS } from "@/projects/shared";
-import { LocalTime } from "@/components/local-time";
+import { UtcTime } from "@/components/utc-time";
 
 type Result = { data?: WriteSettings; error?: unknown };
 
@@ -776,7 +776,7 @@ export function GuardrailsPage() {
               <ul className="mt-1 space-y-1" aria-label="Setting changes">
                 {data.events.map((e, n) => (
                   <li key={`${e.at}-${String(n)}`}>
-                    <LocalTime value={e.at} /> · {e.setting} ={" "}
+                    <UtcTime value={e.at} /> · {e.setting} ={" "}
                     <code className="font-mono">{e.value}</code> · {e.actor}
                   </li>
                 ))}

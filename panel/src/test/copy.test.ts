@@ -144,40 +144,28 @@ describe("panel copy (P13.14)", () => {
     expect(offending).toEqual([]);
   });
 
-  it("shows dates as local time, with the exact UTC time only on hover (U-55, P13.23)", () => {
-    const offending = Object.entries(sources).flatMap(([path, text]) =>
-      text
-        .split("\n")
-        .map((line, i) => ({ line, at: `${path.replace(/^\.\.\//, "src/")}:${String(i + 1)}` }))
-        .filter(({ line }) => line.includes("formatUtc("))
-        // P24.01 (J-18, P24 binding rule "Times are UTC in one format"): the published time of the
-        // data agents read is "Published 2026-12-21 14:05 UTC", written by publishedText only
-        .filter(
-          ({ line }) => !/function formatUtc\(|\btitle\b|`Published \$\{formatUtc\(/.test(line),
-        )
-        // P24.03 (P24 binding rule "Times are UTC in one format"): the Activity stream says who did
-        // what and when in UTC, the same times its export and activity_list carry
-        .filter(({ at }) => !at.startsWith("src/activity/"))
-        // P24.10: an open request's page stops opening at a UTC time, the same time human_requests_list
-        // gives the agent
-        .filter(({ at }) => !at.startsWith("src/connections/open-requests.tsx"))
-        // P24.05: a connection's run history and its last successful sync are UTC, the same times
-        // connection_get's recent_runs gives the agent; written by runTime only
-        .filter(({ at }) => !at.startsWith("src/connections/fix.ts"))
-        // P24.02: Home's agent sessions, freshness rows and memory changes are UTC, the same times
-        // activity_list and the Activity page carry
-        .filter(({ at }) => !at.startsWith("src/home/"))
-        // P24.05 review (X-10): the Memory tab's History rows are the project's memory events of the
-        // Activity stream, in the same UTC times activity_list carries
-        .filter(
-          ({ at, line }) =>
-            !(
-              at.startsWith("src/projects/memory/memory-tab.tsx") &&
-              line.includes("formatUtc(e.at)")
+  // P24.22 (INDIE-05, GROWTH-08, OPS-06; supersedes U-55, ADR-0064): every time on screen comes from
+  // src/lib/time.ts in one UTC format, with the reader's time only on hover. A second formatter, a
+  // locale clock ("4:50 AM") or the retired LocalTime would bring back two formats for one instant.
+  it("has one time formatter", () => {
+    const FORMATTERS: [RegExp, string][] = [
+      [/\bLocalTime\b/, "LocalTime (use UtcTime from @/components/utc-time)"],
+      [/\bformatDateTime\b/, "formatDateTime (use utcText from @/lib/time)"],
+      [/\.toLocale(Date|Time)String\(/, "toLocaleDateString/toLocaleTimeString"],
+      [/\.toLocaleString\(\s*(undefined\b|[^)]*\{)/, "toLocaleString with options or no locale"],
+      [/\bIntl\.(DateTimeFormat|RelativeTimeFormat)\b/, "Intl.DateTimeFormat/RelativeTimeFormat"],
+    ];
+    const offending = Object.entries(sources)
+      .filter(([path]) => path !== "../lib/time.ts")
+      .flatMap(([path, text]) =>
+        text
+          .split("\n")
+          .flatMap((line, i) =>
+            FORMATTERS.filter(([pattern]) => pattern.test(line)).map(
+              ([, what]) => `${path.replace(/^\.\.\//, "src/")}:${String(i + 1)}: ${what}`,
             ),
-        )
-        .map(({ at, line }) => `${at}: ${line.trim()}`),
-    );
+          ),
+      );
     expect(offending).toEqual([]);
   });
 

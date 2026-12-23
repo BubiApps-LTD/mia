@@ -537,7 +537,7 @@ describe("Agent connection starts with the client; the place follows it (P13.21,
     const now = new Date("2026-10-31T09:14:30Z");
     expect(lastCallText("2026-10-31T09:02:00Z", now)).toBe("Last call 12 min ago");
     expect(lastCallText("2026-10-31T09:14:10Z", now)).toBe("Last call just now");
-    expect(lastCallText("2026-10-01T09:14:10Z", now)).toBe("Last call on Oct 1, 2026");
+    expect(lastCallText("2026-10-01T09:14:10Z", now)).toBe("Last call on 2026-10-01");
   });
 
   it("shows the newest call from the existing call log on the check step", async () => {
@@ -898,7 +898,7 @@ describe("Agents page tokens and calls", () => {
     );
     const row = within(list).getAllByRole("listitem")[0] as HTMLElement;
     await waitFor(() => {
-      expect(row).toHaveTextContent(/Revoked Oct 31(, 2026)?, 10:00 AM/);
+      expect(row).toHaveTextContent("Revoked 2026-10-31 10:00 UTC");
     });
     expect(within(row).queryByRole("button", { name: "Revoke laptop" })).toBeNull();
     expect(server.requests).toEqual([
@@ -969,16 +969,18 @@ describe("Agents & access: expiry, last call, revoke, hand-over (P24.06)", () =>
     expect(rows[0]).toHaveTextContent("ExpiresNever");
     // a non-Latin token name renders whole
     expect(rows[1]).toHaveTextContent("Агент 東京 build");
-    expect(rows[1]).toHaveTextContent(/Last callDec 21(, 2026)?, 2:05 PM/);
-    expect(rows[1]).toHaveTextContent("ExpiresMar 9, 2027, 12:00 AM");
+    expect(rows[1]).toHaveTextContent("Last call2026-12-21 14:05 UTC");
+    expect(rows[1]).toHaveTextContent("Expires2027-03-09 00:00 UTC");
     // an expired token is listed as expired, not active, and cannot be revoked again
-    expect(rows[2]).toHaveTextContent(/StatusExpired Dec 1(, 2026)?, 12:00 AM/);
+    expect(rows[2]).toHaveTextContent("StatusExpired 2026-12-01 00:00 UTC");
     expect(within(rows[2] as HTMLElement).queryByRole("button", { name: /Revoke/ })).toBeNull();
     // a revoked token keeps its last call
-    expect(rows[3]).toHaveTextContent(/StatusRevoked Dec 2(, 2026)?, 10:16 AM/);
-    expect(rows[3]).toHaveTextContent(/Last callDec 2(, 2026)?, 9:00 AM/);
-    // the exact UTC time is on hover (U-55)
-    expect(within(rows[3] as HTMLElement).getAllByTitle("2026-12-02 09:00 UTC")).toHaveLength(1);
+    expect(rows[3]).toHaveTextContent("StatusRevoked 2026-12-02 10:16 UTC");
+    expect(rows[3]).toHaveTextContent("Last call2026-12-02 09:00 UTC");
+    // P24.22: the UTC time on screen, the reader's own time on hover
+    expect(
+      within(rows[3] as HTMLElement).getAllByTitle("Your time: 2026-12-02 09:00 GMT"),
+    ).toHaveLength(1);
     expect(document.body).not.toHaveTextContent("PROPOSED");
     expect(document.body.textContent).not.toMatch(TOKEN_SHAPE);
   });
@@ -994,7 +996,7 @@ describe("Agents & access: expiry, last call, revoke, hand-over (P24.06)", () =>
     const list = await screen.findByRole("list", { name: "Tokens" });
     fireEvent.click(within(list).getByRole("button", { name: "Revoke laptop" }));
     const dialog = await screen.findByRole("alertdialog", { name: "Revoke laptop?" });
-    expect(dialog).toHaveTextContent(/Last call Dec 20(, 2026)?, 6:34 PM\./);
+    expect(dialog).toHaveTextContent("Last call 2026-12-20 18:34 UTC.");
     expect(dialog).toHaveTextContent(
       "Every client set up with this token stops working at its next call",
     );
@@ -1139,7 +1141,7 @@ describe("MCP tab OAuth section (P10.02)", () => {
       within(clients).getByRole("button", { name: "Revoke client Dynamic <i>Agent</i>" }),
     );
     await waitFor(() => {
-      expect(clients).toHaveTextContent(/Revoked Oct 31(, 2026)?, 11:00 AM/);
+      expect(clients).toHaveTextContent("Revoked 2026-10-31 11:00 UTC");
     });
     fireEvent.click(screen.getByRole("button", { name: `Revoke access for ${CIMD_ID}` }));
     await screen.findByText("No client has access.");

@@ -228,6 +228,17 @@ export function demoBody(path: string): unknown {
     case "/api/mcp/calls":
       return MCP_CALLS;
     case "/api/auth/sessions":
+      // P24.22: a signed-in session, so the time sweep reads the Sessions times
+      return [
+        {
+          session_id: "s-demo",
+          created_at: "2026-12-21T09:41:00Z",
+          last_seen_at: "2026-12-21T14:00:00Z",
+          expires_at: "2026-12-28T09:41:00Z",
+          user_agent: "Mozilla/5.0 (X11; Linux x86_64) Firefox/133.0",
+          current: true,
+        },
+      ];
     case "/api/github/connections":
     case "/api/sources":
       return [];

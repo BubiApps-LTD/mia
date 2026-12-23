@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { formatUtc } from "@/connections/shared";
+import { utcText } from "@/lib/time";
 
 // One fix per error kind (P24.05, ux-audit X-04/X-06, mockup 05b): a failing connection says its cause
 // in words and offers exactly one action. The kinds are the scheduler's permanent error kinds
@@ -114,5 +114,5 @@ export function runStatusText(status: string): string {
  * UTC"), the same moment `connection_get` gives the agent.
  */
 export function runTime(at: string): string {
-  return formatUtc(at);
+  return utcText(at);
 }

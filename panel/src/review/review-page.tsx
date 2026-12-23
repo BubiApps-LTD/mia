@@ -38,7 +38,7 @@ import {
   ReauthField,
   Requester,
 } from "@/components/human-page";
-import { LocalTime } from "@/components/local-time";
+import { UtcTime } from "@/components/utc-time";
 import { QueryFallback } from "@/components/states";
 import { Button } from "@/components/ui/button";
 
@@ -126,7 +126,7 @@ function StackedDiff({ action }: { action: ReviewForm["action"] }) {
   return (
     <div className="space-y-1">
       <p className="text-xs text-muted-foreground">
-        Read from {platformLabel(action.source)} at <LocalTime value={action.live_read_at} />
+        Read from {platformLabel(action.source)} at <UtcTime value={action.live_read_at} />
       </p>
       <ul
         aria-label="The change"
@@ -162,7 +162,7 @@ function Trail({ detail }: { detail: ReviewForm }) {
             Suggested by {detail.proposed_by} for {detail.project_name}
           </span>
           <span className="text-xs text-muted-foreground">
-            <LocalTime value={detail.created_at} />
+            <UtcTime value={detail.created_at} />
           </span>
         </li>
         <li className="text-sm break-words">
@@ -180,7 +180,7 @@ function Trail({ detail }: { detail: ReviewForm }) {
               {actorName(event.actor, detail.proposed_by)}
             </span>
             <span className="text-xs text-muted-foreground">
-              <LocalTime value={event.at} />
+              <UtcTime value={event.at} />
             </span>
           </li>
         ))}
@@ -293,7 +293,7 @@ function ReviewDecision({
       </p>
       <p className="text-sm text-muted-foreground">
         {words(action.action_type)} on <span className="font-mono break-all">{action.entity}</span>{" "}
-        · {statusLabel(action.status)} · link expires <LocalTime value={detail.expires_at} />
+        · {statusLabel(action.status)} · link expires <UtcTime value={detail.expires_at} />
       </p>
       <p className="text-sm break-words" aria-label="Account and campaign">
         {platformLabel(action.source)} account{" "}
